@@ -423,6 +423,21 @@
     "surface": "screen"
   },
   {
+    "id": "cloud-cobbler",
+    "title": "Cloud Cobbler",
+    "version": "0.1.0",
+    "description": "A deterministic platform puzzle about stitching a temporary bridge over a vanishing gap.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen"
+  },
+  {
     "id": "codenames",
     "title": "Codenames",
     "version": "0.1.0",

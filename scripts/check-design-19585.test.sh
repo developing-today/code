@@ -46,4 +46,8 @@ if bash "$source_script" extra >/dev/null 2>&1; then
   echo "unexpected success: extra argument" >&2
   exit 1
 fi
+# Redirected git env (#24071): decoy repo must not be certified instead.
+mkdir -p "$tmp/decoy" && git -C "$tmp/decoy" init -q -b main
+(cd "$tmp" && GIT_DIR="$tmp/decoy/.git" GIT_WORK_TREE="$tmp/decoy" GIT_COMMON_DIR="$tmp/decoy/.git" bash "$source_script" >/dev/null)
+
 echo 'check-design-19585 tests passed'

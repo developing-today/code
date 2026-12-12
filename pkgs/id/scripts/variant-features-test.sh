@@ -109,4 +109,10 @@ if [[ $got != "web,sandbox-exec" ]]; then
 fi
 echo "ok - symlinked invocation reads the script tree, not the decoy tree"
 
+# Header contract (#24074): the documented caller pattern must name
+# the empty --minus-defaults case and the non-empty guard, so the next
+# caller does not copy `--features "$(...)"` unconditionally.
+grep -q 'MAY BE EMPTY' "$source_script"
+grep -q 'feature_flags' "$source_script"
+
 echo "variant-features-test: PASS"

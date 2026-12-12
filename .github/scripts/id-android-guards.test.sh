@@ -13,10 +13,12 @@
 # tokens do not satisfy it either and a manifest comment mentioning
 # VpnService does not false-fail it (#23981), a non-NDK
 # ANDROID_NDK_HOME / nonexistent RUSTC fail before cargo (#23982),
-# and a FIFO host.log fails fast instead of hanging (#23985), and
-# address/capability values outside the shapes live_host emits
-# (~ + / = symbols, out-of-range port) are refused before adb
-# (#24086).
+# and a FIFO host.log fails fast instead of hanging (#23985), a
+# wrapper-with-args RUSTC is named as such, not misreported as
+# not-on-PATH/not-executable, while a space-bearing executable path
+# is still accepted (#24084), and address/capability values outside
+# the shapes live_host emits (~ + / = symbols, out-of-range port)
+# are refused before adb (#24086).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -231,6 +233,34 @@ for seam in ndk rustc; do
   fi
 done
 
+# Wrapper-with-args RUSTC spellings are named, not misreported
+# (#24084); a space-bearing executable path is still accepted.
+for rustc_spelling in 'sccache rustc' '/usr/bin/sccache rustc'; do
+  rm -f "$CARGO_LOG"
+  out="$(ANDROID_NDK_HOME="$TMP/ndk" RUSTC="$rustc_spelling" \
+    PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+  if [[ -e $CARGO_LOG ]]; then
+    note_fail "check-android ran cargo despite wrapper RUSTC '$rustc_spelling'"
+  elif [[ $out != *"not a wrapper command with arguments"* ]]; then
+    note_fail "check-android wrapper RUSTC '$rustc_spelling' is not named: $out"
+  else
+    echo "ok: check-android names wrapper-with-args RUSTC '$rustc_spelling' before cargo"
+  fi
+done
+mkdir -p "$TMP/space dir"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/space dir/rustc"
+chmod +x "$TMP/space dir/rustc"
+rm -f "$CARGO_LOG" "$WRAPPER_LOG"
+out="$(ANDROID_NDK_HOME="$TMP/ndk" RUSTC="$TMP/space dir/rustc" \
+  PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+if [[ $out == *"usage error"* ]]; then
+  note_fail "check-android refused a space-bearing executable RUSTC path: $out"
+elif [[ ! -s $WRAPPER_LOG ]]; then
+  note_fail "check-android space-bearing RUSTC never reached the Android check"
+else
+  echo "ok: check-android accepts a space-bearing executable RUSTC path"
+fi
+
 rm -f "$CARGO_LOG" "$WRAPPER_LOG"
 if env -u RUSTC ANDROID_NDK_HOME="$TMP/ndk" \
   PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" >/dev/null 2>&1; then
@@ -386,6 +416,27 @@ elif grep -q 'shell input swipe' "$ADB_STATE/log"; then
   note_fail "drive sent probe gestures despite implausible density"
 else
   echo "ok: drive fails closed on implausible density before probes"
+fi
+
+# Symlink anchor (#24082): invoking a symlinked tap-demo copy must
+# anchor the repo root (and thus the default output dir) to the
+# script's own tree, not the decoy tree beside the symlink. drive
+# then refuses the missing host.env, but the output dir it created
+# shows which tree it anchored to.
+mkdir -p "$TMP/anchor-real/.github/scripts" "$TMP/anchor-decoy/.github/scripts" \
+  "$TMP/anchor-runner-temp"
+cp "$TAP" "$TMP/anchor-real/.github/scripts/id-android-tap-demo.sh"
+ln -s "$TMP/anchor-real/.github/scripts/id-android-tap-demo.sh" \
+  "$TMP/anchor-decoy/.github/scripts/id-android-tap-demo.sh"
+RUNNER_TEMP="$TMP/anchor-runner-temp" \
+  bash "$TMP/anchor-decoy/.github/scripts/id-android-tap-demo.sh" drive \
+  >/dev/null 2>&1 || true
+if [[ -e $TMP/anchor-decoy/id-android-tap-demo ]]; then
+  note_fail "symlinked tap-demo anchored to the decoy tree"
+elif [[ ! -d $TMP/anchor-real/id-android-tap-demo ]]; then
+  note_fail "symlinked tap-demo did not anchor to the script tree"
+else
+  echo "ok: symlinked tap-demo anchors to the script tree, not the decoy tree"
 fi
 
 if ((failures > 0)); then

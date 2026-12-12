@@ -106,6 +106,11 @@ ln -s "$tmp/outside-note.md" "$tmp/linkref/pkgs/id/ARCHITECTURE.md"
 run_guard "$tmp/linkref" >"$tmp/linkref.out" 2>&1
 check "symlinked referenced path exits 1" 1 $?
 
+# Redirected git env (#24071): GIT_DIR/GIT_WORK_TREE pointing at the
+# no-origin decoy must not redirect certification; cwd fixture rules.
+(cd "$tmp/clean" && GIT_DIR="$tmp/no-origin/.git" GIT_WORK_TREE="$tmp/no-origin" GIT_COMMON_DIR="$tmp/no-origin/.git" bash "$guard") >"$tmp/redirect.out" 2>&1
+check "redirected GIT_DIR/GIT_WORK_TREE ignored, exits 0" 0 $?
+
 if ((failures > 0)); then
   echo "check-design-14478.test: $failures failure(s)" >&2
   exit 1

@@ -150,6 +150,10 @@ fi
 # script would report "Nothing to stage" having checked nothing
 # (#23802).
 enum_tmp="$(mktemp -d)"
+if [[ -z $enum_tmp || ! -d $enum_tmp ]]; then
+  printf 'error: mktemp -d failed creating the enumeration temp directory; refusing to enumerate through an empty path\n' >&2
+  exit 1
+fi
 trap 'rm -rf "$enum_tmp"' EXIT
 git_enum() {
   local out="$1"

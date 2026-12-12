@@ -81,6 +81,30 @@ URL_RE = re.compile(
 FULL_NAME_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+")
 
 
+class StoreOnce(argparse.Action):
+    """Store one declared option value, rejecting repeated occurrences
+    (#23976). Plain argparse is last-won, so a duplicated flag in a
+    unit/wrapper silently redirects reads, writes, or the mirror
+    target; the drift-census scripts already reject repeats. Seen
+    dests are tracked on the namespace because several options carry
+    non-None defaults, so a value check cannot detect the first use.
+    Also usable for boolean flags with nargs=0/const=True."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_store_once_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._store_once_seen = seen
+        if self.dest in seen:
+            parser.error(
+                f"{option_string or self.dest} may be specified only once"
+            )
+        seen.add(self.dest)
+        # argparse passes [] (not const) to a custom nargs=0 action,
+        # unlike store_true; a boolean flag must store its const.
+        setattr(namespace, self.dest, self.const if self.nargs == 0 else values)
+
+
 def validate_entry(entry: object, source: str, index: int) -> dict:
     """One enumeration entry must be a repo object with a string
     full_name. Valid JSON with the wrong shape — a string/null entry
@@ -235,6 +259,16 @@ def parse_census(text: str) -> dict[str, dict]:
         if owner in ("repos", "orgs", "users"):
             continue
         full = f"{owner}/{name}"
+        if not FULL_NAME_RE.fullmatch(full) or name in (".", ".."):
+            # Census names were emitted verbatim as the artifact's
+            # name/url (#24107): `-bad-/..` and friends are repos
+            # that cannot exist, perpetuated on every regeneration.
+            # Enumeration entries and overrides already fail closed
+            # on shape (#6814/#23976); census mentions do too.
+            raise ValueError(
+                f"census repo name is not a well-formed owner/name: "
+                f"{full!r:.80}"
+            )
         # A table row's first cell is the clone path; a clone under
         # /repo-archive/ is a nested clone of the archive repo.
         nested = (
@@ -283,10 +317,21 @@ def parse_overrides(text: str) -> dict[str, dict]:
             m = re.match(r"^  ([^\s#][^:]*):\s*$", line)
             if m:
                 current = m.group(1).strip()
+                if current in overrides:
+                    # A repeated override header silently reset the
+                    # first entry's class/watch (#23976).
+                    raise ValueError(
+                        f"duplicate overrides entry: {current!r:.80}"
+                    )
                 overrides[current] = {}
                 continue
             m = re.match(r"^    (class|watch):\s*(\S+)\s*$", line)
             if m and current is not None:
+                if m.group(1) in overrides[current]:
+                    raise ValueError(
+                        f"duplicate overrides {m.group(1)} for "
+                        f"{current!r:.80}"
+                    )
                 overrides[current][m.group(1)] = m.group(2)
     return overrides
 
@@ -310,6 +355,45 @@ def build(
             f"census label is empty, padded, or contains control "
             f"characters: {census_label!r:.80}"
         )
+    # Overrides are re-emitted into the artifact; validate them
+    # before emission (#23976). The repos loop below filters an
+    # invalid class/watch for application, but the overrides section
+    # emitted name/key/value verbatim, so a newline/control-bearing
+    # name or value forged top-level artifact lines and a bogus
+    # class/watch was perpetuated on every regeneration.
+    if not isinstance(overrides, dict):
+        raise ValueError(f"overrides is not a mapping: {overrides!r:.80}")
+    for name, override in overrides.items():
+        if (
+            not isinstance(name, str)
+            or not FULL_NAME_RE.fullmatch(name)
+            or name.split("/")[1] in (".", "..")
+        ):
+            raise ValueError(
+                f"overrides entry name is not a well-formed "
+                f"owner/name: {name!r:.80}"
+            )
+        if not isinstance(override, dict):
+            raise ValueError(
+                f"overrides entry for {name} is not a mapping: "
+                f"{override!r:.80}"
+            )
+        for key, value in override.items():
+            if key == "class" and value not in CLASSES:
+                raise ValueError(
+                    f"overrides class for {name} is not one of "
+                    f"{CLASSES}: {value!r:.80}"
+                )
+            if key == "watch" and value not in WATCHES:
+                raise ValueError(
+                    f"overrides watch for {name} is not one of "
+                    f"{WATCHES}: {value!r:.80}"
+                )
+            if key not in ("class", "watch"):
+                raise ValueError(
+                    f"overrides entry for {name} has unknown key: "
+                    f"{key!r:.80}"
+                )
     census = parse_census(census_text)
     gh: dict[str, dict] = {}
     # build re-indexes by full_name, so it validates entries itself:
@@ -384,31 +468,46 @@ def build(
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
+    )
     ap.add_argument(
         "--org-json",
         help="captured `gh api --paginate orgs/developing-today/repos` JSON (the developing-today half of the two-org enumeration; merged with --forks-org-json before classification)",
+        action=StoreOnce,
     )
     ap.add_argument(
         "--forks-org-json",
         help="captured `gh api --paginate orgs/developing-today-forks/repos` JSON (the developing-today-forks half of the two-org enumeration; merged with --org-json before classification)",
+        action=StoreOnce,
     )
     ap.add_argument(
         "--user-json",
         help="captured `gh api --paginate 'user/repos?affiliation=owner'` JSON (authenticated as dezren39; users/dezren39/repos is public-only)",
+        action=StoreOnce,
     )
     ap.add_argument(
         "--live",
-        action="store_true",
+        action=StoreOnce,
+        nargs=0,
+        const=True,
+        default=False,
         help="fetch the enumeration via gh instead of files",
     )
-    ap.add_argument("--census", required=True, help="path to all-repos-census.md")
+    ap.add_argument(
+        "--census", required=True, help="path to all-repos-census.md",
+        action=StoreOnce,
+    )
     ap.add_argument(
         "--census-label",
         default="all-repos-census.md (2026-10-27)",
         help="provenance string recorded in the artifact header",
+        action=StoreOnce,
     )
-    ap.add_argument("--output", required=True, help="artifact path to write")
+    ap.add_argument(
+        "--output", required=True, help="artifact path to write",
+        action=StoreOnce,
+    )
     args = ap.parse_args(argv)
 
     if args.live and (args.org_json or args.forks_org_json or args.user_json):

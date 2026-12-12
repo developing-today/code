@@ -527,5 +527,112 @@ class BoundaryTests23950(unittest.TestCase):
             self.assertEqual(pull_in.main(argv), 2)
 
 
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options last-won; --target-repo unvalidated
+    before interpolation into gh argv."""
+
+    def test_duplicate_options_and_flag_exit_2_without_writes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            for dup in (["--inventory", argv[1]],
+                        ["--target-repo", "a/b", "--target-repo", "c/d"],
+                        ["--now", NOW1], ["--dry-run", "--dry-run"]):
+                with self.assertRaises(SystemExit) as ctx:
+                    pull_in.main(argv + dup)
+                self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_bad_target_repo_exit_2_without_writes(self):
+        import tempfile
+        for bad in ("", " padded/code ", "no-slash", "a/b/c",
+                    "-evil/code", "owner/repo\nFORGED", "owner/..",
+                    "owner/", "/repo", "own er/repo"):
+            with tempfile.TemporaryDirectory() as td:
+                argv = BoundaryTests23950()._argv(td)
+                with self.assertRaises(SystemExit) as ctx:
+                    pull_in.main(argv + ["--target-repo", bad])
+                self.assertEqual(ctx.exception.code, 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_dry_run_flag_actually_sets_true(self):
+        # A custom nargs=0 action receives [] from argparse, not
+        # const; --dry-run must still plan without saving mirrors.
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            mirrors = Path(argv[7])
+            before = mirrors.read_text()
+            self.assertEqual(pull_in.main(argv + ["--dry-run"]), 0)
+            self.assertEqual(mirrors.read_text(), before)
+
+    def test_gh_mirror_store_validates_target_repo(self):
+        for bad in ("", "a/b/c", "owner/repo\nFORGED"):
+            with self.assertRaises(ValueError):
+                pull_in.GhMirrorStore(bad)
+        self.assertEqual(
+            pull_in.GhMirrorStore("developing-today/code").target_repo,
+            "developing-today/code",
+        )
+
+class WriteGuardTests24105(unittest.TestCase):
+    """#24105: lock open and report/state writes are named exit-2
+    errors, never tracebacks."""
+
+    def test_lock_open_failure_exits_2_without_mutation(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            mirrors_before = Path(argv[7]).read_text()
+            real_open = open
+
+            def flaky(file, *a, **kw):
+                if str(file).endswith("pull-in.lock"):
+                    raise OSError("read-only (test)")
+                return real_open(file, *a, **kw)
+
+            with patch("builtins.open", flaky):
+                self.assertEqual(pull_in.main(argv), 2)
+            self.assertEqual(Path(argv[7]).read_text(), mirrors_before)
+
+    def test_state_write_failure_exits_2(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            real_write = Path.write_text
+
+            def flaky(self, *a, **kw):
+                if self.name == "state.json":
+                    raise OSError("disk full (test)")
+                return real_write(self, *a, **kw)
+
+            with patch.object(Path, "write_text", flaky):
+                self.assertEqual(pull_in.main(argv), 2)
+class InventoryValidationTests24104(unittest.TestCase):
+    """#24104: pull-in shares the checker's validated parser, so a
+    bogus override class never becomes a universe/<bogus> label."""
+
+    def test_bogus_override_class_rejected(self):
+        inv = (
+            "overrides:\n  acme/widgets:\n    class: bogus-class\n"
+            "repos:\n  - name: acme/widgets\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+    def test_duplicate_override_rejected(self):
+        inv = (
+            "overrides:\n  acme/widgets:\n    watch: issues\n"
+            "  acme/widgets:\n    class: fork\n"
+            "repos:\n  - name: acme/widgets\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+
 if __name__ == "__main__":
     unittest.main()

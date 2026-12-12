@@ -29,8 +29,9 @@ if [[ -z $self || ! -f $self ]]; then
 fi
 cd "$(dirname "$self")/.."
 # A FIFO/directory/missing committed file must be refused by name,
-# not hang in the jq projection (#23804).
-if [[ ! -f just-recipes.json ]]; then
+# not hang in the jq projection (#23804); a symlink could certify
+# another tree's file (#24072, the pkgs/id twin's #23824 rule).
+if [[ ! -f just-recipes.json || -L just-recipes.json ]]; then
   echo "error: just-recipes.json is not a regular file — refusing to certify" >&2
   exit 1
 fi
@@ -85,7 +86,12 @@ except Exception as exc:
 if ! validate_json just-recipes.json just-recipes.json; then
   exit 1
 fi
-tmp="$(mktemp -d)"
+# || tmp="" keeps the guard reachable under set -e when mktemp fails.
+tmp="$(mktemp -d)" || tmp=""
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "error: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$tmp"' EXIT
 just --dump --dump-format json >"$tmp/fresh.json"
 if ! validate_json "$tmp/fresh.json" "fresh just --dump output"; then

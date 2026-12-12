@@ -577,5 +577,103 @@ class BoundaryTests23925(unittest.TestCase):
             self.assertFalse(list((Path(td) / "state").glob("report-*.md")))
 
 
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options are usage errors, not last-won."""
+
+    def test_duplicate_options_exit_2_without_writes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            for dup in (["--inventory", argv[1]], ["--now", NOW1],
+                        ["--state-dir", str(Path(td) / "other")],
+                        ["--fixture", argv[5]]):
+                with self.assertRaises(SystemExit) as ctx:
+                    check_issues.main(argv + dup)
+                self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_abbreviated_option_is_usage_error(self):
+        with self.assertRaises(SystemExit) as ctx:
+            check_issues.main(["--invent", "x.yaml"])
+        self.assertEqual(ctx.exception.code, 2)
+
+class WriteGuardTests24105(unittest.TestCase):
+    """#24105: state-dir mkdir and report/state writes are named
+    exit-2 errors, never tracebacks."""
+
+    def test_state_dir_under_a_file_exits_2(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            blocker = Path(td) / "blocker"
+            blocker.write_text("not a dir")
+            argv[3] = str(blocker / "state")
+            self.assertEqual(check_issues.main(argv), 2)
+
+    def test_unwritable_state_write_exits_2(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            real_write = Path.write_text
+
+            def flaky(self, *a, **kw):
+                if self.name == "state.json":
+                    raise OSError("disk full (test)")
+                return real_write(self, *a, **kw)
+
+            with patch.object(Path, "write_text", flaky):
+                self.assertEqual(check_issues.main(argv), 2)
+class InventoryValidationTests24104(unittest.TestCase):
+    """#24104: bogus override/repo class/watch and duplicate
+    overrides are named FetchErrors, never silent last-won."""
+
+    def _inv(self, overrides="", repo_lines="    class: owned\n    watch: issues\n"):
+        return (
+            "version: 1\noverrides:\n" + overrides
+            + "repos:\n  - name: acme/widgets\n" + repo_lines
+        )
+
+    def test_bogus_override_watch_rejected(self):
+        inv = self._inv("  acme/widgets:\n    watch: bogus-watch\n")
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_bogus_override_class_rejected(self):
+        inv = self._inv("  acme/widgets:\n    class: bogus-class\n")
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_duplicate_override_header_rejected(self):
+        inv = self._inv(
+            "  acme/widgets:\n    watch: inventory-only\n"
+            "  acme/widgets:\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_duplicate_override_key_rejected(self):
+        inv = self._inv(
+            "  acme/widgets:\n    watch: issues\n    watch: inventory-only\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
+    def test_bogus_repo_watch_and_duplicate_repo_key_rejected(self):
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(
+                self._inv(repo_lines="    watch: sometimes\n")
+            )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(
+                self._inv(repo_lines="    watch: issues\n    watch: issues\n")
+            )
+
+    def test_valid_override_still_wins(self):
+        inv = self._inv("  acme/widgets:\n    watch: inventory-only\n")
+        self.assertEqual(check_issues.parse_inventory(inv), [])
+
+
 if __name__ == "__main__":
     unittest.main()

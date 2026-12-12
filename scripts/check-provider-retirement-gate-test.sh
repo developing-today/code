@@ -38,4 +38,26 @@ ln -s "$tmp/real/scripts/check-provider-retirement-gate.sh" "$tmp/decoy/scripts/
 expect_status 1 'symlinked invocation searches the script tree, not the decoy tree' \
   env HOME="$tmp/nohome" XDG_CONFIG_HOME="$tmp/xdg-config" XDG_DATA_HOME="$tmp/xdg-data" XDG_STATE_HOME="$tmp/xdg-state" \
   bash "$tmp/decoy/scripts/check-provider-retirement-gate.sh" retired-one
+# Empty mktemp result must fail by name, closed (#24109): a shim
+# that prints nothing (quota-style failure) must not be redirected
+# through as an empty path.
+mkdir -p "$tmp/shims"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/shims/mktemp"
+chmod +x "$tmp/shims/mktemp"
+expect_status 2 'empty mktemp (stripped)' env PATH="$tmp/shims:$PATH" bash "$script" --config "$tmp/clean.jsonc" retired-one
+grep -q 'mktemp failed creating the stripped-config temp file' "$tmp/out"
+# Second mktemp empty: first delegates to the real mktemp.
+real_mktemp="$(command -v mktemp)"
+cat >"$tmp/shims/mktemp" <<SHIM
+#!/bin/sh
+count=0
+[ -f "$tmp/mktemp-count" ] && count=\$(cat "$tmp/mktemp-count")
+count=\$((count + 1))
+printf '%s' "\$count" >"$tmp/mktemp-count"
+if [ "\$count" -eq 1 ]; then exec "$real_mktemp" "\$@"; fi
+exit 0
+SHIM
+chmod +x "$tmp/shims/mktemp"
+expect_status 2 'empty mktemp (filtered)' env PATH="$tmp/shims:$PATH" bash "$script" --config "$tmp/clean.jsonc" retired-one
+grep -q 'mktemp failed creating the filtered-config temp file' "$tmp/out"
 echo 'check-provider-retirement-gate tests passed'
