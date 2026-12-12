@@ -109,4 +109,58 @@ const roundTrip = runTerminal(`import ${JSON.stringify(terminalDeck)}\nrestore $
 check(roundTrip.includes("FRONT: こんにちは"), "terminal restores the exchanged deck");
 check(roundTrip.includes("BOX: 1 DUE: 2"), "terminal restores personal progress without altering the deck");
 
-console.log("study verify: compiled browser and terminal hosts passed deck, miss, recall, and restore parity");
+// Source-revision oracle: each linked card keeps exact identity, reference-only exports omit quote plaintext, and retained-copy text is present only under its explicit mode.
+const quote = "the orchard ledger records spring grafts";
+const relation = (revisionId) => ({
+  format: "id.study-source-relation.v1",
+  citation_format: "id.atlas-quote.v1",
+  source: { source_id: "note-a", revision_id: revisionId },
+  provenance_id: `pub-${revisionId}`,
+  sha256: "a".repeat(64),
+  selector: { type: "TextQuoteSelector", exact_sha256: "b".repeat(64) },
+});
+const linkedDeck = {
+  v: 2,
+  cards: [
+    { id: "ref", front: "What grew in spring?", answer_mode: "reference-only", source_relation: relation("r1") },
+    { id: "copy", front: "What grew in spring?", answer_mode: "retained-copy", back: quote, source_relation: relation("r2") },
+  ],
+};
+const linkedBrowser = await WebWasmApp.instantiate(wasm, 0n);
+linkedBrowser.update(1, JSON.stringify({ kind: "submit", action_id: "import_deck", values: { deck: JSON.stringify(linkedDeck) } }));
+const browserLinkedDeck = JSON.parse(linkedBrowser.records().deck_export);
+check(
+  JSON.stringify(browserLinkedDeck) === JSON.stringify(linkedDeck),
+  "browser round-trips exact source revisions and both explicit answer modes",
+);
+check(
+  !JSON.stringify(browserLinkedDeck.cards[0]).includes(quote) && !("back" in browserLinkedDeck.cards[0]),
+  "reference-only browser export contains no quoted answer plaintext",
+);
+check(
+  browserLinkedDeck.cards[1].answer_mode === "retained-copy" && browserLinkedDeck.cards[1].back === quote,
+  "retained-copy browser export contains answer text only in the explicit copy mode",
+);
+check(
+  browserLinkedDeck.cards[0].source_relation.source.revision_id !== browserLinkedDeck.cards[1].source_relation.source.revision_id,
+  "identical prompts remain attached to distinct immutable source revisions",
+);
+
+const linkedTerminal = runTerminal(`import ${JSON.stringify(linkedDeck)}\ndeck\nquit\n`);
+const linkedTerminalLine = linkedTerminal.split("\n").find((line) => line.includes("DECK_JSON "));
+if (!linkedTerminalLine) fail("terminal host did not expose the linked deck export");
+const terminalLinkedDeck = JSON.parse(linkedTerminalLine.slice(linkedTerminalLine.indexOf("DECK_JSON ") + 10));
+check(JSON.stringify(terminalLinkedDeck) === JSON.stringify(linkedDeck), "terminal round-trips the same strict source-linked deck fixture");
+
+for (const invalidCard of [
+  { ...linkedDeck.cards[0], unexpected: true },
+  { ...linkedDeck.cards[0], source_relation: { ...relation("r1"), grant: "not authority" } },
+  { ...linkedDeck.cards[0], answer_mode: "reference-only", back: quote },
+]) {
+  const invalid = { ...linkedDeck, cards: [invalidCard] };
+  const rejected = await WebWasmApp.instantiate(wasm, 0n);
+  rejected.update(1, JSON.stringify({ kind: "submit", action_id: "import_deck", values: { deck: JSON.stringify(invalid) } }));
+  check(JSON.parse(rejected.records().deck_export).cards.length === 0, "strict source-linked schema rejects malformed and extra fields atomically");
+}
+
+console.log("study verify: compiled browser and terminal hosts passed deck, source-revision, and progress parity");
