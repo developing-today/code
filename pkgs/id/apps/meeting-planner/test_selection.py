@@ -1,6 +1,9 @@
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -114,6 +117,42 @@ class SelectionTests(unittest.TestCase):
                     create_meeting_draft(value, [MEETING_PLANNER_HANDLER], now=NOW)
                 planner.assert_not_called()
                 self.assertEqual(value, original)
+
+    def test_terminal_portable_export_contains_only_the_date_envelope(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T08:00:00-04:00"
+        result = self.run_portable(value)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        value["expires_at"] = "2099-03-08T12:00:00+00:00"
+        self.assertEqual(json.loads(result.stdout), value)
+        self.assertEqual(DateSelection.parse(json.loads(result.stdout)).selected_date.isoformat(),
+                         "2026-03-08")
+
+    def test_terminal_portable_refuses_expired_or_nonminimal_input(self):
+        extra = fixture()
+        extra["expires_at"] = "2099-03-08T12:00:00Z"
+        extra["selection"]["note_body"] = "not part of the portable format"
+        expired = fixture()
+        expired["expires_at"] = "2000-01-01T00:00:00Z"
+        for value in (expired, extra):
+            with self.subTest(value=value):
+                result = self.run_portable(value)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+
+    def run_portable(self, value):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            original = json.dumps(value, indent=2)
+            path.write_text(original, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("planner.py")),
+                 "portable", "--selection-file", str(path)],
+                capture_output=True, text=True, check=False, timeout=10,
+            )
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            return result
 
     def test_expiry_requires_timezone(self):
         value = fixture()

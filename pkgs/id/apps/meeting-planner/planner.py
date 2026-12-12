@@ -11,7 +11,10 @@ import sys
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from meeting import calendar, local_text, plan
-from selection import MEETING_PLANNER_HANDLER, create_meeting_draft
+from selection import (
+    ACTION, CONTENT_TYPE, SELECTION_VERSION, DateSelection,
+    MEETING_PLANNER_HANDLER, create_meeting_draft,
+)
 
 
 ROUTE = "/meeting-planner"
@@ -171,6 +174,8 @@ def main():
     draft.add_argument("--selection-file", required=True, help="JSON selection envelope")
     draft.add_argument("--recipient", help="explicit installed handler id when more than one matches")
     draft.add_argument("--from-zone", dest="origin", default="UTC", help="local zone used for the selected date")
+    portable = modes.add_parser("portable", help="write a validated date selection to standard output")
+    portable.add_argument("--selection-file", required=True, help="JSON selection envelope")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
     args = parser.parse_args()
@@ -181,6 +186,19 @@ def main():
             print(f"http://127.0.0.1:{server.server_port}{ROUTE}", flush=True)
             server.serve_forever()
         return
+    if args.mode == "portable":
+        try:
+            selection = DateSelection.parse(json.loads(Path(args.selection_file).read_text(encoding="utf-8")))
+        except (OSError, ValueError) as error:
+            parser.exit(2, f"{error}\n")
+        print(json.dumps({
+            "version": SELECTION_VERSION,
+            "content_type": CONTENT_TYPE,
+            "action": ACTION,
+            "selection": {"date": selection.selected_date.isoformat()},
+            "expires_at": selection.expires_at.astimezone(UTC).isoformat(),
+        }, separators=(",", ":")))
+        return
     if args.mode == "draft":
         try:
             selection = json.loads(Path(args.selection_file).read_text())
@@ -189,7 +207,7 @@ def main():
         except (OSError, ValueError) as error:
             parser.exit(2, f"{error}\n")
         if resolution.status == "portable":
-            print("No installed handler accepts this selection; keep the JSON file as the portable fallback.")
+            print("No installed handler accepts this selection. Use the portable subcommand to export it.")
         elif resolution.status == "choose-recipient":
             print("Choose a destination handler:")
             for handler in resolution.candidates:
