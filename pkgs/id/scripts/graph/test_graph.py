@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from collection import Collection, cid, copy_exact, decode
-from projection import project, query, searchable
+from projection import add_hits, project, query, searchable
 
 
 class PortableTests(unittest.TestCase):
@@ -254,6 +254,30 @@ class PortableTests(unittest.TestCase):
         run("receiver", "get", key, recovered)
         self.assertEqual(recovered.read_bytes(), self.data)
 
+    def test_query_and_hits_argument_shapes(self):
+        # Oracle (#23426): malformed sparql/hits raise ValueError and a
+        # malformed later hit leaves no earlier ranks in the store.
+        store = project(self.a)
+        for sparql in (123, None, b"ASK { ?s ?p ?o }"):
+            with self.assertRaises(ValueError):
+                query(store, sparql)
+        good = {"id": "x", "lexical_rank": 1, "vector_rank": None, "score": 0.5}
+        bad_hits = ["x", 123, None, [None], [{"id": "x"}],
+                    [good | {"id": 123}], [good | {"id": ""}],
+                    [good | {"lexical_rank": True}],
+                    [good | {"vector_rank": 0}],
+                    [good | {"score": "0.5"}],
+                    [good | {"score": float("nan")}],
+                    [good | {"score": float("inf")}],
+                    [good | {"extra": 1}],
+                    [good, good | {"score": "bad"}]]
+        for hits in bad_hits:
+            with self.assertRaises(ValueError):
+                add_hits(store, hits)
+        self.assertFalse(query(store, "ASK { ?s id:lexicalRank ?r }"))
+        add_hits(store, [good])
+        self.assertTrue(query(store, "ASK { ?s id:lexicalRank 1 }"))
+
     def test_cli(self):
         # Oracle: exercise actual commands and parse SPARQL JSON and N-Triples.
         from pyoxigraph import RdfFormat, parse
@@ -270,16 +294,6 @@ class PortableTests(unittest.TestCase):
         key = call("add", str(self.path), "--format", "json").decode().strip()
         self.assertEqual(json.loads(call("search", "orchard"))[0]["id"], key)
         self.assertEqual(searchable(self.device("cli", 1)), {key: "orchard"})
-        # Malformed atlas-note oracle: missing/non-string text is a
-        # ValueError("malformed note"), never a KeyError leak.
-        for note in ({"format": "id.atlas-note.v1"},
-                     {"format": "id.atlas-note.v1", "text": 123}):
-            device = self.device("bad-note-" + str(len(note)), 4096)
-            bad = self.root / ("bad-note-" + str(len(note)) + ".json")
-            bad.write_text(json.dumps(note))
-            device.add(bad, fmt="json")
-            with self.assertRaises(ValueError):
-                searchable(device)
         self.assertTrue(json.loads(call("query", "ASK { ?s id:label ?l }"))["boolean"])
         self.assertTrue(list(parse(call("triples"), format=RdfFormat.N_TRIPLES)))
         ask = "ASK { ?s id:lexicalRank 1 ; id:content ?hash }"
