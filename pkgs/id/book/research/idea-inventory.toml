@@ -935,12 +935,12 @@ issues = [22116]
 [[idea]]
 id = "IDEA-0065"
 title = "Catalogue regeneration discipline"
-statement = "Regenerate the capability catalogue from the host macro plus CLIENT_CATALOG_ENTRIES whenever the registry changes, rejecting duplicate rows, unclassified kinds and missing evidence links, with per-target support kept distinct from unverified."
+statement = "Regenerate the capability catalogue from the host macro plus CLIENT_CATALOG_ENTRIES whenever the registry changes, rejecting duplicate rows, unclassified kinds and missing evidence links, with per-target support kept distinct from unverified. The historical CSV validator is in place; registry-driven regeneration and execution evidence remain open."
 area = "capabilities"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "partially-landed"
 sources = ["pkgs/id/book/research/research-catalogue.md"]
 depends_on = "world_caps registry, exit proof"
 unblocks = "trustworthy capability documentation"
