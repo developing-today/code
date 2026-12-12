@@ -14,11 +14,20 @@ from pathlib import Path
 import tempfile
 
 
+BROWSE_FILE_BYTES = 4 * 1024 * 1024
+MAX_BOUNDED_FILE_BYTES = 16 * 1024 * 1024
+
+
 class Shelf:
     VERSION = 1
 
-    def __init__(self, path):
+    def __init__(self, path, *, max_file_bytes=None):
+        if max_file_bytes is not None and (
+            type(max_file_bytes) is not int or not (1 <= max_file_bytes <= MAX_BOUNDED_FILE_BYTES)
+        ):
+            raise ValueError(f"max_file_bytes must be 1 through {MAX_BOUNDED_FILE_BYTES}")
         self.path = Path(path)
+        self.max_file_bytes = max_file_bytes
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._read()  # Validate an existing file before admitting any operation.
 
@@ -64,7 +73,12 @@ class Shelf:
                 "memberships": [],
                 "tags": {},
             }
-        state = json.loads(self.path.read_text(encoding="utf-8"))
+        if self.max_file_bytes is None:
+            content = self.path.read_text(encoding="utf-8")
+        else:
+            with self.path.open("rb") as stream:
+                content = self._bounded_bytes(stream.read(self.max_file_bytes + 1)).decode("utf-8")
+        state = json.loads(content)
         if (
             not isinstance(state, dict)
             or set(state) != {"version", "collections", "citations", "memberships", "tags"}
@@ -105,13 +119,18 @@ class Shelf:
                 raise ValueError("invalid citation tag")
         return state
 
+    def _bounded_bytes(self, content):
+        if self.max_file_bytes is not None and len(content) > self.max_file_bytes:
+            raise ValueError(f"shelf exceeds {self.max_file_bytes} bytes")
+        return content
+
     def _save(self, state):
-        data = json.dumps(
+        data = self._bounded_bytes(json.dumps(
             state, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
-        )
+        ).encode("utf-8"))
         fd, temporary = tempfile.mkstemp(prefix=".shelf-", dir=self.path.parent)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            with os.fdopen(fd, "wb") as stream:
                 stream.write(data)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -267,11 +286,13 @@ def main():
     parser.add_argument("--tag")
     parser.add_argument("--after")
     parser.add_argument("--limit", type=int, default=25)
+    parser.add_argument("--max-file-bytes", type=int, default=BROWSE_FILE_BYTES,
+                        help="bound shelf input (default 4 MiB, maximum 16 MiB)")
     args = parser.parse_args()
     if not args.file.is_file():
         parser.error("expected an existing local shelf file")
     try:
-        page = Shelf(args.file).browse_ids(
+        page = Shelf(args.file, max_file_bytes=args.max_file_bytes).browse_ids(
             collection=args.collection, tag=args.tag, after=args.after, limit=args.limit,
         )
     except (OSError, ValueError) as exc:
