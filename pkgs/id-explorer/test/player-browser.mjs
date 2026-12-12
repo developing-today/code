@@ -72,6 +72,8 @@ async function exercise() {
   // Oracle: the actual 360px touch pad must change the guest's view.
   // No wall-clock assumptions about how far a timed game has progressed.
   for (const [id,key] of Object.entries({
+    "night-ferryman":"x","dockyard-dash":"w","glass-orchard":"x",
+    "tidal-abbey":"d","delta-works":"d","cistern-keep":"d",
     "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
     "emberhold":"d","bellhop-peak":"a","switchback":"w",
     "lantern-karts":"w","drift-salvage":"d",
@@ -98,7 +100,7 @@ async function exercise() {
   assert.equal((await records()).plays,1);
 
   // Oracle: a single static document plays without fetching any module,
-  // supports all nine selections and restores a checkpoint on demand.
+  // supports all selections and restores a checkpoint on demand.
   const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
   offline.setDefaultTimeout(7000);
   const documentUrl = "https://offline.test/ID-Midway.html";
@@ -116,7 +118,7 @@ async function exercise() {
   await offline.goto(documentUrl);
   await offline.waitForSelector('body[data-state="ready"]');
   const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
-  assert.equal(choices.length,9);
+  assert.deepEqual(choices.slice().sort(),[...midway.keys()].sort());
   for (const choice of choices) {
     await offline.selectOption("#games",choice);
     await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');

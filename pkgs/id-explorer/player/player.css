@@ -341,7 +341,7 @@ main:has(.keypad) #surface .screen-grid {
   border-color: #268873;
   background: #153737;
 }
-[data-midway="lantern-karts"] #keys button:nth-child(n + 6) {
+:is([data-midway="lantern-karts"], [data-midway="dockyard-dash"]) #keys button:nth-child(n + 6) {
   color: #dfbdff;
   border-color: #845aa6;
   background: #2f2046;

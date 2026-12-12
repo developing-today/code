@@ -12,7 +12,14 @@ if (process.argv.length !== 2) throw new Error("Unexpected argument " + process.
 const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");
+import { midway } from "../web/midway.mjs";
 const routes = [
+  ["night-ferryman", "xxwwwwwwdddddxssssssaaa.xxwwawwwwddddxss.ssssaaaaaaxwwwwwwdddx".replace(/[a-z]/g,(letter)=>letter+"."), "rescued", {ticks:62, rescued:5, trips:1}],
+  ["dockyard-dash", "wx"+".".repeat(17), "A", {ticks:17, a:14, b:13, a_hits:4, b_hits:4}],
+  ["glass-orchard", "xzdxzsxzdxzsxzdxz", "B", {plays:12, amber_score:2, blue_score:18}],
+  ["delta-works", "xsssdxaassxddddsx"+"z".repeat(11), "irrigated", {turn:15, works:4, ponds:2}],
+  ["tidal-abbey", "ddwwxssddwwddddss"+"wwssssddddxwwwwddddss"+"wwddddddxaassssddwwdd", "won", {room:3, bells:3, pearls:3, turns:59}],
+  ["cistern-keep", "dxsxaxwzxdxzxsxzxaxzxwxzxdxzxsxzxaxzzzzz", "survived", {night:12, rain:48, spilled:0, drawn:60}],
   ["switchback", "w"+bends.repeat(2), "finished", {stars:15, row:64}],
   ["faultline", "d".repeat(12)+"ssss"+"a".repeat(11)+"ssssawwwwwwww", "rescued", {saved:3, turns:40}],
   ["lantern-karts", "wi"+".".repeat(45), "draw", {a:72, b:72}],
@@ -75,7 +82,7 @@ async function verify([id, tape, expected, fields]) {
   web.update(1,"reset");
   assert.equal(web.snapshot(),initial);
 
-  if (id === "tide-lines") {
+  if (id === "tide-lines" || id === "glass-orchard") {
     web.update(3,"p");
     web.update(8,"p");
     web.update(8,"x");
@@ -113,6 +120,7 @@ async function verify([id, tape, expected, fields]) {
     "bytes, update + view p95", samples[Math.floor(.95*samples.length)].toFixed(3), "ms");
 }
 
+assert.deepEqual(routes.map(([id])=>id).sort(),[...midway.keys()].sort());
 for (const route of routes) {
   try { await verify(route); }
   catch (error) { console.error(route[0],error); process.exitCode=1; }
