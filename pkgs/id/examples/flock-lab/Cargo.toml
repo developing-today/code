@@ -9,10 +9,12 @@ description = "Replay a Roc steering policy on three deterministic ID simulation
 [workspace]
 
 [features]
+cpu = ["bevy_ecs/multi_threaded", "dep:bevy_tasks"]
 roc = ["live", "dep:id_roc_web_guest"]
 live = ["dep:macroquad"]
 
 [dependencies]
+bevy_tasks = { version = "=0.19.1", default-features = false, features = ["multi_threaded"], optional = true }
 id_roc_web_guest = { package = "id-study-egui", path = "../roc-egui", default-features = false, optional = true }
 macroquad = { version = "=0.4.16", default-features = false, optional = true }
 bevy_ecs = { version = "=0.19.1", default-features = false, features = ["std"] }
