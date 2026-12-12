@@ -5,7 +5,15 @@ flock step. The [browser flight](../README.md) keeps its CPU default. This
 separate page replays the checked-in [Roc plan](../../flock-roc/migration.flock).
 No guest, package dependency or CLI path changes.
 
-Serve the examples directory on localhost and open
+For a single offline page, run `bun standalone.mjs /tmp/Flight-Bench.html`
+from this directory with a fresh output name. Open the result in a browser
+that permits local scripts. It embeds the trace, kernel and benchmark host.
+The default run uses no graphics. Enable **Draw one tick per frame** for a
+separate paced run. The report includes browser frame gaps between draws
+and draw call time. The first draw has no previous timestamp. Intervals
+include browser scheduling and simulation. They do not measure scanout.
+
+For a multi-file run, serve the examples directory on localhost and open
 [the probe](http://127.0.0.1:8080/flock-view/gpu/). A regular browser may
 decline WebGPU. The same run then completes on the CPU with a reason.
 
@@ -29,9 +37,9 @@ mismatch, failure or device loss, discard the candidate. The same command is
 committed once on CPU. A new device always starts with a complete upload.
 Reject out-of-order input before it can move the checkpoint.
 
-The run has no drawing. Timings use the browser clock except the optional
+The unpaced run has no drawing. Timings use the browser clock except the optional
 GPU timestamp interval. This is an end-to-end parity probe with full readback
-each tick. It cannot establish display cadence, throughput with resident
+each tick. It cannot establish physical display latency, throughput with resident
 state or a hardware advantage from a software adapter.
 
 Design references for [#22772](https://github.com/developing-today/code/issues/22772)
@@ -49,11 +57,11 @@ cd pkgs/id/e2e
 bun install --frozen-lockfile
 bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
 cd ../examples/flock-view/gpu
-bun check.cjs
+bun check.cjs "$(mktemp -d)/Flight-Bench.html"
 ```
 
 The runner must produce eight `GPU_SAMPLE` lines, a `GPU_REPLAY_OK` line
-and two `GPU_UI_OK` lines. Each sample averages eight ticks with seed 7.
+and four `GPU_UI_OK` lines. Each sample averages eight ticks with seed 7.
 It includes the first tick and excludes adapter and pipeline setup.
 `uploadWait` includes the wait after both queue writes. `queueWait` can
 overlap the optional `gpu` timer, which spans the first pass start to the
@@ -67,6 +75,7 @@ hardware report.
 The cases include nonmultiples of both workgroup sizes, a crowded wrapped
 boundary, a 4 KiB simulated buffer limit, explicit device destruction before a
 tick and during upload, a corrupted velocity and rejection of gaps, duplicates
-and overlapping requests. The last two browser runs exercise a desktop and an
-emulated touch screen with WebGPU absent. The latter must still finish and
-produce an all-CPU report.
+and overlapping requests. The suite checks both HTTP and the offline file in desktop Chromium
+and on an emulated touch screen with WebGPU absent. The latter must still
+finish and produce an all-CPU report. The file tests also check frame timing
+and actual bird pixels.

@@ -1,9 +1,13 @@
-// No arguments. Oracle: existing Flock.step from the same seed and Roc rows.
-if (process.argv.length !== 2) throw new Error("Usage: bun check.cjs");
+// Usage: bun check.cjs NEW_FILE.html. Oracle: existing Flock.step from the same seed and Roc rows.
+if (process.argv.length !== 3 || !process.argv[2].endsWith(".html")) throw new Error("Usage: bun check.cjs NEW_FILE.html");
+const { pathToFileURL } = require("node:url");
+const { execFileSync } = require("node:child_process");
+const file = process.argv[2];
 const { chromium } = require("../../../e2e/node_modules/@playwright/test");
 const { join } = require("node:path");
 
 async function check() {
+  execFileSync(process.execPath, [join(__dirname, "standalone.mjs"), file], { stdio: "inherit" });
   const server = Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch(request) {
@@ -106,12 +110,18 @@ async function check() {
       p.disconnect();
       console.log("GPU_REPLAY_OK reduced cap, device loss twice, wrong velocity, duplicate, gap, concurrent request");
     });
-    for (const cpuOnly of [false, true]) {
-      const ui = await browser.newPage(cpuOnly ? {
+    for (const [offline, cpuOnly] of [[false, false], [false, true], [true, false], [true, true]]) {
+      const ui = await browser.newPage(cpuOnly ? { offline,
         viewport: { width: 360, height: 780 }, hasTouch: true,
-      } : {});
+      } : { offline });
       if (cpuOnly) await ui.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: undefined }));
-      await ui.goto("http://127.0.0.1:" + server.port + "/flock-view/gpu/index.html");
+      const errors = [];
+      ui.on("pageerror", error => errors.push(error.message));
+      ui.on("request", req => {
+        if (offline && !/^(file|blob):/.test(req.url())) errors.push(req.url());
+      });
+      await ui.goto(offline ? pathToFileURL(file).href : "http://127.0.0.1:" + server.port + "/flock-view/gpu/index.html");
+      if (offline) await ui.check("#preview");
       await ui.selectOption("#ticks", "8");
       await ui.selectOption("#birds", "1000");
       if (cpuOnly) await ui.tap("button");
@@ -128,7 +138,17 @@ async function check() {
       if (JSON.stringify(result) !== JSON.stringify(expected) ||
           report.count !== 1000 || report.rows.length !== 8 || report.rows.some((r, i) => r.tick !== i))
         throw new Error(JSON.stringify({ result, report }));
-      console.log("GPU_UI_OK", cpuOnly ? "touch CPU fallback" : "desktop WebGPU");
+      if (errors.length || report.preview !== offline ||
+          report.rows.filter(r => r.frame > 0).length !== (offline ? 7 : 0))
+        throw new Error("Frame timing or offline check failed " + JSON.stringify(errors));
+      if (offline) {
+        const painted = await ui.evaluate(() =>
+          document.querySelector("canvas").getContext("2d").getImageData(0, 0, 384, 384)
+            .data.some((v, i) => i % 4 === 0 && v === 144));
+        if (!painted) throw new Error("No birds drawn");
+      }
+      console.log("GPU_UI_OK", offline ? "file" : "HTTP", cpuOnly ? "touch CPU fallback" : "desktop WebGPU",
+        "frame gaps", JSON.stringify(report.rows.slice(1).map(r => r.frame)));
       await ui.close();
     }
   } finally {
