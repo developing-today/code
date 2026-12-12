@@ -53,6 +53,26 @@ class SelectionTests(unittest.TestCase):
         chosen = resolve_handler(selection, two, "calendar-copy")
         self.assertEqual(chosen.recipient.id, "calendar-copy")
 
+    def test_removed_recipient_does_not_fall_back_to_a_different_handler(self):
+        value = fixture()
+        original = json.loads(json.dumps(value))
+        alternative = Handler("calendar-copy", (CONTENT_TYPE,), (ACTION,))
+        both = [MEETING_PLANNER_HANDLER, alternative]
+        selection = DateSelection.parse(value, now=NOW)
+        preview = resolve_handler(selection, both, recipient=MEETING_PLANNER_HANDLER.id)
+        self.assertEqual(preview.recipient, MEETING_PLANNER_HANDLER)
+
+        with self.assertRaisesRegex(ValueError, "Choose one of the listed handlers"):
+            create_meeting_draft(value, [alternative], recipient=preview.recipient.id, now=NOW)
+        self.assertEqual(value, original)
+
+        resolution, draft = create_meeting_draft(
+            value, [alternative], recipient=alternative.id, now=NOW)
+        self.assertEqual(resolution.recipient, alternative)
+        self.assertEqual(draft.recipient, alternative.id)
+        self.assertEqual(draft.selected_date, selection.selected_date)
+        self.assertEqual(value, original)
+
     def test_cancel_closes_only_local_draft_and_keeps_source_selection(self):
         value = fixture()
         original = json.loads(json.dumps(value))
