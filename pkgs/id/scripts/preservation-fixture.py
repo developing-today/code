@@ -280,7 +280,7 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
                     errors.append(f"invalid sha256 for {component_id}: {rel}")
                     component_ok = False
                     continue
-                if path.is_symlink() or not path.is_file():
+                if path.is_symlink() or (path.exists() and not path.is_file()):
                     errors.append(f"component path is not a regular file: {component_id} ({rel})")
                     component_ok = False
                     continue
