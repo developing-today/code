@@ -14,11 +14,12 @@ test("vendored Datastar morph preserves repeated session cards on reorder", asyn
   await page.setContent(`<script src="${ORIGIN}/morph.js"></script><div id="attn-queues">${before.queues}</div><div id="attn-sessions">${before.sessions}</div>`);
   // Directly apply the fragment through Datastar's real watcher. The plugin
   // does the actual morph with the vendored asset; no replacement mock.
+  const patchHtml = await page.evaluate(async (origin) => await (await fetch(`${origin}/patch`)).text(), ORIGIN);
   await page.evaluate((html) => {
     document.dispatchEvent(new CustomEvent("datastar-fetch", {
       detail: { type: "datastar-patch-elements", el: document.body, argsRaw: { selector: "#attn-sessions", mode: "outer", elements: html } },
     }));
-  }, `<div id="attn-sessions">${after.sessions}</div>`);
+  }, patchHtml);
   await expect(page.locator("#attn-queues .card[id]")).toHaveCount(2);
   await expect(page.locator("#attn-sessions .card[id]")).toHaveCount(2);
   const queueIds = await page.locator("#attn-queues .card[id]").evaluateAll((els) => els.map((el) => el.id));

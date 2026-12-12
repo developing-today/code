@@ -12,7 +12,7 @@ describe("occurrence-scoped card DOM ids", () => {
     expect(drewId).not.toBe(allId);
     expect(rendered.queues).toContain(`id="${drewId}"`);
     expect(rendered.sessions).toContain(`id="${allId}"`);
-    expect(rendered.queues).toContain('name="objectRef" value="session:runtime/session:A"');
+    expect(rendered.queues).toContain('data-object="session:runtime/session:A"');
     expect(rendered.sessions).toContain("session:runtime/session:A");
   });
 
