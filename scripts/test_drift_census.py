@@ -205,6 +205,23 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                     request.assert_not_called()
                     self.assertFalse(output.exists())
 
+    def test_snapshot_rejects_duplicate_in_service_worker_names(self):
+        # #24106: a duplicated in-service name must fail closed, not
+        # silently overwrite the first probe in observed/diagnostics.
+        workers = [
+            {"name": "one", "state": "in service"},
+            {"name": "one", "state": "in service"},
+        ]
+        with patch.object(
+            snapshot,
+            "_active_revision_details",
+            return_value=("a" * 40, "diag"),
+        ):
+            with self.assertRaisesRegex(ValueError, "duplicate in-service"):
+                snapshot.observe_workers(
+                    workers, "0" * 32, "test-token", diagnostics={}
+                )
+
     def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
         version_id = "12345678-1234-1234-1234-123456789abc"
         requests = []
