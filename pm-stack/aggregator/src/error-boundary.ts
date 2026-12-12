@@ -24,16 +24,20 @@ export function isApiPath(path: string): boolean {
   return path.startsWith("/api/");
 }
 
-function pageResponse(
+/** Styled page response for error/unavailable pages (#23528, #23535):
+ *  layout() when provenance is available, bare fragment otherwise or
+ *  if layout rendering itself fails — never throws. */
+export function styledPageResponse(
   title: string,
   fragment: string,
   status: number,
   provenance?: Provenance,
+  active = "/",
 ): Response {
   let body = fragment;
   if (provenance) {
     try {
-      body = layout(title, fragment, provenance, "/");
+      body = layout(title, fragment, provenance, active);
     } catch {
       body = fragment;
     }
@@ -53,7 +57,7 @@ export function notFoundResponse(path: string, provenance?: Provenance): Respons
       headers: { "content-type": "application/json; charset=utf-8" },
     });
   }
-  return pageResponse(
+  return styledPageResponse(
     "Not found",
     `<h1>Not found</h1><p class="muted">no page at <code>${esc(path)}</code></p>`,
     404,
@@ -71,7 +75,7 @@ export function errorBoundaryResponse(path: string, err: unknown, provenance?: P
       headers: { "content-type": "application/json; charset=utf-8" },
     });
   }
-  return pageResponse(
+  return styledPageResponse(
     "Something went wrong",
     `<h1>Something went wrong</h1><p class="muted">this page failed to render — the failure is recorded, and other pages are unaffected. <a href="/health">health</a></p>`,
     500,
