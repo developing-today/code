@@ -74,6 +74,9 @@ export const MAX_FORM_ITEMS = 64;
 export const MAX_FORM_BYTES = 8 * 1024;
 /** `MAX_EVENT_BYTES`: one form answer is one capability event. */
 export const MAX_FORM_RESPONSE_BYTES = 1024 * 1024;
+/** Keep a single browser draft small enough for synchronous local storage. */
+export const MAX_FORM_DRAFT_BYTES = 16 * 1024;
+const FORM_DRAFT_PREFIX = "id-world-form-draft:v1:";
 
 function safeFormText(value: string): boolean {
   // Mirrors Rust `safe_form_text`: non-blank and free of control characters.
@@ -303,6 +306,8 @@ export type FormPresenterOptions = {
   manifest?: FormInputManifest;
   /** Deliver one validated frame; returns false when the socket is not open. */
   send: (frame: FormResultFrame) => boolean;
+  /** Override the browser's localStorage (or pass null to disable persistence). */
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
 };
 
 export type FormPresenter = {
@@ -347,7 +352,10 @@ function parseStatus(status: unknown): NormalizedStatus | null {
  */
 export function createFormPresenter(root: HTMLElement, options: FormPresenterOptions): FormPresenter {
   const manifest = options.manifest ?? BROWSER_FORM_INPUT_MANIFEST;
+  const storage = options.storage === undefined ? browserLocalStorage() : options.storage;
   let active: FormSurface | null = null;
+  let restoredValues: Record<string, string | number | boolean | null> = {};
+  let storedMismatch: FormSurface | null = null;
   let pendingRevision: {
     previous: FormSurface;
     next: FormSurface;
@@ -368,8 +376,10 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       if (surface === null || surface === undefined) {
         // A non-form view replaced the form; clear only if we were rendering
         // one, so an ordinary screen/text redraw is left untouched.
-        if (active === null && pendingRevision === null) return false;
+        if (active === null && pendingRevision === null && storedMismatch === null) return false;
         active = null;
+        restoredValues = {};
+        storedMismatch = null;
         pendingRevision = null;
         retryAlias = null;
         clear();
@@ -379,6 +389,8 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         // Untrusted manifest or invalid document: render no actionable
         // widget, only the escape-free text projection.
         active = null;
+        restoredValues = {};
+        storedMismatch = null;
         retryAlias = null;
         clear();
         if (surface && typeof surface === "object") {
@@ -390,6 +402,12 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         return false;
       }
       let form = surface as FormSurface;
+      if (storedMismatch?.form_id === form.form_id) {
+        storedMismatch = form;
+        renderStoredDraftWarning(form);
+        return false;
+      }
+      if (storedMismatch) storedMismatch = null;
       if (pendingRevision && pendingRevision.next.form_id === form.form_id) {
         if (formRevision(form) > formRevision(pendingRevision.next)) pendingRevision.next = form;
         renderRevisionWarning();
@@ -418,7 +436,17 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         active = { ...active, presentation_token: form.presentation_token };
         return true;
       }
+      const saved = readStoredDraft(form);
+      if (saved.kind === "mismatch") {
+        active = null;
+        retryAlias = null;
+        storedMismatch = form;
+        renderStoredDraftWarning(form);
+        return false;
+      }
       active = form;
+      storedMismatch = null;
+      restoredValues = saved.kind === "match" ? saved.values : {};
       render();
       return true;
     },
@@ -429,12 +457,15 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         return { ...accepted, closed: true };
       }
       if (parsed.ok) {
+        clearStoredDraft(active);
         active = null;
+        restoredValues = {};
         retryAlias = null;
         clear();
         return { accepted: true, rejected: false, closed: true };
       }
       if (parsed.presentation_token) {
+        restoredValues = collect(active);
         const previous = active.presentation_token ?? null;
         if (previous !== null) {
           const viewToken =
@@ -448,6 +479,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         return { accepted: false, rejected: true, closed: false };
       }
       active = null;
+      restoredValues = {};
       retryAlias = null;
       clear();
       return { accepted: false, rejected: false, closed: true };
@@ -552,6 +584,10 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         control = input;
       }
       control.setAttribute("data-world-form-field", field.id);
+      const saved = restoredValues[field.id];
+      if (saved !== undefined) control.value = saved === null ? "" : String(saved);
+      control.addEventListener("input", saveCurrentDraft);
+      control.addEventListener("change", saveCurrentDraft);
       control.addEventListener("change", updateBranchVisibility);
       row.append(control);
       container.append(row);
@@ -569,13 +605,20 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       button.addEventListener("click", () => {
         const current: FormSurface = active && active.form_id === form.form_id ? active : form;
         const frame = formResultFrame(current, action.id, collect(current));
-        if (frame) options.send(frame);
+        if (frame && options.send(frame) && kind === "cancel") clearStoredDraft(current);
       });
       actions.append(button);
     }
     container.append(actions);
     root.replaceChildren(container);
+    saveCurrentDraft();
     updateBranchVisibility();
+
+    function saveCurrentDraft(): void {
+      if (active?.form_id !== form.form_id || storedMismatch) return;
+      restoredValues = collect(form);
+      writeStoredDraft(form, restoredValues);
+    }
 
     function updateBranchVisibility(): void {
       const answers = collect(form);
@@ -611,6 +654,85 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     root.replaceChildren(warning);
   }
 
+  function renderStoredDraftWarning(form: FormSurface): void {
+    const draft = readRawStoredDraft(storage, formDraftStorageKey(form.form_id));
+    if (!draft) {
+      storedMismatch = null;
+      active = form;
+      restoredValues = {};
+      render();
+      return;
+    }
+    const warning = document.createElement("section");
+    warning.setAttribute("data-world-form-revision-warning", "true");
+    const message = document.createElement("p");
+    message.textContent = `A saved draft belongs to form revision ${draft.revision}. This form is revision ${formRevision(form)}. The saved answers will not be used with this definition.`;
+    const restart = document.createElement("button");
+    restart.type = "button";
+    restart.setAttribute("data-world-form-restart", "true");
+    restart.textContent = `Discard saved draft and restart with revision ${formRevision(form)}`;
+    restart.addEventListener("click", () => {
+      clearStoredDraft(form);
+      storedMismatch = null;
+      restoredValues = {};
+      active = form;
+      render();
+    });
+    warning.append(message, restart);
+    root.replaceChildren(warning);
+  }
+
+  function writeStoredDraft(
+    form: FormSurface,
+    values: Record<string, string | number | boolean | null>,
+  ): void {
+    if (!storage) return;
+    const record = {
+      version: 1,
+      form_id: form.form_id,
+      revision: formRevision(form),
+      definition: formDefinitionKey(form),
+      values,
+    };
+    try {
+      const encoded = JSON.stringify(record);
+      if (new TextEncoder().encode(encoded).length > MAX_FORM_DRAFT_BYTES) {
+        clearStoredDraft(form);
+        return;
+      }
+      storage.setItem(formDraftStorageKey(form.form_id), encoded);
+    } catch {
+      // Storage can be disabled or full; the in-memory form remains usable.
+    }
+  }
+
+  function readStoredDraft(form: FormSurface):
+    | { kind: "none" }
+    | { kind: "mismatch" }
+    | { kind: "match"; values: Record<string, string | number | boolean | null> } {
+    const record = readRawStoredDraft(storage, formDraftStorageKey(form.form_id));
+    if (!record) return { kind: "none" };
+    if (record.revision !== formRevision(form) || record.definition !== formDefinitionKey(form))
+      return { kind: "mismatch" };
+    const values: Record<string, string | number | boolean | null> = {};
+    for (const field of form.fields) {
+      if (!fieldVisible(form, field.id, values) || !Object.hasOwn(record.values, field.id)) continue;
+      const value = record.values[field.id];
+      if (value === null && !field.required) values[field.id] = null;
+      else if (validFieldValue(field, value)) values[field.id] = value as string | number | boolean;
+    }
+    return { kind: "match", values };
+  }
+
+  function clearStoredDraft(form: FormSurface | null): void {
+    if (!form || !storage) return;
+    try {
+      storage.removeItem(formDraftStorageKey(form.form_id));
+    } catch {
+      // Storage can be disabled; clearing the in-memory state still works.
+    }
+  }
+
   function fieldVisible(
     form: FormSurface,
     fieldId: string,
@@ -641,5 +763,49 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     });
   }
 
+  function formDraftStorageKey(formId: string): string {
+    return `${FORM_DRAFT_PREFIX}${formId}`;
+  }
+
   return presenter;
+}
+
+type RawFormDraft = { revision: number; definition: string; values: Record<string, unknown> };
+
+function readRawStoredDraft(storage: Pick<Storage, "getItem"> | null, key: string): RawFormDraft | null {
+  if (!storage) return null;
+  try {
+    const encoded = storage.getItem(key);
+    if (!encoded || new TextEncoder().encode(encoded).length > MAX_FORM_DRAFT_BYTES) return null;
+    const raw: unknown = JSON.parse(encoded);
+    if (!raw || typeof raw !== "object") return null;
+    const value = raw as Record<string, unknown>;
+    if (
+      value.version !== 1 ||
+      typeof value.form_id !== "string" ||
+      key !== `${FORM_DRAFT_PREFIX}${value.form_id}` ||
+      !Number.isInteger(value.revision) ||
+      (value.revision as number) < 1 ||
+      typeof value.definition !== "string" ||
+      !value.values ||
+      typeof value.values !== "object" ||
+      Array.isArray(value.values)
+    )
+      return null;
+    return {
+      revision: value.revision as number,
+      definition: value.definition,
+      values: value.values as Record<string, unknown>,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function browserLocalStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
 }
