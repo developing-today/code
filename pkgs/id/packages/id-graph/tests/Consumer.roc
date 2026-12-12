@@ -43,3 +43,18 @@ expect {
     }
     is_removal and is_reset
 }
+
+expect match Graph.decode_batch(query, [RowAdded([5]), RowRemoved("row-5")]) {
+    Ok(BatchDeltas([Added(row), Removed(id)])) => row.score == 5 and id == "row-5"
+    _ => Bool.False
+}
+
+expect match Graph.decode_batch(query, [RowAdded([5]), RowAdded([])]) {
+    Err(InvalidRow) => Bool.True
+    _ => Bool.False
+}
+
+expect match Graph.decode_batch(query, [RowAdded([]), Reset, RowAdded([5])]) {
+    Ok(BatchResetRequired) => Bool.True
+    _ => Bool.False
+}
