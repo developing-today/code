@@ -1,4 +1,4 @@
-import { csv, json, maxBytes, parse, select } from "./table.mjs";
+import { csv, csvIssue, json, maxBytes, parse, select } from "./table.mjs";
 
 const $ = id => document.getElementById(id);
 const pageSize = 25;
@@ -69,7 +69,7 @@ $("clear").onclick = () => {
   source = table = result = null;
   show(null);
   $("find").value = "";
-  for (const id of ["name", "source", "size", "columns", "summary", "range"]) $(id).replaceChildren();
+  for (const id of ["name", "source", "size", "columns", "summary", "range", "csv-note"]) $(id).replaceChildren();
   for (const tag of ["thead", "tbody"]) document.querySelector(tag).replaceChildren();
   $("open").focus();
 };
@@ -111,7 +111,11 @@ function filter() {
   $("summary").textContent = !columns.length ? "Choose at least one column." :
     !n ? "No matches. Try a different search." :
     label(n, "row") + " to download" + (result.duplicates ? " · " + label(result.duplicates, "duplicate") + " removed" : "");
-  $("csv").disabled = $("json").disabled = !n;
+  const issue = n ? csvIssue(result) : "";
+  $("csv-note").textContent = issue;
+  $("csv-note").hidden = !issue;
+  $("csv").disabled = !n || !!issue;
+  $("json").disabled = !n;
   $("scroll").hidden = !n;
   page = 0;
   draw();
