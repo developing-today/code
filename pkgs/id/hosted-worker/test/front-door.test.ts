@@ -1199,3 +1199,52 @@ test("world session service is not reached for an inactive binding", async () =>
   assert.equal(forwarded, 0);
   assert.equal(calls.stub, 0);
 });
+
+function lifecycleWorldEnv(tenantState: string) {
+  const forwarded: string[] = [];
+  const { env, calls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: tenantState,
+      tenant_jurisdiction: "us",
+    })),
+  );
+  const worldEnv = Object.assign(env, {
+    WORLD_SESSION_SERVICE: {
+      async fetch(request: Request): Promise<Response> {
+        forwarded.push(`${request.method} ${new URL(request.url).pathname}`);
+        return new Response("world service");
+      },
+    },
+    WORLD_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE,
+  });
+  return { worldEnv, calls, forwarded };
+}
+
+test("HTTPS world session fallback keeps lifecycle reads open but gates mutations", async () => {
+  for (const tenantState of ["suspended", "export_only"]) {
+    const { worldEnv, calls, forwarded } = lifecycleWorldEnv(tenantState);
+    for (const method of ["POST", "DELETE"] as const) {
+      const response = await worker.fetch(
+        front(`/id/session/${tenantState}`, { method, body: method === "POST" ? "batch" : undefined }),
+        worldEnv,
+      );
+      assert.equal(response.status, 403, `${tenantState} blocks ${method}`);
+    }
+    const stream = await worker.fetch(front(`/id/session/${tenantState}/stream`), worldEnv);
+    assert.equal(stream.status, 200, `${tenantState} preserves read-only SSE`);
+    assert.deepEqual(forwarded, [`GET /id/session/${tenantState}/stream`]);
+    assert.equal(calls.stub, 0);
+  }
+
+  const deleting = lifecycleWorldEnv("deleted");
+  const refused = await worker.fetch(front("/id/session/deleted/stream"), deleting.worldEnv);
+  assert.equal(refused.status, 403, "deleting tenants refuse even fallback reads");
+  assert.deepEqual(deleting.forwarded, []);
+  assert.equal(deleting.calls.stub, 0);
+});
