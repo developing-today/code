@@ -51,7 +51,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
             "--birds" => opts.birds = value.parse()?,
             "--ticks" => opts.ticks = value.parse()?,
             "--seed" => opts.seed = value.parse()?,
-            "--workers" => opts.workers=Some(value.parse()?),
+            "--workers" => opts.workers = Some(value.parse()?),
             "--wasm" => opts.wasm = Some(value),
             "--plan" => opts.policy = Some(value),
             "--record" => opts.record = Some(value),
@@ -84,7 +84,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
             "a live Wasm policy supplies its own tick stream, omit --ticks and --plan".into(),
         );
     }
-    if opts.workers.is_some_and(|n| !matches!(n,1|2|4)) {
+    if opts.workers.is_some_and(|n| !matches!(n, 1 | 2 | 4)) {
         return Err("workers must be 1, 2 or 4".into());
     }
     Ok(opts)
@@ -193,13 +193,13 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut args = std::env::args().skip(1).peekable();
-    #[cfg(feature="cpu")]
-    if args.next_if(|arg|arg=="--sample").is_some() {
+    #[cfg(feature = "cpu")]
+    if args.next_if(|arg| arg == "--sample").is_some() {
         return hosts::matched::sample(args.collect());
     }
     let live = args.next_if(|arg| arg == "--live").is_some();
     let opts = parse(args)?;
-    if opts.workers.is_some() && (!live || !cfg!(feature="cpu")) {
+    if opts.workers.is_some() && (!live || !cfg!(feature = "cpu")) {
         return Err("use --features live,cpu and --live with --workers".into());
     }
     if opts.wasm.is_some() && (!live || !cfg!(feature = "roc")) {

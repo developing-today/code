@@ -62,44 +62,55 @@ fn label(s: &str, x: f32, y: f32, size: f32, color: Color) {
 /// Keep the default host and its recorded baselines available without CPU tuning.
 enum Engine {
     Original(Host),
-    #[cfg(feature="cpu")]
+    #[cfg(feature = "cpu")]
     Tuned(crate::hosts::matched::Trial),
 }
 
 impl Engine {
     fn new(backend: Backend, state: crate::model::State, _workers: Option<usize>) -> Self {
-        let host = Host::new(backend,state);
-        #[cfg(feature="cpu")]
-        if let Some(n)=_workers {
-            return Self::Tuned(crate::hosts::matched::Trial::prepare(host, n>1 && backend!=Backend::Packed));
+        let host = Host::new(backend, state);
+        #[cfg(feature = "cpu")]
+        if let Some(n) = _workers {
+            return Self::Tuned(crate::hosts::matched::Trial::prepare(
+                host,
+                n > 1 && backend != Backend::Packed,
+            ));
         }
         Self::Original(host)
     }
 
-    fn host(&mut self)-> &mut Host {
+    fn host(&mut self) -> &mut Host {
         match self {
-            Self::Original(h)=>h,
-            #[cfg(feature="cpu")]
-            Self::Tuned(t)=> &mut t.host,
+            Self::Original(h) => h,
+            #[cfg(feature = "cpu")]
+            Self::Tuned(t) => &mut t.host,
         }
     }
 
-    fn advance(&mut self,grid:&mut Grid, rule:Rule)->crate::Result<()> {
+    fn advance(&mut self, grid: &mut Grid, rule: Rule) -> crate::Result<()> {
         match self {
-            Self::Original(h)=>h.tick(grid,rule),
-            #[cfg(feature="cpu")]
-            Self::Tuned(t)=> {t.tick(grid,rule)?;}
+            Self::Original(h) => h.tick(grid, rule),
+            #[cfg(feature = "cpu")]
+            Self::Tuned(t) => {
+                t.tick(grid, rule)?;
+            }
         }
         Ok(())
     }
 }
 
 async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
-    #[cfg(feature="cpu")]
-    if let Some(n)=opts.workers { crate::hosts::matched::warm(n,Backend::Bevy)?; }
+    #[cfg(feature = "cpu")]
+    if let Some(n) = opts.workers {
+        crate::hosts::matched::warm(n, Backend::Bevy)?;
+    }
     let mut grid = Grid::new(opts.birds);
     let mut backend = opts.backend.unwrap_or(Backend::Bevy);
-    let mut engine = Engine::new(backend, initial(opts.birds, opts.seed, grid.side()), opts.workers);
+    let mut engine = Engine::new(
+        backend,
+        initial(opts.birds, opts.seed, grid.side()),
+        opts.workers,
+    );
     let mut tick = 0usize;
     let mut paused = false;
     let mut due = 0.0_f32;
@@ -121,7 +132,11 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             paused = !paused;
         }
         if is_key_pressed(KeyCode::R) {
-            engine = Engine::new(backend, initial(opts.birds, opts.seed, grid.side()), opts.workers);
+            engine = Engine::new(
+                backend,
+                initial(opts.birds, opts.seed, grid.side()),
+                opts.workers,
+            );
             #[cfg(feature = "roc")]
             if let Some(pilot) = &mut flight.pilot {
                 pilot.reset()?;

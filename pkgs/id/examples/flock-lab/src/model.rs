@@ -150,17 +150,24 @@ impl Grid {
     }
 
     pub fn resolve(&mut self) {
-        self.fields.iter_mut().enumerate().for_each(Self::resolver(&self.cells,self.width));
+        self.fields
+            .iter_mut()
+            .enumerate()
+            .for_each(Self::resolver(&self.cells, self.width));
     }
 
-    #[cfg(feature="cpu")]
+    #[cfg(feature = "cpu")]
     pub fn resolve_parallel(&mut self) {
         use rayon::prelude::*;
-        self.fields.par_iter_mut().enumerate().with_min_len(512).for_each(Self::resolver(&self.cells,self.width));
+        self.fields
+            .par_iter_mut()
+            .enumerate()
+            .with_min_len(512)
+            .for_each(Self::resolver(&self.cells, self.width));
     }
 
-    fn resolver(cells: &[Moment], w:i32) -> impl Fn((usize,&mut Field)) + Sync + '_ {
-        move |(i,field)| {
+    fn resolver(cells: &[Moment], w: i32) -> impl Fn((usize, &mut Field)) + Sync + '_ {
+        move |(i, field)| {
             let cell = cells[i];
             if cell.n == 0 {
                 return; // No bird can sample this field in the current tick.
