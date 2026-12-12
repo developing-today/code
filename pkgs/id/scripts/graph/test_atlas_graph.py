@@ -69,6 +69,15 @@ class GraphSearchTest(unittest.TestCase):
                           {None: "car"}, {"a": b"car"}]:
             with self.assertRaises(ValueError):
                 atlas_graph.search(documents, "car")
+        # Oracle (#23444): binary/embed are validated up front like every
+        # other boundary — ValueError, never a TypeError leak from calling
+        # a non-callable embed, and never silently ignored on empty input.
+        for kwargs in [{"binary": 123}, {"binary": b"atlas"}, {"binary": ""},
+                       {"binary": "a\0b"}, {"embed": 123}, {"embed": "x"}]:
+            with self.assertRaises(ValueError):
+                atlas_graph.search({"a": "car"}, "car", **kwargs)
+            with self.assertRaises(ValueError):
+                atlas_graph.search({}, "car", **kwargs)
 
     def test_real_atlas_notes_index(self):
         # Oracle: inspect the actual provider's SQLite projection. Fake only
