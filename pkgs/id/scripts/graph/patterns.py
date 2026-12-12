@@ -1,0 +1,137 @@
+"""Read-only, single-hop property graph over indexed immutable descriptors."""
+
+from functools import lru_cache
+
+from collection import decode, digest, encode, validate
+
+# Structural fields are never shadowed by user-defined assertions.
+STRUCTURAL = frozenset({
+    "id", "kind", "label", "format", "hash", "size", "sources",
+    "from", "relation", "to", "note", "undirected", "subject", "key", "value",
+})
+
+
+class _Reader:
+    def __init__(self, collection):
+        self.db = collection.db
+        self.remaining = 100000
+        self.bytes = 64 << 20
+
+    def read(self, row):
+        self.remaining -= 1
+        if self.remaining < 0:
+            raise ValueError("graph read exceeds 100000 descriptor visits")
+        if row is None:
+            raise ValueError("unknown object")
+        key, raw = row
+        self.bytes -= len(raw)
+        if self.bytes < 0:
+            raise ValueError("graph read exceeds 64 MiB")
+        obj = decode(raw)
+        if validate(obj) != key:
+            raise ValueError("descriptor digest mismatch")
+        return obj
+
+    def get(self, key):
+        return self.read(self.db.execute(
+            "SELECT id,descriptor FROM objects WHERE id=?", (key,)).fetchone())
+
+    def properties(self, subject, name=None):
+        sql = """SELECT id,descriptor FROM objects
+                 WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
+                   AND json_extract(CAST(descriptor AS TEXT), '$.subject')=?"""
+        params = [subject]
+        if name is not None and "\0" not in name:
+            sql += " AND json_extract(CAST(descriptor AS TEXT), '$.key')=?"
+            params.append(name)
+        for row in self.db.execute(sql, params):
+            prop = self.read(row)
+            # Some SQLite versions trim JSON strings at an embedded NUL.
+            if name is None or prop["key"] == name:
+                yield {"id": row[0], **prop}
+
+
+def show(collection, key):
+    """One ID, its structural fields and all direct assertions with their IDs."""
+    digest(key)
+    reader = _Reader(collection)
+    result = {"id": key, **reader.get(key)}
+    result["properties"] = sorted(reader.properties(key), key=lambda p: (p["key"], p["id"]))
+    return result
+
+
+def candidates(pattern, reverse):
+    """Only structural keys vary the fixed SQL. Every user value is bound."""
+    sql = """SELECT id,descriptor FROM objects
+             WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'"""
+    params = []
+    source, target = ((pattern.right, pattern.left) if reverse else (pattern.left, pattern.right))
+    columns = {
+        source: "json_extract(CAST(descriptor AS TEXT), '$.from')",
+        target: "json_extract(CAST(descriptor AS TEXT), '$.to')",
+        pattern.edge: "id",
+    }
+    for name, field, value in pattern.filters:
+        if field == "id":
+            sql += " AND " + columns[name] + "=?"
+            params.append(value)
+    if pattern.relation is not None and "\0" not in pattern.relation:
+        sql += " AND json_extract(CAST(descriptor AS TEXT), '$.relation')=?"
+        params.append(pattern.relation)
+    return sql, params
+
+
+def match(collection, pattern):
+    """Bind rows in each permitted orientation. Keep parallel IDs distinct."""
+    reader = _Reader(collection)
+    get = lru_cache(maxsize=256)(reader.get)
+
+    def field(key, name):
+        if name == "id":
+            return key
+        if name in STRUCTURAL:
+            obj = get(key)
+            if name == "undirected" and obj["kind"] == "link":
+                return obj.get(name, False)
+            return obj.get(name)
+        values = [p["value"] for p in reader.properties(key, name.removeprefix("prop:"))]
+        if not values:
+            return None
+        return values[0] if len(values) == 1 else sorted(values, key=encode)
+
+    def equal(actual, expected):
+        options = actual if isinstance(actual, list) else [actual]
+        return any(type(v) is type(expected) and v == expected for v in options)
+
+    rows = []
+    remaining = 8 << 20
+    orientations = {"in": [True], "out": [False]}.get(pattern.direction, [False, True])
+    for reverse in orientations:
+        for row in reader.db.execute(*candidates(pattern, reverse)):
+            edge = reader.read(row)
+            if pattern.relation is not None and edge["relation"] != pattern.relation:
+                continue
+            symmetric = edge.get("undirected", False)
+            if (pattern.direction == "undirected" and not symmetric
+                    or pattern.direction in ("out", "in") and symmetric):
+                continue
+            left, right = edge["from"], edge["to"]
+            if reverse:
+                if left == right and len(orientations) == 2:
+                    continue
+                left, right = right, left
+            ids = {pattern.left: left, pattern.edge: row[0], pattern.right: right}
+            if not all(equal(field(ids[var], name), value)
+                       for var, name, value in pattern.filters):
+                continue
+            result = {}
+            for var, name in pattern.returns:
+                value = field(ids[var], name)
+                remaining -= len(encode(value)) + len(encode(f"{var}.{name}")) + 4
+                if remaining < 0:
+                    raise ValueError("MATCH output exceeds 8 MiB")
+                result[f"{var}.{name}"] = value
+            rows.append(result)
+            if len(rows) == pattern.limit:
+                return rows
+    return rows

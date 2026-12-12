@@ -1,0 +1,32 @@
+import { profiles } from "./profiles.mjs";
+
+const base = "/try/platforms/";
+export const platforms = profiles.map(p => {
+  const asset = new URL(p.download || p.file, "https://id.invalid"+base).pathname;
+  const commands = p.command ? [{
+    title:"Native launch",
+    markdown:"Run from the repository root with the compiled binary and guest present. Adjust the executable path for a custom target directory.\n\n`"+p.command+"`",
+  }] : [];
+  if (p.type === "world" || p.type === "protocol") {
+    commands.push({
+      title:"Run the downloaded world",
+      markdown:[
+        "Use a local ID build with world support. From the download directory with ID_WORLD_ADMIN_TOKEN set in the environment, run",
+        "`id serve --world --world-module "+p.file+"`",
+        "The server runs the Plaza module. Each shell supplies its own presentation and transport.",
+        "To join from a compiled shell, set NODE_ID and CAPABILITY to your world connection details.",
+        "`id-tui-shell --node \"$NODE_ID\" --capability \"$CAPABILITY\"`",
+        "`id-native-shell --node \"$NODE_ID\" --capability \"$CAPABILITY\"`",
+      ].join("\n"),
+    });
+  }
+  return {
+    id:p.id, namespace:"id", name:p.id, title:p.title, kind:"platform", version:"Bundled",
+    description:p.description, audience:"App developers and testers",
+    launch:base+(p.launch || "?id="+p.id), asset, filename:asset.split("/").pop().replace(/\.download$/,""),
+    featured:false, image:"", video:"", topology:"local", shards:1, capacity:1,
+    platforms:["Web",p.target], required:["WebAssembly",...(["flock","trail"].includes(p.type) ? ["Canvas"] : [])],
+    optional:[], degraded:p.instructions,
+    pages:[{title:"Running this example",markdown:p.instructions+"\n\nSource in `pkgs/id/"+p.path+"`."},...commands],
+  };
+});

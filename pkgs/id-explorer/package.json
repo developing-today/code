@@ -1,5 +1,6 @@
 {
   "dependencies": {
+    "@simplewebauthn/server": "14.2.0",
     "@cloudflare/containers": "^0.3.7"
   },
   "devDependencies": {

@@ -10,7 +10,8 @@ import tempfile
 from urllib.parse import urlsplit
 
 from collection import (
-    CHUNK, MAGIC, MAX_HEADER, MAX_PACK, cid, copy_exact, decode, digest, encode, inventory,
+    CHUNK, MAGIC, MAGIC_V2, MAX_HEADER, MAX_PACK, cid, copy_exact, decode, digest, encode, inventory,
+    pack_magic,
 )
 
 
@@ -97,7 +98,7 @@ def _manifest(objects):
     header = encode({"objects": objects, "full": False})
     if len(header) > MAX_HEADER:
         raise ValueError("pack header too large")
-    return MAGIC + len(header).to_bytes(4, "big") + header
+    return pack_magic(objects) + len(header).to_bytes(4, "big") + header
 
 
 def _sizes(objects, full):
@@ -126,7 +127,8 @@ def publish(collection, bucket, full=False) -> str:
 
 def _fetch_manifest(bucket, pin):
     with bucket.get("pack-" + digest(pin)) as src:
-        if src.read(len(MAGIC)) != MAGIC:
+        magic = src.read(len(MAGIC))
+        if magic not in (MAGIC, MAGIC_V2):
             raise ValueError("unknown graph pack")
         encoded_length = src.read(4)
         length = int.from_bytes(encoded_length, "big")
@@ -137,13 +139,16 @@ def _fetch_manifest(bucket, pin):
         if src.read(1):
             raise ValueError("trailing data in reference pack")
     raw = data.getvalue()
-    if cid(MAGIC + encoded_length + raw) != pin:
+    if cid(magic + encoded_length + raw) != pin:
         raise ValueError("manifest digest mismatch")
     header = decode(raw)
     if (not isinstance(header, dict) or not isinstance(header.get("objects"), dict)
             or header.get("full") is not False or set(header) != {"objects", "full"}
             or encode(header) != raw):
         raise ValueError("expected canonical reference pack")
+    inventory(header["objects"])
+    if magic != pack_magic(header["objects"]):
+        raise ValueError("wrong manifest version")
     return header["objects"]
 
 

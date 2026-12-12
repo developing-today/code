@@ -111,3 +111,58 @@ test("browser limits count the header, deduplicate IDs and allow large reference
   assert.equal(merge(atLimit, atLimit).objects.size, 1000);
   assert.throws(() => merge(atLimit, state([file])));
 });
+
+const [from, to] = [id, other].sort();
+const shared = { ...link, from, to, undirected: true };
+const weight = { kind: "property", subject: descriptor(shared), key: "weight", value: 3 };
+
+test("properties, links as endpoints, symmetric facts and directed pairs retain separate IDs", () => {
+  // Oracle: Python's sorted JSON keys, with one ID per assertion and one blob per hash.
+  const raw = '{"from":"' + from + '","kind":"link","note":"\\"same\\"\\n","relation":"alias","to":"' +
+    to + '","undirected":true}';
+  assert.equal(descriptor(shared), digest(encode(raw)));
+  assert.equal(descriptor(weight), digest(encode('{"key":"weight","kind":"property","subject":"' +
+    descriptor(shared) + '","value":3}')));
+  const reverse = { ...link, from: link.to, to: link.from };
+  const meta = { ...weight, subject: descriptor(weight), key: "reviewed", value: false };
+  const annotation = { ...link, from: descriptor(link), to: descriptor(meta) };
+  const all = [file, alias, link, reverse, shared, weight, meta, annotation, { ...weight, value: "3" }];
+  const refs = state(all);
+  assert.equal(refs.objects.size, all.length);
+  assert.deepEqual(merge(state([file, alias, link, reverse]), state(all.slice(4))), refs);
+  const full = state(all, [bytes]);
+  for (const complete of [true, false]) {
+    const wire = pack(full, complete);
+    const magic = encode("id.graph-pack/v2\n");
+    assert.deepEqual(wire.subarray(0, magic.length), magic);
+    assert.deepEqual(unpack(wire), complete ? full : refs);
+    assert.deepEqual(wire, pack(state([...all].reverse(), [bytes]), complete));
+    wire.set(encode("id.graph-pack/v1\n"));
+    assert.throws(() => unpack(wire), /version/);
+  }
+  const legacy = pack(state([file, alias, link]));
+  legacy.set(encode("id.graph-pack/v2\n"));
+  assert.throws(() => unpack(legacy), /version/);
+});
+
+test("v2 rejects malformed descriptors and unresolved property subjects", () => {
+  for (const undirected of [false, null, 1, "true", undefined])
+    assert.throws(() => descriptor({ ...shared, undirected }));
+  assert.throws(() => descriptor({ ...shared, from: to, to: from }));
+  assert.throws(() => pack(state([file, alias, weight])), /subject/);
+  assert.throws(() => merge(state([file]), state([weight])), /subject/);
+  for (const patch of [{ key: "" }, { key: "墨".repeat(43) }, { unknown: false }, { subject: "bogus" }])
+    assert.throws(() => descriptor({ ...weight, ...patch }));
+  for (const value of [null, {}, [], 1.5, 2 ** 53, -(2 ** 53), NaN, Infinity, "\udfff", "🌱".repeat(1025)])
+    assert.throws(() => descriptor({ ...weight, value }));
+});
+
+test("scalar round trips preserve Unicode, empty text, safe integers and booleans", () => {
+  // Oracle: the original typed value and independently constructed v1 file.
+  const values = ["", "  ", "🌱".repeat(1024), Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, true, false];
+  for (let i = 0; i < 128; i++) values.push(i, String(i));
+  const props = values.map(value => ({ ...weight, key: "id", subject: id, value }));
+  const graph = state([file, ...props]);
+  assert.equal(graph.objects.size, values.length + 1);
+  assert.deepEqual(unpack(pack(graph)), graph);
+});

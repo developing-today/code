@@ -87,10 +87,10 @@ async function checkGraph(page) {
   await checkWidth(page);
 }
 
-// Independent wire oracle based on id.graph-pack/v1. References stop at
+// Independent wire oracle. References stop at
 // the canonical header and the complete pack adds only the sorted bytes.
-function parsePack(bytes) {
-  const magic = Buffer.from("id.graph-pack/v1\n");
+function parsePack(bytes, version = 1) {
+  const magic = Buffer.from("id.graph-pack/v" + version + "\n");
   assert.deepEqual(bytes.subarray(0, magic.length), magic);
   const start = magic.length + 4;
   const end = start + bytes.readUInt32BE(magic.length);
@@ -152,11 +152,88 @@ async function exercise(browser, width) {
   return full;
 }
 
+async function exerciseProperties(browser, width) {
+  let full, refs;
+  await device(browser, width, async page => {
+    await page.setInputFiles("#files", files);
+    await page.locator("#list").filter({ hasText: files[1].name }).waitFor();
+    const [a] = await page.selectOption("#from", { index: 0 });
+    const [b] = await page.selectOption("#to", { index: 1 });
+    const [from, to] = [a, b].sort();
+    await page.selectOption("#direction", "undirected");
+    await page.fill("#relation", "related");
+    for (const [source, target] of [[to, from], [from, to]]) {
+      await page.selectOption("#from", source);
+      await page.selectOption("#to", target);
+      await page.click("#link");
+      assert.equal(await page.locator("#relations button").count(), 1);
+    }
+    await page.click("#relations button");
+    await page.click("#editing summary");
+    await page.fill("#key", "weight");
+    await page.selectOption("#type", "integer");
+    await page.fill("#value", "9007199254740992");
+    await page.click("#save-property");
+    await page.locator('#status[data-state="error"]').waitFor();
+    assert.equal(await page.locator("#properties button").count(), 0);
+    await page.fill("#value", "8");
+    await page.click("#save-property");
+    await page.click("#properties button");
+    await page.click("#editing summary");
+    await page.fill("#key", "verified");
+    await page.selectOption("#type", "boolean");
+    await page.selectOption("#boolean", "false");
+    await page.click("#save-property");
+    await page.click("#properties button");
+    await page.click("#subject");
+    assert.equal(await page.locator("#name").textContent(), "weight = 8");
+    await checkWidth(page);
+    refs = await download(page, "#refs");
+    full = await download(page, "#full");
+    const objects = parsePack(full, 2).header.objects;
+    assert.deepEqual(parsePack(refs, 2).header.objects, objects);
+    assert.equal(parsePack(refs, 2).contents.length, 0);
+    assert.equal(Object.keys(objects).length, 5);
+    const [edgeId, edge] = Object.entries(objects).find(([, o]) => o.kind === "link");
+    assert.deepEqual(edge, { kind: "link", from, to, relation: "related", note: "", undirected: true });
+    const [weightId, weight] = Object.entries(objects).find(([, o]) => o.key === "weight");
+    assert.deepEqual(weight, { kind: "property", subject: edgeId, key: "weight", value: 8 });
+    assert.deepEqual(Object.values(objects).find(o => o.key === "verified"),
+      { kind: "property", subject: weightId, key: "verified", value: false });
+  });
+  await device(browser, width, async page => {
+    await openPack(page, "properties.idpack", refs);
+    await page.locator("#relations").filter({ hasText: "↔" }).waitFor();
+    await page.click("#relations button");
+    await page.click("#properties button");
+    assert.ok(await page.locator("#properties button").filter({ hasText: "verified = false" }).isVisible());
+    await checkWidth(page);
+    assert.deepEqual(await download(page, "#refs"), refs);
+    await openPack(page, "complete.idpack", full);
+    assert.deepEqual(await download(page, "#full"), full);
+  });
+  console.log("Verified properties and shared links at width", width);
+  return full;
+}
+
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || process.env.CHROME_BIN });
 try {
   const full = await exercise(browser, 1200);
   await exercise(browser, 360);
+  const extended = await exerciseProperties(browser, 1200);
+  await exerciseProperties(browser, 360);
+  if (process.env.GRAPH_V2_OUT) await writeFile(process.env.GRAPH_V2_OUT, extended, { flag: "wx" });
+  if (process.env.GRAPH_V2_IN) {
+    const fixture = await readFile(process.env.GRAPH_V2_IN);
+    assert.equal(parsePack(fixture, 2).header.full, true);
+    await device(browser, 360, async page => {
+      await openPack(page, "cli-v2.idpack", fixture);
+      await page.locator('#status[data-state="ok"]').waitFor();
+      await checkWidth(page);
+      assert.deepEqual(await download(page, "#full"), fixture);
+    });
+  }
   if (process.env.GRAPH_BROWSER_IN) {
     const fixture = await readFile(process.env.GRAPH_BROWSER_IN);
     const { header } = parsePack(fixture);

@@ -136,6 +136,18 @@ fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
     let max_age = limits["max_age_ms"].as_u64().expect("waiting age cap");
     let now = cut["now_ms"].as_u64().expect("fixed clock");
     let limits = WaitingLimits::new(per_author, max_age).with_total(total);
+    assert_eq!(
+        serde_json::json!({
+            "waiting_limits": {
+                "per_author": per_author,
+                "total": total,
+                "max_age_ms": max_age,
+            },
+            "now_ms": now,
+        }),
+        cut["policy_snapshot"],
+        "the policy snapshot pins the waiting policy and fixed clock both stores are built from"
+    );
     let storage = MemStorage::default();
     let mut store = EventStore::open_with(&storage, limits, now).expect("open store");
     let outcomes = store
@@ -194,6 +206,61 @@ fn shared_bridge_ingest_cut_matches_native_decisions_and_projection() {
     );
     assert!(!chain.frozen);
     assert!(canonical.proofs.is_empty());
+
+    // The visible projection: the canonical record in author-neutral list
+    // form — the same record the hosted suite builds from
+    // BridgeStore::canonical and compares against this fixture.
+    let mut projection_chains = Vec::new();
+    let mut projection_applied = Vec::new();
+    for (author, chain) in &canonical.chains {
+        let mut ids = Vec::new();
+        for seq in 0..chain.next_seq {
+            let event = store
+                .event(author, seq)
+                .expect("read applied event")
+                .expect("applied event is stored");
+            ids.push(hex(event.id.as_bytes()));
+        }
+        projection_chains.push(serde_json::json!({
+            "author": hex(author),
+            "next_seq": chain.next_seq,
+            "head": chain.head.map(|id| hex(id.as_bytes())),
+            "frozen": chain.frozen,
+        }));
+        projection_applied.push(serde_json::json!({
+            "author": hex(author),
+            "ids": ids,
+        }));
+    }
+    let projection_proofs: Vec<String> = canonical
+        .proofs
+        .iter()
+        .map(|(author, (seq, first, second))| {
+            format!(
+                "{}:{}:{}:{}",
+                hex(author),
+                seq,
+                hex(first.as_bytes()),
+                hex(second.as_bytes())
+            )
+        })
+        .collect();
+    let projection_waiting: Vec<String> = store
+        .waiting_ids()
+        .expect("read waiting IDs")
+        .iter()
+        .map(|id| hex(id.as_bytes()))
+        .collect();
+    assert_eq!(
+        serde_json::json!({
+            "chains": projection_chains,
+            "applied": projection_applied,
+            "waiting": projection_waiting,
+            "proofs": projection_proofs,
+        }),
+        cut["visible_projection"],
+        "the visible projection pins the canonical record in author-neutral list form"
+    );
 }
 
 fn ext(kind: &str) -> ChainExt {
