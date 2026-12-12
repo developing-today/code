@@ -28,3 +28,18 @@ if bash "$dir/id-pr-checks-matrix.sh" "$tmp/empty" >/dev/null 2>&1; then
   echo "FAIL: empty list should refuse" >&2; exit 1
 fi
 echo 'id-pr-checks-matrix boundary cases passed'
+
+# Boundary (#23748): option-like and FIFO list files refuse with
+# exit 2 — --help must never emit sed usage as a JSON matrix, and a
+# FIFO must never hang sed.
+if bash "$dir/id-pr-checks-matrix.sh" --help >/dev/null 2>&1; then
+  echo "FAIL: --help should refuse" >&2; exit 1
+fi
+mkfifo "$tmp/list.fifo"
+if timeout 5 bash "$dir/id-pr-checks-matrix.sh" "$tmp/list.fifo" >/dev/null 2>&1; then
+  echo "FAIL: FIFO list file should refuse" >&2; exit 1
+fi
+if bash "$dir/id-pr-checks-matrix.sh" "$tmp/does-not-exist" >/dev/null 2>&1; then
+  echo "FAIL: missing list file should refuse" >&2; exit 1
+fi
+echo 'id-pr-checks-matrix option/FIFO cases passed'

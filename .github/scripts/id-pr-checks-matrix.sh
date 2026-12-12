@@ -16,6 +16,14 @@ if [[ $# -eq 1 && -z $1 ]]; then
 fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 list_file="${1:-$script_dir/id-pr-checks.txt}"
+# Argument contract (#3352, #23748): an option-like argument must not
+# reach sed as its own flag (--help emitted sed usage as a JSON
+# matrix), and a FIFO/missing list file must refuse by name instead
+# of hanging or leaking a raw sed error.
+if [[ $list_file == -* || ! -f $list_file ]]; then
+  echo "::error::id-pr-checks-matrix: list file '$list_file' is not a regular file" >&2
+  exit 2
+fi
 
 matrix="$(
   sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$list_file" |

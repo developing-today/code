@@ -73,6 +73,12 @@ while IFS= read -r -d '' file; do
 done <"$listing"
 
 echo "root-status-guard: checked $checked root files"
+# Vacuous-pass guard (#23747): an existing but empty ROOT is a
+# mistyped tree, not a clean repo root.
+if [ "$checked" -eq 0 ]; then
+  echo "::error::root status guard: no root files checked under $ROOT — refusing to certify an empty tree"
+  exit 1
+fi
 if [ "$fail" -ne 0 ]; then
   echo "root-status-guard: FAILED - root status file(s) listed above"
   exit 1
