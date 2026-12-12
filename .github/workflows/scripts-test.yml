@@ -92,6 +92,14 @@ jobs:
         run: |
           test -f scripts/worktree-first-push.test.sh
           bash scripts/worktree-first-push.test.sh
+      - name: Run model-deprecation sweep contract tests (#23792)
+        run: |
+          test -f scripts/model-deprecation-watch-sweep.test.sh
+          bash scripts/model-deprecation-watch-sweep.test.sh
+      - name: Run check-design-14478 contract tests (#23793)
+        run: |
+          test -f scripts/check-design-14478.test.sh
+          bash scripts/check-design-14478.test.sh
       - name: Run fork schedule-stall classifier contract tests (#17756)
         run: |
           test -f .github/scripts/check-fork-schedule-stall.test.sh
