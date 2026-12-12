@@ -165,6 +165,67 @@ sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/contr
 printf '\n<!-- Launch each arm as a separate session -->\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
 expect_fail "$MUT" "procedure with launch requirement only in an HTML comment"
 
+
+# Inline block-comment boundary (#23894): a /* needle */ after code
+# on the same line, and a nested block comment, must fail.
+MUT="$TMP/inline-block-comment-code-refs"
+make_fixture "$MUT"
+sed -i 's/stamp_claim_model/REMOVED/g' "$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs"
+printf '\nfn x() {} /* stamp_claim_model */\n' >>"$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs"
+sed -i 's/derive_completion_telemetry/REMOVED/g' "$MUT/pkgs/fleet/crates/fleet-queue/src/client/support.rs"
+printf '\nfn y() {} /* outer /* derive_completion_telemetry */ still comment */\n' >>"$MUT/pkgs/fleet/crates/fleet-queue/src/client/support.rs"
+expect_fail "$MUT" "queue code with references only in inline block comments"
+
+# A /* inside a string/raw-string/char literal must not swallow the
+# real reference after it (#23894): this fixture must still pass.
+MUT="$TMP/comment-markers-in-literals"
+make_fixture "$MUT"
+sed -i 's/stamp_claim_model/REMOVED/g' "$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs"
+cat >>"$MUT/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs" <<'RSEOF'
+const GLOB: &str = "user/*";
+const RAW: &str = r#"/* not a comment"#;
+const QUOTE: char = '"';
+const SLASHES: &str = "// not a comment";
+fn stamp_claim_model() {}
+RSEOF
+expect_pass "$MUT" "queue code with comment markers inside literals"
+
+# Fenced-code boundary (#23894): required template fields inside a
+# backtick or tilde fence must fail, not certify.
+for fence in '```' '~~~'; do
+  MUT="$TMP/fenced-template-fields-$fence"
+  make_fixture "$MUT"
+  FENCE="$fence" python3 - "$MUT/doc/agents/controlled-pool-test-template.md" <<'PYEOF2'
+import os, pathlib, sys
+fields = ["Flag issue", "Candidate route", "Incumbent route",
+          "Tasks per arm", "Completion", "Wall-clock", "Tokens",
+          "Stalls/nudges", "Rework within 48h", "Verdict",
+          "Headroom evidence"]
+p = pathlib.Path(sys.argv[1]); txt = p.read_text()
+for f in fields:
+    txt = txt.replace(f, "X")
+fence = os.environ["FENCE"]
+p.write_text(txt + "\n" + fence + "\n" + " ".join(fields) + "\n" + fence + "\n")
+PYEOF2
+  expect_fail "$MUT" "template with fields only in a $fence fence"
+done
+
+# Fenced headings / launch requirement (#23894): demoted real
+# headings plus the ## forms quoted in a fence must fail.
+MUT="$TMP/fenced-headings"
+make_fixture "$MUT"
+sed -i -E 's/^## (Authorization gate|Batch design|Route pinning|Measurements|Verdict|Records)$/### \1/' \
+  "$MUT/doc/agents/controlled-pool-tests.md"
+printf '\n```\n## Authorization gate\n## Batch design\n## Route pinning\n## Measurements\n## Verdict\n## Records\n```\n' \
+  >>"$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with required headings only in a fence"
+
+MUT="$TMP/fenced-launch-requirement"
+make_fixture "$MUT"
+sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/controlled-pool-tests.md"
+printf '\n```\nLaunch each arm as a separate session\n```\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with launch requirement only in a fence"
+
 if [ "$failures" -ne 0 ]; then
   echo "check-controlled-pool-tests tests: FAIL — $failures failure(s)"
   exit 1
