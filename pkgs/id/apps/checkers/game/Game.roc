@@ -740,7 +740,11 @@ complete_turn = |model| {
 }
 
 complete_turn_coord : Model -> Model
-complete_turn_coord = |model| {
+# Presence-aware games use the same AI as the cursor. A host without
+# presence can still send alternating coordinates for two distinct pids.
+complete_turn_coord = |model| if !List.is_empty(model.roster) {
+    complete_turn(model)
+} else {
     mover = model.turn
     passed = { ..model, turn: other_side(mover), note: "" }
     if side_beaten(passed.board, passed.turn) {
@@ -1443,3 +1447,12 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, red: { pid: 7, name: "a\"b" } })).red == { pid: 7, name: "ab" }
 
+
+expect {
+    typed = update(red_seated, 7, "a3b4")
+    typed.plies == 2 and typed.turn == "red" and typed.black.pid == 0
+}
+expect {
+    typed = update(both_seated, 7, "a3b4")
+    typed.plies == 1 and typed.turn == "black" and typed.black.pid == 9
+}

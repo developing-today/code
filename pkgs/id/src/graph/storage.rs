@@ -21,12 +21,12 @@ const MAX_READ: usize = 64 << 20;
 /// Native host handle. The caller chooses a private collection per authorization scope.
 #[derive(Debug)]
 pub struct GraphStore {
-    db: Connection,
-    bucket: PathBuf,
+    pub(super) db: Connection,
+    pub(super) bucket: PathBuf,
     inline: u64,
 }
 
-fn read_object(id: &str, bytes: &[u8]) -> Result<Value> {
+pub(super) fn read_object(id: &str, bytes: &[u8]) -> Result<Value> {
     let value = parse_json_without_duplicate_keys(std::str::from_utf8(bytes)?)?;
     ensure!(validate(&value)? == id, "descriptor digest mismatch");
     Ok(value)
@@ -317,38 +317,46 @@ impl GraphStore {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        for (id, obj) in objects {
-            ensure!(validate(obj)? == *id, "descriptor digest mismatch");
-            for key in ["from", "to", "subject"] {
-                if let Some(target) = obj[key].as_str()
-                    && !objects.contains_key(target)
-                {
-                    let raw: Vec<u8> = tx
-                        .query_row(
-                            "SELECT descriptor FROM objects WHERE id=?1",
-                            [target],
-                            |row| row.get(0),
-                        )
-                        .context("unresolved graph dependency")?;
-                    read_object(target, &raw)?;
-                }
-            }
-            if let Some(hash) = obj["hash"].as_str() {
-                let size = obj["size"].as_u64().context("bad size")?;
-                let conflict: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM objects
-                     WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
-                     AND json_extract(CAST(descriptor AS TEXT), '$.hash')=?1
-                     AND json_extract(CAST(descriptor AS TEXT), '$.size') != ?2)",
-                    params![hash, i64::try_from(size)?],
-                    |row| row.get(0),
-                )?;
-                ensure!(!conflict, "inconsistent content sizes");
-            }
-            tx.execute(
-                "INSERT OR IGNORE INTO objects(id,descriptor) VALUES (?1,?2)",
-                params![id, canonical(obj)?],
+        // A pack can contain thousands of aliases of one payload. Check
+        // existing descriptor sizes just once per hash, and use the batch
+        // map to reject inconsistent sizes even before the first commit.
+        {
+            let mut sizes = BTreeMap::<&str, u64>::new();
+            let mut external = BTreeSet::new();
+            let mut lookup = tx.prepare_cached("SELECT descriptor FROM objects WHERE id=?1")?;
+            let mut collision = tx.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM objects
+                 WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
+                 AND json_extract(CAST(descriptor AS TEXT), '$.hash')=?1
+                 AND json_extract(CAST(descriptor AS TEXT), '$.size') != ?2)",
             )?;
+            let mut insert =
+                tx.prepare_cached("INSERT OR IGNORE INTO objects(id,descriptor) VALUES (?1,?2)")?;
+            for (id, obj) in objects {
+                ensure!(validate(obj)? == *id, "descriptor digest mismatch");
+                for key in ["from", "to", "subject"] {
+                    if let Some(target) = obj[key].as_str()
+                        && !objects.contains_key(target)
+                        && external.insert(target)
+                    {
+                        let raw: Vec<u8> = lookup
+                            .query_row([target], |row| row.get(0))
+                            .context("unresolved graph dependency")?;
+                        read_object(target, &raw)?;
+                    }
+                }
+                if let Some(hash) = obj["hash"].as_str() {
+                    let size = obj["size"].as_u64().context("bad size")?;
+                    if let Some(known) = sizes.insert(hash, size) {
+                        ensure!(size == known, "inconsistent content sizes");
+                    } else {
+                        let conflict: bool = collision
+                            .query_row(params![hash, i64::try_from(size)?], |row| row.get(0))?;
+                        ensure!(!conflict, "inconsistent content sizes");
+                    }
+                }
+                insert.execute(params![id, canonical(obj)?])?;
+            }
         }
         for (hash, path) in staged {
             let data = if fs::metadata(&path)?.len() <= self.inline {
@@ -439,6 +447,38 @@ impl GraphStore {
             actual == hash && input.read(&mut [0])? == 0,
             "corrupt content cache"
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use id_core::portable_graph::cid;
+
+    #[test]
+    fn test_many_aliases_and_inconsistent_batch_rollback() -> Result<()> {
+        // Oracle: each label survives by ID, every descriptor shares one
+        // hash and a contradictory size aborts the whole transaction.
+        let root = tempfile::tempdir()?;
+        let mut store = GraphStore::open(root.path(), 0)?;
+        let hash = cid(b"z");
+        let mut batch = Objects::new();
+        for i in 0..1024 {
+            let obj = file(&hash, 1, &format!("alias-{i}"), &[], "bytes")?;
+            batch.insert(validate(&obj)?, obj);
+        }
+        let bad = file(&hash, 2, "bad", &[], "bytes")?;
+        let id = validate(&bad)?;
+        batch.insert(id.clone(), bad.clone());
+        assert!(store.merge(&batch, BTreeMap::new()).is_err());
+        assert!(store.snapshot()?.is_empty());
+        batch.remove(&id);
+        store.merge(&batch, BTreeMap::new())?;
+        store.merge(&batch, BTreeMap::new())?;
+        assert!(store.insert(bad).is_err());
+        assert_eq!(store.snapshot()?, batch);
+        assert_eq!(inventory(&batch)?.len(), 1);
         Ok(())
     }
 }

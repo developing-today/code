@@ -1,3 +1,5 @@
+import { figure } from "./motion.mjs";
+
 // Every position comes from a printed cell. Coordinates and sprites use
 // integer rectangles so the same frames work on a low-resolution canvas.
 function ink(ctx) {
@@ -35,7 +37,8 @@ function ink(ctx) {
     ctx.fillStyle = color
     ctx.fillText(text, x, y)
   }
-  return {box, disc, sprite, sparkle, label}
+  const actor = (key,x,y,size) => figure(ctx,'actor',key,x,y,size)
+  return {box, disc, sprite, sparkle, label, actor}
 }
 
 const bee = [
@@ -98,7 +101,7 @@ const flower = [
 const bugs = {k:'#311d35', w:'#fffce3', c:'#81e4f4', y:'#ffdf42', o:'#e88c1b', p:'#ff8c71', r:'#f74052'}
 const petals = ['#ffafc5', '#f8de55', '#d0acff', '#fff0da']
 
-function meadow({box, disc, sprite, sparkle}, lines) {
+function meadow({box, disc, sprite, sparkle, actor}, lines) {
   box(0, 0, 480, 288, '#368657')
   for (const [i, sky] of ['#65cbbb','#85dfc4','#b5ebc0','#ffe8a0','#ffcf88'].entries()) {
     box(0, i * 16, 480, 16, sky)
@@ -149,6 +152,7 @@ function meadow({box, disc, sprite, sparkle}, lines) {
       const tile = lines[1 + j][2 + 2 * i]
       box(x - 2, y, 4, 3, j < 2 ? '#358864' : '#aace69')
       if (tile === 'H' || tile === '@') {
+        actor('hive',x,y,30)
         box(x - 3, 6, 6, 20, '#5e322a')
         box(x - 1, 7, 2, 19, '#ecae51')
         sprite(x, y, hive, bugs)
@@ -171,6 +175,7 @@ function meadow({box, disc, sprite, sparkle}, lines) {
       }
       if (tile === 'B' || tile === '@') {
         const by = tile === '@' ? y + 12 : y
+        actor('bee',x,by,34)
         disc(x, by, 17, '#fff9be')
         disc(x, by, 15, '#ffc143')
         sprite(x, by, bee, bugs)
@@ -199,7 +204,7 @@ const wheel = [
   '.....kkmk......'
 ]
 
-function pier({box, disc, sparkle, label, sprite}, lines) {
+function pier({box, disc, sparkle, label, sprite, actor}, lines) {
   const frame = '#180f30', purple = '#341750', ice = '#50f4ed', pink = '#ff62bc', gold = '#ffd168'
   box(0, 0, 480, 288, frame)
   // Stepped chrome rails and a lit backglass around a deep violet table.
@@ -280,6 +285,7 @@ function pier({box, disc, sparkle, label, sprite}, lines) {
         for (const letter of tile === '8' ? ['A','B'] : [tile]) {
           const aqua = letter === 'A'
           const px = tile === '8' ? x + (aqua ? -9 : 9) : x
+          actor(letter,px,y,26)
           if (j === 7 && ready) {
             box(px - 12, y + 14, 24, 3, gold)
             sparkle(px + 12, y - 10, gold)
@@ -326,7 +332,7 @@ const shaftPin = [
   '.nnnnnnnnnnnnnnnn.'
 ]
 
-function tower({box, disc, sparkle, sprite, label}, lines) {
+function tower({box, disc, sparkle, sprite, label, actor}, lines) {
   const dark = '#11152f', copper = '#9c563b', brass = '#f8ba62', water = '#5ddaff', mist = '#74fdca'
   const flood = Number(lines[10].match(/Flood in (\d+)/)?.[1] ?? 24)
   const depth = Number(lines[1].slice(0, 2))
@@ -413,6 +419,7 @@ function tower({box, disc, sparkle, sprite, label}, lines) {
         }
         sparkle(x + 11, y - 9, '#a2ffe7')
       } else if ('vV!'.includes(tile)) {
+        actor('diver',x,y,31)
         const tint = tile === '!' ? '#ff624f' : tile === 'V' ? mist : '#ffec82'
         if (tile === 'V') {
           for (const dx of [-9, 0, 9]) {

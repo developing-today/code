@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::content_id::raw_content_id;
 
+pub mod names;
 pub mod plan;
 pub mod query;
 pub mod syntax;
