@@ -185,6 +185,12 @@ expect_exit input-equals-name 1 --runs-json "$TMP/eqname.json" --now "$NOW"
 printf '%s' '[{"id":1,"name":"wf","event":" schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/paddedevent.json"
 expect_exit input-padded-event 1 --runs-json "$TMP/paddedevent.json" --now "$NOW"
 
+# #23979: duplicate JSON keys must not last-win into a healthy verdict.
+printf '%s' '[{"id":1,"name":"wf","event":"workflow_dispatch","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/dupevent.json"
+expect_exit input-duplicate-event-key 1 --runs-json "$TMP/dupevent.json" --now "$NOW"
+printf '%s' '{"workflow_runs":[],"workflow_runs":[{"id":1,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]}' >"$TMP/duptop.json"
+expect_exit input-duplicate-top-key 1 --runs-json "$TMP/duptop.json" --now "$NOW"
+
 if [ "$fail_count" -ne 0 ]; then
   echo "$fail_count failure(s)" >&2
   exit 1
