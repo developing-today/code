@@ -148,4 +148,4 @@ rm -f "$TMP/real/.github/workflows/note-submission-pr.yml"
 ln -s "$TMP/real/.github/scripts/check-ci-policy-agreement.sh" "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
 bash "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
 echo "pass: symlinked invocation checks the script tree, not the decoy tree"
-echo 'PASS main-only CI trigger policy fixtures' 
+echo 'PASS main-only CI trigger policy fixtures'

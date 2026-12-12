@@ -290,15 +290,11 @@ class RecordWorkerDeployTest(unittest.TestCase):
             {"WORKERS_JSON": "no-such-workers.json"},
         ]
         for extra in cases:
-            result = self.run_script(
-                clone, "github-ci", "e" * 40, extra_env=extra
-            )
+            result = self.run_script(clone, "github-ci", "e" * 40, extra_env=extra)
             self.assertEqual(result.returncode, 2, f"{extra}: {result.stderr}")
             self.assertNotIn("Traceback", result.stderr, extra)
         self.assertEqual(git(clone, "rev-parse", "HEAD").stdout.strip(), head_before)
-        self.assertEqual(
-            git(clone, "diff", "--quiet", check=False).returncode, 0
-        )
+        self.assertEqual(git(clone, "diff", "--quiet", check=False).returncode, 0)
 
     def test_option_like_remote_and_branch_rejected_before_mutation(self):
         """#23784: an option-like REMOTE reaches `git push` as an
@@ -316,9 +312,7 @@ class RecordWorkerDeployTest(unittest.TestCase):
             {"TARGET_BRANCH": "a..b"},
         ]
         for extra in cases:
-            result = self.run_script(
-                clone, "github-ci", "e" * 40, extra_env=extra
-            )
+            result = self.run_script(clone, "github-ci", "e" * 40, extra_env=extra)
             self.assertEqual(result.returncode, 2, f"{extra}: {result.stderr}")
         bad_worker = self.run_script(clone, "--upload-pack=echo", "e" * 40)
         self.assertEqual(bad_worker.returncode, 2, bad_worker.stderr)

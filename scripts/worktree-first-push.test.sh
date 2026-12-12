@@ -27,7 +27,7 @@ git init -q "$tmp/seed"
 cd "$tmp/seed"
 git config user.email "worktree-first-push-test@example.invalid"
 git config user.name "worktree-first-push test"
-echo hi > file.txt
+echo hi >file.txt
 git add file.txt
 git commit -qm "seed commit"
 git init -q --bare -b main "$tmp/remote.git"

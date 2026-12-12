@@ -12,7 +12,7 @@ set -euo pipefail
 # is unaccounted for, not a request for the default root: silently
 # substituting the script's own tree would certify a tree the caller
 # never named (#23734).
-if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
   echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
   printf 'check-ci-policy-agreement: usage error: ROOT must be a non-empty directory path, got: %q\n' "$1" >&2
   exit 2

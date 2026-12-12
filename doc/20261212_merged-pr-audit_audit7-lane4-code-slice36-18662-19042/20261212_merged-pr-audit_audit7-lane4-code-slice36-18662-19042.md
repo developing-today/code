@@ -21,13 +21,13 @@ Exact PR numbers are in task 28217's `payload.slice.pr_numbers`.
 
 ## Outcome labels
 
-| Label | Count | Meaning |
-| --- | ---: | --- |
-| `audit:complete` | 99 | PR fully implements its spawning issue or stated intent. |
-| `audit:completed-later` | 75 | A later merged PR completed the remaining acceptance. |
-| `audit:partial` | 63 | The PR leaves a remainder that is still tracked or was routed to closure review. |
-| `audit:no-issue` | 12 | No spawning issue; judged on stated intent. |
-| `audit:gap-filed` | 1 | An untracked gap from the PR's source issue was filed and queued. |
+| Label                   | Count | Meaning                                                                          |
+| ----------------------- | ----: | -------------------------------------------------------------------------------- |
+| `audit:complete`        |    99 | PR fully implements its spawning issue or stated intent.                         |
+| `audit:completed-later` |    75 | A later merged PR completed the remaining acceptance.                            |
+| `audit:partial`         |    63 | The PR leaves a remainder that is still tracked or was routed to closure review. |
+| `audit:no-issue`        |    12 | No spawning issue; judged on stated intent.                                      |
+| `audit:gap-filed`       |     1 | An untracked gap from the PR's source issue was filed and queued.                |
 
 ## Notable partials and later completions
 

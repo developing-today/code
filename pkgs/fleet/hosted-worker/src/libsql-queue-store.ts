@@ -108,6 +108,19 @@ export const LIBSQL_QUEUE_SCHEMA: string[] = [
   `CREATE TABLE IF NOT EXISTS leases (
     task_id INTEGER PRIMARY KEY, worker_id TEXT NOT NULL,
     lease_until TEXT NOT NULL, heartbeat_at TEXT NOT NULL)`,
+  `CREATE TRIGGER IF NOT EXISTS claim_lease_mirror
+    AFTER UPDATE OF status, worker_id, claimed_at, lease_until ON tasks
+    WHEN NEW.status = 'claimed' AND NEW.worker_id IS NOT NULL
+      AND NEW.lease_until IS NOT NULL
+      AND (OLD.status <> 'claimed'
+        OR NEW.worker_id IS NOT OLD.worker_id
+        OR NEW.claimed_at IS NOT OLD.claimed_at)
+    BEGIN
+      INSERT INTO leases (task_id, worker_id, lease_until, heartbeat_at)
+      VALUES (NEW.id, NEW.worker_id, NEW.lease_until, NEW.updated_at)
+      ON CONFLICT(task_id) DO UPDATE SET worker_id = excluded.worker_id,
+        lease_until = excluded.lease_until, heartbeat_at = excluded.heartbeat_at;
+    END`,
   `CREATE TABLE IF NOT EXISTS lanes (
     lane_id TEXT PRIMARY KEY, worker_id TEXT NOT NULL,
     queue TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1)`,

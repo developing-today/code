@@ -184,7 +184,6 @@ sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/contr
 printf '\n<!-- Launch each arm as a separate session -->\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
 expect_fail "$MUT" "procedure with launch requirement only in an HTML comment"
 
-
 # Inline block-comment boundary (#23894): a /* needle */ after code
 # on the same line, and a nested block comment, must fail.
 MUT="$TMP/inline-block-comment-code-refs"

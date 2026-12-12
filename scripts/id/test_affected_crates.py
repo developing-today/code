@@ -84,9 +84,7 @@ index 1234567..abcdef0 100644
             '"pkgs/id/crates/id-core/src/caf\\303\\251.rs"\n'
         )
         self.assertEqual(paths, ["pkgs/id/crates/id-core/src/café.rs"])
-        self.assertIn(
-            "id-core", affected_crates.select_affected(paths, self.metadata)
-        )
+        self.assertIn("id-core", affected_crates.select_affected(paths, self.metadata))
 
     def test_git_quoted_patch_headers_select_their_crate(self) -> None:
         patch = (
@@ -113,9 +111,7 @@ index 1234567..abcdef0 100644
         )
         paths = affected_crates.diff_paths(patch)
         self.assertEqual(paths, ["pkgs/id/crates/id-core/my file.bin"])
-        self.assertIn(
-            "id-core", affected_crates.select_affected(paths, self.metadata)
-        )
+        self.assertIn("id-core", affected_crates.select_affected(paths, self.metadata))
 
     def test_non_utf8_patch_file_is_a_clean_error(self) -> None:
         import tempfile

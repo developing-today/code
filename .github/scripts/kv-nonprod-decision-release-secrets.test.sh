@@ -18,20 +18,20 @@ fail() {
   exit 1
 }
 
-grep -qF 'if ! [[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ && $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]; then' "$KV" \
-  || fail "printable-ASCII guard missing in fleet-hosted-kv-nonprod.yml"
+grep -qF 'if ! [[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ && $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]; then' "$KV" ||
+  fail "printable-ASCII guard missing in fleet-hosted-kv-nonprod.yml"
 if grep -qF -e '-z "$CLOUDFLARE_API_TOKEN"' "$KV"; then
   fail "empty-only CLOUDFLARE_API_TOKEN check remains in fleet-hosted-kv-nonprod.yml"
 fi
-grep -qF '|| ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]; then' "$REL" \
-  || fail "printable-ASCII token guard missing in decision-events-worker-release.yml (verify step)"
-grep -qF 'if [[ ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]; then' "$REL" \
-  || fail "printable-ASCII token guard missing in decision-events-worker-release.yml (upload step)"
+grep -qF '|| ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]; then' "$REL" ||
+  fail "printable-ASCII token guard missing in decision-events-worker-release.yml (verify step)"
+grep -qF 'if [[ ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]]; then' "$REL" ||
+  fail "printable-ASCII token guard missing in decision-events-worker-release.yml (upload step)"
 if grep -qF -e '-z "$CLOUDFLARE_API_TOKEN"' "$REL"; then
   fail "empty-only CLOUDFLARE_API_TOKEN check remains in decision-events-worker-release.yml"
 fi
-grep -qF '^[0-9a-fA-F]{32}$' "$REL" \
-  || fail "hex account-id validation lost in decision-events-worker-release.yml"
+grep -qF '^[0-9a-fA-F]{32}$' "$REL" ||
+  fail "hex account-id validation lost in decision-events-worker-release.yml"
 echo "pass: both workflows carry the printable-ASCII guard"
 
 # The predicate itself: good values pass; empty, whitespace-only,

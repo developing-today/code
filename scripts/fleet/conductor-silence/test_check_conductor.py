@@ -485,14 +485,15 @@ class DispatchEvidenceTests(unittest.TestCase):
                 self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
 
 
-
 class ArgumentBoundaryTests(unittest.TestCase):
     """#23851: nan/inf/non-positive thresholds and malformed
     fixtures are usage errors, never an ok verdict."""
 
     def run_main(self, argv):
-        with contextlib.redirect_stdout(io.StringIO()) as out, \
-            contextlib.redirect_stderr(io.StringIO()):
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             try:
                 return check_conductor.main(argv), out.getvalue()
             except SystemExit as err:
@@ -527,6 +528,7 @@ class ArgumentBoundaryTests(unittest.TestCase):
         ):
             code, _ = self.run_main(argv)
             self.assertEqual(code, 2, argv)
+
 
 if __name__ == "__main__":
     unittest.main()

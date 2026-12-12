@@ -81,6 +81,9 @@ if [[ $status -ne 1 ]] || ! grep -q 'mktemp failed creating the rewrite temp fil
   echo "empty mktemp must fail by name with exit 1 (got $status)" >&2
   exit 1
 fi
-grep -q 'sha256-BBBB' "$companion" || { echo 'pin must be untouched on mktemp failure' >&2; exit 1; }
+grep -q 'sha256-BBBB' "$companion" || {
+  echo 'pin must be untouched on mktemp failure' >&2
+  exit 1
+}
 echo 'ok - empty mktemp fails by name, pin untouched'
 echo 'refresh-nix-dep-pins tests passed'

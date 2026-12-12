@@ -157,7 +157,7 @@
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "48636cf69954b8eda92a2614f9b0494c47c58dae"
+      "lastDeployedCommit": "6a5c8bf473d1e4fcf8e25a896dc67b73c4481576"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -322,7 +322,7 @@
       "workflow": "lab-ops-hub-deploy.yml",
       "address": "https://lab-ops-hub.developing-today.workers.dev",
       "next": "Worker source changes deploy through the U6 staged version gate. Container image inputs stay on the separate image publication and rollout path until that gate is verified for the image change.",
-      "lastDeployedCommit": "7cc8e391a193370fd34e1b15993e35c0f875548f"
+      "lastDeployedCommit": "895fc6692d755ccccd2730bb3ee5c41701f685a4"
     },
     {
       "name": "cf-container-hello",
