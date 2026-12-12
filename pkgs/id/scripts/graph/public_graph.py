@@ -56,7 +56,7 @@ def arguments(argv=None):
                 or url.port == 0 or re.search(r"[?#\\\s\x00-\x1f]", a.endpoint)):
             p.error("expected a trusted HTTPS graph API URL without credentials or query")
         if a.action == "room":
-            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", a.name):
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", a.name):
                 p.error("invalid room")
             if a.before is not None and not 0 < a.before <= 2**53 - 1:
                 p.error("invalid cursor")

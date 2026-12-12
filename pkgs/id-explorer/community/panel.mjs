@@ -67,7 +67,7 @@ function mount(room) {
   root.addEventListener("keydown", event => event.stopPropagation());
   const panel = element("details");
   root.append(element("link",null,{rel:"stylesheet",href:"/try/community/panel.css"}),panel);
-  const summary = element("summary", "Public discussion · #" + room);
+  const summary = element("summary", room === "connections" ? "Browse public collections" : "Public discussion · #" + room);
   const status = element("p", "", {role:"status"});
   const list = element("ol", null, {"aria-label":"Newest posts first"});
   const refresh = button("Latest", () => load());
@@ -83,7 +83,7 @@ function mount(room) {
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
   tools.append(refresh, login);
-  panel.append(summary, element("p","Anyone can read these posts. Only messages you post here are shared."),
+  panel.append(summary, element("p",room === "connections" ? "Open a collection to review its ID before importing." : "Anyone can read these posts. Only messages you post here are shared."),
     tools, composer, status, list, older);
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
 
@@ -112,7 +112,7 @@ function mount(room) {
       if (!pack) link.download = "";
       row.append(link);
     } else row.append(element("p",item.object.relation + " → " + short(item.object.to)));
-    if (viewer) row.append(button("Reply", () => setReply(item)));
+    if (viewer && room !== "connections") row.append(button("Reply", () => setReply(item)));
     return row;
   }
 
@@ -140,7 +140,7 @@ function mount(room) {
       const page = await request(room, before);
       viewer = page.viewer;
       login.hidden = !!viewer;
-      composer.hidden = !viewer;
+      composer.hidden = !viewer || room === "connections";
       const rows = page.items.map(card);
       if (before == null) {
         list.replaceChildren(...rows);
