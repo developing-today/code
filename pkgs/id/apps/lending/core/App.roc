@@ -145,7 +145,7 @@ update = |model, _pid, raw| {
 
 apply_form_event : Model, RocJson -> Model
 apply_form_event = |model, doc| {
-    action = json_str_or(doc, "action_id", "")
+    action = json_str_or(doc, "action", json_str_or(doc, "action_id", ""))
     kind = json_str_or(doc, "kind", "")
     values = json_value_or(doc, "values")
     equipment_code = json_str_or(values, "equipment", "")
@@ -278,8 +278,9 @@ restore = |_text| init(0)
 
 form_event : Str, Str, Str -> Str
 form_event = |action, equipment_code, borrower_code| match RocJson.encode(RocJson.Object([
-    { key: "action_id", value: RocJson.String(action) },
-    { key: "kind", value: RocJson.String(action) },
+    { key: "cap", value: RocJson.String("form.result") },
+    { key: "form_id", value: RocJson.String("lending") },
+    { key: "action", value: RocJson.String(action) },
     { key: "values", value: RocJson.Object([
         { key: "equipment", value: RocJson.String(equipment_code) },
         { key: "borrower", value: RocJson.String(borrower_code) },
