@@ -368,6 +368,7 @@ pub fn parse_csv(text: &str) -> Result<Vec<Vec<String>>> {
         }
         match c {
             '"' if field.is_empty() => quoted = true,
+            '"' => bail!("CSV has a quote inside an unquoted field"),
             ',' => row.push(std::mem::take(&mut field)),
             '\r' if chars.peek() == Some(&'\n') => {
                 chars.next();
@@ -1484,6 +1485,27 @@ mod tests {
     }
 
     #[test]
+    fn csv_rejects_quotes_inside_unquoted_fields() {
+        for input in [
+            "Name,Notes\nA\"B,hello\n",
+            "ab\"cd",
+            "a\"b\"c",
+            "abc\"",
+            " \"x",
+        ] {
+            let error = parse_csv(input).unwrap_err();
+            assert!(
+                error.to_string().contains("quote inside an unquoted field"),
+                "{input:?}: {error}"
+            );
+        }
+        // Valid forms keep working: quoted fields, doubled quotes, empty
+        // quoted fields, commas, and quoted newlines.
+        assert_eq!(parse_csv("\"a\"\"b\"").unwrap(), vec![vec!["a\"b"]]);
+        assert_eq!(parse_csv("\"\",x").unwrap(), vec![vec!["", "x"]]);
+    }
+
+    #[test]
     fn csv_export_archive_rejects_a_malformed_quoted_field() {
         let malformed = b"Name,Status\r\n\"First\"x,Open\r\n".to_vec();
         let indexed = ExportArchive::from_files(BTreeMap::from([(
@@ -1503,6 +1525,32 @@ mod tests {
         .unwrap();
         let error = archive.csv("Table.rows").unwrap_err();
         assert!(error.to_string().contains("after a closing quote"));
+    }
+
+    #[test]
+    fn csv_export_archive_rejects_a_quote_inside_an_unquoted_field() {
+        let malformed = b"Name,Status\r\nFir\"st,Open\r\n".to_vec();
+        let indexed = ExportArchive::from_files(BTreeMap::from([(
+            "Table.csv".to_owned(),
+            malformed.clone(),
+        )]));
+        assert!(
+            indexed
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("quote inside an unquoted field")
+        );
+
+        // Non-CSV attachments are not parsed during indexing. The public CSV
+        // accessor must still reject malformed bytes when called explicitly.
+        let archive = ExportArchive::from_files(BTreeMap::from([(
+            "Table.rows".to_owned(),
+            malformed,
+        )]))
+        .unwrap();
+        let error = archive.csv("Table.rows").unwrap_err();
+        assert!(error.to_string().contains("quote inside an unquoted field"));
     }
 
     #[test]
