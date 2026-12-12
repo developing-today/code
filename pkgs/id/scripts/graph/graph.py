@@ -3,14 +3,23 @@
 import argparse
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
+import stat
 import subprocess
 import sys
 
 from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsFormat, RdfFormat
 
 import atlas_graph
+import cypher_export
+import exchange
+import local_vectors
+import match_syntax
+import patterns
+import signed_names
+import tigergraph
 from collection import Collection, decode, exclusive_output
 from names import resolve
 from projection import add_hits, project, query, searchable
@@ -40,6 +49,12 @@ def parser():
     command("list", "show object IDs and cache placement")
     link = command("link", "annotate a relationship", "subject", "relation", "target")
     link.add_argument("--note", default="")
+    link.add_argument("--undirected", action="store_true", help="one symmetric fact")
+    command("property", "attach a JSON string, boolean or safe integer", "subject", "key", "value")
+    command("show", "inspect a descriptor and its direct properties", "id")
+    command("match", "read one indexed GQL/Cypher-style MATCH pattern", "pattern")
+    command("cypher", "export an offline Neo4j Cypher bundle into a new directory", "path")
+    command("tigergraph", "export an offline GSQL bundle into a new directory", "path")
     pack = command("pack", "write a new reference pack", "path")
     pack.add_argument("--full", action="store_true", help="require and include all selected payloads")
     command("missing", "print the hashes of missing or corrupt payloads as JSON")
@@ -47,6 +62,17 @@ def parser():
     selection.add_argument("--requested", help="only references to hashes in a missing list")
     selection.add_argument("--hash", help="only file references to this exact content ID")
     command("unpack", "verify and merge a pack", "path")
+    publish = command("publish", "publish a snapshot and print its pin", "bucket")
+    pull = command("pull", "merge a pinned snapshot", "bucket", "pin")
+    for cmd in (publish, pull):
+        cmd.add_argument("--endpoint", help="HTTPS endpoint for an S3-compatible bucket")
+        cmd.add_argument("--full", action="store_true", help="include source bytes")
+    sign = command("sign-names", "sign one owner's JSON descriptor", "policy_id", "owner")
+    sign.add_argument("--signer", required=True, help="trusted path to id-graph-sign-names")
+    sign.add_argument("--key-file", required=True, help="explicit private signing key file")
+    sign.add_argument("--expires", required=True, help="expiry in Unix seconds")
+    lookup = command("resolve-signed", "resolve under one pinned owner record", "owner", "pin", "name")
+    lookup.add_argument("--verifier", required=True, help="trusted path to id-graph-export")
     command("resolve", "look up a local per-owner name", "policy", "owner", "name")
     search = command("search", "rank local text and annotations", "query")
 
@@ -57,21 +83,69 @@ def parser():
     sparql.add_argument("--search", help="join temporary search ranks to this SPARQL query")
     for target in (search, sparql):
         target.add_argument("--atlas-binary")
-        target.add_argument("--vectors", help="trusted local embedding JSON")
+        mode = target.add_mutually_exclusive_group()
+        mode.add_argument("--vectors", help="trusted local embedding JSON")
+        mode.add_argument("--embed-local", nargs=3, metavar=("HELPER", "MODEL_DIR", "ORT_LIB"),
+                          help="embed locally with atlas-graph-embed and cache document vectors")
     return p
 
 
 def load(path, limit):
-    with Path(path).open("rb") as src:
-        data = src.read(limit + 1)
+    if type(limit) is not int or not 0 <= limit <= 1 << 30:
+        raise ValueError("expected a non-negative integer limit")
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("expected a file path")
+    path = os.fspath(path)
+    # Boundary: surrogate/overlong paths leaked UnicodeEncodeError or
+    # OSError from open instead of failing closed. The cap is on UTF-8
+    # bytes, not characters, so a 4096-character multibyte path cannot
+    # pass validation and then leak ENAMETOOLONG from open (#23659).
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise ValueError("expected a non-empty file path")
+    try:
+        size = len(path.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("expected a non-empty file path") from None
+    if size > 4096:
+        raise ValueError("expected a non-empty file path")
+    # Stat before opening (#23659): opening a FIFO blocks until a writer
+    # appears, and missing/directory/file-parent paths must fail closed
+    # with ValueError, never leak an OSError subclass. Mirrors
+    # collection._require_regular_file (#23639).
+    try:
+        mode = Path(path).stat().st_mode
+    except OSError:
+        raise ValueError("expected a non-empty file path") from None
+    if not stat.S_ISREG(mode):
+        raise ValueError("expected a non-empty file path")
+    try:
+        with Path(path).open("rb") as src:
+            data = src.read(limit + 1)
+    except OSError:
+        raise ValueError("expected a non-empty file path") from None
     if len(data) > limit:
         raise ValueError("file too large")
     return decode(data)
 
 
 def ranked(c, a, text):
+    if not callable(getattr(c, "objects", None)) or not hasattr(c, "db"):
+        raise ValueError("expected a collection")
+    if not all(hasattr(a, name) for name in ("vectors", "embed_local", "atlas_binary")):
+        raise ValueError("expected search arguments")
+    if a.embed_local is not None and (
+            not isinstance(a.embed_local, (list, tuple)) or len(a.embed_local) != 3
+            or not all(isinstance(part, str) and part and "\x00" not in part
+                       for part in a.embed_local)):
+        raise ValueError("expected --embed-local HELPER MODEL_DIR ORT_LIB")
+    if a.vectors is not None and a.embed_local is not None:
+        raise ValueError("choose either generated or precomputed embeddings")
     vectors = load(a.vectors, 96 << 20) if a.vectors is not None else None
-    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors)
+    def embed(texts, query_text):
+        return local_vectors.generate(c.db, a.embed_local, texts, query_text)
+
+    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors,
+                              embed=embed if a.embed_local else None)
 
 
 def run(c, a):
@@ -95,7 +169,17 @@ def run(c, a):
                     row["placement"] = c.placement(obj["hash"])
                 print(json.dumps(row))
         case "link":
-            print(c.link(a.subject, a.relation, a.target, a.note))
+            print(c.link(a.subject, a.relation, a.target, a.note, undirected=a.undirected))
+        case "property":
+            print(c.annotate(a.subject, a.key, a.value))
+        case "show":
+            print(json.dumps(patterns.show(c, a.id)))
+        case "match":
+            print(json.dumps(patterns.match(c, a.pattern), ensure_ascii=False))
+        case "cypher":
+            print(cypher_export.export(c, a.path))
+        case "tigergraph":
+            print(tigergraph.export(c, a.path))
         case "pack":
             requested = load(a.requested, 8 << 20) if a.requested else None
             if a.requested is not None and not isinstance(requested, list):
@@ -105,6 +189,17 @@ def run(c, a):
             print(json.dumps(c.missing()))
         case "unpack":
             print(c.unpack(a.path))
+        case "publish":
+            print(exchange.publish(c, exchange.open_bucket(a.bucket, a.endpoint), a.full))
+        case "pull":
+            print(exchange.pull(c, exchange.open_bucket(a.bucket, a.endpoint), a.pin, a.full))
+        case "sign-names":
+            print(signed_names.sign(c, a.policy_id, a.owner, a.expires, a.signer, a.key_file))
+        case "resolve-signed":
+            answer = signed_names.lookup(c, a.owner, a.pin, a.name, a.verifier)
+            if answer is None:
+                raise ValueError("no available answer")
+            print(answer)
         case "resolve":
             answer = resolve(load(a.policy, 1 << 20), a.owner, a.name, set(c.objects()))
             if answer is None:
@@ -130,10 +225,14 @@ def main():
     p = parser()
     args = p.parse_args()
     if args.action == "query" and args.search is None and (
-        args.vectors is not None or args.atlas_binary is not None
+        args.vectors is not None or args.atlas_binary is not None or args.embed_local is not None
     ):
-        p.error("--vectors and --atlas-binary require --search")
+        p.error("--vectors, --embed-local and --atlas-binary require --search")
     try:
+        if args.action == "match":
+            args.pattern = match_syntax.parse(args.pattern)
+        if args.action == "property":
+            args.value = decode(args.value.encode())
         with closing(Collection(args.store, args.inline)) as collection:
             run(collection, args)
     except (OSError, ValueError, KeyError, RuntimeError, SyntaxError, RecursionError,

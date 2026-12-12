@@ -1105,9 +1105,10 @@ async fn view_handler(State(state): State<AppState>, Path(name): Path<String>) -
         let Ok(bytes) = state.store.blobs().get_bytes(parsed).await else {
             return (StatusCode::NOT_FOUND, "File not found").into_response();
         };
-        std::str::from_utf8(&bytes).ok().filter(|text| !text.contains('\0')).map(|text| {
-            format!("<pre>{}</pre>", html_escape_inline(text))
-        })
+        std::str::from_utf8(&bytes)
+            .ok()
+            .filter(|text| !text.contains('\0'))
+            .map(|text| format!("<pre>{}</pre>", html_escape_inline(text)))
     } else {
         None
     };
@@ -1124,7 +1125,10 @@ async fn view_handler(State(state): State<AppState>, Path(name): Path<String>) -
         [
             (header::CACHE_CONTROL, "private, no-store"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (header::CONTENT_SECURITY_POLICY, "default-src 'none'; base-uri 'none'; form-action 'none'"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; base-uri 'none'; form-action 'none'",
+            ),
         ],
         Html(page),
     )
@@ -4027,7 +4031,10 @@ mod upload_router_tests {
         let (status, headers, body) = get_blob(router, "/view/notes%20%26%20ideas.md").await;
         assert_eq!(status, StatusCode::OK);
         assert!(!headers.contains_key(axum::http::header::LOCATION));
-        assert_eq!(headers[axum::http::header::CACHE_CONTROL], "private, no-store");
+        assert_eq!(
+            headers[axum::http::header::CACHE_CONTROL],
+            "private, no-store"
+        );
         let text = String::from_utf8(body).unwrap();
         assert!(text.contains("<h1>notes &amp; ideas.md</h1>"));
         assert!(text.contains("<pre>A &amp; B &lt;C&gt;</pre>"));

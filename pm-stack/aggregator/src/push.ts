@@ -25,6 +25,115 @@ export interface PushTarget {
 
 export type PushOutcome = { ok: true; status: number } | { ok: false; gone: boolean; status?: number; error: string };
 
+/** RFC 8291's 4,096-byte encrypted-payload ceiling leaves 3,993 bytes for plaintext. */
+export const MAX_WEB_PUSH_PAYLOAD_BYTES = 3993;
+const utf8Encoder = new TextEncoder();
+
+interface TextField {
+  priority: number;
+  value: string;
+  byteLength: number;
+  set(value: string): void;
+}
+
+function textPriority(key: string): number {
+  if (key === "body") return 0;
+  if (key === "title") return 1;
+  if (["text", "message", "summary", "description"].includes(key)) return 2;
+  return 3;
+}
+
+/** Serialize a Web Push body, shortening display strings on a JSON-safe UTF-8 boundary. */
+export function serializePushPayload(payload: unknown): string {
+  const serialized = JSON.stringify(payload);
+  if (typeof serialized !== "string") throw new TypeError("Web Push payload must be JSON serializable");
+  if (utf8Encoder.encode(serialized).byteLength <= MAX_WEB_PUSH_PAYLOAD_BYTES) return serialized;
+
+  // Work on a JSON clone so the full diagnostic remains available to the
+  // caller and in the incident ledger/page. Truncate display text only in
+  // the copy sent to the push service.
+  const bounded = JSON.parse(serialized) as unknown;
+  const fields: TextField[] = [];
+  const collect = (
+    value: unknown,
+    setText: ((next: string) => void) | null,
+    key: string,
+  ): void => {
+    if (typeof value === "string") {
+      const priority = textPriority(key);
+      if (setText) {
+        fields.push({
+          priority,
+          value,
+          byteLength: utf8Encoder.encode(value).byteLength,
+          set: setText,
+        });
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((entry, index) =>
+        collect(
+          entry,
+          (next) => {
+            value[index] = next;
+          },
+          String(index),
+        ),
+      );
+    } else if (value && typeof value === "object") {
+      for (const [childKey, entry] of Object.entries(value)) {
+        collect(
+          entry,
+          (next) => {
+            (value as Record<string, unknown>)[childKey] = next;
+          },
+          childKey,
+        );
+      }
+    }
+  };
+  collect(bounded, null, "");
+  fields.sort((a, b) => a.priority - b.priority || b.byteLength - a.byteLength);
+
+  const current = () => JSON.stringify(bounded) as string;
+  const cleared: TextField[] = [];
+  for (const field of fields) {
+    // Clear enough display strings to make room, then refill them with the
+    // longest safe prefixes in priority order.
+    field.set("");
+    cleared.push(field);
+    if (utf8Encoder.encode(current()).byteLength <= MAX_WEB_PUSH_PAYLOAD_BYTES) break;
+  }
+
+  if (utf8Encoder.encode(current()).byteLength <= MAX_WEB_PUSH_PAYLOAD_BYTES) {
+    for (const field of cleared) {
+      const points = Array.from(field.value);
+      let low = 0;
+      let high = points.length;
+      let best = "";
+      while (low <= high) {
+        const mid = Math.floor((low + high) / 2);
+        const candidate = points.slice(0, mid).join("") + (mid < points.length ? "…" : "");
+        field.set(candidate);
+        if (utf8Encoder.encode(current()).byteLength <= MAX_WEB_PUSH_PAYLOAD_BYTES) {
+          best = candidate;
+          low = mid + 1;
+        } else {
+          high = mid - 1;
+        }
+      }
+      field.set(best);
+    }
+    return current();
+  }
+
+  // Application payload metadata is normally small and bounded. If a
+  // future caller supplies oversized non-display metadata, send a compact
+  // generic notification rather than exceeding the protocol budget.
+  return JSON.stringify({ title: "Alert", body: "Open the linked page for full details." });
+}
+
 let configured = false;
 let configurePromise: Promise<boolean> | null = null;
 
@@ -65,7 +174,7 @@ export async function sendPush(target: PushTarget, payload: unknown): Promise<Pu
   try {
     const res = await webpush.sendNotification(
       { endpoint: target.endpoint, keys: { p256dh: target.p256dh, auth: target.auth } },
-      JSON.stringify(payload),
+      serializePushPayload(payload),
       { TTL: 3600, urgency: "high" },
     );
     return { ok: true, status: res.statusCode };

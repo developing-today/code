@@ -24,25 +24,25 @@ Rob Pike's Acme combines a tiling window manager, text editor, and shell interfa
 
 ### 2.2 ETH Oberon Tiling and Command Invocation (A32)
 
-Niklaus Wirth and Jurg Gutknecht's Oberon System demonstrates extreme architectural simplicity across OS, compiler, and tiled GUI (see [Project Oberon](https://www.projectoberon.net/) and [Oberon Operating System Overview](https://en.wikipedia.org/wiki/Oberon_(operating_system))).
+Niklaus Wirth and Jurg Gutknecht's Oberon System demonstrates extreme architectural simplicity across OS, compiler, and tiled GUI (see [Project Oberon](https://www.projectoberon.net/) and [Oberon Operating System Overview](<https://en.wikipedia.org/wiki/Oberon_(operating_system)>)).
 
 - **Command-text everywhere**: There are no modal dialog menus; any `Module.Procedure` string anywhere in a document or system log can be middle-clicked to invoke it, passing the current text selection or caret position as implicit arguments.
 - **Non-overlapping tracks**: Two vertical tracks of tiled viewers keep documentation, source, and command output simultaneously visible without window-management clutter.
 
 ### 2.3 GNU Emacs Buffers and Introspectable Commands (A33)
 
-GNU Emacs organizes the entire environment around *buffers*, *major/minor modes*, and self-documenting interactive commands (see [GNU Emacs](https://www.gnu.org/software/emacs/)).
+GNU Emacs organizes the entire environment around _buffers_, _major/minor modes_, and self-documenting interactive commands (see [GNU Emacs](https://www.gnu.org/software/emacs/)).
 
 - **Unified buffer substrate**: Search results, version-control diffs, directory listings, and terminals are all first-class buffers supporting the same search, copy, macro, and keybinding verbs.
 - **Discoverability via introspection**: Every keybinding and command carries live documentation queryable at runtime (`describe-key`, `describe-function`), lowering the barrier from user to power-user.
 
 ## 3. Comparative Summary
 
-| Environment | Extensibility Boundary | Navigation / Invocation Verb | Layout Model | Key Lesson for ID |
-| --- | --- | --- | --- | --- |
-| Plan 9 Acme | Synthetic 9P filesystem | Middle-click exec / right-click plumb | Multi-column tiled windows | Expose workspace views via uniform protocol endpoints |
-| ETH Oberon | Dynamically loaded modules | Middle-click `Module.Command` text | Two-track non-overlapping tiles | Treat document text and commands as one composable surface |
-| GNU Emacs | Embedded Lisp + buffer modes | Interactive command palette + keymaps | Split windows over shared buffers | Make tool outputs inspectable, uniform workspace buffers |
+| Environment | Extensibility Boundary       | Navigation / Invocation Verb          | Layout Model                      | Key Lesson for ID                                          |
+| ----------- | ---------------------------- | ------------------------------------- | --------------------------------- | ---------------------------------------------------------- |
+| Plan 9 Acme | Synthetic 9P filesystem      | Middle-click exec / right-click plumb | Multi-column tiled windows        | Expose workspace views via uniform protocol endpoints      |
+| ETH Oberon  | Dynamically loaded modules   | Middle-click `Module.Command` text    | Two-track non-overlapping tiles   | Treat document text and commands as one composable surface |
+| GNU Emacs   | Embedded Lisp + buffer modes | Interactive command palette + keymaps | Split windows over shared buffers | Make tool outputs inspectable, uniform workspace buffers   |
 
 ## 4. Design Takeaways for ID
 
@@ -55,5 +55,5 @@ GNU Emacs organizes the entire environment around *buffers*, *major/minor modes*
 1. [Acme: A User Interface for Programmers](https://9p.io/sys/doc/acme/acme.html)
 2. [Plan 9 from Bell Labs](https://9p.io/plan9/)
 3. [Project Oberon](https://www.projectoberon.net/)
-4. [Oberon Operating System Overview](https://en.wikipedia.org/wiki/Oberon_(operating_system))
+4. [Oberon Operating System Overview](<https://en.wikipedia.org/wiki/Oberon_(operating_system)>)
 5. [GNU Emacs](https://www.gnu.org/software/emacs/)

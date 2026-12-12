@@ -91,6 +91,62 @@ make_fixture "$MUT"
 sed -i 's/^channel = ".*"/channel = "1.85.0"/' "$MUT/pkgs/fleet/rust-toolchain.toml"
 expect_fail "$MUT" "toolchain pin drifted from the workflow"
 
+# Argument contract (#23720): empty/extra/non-directory ROOT is usage.
+for args in '"" extra' '"$GOOD" extra' '""' '"/nonexistent-be792"'; do
+  set +e; eval "bash \"$CHECK\" $args" >/dev/null 2>&1; rc=$?; set -e
+  [ "$rc" -eq 2 ] || note_fail "bad arguments ($args) should exit 2, got $rc"
+done
+echo "ok: empty/extra/non-directory ROOT refused with exit 2"
+
+# Misshapen registry fails named, never with a traceback (#23767).
+MUT="$TMP/registry-misshapen"
+make_fixture "$MUT"
+printf '{"suites": "nope"}' >"$MUT/.github/test-suite-registry.json"
+set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+[ "$rc" -ne 0 ] || note_fail "misshapen registry should fail"
+case "$out" in *Traceback*) note_fail "misshapen registry leaked a traceback" ;; esac
+case "$out" in *"suites must be a list"*) echo "ok: misshapen registry named" ;; *) note_fail "misshapen registry not named: $out" ;; esac
+
+MUT="$TMP/registry-bad-json"
+make_fixture "$MUT"
+printf 'not json' >"$MUT/.github/test-suite-registry.json"
+set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+[ "$rc" -ne 0 ] || note_fail "non-JSON registry should fail"
+case "$out" in *Traceback*) note_fail "non-JSON registry leaked a traceback" ;; esac
+
+# Duplicate toolchain channel lines fail instead of first-wins (#23767).
+MUT="$TMP/toolchain-duplicate"
+make_fixture "$MUT"
+printf 'channel = "1.50"\n' >>"$MUT/pkgs/fleet/rust-toolchain.toml"
+expect_fail "$MUT" "duplicate toolchain channel"
+
+# Duplicate registry JSON keys fail instead of last-wins (#23870):
+# a row/venue/top level that contradicts itself must not certify.
+MUT="$TMP/registry-duplicate-row"
+make_fixture "$MUT"
+printf '%s' '{"suites":[{"id":"fleet.rust","status":"unmapped","status":"mapped","venue":{"workflow":"other.yml","workflow":".github/workflows/fleet-rust-tests.yml"}}]}' >"$MUT/.github/test-suite-registry.json"
+expect_fail "$MUT" "registry with duplicate status/workflow keys"
+
+MUT="$TMP/registry-duplicate-top"
+make_fixture "$MUT"
+printf '%s' '{"suites":[],"suites":[{"id":"fleet.rust","status":"mapped","venue":{"workflow":".github/workflows/fleet-rust-tests.yml"}}]}' >"$MUT/.github/test-suite-registry.json"
+expect_fail "$MUT" "registry with duplicate top-level suites key"
+
+# The locked command surviving only in a shell comment runs no
+# tests and must fail (#23870).
+MUT="$TMP/commented-cargo"
+make_fixture "$MUT"
+sed -i 's|run: cargo \(.*--workspace --all-targets --locked\)|run: echo hi # cargo \1|' "$MUT/.github/workflows/fleet-rust-tests.yml"
+expect_fail "$MUT" "locked cargo command only in a comment"
+
+# A ci-policy mention outside the tier table row (here an HTML
+# comment after the row is deleted) must not certify the row (#23870).
+MUT="$TMP/policy-comment-only"
+make_fixture "$MUT"
+sed -i '/^| fleet-rust-tests /d' "$MUT/.github/ci-policy.md"
+printf '\n<!-- fleet-rust-tests -->\n' >>"$MUT/.github/ci-policy.md"
+expect_fail "$MUT" "ci-policy tier row replaced by a comment mention"
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-rust-tests.test: $failures failure(s)"
   exit 1

@@ -24,17 +24,17 @@ Track D §1.3–1.4 inventories ID's 39 landed portable semantic component kinds
 
 ## 4. Target lowering crosswalk (`D24`)
 
-| Semantic IR Concept | Web Shell Lowering | Native Shell Lowering | Terminal Shell Lowering | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **Landmarks & headings** | `<nav>`, `<main>`, `<h1>`–`<h6>` | `AccessKit` landmark/heading roles | Titled `Ratatui` panes & focus cycle | S1, S2, S3, S5 |
-| **Interactive controls** | Native `<button>`, `<input>`, ARIA states | Custom widget + `AccessKit` action handlers | Keybind-indexed focusable widget + status hint | S1, S2, S3 |
-| **Live status / toasts** | `aria-live="polite"` / `"assertive"` | `AccessKit` live-region announcements | Persistent footer banner / transient status line | S1, S2 |
-| **Canvas / sprite viewport** | `<canvas>` / WebGL + fallback alt text | GPU surface + `AccessKit` label/bounds | Kitty Graphics Protocol buffer or Unicode fallback | S2, S4 |
+| Semantic IR Concept          | Web Shell Lowering                        | Native Shell Lowering                       | Terminal Shell Lowering                            | Source         |
+| :--------------------------- | :---------------------------------------- | :------------------------------------------ | :------------------------------------------------- | :------------- |
+| **Landmarks & headings**     | `<nav>`, `<main>`, `<h1>`–`<h6>`          | `AccessKit` landmark/heading roles          | Titled `Ratatui` panes & focus cycle               | S1, S2, S3, S5 |
+| **Interactive controls**     | Native `<button>`, `<input>`, ARIA states | Custom widget + `AccessKit` action handlers | Keybind-indexed focusable widget + status hint     | S1, S2, S3     |
+| **Live status / toasts**     | `aria-live="polite"` / `"assertive"`      | `AccessKit` live-region announcements       | Persistent footer banner / transient status line   | S1, S2         |
+| **Canvas / sprite viewport** | `<canvas>` / WebGL + fallback alt text    | GPU surface + `AccessKit` label/bounds      | Kitty Graphics Protocol buffer or Unicode fallback | S2, S4         |
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** W3C Recommendation — *Accessible Rich Internet Applications (WAI-ARIA) 1.2*: <https://www.w3.org/TR/wai-aria-1.2/>
-- **S2:** AccessKit — *Cross-platform Accessibility Infrastructure for UI Toolkits*: <https://github.com/AccessKit/accesskit>
-- **S3:** Ratatui Documentation — *Layout Concepts*: <https://ratatui.rs/concepts/layout/>
-- **S4:** Kitty Documentation — *Terminal Graphics Protocol*: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
-- **S5:** WHATWG HTML Living Standard — *Sections*: <https://html.spec.whatwg.org/multipage/sections.html>
+- **S1:** W3C Recommendation — _Accessible Rich Internet Applications (WAI-ARIA) 1.2_: <https://www.w3.org/TR/wai-aria-1.2/>
+- **S2:** AccessKit — _Cross-platform Accessibility Infrastructure for UI Toolkits_: <https://github.com/AccessKit/accesskit>
+- **S3:** Ratatui Documentation — _Layout Concepts_: <https://ratatui.rs/concepts/layout/>
+- **S4:** Kitty Documentation — _Terminal Graphics Protocol_: <https://sw.kovidgoyal.net/kitty/graphics-protocol/>
+- **S5:** WHATWG HTML Living Standard — _Sections_: <https://html.spec.whatwg.org/multipage/sections.html>

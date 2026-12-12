@@ -389,7 +389,15 @@ class FixtureMirrorStore:
 
     @classmethod
     def load(cls, path: Path) -> "FixtureMirrorStore":
-        return cls(json.loads(path.read_text()))
+        data = json.loads(path.read_text())
+        if not isinstance(data, list) or not all(
+            isinstance(m, dict) and isinstance(m.get("number"), int) for m in data
+        ):
+            raise ValueError(
+                f"fixture mirrors {path} is not a JSON list of mirror "
+                "objects with integer numbers"
+            )
+        return cls(data)
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(self.mirrors, indent=1) + "\n")
@@ -450,6 +458,12 @@ def run_pull_in(
     human-readable action strings, in the order taken.
     """
     repos = parse_inventory_classes(inventory_text)
+    if not repos:
+        # A truncated/wrong inventory must not masquerade as a
+        # healthy vacuous pull-in (#23950; twin of #23925).
+        raise check_issues.FetchError(
+            "inventory watches zero repos; refusing vacuous pull-in"
+        )
     if not isinstance(state, dict):
         raise check_issues.FetchError("persisted state is not a JSON object")
     prior_repos = state.get("repos", {})
@@ -612,25 +626,62 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--now", help="ISO-8601 run timestamp (default: now, UTC)")
     args = parser.parse_args(argv)
 
-    now = args.now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    state_dir = Path(args.state_dir).expanduser()
-    state_dir.mkdir(parents=True, exist_ok=True)
-    state_path = state_dir / "state.json"
-    state = (
-        json.loads(state_path.read_text())
-        if state_path.exists()
-        else {"version": 1, "repos": {}}
-    )
-    inventory_text = Path(args.inventory).read_text()
+    # Validate and read every input before any write or mutation
+    # (#23950, the write-side twin of check_issues #23925): a bad
+    # --now, unreadable inventory/fixture/mirrors, or corrupt state
+    # is a named exit-2 error, never a traceback, a forged report,
+    # or a half-loaded run that still touches mirror issues.
+    try:
+        now = check_issues.validate_now(
+            args.now
+            if args.now is not None
+            else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        inventory_text = Path(args.inventory).read_text()
+        if not parse_inventory_classes(inventory_text):
+            raise check_issues.FetchError(
+                "inventory watches zero repos; refusing vacuous pull-in"
+            )
+        fixture = (
+            check_issues.load_fixture(Path(args.fixture)) if args.fixture else None
+        )
+        fixture_store = (
+            FixtureMirrorStore.load(Path(args.fixture_mirrors))
+            if args.fixture_mirrors
+            else None
+        )
+        state_dir = Path(args.state_dir).expanduser()
+        state_path = state_dir / "state.json"
+        state = (
+            json.loads(state_path.read_text())
+            if state_path.exists()
+            else {"version": 1, "repos": {}}
+        )
+    except check_issues.FetchError as exc:
+        print(f"error: {exc}; no report or state written", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(
+            f"error: cannot load inputs: {exc}; no report or state written",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(
+            f"error: cannot create state dir: {exc}; no report or state written",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.fixture:
-        fixture = check_issues.load_fixture(Path(args.fixture))
         fetch = lambda repo: check_issues.fetch_issues_fixture(repo, fixture)  # noqa: E731
     else:
         fetch = check_issues.fetch_issues_gh
 
     if args.fixture_mirrors:
-        store = FixtureMirrorStore.load(Path(args.fixture_mirrors))
+        store = fixture_store
     else:
         store = GhMirrorStore(args.target_repo)
     if args.dry_run:

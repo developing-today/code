@@ -20,14 +20,38 @@ const bundle = await build({
 });
 const css = await read("style.css", "utf8");
 const page = (await read("index.html", "utf8"))
-  .replace('<link rel="stylesheet" href="./style.css">', () =>
+  .replace(/<link rel="stylesheet" href="\.\/style\.css"\s*\/?>/, () =>
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'wasm-unsafe-eval\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
     "<style>" + css + "@media(min-width:43rem){nav{grid-template-columns:1fr 1fr}}</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
-  .replace(/<header>.*?<\/header>/, "<header><strong>ID · Everyday apps</strong>Offline edition</header>")
-  .replace(/<a href="\.\/peers\/">[\s\S]*?<\/a>/, "")
-  .replace(/<noscript>.*?<\/noscript>/, "<noscript>Enable JavaScript to use this file.</noscript>")
+  .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Everyday apps</strong>Offline edition</header>")
+  .replace(/<a href="\.\/peers\/">[\s\S]*?<\/a\s*>/, "")
+  .replace(/<noscript\s*>[\s\S]*?<\/noscript\s*>/, "<noscript>Enable JavaScript to use this file.</noscript>")
   .replace(/<section aria-labelledby="explore">[\s\S]*?<\/section>/, "")
   .replace("</body>", () => "<script>" + bundle.outputFiles[0].text + "</script></body>");
 if (/\b(?:href|src)="(?!#)/.test(page)) throw new Error("Unexpected external link in offline edition");
 await writeFile(join(dir, "everyday.download"), page);
+
+// Use the staged player and its exact compiled game set. No third-party
+// catalog entries, identity code, live rooms or external URLs travel with it.
+const { midway } = await import("../id/examples/roc-web-wasm/web/midway.mjs");
+const games = JSON.parse(await read("player/catalog.json","utf8")).filter(g=>midway.has(g.id));
+if (games.length !== midway.size) throw new Error("Incomplete Midway catalog");
+const modules = {};
+for (const {id} of games) modules[id] = await read("player/apps/"+id+"-web.wasm","base64");
+const arcade = await build({
+  entryPoints:[join(dir,"player/player.mjs")], format:"iife", bundle:true, minify:true,
+  write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},
+});
+const playerCss = await read("player/player.css","utf8");
+const shell = (await read("player/index.html","utf8"))
+  .replace(/<link rel="stylesheet"[^>]+>/g,"")
+  .replace(/<script type="module"[^>]+><\/script>/,"")
+  .replace(/<aside data-public-room><\/aside>/,"")
+  .replace(/<a id="offline"[^>]*>[^<]*<\/a>/,'<span id="offline" hidden></span>')
+  .replace("</head>",()=>`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+    <style>*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui}
+    ${playerCss}</style></head>`)
+  .replace("</body>",()=>"<script>"+arcade.outputFiles[0].text+"</script></body>");
+if (/\b(?:href|src)="/.test(shell.split("<script>")[0])) throw new Error("External Midway resource");
+await writeFile(join(dir,"midway.download"),shell);

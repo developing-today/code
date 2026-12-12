@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,7 +92,9 @@ impl Reauthorizer for AllowReauth {
 
 struct CondOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for CondOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("busy".to_string())
@@ -118,13 +120,32 @@ fn world_journal_partial_outbox_retries_only_failed_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), ok_flag, c1.clone())));
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), fail_flag.clone(), c2.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o1").unwrap(),
+        ok_flag,
+        c1.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o2").unwrap(),
+        fail_flag.clone(),
+        c2.clone(),
+    )));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(10)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(10)).unwrap(),
+    );
 
-    let out = admission.admit_append(&mut journal, op("wj-part-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+    let out = admission
+        .admit_append(&mut journal, op("wj-part-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert!(matches!(
+        out,
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
     assert_eq!(c1.load(Ordering::SeqCst), 1);
     assert_eq!(c2.load(Ordering::SeqCst), 0);
 

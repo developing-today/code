@@ -85,12 +85,12 @@ def _annotation_diagnostic(result: dict) -> str:
             metadata.get("annotations") if isinstance(metadata, dict) else None,
         ),
     ]
-    present = [(source, value) for source, value in candidates if isinstance(value, dict)]
+    present = [
+        (source, value) for source, value in candidates if isinstance(value, dict)
+    ]
     sources = "+".join(source for source, _ in present) or "none"
 
-    message_values = [
-        annotations.get("workers/message") for _, annotations in present
-    ]
+    message_values = [annotations.get("workers/message") for _, annotations in present]
     if any(
         isinstance(value, str)
         and re.search(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", value)
@@ -147,7 +147,10 @@ def _active_revision_details(
         or not isinstance(versions[0], dict)
         or versions[0].get("percentage") != 100
     ):
-        return "unreadable", f"active-versions=count-{len(versions)}-or-not-single-100-percent"
+        return (
+            "unreadable",
+            f"active-versions=count-{len(versions)}-or-not-single-100-percent",
+        )
     version_id = versions[0].get("version_id")
     if not isinstance(version_id, str) or not re.fullmatch(
         r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
@@ -253,21 +256,39 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, json.JSONDecodeError) as exc:
         print(f"cannot read Worker inventory: {exc}", file=sys.stderr)
         return 1
-    if not isinstance(inventory, dict) or not isinstance(inventory.get("workers"), list):
+    if not isinstance(inventory, dict) or not isinstance(
+        inventory.get("workers"), list
+    ):
         print("Worker inventory must contain a workers array", file=sys.stderr)
         return 1
 
     diagnostics: dict[str, str] = {}
-    workers = observe_workers(
-        inventory["workers"], account_id, api_token, diagnostics=diagnostics
-    )
+    try:
+        workers = observe_workers(
+            inventory["workers"], account_id, api_token, diagnostics=diagnostics
+        )
+    except ValueError as exc:
+        # A nameless in-service Worker is an inventory shape error
+        # (#23977): fail closed named, never a traceback.
+        print(f"invalid Worker inventory: {exc}", file=sys.stderr)
+        return 1
     if not workers:
         print("Worker inventory has no in-service Cloudflare Workers", file=sys.stderr)
         return 1
     fixture = {"cloudflare": {"main_rev": args.main_rev.lower(), "workers": workers}}
-    Path(args.output).write_text(json.dumps(fixture, indent=2, sort_keys=True) + "\n")
+    try:
+        Path(args.output).write_text(
+            json.dumps(fixture, indent=2, sort_keys=True) + "\n"
+        )
+    except OSError as exc:
+        # Directory / missing-parent / unwritable output (#23977):
+        # named error, clean exit, no snapshot claim.
+        print(f"cannot write snapshot output: {exc}", file=sys.stderr)
+        return 1
     readable = sum(value != "unreadable" for value in workers.values())
-    print(f"snapshot: {readable}/{len(workers)} in-service Workers have a live revision")
+    print(
+        f"snapshot: {readable}/{len(workers)} in-service Workers have a live revision"
+    )
     for name, revision in sorted(workers.items()):
         if revision == "unreadable":
             print(f"unreadable metadata: {name}: {diagnostics[name]}")

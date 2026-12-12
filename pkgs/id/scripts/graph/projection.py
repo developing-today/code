@@ -1,6 +1,7 @@
 """RDF is a derived view. Only the native verifier can produce signed assertions."""
 import hashlib
 import json
+import math
 import re
 import subprocess
 from urllib.parse import quote
@@ -10,7 +11,7 @@ from pyoxigraph import Literal, NamedNode, Quad, Store
 from collection import MAX_INLINE, decode, inventory
 
 NS = "urn:id:"
-PREFIXES = {"id": NS, "rel": NS + "relation:", "field": NS + "field:"}
+PREFIXES = {"id": NS, "rel": NS + "relation:", "field": NS + "field:", "prop": NS + "property:"}
 
 
 def node(name):
@@ -95,10 +96,24 @@ def project(collection, *, verifier=None, expand=False):
     for key, obj in objects.items():
         subject = node(key)
         add(subject, "kind", Literal(obj["kind"]))
+        if obj["kind"] == "property":
+            owner = node(obj["subject"])
+            predicate = "property:" + quote(obj["key"], safe="")
+            literal = Literal(obj["value"])
+            add(owner, predicate, literal)
+            add(owner, "property", subject)
+            add(subject, "subject", owner)
+            add(subject, "predicate", node(predicate))
+            add(subject, "object", literal)
+            continue
         if obj["kind"] == "link":
             origin, target = node(obj["from"]), node(obj["to"])
             relation = "relation:" + quote(obj["relation"], safe="")
             add(origin, relation, target)
+            symmetric = obj.get("undirected", False)
+            add(subject, "undirected", Literal(symmetric))
+            if symmetric and origin != target:
+                add(target, relation, origin)
             add(subject, "subject", origin)
             add(subject, "predicate", node(relation))
             add(subject, "object", target)
@@ -127,6 +142,8 @@ def project(collection, *, verifier=None, expand=False):
 
 def query(store, sparql):
     # Conservative local-only profile. Refuse escapes that might hide a keyword.
+    if not isinstance(sparql, str):
+        raise ValueError("expected a SPARQL string")
     if len(sparql.encode()) > 65536 or re.search(r"service|\\[uU]", sparql, re.I):
         raise ValueError("federation and Unicode escapes disabled")
     return store.query(sparql, prefixes=PREFIXES)
@@ -138,13 +155,15 @@ def searchable(collection):
     for key, obj in collection.objects().items():
         if obj["kind"] == "link":
             text = obj["note"] or obj["relation"]
+        elif obj["kind"] == "property":
+            text = obj["key"] + " " + json.dumps(obj["value"], ensure_ascii=False)
         elif (obj["format"] in ("text", "json") and obj["size"] <= MAX_INLINE
               and collection.placement(obj["hash"]) != "missing"):
             text = collection.read(obj).decode("utf-8")
             if obj["format"] == "json":
                 parsed = decode(text.encode())
                 if isinstance(parsed, dict) and parsed.get("format") == "id.atlas-note.v1":
-                    text = parsed["text"]
+                    text = parsed.get("text")
                     if not isinstance(text, str):
                         raise ValueError("malformed note")
         else:
@@ -158,6 +177,23 @@ def searchable(collection):
 
 def add_hits(store, hits):
     """Query-local numeric ranks. Never persist the query, ranks or embeddings."""
+    # Validate the whole atlas_graph.search shape before mutating the store,
+    # so a malformed later hit cannot leave earlier ranks behind.
+    if not isinstance(hits, (list, tuple)):
+        raise ValueError("expected a list of search hits")
+    for hit in hits:
+        if not isinstance(hit, dict) or set(hit) != {"id", "lexical_rank",
+                                                     "vector_rank", "score"}:
+            raise ValueError("malformed search hit")
+        if not isinstance(hit["id"], str) or not hit["id"]:
+            raise ValueError("malformed search hit id")
+        for rank in (hit["lexical_rank"], hit["vector_rank"]):
+            if rank is not None and (type(rank) is not int or rank < 1):
+                raise ValueError("malformed search hit rank")
+        score = hit["score"]
+        if score is not None and (type(score) not in (int, float)
+                                  or not math.isfinite(score)):
+            raise ValueError("malformed search hit score")
     for hit in hits:
         subject = node(hit["id"])
         for key, name in (("lexical_rank", "lexicalRank"), ("vector_rank", "vectorRank"),

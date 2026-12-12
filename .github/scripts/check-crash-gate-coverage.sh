@@ -25,13 +25,47 @@
 # Parse drift is a failure too: finding no filters or no ignored tests
 # means the inputs changed shape, and a guard that silently passes on
 # empty input is the failure this script exists to prevent.
+# Usage: check-crash-gate-coverage.sh   (no arguments; the repo root
+# is derived from this script's own location)
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Argument contract (#3352): this script takes no arguments, so
+# anything on the command line is unaccounted for — a caller passing
+# a root it computed must not silently get its own tree checked
+# instead. Usage error (exit 2) before any file is read (#23715).
+if [[ $# -ne 0 ]]; then
+  echo "Usage: check-crash-gate-coverage.sh" >&2
+  exit 2
+fi
+
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::check-crash-gate-coverage: cannot resolve script path: ${BASH_SOURCE[0]}"
+  exit 1
+fi
+repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 crash_dir="$repo_root/pkgs/id/tests/crash"
 justfile="$repo_root/pkgs/id/justfile"
 
 excluded=(write_corpus write_corpus_identity)
+
+# Inputs must be regular files before anything opens them: a FIFO
+# justfile or crash source hangs the reader forever instead of
+# failing named.
+if [[ ! -f $justfile ]]; then
+  echo "::error::check-crash-gate-coverage: pkgs/id/justfile is missing or not a regular file — the guard cannot verify the partition."
+  exit 1
+fi
+crash_sources=("$crash_dir"/*.rs)
+for src in "${crash_sources[@]}"; do
+  if [[ ! -f $src ]]; then
+    echo "::error::check-crash-gate-coverage: crash source is missing or not a regular file: $src — refusing to assert coverage it did not check."
+    exit 1
+  fi
+done
 
 # --- split filters from the justfile recipes -------------------------------
 filters=()
@@ -39,6 +73,9 @@ for recipe in crash-gate-sweep crash-gate-control crash-gate-ingest; do
   filter="$(
     awk -v header="^${recipe}:" '
       $0 ~ header { in_recipe = 1; next }
+      # Stop at the next recipe header: a split that lost its filter
+      # must fail named, not borrow the following recipe'\''s filter.
+      in_recipe && /^[A-Za-z_][A-Za-z0-9_-]*([[:space:]][^:]*)?:([^=]|$)/ { exit }
       in_recipe && /--include-ignored/ {
         for (i = 1; i <= NF; i++) {
           if ($i == "--include-ignored") { print $(i + 1); exit }
@@ -187,7 +224,7 @@ if ! ignored_raw="$(
       if (pending) drift(FILENAME " (end of file)")
       if (bad) exit 1
     }
-  ' "$crash_dir"/*.rs
+  ' "${crash_sources[@]}"
 )"; then
   echo "::error::check-crash-gate-coverage: enumeration of #[ignore]d tests failed (see above) — refusing to assert coverage it did not check."
   exit 1

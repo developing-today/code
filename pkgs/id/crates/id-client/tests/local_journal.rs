@@ -216,6 +216,199 @@ async fn test_a_full_journal_refuses_a_save_and_stays_readable() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn test_an_unreadable_journal_subtree_refuses_a_save_and_writes_nothing() {
+    // A budget measurement that cannot inspect every path must refuse
+    // the save before writing, not act on the partial count: an
+    // unreadable subtree hides bytes, so a save accepted on the
+    // visible count could push the journal past its budget.
+    let dir = tempfile::tempdir().unwrap();
+    let key = [11; 32];
+    let kept = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        journal.save("text/plain", b"kept one").await.unwrap()
+    };
+
+    let budgeted =
+        ClientJournal::open_with_storage_budget(dir.path(), SigningKey::from_bytes(&key), 1 << 40)
+            .unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("event"), b"hidden event").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Portable seam: a privileged runner (root) can still list a
+        // mode-000 directory, so the failure cannot be reproduced
+        // there; restore and skip instead of asserting a lie.
+        if std::fs::read_dir(&locked).is_ok() {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let refused = budgeted.save("text/plain", b"never written").await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = refused.expect_err("a save past an unreadable subtree was accepted");
+        assert!(
+            error.to_string().contains("cannot measure"),
+            "the refusal does not name the failed measurement: {error}"
+        );
+    }
+
+    // The last valid journal is intact, and a save succeeds again once
+    // every path is inspectable.
+    assert!(budgeted.holds(kept).await);
+    assert_eq!(budgeted.unsynchronized().await.unwrap(), vec![kept]);
+    let after = budgeted
+        .save("text/plain", b"after recovery")
+        .await
+        .unwrap();
+    assert_eq!(budgeted.unsynchronized().await.unwrap(), vec![kept, after]);
+}
+
+/// The bytes held by the files under `dir`, recursively. Test-only
+/// mirror of the journal's own budget measurement.
+fn test_dir_bytes(dir: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(metadata) = entry.metadata() {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+    total
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_concurrent_saves_cannot_pass_the_same_stale_budget_measurement() {
+    // A race on the budget check must behave exactly like the same
+    // saves run one after another: the same number accepted, the same
+    // final size, and every excess save refused with the storage-full
+    // error. Before the check-and-publish were serialized, concurrent
+    // saves could all observe usage below the budget before any of
+    // them published, so the race accepted more saves than the
+    // sequential run and pushed the journal further over budget.
+    let key = [7; 32];
+    let content = b"race payload, same bytes every save";
+    let barrier_saves = 8usize;
+
+    // Sequential oracle: fresh journal, same key, same budget, same
+    // content, saves one at a time until refused. The budget is sized
+    // from a probe journal so a few saves fit and the rest refuse.
+    let probe_dir = tempfile::tempdir().unwrap();
+    let probe = ClientJournal::open(probe_dir.path(), SigningKey::from_bytes(&key)).unwrap();
+    let mut probe_used = Vec::new();
+    for _ in 0..6 {
+        probe.save("text/plain", content).await.unwrap();
+        probe_used.push(test_dir_bytes(probe_dir.path()));
+    }
+    // Room for three probe saves, plus one byte: the fourth sequential
+    // save still fits the check, the fifth finds the budget exhausted.
+    let budget = probe_used[2] + 1;
+
+    let seq_dir = tempfile::tempdir().unwrap();
+    let sequential = ClientJournal::open_with_storage_budget(
+        seq_dir.path(),
+        SigningKey::from_bytes(&key),
+        budget,
+    )
+    .unwrap();
+    let mut sequential_accepted = 0usize;
+    let mut sequential_refused = 0usize;
+    for _ in 0..barrier_saves + 8 {
+        match sequential.save("text/plain", content).await {
+            Ok(_) => sequential_accepted += 1,
+            Err(error) => {
+                assert!(
+                    error.to_string().contains("storage is full"),
+                    "sequential refusal names something else: {error}"
+                );
+                sequential_refused += 1;
+            }
+        }
+    }
+    assert!(sequential_accepted >= 1, "budget fits no save at all");
+    assert!(sequential_refused >= 1, "budget refuses no save at all");
+    let sequential_used = test_dir_bytes(seq_dir.path());
+
+    // The race: the same journal shape, the same budget, all saves
+    // released at once from a barrier.
+    let race_dir = tempfile::tempdir().unwrap();
+    let raced = Arc::new(
+        ClientJournal::open_with_storage_budget(
+            race_dir.path(),
+            SigningKey::from_bytes(&key),
+            budget,
+        )
+        .unwrap(),
+    );
+    let barrier = Arc::new(tokio::sync::Barrier::new(barrier_saves + 8));
+    let mut handles = Vec::new();
+    for _ in 0..barrier_saves + 8 {
+        let journal = Arc::clone(&raced);
+        let gate = Arc::clone(&barrier);
+        handles.push(tokio::spawn(async move {
+            gate.wait().await;
+            journal.save("text/plain", content).await
+        }));
+    }
+    let mut race_accepted = Vec::new();
+    let mut race_refused = 0usize;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(id) => race_accepted.push(id),
+            Err(error) => {
+                assert!(
+                    error.to_string().contains("storage is full"),
+                    "raced refusal names something else: {error}"
+                );
+                race_refused += 1;
+            }
+        }
+    }
+
+    assert_eq!(
+        race_accepted.len(),
+        sequential_accepted,
+        "the race accepted {} saves, the sequential run {}",
+        race_accepted.len(),
+        sequential_accepted
+    );
+    assert!(race_refused >= 1, "the race refused no save at all");
+    assert!(
+        test_dir_bytes(race_dir.path()) <= sequential_used,
+        "the race left the journal larger than the sequential run"
+    );
+
+    // A refused save changes nothing: every accepted event stays
+    // readable and reported as unsynchronized work (order-insensitive:
+    // the report follows chain order, not task-completion order).
+    for id in &race_accepted {
+        assert!(raced.holds(*id).await, "an accepted save is not held");
+    }
+    let reported = raced.unsynchronized().await.unwrap();
+    assert_eq!(reported.len(), race_accepted.len());
+    for id in &race_accepted {
+        assert!(reported.contains(id), "an accepted save is not reported");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_the_unsynchronized_report_empties_after_a_clean_session() {
     let client_dir = tempfile::tempdir().unwrap();
     let world_dir = tempfile::tempdir().unwrap();
@@ -404,6 +597,76 @@ async fn test_handoff_confirms_only_the_destination_that_holds_each_save() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn interrupted_remote_commit_keeps_destination_pending() {
+    let client_dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let journal =
+        ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[11; 32])).unwrap();
+    let remote_store = world(remote_dir.path());
+    // The remote event gives its sender a first record at which to cut after
+    // the client's event has committed on the destination.
+    let remote_event = remote_store
+        .lock()
+        .await
+        .publish("text/plain", b"already on destination", &[])
+        .unwrap()
+        .id;
+    let mine = journal
+        .save("text/plain", b"accepted before disconnect")
+        .await
+        .unwrap();
+
+    let server = endpoint().await;
+    let router = Router::builder(server.clone())
+        .accept(
+            ALPN,
+            EventSyncProtocol::new(remote_store.clone()).with_test_cut_after_commit(),
+        )
+        .spawn();
+    let client = endpoint().await;
+    let peer = endpoint().await;
+    let route = JournalRoute::Primary(loopback(&server));
+
+    let interrupted = journal
+        .reconnect_via(&client, route.clone(), &open_gate(), 20)
+        .await;
+    assert!(
+        interrupted.is_err(),
+        "the destination cut returned a clean session"
+    );
+    wait_until_held(&remote_store, mine).await;
+    assert!(remote_store.lock().await.history(mine).is_ok());
+    assert_eq!(
+        journal.unsynchronized_for(server.id()).await.unwrap(),
+        [mine]
+    );
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), [mine]);
+
+    let reconciled = journal
+        .reconnect_via(&client, route, &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(
+        reconciled.sync.clean,
+        "no clean reconciliation: {reconciled:?}"
+    );
+    assert!(journal.holds(remote_event).await);
+    assert!(
+        journal
+            .unsynchronized_for(server.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), [mine]);
+
+    router.shutdown().await.unwrap();
+    client.close().await;
+    peer.close().await;
+    server.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
     use id_events::event_sync::gate;
     use id_events::pull_policy::PullPolicy;
@@ -558,4 +821,59 @@ async fn test_no_designated_peer_keeps_offline_edits_local_across_restart() {
     assert!(reopened.holds(id).await);
     client.close().await;
     primary.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_save_that_would_cross_the_budget_is_refused_before_mutation() {
+    // Regression for #23571: the budget check used to look only at the
+    // bytes already held, so one save whose own event carried the
+    // journal across the budget was accepted; only a later save was
+    // refused. The budget now binds the projected post-save size.
+    let dir = tempfile::tempdir().unwrap();
+    let key = [13; 32];
+    let first = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        journal.save("text/plain", b"kept one").await.unwrap()
+    };
+    let content = b"one more event that must not fit";
+    // Project the second save from the store itself, then reopen with
+    // a budget one byte short of the projected post-save size: the
+    // bytes already held fit the budget, the save itself does not.
+    let projected = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        let events = journal.events();
+        let events = events.lock().await;
+        events
+            .publish_projected_bytes("text/plain", content, &[])
+            .unwrap()
+    };
+    assert!(
+        projected > content.len() as u64,
+        "the projection counts no event overhead: {projected}"
+    );
+    let used = test_dir_bytes(dir.path());
+    let budgeted = ClientJournal::open_with_storage_budget(
+        dir.path(),
+        SigningKey::from_bytes(&key),
+        used + projected - 1,
+    )
+    .unwrap();
+    let before = test_dir_bytes(dir.path());
+    let refused = budgeted.save("text/plain", content).await;
+    let error = refused.expect_err("a save that would cross the budget was accepted");
+    assert!(
+        error.to_string().contains("storage is full"),
+        "the refusal does not name storage exhaustion: {error}"
+    );
+    // The refusal happened before mutation: the directory is byte-for-
+    // byte what it was, and the earlier event is still the whole report.
+    assert_eq!(test_dir_bytes(dir.path()), before);
+    assert!(budgeted.holds(first).await);
+    assert_eq!(budgeted.unsynchronized().await.unwrap(), vec![first]);
+    drop(budgeted);
+
+    // A reopen sees the same journal: the kept event, nothing else.
+    let reopened = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+    assert!(reopened.holds(first).await);
+    assert_eq!(reopened.unsynchronized().await.unwrap(), vec![first]);
 }

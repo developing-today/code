@@ -26,13 +26,22 @@ fn bind_guard_constants_and_backoff_cap() {
 /// AddrInUse retryable, contradicting both; that assertion failed
 /// the fleet-static build (run 48903522229) and was the defect.
 #[test]
-fn retryable_bind_rejects_addr_in_use_and_permission_denied() {
-    assert!(!is_retryable_bind(&Error::from(ErrorKind::AddrInUse)));
-    assert!(!is_retryable_bind(&Error::from(
-        ErrorKind::PermissionDenied
-    )));
+fn retryable_bind_classifies_addr_in_use_vs_permission_denied() {
+    // Policy (#15533/#15570): ONLY the Tailscale-not-ready signature
+    // (EADDRNOTAVAIL / AddrNotAvailable) is retryable; every other bind
+    // error (EADDRINUSE, permission, bad address) fails fast, so a real
+    // misconfiguration never spins. Mirrors the in-module oracle
+    // `retryable_class_is_only_eaddrnotavail` in src/bind_guard.rs.
     assert!(is_retryable_bind(&Error::from(
         ErrorKind::AddrNotAvailable
+    )));
+    // EADDRNOTAVAIL as a raw OS error (errno 99), however it surfaces.
+    assert!(is_retryable_bind(&Error::from_raw_os_error(99)));
+    assert!(!is_retryable_bind(&Error::from(ErrorKind::AddrInUse)));
+    // EADDRINUSE as a raw OS error (errno 98) is likewise fatal.
+    assert!(!is_retryable_bind(&Error::from_raw_os_error(98)));
+    assert!(!is_retryable_bind(&Error::from(
+        ErrorKind::PermissionDenied
     )));
 }
 

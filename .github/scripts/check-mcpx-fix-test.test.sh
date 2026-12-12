@@ -102,4 +102,74 @@ run_case outsidetest "fix(mcpx): stop the daemon leaking sockets" false "" \
   "pkgs/id/tests/registry_test.go"
 expect_fail "test change outside pkgs/mcpx"
 
+# 11. Argument contract (#23736): misshapen invocations are usage
+#     errors (exit 2), never a silent pass or an unbound crash.
+expect_usage() { # expect_usage <name> <args...>
+  local name="$1"
+  shift
+  RC=0
+  bash "$SCRIPT" "$@" >"$TMP/out" 2>&1 || RC=$?
+  if [ "$RC" -ne 2 ]; then
+    echo "FAIL: $name should exit 2 (got $RC)" >&2
+    cat "$TMP/out" >&2
+    exit 1
+  fi
+  echo "pass: $name is a usage error"
+}
+printf 'pkgs/mcpx/internal/daemon/registry.go\n' >"$TMP/usage.files"
+printf 'Fixes #4242\n' >"$TMP/usage.body"
+expect_usage "flag with no value" --title
+expect_usage "linked-bug yes" --title "mcpx: x" --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files" --linked-bug yes
+expect_usage "missing body file" --title "mcpx: x" \
+  --body-file "$TMP/no-such-body" --files-file "$TMP/usage.files"
+mkfifo "$TMP/usage.fifo"
+expect_usage "FIFO body file" --title "mcpx: x" \
+  --body-file "$TMP/usage.fifo" --files-file "$TMP/usage.files"
+printf 'README.md\n' >"$TMP/usage2.files"
+expect_usage "duplicate files-file" --title "fix: x" \
+  --files-file "$TMP/usage.files" --files-file "$TMP/usage2.files"
+
+# 12. Required inputs (#23780): missing/blank title, missing
+#     body-file, and an empty files list fail open if accepted.
+expect_usage "missing title" --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files"
+expect_usage "empty title" --title "" --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files"
+expect_usage "blank title" --title "   " --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files"
+expect_usage "missing body-file" --title "fix: x" \
+  --files-file "$TMP/usage.files"
+: >"$TMP/empty.files"
+expect_usage "empty files-file" --title "fix: x" \
+  --body-file "$TMP/usage.body" --files-file "$TMP/empty.files"
+printf '\n  \n' >"$TMP/blank.files"
+expect_usage "all-blank files-file" --title "fix: x" \
+  --body-file "$TMP/usage.body" --files-file "$TMP/blank.files"
+
+# 13. Fail-open seams (#23947): quoted attestation, padded paths,
+#     and a tab after `fix` must not slip the guard.
+run_case fenced-attestation "fix: stop the daemon leaking sockets" false \
+  "$(printf '```\nNo test: example only\n```')" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "No test attestation inside a fenced code block (#23947)"
+
+run_case html-comment-attestation "fix: stop the daemon leaking sockets" false \
+  "$(printf '<!--\nNo test: commented out\n-->')" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "No test attestation inside an HTML comment (#23947)"
+
+run_case indented-attestation "fix: stop the daemon leaking sockets" false \
+  "    No test: indented code block" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "No test attestation in an indented code block (#23947)"
+
+run_case padded-path "fix: stop the daemon leaking sockets" false "" \
+  " pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "padded changed-file path still in scope (#23947)"
+
+run_case tab-after-fix "$(printf 'fix\t(mcpx): stop the daemon leaking sockets')" false "" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "tab after fix still a fix title (#23947)"
+
 echo "check-mcpx-fix-test.test.sh: all contract tests passed"

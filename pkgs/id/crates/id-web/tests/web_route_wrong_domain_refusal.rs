@@ -101,13 +101,21 @@ fn web_route_wrong_domain_refused_before_handler() {
     let admission = WebRouteAdmission::new(pipeline);
     let called = Arc::new(AtomicBool::new(false));
     let called_c = called.clone();
-    let bad = carrier("id.wrong.domain.v1", "alice", &key(11), TENANT_A, route_payload("POST", "/bad-dom"));
+    let bad = carrier(
+        "id.wrong.domain.v1",
+        "alice",
+        &key(11),
+        TENANT_A,
+        route_payload("POST", "/bad-dom"),
+    );
 
-    assert!(admission
-        .admit_route(op("web-wdom-1"), &bad, &ctx("alice", TENANT_A), |_| {
-            called_c.store(true, Ordering::SeqCst);
-            Ok(())
-        })
-        .is_err());
+    assert!(
+        admission
+            .admit_route(op("web-wdom-1"), &bad, &ctx("alice", TENANT_A), |_| {
+                called_c.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .is_err()
+    );
     assert!(!called.load(Ordering::SeqCst));
 }

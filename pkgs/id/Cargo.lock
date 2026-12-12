@@ -5303,6 +5303,7 @@ name = "id-android-remote"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "id-core",
  "id-worlds",
  "iroh",
  "iroh-blobs",
@@ -5492,6 +5493,7 @@ dependencies = [
  "tracing",
  "unic-langid",
  "unicode-security",
+ "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
  "vt100",
@@ -5652,6 +5654,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "proptest",
+ "serde_json",
 ]
 
 [[package]]

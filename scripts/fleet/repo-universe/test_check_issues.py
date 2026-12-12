@@ -496,5 +496,86 @@ class WrongShapeTests(unittest.TestCase):
             self.assertEqual((state_dir / "state.json").read_text(), "[1, 2, 3]")
 
 
+
+class FetchIssuesGhPagination(unittest.TestCase):
+    """#23346: multi-page gh output must retain every page's issues."""
+
+    def _issue(self, n):
+        return {"number": n, "state": "open", "title": f"t{n}",
+                "updated_at": NOW1,
+                "html_url": f"https://github.com/o/r/issues/{n}"}
+
+    def _fetch(self, stdout):
+        from unittest.mock import patch
+        import subprocess as sp
+        done = sp.CompletedProcess(args=[], returncode=0, stdout=stdout, stderr="")
+        with patch.object(check_issues.subprocess, "run", return_value=done) as run:
+            issues = check_issues.fetch_issues_gh("o/r")
+        argv = run.call_args[0][0]
+        self.assertIn("--paginate", argv)
+        self.assertIn("--slurp", argv)
+        return issues
+
+    def test_multiple_pages_all_retained(self):
+        # --slurp shape: one outer array wrapping each page array.
+        stdout = json.dumps([[self._issue(1), self._issue(2)],
+                             [self._issue(3)],
+                             [{**self._issue(4), "pull_request": {}}]])
+        self.assertEqual([i["number"] for i in self._fetch(stdout)], [1, 2, 3])
+
+    def test_single_page_and_empty(self):
+        self.assertEqual([i["number"] for i in self._fetch(json.dumps([[self._issue(1)]]))], [1])
+        self.assertEqual(self._fetch(json.dumps([[]])), [])
+
+    def test_unparseable_still_fetch_error(self):
+        from unittest.mock import patch
+        import subprocess as sp
+        done = sp.CompletedProcess(args=[], returncode=0, stdout="[][]", stderr="")
+        with patch.object(check_issues.subprocess, "run", return_value=done):
+            with self.assertRaises(check_issues.FetchError):
+                check_issues.fetch_issues_gh("o/r")
+
+
+
+class BoundaryTests23925(unittest.TestCase):
+    """#23925: --now validation, unreadable inputs, vacuous inventory."""
+
+    def _argv(self, td, inventory_text=INVENTORY, now=NOW1, fixture=None):
+        td = Path(td)
+        inventory = td / "inv.yaml"
+        inventory.write_text(inventory_text)
+        fixture_path = td / "fixture.json"
+        fixture_path.write_text(json.dumps(fixture if fixture is not None else {
+            "dezren39/hatch-personal": [], "developing-today/code": []}))
+        return ["--inventory", str(inventory), "--state-dir", str(td / "state"),
+                "--fixture", str(fixture_path), "--now", now]
+
+    def test_garbage_and_future_now_exit_2_without_writes(self):
+        import tempfile
+        for bad in ("garbage", "2999-01-01T00:00:00Z", "2026-13-01T00:00:00Z",
+                    "2026-11-01 00:00:00", ""):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(check_issues.main(self._argv(td, now=bad)), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_inventory_and_fixture_exit_2_not_traceback(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td)
+            argv[1] = str(Path(td) / "missing.yaml")
+            self.assertEqual(check_issues.main(argv), 2)
+            argv = self._argv(td)
+            argv[5] = str(Path(td) / "missing.json")
+            self.assertEqual(check_issues.main(argv), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_empty_inventory_refuses_vacuous_pass(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td, inventory_text="", fixture={})
+            self.assertEqual(check_issues.main(argv), 2)
+            self.assertFalse(list((Path(td) / "state").glob("report-*.md")))
+
+
 if __name__ == "__main__":
     unittest.main()

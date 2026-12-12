@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Boundary tests for build-midway.sh path anchoring (#23896): only
+# <tree>/apps/<id>/{web,program,stdio} may build; traversal, foreign
+# absolute apps/ paths, and symlink escapes are refused before the
+# toolchain script is sourced.
+set -euo pipefail
+
+source_script="$(cd "$(dirname "$0")" && pwd)/build-midway.sh"
+tmp="$(mktemp -d)"
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "mktemp -d failed" >&2
+  exit 1
+fi
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/tree/scripts" "$tmp/tree/apps/demo/web" \
+  "$tmp/tree/examples/roc-web-wasm/targets/wasm32" \
+  "$tmp/evil/apps/demo/web" "$tmp/evil/examples" "$tmp/bin"
+cp "$source_script" "$tmp/tree/scripts/build-midway.sh"
+script="$tmp/tree/scripts/build-midway.sh"
+# Stub toolchain: records that it was sourced.
+printf 'echo sourced >>"%s/sourced.log"\n' "$tmp" >"$tmp/tree/examples/roc-toolchain.sh"
+printf 'echo evil-sourced >>"%s/sourced.log"\n' "$tmp" >"$tmp/evil/examples/roc-toolchain.sh"
+touch "$tmp/tree/examples/roc-web-wasm/targets/wasm32/host.wasm"
+touch "$tmp/tree/apps/demo/web/main.roc" "$tmp/evil/apps/demo/web/main.roc"
+# Stub roc / wasm-opt / wasm-tools.
+cat >"$tmp/bin/roc" <<'EOF'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  case "$arg" in --output=*) touch "${arg#--output=}" ;; esac
+done
+EOF
+cat >"$tmp/bin/wasm-opt" <<'EOF'
+#!/usr/bin/env bash
+prev=""
+for arg in "$@"; do
+  [[ $prev == -o ]] && touch "$arg"
+  prev="$arg"
+done
+EOF
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/wasm-tools"
+chmod +x "$tmp/bin/roc" "$tmp/bin/wasm-opt" "$tmp/bin/wasm-tools"
+export ROC="$tmp/bin/roc" WASM_OPT="$tmp/bin/wasm-opt" WASM_TOOLS="$tmp/bin/wasm-tools"
+
+check_fail() { # label, path
+  if bash "$script" "$2" >"$tmp/output" 2>&1; then
+    echo "unexpected success: $1" >&2
+    exit 1
+  fi
+}
+# Legitimate in-tree path builds and sources this tree's toolchain.
+bash "$script" "$tmp/tree/apps/demo/web"
+grep -qx sourced "$tmp/sourced.log"
+[[ -f $tmp/tree/apps/demo/web/demo-web.wasm ]]
+# Foreign absolute apps/ path: refused, evil toolchain never sourced.
+check_fail "foreign absolute path" "$tmp/evil/apps/demo/web"
+# Traversal spellings of a foreign tree.
+check_fail "dotdot traversal" "$tmp/tree/apps/demo/../../..//evil/apps/demo/web"
+check_fail "relative traversal" "../evil/apps/demo/web"
+# Symlink inside the tree pointing out of it.
+ln -s "$tmp/evil/apps/demo/web" "$tmp/tree/apps/escape-web"
+mkdir -p "$tmp/tree/apps/escape"
+ln -s "$tmp/evil/apps/demo/web" "$tmp/tree/apps/escape/web"
+check_fail "symlink escape" "$tmp/tree/apps/escape/web"
+# Wrong shapes inside the tree.
+check_fail "missing host" "$tmp/tree/apps/demo"
+mkdir -p "$tmp/tree/apps/demo/bogus"
+check_fail "unknown host" "$tmp/tree/apps/demo/bogus"
+check_fail "nonexistent" "$tmp/tree/apps/nope/web"
+if grep -q evil-sourced "$tmp/sourced.log"; then
+  echo "evil toolchain was sourced" >&2
+  exit 1
+fi
+echo "build-midway-test: PASS"

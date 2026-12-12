@@ -33,16 +33,16 @@ The W3C Verifiable Credentials Data Model 2.0 separates three roles: an **Issuer
 IETF SD-JWT replaces individual JSON claim values inside a signed JWT with salted cryptographic digests (`_sd`), attaching the cleartext `(salt, claim_name, claim_value)` disclosures outside the signature so a holder can reveal only the minimal subset of attributes required by a verifier (see [IETF SD-JWT Specification](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-selective-disclosure-jwt)).
 
 - **Holder binding**: Combining SD-JWT with a Key Binding JWT (`kb-jwt`) proves live possession of the holder's private key to mitigate replay across verifiers.
-- **Capabilities vs. identity**: Credentials prove *who* a holder is or *what* an issuer attested, whereas capabilities prove *authority to act* on a specific resource without ambient identity checks.
+- **Capabilities vs. identity**: Credentials prove _who_ a holder is or _what_ an issuer attested, whereas capabilities prove _authority to act_ on a specific resource without ambient identity checks.
 
 ## 3. Comparative Summary
 
-| Identifier / Proof | Offline Verification | Key Rotation | Selective Disclosure | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| `did:key` | Yes (zero lookup) | No | N/A | Device keys, ephemeral peers, capability subjects |
-| `did:plc` | Cached log verification | Yes (signed op log) | N/A | Long-lived portable user/space identities |
-| VC 2.0 + SD-JWT | Yes (issuer key + status list) | Issuer-managed | Yes (per-claim salted hashes) | External attestations (org role, moderation badges) |
-| Object Capability Token | Yes (signature chain) | Via delegation/revocation | Attenuated scope | Fine-grained resource authorization inside ID |
+| Identifier / Proof      | Offline Verification           | Key Rotation              | Selective Disclosure          | Best Fit in ID                                      |
+| ----------------------- | ------------------------------ | ------------------------- | ----------------------------- | --------------------------------------------------- |
+| `did:key`               | Yes (zero lookup)              | No                        | N/A                           | Device keys, ephemeral peers, capability subjects   |
+| `did:plc`               | Cached log verification        | Yes (signed op log)       | N/A                           | Long-lived portable user/space identities           |
+| VC 2.0 + SD-JWT         | Yes (issuer key + status list) | Issuer-managed            | Yes (per-claim salted hashes) | External attestations (org role, moderation badges) |
+| Object Capability Token | Yes (signature chain)          | Via delegation/revocation | Attenuated scope              | Fine-grained resource authorization inside ID       |
 
 ## 4. Design Takeaways for ID
 

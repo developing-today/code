@@ -205,6 +205,20 @@ fn advance(app: &mut App, start: usize, end: usize, previous: &Frame) -> Vec<Rec
         .collect()
 }
 
+/// Named physical measurements for the fixed FLOCK1 fixture. These are not a
+/// portable solver state or a claim of cross-engine equivalence.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonMetrics {
+    pub finite_state: bool,
+    pub max_normalized_resting_penetration: f32,
+    pub contact_start_count: usize,
+    pub contact_stop_count: usize,
+    pub sleep_event_count: usize,
+    pub wake_event_count: usize,
+    pub peak_projectile_speed: f32,
+    pub dual_wall_contact_ticks: usize,
+}
+
 // Reconstruct hidden solver caches from the fixed input prefix. Historical
 // transitions are intentionally suppressed while a new replica catches up.
 struct Checkpoint {
@@ -228,8 +242,8 @@ fn resume(receipt: &Checkpoint) -> Result<App, &'static str> {
     Ok(replica)
 }
 
-/// Run the fixed scene and check an independent replica against all 100 later frames.
-pub fn verify() {
+/// Run the fixed scene, verify an independent replay, and return physical measurements.
+pub fn comparison_metrics() -> ComparisonMetrics {
     let mut primary = scene();
     let reference = advance(&mut primary, 0, END, &Frame::default());
     let mut prior = scene();
@@ -274,10 +288,6 @@ pub fn verify() {
             }
         }
     }
-    println!(
-        "ticks={END} resumed={} contact_starts={starts} dual_wall_ticks={dual_wall} peak_speed={peak_speed} resting_depth={penetration}",
-        suffix.len()
-    );
     assert!(peak_speed > 20.0 && starts >= 4 && penetration < 0.1);
     assert!(
         reference[WAKE - 1]
@@ -290,6 +300,35 @@ pub fn verify() {
             .iter()
             .any(|r| { r.events.contains(&(false, Fact::Sleeping(SLEEPER))) })
     );
+
+    let mut contact_stops = 0;
+    let mut sleep_events = 0;
+    let mut wake_events = 0;
+    for record in &reference {
+        for (began, fact) in &record.events {
+            match (began, fact) {
+                (false, Fact::Contact(..)) => contact_stops += 1,
+                (true, Fact::Sleeping(_)) => sleep_events += 1,
+                (false, Fact::Sleeping(_)) => wake_events += 1,
+                _ => {}
+            }
+        }
+    }
+    ComparisonMetrics {
+        finite_state: true, // `step` rejects every non-finite body state.
+        max_normalized_resting_penetration: penetration,
+        contact_start_count: starts,
+        contact_stop_count: contact_stops,
+        sleep_event_count: sleep_events,
+        wake_event_count: wake_events,
+        peak_projectile_speed: peak_speed,
+        dual_wall_contact_ticks: dual_wall,
+    }
+}
+
+/// Backwards-compatible assertion-only entry point used by the example binary.
+pub fn verify() {
+    let _ = comparison_metrics();
 }
 
 #[cfg(test)]

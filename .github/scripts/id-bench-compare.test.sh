@@ -181,6 +181,34 @@ code=$?
 assert_exit "missing current file exits 0" 0 "$code"
 assert_contains "missing current file is reported" "$out" "not found"
 
+# --- boundary (#23749): zero compared rows is no verdict, empty/
+# option args and empty/unbounded threshold are usage errors --------
+: >"$tmp/empty-cur.txt"; : >"$tmp/empty-base.txt"
+out="$("$compare" "$tmp/empty-cur.txt" "$tmp/empty-base.txt")"; code=$?
+assert_exit "zero rows exits 0 (non-blocking)" 0 "$code"
+assert_contains "zero rows named" "$out" "No benchmarks were compared"
+assert_not_contains "zero rows prints no checkmark verdict" "$out" "No benchmark regressed"
+"$compare" "" "" >/dev/null 2>&1; assert_exit "empty args exit 2" 2 "$?"
+"$compare" --help >/dev/null 2>&1; assert_exit "option arg exits 2" 2 "$?"
+BENCH_REGRESSION_THRESHOLD_PCT=999999999 "$compare" "$tmp/cur-ok.txt" "$tmp/base-ok.txt" >/dev/null 2>&1
+assert_exit "unbounded threshold exits 2" 2 "$?"
+BENCH_REGRESSION_THRESHOLD_PCT= "$compare" "$tmp/cur-ok.txt" "$tmp/base-ok.txt" >/dev/null 2>&1
+assert_exit "empty threshold exits 2" 2 "$?"
+
+# --- boundary (#23827): JSONL exponent values parse whole, never
+# truncated at the e (1.5e3 against a 1000 baseline is +50%, not -99.9%)
+{
+  echo "$man_fleet"
+  cell alpha in_process 1000
+} >"$tmp/base-exp.jsonl"
+{
+  echo "$man_fleet"
+  cell alpha in_process 1.5e3
+} >"$tmp/cur-exp.jsonl"
+out="$("$compare" "$tmp/cur-exp.jsonl" "$tmp/base-exp.jsonl")"
+assert_contains "exponent value compares whole" "$out" "+50.0%"
+assert_not_contains "exponent value never truncates to 1.5" "$out" "-99.9%"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed" >&2
   exit 1

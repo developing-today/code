@@ -12,6 +12,12 @@ Offline shared checklists for `roc-world`, `roc-web-wasm` and `roc-stdio`, and t
 - Several named lists share one log. `filter open` hides done items without changing the list.
 - Pure and deterministic (`purity = "pure"`, no permissions). Snapshot and restore carry every replica's log.
 
+In the web view, add a task with an ID and title, select a task, and choose
+**Edit selected task** to change its title. The unfinished edit stays in that
+window's form while the app pane resizes; **Save edit** writes one operation
+and **Cancel edit** drops the draft without writing. Separate browser windows
+keep their own selection and draft.
+
 ## Limits of this slice
 
 All replicas live in one app instance, and `sync` stands in for the network. There are no per-list permissions: everyone who syncs a list can edit it.
@@ -59,6 +65,16 @@ translated.
 This packages the inputs for both presenters. The browser and stdio hosts do not
 yet load these files or switch locale at runtime. Verify the package via Fleet
 with `cargo test --locked -p id-core --test checklist_catalogue` from `pkgs/id`.
+
+To preview the same packaged messages in a terminal, open `pkgs/id` and run:
+
+```sh
+cargo run --locked -p id-core --example checklist_locale -- ar --demo-overlay
+```
+
+Omit `--demo-overlay` to see the packaged fallback, even when asking for Arabic.
+The preview shows the source of each message, including the demonstration
+publisher. It uses a fixed example list and does not open or edit your checklist.
 
 ### Wearable shortcut policy (host model only)
 

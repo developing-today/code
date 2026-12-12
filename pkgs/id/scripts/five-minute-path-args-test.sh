@@ -54,6 +54,8 @@ run_reject "out-of-range --iroh-port" --iroh-port 70000
 run_reject "bad --world name" --world 'UPPER SPACE'
 run_reject "missing --id-bin file" --id-bin "$tmp/no-such-id"
 run_reject "non-empty --dir" --dir "$tmp/bin"
+run_reject "dash-prefixed --repo" --repo=--upload-pack=evil
+run_reject "dash-prefixed --repo value" --repo --upload-pack=evil
 
 # --help exits 0 and prints the contract.
 bash "$script" --help >"$tmp/help" 2>"$tmp/help.err" || fail "--help failed"
@@ -74,6 +76,14 @@ grep -q -- '--no-default-features' "$tmp/dry" && fail "--dry-run build step stri
 grep -q 'world join' "$tmp/dry" || fail "--dry-run printed no join step"
 [ ! -f "$TRACE" ] || fail "--dry-run ran a tool"
 [ ! -e "$tmp/run" ] || fail "--dry-run created the run directory"
+
+# Leading-zero numeric options are decimal, not octal: validation
+# accepts them, so they must be normalized before bash arithmetic
+# sees them in the deadline computation (#23653).
+bash "$script" --dry-run --budget=08 --step-timeout=09 --join-timeout=010 --iroh-port=017001 >"$tmp/dry-zeros" 2>&1 || fail "--dry-run with leading-zero options failed"
+grep -q 'budget: 8s' "$tmp/dry-zeros" || fail "leading-zero --budget was not normalized to decimal"
+grep -q 'iroh port: 17001' "$tmp/dry-zeros" || fail "leading-zero --iroh-port was not normalized to decimal"
+[ ! -f "$TRACE" ] || fail "leading-zero --dry-run ran a tool"
 
 # --dry-run with --id-bin skips the clone/build steps.
 bash "$script" --dry-run --id-bin "$tmp/bin/git" >"$tmp/dry-bin" 2>&1 || fail "--dry-run --id-bin failed"

@@ -280,11 +280,16 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
       const pages = await caches.open(pagesCacheName(manifest));
       await pages.delete(key);
     } else if (isCacheablePageResponse(response)) {
-      const pages = await caches.open(pagesCacheName(manifest));
-      // Re-insert so the entry counts as most recent for trimming.
-      await pages.delete(key);
-      await pages.put(key, response.clone());
-      await trimCache(pages, MAX_CACHED_PAGES);
+      try {
+        const pages = await caches.open(pagesCacheName(manifest));
+        // Re-insert so the entry counts as most recent for trimming.
+        await pages.delete(key);
+        await pages.put(key, response.clone());
+        await trimCache(pages, MAX_CACHED_PAGES);
+      } catch {
+        // Offline history is opportunistic. A full or unavailable cache
+        // must not turn a successful network navigation into an error.
+      }
     }
     return response;
   }

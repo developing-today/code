@@ -1,0 +1,238 @@
+// Run on Fleet after build-starter.sh, using starter-tools.nix with browser=true.
+// Oracle: all packaged Roc apps have one staged module and a real browser view.
+// Interactions are checked against the apps' own documented fixture results.
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { starterResponse } from "../src/starter.ts";
+
+import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
+
+// Optional --midway runs the same tests against the focused staging tree.
+const focused = process.argv[2] === "--midway";
+if (process.argv.length !== (focused ? 3 : 2)) throw new Error("usage: player-browser.mjs [--midway]");
+const root = focused ? process.env.MIDWAY_STAGE : "built";
+const base = "https://id.test/try/player/";
+const dir = root+"/try/player";
+const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)));
+assert.ok(expected.length);
+assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
+assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
+  expected.map(x=>x.id+"-web.wasm").sort());
+const assets = {
+  async fetch(req) {
+    assert.ok(req.url.startsWith(base),req.url);
+    const path = new URL(req.url).pathname;
+    const file = root + (path.endsWith("/") ? path+"index.html" : path);
+    const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
+    return new Response(await readFile(file),{headers:{"content-type":mime[file.split(".").pop()]}});
+  },
+};
+
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
+async function exercise() {
+  const page = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
+  page.setDefaultTimeout(8000);
+  const requests = [], errors = [];
+  page.on("pageerror",err=>errors.push(err.message));
+  await page.route("**/*",async route=>{
+    const url = route.request().url();
+    try {
+      if (url.endsWith(".wasm")) requests.push(url);
+      const res = await starterResponse(new Request(url),assets);
+      await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});
+    } catch(error) {
+      errors.push(url+" · "+error.message);
+      await route.abort();
+    }
+  });
+  const records = async()=>JSON.parse(await page.textContent("#records"));
+  const command = async text=>{
+    await page.fill("#command",text);
+    await page.press("#command","Enter");
+  };
+  async function open(id) {
+    requests.length = 0;
+    await page.goto(base+"?app="+encodeURIComponent(id));
+    await page.waitForSelector("body[data-state]");
+    const state = await page.getAttribute("body","data-state");
+    assert.equal(state,"ready",id+" · "+await page.textContent("#status"));
+    assert.deepEqual(requests,[base+"apps/"+id+"-web.wasm"]);
+    assert.equal(await page.textContent("#title"),expected.find(x=>x.id===id).title,id);
+    assert.ok(await page.locator("#surface > *").count(),id+" empty surface");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" viewport overflow");
+    assert.deepEqual(errors,[],id+" browser errors: "+errors.join(", "));
+  }
+  for (const {id} of expected) {
+    await open(id);
+    console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
+  }
+  // Oracle: the actual 360px touch pad must change the guest's view.
+  // No wall-clock assumptions about how far a timed game has progressed.
+  for (const [id,key] of Object.entries({
+    "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
+    "emberhold":"d","bellhop-peak":"a","switchback":"w",
+    "lantern-karts":"w","drift-salvage":"d",
+  })) {
+    await open(id);
+    const surface = page.locator("#surface");
+    const before = await surface.textContent();
+    assert.ok(await surface.locator(".midway-title").count(),id+" title");
+    await page.tap('#keys [data-key="'+key+'"]');
+    await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
+    assert.equal((await records()).app_result.app_id,id);
+    assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
+    assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    console.log("Midway touch OK",id);
+  }
+  await open("tide-lines");
+  await page.tap('#keys [data-key=p]');
+  await page.selectOption("#seat","2");
+  await page.tap('#keys [data-key=p]');
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).plays,0);
+  await page.selectOption("#seat","1");
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).plays,1);
+
+  // Oracle: a single static document plays without fetching any module,
+  // supports all nine selections and restores a checkpoint on demand.
+  const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
+  offline.setDefaultTimeout(7000);
+  const documentUrl = "https://offline.test/ID-Midway.html";
+  const extra = [];
+  const file = await readFile(root+"/try/midway.download");
+  offline.on("pageerror", err=>extra.push(err.message));
+  await offline.route("**/*",async route=>{
+    if (route.request().url().split("#")[0] === documentUrl) {
+      await route.fulfill({contentType:"text/html",body:file});
+    } else {
+      extra.push(route.request().url());
+      await route.abort();
+    }
+  });
+  await offline.goto(documentUrl);
+  await offline.waitForSelector('body[data-state="ready"]');
+  const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
+  assert.equal(choices.length,9);
+  for (const choice of choices) {
+    await offline.selectOption("#games",choice);
+    await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');
+    assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
+  }
+  await offline.selectOption("#games","faultline");
+  await offline.waitForSelector('body[data-midway="faultline"]');
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#save");
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#resume");
+  assert.equal(JSON.parse(await offline.textContent("#records")).turns,1);
+  assert.deepEqual(extra,[]);
+  console.log("Offline anthology OK",file.length,"bytes");
+  await offline.close();
+
+  if (focused) {
+    assert.deepEqual(errors,[]);
+    return;
+  }
+
+  // Unknown IDs must not trigger any module fetch, including valid-looking names.
+  for (const bad of ["unknown-package", "../store/launchpad"]) {
+    requests.length = 0;
+    await page.goto(base+"?app="+encodeURIComponent(bad));
+    await page.waitForSelector('body[data-state="error"]');
+    assert.deepEqual(requests,[]);
+  }
+  await open("tic-tac-toe");
+  for (const cell of [0,3,1,4,2]) await page.locator(".ttt-cell").nth(cell).click();
+  assert.equal((await records()).winner,"X");
+  await open("connect-four");
+  await page.click('[data-key="3"]');
+  assert.equal((await records()).board[38],"X");
+  await page.press("#surface","2");
+  assert.equal((await records()).plays,2);
+
+  await open("calc-basic");
+  await command("0.1 + 0.2");
+  assert.match(await page.textContent("#surface"),/0\.1 \+ 0\.2 = 0\.3/);
+  await page.click('[data-action="m+"]');
+  assert.match(await page.textContent("#surface"),/Memory: 0\.3/);
+
+  await open("checklist");
+  const add = page.locator('form[data-form-id="add_task"]');
+  await add.locator('[name="id"]').fill("one");
+  await add.locator('[name="text"]').fill("Return library books");
+  await add.locator("button").click();
+  assert.match(await page.textContent("#surface"),/Return library books/);
+
+  // Check the actual guest records, not just the view or sent JSON.
+  for (const [id,form,values,check] of [
+    ["irc","send_chat",{text:"Local hello"},r=>r.messages.at(-1)?.text==="Local hello"],
+    ["phpbb","create_topic",{title:"Weekend",body:"Let's meet"},r=>r.topics.at(-1)?.body==="Let's meet" && r.topics.at(-1).title==="Weekend"],
+    ["instagram","add_caption",{caption:"Garden"},r=>r.media.at(-1)?.caption==="Garden"],
+    ["twitter","compose_post",{body:"Good day"},r=>r.posts.at(-1)?.body==="Good day"],
+    ["obsidian","save_note",{name:"Plan",content:"Shopping"},r=>r.active_note==="Plan"],
+    ["sheets","set_cell",{cell:"A2",expr:"40"},r=>r.last_reply==="SET_OK A2=40"],
+  ]) {
+    await open(id);
+    const entry = page.locator('form[data-form-id="'+form+'"]');
+    for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
+    await entry.locator("button").first().tap();
+    assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    if (id === "irc") {
+      await page.tap(".local-channels button:nth-child(2)");
+      assert.equal((await records()).active_channel,"#general");
+      await page.tap(".local-channels button:first-child");
+      assert.match(await page.textContent("#surface"),/Local hello/);
+    }
+    if (id === "phpbb") {
+      assert.match(await page.textContent("#surface"),/Let's meet/);
+      await page.getByText("Reply locally").tap();
+      assert.equal(await page.inputValue("#command"),"reply t1 ");
+      await command("reply t1 Count me in");
+      assert.equal((await records()).posts.at(-1).body,"Count me in");
+    }
+    console.log("Verified form",id);
+  }
+  for (const [id,keys,check] of [
+    ["cells",["step"],r=>r.generation===1],
+    ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
+    ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
+    ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
+    ["chip8",["frame"],r=>r.cycles===9 && r.v[0]===5],
+  ]) {
+    await open(id);
+    for (const key of keys) await page.tap('[data-key="'+key+'"]');
+    assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
+    console.log("Verified touch",id);
+  }
+  await open("jira");
+  await page.tap('[data-action="create_issue"]');
+  await command("create Plan trip");
+  assert.equal((await records()).issues.at(-1).title,"Plan trip");
+  await open("notes-wall");
+  await command("add Lunch");
+  assert.equal((await records()).count,1);
+  await open("timers");
+  await command("start tea 1s");
+  await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).rang===1);
+  await page.setViewportSize({width:1200,height:900});
+  await open("chess");
+  await page.selectOption("#seat","2");
+  assert.match(await page.textContent("#records"),/"p2"/);
+  await open("bricks");
+  await page.click("#pause");
+  const before = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);
+  await page.click("#step");
+  const after = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);
+  assert.equal(after,before+1);
+  assert.deepEqual(errors,[]);
+  console.log("Verified",expected.length,"Roc launches plus touch, keyboard, seat, clock and form input");
+}
+try {
+  await exercise();
+} finally {
+  await browser.close();
+}

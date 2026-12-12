@@ -36,6 +36,10 @@ COMPLETE = {
     "merged",
 }
 ACTIVE = {"running", "active", "in-progress", "in progress"}
+# Concept types (planning/workflow/vocabulary.md): topic is a subject to
+# research, hint waits for a note or a human answer, constraint limits the
+# result, directive instructs about the work itself.
+CONCEPT_TYPES = ("topic", "hint", "constraint", "directive")
 STATE = re.compile(r"<!-- workflow:state -->\s*(.*?)\s*<!-- /workflow:state -->", re.S)
 RESOLUTION = re.compile(
     r"<!-- workflow:resolution -->\s*(.*?)\s*<!-- /workflow:resolution -->", re.S
@@ -171,6 +175,11 @@ def load_outline(path):
                         f"Outline {path} concept {index} field '{field}'"
                         " must be a string"
                     )
+            if "type" in concept and concept["type"] not in CONCEPT_TYPES:
+                fail(
+                    f"Outline {path} concept {index} field 'type' must be one of "
+                    + ", ".join(CONCEPT_TYPES)
+                )
     return outline
 
 
@@ -344,7 +353,7 @@ def scaffold(args, root, config):
                 "source_lines": concept.get("source_lines"),
                 **{
                     k: concept[k]
-                    for k in ("priority", "criticality", "horizon")
+                    for k in ("type", "priority", "criticality", "horizon")
                     if k in concept
                 },
             }

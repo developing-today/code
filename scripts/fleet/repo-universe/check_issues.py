@@ -49,7 +49,7 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ISSUE_FIELDS = ("number", "state", "title", "updated_at", "html_url")
@@ -57,6 +57,29 @@ ISSUE_FIELDS = ("number", "state", "title", "updated_at", "html_url")
 
 class FetchError(Exception):
     """A repo's issue fetch failed; carries a human-readable reason."""
+
+
+_NOW_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+
+def validate_now(now: str) -> str:
+    """Strict UTC ISO-8601 run timestamp, never in the future (#23925).
+
+    The timestamp becomes the report filename and the persisted
+    last_run, so garbage or a future date corrupts the dated-report
+    series. A small skew allowance covers clock disagreement.
+    """
+    if not _NOW_RE.match(now):
+        raise FetchError(f"--now is not a UTC ISO-8601 timestamp: {now!r:.80}")
+    try:
+        parsed = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError as exc:
+        raise FetchError(f"--now is not a valid timestamp: {now!r:.80}") from exc
+    if parsed > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise FetchError(f"--now is in the future: {now}")
+    return now
 
 
 def parse_inventory(text: str) -> list[str]:
@@ -148,10 +171,16 @@ def _issue_field_error(issue) -> str | None:
 
 
 def fetch_issues_gh(repo: str) -> list[dict]:
-    """Fetch all issues for a repo via `gh api --paginate` (read-only)."""
+    """Fetch all issues for a repo via `gh api --paginate --slurp` (read-only).
+
+    --paginate alone prints each page as a separate JSON array, so the
+    concatenated stdout is not one JSON value once a repo exceeds one
+    page (#23346). --slurp wraps the pages in a single outer array.
+    """
     try:
         out = subprocess.run(
-            ["gh", "api", "--paginate", f"repos/{repo}/issues?state=all&per_page=100"],
+            ["gh", "api", "--paginate", "--slurp",
+             f"repos/{repo}/issues?state=all&per_page=100"],
             capture_output=True,
             text=True,
             timeout=300,
@@ -167,16 +196,20 @@ def fetch_issues_gh(repo: str) -> list[dict]:
         pages = json.loads(out.stdout)
     except ValueError as exc:
         raise FetchError(f"unparseable gh api output for {repo}") from exc
-    # --paginate concatenates page arrays into one JSON array per page
-    # stream; gh emits a single merged array for JSON endpoints.
-    if isinstance(pages, dict):
-        pages = [pages]
     if not isinstance(pages, list):
         raise FetchError(
             f"unexpected gh api output for {repo}: not a JSON array of issues"
         )
+    # --slurp: outer list of per-page arrays; flatten before normalizing.
+    # A flat list of issue objects (single page / older gh) also works.
+    items = []
+    for page in pages:
+        if isinstance(page, list):
+            items.extend(page)
+        else:
+            items.append(page)
     issues = []
-    for item in pages:
+    for item in items:
         normalized = normalize_issue(item)
         if normalized is not None:
             issues.append(normalized)
@@ -279,6 +312,10 @@ def run_check(
     injected `fetch` callable, so tests drive it with fixtures.
     """
     repos = parse_inventory(inventory_text)
+    if not repos:
+        # A truncated/wrong inventory must not masquerade as a
+        # healthy vacuous check (#23925).
+        raise FetchError("inventory watches zero repos; refusing vacuous check")
     if not isinstance(state, dict):
         raise FetchError("persisted state is not a JSON object")
     prior_repos = state.get("repos", {})
@@ -364,19 +401,32 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--now", help="ISO-8601 run timestamp (default: now, UTC)")
     args = parser.parse_args(argv)
 
-    now = args.now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    state_dir = Path(args.state_dir).expanduser()
+    # Validate and read every input before any write (#23925): a bad
+    # --now, unreadable inventory/fixture, or corrupt state is a named
+    # exit-2 error, never a traceback and never a partial run.
+    try:
+        now = validate_now(
+            args.now if args.now is not None else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        inventory_text = Path(args.inventory).read_text()
+        fixture = load_fixture(Path(args.fixture)) if args.fixture else None
+        state_dir = Path(args.state_dir).expanduser()
+        state_path = state_dir / "state.json"
+        state = (
+            json.loads(state_path.read_text())
+            if state_path.exists()
+            else {"version": 1, "repos": {}}
+        )
+    except FetchError as exc:
+        print(f"error: {exc}; no report or state written", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(f"error: cannot load inputs: {exc}; no report or state written",
+              file=sys.stderr)
+        return 2
     state_dir.mkdir(parents=True, exist_ok=True)
-    state_path = state_dir / "state.json"
-    state = (
-        json.loads(state_path.read_text())
-        if state_path.exists()
-        else {"version": 1, "repos": {}}
-    )
-    inventory_text = Path(args.inventory).read_text()
 
     if args.fixture:
-        fixture = load_fixture(Path(args.fixture))
         fetch = lambda repo: fetch_issues_fixture(repo, fixture)  # noqa: E731
     else:
         fetch = fetch_issues_gh

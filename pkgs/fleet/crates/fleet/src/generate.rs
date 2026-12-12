@@ -269,6 +269,9 @@ pub enum IdEncoding {
     /// RFC 4648 §4 standard base64 (`A–Z`, `a–z`, `0–9`, `+`, `/`)
     /// without `=` padding.
     Base64NoPad,
+    /// RFC 4648 §7 lowercase base32hex (extended hex alphabet
+    /// `0–9`, `a–v`) without `=` padding.
+    Base32HexLower,
 }
 
 impl IdEncoding {
@@ -281,6 +284,7 @@ impl IdEncoding {
             IdEncoding::Base64UrlNoPad => "base64url-nopad",
             IdEncoding::Base32Lower => "base32-lower",
             IdEncoding::Base64NoPad => "base64-nopad",
+            IdEncoding::Base32HexLower => "base32hex-lower",
         }
     }
 
@@ -301,6 +305,7 @@ impl IdEncoding {
             IdEncoding::Base64UrlNoPad => encode_base64url_nopad(bytes),
             IdEncoding::Base32Lower => encode_base32_lower(bytes),
             IdEncoding::Base64NoPad => encode_base64_nopad(bytes, BASE64_ALPHABET),
+            IdEncoding::Base32HexLower => encode_base32hex_lower(bytes),
         }
     }
 
@@ -324,6 +329,7 @@ impl IdEncoding {
             IdEncoding::Base64UrlNoPad => decode_base64url_nopad(text),
             IdEncoding::Base32Lower => decode_base32_lower(text),
             IdEncoding::Base64NoPad => decode_base64_nopad_std(text),
+            IdEncoding::Base32HexLower => decode_base32hex_lower(text),
         }
     }
 }
@@ -493,6 +499,60 @@ fn decode_base32_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
     Ok(decoded)
 }
 
+const BASE32HEX_LOWER_ALPHABET: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+
+fn encode_base32hex_lower(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(5) * 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for &byte in bytes {
+        buffer = (buffer << 8) | u16::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            encoded.push(char::from(
+                BASE32HEX_LOWER_ALPHABET[usize::from((buffer >> bits) as u8 & 0x1f)],
+            ));
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if bits > 0 {
+        encoded.push(char::from(
+            BASE32HEX_LOWER_ALPHABET[usize::from((buffer << (5 - bits)) as u8 & 0x1f)],
+        ));
+    }
+    encoded
+}
+
+fn decode_base32hex_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    if text.len() % 8 == 1 || text.len() % 8 == 3 || text.len() % 8 == 6 {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    let mut decoded = Vec::with_capacity(text.len() * 5 / 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = BASE32HEX_LOWER_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or_else(|| match byte {
+                b'A'..=b'V' | b'=' => IdEncodingError::NonCanonical,
+                _ => IdEncodingError::InvalidDigit,
+            })?;
+        buffer = (buffer << 5) | value as u16;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if buffer != 0 || encode_base32hex_lower(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
 /// Registered identifier encodings in stable iteration order.
 pub const fn id_encodings() -> &'static [IdEncoding] {
     &[
@@ -502,6 +562,7 @@ pub const fn id_encodings() -> &'static [IdEncoding] {
         IdEncoding::Base64UrlNoPad,
         IdEncoding::Base32Lower,
         IdEncoding::Base64NoPad,
+        IdEncoding::Base32HexLower,
     ]
 }
 
@@ -4387,6 +4448,7 @@ mod tests {
                 IdEncoding::Base64UrlNoPad,
                 IdEncoding::Base32Lower,
                 IdEncoding::Base64NoPad,
+                IdEncoding::Base32HexLower,
             ]
         );
         let encoding = id_encodings()[0];
@@ -4591,6 +4653,84 @@ mod tests {
         );
         assert_eq!(
             IdEncoding::Base32Lower.decode("mzxw6yt!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+    }
+
+    /// Oracle: RFC 4648 §10 base32hex vectors in lowercase unpadded
+    /// form, plus leading-zero prefixes, must match the extended hex
+    /// alphabet.
+    #[test]
+    fn id_encoding_base32hex_preserves_leading_zero_bytes() {
+        assert_eq!(IdEncoding::Base32HexLower.as_str(), "base32hex-lower");
+        for (plain, encoded) in [
+            ("", ""),
+            ("f", "co"),
+            ("fo", "cpng"),
+            ("foo", "cpnmu"),
+            ("foob", "cpnmuog"),
+            ("fooba", "cpnmuoj1"),
+            ("foobar", "cpnmuoj1e8"),
+        ] {
+            assert_eq!(
+                IdEncoding::Base32HexLower.encode(plain.as_bytes()),
+                encoded,
+                "encoding {plain:?}"
+            );
+            assert_eq!(
+                IdEncoding::Base32HexLower.decode(encoded),
+                Ok(plain.as_bytes().to_vec()),
+                "decoding {encoded:?}"
+            );
+        }
+        assert_eq!(IdEncoding::Base32HexLower.encode(&[0x00]), "00");
+        assert_eq!(IdEncoding::Base32HexLower.decode("00"), Ok(vec![0x00]));
+        assert_eq!(
+            IdEncoding::Base32HexLower.encode(&[0x00, 0x00, 0x01]),
+            "00002"
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("00002"),
+            Ok(vec![0x00, 0x00, 0x01])
+        );
+    }
+
+    /// Oracle: base32hex accepts only its lowercase extended-hex
+    /// alphabet; padding, uppercase, an out-of-alphabet byte,
+    /// impossible lengths, and non-zero trailing bits are each
+    /// rejected.
+    #[test]
+    fn id_encoding_base32hex_rejects_noncanonical_and_invalid() {
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("CO======"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("CO"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("c"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("cp"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("cpn"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("CPNMU"),
+            Err(IdEncodingError::NonCanonical)
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("cpnmuoj!"),
+            Err(IdEncodingError::InvalidDigit)
+        );
+        assert_eq!(
+            IdEncoding::Base32HexLower.decode("cpnmuojw"),
             Err(IdEncodingError::InvalidDigit)
         );
     }

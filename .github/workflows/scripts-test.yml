@@ -88,6 +88,18 @@ jobs:
         run: |
           test -f scripts/just-recipes-root-check-test.sh
           bash scripts/just-recipes-root-check-test.sh
+      - name: Run worktree first-push regression tests (#23218)
+        run: |
+          test -f scripts/worktree-first-push.test.sh
+          bash scripts/worktree-first-push.test.sh
+      - name: Run model-deprecation sweep contract tests (#23792)
+        run: |
+          test -f scripts/model-deprecation-watch-sweep.test.sh
+          bash scripts/model-deprecation-watch-sweep.test.sh
+      - name: Run check-design-14478 contract tests (#23793)
+        run: |
+          test -f scripts/check-design-14478.test.sh
+          bash scripts/check-design-14478.test.sh
       - name: Run fork schedule-stall classifier contract tests (#17756)
         run: |
           test -f .github/scripts/check-fork-schedule-stall.test.sh
@@ -102,6 +114,14 @@ jobs:
         run: |
           test -f scripts/tests/test_hardware_doc_init.py
           python3 -m unittest discover -s scripts/tests -p 'test_hardware_doc_init.py' -v
+      - name: Run check-design-19585 contract tests (#23823)
+        run: |
+          test -f scripts/check-design-19585.test.sh
+          bash scripts/check-design-19585.test.sh
+      - name: Run check-seat-scripts contract tests (#23821)
+        run: |
+          test -f scripts/muse/check-seat-scripts.test.sh
+          bash scripts/muse/check-seat-scripts.test.sh
       - name: Run provider retirement gate contract tests (#5610)
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_provider_retirement_gate.py' -v
       - name: Run restore row-count diff contract tests (#12788)
@@ -378,6 +398,8 @@ jobs:
         run: |
           test -f pkgs/id/android/check-android-shell.sh
           bash pkgs/id/android/check-android-shell.sh
+          test -f .github/scripts/id-android-guards.test.sh
+          bash .github/scripts/id-android-guards.test.sh
 
   mcpx-affected-embed-regressions:
     name: "basic: mcpx affected-embed regressions"

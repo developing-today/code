@@ -72,6 +72,17 @@ check_fail 'invalid committed JSON'
 
 cp "$tmp/pristine.json" just-recipes.json
 cp "$tmp/pristine.json" "$FRESH"
+printf '{"recipes":{},"aliases":{}}' >just-recipes.json
+printf '{"recipes":{},"aliases":{}}' >"$FRESH"
+check_fail 'both sides empty (#23811)'
+cp "$tmp/pristine.json" just-recipes.json
+printf '{"recipes":{},"aliases":{}}' >"$FRESH"
+check_fail 'fresh side empty (#23811)'
+printf '{"recipes":{},"aliases":{}}' >just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'committed side empty (#23811)'
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
 jq '.recipes.run.doc = "decoy"' just-recipes.json >"$tmp/elsewhere/just-recipes.json"
 if ! (cd "$tmp/elsewhere" && bash "$script" >"$tmp/output" 2>&1); then
   cat "$tmp/output"
@@ -85,4 +96,23 @@ if (cd "$tmp/elsewhere" && bash "$script" >"$tmp/output" 2>&1); then
   echo "unexpected success: foreign-CWD drifted fixture with matching decoy" >&2
   exit 1
 fi
+# #23804: vacuous / misshapen / FIFO committed file must fail by name.
+cp "$tmp/pristine.json" just-recipes.json
+printf '{"recipes":{},"aliases":{}}\n' >just-recipes.json
+printf '{"recipes":{},"aliases":{}}\n' >"$FRESH"
+check_fail 'vacuous empty recipes both sides'
+printf '{}\n' >just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'misshapen committed JSON (no recipes object)'
+rm just-recipes.json
+mkfifo just-recipes.json
+if timeout 5 bash "$script" >"$tmp/output" 2>&1; then
+  echo "unexpected success: FIFO just-recipes.json" >&2
+  exit 1
+fi
+grep -q 'not a regular file' "$tmp/output"
+rm just-recipes.json
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_pass
 echo 'just-recipes-root-check tests passed'

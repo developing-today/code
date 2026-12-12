@@ -5,24 +5,40 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
   const url = new URL(request.url);
-  url.search = "";
-  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers") {
+
+  if (["/try", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/platforms"].includes(url.pathname)) {
     url.pathname += "/";
     return Response.redirect(url, 308);
   }
+  url.search = "";
+  const store = url.pathname.startsWith("/try/store/");
+  const embedded = ["/try/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/"].includes(url.pathname) ||
+    url.pathname.startsWith("/try/services/") || url.pathname.startsWith("/try/platforms/");
   const result = await assets.fetch(new Request(url, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
   headers.set("Referrer-Policy", "no-referrer");
   headers.set("X-Content-Type-Options", "nosniff");
-  headers.set("Content-Security-Policy", [
-    "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'",
-    "connect-src 'self'", "img-src 'self'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'",
-  ].join("; "));
+  headers.set(
+    "Content-Security-Policy",
+    [
+      "default-src 'none'",
+      "script-src 'self' 'wasm-unsafe-eval'",
+      "style-src 'self'",
+      "connect-src 'self'",
+      store ? "img-src 'self' https:" : "img-src 'self'",
+      "form-action 'none'",
+      "base-uri 'none'",
+      store ? "frame-src 'self'" : "frame-src 'none'",
+      embedded ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
+    ].join("; "),
+  );
   // Static host MIME tables differ on .mjs across releases.
+  if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type","application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
-  if (result.ok && url.pathname === "/try/everyday.download") {
-    headers.set("Content-Disposition", 'attachment; filename="ID-Everyday.html"');
+  if (result.ok && ["/try/everyday.download","/try/midway.download"].includes(url.pathname)) {
+    const name = url.pathname === "/try/midway.download" ? "Midway" : "Everyday";
+    headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
   }
   return new Response(result.body, { status: result.status, headers });
@@ -31,14 +47,18 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
 // Keep every original deep link and the normal home page. Inject links
 // only into the hosted shell, never the standalone ID binary.
 export function linkStarter(request: Request, response: Response): Response {
-  if (request.method !== "GET" || response.status !== 200 ||
-      !["/", "/default-home"].includes(new URL(request.url).pathname) ||
-      !response.headers.get("content-type")?.startsWith("text/html")) return response;
+  if (
+    request.method !== "GET" ||
+    response.status !== 200 ||
+    !["/", "/default-home"].includes(new URL(request.url).pathname) ||
+    !response.headers.get("content-type")?.startsWith("text/html")
+  )
+    return response;
   const rewriter = new HTMLRewriter();
   for (const id of ["apps-launcher", "mobile-page-nav", "zero-js-nav"]) {
     rewriter.on("nav#" + id, {
       element(nav) {
-        nav.prepend('<a href="/try/">Try ID apps</a>', { html: true });
+        nav.prepend('<a href="/try/store/">App store</a><a href="/try/">Try ID apps</a>', { html: true });
       },
     });
   }

@@ -151,6 +151,62 @@ class ArgumentContractTest(unittest.TestCase):
         proc = run_fixture(FIXTURE_ENTRIES, "--repo-dir", ".")
         self.assertEqual(proc.returncode, 2)
 
+    def test_negative_top_is_usage_error(self):
+        proc = run_fixture(FIXTURE_ENTRIES, "--top", "-1")
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_non_finite_or_negative_threshold_is_usage_error(self):
+        for value in ("nan", "inf", "-1"):
+            proc = run_fixture(FIXTURE_ENTRIES, "--large-blob-mib", value)
+            self.assertEqual(proc.returncode, 2, value)
+            self.assertNotIn("Traceback", proc.stderr)
+
+
+class MalformedInputTest(unittest.TestCase):
+    def test_missing_fixture_is_clean_error(self):
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--fixture", "/nonexistent.json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("check_tip:", proc.stderr)
+
+    def test_malformed_fixture_entries_are_clean_errors(self):
+        for entries in (
+            [{"path": "a.log", "size": -5}],
+            [{"path": "a.log", "size": "5"}],
+            [{"path": "a.log", "size": True}],
+            [{"path": 123, "size": 5}],
+            [{"size": 5}],
+            ["a.log"],
+        ):
+            proc = run_fixture(entries)
+            self.assertEqual(proc.returncode, 1, entries)
+            self.assertNotIn("Traceback", proc.stderr)
+
+    def test_bad_repo_dir_is_clean_error(self):
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo-dir", "/nonexistent"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_dash_prefixed_ref_is_refused(self):
+        with self.assertRaises(ValueError):
+            check_tip.entries_from_git(".", "--upload-pack=touch")
+
+    def test_git_quoted_path_classifies_by_real_extension(self):
+        quoted = '"logs/caf\\303\\251.log"'
+        self.assertEqual(check_tip._unquote_git(quoted), "logs/café.log")
+        self.assertEqual(
+            check_tip.classify(check_tip._unquote_git(quoted)), "log"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

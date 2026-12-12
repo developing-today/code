@@ -65,6 +65,13 @@ require_option_value() {
   fi
 }
 
+# --help is only meaningful as the sole argument.
+for arg in "$@"; do
+  if { [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; } && [ "$#" -ne 1 ]; then
+    usage_error "--help must be the only argument"
+  fi
+done
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
   --runs-json)
@@ -99,13 +106,17 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$RUNS_JSON" ] || usage_error "--runs-json is required"
-[ -r "$RUNS_JSON" ] || {
-  echo "check-fork-schedule-stall: cannot read $RUNS_JSON" >&2
+[ -f "$RUNS_JSON" ] && [ -r "$RUNS_JSON" ] || {
+  echo "check-fork-schedule-stall: cannot read $RUNS_JSON (not a regular file)" >&2
   exit 1
 }
 case "$MIN_SILENT_DAYS" in
 '' | *[!0-9]*) usage_error "--min-silent-days must be a non-negative integer" ;;
 esac
+# Bound the width before Python sees it: an unbounded digit string
+# trips Python's int-conversion limit as a raw traceback.
+[ "${#MIN_SILENT_DAYS}" -le 6 ] ||
+  usage_error "--min-silent-days must be at most 999999"
 
 exec python3 - "$RUNS_JSON" "$NOW" "$MIN_SILENT_DAYS" <<'PYEOF'
 import json, sys
@@ -125,18 +136,81 @@ except Exception as exc:
     print(f"check-fork-schedule-stall: invalid --now value: {exc}", file=sys.stderr)
     sys.exit(2)
 
+def _no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.load, so a run saying
+    # "event":"workflow_dispatch","event":"schedule" would certify
+    # health the document does not unambiguously state (#23979).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in runs JSON")
+        obj[key] = value
+    return obj
+
 try:
     with open(path, encoding="utf-8") as fh:
-        doc = json.load(fh)
+        doc = json.load(fh, object_pairs_hook=_no_duplicate_keys)
 except Exception as exc:
     print(f"check-fork-schedule-stall: cannot parse {path}: {exc}", file=sys.stderr)
     sys.exit(1)
 
 runs = doc.get("workflow_runs", doc) if isinstance(doc, dict) else doc
+# A total_count larger than the array means a truncated page (#23880):
+# classifying it would certify health/silence on partial data.
+if isinstance(doc, dict) and "total_count" in doc:
+    total = doc["total_count"]
+    if not isinstance(total, int) or isinstance(total, bool) or total < 0 \
+            or not isinstance(runs, list) or total != len(runs):
+        print("check-fork-schedule-stall: total_count does not match the "
+              "workflow_runs array (truncated page?)", file=sys.stderr)
+        sys.exit(1)
 if not isinstance(runs, list):
     print("check-fork-schedule-stall: expected an object with .workflow_runs or a bare array",
           file=sys.stderr)
     sys.exit(1)
+
+def _bad(msg):
+    print(f"check-fork-schedule-stall: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+def _clean_text(v):
+    return isinstance(v, str) and bool(v) and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in v)
+
+seen_ids = set()
+for entry in runs:
+    if not isinstance(entry, dict):
+        _bad("every workflow run must be an object")
+    # Each run needs id, name, event, created_at (header contract).
+    # Silently dropping a misshapen run would certify no-schedule-data
+    # over data that was actually malformed; name/event/conclusion are
+    # printed into key=value lines, so control characters there would
+    # forge output lines (e.g. a fake verdict=).
+    if not isinstance(entry.get("id"), int) or isinstance(entry.get("id"), bool) \
+            or entry["id"] <= 0:
+        _bad(f"workflow run id must be a positive integer: {entry.get('id')!r}")
+    if entry["id"] in seen_ids:
+        _bad(f"duplicate workflow run id: {entry['id']!r}")
+    seen_ids.add(entry["id"])
+    # name is printed into key=value lines: '=' or padding there makes
+    # the output ambiguous; event/conclusion are strict tokens, so a
+    # padded " schedule" is malformed, not a non-schedule run (#23880).
+    if not _clean_text(entry.get("name")) or "=" in entry["name"] \
+            or entry["name"] != entry["name"].strip():
+        _bad(f"workflow run name must be unpadded text without control characters or '=': {entry.get('name')!r}")
+    if not _clean_text(entry.get("event")) \
+            or not all(c.isalnum() or c in "_.-" for c in entry["event"]):
+        _bad(f"workflow run event must be a strict token: {entry.get('event')!r}")
+    if entry.get("conclusion") is not None and (not _clean_text(entry.get("conclusion"))
+            or not all(c.isalnum() or c in "_.-" for c in entry["conclusion"])):
+        _bad(f"workflow run conclusion must be a strict token: {entry.get('conclusion')!r}")
+    if entry.get("created_at") is None:
+        _bad("every workflow run needs a created_at timestamp")
+    try:
+        created = parse_ts(entry["created_at"])
+    except Exception as exc:
+        _bad(f"invalid created_at {entry['created_at']!r}: {exc}")
+    if created > now:
+        _bad(f"created_at is in the future: {entry['created_at']!r}")
 
 sched = [r for r in runs if isinstance(r, dict) and r.get("event") == "schedule"
          and r.get("created_at")]

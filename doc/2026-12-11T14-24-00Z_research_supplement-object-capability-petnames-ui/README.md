@@ -47,12 +47,12 @@ Key properties:
 
 ## 3. Comparative Summary
 
-| Primitive | Cryptographic Basis | Offline Attenuation | Decentralized Verification | Primary Role in ID |
-| --- | --- | --- | --- | --- |
-| Petname Model | Local map: Petname <-> Public Key | N/A (naming layer) | Local per-user trust | Anti-phishing contact and space labels |
-| Macaroons | Chained HMAC (symmetric) | Yes (append caveats) | Issuer-only (shared secret) | Single-service scoped API leases |
-| Biscuit | Ed25519 chained blocks + Datalog | Yes (append check blocks) | Any holder of public key | Cross-node delegated capabilities |
-| OCapN / CapTP | Unforgeable object refs over Netlayers | Via membrane / facet objects | Peer-to-peer session | Live remote object messaging and handoffs |
+| Primitive     | Cryptographic Basis                    | Offline Attenuation          | Decentralized Verification  | Primary Role in ID                        |
+| ------------- | -------------------------------------- | ---------------------------- | --------------------------- | ----------------------------------------- |
+| Petname Model | Local map: Petname <-> Public Key      | N/A (naming layer)           | Local per-user trust        | Anti-phishing contact and space labels    |
+| Macaroons     | Chained HMAC (symmetric)               | Yes (append caveats)         | Issuer-only (shared secret) | Single-service scoped API leases          |
+| Biscuit       | Ed25519 chained blocks + Datalog       | Yes (append check blocks)    | Any holder of public key    | Cross-node delegated capabilities         |
+| OCapN / CapTP | Unforgeable object refs over Netlayers | Via membrane / facet objects | Peer-to-peer session        | Live remote object messaging and handoffs |
 
 ## 4. Design Takeaways for ID
 

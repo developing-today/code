@@ -17,10 +17,45 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shelf import Shelf
 
 
+def verify_tag_merge(path):
+    shelf = Shelf(path)
+    for citation in ("shared", "source-only", "target-only"):
+        shelf.save_citation(citation, {"source_id": citation, "revision_id": "rev-1"})
+    shelf.add_tag("shared", "old")
+    shelf.add_tag("shared", "new")
+    shelf.add_tag("source-only", "old")
+    shelf.add_tag("target-only", "new")
+
+    before = path.read_bytes()
+    with patch("shelf.os.replace", side_effect=OSError("simulated tag merge failure")):
+        try:
+            shelf.merge_tags("old", "new")
+        except OSError:
+            pass
+        else:
+            raise AssertionError("unsuccessful tag merge accepted")
+    assert path.read_bytes() == before
+    reopened = Shelf(path)
+    assert reopened.tags_for("source-only") == ["old"]
+    assert reopened.tags_for("target-only") == ["new"]
+    assert not list(path.parent.glob(".shelf-*"))
+
+    shelf.merge_tags("old", "new")
+    reopened = Shelf(path)
+    for citation in ("shared", "source-only", "target-only"):
+        assert reopened.tags_for(citation) == ["new"]
+    # tags_for alone would not catch a persisted duplicate membership.
+    assert json.loads(path.read_bytes())["tags"] == {
+        "new": ["shared", "source-only", "target-only"],
+    }
+    print("atlas shelf: atomic tag union and reopen passed")
+
+
 def main():
     if len(sys.argv) != 1:
         raise SystemExit("usage: verify_shelf.py")
     with tempfile.TemporaryDirectory(prefix="atlas-notes-shelf-") as directory:
+        verify_tag_merge(Path(directory) / "tag-merge.json")
         path = Path(directory) / "shelf.json"
         shelf = Shelf(path)
         shelf.create_collection("reading", "Reading")
@@ -54,6 +89,29 @@ def main():
                 raise AssertionError("unknown citation or collection accepted")
             assert path.read_bytes() == before_bad_detach
         print("atlas shelf: single-membership detach and retry passed")
+        after_restart.create_collection("archive", "Archive")
+        committed = path.read_bytes()
+        for target, failure in [("missing", ValueError), ("archive", OSError)]:
+            with patch("shelf.os.replace", side_effect=OSError("simulated move failure")):
+                try:
+                    after_restart.move_between_collections("citation:alpha", "research", target)
+                except failure:
+                    pass
+                else:
+                    raise AssertionError("unsuccessful move accepted")
+            assert path.read_bytes() == committed
+            assert Shelf(path).collections_for("citation:alpha") == ["research"]
+
+        assert after_restart.move_between_collections("citation:alpha", "research", "archive")
+        reopened = Shelf(path)
+        assert not reopened.move_between_collections("citation:alpha", "research", "archive")
+        assert not reopened.move_between_collections("citation:alpha", "archive", "archive")
+        assert reopened.collections_for("citation:alpha") == ["archive"]
+        assert reopened.move_between_collections("citation:alpha", "archive", "research")
+        assert Shelf(path).collections_for("citation:alpha") == ["research"]
+        assert Shelf(path).collections_for("citation:other") == ["reading"]
+        assert Shelf(path).tags_for("citation:alpha") == ["field-notes"]
+        print("atlas shelf: atomic collection move, retry and reversal passed")
         after_restart.remove_collection("reading")
         restarted_again = Shelf(path)
         assert restarted_again.collections_for("citation:alpha") == ["research"]

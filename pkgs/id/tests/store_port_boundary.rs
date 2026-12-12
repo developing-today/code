@@ -20,6 +20,8 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use id_store::port::Port;
+
 /// One row of the seam-map classification: a single port, owned by a
 /// single crate, holding a single authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -269,34 +271,76 @@ fn fixture_rejects_flattening_all_stores_into_one() {
     );
 }
 
+fn documented_port_row_matches(table: &str, expected: PortEntry) -> bool {
+    let mut rows = table.lines().filter_map(|line| {
+        let row = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+        let mut cells = row.split('|').map(str::trim);
+        let kind = cells.next()?;
+        let owner = cells.next()?;
+        let _types = cells.next()?;
+        let _storage = cells.next()?;
+        let authority = cells.next()?;
+        (kind == expected.kind && cells.next().is_none()).then_some((owner, authority))
+    });
+    let owner_token = format!("`{}`", expected.owner_crate);
+    rows.next().is_some_and(|(owner, authority)| {
+        owner.contains(&owner_token) && authority == expected.authority && rows.next().is_none()
+    })
+}
+
+#[test]
+fn flattened_documentation_rows_cannot_pass_on_words_elsewhere() {
+    let entries = classification();
+    let blob = entries[0];
+    let event = entries[1];
+    let row = |entry: PortEntry, authority: &str| {
+        format!(
+            "| {} | `{}` | type | storage | {authority} |",
+            entry.kind, entry.owner_crate
+        )
+    };
+    let valid = format!(
+        "{}\n{}",
+        row(blob, blob.authority),
+        row(event, event.authority)
+    );
+    assert!(documented_port_row_matches(&valid, blob));
+    assert!(documented_port_row_matches(&valid, event));
+
+    let swapped = format!(
+        "{}\n{}",
+        row(blob, event.authority),
+        row(event, blob.authority)
+    );
+    assert!(!documented_port_row_matches(&swapped, blob));
+    assert!(!documented_port_row_matches(&swapped, event));
+
+    let duplicated = format!("{valid}\n{}", row(blob, blob.authority));
+    assert!(!documented_port_row_matches(&duplicated, blob));
+}
+
 #[test]
 fn architecture_doc_names_each_store_separately() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let doc = std::fs::read_to_string(manifest_dir.join("ARCHITECTURE.md"))
         .expect("pkgs/id/ARCHITECTURE.md must exist (consumer-owned file of 9110-01)");
-    let section_start = doc
-        .find("## Store Port Boundaries")
+    let (_, section) = doc
+        .split_once("## Store Port Boundaries\n")
         .expect("ARCHITECTURE.md must carry the Store Port Boundaries section (9110-01)");
-    let section = &doc[section_start..];
-
-    // The classification table names each port with its owning crate
-    // and concrete seam, separately — one row per port.
+    let section = section.split("\n## ").next().expect("boundary section");
+    let (_, table) = section
+        .split_once("### Seam-map classification\n")
+        .expect("boundary section must contain the seam-map classification");
+    let table = table
+        .split("\n### ")
+        .next()
+        .expect("classification section");
     for entry in classification() {
         assert!(
-            section.contains(entry.kind),
-            "boundary section must name the {} port",
-            entry.kind
-        );
-        assert!(
-            section.contains(entry.owner_crate),
-            "boundary section must name {} as owner of the {} port",
-            entry.owner_crate,
-            entry.kind
-        );
-        assert!(
-            section.contains(entry.authority),
-            "boundary section must state the {} port's authority: {}",
+            documented_port_row_matches(table, entry),
+            "expected exactly one {} row with owner {} and authority {}",
             entry.kind,
+            entry.owner_crate,
             entry.authority
         );
     }
