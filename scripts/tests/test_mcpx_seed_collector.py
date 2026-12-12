@@ -209,5 +209,48 @@ class SeedCollectorTest(unittest.TestCase):
         self.assertIn("collect run seeds", log)
 
 
+    def _run_refused(self, args=(), **env_overrides):
+        env = dict(self.env, **env_overrides)
+        proc = subprocess.run(["bash", str(SCRIPT), *args], cwd=self.work,
+                              env=env, capture_output=True, text=True,
+                              timeout=60)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        # Refusal happens before any checkout/merge: still on main.
+        branch = subprocess.run(
+            ["git", "branch", "--show-current"], cwd=self.work,
+            capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(branch, "main")
+
+    def test_refuses_arguments_and_misshapen_env(self):
+        # #23853: a mutating collector must account for its whole
+        # command line and env before touching git or gh; a zero or
+        # garbled page cap previously enumerated nothing and exited 0.
+        self._run_refused(args=("--bogus",))
+        self._run_refused(SEED_COLLECTOR_MAX_PAGES="0")
+        self._run_refused(SEED_COLLECTOR_MAX_PAGES="abc")
+        self._run_refused(SEED_COLLECTOR_MAX_PAGES="")
+        self._run_refused(SEED_COLLECTOR_RETENTION_DAYS="0")
+        self._run_refused(SEED_COLLECTOR_RETENTION_DAYS="-5")
+        self._run_refused(SEED_COLLECTOR_STORE="")
+        self._run_refused(SEED_COLLECTOR_BRANCH="")
+
+    def test_misshapen_seed_date_is_skipped_not_stored(self):
+        # #23853: like a non-UUIDv7 seed id, a misshapen date must be
+        # a logged skip, never a record under garbage path components.
+        bad = self.data / "seeds" / "1001.json"
+        rec = json.loads(bad.read_text())
+        rec["date"] = "not-a-date"
+        bad.write_text(json.dumps(rec))
+        proc = subprocess.run(["bash", str(SCRIPT)], cwd=self.work,
+                              env=self.env, capture_output=True, text=True,
+                              timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("is not YYYY-MM-DD; skipping", proc.stdout)
+        store = self.work / "pkgs" / "mcpx" / "testdata" / "seeds" / "v1"
+        stored = [p.name for p in store.rglob("*.json")]
+        self.assertNotIn(f"{SEED_NEWEST}.json", stored)
+        self.assertIn(f"{SEED_MIDDLE}.json", stored)
+
+
 if __name__ == "__main__":
     unittest.main()
