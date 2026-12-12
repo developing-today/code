@@ -53,8 +53,9 @@
 # responds, compare GET /api/provider with the tracked config's
 # disabled_providers. A disabled provider in the live list fails this same
 # timer service; the alert is visible in its journal and failed-unit status.
-# The check runs only after the port accepts connections, so normal startup
-# grace is not turned into a provider-probe failure.
+# The check runs only after the port accepts connections. Inconclusive HTTP
+# probes use the watchdog grace window; only sustained probe failure alerts,
+# while a confirmed disabled provider fails immediately.
 # Test hooks (used by the module's verification, harmless in
 # production): OPENCODE_WATCHDOG_UNIT / OPENCODE_WATCHDOG_PORT /
 # OPENCODE_WATCHDOG_GRACE_SECONDS / OPENCODE_WATCHDOG_STATE_DIR
@@ -87,6 +88,7 @@ let
       expected="''${OPENCODE_WATCHDOG_EXPECTED_VERSION:-${cfg.expectedVersion}}"
       registration="''${OPENCODE_WATCHDOG_REGISTRATION_FILE:-${registrationFile}}"
       mismatch_stamp="$state_dir/first-mismatch-epoch"
+      provider_probe_stamp="$state_dir/first-provider-probe-error-epoch"
 
       # Build identity (code#8255): when the unit is active, the
       # registered service must report the unit's build. A mismatch
@@ -133,9 +135,43 @@ let
         rm -f "$stamp"
         if serving; then
           export OPENCODE_SERVER_PASSWORD="$(jq -r '.password // empty' "$registration" 2>/dev/null || true)"
-          node "${repo}/bin/check-opencode-provider-switchboard.mjs" \
+          if provider_output="$(node "${repo}/bin/check-opencode-provider-switchboard.mjs" \
             --config "${repo}/.opencode/opencode.jsonc" \
-            --url "http://127.0.0.1:$port/api/provider"
+            --url "http://127.0.0.1:$port/api/provider" 2>&1)"; then
+            rm -f "$provider_probe_stamp"
+            printf '%s\n' "$provider_output"
+          else
+            provider_status=$?
+            if [ "$provider_status" -eq 1 ]; then
+              rm -f "$provider_probe_stamp"
+              printf '%s\n' "$provider_output" >&2
+              exit 1
+            fi
+            if [ "$provider_status" -ne 3 ]; then
+              printf '%s\n' "$provider_output" >&2
+              exit "$provider_status"
+            fi
+
+            mkdir -p "$state_dir"
+            now="$(date +%s)"
+            first=""
+            if [ -f "$provider_probe_stamp" ]; then
+              first="$(cat "$provider_probe_stamp")"
+            fi
+            case "$first" in
+              "" | *[!0-9]*)
+                printf '%s\n' "$now" >"$provider_probe_stamp"
+                echo "opencode-watchdog: provider API probe is inconclusive; grace window (${toString cfg.graceSeconds}s default) started: $provider_output" >&2
+                exit 0
+                ;;
+            esac
+
+            probe_for=$((now - first))
+            if [ "$probe_for" -ge "$grace" ]; then
+              echo "opencode-watchdog: ALERT: provider API probe has been inconclusive for ''${probe_for}s (>= ''${grace}s grace): $provider_output" >&2
+              exit 1
+            fi
+          fi
         fi
         exit 0
       fi

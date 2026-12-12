@@ -63,6 +63,21 @@ test('malformed provider response fails closed instead of treating it as an empt
   assert.match(result.stderr, /provider.*id/i);
 });
 
+test('live endpoint failures are marked inconclusive for the watchdog grace window', (t) => {
+  const { configPath } = withFixtures(t, {
+    config: { disabled_providers: ['meta'] },
+    providers: { data: [{ id: 'openai' }] },
+  });
+  const result = spawnSync(process.execPath, [
+    SCRIPT,
+    '--config', configPath,
+    '--url', 'not-a-valid-url',
+  ], { encoding: 'utf8' });
+
+  assert.equal(result.status, 3);
+  assert.match(result.stderr, /ERROR:.*could not be read/i);
+});
+
 test('unknown arguments are rejected before fixture paths are read', () => {
   const result = spawnSync(process.execPath, [
     SCRIPT,
