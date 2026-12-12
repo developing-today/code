@@ -1,0 +1,21 @@
+[app]
+id = "lending"
+name = "Lending Desk"
+version = "0.1.0"
+description = "Local synthetic equipment checkout and return using typed codes."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/lending"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/lending-web.wasm"
+purity = "pure"
+permissions = []

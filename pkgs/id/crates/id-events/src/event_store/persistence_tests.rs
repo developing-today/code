@@ -870,3 +870,33 @@ fn tenant_event_store_reopens_without_replacing_tenant_format() {
             .unwrap();
     assert!(reopened.blocks().unwrap().is_empty());
 }
+
+/// A retransmission after reopen is not a new arrival, for either backend.
+#[test]
+fn tenant_and_native_ingest_retry_preserve_first_receipt_across_reopen() {
+    fn ingest_and_check<B: EventStoreStorage>(
+        store: &mut EventStore<B>,
+        input: &Event,
+        first_open: bool,
+    ) {
+        let clock = if first_open { 1_000 } else { 9_999 };
+        let outcome = store.ingest(&input.bytes, clock).unwrap();
+        if first_open {
+            assert!(matches!(outcome, Ingest::Accepted { id, .. } if id == input.id));
+        } else {
+            assert!(matches!(outcome, Ingest::Duplicate { id, .. } if id == input.id));
+        }
+        assert_eq!(store.first_receipt(&input.id).unwrap(), Some(1_000));
+    }
+
+    let input = event("retry", None);
+    let dir = tempfile::tempdir().unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    let transport = SqliteEndpoint::new();
+    for first_open in [true, false] {
+        let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+        ingest_and_check(&mut native, &input, first_open);
+        ingest_and_check(&mut tenant, &input, first_open);
+    }
+}

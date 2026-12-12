@@ -138,17 +138,46 @@ fn dir_bytes(dir: &Path) -> u64 {
             continue;
         };
         for entry in entries.flatten() {
-            let Ok(metadata) = entry.metadata() else {
+            let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            if metadata.is_dir() {
+            // Symlinks are not journal contents: ignoring them avoids both
+            // counting bytes outside the journal and traversing cycles.
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
                 stack.push(entry.path());
-            } else {
+            } else if let Ok(metadata) = entry.metadata() {
                 total = total.saturating_add(metadata.len());
             }
         }
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dir_bytes;
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_budget_ignores_symlinks_and_keeps_counting_nested_files() {
+        use std::os::unix::fs::symlink;
+
+        let journal = tempfile::tempdir().unwrap();
+        let nested = journal.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join("event"), b"ordinary event").unwrap();
+
+        let external = tempfile::tempdir().unwrap();
+        std::fs::write(external.path().join("large"), [0; 4096]).unwrap();
+        symlink(external.path(), journal.path().join("outside")).unwrap();
+        symlink(journal.path(), nested.join("ancestor")).unwrap();
+        symlink(external.path().join("large"), journal.path().join("external-file")).unwrap();
+
+        assert_eq!(dir_bytes(journal.path()), b"ordinary event".len() as u64);
+    }
 }
 
 #[derive(Debug, Default)]
