@@ -616,6 +616,20 @@ test("terminal passage becomes one reader-scoped card through a fresh browser an
     await expect(page.locator("#card-list li")).toHaveCount(1);
     await page.getByRole("button", { name: "Reveal with current access" }).click();
     await expect(page.locator("#answer")).toHaveText("2027-01-09");
+    await page.getByRole("button", { name: "Remembered" }).click();
+    await expect(message).toContainText("Grade saved. Box 1, due day 1.");
+    await expect(page.locator("#answer")).toHaveText("");
+    await list.click();
+    await expect(page.locator("#card-list")).toContainText("Box 1, due day 1");
+    await page.getByRole("button", { name: "Next study day" }).click();
+    await expect(page.locator("#card-list")).toContainText("Due now");
+    await page.getByRole("button", { name: "Reveal with current access" }).click();
+    await expect(page.locator("#answer")).toHaveText("2027-01-09");
+    terminal("revoke");
+    await page.getByRole("button", { name: "Missed" }).click();
+    await expect(message).toContainText("unavailable");
+    await expect(page.locator("#answer")).toHaveText("");
+    terminal("grant");
     await reader.selectOption("reader-a");
     await expect(page.locator("#answer")).toHaveText("");
     await expect(page.locator("#card-list li")).toHaveCount(0);
@@ -626,7 +640,8 @@ test("terminal passage becomes one reader-scoped card through a fresh browser an
     service = await startRevocationService(path, 0, undefined, true);
     const retry = terminal("reader b\nconfirm " + id + "\ncards\ndeck study.json\nreveal " + id);
     expect(retry).toContain("Saved card: " + id);
-    expect(retry).toContain("Study Cards: 1");
+    expect(retry).toContain("Study Cards: 1 · Day 1");
+    expect(retry).toContain("Box 1, due day 1");
     expect(retry).toContain("Answer: 2027-01-09");
     const deck = readFileSync(join(work, "study.json"), "utf8");
     expect(deck).not.toContain("2027-01-09");
@@ -634,8 +649,17 @@ test("terminal passage becomes one reader-scoped card through a fresh browser an
       v: 2, cards: [{ id, front: "When should I check?", answer_mode: "reference-only",
         source_relation: { source: { source_id: "note-a", revision_id: "r1" } } }],
     });
+    const graded = terminal("reader b\nreveal " + id + "\nmiss\nprogress grades.json");
+    expect(graded).toContain("Grade saved. Box 0, due day 2.");
     terminal("publish a " + note + "\ngrant");
-    expect(terminal("reader b\nreveal " + id)).toContain("Card or source unavailable");
+    const replaced = terminal("reader b\nreveal " + id + "\ncards\nprogress replacement.json");
+    expect(replaced).toContain("Card or source unavailable");
+    expect(replaced).toContain("When should I check? · Box 0, due day 2");
+    const grades = readFileSync(join(work, "grades.json"), "utf8");
+    expect(JSON.parse(grades)).toEqual({
+      v: 1, day: 1, reviews: [{ card_id: id, box: 0, due_day: 2, interval: 1 }],
+    });
+    expect(readFileSync(join(work, "replacement.json"), "utf8")).toBe(grades);
   } finally {
     await stopRevocationService(service);
     rmSync(work, { recursive: true, force: true });
