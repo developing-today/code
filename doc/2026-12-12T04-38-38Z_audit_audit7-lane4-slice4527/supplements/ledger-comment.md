@@ -2,6 +2,8 @@
 
 Audited exactly PRs #22333, #22335, #22343, #22356, and #22359. Read full PR bodies and patches, source issue histories, PR discussions, and later merged work. Applied one matching Lane 4 outcome label per PR.
 
+Record PR: [#23265](https://github.com/developing-today/code/pull/23265).
+
 | PR | Source issue(s) | Verdict / label | Evidence and disposition |
 |---:|---|---|---|
 | [#22333](https://github.com/developing-today/code/pull/22333) | #14970, via [#22300](https://github.com/developing-today/code/pull/22300) | complete / `audit:complete` | Corrects test expectations for migration 0004 and `pm_events_snapshots`, repairing the deploy-test failure introduced by #22300. Its diff is one test file; the merged deploy check and all docs builds passed (PR comment 7614706758). |
