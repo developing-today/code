@@ -24,6 +24,14 @@
 
 set -euo pipefail
 
+# Caller-set git redirection variables would make enumeration and
+# `git add` operate on some other repository/index than the cwd
+# worktree (#24007, the #23879 pattern): a leaked GIT_DIR/GIT_WORK_TREE
+# stages another repo's files, a leaked GIT_INDEX_FILE reports
+# "Staged" while the real index stays empty.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 # Default scope. More than one entry is allowed: AGENTS.md requires that
 # ai-crawler-site-access-table.md be updated alongside hardware research, and it
 # lives at the repository root rather than under doc/, so a single-directory
@@ -36,8 +44,24 @@ argc=$#
 
 while [ $# -gt 0 ]; do
   case "$1" in
-  --dry-run | -n) dry_run=1 ;;
-  --all | -a) scope="all" ;;
+  --dry-run | -n)
+    # Duplicate flags are a usage error (#24007): they usually mean a
+    # wrapper spliced two command lines together.
+    if [ "$dry_run" -eq 1 ]; then
+      printf 'error: duplicate --dry-run\n\n' >&2
+      printf 'usage: %s [--dry-run] [--all] [PATH]\n' "${0##*/}" >&2
+      exit 1
+    fi
+    dry_run=1
+    ;;
+  --all | -a)
+    if [ "$scope" = "all" ]; then
+      printf 'error: duplicate --all\n\n' >&2
+      printf 'usage: %s [--dry-run] [--all] [PATH]\n' "${0##*/}" >&2
+      exit 1
+    fi
+    scope="all"
+    ;;
   -h | --help)
     # Help must be the whole command line (#23802): --help with junk
     # is a usage error, not a successful no-op.
