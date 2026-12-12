@@ -163,23 +163,44 @@ max_file=""
 max_lines=0
 grandfather_hits=0
 
+# Capture both find listings with find's exit status checked (#23799):
+# inside a process substitution a failed find (unreadable subtree) is
+# invisible and the guard passes having scanned only part of the tree.
+# NUL-delimited so a newline in a path cannot split one entry in two.
+listing_dir="$(mktemp -d)"
+trap 'rm -rf "$listing_dir"' EXIT
+if ! find "$root" -type l -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 |
+  sort -z >"$listing_dir/links"; then
+  echo "::error::prod-lines-check: cannot list symlinks under $root — refusing to certify a partial scan" >&2
+  exit 2
+fi
+if ! find "$root" -name '*.rs' -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 |
+  sort -z >"$listing_dir/files"; then
+  echo "::error::prod-lines-check: cannot list .rs files under $root — refusing to certify a partial scan" >&2
+  exit 2
+fi
+
 # A symlinked directory under crates/ or a src/ tree hides production
 # files from find (which does not descend it); top-level convenience
 # links (doc, docs, thoughts) point outside the package and are not
 # production trees. Name the hiding link instead of passing over it.
-while IFS= read -r link; do
+while IFS= read -r -d '' link; do
   rel_link="${link#"$root"/}"
   case "$rel_link" in
   crates/* | src/* | */src/*)
-    if find -L "$link" -name '*.rs' -print -quit 2>/dev/null | grep -q .; then
+    if ! linked_rs="$(find -L "$link" -name '*.rs' -print -quit 2>/dev/null)"; then
+      echo "::error::prod-lines-check: cannot scan symlinked path $rel_link — refusing to pass over unscanned production code" >&2
+      exit 2
+    fi
+    if [ -n "$linked_rs" ]; then
       echo "::error::prod-lines-check: symlinked directory $rel_link contains .rs files find would not scan — refusing to pass over unscanned production code" >&2
       exit 2
     fi
     ;;
   esac
-done < <(find "$root" -type l -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' | sort)
+done <"$listing_dir/links"
 
-while IFS= read -r file; do
+while IFS= read -r -d '' file; do
   rel="${file#"$root"/}"
   if [[ ! -f $file ]]; then
     echo "::error::prod-lines-check: $rel is not a regular file; refusing to read it" >&2
@@ -213,7 +234,7 @@ while IFS= read -r file; do
     violations=$((violations + 1))
     echo "::error file=$rel::$rel has $count production lines (limit $limit) — split the module per F11.10 (#1411)"
   fi
-done < <(find "$root" -name '*.rs' -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' | sort)
+done <"$listing_dir/files"
 
 if [ "$scanned" -eq 0 ]; then
   echo "::error::prod-lines-check found no .rs files under $root — the scan is broken, refusing to pass" >&2

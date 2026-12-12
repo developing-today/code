@@ -134,6 +134,27 @@ else
   echo "ok: an empty root fails closed"
 fi
 
+# Non-regular evasion (#23801): the banned names as a directory or
+# FIFO fail too, named; a root of only directories fails closed.
+NONREG="$TMP/nonregular"
+mkdir -p "$NONREG/IMPLEMENTATION_COMPLETE" "$NONREG/SUMMARY-dir"
+: >"$NONREG/README.md"
+mkfifo "$NONREG/COMPLETE.fifo"
+if out=$(bash "$CHECK" "$NONREG" 2>&1); then
+  note_fail "directory/FIFO status names should fail"
+elif ! printf '%s' "$out" | grep -qF 'IMPLEMENTATION_COMPLETE'; then
+  note_fail "the non-regular failure should name the offending entry"
+  printf '%s\n' "$out" | sed 's/^/       /'
+else
+  echo "ok: directory/FIFO status names fail, naming the entry"
+fi
+mkdir -p "$TMP/only-dirs/sub"
+if bash "$CHECK" "$TMP/only-dirs" >/dev/null 2>&1; then
+  note_fail "a root holding only directories should fail, not pass vacuously"
+else
+  echo "ok: a directory-only root fails closed"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-root-status-files.test: $failures failure(s)"
   exit 1

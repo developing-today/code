@@ -129,6 +129,26 @@ PYEOF
   cp "$SCRIPT_DIR/.github/test-suite-registry.json" "$FIX/.github/"
 done
 
+# Exact grant (#23803): permissions beyond contents (id-token,
+# attestations) and scalar write-all fail naming the grant leg; the
+# shipped contents-only block passes (proven above). Restore the
+# keeper first: leg 5 removed it.
+cp "$SCRIPT_DIR/scripts/muse/fleet-binary-keeper.sh" "$FIX/scripts/muse/"
+cp "$FIX/.github/workflows/fleet-static-release.yml" "$TMP/wf2.bak"
+sed -i 's/^  contents: write$/  contents: write\n  id-token: write\n  attestations: write/' \
+  "$FIX/.github/workflows/fleet-static-release.yml"
+expect_leg_failure "extra write permissions" "broader than contents: write"
+cp "$TMP/wf2.bak" "$FIX/.github/workflows/fleet-static-release.yml"
+sed -i 's/^permissions:$/permissions: write-all/' \
+  "$FIX/.github/workflows/fleet-static-release.yml"
+expect_leg_failure "scalar write-all grant" "broader than contents: write"
+cp "$TMP/wf2.bak" "$FIX/.github/workflows/fleet-static-release.yml"
+if bash "$CHECK" "$FIX" >/dev/null 2>&1; then
+  echo "ok: restored contents-only grant passes"
+else
+  note_fail "restored contents-only grant should pass"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-static-release.test: $failures failure(s)"
   exit 1
