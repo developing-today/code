@@ -749,5 +749,27 @@ class GhTimeoutTests24192(unittest.TestCase):
             self.assertEqual(self.gen.fetch_live("orgs/x/repos"), [])
         self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
 
+class ExpectedAccountCaseTests24222(unittest.TestCase):
+    """#24222: require_expected_account compares logins
+    case-insensitively; a different account still refuses."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_case_variant_login_passes(self):
+        with mock.patch.object(
+            self.gen, "authenticated_login", return_value="DezRen39"
+        ):
+            self.gen.require_expected_account()  # must not raise
+
+    def test_different_account_still_refused(self):
+        with mock.patch.object(
+            self.gen, "authenticated_login", return_value="someone-else"
+        ):
+            with self.assertRaises(SystemExit):
+                self.gen.require_expected_account()
+
 if __name__ == "__main__":
     unittest.main()
