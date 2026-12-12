@@ -246,6 +246,20 @@ id-mail-deploy *args:
     nix run .#id-mail-deploy -- {{args}}
 
 # =============================================================================
+# Identity module generated app forwards
+# =============================================================================
+
+# Run the identity module crash-safety gate through its module justfile.
+[group('id')]
+crash-gate:
+    just --justfile pkgs/id/justfile crash-gate
+
+# Run one identity test shard through its module justfile.
+[group('id')]
+test-shard-sandbox SHARD COUNT:
+    just --justfile pkgs/id/justfile test-shard-sandbox {{SHARD}} {{COUNT}}
+
+# =============================================================================
 # pkarr Worker
 # =============================================================================
 

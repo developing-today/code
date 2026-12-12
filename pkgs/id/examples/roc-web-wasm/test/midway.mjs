@@ -9,61 +9,8 @@ import { WebWasmApp, parseTickIntervals } from "../web/runtime.mjs";
 
 if (process.argv.length !== 2) throw new Error("Unexpected argument " + process.argv[2]);
 
-const bends = Array.from({length:32}, (_, i) =>
-  (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
-).join("");
 import { midway } from "../web/midway.mjs";
-const routes = [
-  ["tide-merge","aawwwaaxaw","won",{p1:771,slides:9}],
-  ["rune-caverns","d".repeat(10)+"s".repeat(6)+"a".repeat(10)+"s".repeat(6),"won",{seat:1,p1:474}],
-  ["burrow-bell","d".repeat(10)+"s".repeat(8)+"a".repeat(10)+"w".repeat(8),"won",{p1:441}],
-  ["volt-vault","ddwdddddxdddwddddd"+"dddwddddxddwdddddd"+"dwddddddxdddwddddd","won",{p1:776}],
-  ["comet-rally","awxdwxdwxawxawxdwx","won",{p1:730}],
-  ["quarry-four","uuu"+"xdxddxdddx".repeat(3)+"x","p1",{p1:136,p2:3,p3:3,p4:3,turns:13}],
-  ["citadel-race","uuu"+[1,0,0,0,0,0,2,0,0,0,2,0,2,3,0,0,0,0].map(k=>"d".repeat(k)+"x").join(""),"p1",{p1:59,p2:8,p3:0,p4:8,turns:18}],
-  // The guest picks legal practice moves for humans, explicit c steps
-  // for the three rivals. Check bounded termination on every host.
-  ...["lantern-lanes","compass-flip","euchre-table","harbor-auction","coral-casino","summit-bluff"]
-    .map(id=>[id,"?".repeat(640),null,{humans:1,difficulty:2}]),
-  ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
-  ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
-  ["lantern-boxes","xxxdxxxxxxxxx","B",{"turns":12,"a_score":0,"b_score":4}],
-  ["crown-crossing","xwwdddxaaasxdddxwaaaf","A",{"turns":5,"a_pawns":4,"b_pawns":3}],
-  ["orchard-eights","xxxxx","won",{"turn":5,"hand":0,"rival":1,"score":123}],
-  ["pyramid-sun","xdxdxdxaaaaxaxazaxaxax","cleared",{"turn":6,"cleared":10,"score":130}],
-  ["pairs-parlor","xdssxwwxsaxddwxssxwwdxsaxaxddsxwxdsx","rose",{"turn":6,"rose":6,"teal":0}],
-  ["crest-tricks","xxxxxxxx","won",{"turn":8,"score":6,"rival":2}],
-  ["shutter-nine","aaaxzaaxzdxdddxzdddxddxzddxzaxz","blocked",{"score":44,"turns":6,"remaining":1}],
-  ["pig-picnic","xxxxzxxxzxzxxxx","p1",{"score":30,"p1":30,"p2":13,"rolls":12}],
-  ["summit-dice","xdxddddaa","summited",{"score":33,"peaks":3,"pitches":9,"steps":12}],
-  ["fleet-five","dxzbdxdxzzddxdxzdxz","delivered",{"score":15,"voyages":3,"ships":3}],
-  ["velvet-twenty-one","xxzxzxzxzxz","draw",{"chips":10,"rounds":5}],
-  ["moon-wheel","dxxxaxxax","won",{"chips":22,"rounds":6,"pocket":1}],
-  ["twin-banco","dxaxdxaxdxax","won",{"chips":12,"rounds":6}],
-  ["gilded-draw","xdzaazxxxxxxxxzdzdzx","won",{"chips":7,"rounds":5}],
-  ["honey-run","w.d.d.w.w.a.a.w.w....","harvested",{"honey":10,"ticks":12,"score":136}],
-  ["pinwheel-pier","s......x................x.","jackpot",{"rounds":3,"ticks":23,"score":16}],
-  ["rain-diver","s.s.s.x.s.s.s.x.s.s.x.s.s.s.","landed",{"depth":30,"gusts":1,"ticks":14,"score":415}],
-  ["paper-comet","dddddwddddwddsdddwddddwddddwddsdwddd","won",{"passes":3,"folds":0,"stars":3,"perches":4}],
-  ["crank-castle","a.x.dl.m.m.dl.x.aj.x.dl.dl.m.d.x.aj.j.m.dl.m.aj.j.x.","won",{"floors":5,"hooks":10,"beats":22}],
-  ["glimmer-otter","dddsddwddwwaawwxaadssdddwwdddd","won",{"pearls":3,"air":7,"steps":29}],
-  ["loomdeep", "tfzzzz", "draw", {day:48}],
-  ["night-ferryman", "xxwwwwwwdddddxssssssaaa.xxwwawwwwddddxss.ssssaaaaaaxwwwwwwdddx".replace(/[a-z]/g,(letter)=>letter+"."), "rescued", {ticks:62, rescued:5, trips:1}],
-  ["dockyard-dash", "wx"+".".repeat(17), "A", {ticks:17, a:14, b:13, a_hits:4, b_hits:4}],
-  ["glass-orchard", "xzdxzsxzdxzsxzdxz", "B", {plays:12, amber_score:2, blue_score:18}],
-  ["delta-works", "xsssdxaassxddddsx"+"z".repeat(11), "irrigated", {turn:15, works:4, ponds:2}],
-  ["tidal-abbey", "ddwwxssddwwddddss"+"wwssssddddxwwwwddddss"+"wwddddddxaassssddwwdd", "won", {room:3, bells:3, pearls:3, turns:59}],
-  ["cistern-keep", "dxsxaxwzxdxzxsxzxaxzxwxzxdxzxsxzxaxzzzzz", "survived", {night:12, rain:48, spilled:0, drawn:60}],
-  ["switchback", "w"+bends.repeat(2), "finished", {stars:15, row:64}],
-  ["faultline", "d".repeat(12)+"ssss"+"a".repeat(11)+"ssssawwwwwwww", "rescued", {saved:3, turns:40}],
-  ["lantern-karts", "wi"+".".repeat(45), "draw", {a:72, b:72}],
-  ["drift-salvage", "d........x.s....x.a........x.w....x.", "docked", {cargo:4, fuel:16}],
-  ["emberhold", "xxdddxxfbwxaaaxxsxaaxxfbfbawawdwpp", "survived", {day:24}],
-  ["bellhop-peak", "x....".repeat(3)+"ax..s..aw...s.", "won", {bells:5}],
-  ["prism-quay", "xwwx"+"xssdddddxwwwx"+"xwwxdddxssssxaaaaaxwwwx"+"xssxddddddwwwwxaaaasssxdddddwwx", "won", {flips:16}],
-  ["cairn", "zsxwxsxwdxsaxwdxsxwxsxwdxsax", "X", {x_score:11, o_score:8}],
-  ["tide-lines", "xsxwddxsxwxsxwddx", "X", {plays:7}],
-];
+import { routes } from "./playthroughs.mjs";
 
 // Plaza and web use the same pointer and length convention for the game
 // calls below. Adapt export names so the byte handling stays identical.
@@ -85,7 +32,14 @@ async function verify([id, tape, expected, fields]) {
   assert.equal(web.records().app_result.app_id,id);
   assert.equal(web.view(),world.view());
   const lines = [];
+  // Ice Crown skips trapped players. Attribute each newly missing ice
+  // tile to the player who actually moved, then add the survivor bonus.
+  const distances=[0,0,0,0];
+  let slides=0;
   for (let key of tape) {
+    const ice=id==="ice-crown" && key==="x" && web.records().app_result.outcome==="in_progress";
+    const skater=ice ? web.records().seat : 0;
+    const holes=ice ? web.view().split("#").length-1 : 0;
     if (key==="?") {
       const r=web.records();
       if (r.app_result.outcome!=="in_progress") break;
@@ -101,6 +55,18 @@ async function verify([id, tape, expected, fields]) {
       web.update(1,key);
       world.update(1,key);
       lines.push(key);
+    }
+    if (ice) {
+      const crossed=web.view().split("#").length-1-holes;
+      assert.ok(crossed>=1 && crossed<=6,"Each slide crosses one to six tiles");
+      distances[skater-1]+=crossed;
+      const r=web.records();
+      assert.equal(r.turns,++slides);
+      for (const [index,distance] of distances.entries()) {
+        const player="p"+(index+1);
+        const bonus=r.app_result.outcome===player ? 50 : 0;
+        assert.equal(r[player],distance+bonus,player+" score after slide "+slides);
+      }
     }
     assert.equal(web.snapshot(),world.snapshot(), id+" diverged after "+lines.join(" "));
     if ((id==="night-ferryman" || midway.get(id).family==="arcade" || id==="crank-castle") && key===".") {

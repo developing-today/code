@@ -11,6 +11,10 @@
     <title>Launchpad player</title>
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./player.css" />
+    <link rel="stylesheet" href="./boards.css" />
+    <link rel="stylesheet" href="./checklist.css" />
+    <link rel="stylesheet" href="./vault.css" />
+    <link rel="stylesheet" href="./club/pair.css" />
     <script type="module" src="./player.mjs"></script>
   </head>
   <body>
@@ -21,6 +25,7 @@
         <a id="offline" href="/try/midway.download" download="ID-Midway.html"
           >Download games ↓</a
         >
+        <button id="board-style" hidden>Arcade view</button>
         <button id="graphics" title="Show text board" hidden>Text</button>
         <select id="slot" aria-label="Checkpoint slot"></select>
         <button id="save">Save</button>
@@ -33,6 +38,7 @@
         <button id="step" hidden>Step</button>
         <button id="restart" disabled>Restart</button>
       </header>
+      <div id="player-card"></div>
       <p id="status" role="status">Loading the app…</p>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
@@ -94,9 +100,10 @@
             <div class="row">
               <button id="copy-save" class="primary">Save here</button>
               <button id="copy-load" disabled>Open saved</button>
+              <button id="copy-backup" disabled>Download saved copy</button>
               <button id="copy-clear" disabled>Remove saved</button>
             </div>
-            <p>To move a copy, open the file in this app on another device. Files are unencrypted. Only open files you trust.</p>
+            <p>Download saved copy keeps the last browser save, even after an update. Download file and Share file use this open session. Files are unencrypted. Only open files you trust.</p>
             <div class="row">
               <button id="copy-download">Download file</button>
               <button id="copy-share" hidden>Share file</button>

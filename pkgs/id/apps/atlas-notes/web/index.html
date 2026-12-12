@@ -46,6 +46,21 @@
       <p id="identity"></p>
       <p id="provenance"></p>
       <pre id="text"></pre>
+      <section id="meeting" aria-labelledby="meeting-title" hidden>
+        <h3 id="meeting-title">Use a date in Meeting Planner</h3>
+        <form id="date-form" autocomplete="off">
+          <label for="meeting-date">Date from this revision</label>
+          <select id="meeting-date" required></select>
+          <button>Preview date</button>
+        </form>
+        <div id="date-review" hidden>
+          <p id="date-summary" tabindex="-1"></p>
+          <p>Only the selected date goes into a draft. Revoking access cannot recall a downloaded copy.</p>
+          <button type="button" id="save-date">Download date for Meeting Planner</button>
+          <button type="button" id="cancel-date">Cancel date preview</button>
+        </div>
+        <p id="date-status" aria-live="polite"></p>
+      </section>
       <form id="cite">
         <h3>Quote a passage</h3>
         <label>Exact quotation <textarea name="exact" required></textarea></label>

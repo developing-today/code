@@ -120,6 +120,7 @@ def terminal(port, app):
     account = "reader-a"
     initial = request(port, app_id, "session", {"account": account})
     session = initial["session"]
+    date_preview = None
     last_quote = None
     last_reveal = None
     if initial.get("local_notebook"):
@@ -129,7 +130,7 @@ def terminal(port, app):
         print("Local notebook with selectable demo accounts. Use non-sensitive notes.")
         print("Publish a replacement with: publish a TEXT or publish b TEXT")
     print("ID session: Reader A")
-    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | graph N | cite N TEXT | resolve JSON | quit")
+    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | date N YYYY-MM-DD | save-date NEW_FILE | cancel-date | export N FILE | graph N | cite N TEXT | resolve JSON | quit")
     hits = []
     token = None
     while True:
@@ -143,6 +144,8 @@ def terminal(port, app):
         if command == "quit":
             return
         try:
+            if command in ("reader", "search", "publish", "grant", "revoke", "open", "date"):
+                date_preview = None
             if command in ("reader", "search", "publish", "grant", "revoke", "resolve", "cite"):
                 last_quote = None
                 last_reveal = None
@@ -274,8 +277,29 @@ def terminal(port, app):
                            "progress": "Exported private progress."}[command])
                 else:
                     print("Card or source unavailable.")
-            elif command in ("inspect", "open", "export", "graph", "cite"):
-                if command == "cite":
+            elif command in ("save-date", "cancel-date"):
+                if not date_preview:
+                    print("Use date N YYYY-MM-DD to review one date from a search result first.")
+                    continue
+                if (command == "save-date") != bool(argument):
+                    print("Use save-date NEW_FILE or cancel-date.")
+                    continue
+                result = request(port, app_id, "date", {
+                    "op": "cancel" if command == "cancel-date" else "export",
+                    "session": session, "id": date_preview["id"],
+                })
+                if command == "cancel-date":
+                    print("Date preview cancelled.")
+                else:
+                    try:
+                        save_export(argument, (json.dumps(result) + "\n").encode())
+                    except OSError as exc:
+                        print(f"Cannot save date. Try another filename. {display(str(exc))}")
+                        continue
+                    print("Date exported. Open the selection file in Meeting Planner before expiry.")
+                date_preview = None
+            elif command in ("inspect", "open", "export", "graph", "cite", "date"):
+                if command in ("cite", "date"):
                     argument, _, passage = argument.partition(" ")
                 if command == "export":
                     argument, _, filename = argument.partition(" ")
@@ -290,6 +314,14 @@ def terminal(port, app):
                     print("Choose a numbered result from the latest search.")
                     continue
                 hit = hits[index]
+                if command == "date":
+                    date_preview = request(port, app_id, "date", {
+                        "op": "preview", "session": session, "token": token, "index": index, "date": passage,
+                    })
+                    print(f"Meeting Planner · {display(date_preview['date'])} · expires {display(date_preview['expires_at'])}")
+                    print("Only the date is copied. Revoking access cannot recall exported copies.")
+                    print("Use save-date NEW_FILE or cancel-date.")
+                    continue
                 if command == "cite":
                     selector = json.loads(passage) if passage.startswith("{") else {"exact": passage}
                     if not isinstance(selector, dict):
@@ -326,7 +358,7 @@ def terminal(port, app):
                 for paragraph in opened["text"].split("\n"):
                     print(display(paragraph))
             else:
-                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | graph N | cite N TEXT | resolve JSON | quit")
+                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | date N YYYY-MM-DD | save-date NEW_FILE | cancel-date | export N FILE | graph N | cite N TEXT | resolve JSON | quit")
         except (OSError, http.client.HTTPException):
             hits, token = [], None
             print("Unavailable: local Atlas Notes service. Start the service and search again.")

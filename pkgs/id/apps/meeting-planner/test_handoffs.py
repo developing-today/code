@@ -110,6 +110,30 @@ class TicketTests(unittest.TestCase):
                 self.assertNotIn("Traceback", result)
                 self.assertFalse(self.path.exists())
 
+    def test_prune_preview_is_read_only_and_apply_keeps_unexpired_drafts(self):
+        def stored_tickets():
+            with closing(self.journal.connect()) as db:
+                return db.execute("SELECT ticket, recipient FROM date_drafts ORDER BY ticket").fetchall()
+
+        self.cli("prune-expired", "--journal", self.path, status=2)
+        self.assertFalse(self.path.exists())
+        expired_pending, expired_saved, live_pending, live_saved = [
+            self.journal.issue(self.value) for _ in range(4)
+        ]
+        for ticket in (expired_saved, live_saved):
+            self.journal.save(ticket, HANDLERS, "meeting-planner-utc", "UTC")
+        past = dict(self.value, expires_at="2000-01-01T00:00:00-06:00")
+        with closing(self.journal.connect()) as db, db:
+            db.executemany("UPDATE date_drafts SET selection = ? WHERE ticket = ?", [
+                (json.dumps(past), ticket) for ticket in (expired_pending, expired_saved)
+            ])
+        before = self.path.read_bytes()
+        self.assertIn("next batch: 2. Nothing removed.", self.cli("prune-expired", "--journal", self.path))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertIn("handoffs: 2", self.cli("prune-expired", "--journal", self.path, "--apply"))
+        self.assertEqual(stored_tickets(), sorted([(live_pending, None), (live_saved, "meeting-planner-utc")]))
+        self.assertIn("handoffs: 0", self.cli("prune-expired", "--journal", self.path, "--apply"))
+
     def test_racing_clients_have_one_winner_per_ticket(self):
         # Oracle: all successes agree on one recipient, each other recipient loses,
         # and two separate offers of the same date have independent outcomes.

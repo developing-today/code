@@ -202,3 +202,7 @@ fn_params_excessive_bools = "allow"
 struct_excessive_bools = "allow"
 cognitive_complexity = "allow"
 future_not_send = "allow"
+
+[[example]]
+name = "archived_calc"
+required-features = ["sandbox-exec"]

@@ -12,6 +12,7 @@ import multiprocessing
 import tempfile
 from unittest.mock import patch
 from pathlib import Path
+import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -156,6 +157,21 @@ def main():
         assert Shelf(path).collections_for("citation:other") == ["reading"]
         assert Shelf(path).tags_for("citation:alpha") == ["field-notes"]
         print("atlas shelf: atomic collection move, retry and reversal passed")
+        collection_bytes = path.read_bytes()
+        browse = [sys.executable, str(Path(__file__).with_name("shelf.py")), str(path), "--collections"]
+        first_collections = subprocess.check_output([*browse, "--limit", "2"], text=True)
+        assert json.loads(first_collections) == {
+            "collections": [{"id": "archive", "name": "Archive"}, {"id": "reading", "name": "Reading"}],
+            "next_after": "reading",
+        }
+        remaining = subprocess.check_output([*browse, "--after", "reading"], text=True)
+        assert json.loads(remaining) == {
+            "collections": [{"id": "research", "name": "Research"}], "next_after": None,
+        }
+        refused = subprocess.run([*browse, "--tag", "field-notes"], capture_output=True, check=False)
+        assert refused.returncode == 2 and not refused.stdout
+        assert path.read_bytes() == collection_bytes
+        print("atlas shelf: local collection list pagination and CLI passed")
         after_restart.remove_collection("reading")
         restarted_again = Shelf(path)
         assert restarted_again.collections_for("citation:alpha") == ["research"]

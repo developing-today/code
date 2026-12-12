@@ -71,8 +71,8 @@ nav { flex-wrap: wrap; padding: 14px 0 }
   line-height: 1;
 }
 #clock { font: 13px var(--mono); color: var(--mint) }
-#notice:empty { display: none }
-#notice {
+#notice:empty, .feedback:empty { display: none }
+#notice, .feedback {
   position: sticky;
   top: 8px;
   z-index: 1;
@@ -83,7 +83,7 @@ nav { flex-wrap: wrap; padding: 14px 0 }
   color: var(--mint);
   overflow-wrap: anywhere;
 }
-#notice.error, #form-error { background: #451f2c; color: #ffc0b7 }
+#notice.error, .feedback.error, #form-error { background: #451f2c; color: #ffc0b7 }
 .ledger {
   display: grid;
   grid-template-columns: auto auto 1fr;
@@ -207,8 +207,21 @@ details > summary { color: var(--mint); font-size: 14px; padding-block: 6px }
 #plan { flex: 1; letter-spacing: .1em; text-transform: uppercase }
 #presets { margin-top: 8px; flex-wrap: wrap }
 #presets button { padding-inline: 7px; flex: 1 }
+#workbench { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 10px }
+#slots {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin-block: 10px;
+}
+#slots button { font: bold 17px var(--mono); padding: 5px 0 }
+#slots small { font: 11px var(--mono); margin-bottom: 2px }
+#slots .edited { color: var(--gold) }
+#slots [aria-pressed=true] { border-color: var(--mint); background: #1a403c }
+#instruction { width: 100% }
 #contact { margin-top: 12px }
-#link { flex: 1 }
+#nearest { margin-bottom: 12px }
+#link { flex: 1; min-width: 0 }
 footer { flex-wrap: wrap; padding-block: 12px 24px }
 dialog { width: min(92%, 540px); color: inherit; padding: 20px; max-height: 86dvh }
 dialog::backdrop { background: #050c17cc }
@@ -220,7 +233,108 @@ dialog p { color: #c3d3e6 }
 #close { float: right }
 .actions, summary, #proof > * { margin-top: 14px }
 .actions { flex-wrap: wrap }
+#social {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 7px;
+  margin-bottom: 12px;
+}
+#social button, #guildTiles button, #hallRows button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#social button {
+  background: linear-gradient(115deg, #1b2c40, #141e2d);
+  justify-content: center;
+  padding-inline: 5px;
+  gap: 5px;
+}
+#social svg { width: 24px; flex-shrink: 0; fill: none; stroke: var(--mint); stroke-width: 1.8 }
+#guilds svg { stroke: var(--gold) }
+#social small, #guildTiles small, #hallRows small {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  margin-top: 3px;
+  text-transform: none;
+}
+.badge { width: 36px; height: 36px; image-rendering: pixelated; flex-shrink: 0 }
+#social .badge { width: 24px; height: 24px }
+.identity { margin-bottom: 6px; font-size: 14px }
+#beacon { margin: 0 }
+.lit { color: var(--gold) }
+#scout { margin-block: 8px; flex-wrap: wrap }
+#scout button { flex: auto }
+#follow[aria-pressed=true] { color: var(--gold); border-color: currentColor }
+#permalink input { font-size: 15px }
+#interact { gap: 5px; flex-wrap: wrap }
+#interact button { flex: auto; padding-inline: 6px }
+.social { padding: 14px; overscroll-behavior: contain }
+.dialogHeading {
+  position: sticky;
+  top: -14px;
+  z-index: 2;
+  background: #141e2d;
+  margin-top: -8px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.feedback { top: 44px; margin: 0 }
+.inset {
+  background: linear-gradient(135deg, #123234, #0d1726 75%);
+  padding: 12px;
+  margin-top: 12px;
+  border-radius: 10px;
+  border: 1px solid #32605b;
+}
+.pairs, #guildTiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+.pairs select, .pairs input {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+  padding-inline: 6px;
+  letter-spacing: normal;
+  color: #edf4ff;
+}
+.social .actions { gap: 8px }
+#guildTiles button { padding: 8px 5px; gap: 4px }
+#guildTiles button[aria-pressed=true] { color: var(--mint); background: #1a403c; border-color: var(--mint) }
+#guildTiles .badge { width: 24px; height: 24px }
+#guildName, #guildStatus { color: var(--mint) }
+#pledgeCount { white-space: nowrap; font: 14px var(--mono); color: var(--gold) }
+#pledge, #saveCrest { margin-top: 12px; width: 100% }
+#crestPreview { display: block; width: 96px; height: 96px; margin: auto }
+#signal { flex: 1 1 155px }
+#signalNow { color: var(--gold) }
+#hallRows { display: grid; gap: 6px; margin-block: 12px; grid-template-columns: minmax(0, 1fr) }
+#hallRows .offset { margin-left: auto; text-align: right; font: 13px var(--mono); color: var(--mint) }
+#hallRows .offset small { font-family: system-ui, sans-serif }
+#pageCount { margin-inline: auto; font: 14px var(--mono); text-align: center }
+@media (max-width: 390px) {
+  #social button { gap: 2px; padding-inline: 3px }
+  #social small, #guildTiles small { font-size: 11px }
+  #social svg, #social .badge { width: 20px; height: 20px }
+  #guildTiles button, #hallRows button { font-size: 13px }
+  #hallRows button { padding-inline: 6px; gap: 5px }
+  #hallRows .badge { width: 24px; height: 24px }
+}
 @media (min-width: 480px) {
+  #social { gap: 12px }
+  #social button { gap: 12px; font-size: 16px }
+  #social svg, #social .badge, #guildTiles .badge { width: 36px; height: 36px }
+  #guildTiles button { gap: 8px; padding: 8px 12px }
+  #social small, #guildTiles small { font-size: 13px }
+
   h1 span { display: inline }
   h1, h2 { font-size: 20px }
   .row { gap: 12px }

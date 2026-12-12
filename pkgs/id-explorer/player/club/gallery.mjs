@@ -3,12 +3,25 @@ import { makeTiles } from "../tiles.mjs";
 import { drawLoom } from "../loomdeep.mjs";
 import { clubBoard } from "./view.mjs";
 
+import { canPair } from "./pair.mjs";
+import { hasOverride } from "../../community/target.mjs";
+import { classics, gardenListing } from "./classics.mjs";
+import { atlas } from "./atlas.mjs";
+import { gardenPreview } from "./garden.mjs";
+
+export const hasInvite = id=>canPair(id,midway.get(id));
 const groups = new Map([
   ["boards","Board games"],["cards","Cards"],["dice","Dice"],
   ["casino","Casino"],["arcade","Arcade"],["console","16-bit adventures"],
   ["sports","Sports"],["strategy","Strategy"],["puzzles","Puzzles"],
 ]);
 const rules = {
+  "ribbon-rush": "Fruit & ribbon chase",
+  "orbit-sweep": "Falling star sprint",
+  "domino-docks": "Cargo dominoes",
+  "ice-crown": "Last skater standing",
+  "brass-darts": "101 double out",
+  "vault-dice": "Six dice contracts",
   "lantern-lanes": "Ten-pin bowling",
   "tide-merge": "Sliding tiles",
   "rune-caverns": "Dungeon crawler",
@@ -55,8 +68,9 @@ const original = {
   "cistern-keep":"strategy", emberhold:"strategy", loomdeep:"strategy",
 };
 const family = (id,game)=>game.family || original[id] || "arcade";
+const library = new Map([...midway,...classics]);
 const grouped = [...groups].map(([key,label])=>[key,label,
-  [...midway].filter(([id,game])=>family(id,game)===key)]);
+  [...library].filter(([id,game])=>family(id,game)===key)]);
 
 export function modeOf(id,game) {
   if (game.mode) return game.mode;
@@ -91,12 +105,21 @@ function button(cls,text,click) {
 
 // Opening boards are data baked into the release. Rendering these small
 // thumbnails needs no second instance of a game or extra requests for WASM.
-function thumbnail(id,game,opening) {
+export function thumbnail(id,game,opening,width=240) {
   const holder=elem("div","shelf-cover");
   holder.setAttribute("aria-hidden","true");
-  if (!opening) return holder;
+  if (!opening && id!=="garden") return holder;
   const pre=elem("pre");
-  if (id==="loomdeep") drawLoom(pre,opening,1,()=>{});
+  pre.dataset.scale=String(Math.ceil(width/480));
+  if (classics.has(id)) {
+    const art=atlas(id)(opening.view,opening.state,Math.ceil(width/480));
+    if (art) pre.append(art);
+  } else if (id==="garden") {
+    const art=elem("canvas");
+    art.width=width; art.height=Math.round(width*.6);
+    gardenPreview(art);
+    pre.append(art);
+  } else if (id==="loomdeep") drawLoom(pre,opening,1,()=>{});
   else {
     pre.textContent=opening;
     if (game.family) clubBoard()(pre,id,game.family,true);
@@ -106,13 +129,13 @@ function thumbnail(id,game,opening) {
   if (source) {
     // No game events, interactive elements or listeners in the cover.
     const image=elem("canvas");
-    image.width=240;
-    image.height=144;
+    image.width=width;
+    image.height=Math.round(width*.6);
     const ctx=image.getContext("2d");
     if (ctx) {
       const scale=Math.min(image.width/source.width,image.height/source.height);
       const w=Math.round(source.width*scale), h=Math.round(source.height*scale);
-      ctx.drawImage(source,Math.floor((240-w)/2),Math.floor((144-h)/2),w,h);
+      ctx.drawImage(source,Math.floor((image.width-w)/2),Math.floor((image.height-h)/2),w,h);
       holder.append(image);
     }
   }
@@ -122,14 +145,15 @@ function thumbnail(id,game,opening) {
 export async function gallery(host,{choose,current,close,download}) {
   const title=elem("h1","shelf-title","Midway");
   const top=elem("div","shelf-top");
-  top.append(title,elem("span","shelf-mark",midway.size+" GAMES"));
+  top.append(title,elem("span","shelf-mark",(library.size+(download?1:0))+" GAMES"));
   if (close) top.append(button("shelf-return","Back to game",close));
   if (download) {
-    const link=elem("a","shelf-download","Download collection ↓");
+    const link=elem("a","shelf-download",library.size+" games offline ↓");
     link.href="/try/midway.download";
     link.download="ID-Midway.html";
     top.append(link);
   }
+  const publicLinks=download && !hasOverride(new URL(location.href).searchParams);
   const search=elem("input","shelf-search");
   search.type="search";
   search.setAttribute("aria-label","Search games");
@@ -139,13 +163,19 @@ export async function gallery(host,{choose,current,close,download}) {
     filter();
   });
   duo.setAttribute("aria-pressed","false");
+  const invites=button("shelf-invites","Friend links",()=>{
+    invites.setAttribute("aria-pressed",String(invites.getAttribute("aria-pressed")!=="true"));
+    filter();
+  });
+  invites.setAttribute("aria-pressed","false");
+  invites.hidden=!publicLinks;
   const four=button("shelf-four","Four players",()=>{
     four.setAttribute("aria-pressed",String(four.getAttribute("aria-pressed")!=="true"));
     filter();
   });
   four.setAttribute("aria-pressed","false");
   const tools=elem("div","shelf-tools");
-  tools.append(search,duo,four);
+  tools.append(search,duo,four,invites);
   const tabs=elem("nav","shelf-tabs");
   tabs.setAttribute("aria-label","Game categories");
   let selected="";
@@ -163,18 +193,20 @@ export async function gallery(host,{choose,current,close,download}) {
   const entries=[];
   function filter() {
     const term=search.value.trim().toLowerCase();
+    const friends=invites.getAttribute("aria-pressed")==="true";
+    const quartet=four.getAttribute("aria-pressed")==="true";
     const multiplayer=duo.getAttribute("aria-pressed")==="true";
     for(const tab of tabs.children) tab.setAttribute("aria-pressed",String(tab.dataset.family===selected));
     let found=0;
     for (const row of entries) {
-      const match=(!selected || selected===row.key) &&
-        (four.getAttribute("aria-pressed")!=="true" || row.mode==="1–4 players") &&
-        (!multiplayer || row.mode!=="Solo") && row.index.includes(term);
+      const match=(!selected || selected===row.key) && (!friends || row.invite) &&
+        (!quartet || row.mode==="1–4 players") &&
+        (!multiplayer || !["Solo","Sandbox"].includes(row.mode)) && row.index.includes(term);
       row.btn.hidden=!match;
       if(match) found++;
     }
     count.textContent=found
-      ? found+(found===1?" game":" games")+(selected==="casino"?" · Fictional chips only. No cash value.":" · Play on this device")
+      ? found+(found===1?" game":" games")+(selected==="casino"?" · Fictional chips only. No cash value.":friends?" · Open a game, then choose Play with a friend.":" · Choose a game to play")
       : "No games match. Try a shorter search or a different category.";
   }
   search.oninput=filter;
@@ -183,19 +215,20 @@ export async function gallery(host,{choose,current,close,download}) {
   try { openings=(await import("./openings.mjs")).default; }
   catch { /* A catalog still works if a thumbnail module is unavailable. */ }
   for(const [key,label,games] of grouped) {
-    for(const [id,game] of games) {
+    for(const [id,game] of (download && key==="strategy" ? [["garden",gardenListing],...games] : games)) {
       const mode=modeOf(id,game);
+      const invite=publicLinks && hasInvite(id);
       const btn=button("shelf-card","",()=>choose(id));
       btn.dataset.game=id;
       btn.dataset.family=key;
-      btn.title=game.hint;
+      btn.title=game.hint||game.description;
       if(id===current) btn.setAttribute("aria-current","true");
       const names=elem("span","shelf-label");
       names.append(elem("span","shelf-family",rules[id] || label),elem("strong","",game.name),
-        elem("span","shelf-mode",mode+(game.caps.includes("time.tick")?" · Live":"")));
+        elem("span","shelf-mode",mode+(game.caps?.includes("time.tick")?" · Live":"")+(invite?" · Invite":"")));
       btn.append(thumbnail(id,game,openings[id]),names);
       grid.append(btn);
-      entries.push({key,btn,mode,index:[id,game.name,label,rules[id],game.hint,mode].join(" ").toLowerCase()});
+      entries.push({key,btn,mode,invite,index:[id,game.name,label,rules[id],game.description,game.hint,mode].join(" ").toLowerCase()});
     }
   }
   filter();

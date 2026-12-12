@@ -37,6 +37,29 @@ async function start() {
   const bytes = Uint8Array.from(atob($("module").textContent), c => c.charCodeAt(0));
   let guest = await WebWasmApp.instantiate(bytes);
   let deskVersion = 0;
+  let pending = null;
+  function clearReview() {
+    pending = null;
+    $("desk-review").hidden = true;
+    $("desk-changes").replaceChildren();
+  }
+  function showReview(candidate, version) {
+    const before = new Map(guest.records().equipment.map(row => [row.code, row.borrower_code]));
+    for (const row of candidate.records().equipment) {
+      const previous = before.get(row.code);
+      const next = row.borrower_code;
+      if (previous === next) continue;
+      const change = previous && next ? "Different borrower" : next ? "Loan added" : "Loan removed";
+      $("desk-changes").append(make("li", row.name + ": " + change));
+    }
+    if (!$("desk-changes").childElementCount) {
+      $("desk-changes").append(make("li", "No loan changes."));
+    }
+    pending = {candidate, version};
+    $("desk-review").hidden = false;
+    $("status").textContent = "Review changes before replacing this desk.";
+    $("apply-desk").focus({preventScroll:true});
+  }
   function render() {
     const {equipment, active_loan_count: count} = guest.records();
     $("summary").textContent = (equipment.length - count) + " of " + equipment.length + " available";
@@ -82,10 +105,31 @@ async function start() {
     downloadFile(data, "Toolroom-private-desk.json", "application/json");
     $("status").textContent = "Private desk file prepared.";
   };
+  $("cancel-desk").onclick = () => {
+    clearReview();
+    $("status").textContent = "Replacement canceled. Current loans were kept.";
+    $("load-desk").focus({preventScroll:true});
+  };
+  $("apply-desk").onclick = () => {
+    if (!pending) return;
+    const {candidate, version} = pending;
+    clearReview();
+    if (deskVersion !== version) {
+      $("status").textContent = "Desk changed during review. Choose the file again.";
+      $("load-desk").focus({preventScroll:true});
+      return;
+    }
+    guest = candidate;
+    deskVersion++;
+    render();
+    $("status").textContent = "Private desk restored.";
+    $("load-desk").focus({preventScroll:true});
+  };
   $("load-desk").onchange = async event => {
     const input = event.currentTarget;
     const file = input.files[0];
     if (!file) return;
+    clearReview();
     const version = deskVersion;
     input.disabled = true;
     try {
@@ -99,10 +143,7 @@ async function start() {
         $("status").textContent = "Desk changed while loading. Choose the file again to replace it.";
         return;
       }
-      guest = candidate;
-      deskVersion++;
-      render();
-      $("status").textContent = "Private desk restored.";
+      showReview(candidate, version);
     } catch {
       $("status").textContent = "Could not load that desk file. Current loans were kept.";
     } finally {

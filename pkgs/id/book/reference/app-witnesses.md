@@ -2,8 +2,8 @@
 
 The [current roster](app-roster.md) derives app IDs, sources and declared hosts
 from tracked manifests. A host declaration is **not** a compatibility result.
-This page maintains bounded, normal-entry-point execution receipts for a utility
-and a game; it is not an exhaustive conformance matrix. See also the curated
+This page records tasks exercised through packaged app entry points. Each
+receipt applies only to the stated revision and task. See also the curated
 [starter catalogue](../research/starter-catalogue.md).
 
 ## Locate untested app and host combinations
@@ -21,7 +21,133 @@ python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
 
 Adding `--host roc-stdio` makes this example fail. Stdio ran in the [38-game playthrough](https://github.com/developing-today-forks/fleet/actions/runs/49024717132/job/150794458163) on a different revision. That run compared final stdio records, replayed scripted actions on the two Wasm hosts and exercised 256 mixed inputs per game. The later four-game run compared 16,384 commands with 100 fresh host instances. Neither run measured a physical display or used multiple machines.
 
-`--require-complete` requires at least one explicit app and a full receipt SHA. It returns 1 for missing evidence, an empty match or an unsupported app in that requested set. The report compares the **current manifest set** to the **recorded revision**. It never fetches historical manifests or runs an app. A recorded task provides evidence only for that action. Browser release checks are tracked under [#24400](https://github.com/developing-today/code/issues/24400) and [multi-room recovery](https://github.com/developing-today/code/issues/24399) needs its own measurements.
+`--require-complete` requires at least one explicit app and a full receipt SHA. It returns 1 for missing evidence, an empty match or an unsupported app in that requested set. The report compares the **current manifest set** to the **recorded revision**. It never fetches historical manifests or runs an app. A recorded task provides evidence only for that action. Browser release checks are tracked under [#24400](https://github.com/developing-today/code/issues/24400).
+
+## Check all 51 Midway games on three hosts
+
+The [Linux playthrough](https://github.com/developing-today-forks/fleet/actions/runs/49030628055/job/150813533379) on 2026-12-12
+completed all 51 scripts. For each game, the test compared the web and Plaza
+snapshots after each action, checked the result and replayed those actions plus
+`records` through the native stdio binary. All 51 binaries exited successfully
+and printed the same final records as the web guest. Six scripts print `null`
+in the expected-winner column because they allow any winning player or a draw.
+The tests still require a terminal result, check scores and reject a pending
+computer turn.
+
+After reset, the test sent 256 mixed inputs to each web guest with seed 37.
+Every seventh input starting at index zero, Plaza restored the save and had to
+match the snapshot, view and raw records. The largest sampled save was 118
+bytes (Loomdeep). The 13 new games also ran all three difficulty levels at each
+supported human count on the web guest, with final saves restored on Plaza.
+Stdio only received the scripted inputs. These web guests ran in Node.
+
+To reproduce the host checks on Fleet, run
+`cd pkgs/id && nix-shell ../id-explorer/starter-tools.nix --run 'bash scripts/verify-midway.sh'`.
+The [input scripts and assertions](https://github.com/developing-today/code/blob/bdd37740ebca99380b1939d76636d64729d0ecfc/pkgs/id/examples/roc-web-wasm/test/midway.mjs) pin the exact cases.
+To check all **153** historical pairs against today's declarations, run from
+the repository root with the full list so a missing game fails the check.
+
+```sh
+python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
+  --at-revision bdd37740ebca99380b1939d76636d64729d0ecfc \
+  --host roc-web-wasm --host roc-world --host roc-stdio \
+  --app bellhop-peak --app burrow-bell --app cairn --app cistern-keep \
+  --app citadel-race --app comet-rally --app compass-flip --app coral-casino \
+  --app crank-castle --app crest-tricks --app crown-crossing --app delta-works \
+  --app dockyard-dash --app drift-salvage --app emberhold --app euchre-table \
+  --app faultline --app fleet-five --app gilded-draw --app glass-orchard \
+  --app glimmer-otter --app harbor-auction --app honey-run --app lantern-boxes \
+  --app lantern-karts --app lantern-lanes --app loomdeep --app moon-wheel \
+  --app morris-mill --app night-ferryman --app orchard-eights --app pairs-parlor \
+  --app paper-comet --app pebble-sow --app pig-picnic --app pinwheel-pier \
+  --app prism-quay --app pyramid-sun --app quarry-four --app rain-diver \
+  --app rune-caverns --app shutter-nine --app summit-bluff --app summit-dice \
+  --app switchback --app tidal-abbey --app tide-lines --app tide-merge \
+  --app twin-banco --app velvet-twenty-one --app volt-vault
+```
+
+## Recover active rooms after process loss
+
+The [Linux endurance run](https://github.com/developing-today-forks/fleet/actions/runs/49032829388/job/150820668618) on 2026-12-12
+at `ab23c112768cb5b8328b088262c6054340ec23dc` used 128 simulated players
+across 64 two-player rooms, split evenly between Loomdeep and Tide Lines.
+Each room processed 4,096 events, for 262,144 durable updates. Uninterrupted web
+guests provided the expected state for each room. After five forced Plaza
+process exits, the test checked recovery from SQLite and retries of unacknowledged
+inputs. This measures loopback TCP on a single machine. It leaves wide-area
+latency and a single crowded room untested.
+
+On Fleet, build both `web/build.sh` and `program/build.sh` for each game from
+`pkgs/id` inside the same Nix shell, then run
+`node examples/roc-web-wasm/test/room-continuation.mjs --endurance`.
+The [room test](https://github.com/developing-today/code/blob/ab23c112768cb5b8328b088262c6054340ec23dc/pkgs/id/examples/roc-web-wasm/test/room-continuation.mjs)
+defines the command sequence and crash points.
+
+## Follow a task between browser and terminal
+
+These Linux runs on 2026-12-12 exercised the direct `web` and `cli` interfaces.
+The job links include the exact commands. Both ran Chromium, Firefox and WebKit.
+
+- [Meeting Planner](https://github.com/dezren39/fleet/actions/runs/49033759605/job/150823652962) at
+  `4f221563fa1594b54cde5e7b6ab7b26adeec6f9d` passed 28 Python tests and
+  five Playwright journeys per engine. The tests compared date drafts across
+  the browser and fresh CLI processes, cancelled and revoked offers, retried
+  them and downloaded a portable date when no handler was available.
+- [Atlas Notes](https://github.com/dezren39/fleet/actions/runs/49033490734/job/150822793184) at
+  `0c58e7941ef1cfb4b72c6f8468c0cc1edc4a9da9` served a fixture notebook through
+  the app's HTTP handler. At 360 × 820 with touch, the browser revealed a card,
+  marked it remembered and advanced a day. The terminal marked a miss. Both
+  exports showed box 0 and due day 2. This checks the study handoff with a
+  synthetic reader and notebook. Full Atlas search and authorization remain
+  separate checks.
+
+## Check actions in the Chromium player
+
+The [standalone player run](https://github.com/dezren39/fleet/actions/runs/49039683062/job/150842869042)
+on 2026-12-12 opened 136 Roc guests. The 12 checks below cover
+interactions that previously lacked a `roc-web-wasm` receipt. Opening a guest
+alone earns no receipt. The test runs the local player on Linux through Playwright,
+using its own staged assets. It exercises 360 × 820 touch controls and switches
+to 1200 × 900 for Chess and Bricks.
+
+| Input | Observed result |
+|---|---|
+| Click five Tic Tac Toe cells and play two Connect Four moves with mouse and keyboard | X wins the first game. The second records X at cell 38 and two moves. |
+| Advance Cells and Chip8 once | Generation 1 and nine cycles with register V0 equal to 5, respectively |
+| Dig in Burrow, deposit ore in Colony and move right while firing in Orbit | Three cleared cells, one stored ore and ten points on the first tick |
+| Submit a caption and a post in the local Instagram and Twitter examples | The guest records contain `Garden` and `Good day` |
+| Start a one-second tea timer in Timers | One ring |
+| Select seat two in Chess and step the paused Bricks clock | The records identify `p2` and the displayed time increases by one |
+
+The [build job](https://github.com/developing-today-forks/fleet/actions/runs/49037571276/job/150836031823)
+built the guests at `b7bf7a3e77f0a4861232d009e41c809b2408d638`. A separate
+Realms refresh assertion failed in that job. The successful standalone run
+reused those artifacts at the same commit and ran the
+[player test](https://github.com/developing-today/code/blob/b7bf7a3e77f0a4861232d009e41c809b2408d638/pkgs/id-explorer/test/player-browser.mjs).
+To reproduce it from `pkgs/id-explorer` on Fleet, use `starter-tools.nix` with
+`browser=true`, install `playwright-core@1.63.0`, run `bash build-starter.sh`
+and set `CHROME_BIN` to the Chromium executable before running
+`node --experimental-transform-types test/player-browser.mjs`.
+
+The [Loomdeep rerun](https://github.com/dezren39/fleet/actions/runs/49038853798/job/150840185071)
+at `cb6de375b80a54a2415595a9168b1aa8d85d9ab5` passed the Realms refresh
+check. It also opened the classic player, clicked **First day**, verified **Day 1**
+and **Next day**, then followed the expedition link back to stage 2. The
+Loomdeep receipt covers the classic player action. The expedition and shared
+world use separate modules.
+
+Check each revision from the repository root. These commands require the
+declared web host. Direct web interfaces have separate entries.
+
+```sh
+python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
+  --at-revision b7bf7a3e77f0a4861232d009e41c809b2408d638 --host roc-web-wasm \
+  --app bricks --app burrow --app cells --app chess \
+  --app chip8 --app colony --app connect-four --app instagram \
+  --app orbit --app tic-tac-toe --app timers --app twitter
+python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
+  --at-revision cb6de375b80a54a2415595a9168b1aa8d85d9ab5 --host roc-web-wasm --app loomdeep
+```
 
 ## Move a save to a fresh browser profile
 
