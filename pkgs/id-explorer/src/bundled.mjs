@@ -1,9 +1,10 @@
+import { everyday } from "./everyday.mjs";
 import apps from "./packaged.json" with {type:"json"};
 import { platforms } from "../platforms/listings.mjs";
 
 // The Everyday calculators retain their specialized forms and joint offline package.
 export const bundled = [
-  ...apps.filter(x=>!["bill-split","recipe-scaler","unit-price","savings-goal"].includes(x.id)).map(x=>{
+  ...apps.filter(x=>!everyday.includes(x.id)).map(x=>{
     const asset = x.service ? null : "/try/player/apps/"+x.id+"-web.wasm";
     return {
       ...x, namespace:"id", name:x.id, kind:"app", featured:false,

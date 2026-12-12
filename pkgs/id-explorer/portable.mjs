@@ -3,6 +3,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { everyday } from "./src/everyday.mjs";
 import { offlinePlayer } from "./offline-player.mjs";
 
 if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(process.argv[2])) {
@@ -12,7 +13,7 @@ if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(
 const dir = process.argv[2];
 const read = (name, encoding) => readFile(join(dir, name), encoding);
 const wasm = {};
-for (const name of ["bill-split", "recipe-scaler", "unit-price", "savings-goal"]) {
+for (const name of everyday) {
   wasm[name] = await read(name + ".wasm", "base64");
 }
 const bundle = await build({
