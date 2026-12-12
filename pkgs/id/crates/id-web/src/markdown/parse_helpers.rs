@@ -1374,26 +1374,53 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
     // string inside it must not be protected (#1707).
     let mut span: Option<usize> = None;
     // Whether the current line is an indented code block line
-    // (4+ space indent at the start of a block): literal text too.
+    // (4+ columns relative to its enclosing list item at the start
+    // of a block): literal text too.
     let mut in_indented = false;
     let mut prev_line_blank = true;
     let mut prev_line_indented = false;
+    // Content columns of list items enclosing the current line,
+    // innermost last. Raw indentation can be four columns while the
+    // line is only two columns into its list item's paragraph.
+    let mut list_stack: Vec<usize> = Vec::new();
     let mut protected_any = false;
     while i < bytes.len() {
         // Line-start classification: fences, indented code blocks.
         if i == 0 || bytes[i - 1] == b'\n' {
-            let mut j = i;
-            while j < bytes.len() && bytes[j] == b' ' {
-                j += 1;
+            let line_end = bytes[i..]
+                .iter()
+                .position(|&b| b == b'\n')
+                .map_or(bytes.len(), |offset| i + offset);
+            let line = &markdown[i..line_end];
+            let indent = indentation_columns(line);
+            let line_blank = is_blank_line(line);
+            if !line_blank {
+                if let Some((marker_col, content_col)) = list_item_columns(line) {
+                    while list_stack.last().is_some_and(|&top| top > marker_col) {
+                        list_stack.pop();
+                    }
+                    list_stack.push(content_col);
+                } else if strip_container_prefixes(line) == line {
+                    while list_stack.last().is_some_and(|&top| top > indent) {
+                        list_stack.pop();
+                    }
+                }
             }
-            let indent = j - i;
-            let line_blank = j >= bytes.len() || bytes[j] == b'\n';
+            let relative_indent = match list_stack.last() {
+                Some(&content_col) if indent >= content_col => indent - content_col,
+                _ => indent,
+            };
+            let fence_at = i + (line.len() - line.trim_start_matches(' ').len());
+            let fence_indent = fence_at - i;
             // Fences are recognised at up to 3 spaces of indent.
             let fence_run =
-                if indent <= 3 && j < bytes.len() && (bytes[j] == b'`' || bytes[j] == b'~') {
-                    let ch = bytes[j];
+                if fence_indent <= 3
+                    && fence_at < line_end
+                    && (bytes[fence_at] == b'`' || bytes[fence_at] == b'~')
+                {
+                    let ch = bytes[fence_at];
                     let mut n = 0;
-                    while j + n < bytes.len() && bytes[j + n] == ch {
+                    while fence_at + n < line_end && bytes[fence_at + n] == ch {
                         n += 1;
                     }
                     if n >= 3 { Some((ch, n)) } else { None }
@@ -1407,12 +1434,16 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
                 _ => {}
             }
             fence_line = fence_run.is_some() && (was_in_fence || fence.is_some());
-            // An indented code block starts on a 4+ indented line
-            // after a blank line (or at the start, or continuing an
-            // indented block); a 4+ indented line inside a paragraph
-            // is a lazy continuation, not code.
-            in_indented = indent >= 4 && fence.is_none() && (prev_line_blank || prev_line_indented);
-            prev_line_indented = in_indented || (indent >= 4 && line_blank && prev_line_indented);
+            // An indented code block starts on a 4+ column line,
+            // relative to its list item's content column, after a
+            // blank line (or at the start, or continuing an indented
+            // block). A list paragraph continuation can have four
+            // absolute columns without reaching four relative ones.
+            in_indented = relative_indent >= 4
+                && fence.is_none()
+                && (prev_line_blank || prev_line_indented);
+            prev_line_indented = in_indented
+                || (relative_indent >= 4 && line_blank && prev_line_indented);
             prev_line_blank = line_blank;
             // A blank line is a paragraph break: an inline code span
             // cannot cross it, so any span state ends here and an

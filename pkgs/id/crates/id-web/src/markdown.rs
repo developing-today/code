@@ -3426,6 +3426,39 @@ mod tests {
     }
 
     #[test]
+    fn test_newline_destination_protection_uses_list_relative_indent() {
+        // Four raw spaces are only two columns relative to the list
+        // item's content column, so this is a paragraph continuation
+        // and its newline-bearing link destination must be protected.
+        let paragraph = "- item\n\n    [x](<a\n    b>)\n";
+        let (protected, token) = protect_newline_destinations(paragraph);
+        assert!(token.is_some(), "list paragraph destination unprotected");
+        assert!(
+            protected.contains("idweb-newline"),
+            "list paragraph destination not tokenised: {protected:?}"
+        );
+        let doc = markdown_to_prosemirror(paragraph);
+        assert_eq!(
+            doc["content"][0]["content"][0]["content"][0]["content"][0]["marks"][0]
+                ["attrs"]["href"],
+            "a\nb",
+            "list paragraph link href lost its newline: {doc}"
+        );
+
+        // Six raw spaces leave four relative to the list content
+        // column, so an actual indented code block remains literal.
+        let code = "- item\n\n      [x](<a\n      b>)\n";
+        let (protected, token) = protect_newline_destinations(code);
+        assert_eq!(protected, code, "list code block was rewritten");
+        assert!(token.is_none(), "list code block minted a token");
+        let doc = markdown_to_prosemirror(code);
+        assert!(
+            !doc.to_string().contains("\"type\":\"link\""),
+            "list code block produced a link mark: {doc}"
+        );
+    }
+
+    #[test]
     fn test_newline_destination_protection_unmatched_backtick() {
         // #7557 oracle: CommonMark treats an unmatched backtick run as
         // literal text, so destinations after one — later in the same
