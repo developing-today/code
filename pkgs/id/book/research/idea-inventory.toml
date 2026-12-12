@@ -3519,12 +3519,12 @@ issues = [22310]
 [[idea]]
 id = "IDEA-0250"
 title = "Authenticated read-only world host view"
-statement = "A host operator can inspect a world through an authenticated, read-only host view without joining as a participant or holding write authority; designed, not shipped as a distinct surface."
+statement = "The authenticated read-only world host view shipped in #4104/#3378. It reads world state without a guest capability, guest presence, or new write authority."
 area = "worlds-and-runtime"
 kind = "todo"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/book/design/worlds-runtime.md"]
 depends_on = "world runtime, admin auth"
 unblocks = "operations, moderation, agent owner review"
