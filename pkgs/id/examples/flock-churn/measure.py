@@ -1,5 +1,6 @@
 """Run with python3 -I measure.py and redirect stdout to NDJSON. No arguments."""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,13 +23,15 @@ def measure():
         for line in Path("/proc/cpuinfo").read_text().splitlines()
         if line.startswith("model name")
     )
-    exe = "./target/release/id-flock-churn"
+    exe = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "release/id-flock-churn"
     print(json.dumps({
         "revision": capture("git", "rev-parse", "HEAD"),
         "host": platform.system(),
         "cpu": model,
         "logical": logical,
         "compiler": capture("rustc", "-V"),
+        "binary_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
+        "lock_sha256": hashlib.sha256(Path("Cargo.lock").read_bytes()).hexdigest(),
         "fields_ns": ["apply", "update", "query", "export"],
     }), flush=True)
     names = ["table", "sparse", "shipyard", "flecs"]
@@ -38,7 +41,15 @@ def measure():
                 for kind in names[trial:] + names[:trial]:
                     sample = json.loads(capture(exe, kind, str(n), str(rate)))
                     ticks = sample["tick_ns"]
-                    if len(ticks) != 120 or sample["accepted"] != n or sample["host"] != kind:
+                    if (
+                        len(ticks) != 120
+                        or any(len(tick) != 4 or any(t < 0 for t in tick) for tick in ticks)
+                        or sample["accepted"] != n
+                        or sample["host"] != kind
+                        or sample["replace_percent"] != rate
+                        or sample["workers"] != 1
+                        or not sample["peak_kib"]
+                    ):
                         raise ValueError("incomplete or unexpected sample")
                     # Nearest-rank p95 with 120 observations falls on item 114.
                     phases = list(zip(*ticks, strict=True))
