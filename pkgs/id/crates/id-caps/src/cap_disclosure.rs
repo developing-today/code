@@ -51,6 +51,20 @@ struct PartialUsage {
 }
 
 impl CapabilityDisclosure {
+    /// Names requested by the manifest but not observed in a certified scan.
+    ///
+    /// Unknown and uncertified analyses return `None`, never an empty result
+    /// that could be mistaken for complete analysis. This is audit evidence
+    /// only: it does not remove requests, change grants, or imply a capability
+    /// cannot be used by a different build.
+    #[must_use]
+    pub fn requested_not_observed(&self) -> Option<BTreeSet<String>> {
+        let Discovered::Certified { caps } = &self.discovered_used else {
+            return None;
+        };
+        Some(self.requested.caps.difference(caps).cloned().collect())
+    }
+
     /// Pair a declaration with a scanner result. Missing analysis is unknown,
     /// not certified-empty. This does not check grants, ceilings or identity;
     /// the caller must bind both inputs to the same release before admission.
@@ -137,6 +151,33 @@ mod tests {
             serde_json::to_value(certified).unwrap()["discovered_used"],
             serde_json::json!({"state":"certified", "caps":[]})
         );
+    }
+
+    #[test]
+    fn requested_not_observed_requires_certified_analysis() {
+        let requested = set(&["time.now", "chat.say"]);
+        let partial = scan(set(&["time.now"]), false, true);
+        let used = scan(set(&["time.now"]), true, false);
+        let all = scan(requested.clone(), true, false);
+        let empty = scan(BTreeSet::new(), true, false);
+
+        for missing_or_partial in [None, Some(&partial)] {
+            let disclosure =
+                CapabilityDisclosure::from_scan(requested.clone(), missing_or_partial).unwrap();
+            assert_eq!(disclosure.requested_not_observed(), None);
+        }
+        for (derived, remaining) in [
+            (&used, set(&["chat.say"])),
+            (&all, BTreeSet::new()),
+            (&empty, requested.clone()),
+        ] {
+            let disclosure = CapabilityDisclosure::from_scan(requested.clone(), Some(derived)).unwrap();
+            assert_eq!(disclosure.requested_not_observed(), Some(remaining));
+            assert_eq!(
+                serde_json::to_value(disclosure).unwrap()["requested"]["caps"],
+                serde_json::to_value(&requested).unwrap(),
+            );
+        }
     }
 
     // Oracle: partial/dynamic scans never publish an authoritative caps field.
