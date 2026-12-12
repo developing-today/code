@@ -204,6 +204,22 @@ mod tests {
     }
 
     #[test]
+    fn account_session_cookie_uses_host_prefix_and_bounded_security_attributes() {
+        let header = session_cookie_header("tok123");
+        let attributes: Vec<_> = header.split(';').map(str::trim).collect();
+
+        // Oracle: RFC 6265bis __Host- cookies require Secure, Path=/,
+        // and no Domain attribute; the server-side session TTL bounds Max-Age.
+        assert_eq!(attributes[0], "__Host-idp_account_session=tok123");
+        assert!(attributes.contains(&"Path=/"));
+        assert!(attributes.contains(&"Secure"));
+        assert!(attributes.contains(&"HttpOnly"));
+        assert!(attributes.contains(&"SameSite=Lax"));
+        assert!(attributes.contains(&"Max-Age=600"));
+        assert!(!attributes.iter().any(|attribute| attribute.starts_with("Domain=")));
+    }
+
+    #[test]
     fn cookie_header_round_trip() {
         let header = session_cookie_header("tok123");
         assert!(header.starts_with("idp_account_session=tok123;"));
