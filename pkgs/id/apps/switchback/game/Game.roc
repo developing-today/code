@@ -67,6 +67,13 @@ fast = |code| code >= 65 and (code - 65) % 6 >= 3
 down : U64 -> U64
 down = |n| if n == 0 { 0 } else { n - 1 }
 
+# A launch needs two airborne cells and a landing before or at the goal.
+can_jump : Model -> Bool
+can_jump = |m| m.cooldown == 0 and m.row <= 61
+
+valid : Model, U8 -> Bool
+valid = |m, code| code >= 65 and code <= 76 and (code < 71 or can_jump(m))
+
 # Walk each intermediate cell even in high gear. Two cells are airborne,
 # then the third must be on the road. A gap is never a valid landing.
 step : Model -> Model
@@ -83,12 +90,12 @@ step = |m|
 
 drive : Model, U8 -> Model
 drive = |m, code|
-    if over(m) or code < 65 or code > 76 {
+    if over(m) or !valid(m, code) {
         m
     } else {
         steering = (code - 65) % 3
         x = if steering == 1 { down(m.x) } else if steering == 2 and m.x < 16 { m.x + 1 } else { m.x }
-        jump = code >= 71 and m.cooldown == 0
+        jump = code >= 71
         next = step({
             ..m,
             x: x,
@@ -119,7 +126,7 @@ update = |m, _pid, ev| {
         { ..m, choice: code + 3 }
     } else if key == "s" and fast(code) {
         { ..m, choice: code - 3 }
-    } else if key == "x" and code < 71 and m.cooldown == 0 {
+    } else if key == "x" and code < 71 and can_jump(m) {
         { ..m, choice: code + 6 }
     } else {
         match RocJson.decode(key) {
@@ -140,7 +147,7 @@ row_text = |m, row| {
     c = centre(m.mirror, row)
     line = List.map_with_index(List.repeat("", 17), |_z, x|
         if row == m.row and x == m.x {
-            if m.fallen { "X" } else if m.air > 0 { "^" } else { "@" }
+            if m.fallen { "X" } else if m.cooldown >= 7 { "^" } else { "@" }
         } else if x + 2 < c or x > c + 2 or row > 64 {
             " "
         } else if gap(row) {
@@ -164,7 +171,7 @@ view = |m| {
     rows = List.map_with_index(List.repeat("", 10), |_z, i| row_text(m, m.row + 9 - i))
     board = Str.join_with(rows, "\n")
     gear = if m.choice == 64 { "N" } else if fast(m.choice) { "2" } else { "1" }
-    lift = if m.choice >= 71 { "armed" } else if m.cooldown == 0 { "ready" } else { m.cooldown.to_str() }
+    lift = if m.choice >= 71 { "armed" } else if m.row > 61 { "landing" } else if can_jump(m) { "ready" } else { m.cooldown.to_str() }
     status = if m.fallen { "Fell! reset to retry" } else if m.row == 64 { "Summit! reset for a new run" } else if m.choice == 64 { "W to start. Aim for stars (*)" } else { "A/D steer W/S gear X jump gaps" }
     "SWITCHBACK   ${m.row.to_str()}/64   ${score(m).to_str()} pts\n${board}\nGear ${gear}   Jump ${lift}\n${status}"
 }
@@ -202,7 +209,7 @@ restore = |text| {
                 init(0)
             } else {
                 replay = List.fold(tape, init(if side == 49 { 1 } else { 0 }), drive)
-                candidate = if over(replay) { replay } else { { ..replay, choice: pending } }
+                candidate = if over(replay) or !valid(replay, pending) { replay } else { { ..replay, choice: pending } }
                 if snapshot(candidate) == text { candidate } else { init(0) }
             }
         }
@@ -271,6 +278,12 @@ expect update(summit, 1, "tick") == summit and wants(summit) == "{}"
 expect restore(snapshot(summit)) == summit
 expect restore("S10A?") == init(0)
 expect restore("S10AAAAA") == init(0)
+expect restore("S10GG") == init(0)
+expect restore(snapshot(init(1))) == init(1)
+expect {
+    ramp = run(["w", "d", "tick", "d", "tick", "d", "tick", "d", "tick", "tick", "tick", "tick", "tick", "tick"])
+    update(ramp, 0, "tick").fallen and !update(update(ramp, 1, "x"), 0, "tick").fallen
+}
 expect {
     pending = run(["w", "d", "tick", "x", "w", "d"])
     restore(snapshot(pending)) == pending

@@ -114,8 +114,8 @@ place = |m, code| {
                 {
                     ..m,
                     cursor: i,
-                    moves,
-                    board,
+                    moves: moves,
+                    board: board,
                     anchor_x: m.anchor_x and !(anchor and mark == "X"),
                     anchor_o: m.anchor_o and !(anchor and mark == "O"),
                     outcome: result(board, List.len(moves)),
@@ -205,7 +205,7 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
 
 encode : RocJson -> Str
 encode = |doc| match RocJson.encode(doc) {

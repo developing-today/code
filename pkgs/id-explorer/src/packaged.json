@@ -160,6 +160,21 @@
     "surface": "screen"
   },
   {
+    "id": "cairn",
+    "title": "Cairn",
+    "version": "0.1.0",
+    "description": "Stack, capture and fortify stone towers. Two players compete for row and column bonuses over twelve turns.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "cal-personal",
     "title": "Personal Calendar",
     "version": "0.1.0",
@@ -576,6 +591,23 @@
     "surface": "semantic"
   },
   {
+    "id": "drift-salvage",
+    "title": "Drift Salvage",
+    "version": "0.1.0",
+    "description": "Pilot a salvage tug through moving rocks. Manage momentum while collecting lost cargo.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "emberhold",
     "title": "Emberhold",
     "version": "0.1.0",
@@ -850,6 +882,23 @@
       "roc-ssh"
     ],
     "surface": "semantic"
+  },
+  {
+    "id": "lantern-karts",
+    "title": "Lantern Karts",
+    "version": "0.1.0",
+    "description": "Race two karts on one track. Steer through hazards and time your boosts to beat a friend.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
   },
   {
     "id": "launchpad",
@@ -1213,6 +1262,21 @@
       "roc-ssh"
     ],
     "surface": "semantic"
+  },
+  {
+    "id": "prism-quay",
+    "title": "Prism Quay",
+    "version": "0.1.0",
+    "description": "Turn mirrors and trace crossing beams to light four harbors. In the final harbor, entire rows turn together.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
   },
   {
     "id": "qotd",
