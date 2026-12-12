@@ -114,7 +114,7 @@ rebuild required; it uses the checked-in counter Wasm):
 
 ```sh
 fleet queue dispatch --repo developing-today/code --ref YOUR_PUSHED_REF \
-  --command 'mkdir -p target/fleet-output && cd pkgs/id && cargo build -p id --bin id && ID_CLI_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/id" ID_CLI_RECEIPT_PATH="$PWD/../../target/fleet-output/pasted-invitation-receipt.json" cargo test -p id-cli --lib pasted_invitation_normal_cli_receipt -- --ignored --nocapture' \
+  --command 'mkdir -p "$FLEET_OUTPUT_DIR" && cd pkgs/id && cargo build -p id --bin id && ID_CLI_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/id" ID_CLI_RECEIPT_PATH="$FLEET_OUTPUT_DIR/pasted-invitation-receipt.json" cargo test -p id-cli --lib pasted_invitation_normal_cli_receipt -- --ignored --nocapture' \
   --dispatch --json
 ```
 
