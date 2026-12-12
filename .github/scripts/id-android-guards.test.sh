@@ -21,7 +21,9 @@
 # are refused before adb (#24086), and the positive manifest-comment
 # case does not require a working JDK (#24156), and a
 # newline-bearing ANDROID_NDK_HOME cannot forge a verdict
-# line (#24163).
+# line (#24163), and newline-bearing ID_TAP_DEMO_OUT / RUNNER_TEMP
+# paths cannot forge one via tap-demo's require_regular diagnostic
+# (#24188).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -376,6 +378,38 @@ else
   echo "ok: drive refuses a symlinked host.env"
 fi
 rm -f "$TMP/runner-temp/id-tap-demo-host.env"
+
+# --- newline-bearing env paths cannot forge a verdict (#24188) ---
+# Oracle: require_regular %q-quotes the env-derived path, so a
+# newline in RUNNER_TEMP / ID_TAP_DEMO_OUT stays escaped on the
+# diagnostic line instead of starting a forged PASS line.
+forge_rt="$TMP/rt"$'\n'"PASS: forged-rt"
+mkdir -p "$forge_rt"
+ln -s "$TMP/host-env-target" "$forge_rt/id-tap-demo-host.env"
+out="$(RUNNER_TEMP="$forge_rt" ID_TAP_DEMO_OUT="$TMP/tap-out" \
+  timeout 10 bash "$TMP/fixture/.github/scripts/id-android-tap-demo.sh" drive 2>&1 || true)"
+if [[ $out != *"host.env is not a regular file"* ]]; then
+  note_fail "drive with newline RUNNER_TEMP did not fail closed: $out"
+elif grep -q '^PASS: forged-rt' <<<"$out"; then
+  note_fail "newline RUNNER_TEMP forged a PASS line: $out"
+else
+  echo "ok: newline RUNNER_TEMP cannot forge a verdict line"
+fi
+rm -f "$forge_rt/id-tap-demo-host.env"
+
+forge_out="$TMP/out"$'\n'"PASS: forged-out"
+mkdir -p "$forge_out"
+mkfifo "$forge_out/host.log"
+out="$(RUNNER_TEMP="$TMP/runner-temp" ID_TAP_DEMO_OUT="$forge_out" \
+  timeout 10 bash "$TMP/fixture/.github/scripts/id-android-tap-demo.sh" start-host 2>&1 || true)"
+if [[ $out != *"host.log is not a regular file"* ]]; then
+  note_fail "start-host with newline ID_TAP_DEMO_OUT did not fail closed: $out"
+elif grep -q '^PASS: forged-out' <<<"$out"; then
+  note_fail "newline ID_TAP_DEMO_OUT forged a PASS line: $out"
+else
+  echo "ok: newline ID_TAP_DEMO_OUT cannot forge a verdict line"
+fi
+rm -f "$forge_out/host.log"
 
 # --- tap-demo bounds/density guards (#23938): stub adb drive ---
 # Oracle: negative bounds are never sign-flipped into a tap, and an
