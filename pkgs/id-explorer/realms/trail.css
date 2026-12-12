@@ -69,9 +69,27 @@ main {
 .time { text-align:right; flex:none; font:600 .9rem/1.6 var(--mono) }
 .time span { display:block; color:var(--muted); font:500 .84rem/1.45 system-ui,sans-serif }
 .picture { position:relative; overflow:hidden; border-radius:9px; background:#081320 }
-canvas { display:block; width:100%; aspect-ratio:16 / 7; image-rendering:pixelated }
+canvas { display:block; image-rendering:pixelated }
+#cavern { width:100%; aspect-ratio:16 / 7 }
+#village { position:absolute; inset:0 }
+[data-site] {
+  position:absolute; bottom:7%; height:59%; width:16%; align-items:flex-end;
+  padding:0; border:0; background:transparent; min-height:44px;
+}
+[data-site="mend"] { left:8% }
+[data-site="farm"] { left:25%; height:42% }
+[data-site="mine"] { left:71%; width:21% }
+[data-site] span {
+  background:#091523ec; border:1px solid #f4cd8477; color:#ffe7b7;
+  padding:4px 7px; border-radius:6px; font:700 clamp(.7rem,1.2vw,.84rem)/1.2 var(--mono);
+}
+[data-site]:is(:hover,:focus-visible) {
+  background:linear-gradient(transparent, #ffcf8038); box-shadow:inset 0 -2px var(--gold);
+}
+[data-site]:is(:hover,:focus-visible) span { background:var(--gold); color:#0a131e }
+#siteForecast { font:700 1rem/1.5 var(--mono); color:var(--gold); margin:16px 0 }
 #toast {
-  position:absolute; inset:auto 8px 8px; margin:auto; max-width:95%; width:fit-content;
+  pointer-events:none; position:absolute; inset:auto 8px 8px; margin:auto; max-width:95%; width:fit-content;
   padding:6px 12px; border-radius:7px; background:#07131ded;
   color:var(--gold); text-align:center; font-weight:700; font-size:.9rem;
 }
@@ -87,7 +105,10 @@ progress::-moz-progress-bar { background:var(--mint) }
 .stock span { font-size:.8rem; color:var(--muted) }
 .stock.low { border-color:#bf645a; color:#ffb5ac }
 svg { flex:none }
-#status { color:var(--muted); margin-top:14px; font-size:.88rem; overflow-wrap:anywhere }
+.report { margin-top:12px }
+#camp { flex:none; color:var(--gold); padding:6px 10px; font-size:.84rem }
+#camp.ready { border-color:var(--gold); background:#422e24 }
+#status { color:var(--muted); font-size:.88rem; overflow-wrap:anywhere }
 #phase { color:var(--gold) }
 #prompt { margin:5px 0 7px; text-wrap:balance }
 #hint, dialog p, #queue, li { color:#c2d2e2; font-size:.94rem; line-height:1.55 }
@@ -113,7 +134,7 @@ svg { flex:none }
 #sequence .row { flex-wrap:wrap }
 #sequence button { padding:8px 10px }
 #bounty { font-weight:600; font-size:.85rem; margin-top:10px; color:var(--gold) }
-#bounty:not([hidden]) + #status { margin-top:6px }
+#bounty:not([hidden]) + .report { margin-top:6px }
 #sets { color:var(--muted); font-size:.85rem }
 #queue { margin:10px 0 }
 #run { flex:1 }
@@ -121,9 +142,23 @@ footer { justify-content:flex-end; flex-wrap:wrap; gap:14px; font-size:.87rem; p
 #autosave { margin-right:auto; color:var(--muted) }
 dialog { color:inherit; width:min(520px,94%); max-height:88dvh; padding-top:0 }
 dialog::backdrop { background:#020a14cf }
-.dialog-head { background:var(--surface); position:sticky; top:0; padding:15px 0 12px; margin-bottom:10px; border-bottom:1px solid var(--line) }
+.dialog-head { z-index:1; background:var(--surface); position:sticky; top:0; padding:15px 0 12px; margin-bottom:10px; border-bottom:1px solid var(--line) }
 dialog p { margin:9px 0 }
 dialog ul { padding-left:1.4rem }
+#campPanel { scroll-padding-top:85px }
+#campPanel h3:first-of-type { margin-top:12px }
+#campPanel p { font-size:.88rem }
+#companions, #upgrades, #liveries { display:grid; gap:7px }
+#liveries { grid-template-columns:repeat(4,minmax(0,1fr)) }
+#campPanel canvas { width:48px; height:39px; flex:none }
+#campPanel [aria-pressed=true] { background:#133c37; border-color:var(--mint); color:var(--mint); opacity:1 }
+#campPanel [aria-pressed=true] strong::after { content:" ✓" }
+#campPanel [data-order] { padding:8px 10px; text-align:left; justify-content:flex-start }
+#campPanel [data-order]:disabled:not([aria-pressed=true]) { opacity:1; background:#111e2a; color:var(--muted) }
+#campPanel [data-order] span span { display:block; font-size:.82rem; font-weight:500; margin-top:2px }
+#beaconProgress { margin:10px 0 }
+#starInfo { color:var(--muted) }
+#campPanel [data-coat] { flex-direction:column; padding:6px 1px; gap:4px; font-size:.78rem }
 #summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
 #summary b { padding:8px; font-size:.9rem; background:#0e1b2a; border-radius:7px }
 #relics { display:grid; grid-template-columns:repeat(3,1fr); margin-top:10px; gap:7px }
@@ -153,7 +188,9 @@ dialog ul { padding-left:1.4rem }
   .stock { padding:5px 3px; gap:5px }
   .stock b { font-size:1rem }
   .stock span { font-size:.73rem }
-  #status { margin-top:9px; font-size:.8rem }
+  .report { margin-top:7px }
+  #status { font-size:.8rem }
+  #camp { font-size:.78rem; padding:5px 7px }
   #hint, #queue { font-size:.86rem; line-height:1.4 }
   #actions { gap:8px; margin-top:12px }
   .job { padding:10px; min-height:78px; gap:5px }
@@ -165,6 +202,8 @@ dialog ul { padding-left:1.4rem }
 }
 @media (max-width:365px) {
   .bar { flex-wrap:wrap }
+  [data-site] span { padding-inline:4px }
+  #liveries { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .brand svg { display:none }
   .job .row { font-size:.88rem }
   .row { gap:5px }

@@ -117,6 +117,21 @@
     "surface": "semantic"
   },
   {
+    "id": "brass-darts",
+    "title": "Brass Darts",
+    "version": "0.1.0",
+    "description": "Aim for a sector and a ring. Throw three darts per visit. Count down from 101, finishing exactly on a double or bull. Closest wins after eight rounds.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "bricks",
     "title": "Bricks",
     "version": "0.1.0",
@@ -484,7 +499,7 @@
     "id": "cloud-cobbler",
     "title": "Cloud Cobbler",
     "version": "0.1.0",
-    "description": "A deterministic platform puzzle about stitching a temporary bridge over a vanishing gap.",
+    "description": "Cross twelve floating skies. Stitch bridges, switch lanes, collect sunstones and time lightning crossings to earn all 36 stars.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -788,6 +803,21 @@
     "surface": "semantic"
   },
   {
+    "id": "domino-docks",
+    "title": "Domino Docks",
+    "version": "0.1.0",
+    "description": "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "drift-salvage",
     "title": "Drift Salvage",
     "version": "0.1.0",
@@ -803,6 +833,26 @@
       "roc-stdio"
     ],
     "surface": "text"
+  },
+  {
+    "id": "drive-time",
+    "title": "Drive Time",
+    "version": "0.1.0",
+    "description": "Estimate arrival time from departure, distance, average speed and planned stops.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
   },
   {
     "id": "emberhold",
@@ -899,6 +949,46 @@
       "roc-stdio"
     ],
     "surface": "text"
+  },
+  {
+    "id": "floor-pack",
+    "title": "Floor Pack",
+    "version": "0.1.0",
+    "description": "Count flooring boxes for a room, including cuts, spare material and box prices.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "focus-blocks",
+    "title": "Focus Blocks",
+    "version": "0.1.0",
+    "description": "Schedule focused work and breaks with a start and finish time for each block.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
   },
   {
     "id": "gemini-viewer",
@@ -1098,6 +1188,21 @@
       "roc-ssh"
     ],
     "surface": "semantic"
+  },
+  {
+    "id": "ice-crown",
+    "title": "Ice Crown",
+    "version": "0.1.0",
+    "description": "Slide across the ice in one of eight directions. The tile you leave falls away. Trap your rivals to be the last skater moving.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
   },
   {
     "id": "image-viewer",
@@ -1571,6 +1676,21 @@
     "surface": "screen"
   },
   {
+    "id": "orbit-sweep",
+    "title": "Orbit Sweep",
+    "version": "0.1.0",
+    "description": "Catch eight stars before the storm ends. Move a lane or hold still each beat. Pulse to clear debris.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "orchard-eights",
     "title": "Orchard Eights",
     "version": "0.1.0",
@@ -1777,6 +1897,46 @@
     "surface": "semantic"
   },
   {
+    "id": "power-cost",
+    "title": "Power Cost",
+    "version": "0.1.0",
+    "description": "Estimate an appliance’s energy use and cost for a billing period.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "print-fit",
+    "title": "Print Fit",
+    "version": "0.1.0",
+    "description": "Compare full-image and full-paper print layouts, crop percentages and pixel density.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "prism-quay",
     "title": "Prism Quay",
     "version": "0.1.0",
@@ -1879,6 +2039,26 @@
     "surface": "text"
   },
   {
+    "id": "reading-pace",
+    "title": "Reading Pace",
+    "version": "0.1.0",
+    "description": "Distribute unread pages across reading days and estimate time for each session.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "recipe-scaler",
     "title": "Recipe Scaler",
     "version": "0.1.0",
@@ -1929,6 +2109,21 @@
       "Web",
       "roc-world",
       "roc-web-wasm"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "ribbon-rush",
+    "title": "Ribbon Rush",
+    "version": "0.1.0",
+    "description": "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Shed once to escape a knot.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
     ],
     "surface": "text"
   },
@@ -2444,6 +2639,21 @@
       "roc-ssh"
     ],
     "surface": "semantic"
+  },
+  {
+    "id": "vault-dice",
+    "title": "Vault Dice",
+    "version": "0.1.0",
+    "description": "Roll up to three times. Hold dice to form pairs, triples and runs. Choose each of six contracts once.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
   },
   {
     "id": "velvet-twenty-one",

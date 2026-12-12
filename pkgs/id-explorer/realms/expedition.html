@@ -35,6 +35,11 @@
         </div>
         <div class="picture">
           <canvas id="cavern" width="384" height="168" aria-label="A living underground village" role="img"></canvas>
+          <div id="village" role="group" aria-label="Preview a village job">
+            <button data-site="mend" aria-label="Hall · preview repairs"><span>Hall</span></button>
+            <button data-site="farm" aria-label="Farm · preview harvest"><span>Farm</span></button>
+            <button data-site="mine" aria-label="Mine · preview ore"><span>Mine</span></button>
+          </div>
           <span id="toast" hidden></span>
         </div>
         <div class="trail">
@@ -43,7 +48,10 @@
         </div>
         <div id="stocks" aria-label="Hall resources"></div>
         <div id="bounty" hidden></div>
-        <div id="status" role="status" aria-live="polite"></div>
+        <div class="row report">
+          <div id="status" role="status" aria-live="polite"></div>
+          <button id="camp" aria-haspopup="dialog">Camp</button>
+        </div>
       </section>
       <section class="play">
         <small id="phase"></small>
@@ -69,6 +77,28 @@
       <span id="autosave"></span>
       <a href="./">Shared worlds</a><a href="../player/?app=loomdeep">Code arena</a>
     </footer>
+    <dialog id="jobPreview" aria-labelledby="siteTitle" aria-describedby="siteDescription siteForecast">
+      <div class="row dialog-head"><h2 id="siteTitle"></h2><button data-close>Cancel</button></div>
+      <p id="siteDescription"></p>
+      <p id="siteForecast"></p>
+      <button id="sendJob" class="primary"></button>
+    </dialog>
+    <dialog id="campPanel" aria-labelledby="campTitle">
+      <div class="row dialog-head"><h2 id="campTitle">Trail camp</h2><button data-close>Close</button></div>
+      <h3>Travel companion</h3>
+      <p id="companionInfo"></p>
+      <div id="companions"></div>
+      <section id="beacons" hidden>
+        <h3 id="beaconTitle"></h3>
+        <p id="beaconInfo"></p>
+        <progress id="beaconProgress" max="3" aria-label="Upgrades for your next star"></progress>
+        <div id="upgrades"></div>
+        <p id="starInfo"></p>
+      </section>
+      <h3>Crew colors</h3>
+      <p id="coatInfo" role="status"></p>
+      <div id="liveries"></div>
+    </dialog>
     <dialog id="book" aria-labelledby="book-title">
       <div class="row dialog-head"><h2 id="book-title">Trail journal</h2><button data-close>Close</button></div>
       <div id="summary"></div>
@@ -82,11 +112,14 @@
       <div class="row dialog-head"><h2 id="rules-title">How to play</h2><button data-close>Close</button></div>
       <p>Reach the lantern gate at the bottom of each cave. Each job takes one day. Your crew waits for your next choice. There’s no real-time deadline.</p>
       <h3>Read the buttons</h3>
-      <p>Every job shows the changes after upkeep. Mine for ore, dig with it, gather food and repair the hall before a quake. The highlighted job is a suggestion. Undo lets you try another path.</p>
+      <p>Every job shows the changes after upkeep. Mine for ore, dig with it, gather food and repair the hall before a quake. Tap the Hall, Farm or Mine in the village to preview a job before you send the crew. The highlighted job is a suggestion. Undo lets you try another path.</p>
       <p>Your miners eat one food each on even days. Each missed meal costs 2 health. A quake hits every 12 days, costing 2 health or 5 at year’s end. If the hall collapses, your crew returns with fresh supplies. You keep your floors, works and finds. Only your streak resets.</p>
       <h3>Explore at your pace</h3>
       <p>Keep discoveries for your journal or trade the chance for supplies. Each gate earns a medal. Earn an extra one for beating the pace shown or completing a long route. From cave 3, meet an optional request at the gate for another medal. A new cave restores up to 4 health and 4 food.</p>
       <p>At floor 3 a third worker joins. From floor 6 you can build permanent upgrades. Check the journal for costs. Each cave has a local advantage.</p>
+      <h3>Make camp</h3>
+      <p>Choose your crew colors in Camp. From cave 2 a companion can join for free. They stay with you until you invite another. You can switch once per cave.</p>
+      <p>From floor 36, spend medals in Camp to improve farming, mining or repairs. After three upgrades, keep their benefits or trade them for a star. Stars make future caves longer and increase the reward for gate requests. Camp choices take no days.</p>
       <h3>Teach the crew a routine</h3>
       <p>Choose Plan jobs and tap up to six jobs, or let the crew suggest them. Preview the result and choose Run plan. The crew stops at a discovery, a gate, a rescue or a job it can’t do. In Code arena you can program each worker yourself.</p>
     </dialog>

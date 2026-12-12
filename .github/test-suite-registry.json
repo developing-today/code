@@ -79,6 +79,19 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.atlas-notes.web-annotation",
+      "paths": ["pkgs/id/apps/atlas-notes/verify_web_annotation.py"],
+      "invocation": "python3 pkgs/id/apps/atlas-notes/verify_web_annotation.py",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Run Atlas Notes Web Annotation adapter oracle",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Synthetic local adapter only: collection/page shapes, exact identity mapping, selectors and tags, fresh-document denial, item/total-tag/UTF-8 bounds. Not host integration or an ID authorization service test."
+    },
+    {
       "id": "id.atlas-notes.shelf-persistence",
       "paths": ["pkgs/id/apps/atlas-notes/verify_shelf.py"],
       "invocation": "python3 pkgs/id/apps/atlas-notes/verify_shelf.py",

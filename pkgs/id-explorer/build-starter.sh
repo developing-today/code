@@ -33,7 +33,7 @@ cp ../id/examples/bloom-commons/rules.wasm "$dest/garden/"
 bash ../id/apps/loomdeep/trail/build.sh
 mkdir -p "$dest/realms"
 cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
-cp realms/{index.html,style.css,app.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
+cp realms/{index.html,style.css,app.mjs,map-art.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs > "$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
@@ -44,7 +44,8 @@ mkdir -p "$dest/player/club"
 cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,expedition,checker,garden,classics,motion,profile,pair,peers}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
+cp player/{saves,checkpoints,hold,boards,board-bot,checklist,cloud,vault}.mjs "$dest/player/"
+cp player/{boards,checklist,vault}.css "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { everyday } from "./src/everyday.mjs";

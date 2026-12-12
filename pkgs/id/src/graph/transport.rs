@@ -27,7 +27,7 @@ struct Ticket {
     pin: String,
 }
 
-async fn bind(listening: bool, relay: bool) -> Result<Endpoint> {
+pub(super) async fn bind(protocol: Option<&[u8]>, relay: bool) -> Result<Endpoint> {
     // Match `id id` on both ends. The default must not publish to pkarr
     // or use public DNS discovery, even when a ticket contains a relay.
     let key = id_store::store::load_or_create_keypair(id_core::KEY_FILE).await?;
@@ -36,11 +36,11 @@ async fn bind(listening: bool, relay: bool) -> Result<Endpoint> {
     } else {
         Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Disabled)
     };
-    if listening {
-        builder = builder.alpns(vec![ALPN.to_vec()]);
+    if let Some(alpn) = protocol {
+        builder = builder.alpns(vec![alpn.to_vec()]);
     }
     let endpoint = builder.secret_key(key).bind().await?;
-    if relay && listening {
+    if relay && protocol.is_some() {
         connectivity::await_home_relay(&endpoint, connectivity::HOME_RELAY_DEADLINE).await?;
     }
     Ok(endpoint)
@@ -50,23 +50,8 @@ async fn bind(listening: bool, relay: bool) -> Result<Endpoint> {
 /// for two local processes on a machine with no external interface.
 pub(super) async fn listen(pin: &str, relay: bool) -> Result<(Endpoint, Value)> {
     digest(pin)?;
-    let endpoint = bind(true, relay).await?;
-    let mut addr = endpoint.addr();
-    if !relay {
-        for socket in endpoint.bound_sockets().iter() {
-            let ip = match socket.ip() {
-                IpAddr::V4(v4) if v4.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
-                IpAddr::V6(v6) if v6.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
-                ip => ip,
-            };
-            addr.addrs
-                .insert(TransportAddr::Ip(SocketAddr::new(ip, socket.port())));
-        }
-    }
-    ensure!(
-        (1..=MAX_ADDRS).contains(&addr.addrs.len()),
-        "invalid graph listener address count"
-    );
+    let endpoint = bind(Some(ALPN), relay).await?;
+    let addr = address(&endpoint, relay)?;
     let ticket = serde_json::to_value(Ticket {
         format: FORMAT.to_owned(),
         addr,
@@ -115,7 +100,7 @@ pub(super) async fn connect(
     ensure!(!addr.addrs.is_empty(), "no usable graph ticket address");
     let target = addr.id;
     ensure!(target.to_string() == expected, "unexpected ticket issuer");
-    let endpoint = bind(false, relay).await?;
+    let endpoint = bind(None, relay).await?;
     ensure!(
         endpoint.id() != target,
         "cannot replicate from this same Iroh identity"
@@ -126,4 +111,25 @@ pub(super) async fn connect(
     // A QUIC bi-stream is only visible to the other side after the first write.
     send.write_all(PREFACE).await?;
     Ok((endpoint, conn, send, recv, pin))
+}
+
+pub(super) fn address(endpoint: &Endpoint, relay: bool) -> Result<EndpointAddr> {
+    let mut addr = endpoint.addr();
+    if !relay {
+        for socket in endpoint.bound_sockets().iter() {
+            let ip = match socket.ip() {
+                IpAddr::V4(v4) if v4.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(v6) if v6.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+                ip => ip,
+            };
+            addr.addrs
+                .insert(TransportAddr::Ip(SocketAddr::new(ip, socket.port())));
+        }
+    }
+    ensure!(
+        (1..=MAX_ADDRS).contains(&addr.addrs.len()),
+        "invalid graph listener address count"
+    );
+
+    Ok(addr)
 }

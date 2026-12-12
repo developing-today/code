@@ -115,9 +115,22 @@ result_summary = |model| {
     }
 }
 
+# Board indexes a touch host may highlight. Start squares can repeat for
+# pieces with several legal moves. After selection show only next landings.
+tap_choices : Model -> List(U64)
+tap_choices = |model|
+    if model.winner != "" {
+        []
+    } else {
+        cells = Str.to_utf8(model.board)
+        me = mark_of(model.turn)
+        List.keep_if(indices(cells), |i| !List.is_empty(flips(cells, i, me)))
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
+        { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "board", value: RocJson.String(model.board) },
         { key: "turn", value: RocJson.String(model.turn) },
         { key: "plays", value: RocJson.Number(model.plays.to_str()) },
@@ -510,3 +523,6 @@ expect {
     )
     restored == checkpoint and finished == full and records(finished) == records(full)
 }
+
+# Oracle: legal opening squares from the known positions above.
+expect tap_choices(init(0)) == [19, 26, 37, 44]

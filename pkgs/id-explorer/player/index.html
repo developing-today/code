@@ -11,6 +11,9 @@
     <title>Launchpad player</title>
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./player.css" />
+    <link rel="stylesheet" href="./boards.css" />
+    <link rel="stylesheet" href="./checklist.css" />
+    <link rel="stylesheet" href="./vault.css" />
     <link rel="stylesheet" href="./club/pair.css" />
     <script type="module" src="./player.mjs"></script>
   </head>
@@ -22,6 +25,7 @@
         <a id="offline" href="/try/midway.download" download="ID-Midway.html"
           >Download games ↓</a
         >
+        <button id="board-style" hidden>Arcade view</button>
         <button id="graphics" title="Show text board" hidden>Text</button>
         <select id="slot" aria-label="Checkpoint slot"></select>
         <button id="save">Save</button>

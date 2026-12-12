@@ -413,11 +413,12 @@ impl WorldActor {
                 }
                 }
             };
-            if matches!(command, WorldCommand::Shutdown { .. }) {
-                if let WorldCommand::Shutdown { reply } = command {
-                    let _ = reply.send(());
-                }
-                break;
+            if let WorldCommand::Shutdown { reply } = command {
+                // A caller can reopen this journal as soon as it wakes on
+                // another worker. Release the actor's file lock first.
+                drop(self);
+                let _ = reply.send(());
+                return;
             }
             self.metrics.record_queue_depth(receiver.len() as u64);
             // Group commit (#8239): an unsigned Input at the head of the

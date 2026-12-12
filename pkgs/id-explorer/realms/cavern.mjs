@@ -298,7 +298,85 @@ function miner(p, x, y, facing, color, beard, pose, working) {
   }
 }
 
-const coats = ["#fe9854", "#5bcabf", "#ee788c", "#8bbbff", "#ce9cfe"];
+export const uniforms = [
+  ["Copper", "#fe9854", "#5bcabf", "#ee788c", "#8bbbff", "#ce9cfe"],
+  ["Tide", "#73edff", "#53acff", "#99f1d6", "#7e9cff", "#42cbc0"],
+  ["Berry", "#ff7aab", "#cd80ff", "#ffa594", "#f697ee", "#ed708c"],
+  ["Fern", "#aee273", "#55d792", "#cde278", "#79fba5", "#b3cd42"],
+];
+
+// Shared by the camp portraits and the bridge. Coordinates sit at the feet.
+function companion(p, id, x, y, tick) {
+  const { box, line, glow } = p;
+  const step = Math.floor(tick / 3) % 2;
+  const eye = tick % 43 === 23 ? 1 : 2;
+  if (id === 1) {
+    // Flick folds the lower wings on the upstroke.
+    y -= 12;
+    glow(x, y, 18, "#ffdf79ac");
+    for (const d of [-1, 1]) {
+      const flap = Math.floor(tick / 2) % 2;
+      const wing = (u, v, w, h, color) => box(x + (d > 0 ? u : -u - w), y + v, w, h, color);
+      wing(2, -7 - flap, 11 - 4 * flap, 10, ink);
+      wing(3, -6 - flap, 9 - 4 * flap, 8, gold);
+      wing(5, -5 - flap, 3, 5, light);
+      wing(3, 1, 6, 5, ink);
+      wing(3, 2, 5 - flap, 3, "#fa9867");
+      wing(4, 2, 2, 2, light);
+      line(x, y - 2, x + d * 4, y - 8, ink);
+      wing(4, -9, 2, 2, mint);
+    }
+    box(x - 3, y - 4, 6, 10, ink);
+    box(x - 2, y, 4, 5, light);
+    box(x - 2, y + 2, 4, 1, gold);
+    for (const dx of [-2, 1]) box(x + dx, y - 3, 1, eye, mint);
+    return;
+  }
+  box(x - 12, y, 23, 2, "#070c1b90");
+  if (id === 2) {
+    // Mica's goggles, little claws and knotted scarf.
+    y -= step;
+    box(x - 10, y - 9, 18, 10, ink);
+    box(x - 7, y - 14, 15, 10, ink);
+    box(x - 9, y - 8, 14, 6, "#81495a");
+    box(x - 6, y - 13, 13, 8, "#995f57");
+    box(x - 3, y - 8, 14, 5, ink);
+    box(x, y - 8, 10, 4, "#ffce95");
+    box(x + 9, y - 9, 4, 3, "#ff7f89");
+    box(x - 7, y - 11, 9, 2, copper);
+    box(x, y - 13, 7, 6, gold);
+    box(x + 1, y - 12, 5, 4, slate);
+    box(x + 3, y - 12, 2, eye, mint);
+    box(x - 7, y - 7, 8, 3, "#40dbc4");
+    line(x - 6, y - 6, x - 12, y - 5 - step * 2, mint, 2);
+    for (const dx of [-7, 4]) box(x + dx, y - 2, 5, 2, light);
+  } else {
+    // Pip's curled tail, dorsal fins and luminous freckles.
+    line(x - 6, y - 5, x - 13, y - 9 - step * 2, ink, 5);
+    line(x - 6, y - 5, x - 12, y - 9 - step * 2, gold, 3);
+    for (const dx of [-5, 0, 5]) {
+      line(x + dx, y - 5, x + dx - 2, y - 10 - dx / 2, mint, 3);
+      box(x + dx + step, y - 3, 3, 3, "#ff8c53");
+    }
+    box(x - 8, y - 8, 20, 6, ink);
+    box(x + 2, y - 12, 9, 10, ink);
+    box(x - 7, y - 7, 17, 4, "#fa6844");
+    box(x + 3, y - 11, 7, 6, "#ff8757");
+    box(x + 6, y - 10, 3, 3, ink);
+    box(x + 7, y - 10, 1, eye, light);
+    box(x + 2, y - 5, 9, 2, gold);
+    for (const dx of [-6, -3, 0]) box(x + dx, y - 7, 2, 2, light);
+  }
+}
+
+export function portrait(canvas, id, coat) {
+  canvas.width = 32;
+  canvas.height = 26;
+  const p = painter(canvas);
+  if (id) companion(p, id, 16, id === 1 ? 25 : 21, 0);
+  else miner(p, 15, 23, 1, uniforms[coat][1], "#ad4a36", 0, false);
+}
+
 const effects = {
   farm: [116, 98, mint], mine: [260, 96, "#86e9ff"], dig: [273, 104, gold],
   mend: [66, 89, "#fc906d"], build: [66, 64, gold], rescue: [188, 91, mint],
@@ -308,6 +386,25 @@ const effects = {
 function animate(p, f, palette, tick, action, burst) {
   const { box, star, glow, crystal } = p;
   const [, , , gem, , glint] = palette;
+  const [, ...coats] = uniforms[f.coat] ?? uniforms[0];
+  // The crew's pennant and a beacon that fills as upgrades are built.
+  box(65, 33, 2, 17, copper);
+  for (let i = 0; i < 16; i++) {
+    const y = 35 + Math.round(Math.sin((i + tick) / 3) * i / 10);
+    box(64 - i, y, 1, 9 - Math.max(0, i - 10), coats[0]);
+    box(64 - i, y, 1, 1, light);
+  }
+  star(59, 39, 2, ink);
+  if (f.depth >= 36) {
+    const ranks = f.garden + f.forge + f.ward;
+    box(305, 57, 17, 6, wood);
+    for (let i = 0; i < 3; i++) box(307 + i * 5, 58, 3, 3, i < ranks ? light : ink);
+    if (f.stars || ranks === 3) {
+      glow(313, 47, 23, "#ffad35b0");
+      crystal(313, 56, 15, 0, gold);
+      star(313, 45, tick % 13 < 4 ? 5 : 3, light);
+    }
+  }
   for (const [x, y, w] of [[154, 64, 15], [216, 75, 8]]) {
     for (let i = 0; i < 6; i++) {
       const v = y + (tick * 3 + i * 17) % (126 - y);
@@ -347,6 +444,11 @@ function animate(p, f, palette, tick, action, burst) {
   if (f.crew >= 3) miner(p, 50, 110, 1, coats[2], "#e2d7cb", 1 - step, false);
   if (f.crew >= 4) miner(p, 333, 110, -1, coats[3], "#af6c5c", step, true);
   if (f.crew >= 5) miner(p, action === "mend" || action === "build" ? 119 : 96, 110, 1, coats[4], "#ffb963", step, true);
+  if (f.companion === 1) {
+    companion(p, 1, 187 + 18 * Math.sin(tick / 16), 77 + 4 * Math.sin(tick / 5), tick);
+  } else if (f.companion) {
+    companion(p, f.companion, 188 + 23 * Math.sin(tick / 22), 116, tick);
+  }
   if (!step) star(261, 105, 3, gold);
   if (f.treasures) star(66, 67, tick % 9 < 2 ? 4 : 2, gem);
   const effect = effects[action];
