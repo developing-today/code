@@ -1394,8 +1394,9 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
             let line = &markdown[i..line_end];
             let indent = indentation_columns(line);
             let line_blank = is_blank_line(line);
+            let item_columns = list_item_columns(line);
             if !line_blank {
-                if let Some((marker_col, content_col)) = list_item_columns(line) {
+                if let Some((marker_col, content_col)) = item_columns {
                     while list_stack.last().is_some_and(|&top| top > marker_col) {
                         list_stack.pop();
                     }
@@ -1406,9 +1407,15 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
                     }
                 }
             }
-            let relative_indent = match list_stack.last() {
-                Some(&content_col) if indent >= content_col => indent - content_col,
-                _ => indent,
+            let relative_indent = match item_columns {
+                // Padding beyond the list item's content column can
+                // itself start an indented code block on the marker
+                // line (`-     code`), so measure the remaining text.
+                Some(_) => indentation_columns(strip_container_prefixes(line)),
+                None => match list_stack.last() {
+                    Some(&content_col) if indent >= content_col => indent - content_col,
+                    _ => indent,
+                },
             };
             let fence_at = i + (line.len() - line.trim_start_matches(' ').len());
             let fence_indent = fence_at - i;

@@ -3447,15 +3447,21 @@ mod tests {
 
         // Six raw spaces leave four relative to the list content
         // column, so an actual indented code block remains literal.
-        let code = "- item\n\n      [x](<a\n      b>)\n";
-        let (protected, token) = protect_newline_destinations(code);
-        assert_eq!(protected, code, "list code block was rewritten");
-        assert!(token.is_none(), "list code block minted a token");
-        let doc = markdown_to_prosemirror(code);
-        assert!(
-            !doc.to_string().contains("\"type\":\"link\""),
-            "list code block produced a link mark: {doc}"
-        );
+        for code in [
+            "- item\n\n      [x](<a\n      b>)\n",
+            // Four extra columns after the marker's one-column padding
+            // start code on the item line itself.
+            "-     [x](<a\n      b>)\n",
+        ] {
+            let (protected, token) = protect_newline_destinations(code);
+            assert_eq!(protected, code, "list code block was rewritten");
+            assert!(token.is_none(), "list code block minted a token");
+            let doc = markdown_to_prosemirror(code);
+            assert!(
+                !doc.to_string().contains("\"type\":\"link\""),
+                "list code block produced a link mark: {doc}"
+            );
+        }
     }
 
     #[test]
