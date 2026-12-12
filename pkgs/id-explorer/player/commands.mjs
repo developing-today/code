@@ -17,6 +17,10 @@ export function commandPad(id) {
       keys:[["step","Step"],["clear","Clear"],reset],
       hint:"Space or Enter advances a generation. C clears the grid and R restores the glider.",
     };
+    case "cloud-cobbler": return {
+      keys:[["stitch","Stitch"],["east","East →"],["wait","Wait"],reset],
+      hint:"Stitch a bridge across ~ and move @ east to the perch P. Space stitches, → moves east, W waits and R resets.",
+    };
     case "burrow": return {
       keys:[...moves("Dig"),...moves("Walk"),reset],
       hint:"Clear three soil squares and reach the exit. Arrows or WASD dig into soil and walk on open ground.",
@@ -83,6 +87,13 @@ export function commands(id, token, records) {
       return [event("KeyDown",{key:code}),"step",event("KeyUp",{key:code})];
     }
     return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
+  }
+  if (id === "cloud-cobbler") {
+    if (["stitch","s"," "].includes(key)) return ["stitch"];
+    if (["east","moveeast","arrowright","d"].includes(key)) return ["east"];
+    if (key === "wait" || key === "w") return ["wait"];
+    if (key === "reset" || key === "r") return ["reset"];
+    return [];
   }
   if (id === "cells") {
     if (["step"," ","enter","s"].includes(key)) return ["step"];
