@@ -1,0 +1,58 @@
+// Run after building both web bundles. No network or live account required.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { WebWasmApp } from "../web/runtime.mjs";
+
+async function open(id) {
+  const url = new URL(`../../../apps/${id}/web/${id}-web.wasm`, import.meta.url);
+  const app = await WebWasmApp.instantiate(await readFile(url));
+  assert.equal(app.records().app_id, id);
+  assert.deepEqual(app.records().lines, []);
+  assert.doesNotThrow(() => JSON.parse(app.view()));
+  return app;
+}
+
+// Oracle: parsing the human-facing shares must recover both the party
+// size and the independently rounded total, with at most one cent spread.
+const bill = await open("bill-split");
+for (const cents of [0, 1, 5, 99, 4250, 99999999]) {
+  for (const count of [1, 2, 3, 19, 100]) {
+    for (const tip of [0, 10, 18, 100]) {
+      const amount = (cents / 100).toFixed(2);
+      bill.update(1, ["split", amount, count, tip].join(" "));
+      const { ok, lines } = bill.records();
+      assert.equal(ok, true);
+      const shares = lines.slice(2).flatMap((line) => {
+        const [, n, dollars, coins] = /^(\d+) (?:person pays|people pay) \$(\d+)\.(\d{2})$/.exec(line);
+        return Array(Number(n)).fill(Number(dollars) * 100 + Number(coins));
+      });
+      assert.equal(shares.length, count);
+      assert.equal(shares.reduce((a, b) => a + b), cents + Math.round(cents * tip / 100));
+      assert.ok(Math.max(...shares) - Math.min(...shares) <= 1);
+    }
+  }
+}
+const snapshot = bill.snapshot();
+bill.update(1, "split 12.00 0 0");
+assert.equal(bill.records().ok, false);
+assert.equal(bill.snapshot(), snapshot);
+bill.restore(snapshot);
+assert.equal(bill.snapshot(), snapshot);
+
+// Oracle: scaling back must recover the original quantities after
+// rounding, a duplicate label replaces its amount, and restore is stable.
+const recipe = await open("recipe-scaler");
+recipe.update(1, "scale 3 1 1 cup milk");
+recipe.update(1, "scale 3 1 2 eggs");
+recipe.update(1, "scale 3 1 6 eggs");
+assert.deepEqual(recipe.records().lines, ["For 1 serving", "about 0.333 cup milk", "2 eggs"]);
+const saved = recipe.snapshot();
+recipe.update(1, "reset");
+assert.deepEqual(recipe.records().lines, []);
+recipe.restore(saved);
+assert.equal(recipe.snapshot(), saved);
+recipe.update(1, "servings 3 3");
+assert.deepEqual(recipe.records().lines, ["For 3 servings", "1 cup milk", "6 eggs"]);
+recipe.update(1, "remove cup milk");
+assert.deepEqual(recipe.records().lines, ["For 3 servings", "6 eggs"]);
+console.log("Verified Bill Split and Recipe Scaler in WebAssembly");

@@ -9,6 +9,12 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
+  // Always authenticate, even for a direct request for a compiled Roc app.
+  "assets": {
+    "directory": "./built",
+    "binding": "STARTER",
+    "run_worker_first": true
+  },
   "observability": { "enabled": true },
   // VERSION is deliberately not set here: the deploy stamps it per
   // release with the deployed commit (#15793 pattern), and the
