@@ -25,13 +25,22 @@ SELECTION_ROUTES = (PORTABLE, REVIEW, DRAFT)
 MAX_SELECTION_FILE_BYTES = 4096
 
 
+def unique_json_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Date selection cannot contain duplicate JSON fields.")
+        result[key] = value
+    return result
+
+
 def read_selection_file(path):
     """Read one UTF-8 date envelope, including at most 4 KiB of JSON and spacing."""
     with Path(path).open("rb") as stream:
         raw = stream.read(MAX_SELECTION_FILE_BYTES + 1)
     if len(raw) > MAX_SELECTION_FILE_BYTES:
         raise ValueError(f"Date selection file exceeds {MAX_SELECTION_FILE_BYTES} bytes")
-    return json.loads(raw.decode("utf-8"))
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_fields)
 
 
 def defaults():
@@ -244,6 +253,9 @@ def main():
     draft.add_argument("--from-zone", dest="origin", default="UTC", help="local zone used for the selected date")
     portable = modes.add_parser("portable", help="write a validated date selection to standard output")
     portable.add_argument("--selection-file", required=True, help="UTF-8 JSON selection envelope, at most 4096 bytes")
+    review = modes.add_parser("review", help="preview a date handoff without starting a draft")
+    review.add_argument("--selection-file", required=True, help="UTF-8 JSON selection envelope, at most 4096 bytes")
+    review.add_argument("--recipient", help="explicit installed handler id")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
     args = parser.parse_args()
@@ -260,6 +272,22 @@ def main():
         except (OSError, ValueError) as error:
             parser.exit(2, f"{error}\n")
         sys.stdout.write(output)
+        return
+    if args.mode == "review":
+        try:
+            selection = DateSelection.parse(read_selection_file(args.selection_file))
+            decision = resolve_handler(selection, [MEETING_PLANNER_HANDLER], args.recipient)
+        except (OSError, ValueError) as error:
+            parser.exit(2, f"{error}\n")
+        print(f"Selected date: {selection.selected_date.isoformat()}")
+        print(f"Expires: {selection.expires_at.astimezone(UTC).isoformat()}")
+        if decision.recipient is not None:
+            print(f"Destination: {decision.recipient.id}")
+        elif decision.candidates:
+            print("Choose one destination: " + ", ".join(item.id for item in decision.candidates))
+        else:
+            print("No installed handler; use the portable subcommand.")
+        print("Only the selected date is used to prefill a draft. No draft was opened.")
         return
     if args.mode == "draft":
         try:
