@@ -160,6 +160,60 @@ play link. The URL identifies the game and initial seed. Moves, private
 copies and peer settings stay out of it. Each player gets a separate
 local game. A shared seed makes draws reproducible and predictable.
 
+### Midway players and scores
+
+Use **Four players** in the gallery to find eight games for a shared
+device. Tap **Players** before the first move to cycle from one to four
+people. The first seats are human. A computer fills each remaining seat.
+Tap **Level** to switch between Normal, Hard and Easy. Keyboard players
+can use **U** and **V** for the same settings. Computers take turns
+automatically in Launchpad. In the terminal, **C** advances a computer
+seat and **B** plays one practice move for a human.
+
+| Game | What to try |
+| --- | --- |
+| [Euchre Table](../id/apps/euchre-table/README.md) | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
+| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie. |
+| [Summit Bluff](../id/apps/summit-bluff/README.md) | Raise the bid or challenge the last player in Liar’s Dice. |
+| [Coral Casino](../id/apps/coral-casino/README.md) | Play six rounds of Twenty-One with fictional chips. |
+| [Quarry Four](../id/apps/quarry-four/README.md) | Drop stones into columns and connect four before three rivals do. |
+| [Compass Flip](../id/apps/compass-flip/README.md) | Trap multiple lines of discs in a single turn. |
+| [Citadel Race](../id/apps/citadel-race/README.md) | Advance a pawn across the board or eliminate all rival armies. |
+| [Lantern Lanes](../id/apps/lantern-lanes/README.md) | Adjust aim, spin and power to pick up a spare over ten frames. |
+
+The solo games use the same level selector. Dig for chimes in
+[Burrow Bell](../id/apps/burrow-bell/README.md), climb three towers in
+[Volt Vault](../id/apps/volt-vault/README.md), or race two rivals in
+[Comet Rally](../id/apps/comet-rally/README.md). For a puzzle, merge
+shells through three inlets in [Tide Merge](../id/apps/tide-merge/README.md).
+Explore two changing dungeon floors in
+[Rune Caverns](../id/apps/rune-caverns/README.md). These games advance
+one action at a time.
+
+**Players & high scores** holds four local profiles. Assign one to P1
+before starting, choose a name and portrait, then press **Apply**.
+Switching profiles swaps seats. All thirteen games share the portraits
+and tile set. Checkpoints retain the seat order. On a shared device,
+pass the screen before revealing the next hand or cup. Anyone with the
+starting seed or save can reconstruct the deal.
+
+Finishing a game records personal bests in this browser by game and
+difficulty. Replaying the same finish cannot add points. Team members
+share their team score. Games with only a win, draw or loss award two,
+one or zero points. All scores are for play only.
+
+On public Launchpad, open **Public standings** for the top 100. Sign
+in and publish a P1 profile to share your name and avatar. Publishing
+a score takes a second explicit action. Public scores are self-reported.
+Use **Follow** next to a name, then **Following** to rank just those
+players and yourself. Following lists are private. **Withdraw profile**
+removes public scores and follow relationships across games while
+leaving local saves intact. The offline edition keeps scores locally.
+
+Use the discussion below a game for public conversation, or open Chat
+and Forum for room messages and threaded replies. Sending a challenge
+does not start a shared live game.
+
 The release build reads every packaged ID app manifest. It fails if a
 browser target is missing. The eight calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
