@@ -18,6 +18,7 @@ Model : {
     message : Str,
     ok : Bool,
     preview : Bool,
+    csv_preview : Bool,
 }
 
 App := {}.{
@@ -42,7 +43,7 @@ App := {}.{
     }
     stdio_program = {
         init: init,
-        update: |model, line| update_line(model, line),
+        update: stdio_update,
         view: stdio_view,
     }
 }
@@ -64,6 +65,7 @@ init = |_seed| {
     message: "Try checkout DRILL-01 BORROWER-ALICE, then return DRILL-01 BORROWER-ALICE.",
     ok: Bool.True,
     preview: Bool.False,
+    csv_preview: Bool.False,
 }
 
 active_for : Model, Str -> List(Loan)
@@ -249,8 +251,45 @@ layout = |model, _width, _height| if model.preview {
     ]))
 }
 
+stdio_update : Model, Str -> Model
+stdio_update = |model, raw| {
+    command = Str.trim(Line.sanitize(raw))
+    if command == "csv" {
+        { ..model, csv_preview: Bool.True }
+    } else if model.csv_preview {
+        if command == "desk" {
+            { ..model, csv_preview: Bool.False, preview: Bool.False }
+        } else {
+            model
+        }
+    } else {
+        update_line(model, raw)
+    }
+}
+
+csv_cell : Str -> Str
+csv_cell = |text| {
+    # Equipment labels are the fixed safe synthetic catalog. Quote fields
+    # as CSV so a comma or literal quotation mark stays in one column.
+    escaped = Str.join_with(Str.split_on(text, "\""), "\"\"")
+    "\"${escaped}\""
+}
+
+availability_csv : Model -> Str
+availability_csv = |model| {
+    rows = List.map(model.equipment, |item| {
+        status = if available(model, item.code) { "true" } else { "false" }
+        code = csv_cell(item.code)
+        name = csv_cell(item.name)
+        "${code},${name},${status}"
+    })
+    Str.join_with(List.concat(["equipment_code,name,available"], rows), "\n")
+}
+
 stdio_view : Model -> Str
-stdio_view = |model| if model.preview {
+stdio_view = |model| if model.csv_preview {
+    availability_csv(model)
+} else if model.preview {
     rows = List.map(model.equipment, |item| glance_line(model, item))
     Line.format_lines(List.concat(["Equipment availability"], List.append(rows, "Type desk to return.")))
 } else {
@@ -394,4 +433,25 @@ expect {
     and !available(blocked_again, "DRILL-01")
     and !desk.preview
     and available(released, "DRILL-01")
+}
+
+## The exported CSV has only equipment fields, and entering it cannot
+## modify a loan or leave a borrower name in the emitted rows.
+expect {
+    base = init(0)
+    alice = stdio_update(base, "checkout DRILL-01 BORROWER-ALICE")
+    bob = stdio_update(base, "checkout DRILL-01 BORROWER-BOB")
+    report = stdio_update(alice, "csv")
+    other = stdio_update(bob, "csv")
+    blocked = stdio_update(report, "return DRILL-01 BORROWER-ALICE")
+    desk = stdio_update(blocked, "desk")
+    output = stdio_view(report)
+    output == stdio_view(other)
+    and output == stdio_view(blocked)
+    and Str.contains(output, "equipment_code,name,available")
+    and Str.contains(output, "\"DRILL-01\",\"Cordless drill\",false")
+    and !Str.contains(output, "BORROWER")
+    and !desk.csv_preview
+    and !available(desk, "DRILL-01")
+    and csv_cell("kit, \"large\"") == "\"kit, \"\"large\"\"\""
 }
