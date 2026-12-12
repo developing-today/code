@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collection import Collection, cid, copy_exact, decode
+from collection import Collection, cid, copy_exact, decode, exclusive_output
 from projection import add_hits, project, query, searchable
 
 
@@ -120,6 +120,42 @@ class PortableTests(unittest.TestCase):
                 copy_exact(io.BytesIO(b"abc"), None, size)
         with self.assertRaises(ValueError):
             self.a.stage(io.BytesIO(b"abc"), 3, 123)
+
+    def test_collection_boundary_shapes_fail_closed(self):
+        # Oracle (BE757): malformed path/endpoint/descriptor arguments raise
+        # ValueError before I/O or SQL binding, never TypeError,
+        # AttributeError or sqlite3.ProgrammingError.
+        import io
+        x = self.a.add(self.path, "a")
+        y = self.a.add(self.path, "b")
+        for bad in (123, None, b"file", ""):
+            with self.assertRaises(ValueError):
+                self.a.add(bad)
+            with self.assertRaises(ValueError):
+                self.a.unpack(bad)
+            with self.assertRaises(ValueError):
+                with exclusive_output(bad):
+                    pass
+        for subject, target in (([x], y), (x, {"id": y}), (123, y), (x, None)):
+            with self.assertRaises(ValueError):
+                self.a.link(subject, "next", target)
+        for obj in (None, {}, {"hash": 123, "size": 1},
+                    {"hash": cid(self.data), "size": "1"},
+                    {"hash": cid(self.data), "size": True},
+                    {"hash": cid(self.data), "size": -1}):
+            with self.assertRaises(ValueError):
+                self.a.write_content(obj, io.BytesIO())
+            with self.assertRaises(ValueError):
+                self.a.read(obj)
+        for sizes in (None, [], {cid(self.data): "1"}, {cid(self.data): True},
+                      {"bogus": 1}):
+            with self.assertRaises(ValueError):
+                self.a.check_sizes(sizes)
+        for staged in (None, [], {"bogus": self.path},
+                       {cid(self.data): 123}):
+            with self.assertRaises(ValueError):
+                self.a.publish(staged)
+        self.assertEqual(len(self.a.objects()), 2)
 
     def test_hash_selection_and_content_dedup(self):
         # Oracle: one exact payload for both labels, no unrelated rows or dangling links.
