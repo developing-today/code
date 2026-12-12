@@ -116,6 +116,7 @@ import {
   renderRoadmap,
   renderSearch,
   renderServiceDetail,
+  layout,
   renderSessions,
   renderToday,
   renderTodayBody,
@@ -1372,8 +1373,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   if (programProjectMatch) {
     const config = projectConfigById(programProjectMatch[1]);
     if (!config) {
+      // #23455: render through the page layout (stylesheet/nav) like a
+      // known project page, not as a bare fragment.
       return html(
-        `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+        layout(
+          "Not found",
+          `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+          prov(),
+          "/program",
+        ),
         404,
       );
     }

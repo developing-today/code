@@ -404,6 +404,9 @@ describe("server boots from fixtures", () => {
     const missingHtml = await missing.text();
     expect(missingHtml).toContain("Not found");
     expect(missingHtml).toContain("no project with id");
+    // #23455: the 404 renders through the page layout, so it carries
+    // the application stylesheet like a known project page.
+    expect(missingHtml).toContain('<link rel="stylesheet" href="/assets/app.css">');
     const known = await fetch(`http://127.0.0.1:${port}/program/id`);
     expect(known.status).toBe(200);
     expect(await known.text()).toContain("id platform");
