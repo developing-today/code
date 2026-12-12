@@ -16,9 +16,17 @@ This PR takes only Basalt Borough; the remaining seven games stay unchecked on t
 - `Step` advances the world clock once and processes one ready work order, ordered by lower numeric priority and then earlier order ID. This makes ties deterministic and lets the save/resume oracle compare a continued world.
 - Keep the game pure and host-neutral. The same `Game.program` serves `roc-world`, `roc-web-wasm`, and `roc-stdio`; one line command is one manual action/step. Saves use version 1 and cap the order queue so serialized state remains bounded.
 
-## Verified when
+## Implemented first slice
 
-`roc test pkgs/id/apps/basalt-borough/game/main.roc` passes tests whose oracles assert: a worker cannot cross an absent stair; both stairs connect the three depths; two equal-priority orders complete in insertion order; basalt is conserved after each step; and a save/restore followed by the same manual step produces the same clock, ledger, stairs, and order queue. Fleet builds the world Wasm, browser Wasm, and stdio hosts from the same game package. The manifest-derived app roster and Games catalog include `basalt-borough`.
+The first bounded slice implements room-to-room movement in the pure game reducer: the two rooms on one depth share a corridor, a vertical move is refused with `isolated-room` unless the corresponding stair is present, and only room slots in the three-depth map are accepted. The existing failing-first expect covers the missing-stair case; added expects cover corridor movement and a connected stair. This does **not** yet make Basalt Borough a complete or registered playable app.
+
+## Remaining before Basalt Borough is complete
+
+Build stair work orders and the basalt ledger, add the manual clock and deterministic priority queue, implement bounded versioned snapshot/restore and result records, add app metadata plus world/browser/stdio hosts and playability smoke, and register the game in the catalog. The eight-game parent checklist remains open.
+
+## Full game verification target
+
+`roc test pkgs/id/apps/basalt-borough/game/main.roc` must cover: a worker cannot cross an absent stair; both stairs connect the three depths; two equal-priority orders complete in insertion order; basalt is conserved after each step; and a save/restore followed by the same manual step produces the same clock, ledger, stairs, and order queue. Fleet must build the world Wasm, browser Wasm, and stdio hosts from the same game package. The manifest-derived app roster and Games catalog must include `basalt-borough`.
 
 ## Change log
 
