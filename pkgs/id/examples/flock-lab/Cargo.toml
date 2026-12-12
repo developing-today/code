@@ -9,9 +9,11 @@ description = "Replay a Roc steering policy on three deterministic ID simulation
 [workspace]
 
 [features]
+roc = ["live", "dep:id_roc_web_guest"]
 live = ["dep:macroquad"]
 
 [dependencies]
+id_roc_web_guest = { package = "id-study-egui", path = "../roc-egui", default-features = false, optional = true }
 macroquad = { version = "=0.4.16", default-features = false, optional = true }
 bevy_ecs = { version = "=0.19.1", default-features = false, features = ["std"] }
 hecs = "=0.11.2"
@@ -19,4 +21,3 @@ rayon = "1.11"
 
 [profile.release]
 codegen-units = 8
-
