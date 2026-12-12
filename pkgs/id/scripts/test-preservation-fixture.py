@@ -165,6 +165,29 @@ class PreservationFixtureTest(unittest.TestCase):
             any("exceeds" in error for error in report["errors"]), report["errors"]
         )
 
+    def test_empty_and_nul_fixture_paths_fail_closed(self) -> None:
+        # Oracle: an empty path must never resolve to the caller's cwd and
+        # verify a manifest the caller did not name; a NUL must be reported,
+        # not leaked as ValueError from resolve().
+        for bad in ("", "a\x00b"):
+            report = verify_fixture(bad)
+            self.assertFalse(report["ok"])
+            self.assertTrue(
+                any("non-empty" in error for error in report["errors"]),
+                report["errors"],
+            )
+
+    def test_deeply_nested_manifest_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "manifest.json").write_text("[" * 200_000 + "]" * 200_000)
+            report = verify_fixture(root)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("cannot read manifest" in error for error in report["errors"]),
+            report["errors"],
+        )
+
     def test_cli_rejects_unaccounted_arguments_before_reading_fixture(self) -> None:
         result = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "verify", "/missing", "extra"],

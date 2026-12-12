@@ -67,7 +67,19 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             "identifier_only": identifier_only,
             "unmanifested_files": [],
         }
-    fixture = Path(fixture)
+    text = os.fspath(fixture)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        # An empty path would resolve to the caller's cwd and verify
+        # whatever manifest happens to live there; a NUL leaks ValueError
+        # out of resolve(). Both are invalid fixture paths, reported here.
+        return {
+            "ok": False,
+            "errors": ["fixture path must be a non-empty filesystem path"],
+            "verified_bytes": verified_bytes,
+            "identifier_only": identifier_only,
+            "unmanifested_files": [],
+        }
+    fixture = Path(text)
     root = fixture.resolve()
     if not root.is_dir():
         return {
@@ -87,7 +99,7 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
         manifest = json.loads(
             raw_manifest.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys
         )
-    except (OSError, UnicodeError, ValueError) as error:
+    except (OSError, UnicodeError, ValueError, RecursionError) as error:
         return {
             "ok": False,
             "errors": [f"cannot read manifest.json: {error}"],
