@@ -143,6 +143,14 @@ class GraphSearchTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 atlas_graph.search(docs, "red", binary="atlas-search")
 
+    def test_object_id_bytes_count_toward_total_budget(self):
+        # Boundary (lane 0936-R-BE775, #23627): the 32 MiB total budget
+        # counts object-ID bytes, not only text; 8193 max-length IDs
+        # with tiny text exceed it.
+        documents = {f"{i:05d}" + "x" * 4091: "car" for i in range(8193)}
+        with self.assertRaisesRegex(ValueError, "32 MiB total"):
+            atlas_graph.search(documents, "car")
+
 
 if __name__ == "__main__":
     unittest.main()

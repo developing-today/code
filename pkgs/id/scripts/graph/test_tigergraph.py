@@ -135,10 +135,27 @@ class TigerGraphTest(unittest.TestCase):
         self.assertFalse(self.path.exists())
 
     def test_no_overwrite(self):
-        # Oracle: even a valid empty collection cannot replace existing output.
+        # Oracle (#23650): even a valid empty collection cannot replace
+        # existing output, and refusal is the fail-closed ValueError,
+        # never a leaked FileExistsError.
         self.assertEqual(tigergraph.export(self.collection, self.path), 0)
         sentinel = self.path / "objects.csv"
         sentinel.write_bytes(b"leave alone")
-        with self.assertRaises(FileExistsError):
+        with self.assertRaisesRegex(ValueError, "expected a new bundle directory"):
             tigergraph.export(self.collection, self.path)
         self.assertEqual(sentinel.read_bytes(), b"leave alone")
+
+    def test_misshapen_bundle_path_fails_closed(self):
+        # Oracle (#23650): existing file, missing parent and
+        # file-as-parent raise ValueError, never OSError subclasses,
+        # and pre-existing content is untouched.
+        blocker = self.path.parent / "blocker"
+        blocker.write_bytes(b"leave alone")
+        for bad in (blocker, self.path.parent / "missing" / "bundle",
+                    blocker / "bundle"):
+            with self.subTest(path=bad), self.assertRaisesRegex(
+                    ValueError, "expected a new bundle directory"):
+                tigergraph.export(self.collection, bad)
+        self.assertEqual(blocker.read_bytes(), b"leave alone")
+        self.assertFalse(self.path.exists())
+
