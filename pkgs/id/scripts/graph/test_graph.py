@@ -175,6 +175,21 @@ class PortableTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 graph_cli.load(path, 10)
             self.assertIs(type(caught.exception), ValueError)
+        # Boundary (#23659): filesystem-shape paths fail closed with
+        # plain ValueError — a FIFO must return, not block on open —
+        # and the 4096 cap counts UTF-8 bytes, not characters.
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        for path in (self.root / "missing", self.root, fifo,
+                     self.path / "child", "é" * 4096):
+            with self.subTest(path=str(path)[:40]), \
+                    self.assertRaises(ValueError) as caught:
+                graph_cli.load(path, 10)
+            self.assertIs(type(caught.exception), ValueError)
+        # A symlink to a regular file still loads.
+        link = self.root / "note-link"
+        link.symlink_to(self.path)
+        self.assertEqual(graph_cli.load(link, len(self.data))["text"], "orchard")
         with self.assertRaises(ValueError):
             graph_cli.load(self.path, (1 << 30) + 1)
         with self.assertRaises(ValueError):
