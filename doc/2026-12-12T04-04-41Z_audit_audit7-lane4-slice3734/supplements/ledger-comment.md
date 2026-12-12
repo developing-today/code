@@ -2,6 +2,8 @@
 
 Audited exactly PRs #19345, #19346, #19347, #19348, and #19349. Read the full PR bodies and patches, source issues and all comments, then checked later merged work. Applied one matching Lane 4 outcome label to each PR.
 
+Record PR: [#23245](https://github.com/developing-today/code/pull/23245).
+
 | PR | Source issue(s) | Verdict / label | Evidence and disposition |
 |---:|---|---|---|
 | [#19345](https://github.com/developing-today/code/pull/19345) | [#19290](https://github.com/developing-today/code/issues/19290) | complete / `audit:complete` | Adds hash-only output at the four synthetic TLS test seams and the versioned redacted artifact. It records the laptop receiver as unknown, which #19290 explicitly accepts as a concrete evidence gap. Run 47180020638 supplied artifact values; comment 7389374302 records rerun 47181887023 (queue 3/3, laptop-agent 1/1). No production changes. |
