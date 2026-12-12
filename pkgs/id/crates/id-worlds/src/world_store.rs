@@ -3446,8 +3446,8 @@ mod tests {
     #[test]
     fn older_reader_refuses_new_header_before_decoding_or_mutating_journal() {
         // Oracle: an older reader's supported-version ceiling rejects the v2
-        // header before the deliberately malformed ExecutionProfile payload
-        // can produce a deserialization error; the file remains byte-for-byte
+        // header before decoding either a real ExecutionProfile entry or the
+        // following malformed payload; the file remains byte-for-byte
         // unchanged. This drives FileJournal's actual open path with the old
         // reader's v1 ceiling.
         let dir = TempDir::new().unwrap();
@@ -3456,6 +3456,12 @@ mod tests {
             world_id: "w".to_owned(),
             version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
         });
+        bytes.extend(journal_line(&JournalEntry::ExecutionProfile {
+            profile: crate::world_limits::WorldExecutionProfile {
+                wasm_fuel: Some(7),
+                ..Default::default()
+            },
+        }));
         bytes.extend_from_slice(
             b"{\"entry\":\"execution_profile\",\"profile\":\"not-an-object\"}\n",
         );
