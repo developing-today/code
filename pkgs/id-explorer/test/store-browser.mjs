@@ -207,6 +207,27 @@ async function exercise(browser, width) {
     }
     await page.click('[data-tab="featured"]');
     await page.locator("#cards button").filter({ hasText: name }).first().waitFor();
+    // An artifact can change without a new version string. The user
+    // reviews the current package by digest, independently of aliases.
+    await command("bookmark","#bookmark");
+    await page.locator('#bookmark[aria-pressed=true]').waitFor();
+    const replacement = await storeResponse(new Request(api, {
+      method:"POST", headers:{origin,"content-type":"application/json"},
+      body:JSON.stringify({op:"publish",listing:item,filename:item.filename,base64:"YWJj"}),
+    }),storage,actor,assets);
+    assert.equal(replacement.status,200);
+    await page.reload();
+    await page.click('[data-tab="saved"]');
+    await page.click('[data-shelf="updates"]');
+    await page.locator("#review").waitFor();
+    assert.equal(await page.locator("#cards button").count(),1);
+    assert.match(await page.locator(".update").innerText(),/1\.0/);
+    await checkView("updates");
+    await command("bookmark","#review");
+    await page.getByText("No saved releases have changed.").waitFor();
+    await page.click('[data-shelf="saved"]');
+    await command("bookmark","#bookmark");
+    assert.deepEqual((await read()).library,[]);
     assert.deepEqual(errors, []);
     console.log("Verified Launchpad at width", width);
   } catch (error) {

@@ -753,3 +753,11 @@ dialog::backdrop {
     width: 100%;
   }
 }
+
+.art.sky {
+  background: linear-gradient(#354486, #a396e3 44%, #f8b697);
+}
+.art.sky::before,
+.art.sky::after {
+  display: none;
+}

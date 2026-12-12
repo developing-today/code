@@ -112,7 +112,9 @@ names are public. Returning from a directory launch restores the old search,
 category and scroll position. On supported games and apps, Save and Restore
 use local browser storage. Those checkpoints are shared by users of the
 browser profile and are never uploaded to the library or the public graph.
-Use Forget to remove a local checkpoint. The release build reads every packaged ID app manifest. It fails if a
+Use Forget to remove a local checkpoint.
+
+The release build reads every packaged ID app manifest. It fails if a
 browser target is missing. The two calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
 the session on this device. Atlas Notes uses a sample collection and
