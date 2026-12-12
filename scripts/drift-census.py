@@ -303,9 +303,7 @@ def collect_laptop(
                 running = json.loads(out).get("configurationRevision") or "unreadable"
             except ValueError:
                 pass
-        lag = (
-            _running_generation_age_s(now) if running != "unreadable" else None
-        )
+        lag = _running_generation_age_s(now) if running != "unreadable" else None
     rows = [
         evaluate(
             "laptop",
@@ -490,20 +488,20 @@ def collect_cloudflare(
     if not fixture:
         return []
     pin = fixture.get("main_rev", "unreadable")
-    lag = _lag_since(root, pin, now) if pin != "unreadable" else None
-    return [
-        evaluate(
-            "cloudflare",
-            worker,
-            pin,
-            fixture["workers"][worker],
-            None if fixture["workers"][worker] == pin else lag,
-            window_s,
-            [],
-            [],
+    rows = []
+    for worker, running in sorted(fixture.get("workers", {}).items()):
+        # A moving main pin must not reset an old deployment's drift window.
+        # Measure each running revision independently; missing commit history
+        # remains unknown (and therefore visible), never a fresh-pin estimate.
+        lag = (
+            _lag_since(root, running, now)
+            if running != pin and running != "unreadable"
+            else None
         )
-        for worker in sorted(fixture.get("workers", {}))
-    ]
+        rows.append(
+            evaluate("cloudflare", worker, pin, running, lag, window_s, [], [])
+        )
+    return rows
 
 
 # ------------------------------------------------------------- output
