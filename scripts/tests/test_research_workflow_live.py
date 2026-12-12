@@ -273,6 +273,24 @@ class ReadyTests(Fixture):
         self.assertEqual(output["held"], [])
         self.assertEqual(output["ready"], ["C001", "C003", "C004"])
 
+    def test_running_hint_keeps_its_file_sharing_peer_out_of_wave_1(self):
+        self.set_concept("C002", type="hint", status="running")
+        self.depend(edge("C004", "shares-files-with", "C002"))
+        output = self.ready()
+        self.assertEqual(
+            output["excluded"],
+            {
+                "C002": [
+                    "status running",
+                    "type hint: waits for a note or a human answer",
+                ]
+            },
+        )
+        self.assertEqual(output["running"], ["C002"])
+        # C004 shares files with the running hint: never wave-1 ready.
+        self.assertEqual(output["ready"], ["C001", "C003"])
+        self.assertEqual(output["waves"], [["C001", "C003"], ["C004"]])
+
     def test_open_leases_exclude_their_concept_until_they_expire(self):
         owner = "worker-{} 2026-10-22T10:00:00Z 2026-10-22T10:20:00Z S2 research"
         self.lock(f"C001@{self.package.name}", owner.format("a"))
