@@ -101,8 +101,9 @@ const before = await browser.browser_snapshot({});
 const snapshot = typeof before === "string" ? before : JSON.stringify(before);
 const target = snapshot.match(/\[ref=(e\d+)\]/);
 if (!target) throw new Error("button missing from accessibility snapshot: " + snapshot);
-await browser.browser_click({ target: target[1] });
+const click = await browser.browser_click({ element: "Advance button", ref: target[1] });
 const after = await browser.browser_snapshot({});
+console.log("CLICK " + JSON.stringify(click));
 console.log("SNAPSHOT " + JSON.stringify(after));`, page.URL)
 	out, err := e.try("exec", "--session", "browser-click", script)
 	if err != nil {
