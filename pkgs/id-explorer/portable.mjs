@@ -48,7 +48,7 @@ const shell = (await read("player/index.html","utf8"))
   .replace(/<link rel="stylesheet"[^>]+>/g,"")
   .replace(/<script type="module"[^>]+><\/script>/,"")
   .replace(/<aside data-public-room><\/aside>/,"")
-  .replace(/<a id="offline"[^>]*>[^<]*<\/a>/,'<span id="offline" hidden></span>')
+  .replace(/<a id="offline"[^>]*>[^<]*<\/a\s*>/,'<span id="offline" hidden></span>')
   .replace("</head>",()=>`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
     <style>*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui}
     ${playerCss}</style></head>`)
