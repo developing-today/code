@@ -1252,12 +1252,15 @@ mod tests {
             return;
         }
         let writer_dir = TempDir::new().unwrap();
+        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
         let (service, _) = open_world(
             writer_dir.path(),
             "lobby",
             WorldLimits::default(),
             RuntimeLimits::default(),
-            |world| WorldService::new(world, Some("test-admin".to_owned())),
+            move |world| {
+                WorldService::new(world, Some("test-admin".to_owned())).with_blob_store(blobs)
+            },
         )
         .await
         .unwrap();
