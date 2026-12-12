@@ -1,5 +1,6 @@
 """Property graph oracles for identity, replication, projection and indexed traversal."""
 from contextlib import closing
+import io
 import json
 from pathlib import Path
 import random
@@ -10,7 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collection import Collection, MAGIC, MAGIC_V2, cid, encode, inventory, validate
+from collection import Collection, MAGIC, MAGIC_V2, cid, copy_exact, encode, inventory, validate
 import exchange
 from match_syntax import Pattern, parse
 from patterns import candidates, match, show
@@ -225,6 +226,31 @@ class PropertyGraph(unittest.TestCase):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(ValueError):
                     match(self.c, Pattern(**kwargs))
+
+    def test_copy_exact_and_placement_boundaries(self):
+        # Oracle: a stream returning more than requested, text blocks, or
+        # non-streams fail closed; overshoot must not loop forever, and a
+        # malformed placement key is a ValueError, not a sqlite leak.
+        class Greedy:
+            def read(self, size):
+                return b"0123456789"
+        class Text:
+            def read(self, size):
+                return "abcd"
+        for src, dst in [(Greedy(), io.BytesIO()), (Text(), io.BytesIO()),
+                         (None, io.BytesIO()), (io.BytesIO(b"abcd"), object())]:
+            with self.assertRaises(ValueError):
+                copy_exact(src, dst, 4)
+        self.assertEqual(copy_exact(io.BytesIO(b"abcd"), io.BytesIO(), 4),
+                         cid(b"abcd"))
+        for key in [None, ["x"], "junk", 123]:
+            with self.assertRaises(ValueError):
+                self.c.placement(key)
+        with tempfile.TemporaryDirectory() as tmp:
+            for stream, expected in [(None, None), (io.BytesIO(b"x"), "junk")]:
+                with self.assertRaises(ValueError):
+                    self.c.stage(stream, 1, tmp, expected=expected)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_cli(self):
         # Oracle: no store creation for invalid syntax, then a full CLI read.

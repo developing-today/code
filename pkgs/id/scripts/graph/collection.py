@@ -167,11 +167,19 @@ def inventory(objects):
 def copy_exact(src, dst, size):
     if type(size) is not int or size < 0:
         raise ValueError("bad size")
+    if not callable(getattr(src, "read", None)):
+        raise ValueError("expected a readable content stream")
+    if dst is not None and not callable(getattr(dst, "write", None)):
+        raise ValueError("expected a writable content stream")
     hasher = blake3()
     while size:
         block = src.read(min(size, CHUNK))
+        if not isinstance(block, (bytes, bytearray, memoryview)):
+            raise ValueError("expected bytes from content stream")
         if not block:
             raise ValueError("truncated content")
+        if len(block) > size:
+            raise ValueError("content stream returned more than requested")
         hasher.update(block)
         if dst is not None:
             dst.write(block)
@@ -279,6 +287,10 @@ class Collection:
     def stage(self, stream, size, tmp, expected=None):
         if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
             raise ValueError("payload too large")
+        if not callable(getattr(stream, "read", None)):
+            raise ValueError("expected a readable content stream")
+        if expected is not None:
+            digest(expected)
         tmp = _require_path(tmp, "tmp")
         with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
             key = copy_exact(stream, out, size)
@@ -331,6 +343,7 @@ class Collection:
                 return self.insert(obj)
 
     def placement(self, key):
+        digest(key)
         row = self.db.execute("SELECT data IS NULL FROM cache WHERE hash=?", (key,)).fetchone()
         if not row or (row[0] and not (self.bucket / digest(key)).is_file()):
             return "missing"
