@@ -30,6 +30,30 @@ class PublisherFailureIsolationTests(unittest.TestCase):
                 step = next(step for step in steps if step.startswith(name + "\n"))
                 self.assertRegex(step, r"(?m)^        if: always\(\)$")
 
+    def test_r2_steps_run_after_plain_mirror_failure_with_valid_inputs(self):
+        workflow = WORKFLOW.read_text()
+        steps = re.split(r"(?m)^      - name: ", workflow)
+        install = next(
+            step
+            for step in steps
+            if step.startswith("Install rclone for R2 bundles\n")
+        )
+        upload = next(
+            step for step in steps if step.startswith("Upload verified R2 bundles\n")
+        )
+
+        # Oracle: a failed plain-mirror push must not suppress the independent
+        # R2 leg; cancellation or a missing root/install still prevents it.
+        self.assertIn("id: install-rclone", install)
+        self.assertRegex(
+            install,
+            r"(?m)^        if: \$\{\{ !cancelled\(\) && steps\.root\.outputs\.path != '' \}\}$",
+        )
+        self.assertRegex(
+            upload,
+            r"(?m)^        if: \$\{\{ !cancelled\(\) && steps\.install-rclone\.outcome == 'success' \}\}$",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
