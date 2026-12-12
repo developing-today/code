@@ -9,10 +9,34 @@ from urllib.parse import unquote, urlsplit
 
 
 BOOK = Path(__file__).resolve().parents[1] / "book"
-SUMMARY_ENTRY = re.compile(r"^\s*-\s+\[([^\]]+)\]\(([^)]+)\)\s*$")
-LINK = re.compile(r"!?\[([^\]\n]+)\]\(([^)\s]+)\)")
-DEFINITION = re.compile(r"^\[[^\]]+\]:\s+(\S+)")
+# A link destination is an angle-bracket form (which may contain spaces)
+# or a bare form (balanced parentheses, backslash escapes), optionally
+# followed by a title. Matching only the bare untitled form would let
+# titled/angle/spaced destinations skip verification entirely (#23660).
+_TITLE = r"""(?:\s+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?"""
+_DESTINATION = (
+    r"(?:<([^<>\n]*)>|((?:\\.|[^()\s\\]|\([^()\s]*\))+))"
+)
+SUMMARY_ENTRY = re.compile(
+    r"^\s*-\s+\[([^\]]+)\]\(\s*" + _DESTINATION + _TITLE + r"\s*\)\s*$"
+)
+LINK = re.compile(
+    r"!?\[(?:\\.|[^\[\]\\]|\[[^\[\]\n]*\])*\]\(\s*"
+    + _DESTINATION + _TITLE + r"\s*\)"
+)
+DEFINITION = re.compile(
+    r"^ {0,3}\[[^\]]+\]:[ \t]*(?:<([^<>\n]*)>|(\S+))"
+)
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_ESCAPE = re.compile(r"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])")
+
+
+def _destination(match, angle_group):
+    """The destination a SUMMARY_ENTRY/LINK/DEFINITION match captured."""
+    raw = match[angle_group]
+    if raw is None:
+        raw = match[angle_group + 1]
+    return _ESCAPE.sub(r"\1", raw)
 
 
 def prose_lines(text):
@@ -48,7 +72,8 @@ def check(rendered):
         entry = SUMMARY_ENTRY.match(line)
         if not entry:
             continue
-        title, name = entry.groups()
+        title = entry[1]
+        name = _destination(entry, 2)
         chapter = (BOOK / name).resolve()
         if not chapter.is_relative_to(BOOK) or not chapter.is_file():
             errors.append(f"SUMMARY.md: missing or out-of-tree chapter {name}")
@@ -76,12 +101,12 @@ def check(rendered):
         for number, line in lines:
             # Prose can link to a chapter by a descriptive phrase or to
             # a particular subsection. Only the sidebar owns chapter titles.
-            matches = [m[2] for m in LINK.finditer(line)]
+            matches = [_destination(m, 1) for m in LINK.finditer(line)]
             definition = DEFINITION.match(line)
             if definition:
-                matches.append(definition[1])
+                matches.append(_destination(definition, 1))
             for raw_url in matches:
-                url = urlsplit(raw_url.strip("<>"))
+                url = urlsplit(raw_url)
                 if url.scheme or url.netloc or not url.path:
                     continue
                 dest = (path.parent / unquote(url.path)).resolve()

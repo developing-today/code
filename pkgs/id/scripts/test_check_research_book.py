@@ -73,6 +73,45 @@ class CheckTests(unittest.TestCase):
                 ):
                     check(value)
 
+    def test_every_link_destination_form_is_verified(self):
+        # Titled, angle-bracket, spaced, nested-text and empty-text
+        # destinations render as links, so a missing target in any of
+        # those forms must be reported, not skipped (#23660).
+        forms = (
+            '[x](missing.md "Title")',
+            "[x](missing.md 'Title')",
+            "[x](missing.md (Title))",
+            '[x](<missing.md> "Title")',
+            "[x](<my file.md>)",
+            "[x]( missing.md )",
+            "[a [b]](missing.md)",
+            "[](missing.md)",
+            "![](missing.png)",
+            "[x][r]\n\n   [r]: missing.md",
+            "[x][r]\n\n[r]: <my file.md>",
+        )
+        for form in forms:
+            with self.subTest(form=form):
+                (self.book / "research/alpha.md").write_text(
+                    "# Alpha\n\n" + form + "\n"
+                )
+                with self.assertRaisesRegex(SystemExit, "missing or out-of-tree"):
+                    check(None)
+
+    def test_titled_and_angle_links_to_listed_chapters_pass(self):
+        (self.book / "research/alpha.md").write_text(
+            '# Alpha\n\n[beta](beta.md "Beta") [data](<evidence.txt>)\n'
+            "[again]( beta.md ) [ref][r]\n\n   [r]: beta.md 'Beta'\n"
+        )
+        check(None)
+
+    def test_titled_summary_entry_is_recognised(self):
+        (self.book / "SUMMARY.md").write_text(
+            '- [Alpha](research/alpha.md "Alpha")\n'
+            "- [Beta](<research/beta.md>)\n"
+        )
+        check(None)
+
     def test_nonexistent_rendered_directory_fails_closed(self):
         with self.assertRaisesRegex(
             ValueError, "rendered book directory does not exist"
