@@ -398,6 +398,61 @@ async function exercise(page, mf) {
     } finally {
       await draftTab.close();
     }
+    // Oracle: an empty poll need not replace the existing message. The
+    // same card follows sign-out and sign-in, with no parked reply restored.
+    const chatTab = await page.context().newPage();
+    try {
+      chatTab.on("pageerror", err => errors.push(err.message));
+      await chatTab.clock.install();
+      await chatTab.goto(social+"irc&room=weekly");
+      const room = chatTab.locator("[data-public-room][data-primary]");
+      const reply = room.getByRole("button",{name:"Reply",exact:true});
+      const author = room.locator("li .stamp strong");
+      await reply.waitFor();
+      const original = await author.elementHandle();
+      assert.equal(await author.textContent(),"You");
+      await reply.click();
+      await room.locator("textarea").fill("Parked reply");
+      await room.getByText("Cancel reply").click();
+      const poll = async () => {
+        await chatTab.bringToFront();
+        await room.locator("ol").evaluate(list => {
+          list.getRootNode().activeElement?.blur();
+          list.scrollTop = 0;
+        });
+        const [response] = await Promise.all([
+          chatTab.waitForResponse(res => {
+            const url = new URL(res.url());
+            return url.pathname==="/try/graph/api" && url.searchParams.has("after");
+          }, {timeout:8000}),
+          chatTab.clock.fastForward(31000),
+        ]);
+        const update = await response.json();
+        assert.deepEqual(update.items,[]);
+        return update.viewer;
+      };
+      await page.bringToFront();
+      await page.click("#account");
+      await signedIn(false);
+      assert.equal(await poll(),null);
+      await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
+      assert.equal(await reply.count(),0);
+      assert.notEqual(await author.textContent(),"You");
+      assert.equal(await author.getAttribute("title"),actor.id);
+      await page.bringToFront();
+      await page.click("#account");
+      await page.click("#login");
+      await signedIn(true);
+      assert.equal(await poll(),actor.id);
+      await reply.click();
+      assert.ok(await original.evaluate(node => node.isConnected));
+      assert.equal(await author.textContent(),"You");
+      assert.equal(await room.locator("textarea").inputValue(),"");
+      assert.equal((await graphPage(mf,{room:"weekly"})).items.length,1);
+      console.log("Verified empty chat polls refresh authors, reply controls and parked drafts");
+    } finally {
+      await chatTab.close();
+    }
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {
