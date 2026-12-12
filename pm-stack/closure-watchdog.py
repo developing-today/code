@@ -86,6 +86,23 @@ SCAN_OVERLAP_SECONDS = 3600
 # watermarks — a livelock. A bounded call surfaces as a named error.
 GH_TIMEOUT_SECONDS = 30
 
+# Width of one recently-closed chunk, in days. The list call for a
+# busy repo over a long backlog window returns thousands of issues
+# (the code repo had ~2,800 closed in the 16 days from 2026-11-25),
+# and fetching them all inside one subprocess call blows the 30s
+# bound above — the 2026-12-12 catch-up run proved it twice, and
+# the code repo was SKIPPED with its watermark pinned. One day is
+# ~170 closes on the code repo, ~2 pages: each page fetch is its
+# own bounded call, so no single call can time out on volume.
+LIST_CHUNK_DAYS = 1
+
+# Hard cap on pages fetched for one chunk. A day on the code repo
+# is ~2 pages; 50 is 5,000 issues in a day, far past anything real.
+# The cap exists so a pathological Link cycle (a next URL that
+# keeps pointing at the same page) fails loudly as a skipped repo
+# instead of paging forever inside the run.
+LIST_MAX_PAGES_PER_CHUNK = 50
+
 CLOSING_KEYWORD = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.IGNORECASE
 )
@@ -212,6 +229,80 @@ class GhClient:
         out = self.run(["api", "--paginate", path])
         return json.loads(out.stdout) if out.stdout.strip() else []
 
+    def api_page(self, path):
+        """One page of a list endpoint, plus the next-page URL.
+
+        Returns (items, next_path). Uses `gh api -i` so the Link
+        header is visible: --paginate would fetch every page inside
+        one subprocess call and re-create the 30s timeout on a large
+        result set — this is the page layer the chunked
+        recently-closed list walks instead (see
+        recently_closed_issues). next_path is the verbatim Link
+        rel="next" URL (a cursor URL served by GitHub, never a
+        `page` parameter constructed here — #23224) or None when
+        there is no next page.
+        """
+        out = self.run(["api", "-i", path])
+        lines = out.stdout.splitlines()
+        try:
+            blank = lines.index("")
+        except ValueError:
+            blank = len(lines)
+        head = lines[:blank]
+        body = "\n".join(lines[blank + 1:]) if blank < len(lines) else ""
+        next_path = None
+        for line in head:
+            if line.lower().startswith("link:"):
+                match = re.search(r'<([^>]+)>;\s*rel="next"', line)
+                if match:
+                    next_path = match.group(1)
+                break
+        return (json.loads(body) if body.strip() else []), next_path
+
+    def _recently_closed_chunk(self, repo, chunk_start, chunk_end):
+        """Closed issues updated in [chunk_start, chunk_end).
+
+        Fetches page by page with one gh call per page — each with
+        its own 30s budget — and stops at the first item updated
+        after chunk_end: the list is sorted by updated_at ascending,
+        so every later page is past the chunk too. The chunk end is
+        inclusive (an item updated exactly at chunk_end is kept
+        here, and the next chunk's `since` re-offers it — the caller
+        dedupes by number), so no boundary-exact close can fall
+        between two chunks. A page fetch is retried once (#18190
+        pattern); a persistent failure raises and process_repo
+        skips the repo with its watermark untouched.
+        """
+        query = urllib.parse.urlencode(
+            {
+                "state": "closed",
+                "since": chunk_start.isoformat(),
+                "sort": "updated",
+                "direction": "asc",
+                "per_page": 100,
+            }
+        )
+        path = f"repos/{repo}/issues?{query}"
+        out = []
+        pages = 0
+        while path is not None:
+            pages += 1
+            if pages > LIST_MAX_PAGES_PER_CHUNK:
+                raise RuntimeError(
+                    f"recently-closed chunk for {repo} exceeded "
+                    f"{LIST_MAX_PAGES_PER_CHUNK} pages"
+                )
+            try:
+                items, path = self.api_page(path)
+            except RuntimeError:
+                items, path = self.api_page(path)
+            for item in items:
+                updated = item.get("updated_at")
+                if updated and parse_iso(updated) > chunk_end:
+                    return out
+                out.append(item)
+        return out
+
     def recently_closed_issues(self, repo, since_iso):
         # Percent-encode the query: since_iso carries a "+00:00" UTC
         # offset, and a raw "+" in a query string decodes as a space,
@@ -236,17 +327,38 @@ class GhClient:
         # page=100 on the code repo's 16-day backlog window, and the
         # whole code repo was SKIPPED. api_paginated follows the
         # Link rel="next" cursor, so no `page` parameter is sent.
-        query = urllib.parse.urlencode(
-            {
-                "state": "closed",
-                "since": since_iso,
-                "sort": "updated",
-                "direction": "asc",
-                "per_page": 100,
-            }
-        )
-        issues = self.api_paginated(f"repos/{repo}/issues?{query}") or []
-        return [i for i in issues if "pull_request" not in i]
+        # Chunked by day (this fix): cursor pagination alone did
+        # not save the code repo — one --paginate call still has to
+        # fetch every page inside a single 30s-bounded subprocess,
+        # and ~2,800 closes over 16 days never fit. The 2026-12-12
+        # catch-up run timed the list call out twice (main run +
+        # retry), so the code watermark stayed pinned at
+        # 2026-11-25. The window is now split into 1-day chunks
+        # and each chunk is walked page by page (one bounded gh
+        # call per page, early stop at the chunk end), so no single
+        # call's volume can time out; the chunks are merged and
+        # deduped by issue number below.
+        start = parse_iso(since_iso)
+        end = datetime.now(timezone.utc)
+        issues = []
+        seen = set()
+        chunk_start = start
+        while chunk_start < end:
+            chunk_end = min(
+                chunk_start + timedelta(days=LIST_CHUNK_DAYS), end
+            )
+            for item in self._recently_closed_chunk(
+                repo, chunk_start, chunk_end
+            ):
+                if "pull_request" in item:
+                    continue
+                number = item.get("number")
+                if number in seen:
+                    continue
+                seen.add(number)
+                issues.append(item)
+            chunk_start = chunk_end
+        return issues
 
     def timeline(self, repo, number):
         # Read through every page (#18190): the timeline is
