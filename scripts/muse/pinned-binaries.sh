@@ -248,9 +248,17 @@ validate() {
   [ "$errors" -eq 0 ]
 }
 
+version_from_path() {
+  # $1 = binary path, $2 = version_args (single word in the table).
+  local path=$1 vargs=$2 out
+  [ -x "$path" ] || return 1
+  out="$(timeout 10 "$path" "$vargs" 2>/dev/null | head -n 5)" || out=""
+  printf '%s' "$out" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
+}
+
 running_version() {
   # $1 = binary name, $2 = version_args (single word in the table).
-  local name=$1 vargs=$2 path out
+  local name=$1 vargs=$2 path
   if [ -n "$BIN_DIR" ]; then
     path="$BIN_DIR/$name"
     [ -x "$path" ] || return 1
@@ -258,8 +266,7 @@ running_version() {
     path="$(command -v "$name" 2>/dev/null)" || return 1
     [ -n "$path" ] || return 1
   fi
-  out="$(timeout 10 "$path" "$vargs" 2>/dev/null | head -n 5)" || out=""
-  printf '%s' "$out" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n 1
+  version_from_path "$path" "$vargs"
 }
 
 report() {
@@ -287,7 +294,7 @@ report() {
 }
 
 stage() {
-  local parent binary version url sha256 format vargs extra archive
+  local parent binary version url sha256 format vargs extra archive staged_version
   validate || return 1
   [ ! -e "$STAGE_DIR" ] || {
     echo "pinned-binaries: stage destination already exists: $STAGE_DIR" >&2
@@ -346,6 +353,12 @@ PY
       ;;
     esac
     chmod 755 "$STAGING_DIR/$binary"
+    staged_version="$(version_from_path "$STAGING_DIR/$binary" "$vargs" || true)"
+    if [ "$staged_version" != "$version" ]; then
+      rm -f "$archive"
+      echo "pinned-binaries: $binary: staged version mismatch (expected $version, got ${staged_version:-unavailable})" >&2
+      return 1
+    fi
     rm -f "$archive"
   done < <(rows)
   # A destination can appear while artifacts are downloading. GNU mv -n
