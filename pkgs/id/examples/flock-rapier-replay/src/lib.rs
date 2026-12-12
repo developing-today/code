@@ -156,7 +156,9 @@ impl Replay {
         self.world.step();
         let projectile = body_by_id(&self.world, PROJECTILE_ID)
             .ok_or_else(|| "projectile disappeared from the world".to_string())?;
-        self.peak_projectile_speed = self.peak_projectile_speed.max(projectile.linvel().norm());
+        let velocity = projectile.linvel();
+        let speed = (velocity.x * velocity.x + velocity.y * velocity.y).sqrt();
+        self.peak_projectile_speed = self.peak_projectile_speed.max(speed);
         self.record_application_events();
         self.tick += 1;
         Ok(())
