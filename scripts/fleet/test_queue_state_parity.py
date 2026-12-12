@@ -1,0 +1,246 @@
+"""Tests for queue_state_parity.py.
+
+Oracles: row delta equals D1 minus Turso for every table; the table union is
+reported explicitly; all generated SQL is a SELECT over valid identifiers;
+no-argument enforcement runs before secrets/network; fixture credentials never
+appear in emitted output.
+"""
+
+import importlib.util
+import io
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("queue_state_parity.py")
+SPEC = importlib.util.spec_from_file_location("queue_state_parity", SCRIPT)
+parity = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(parity)
+
+
+class CompareCountsTests(unittest.TestCase):
+    def test_union_reports_equal_ahead_behind_and_missing_tables(self):
+        actual = parity.compare_counts(
+            {"checkpoints": 9, "events": 7, "tasks": 12},
+            {"checkpoints": 9, "events": 10, "leases": 2, "tasks": 8},
+        )
+        self.assertEqual(
+            actual,
+            [
+                {
+                    "table": "checkpoints",
+                    "d1_count": 9,
+                    "turso_count": 9,
+                    "delta": 0,
+                    "status": "equal",
+                },
+                {
+                    "table": "events",
+                    "d1_count": 7,
+                    "turso_count": 10,
+                    "delta": -3,
+                    "status": "turso-ahead",
+                },
+                {
+                    "table": "leases",
+                    "d1_count": None,
+                    "turso_count": 2,
+                    "delta": None,
+                    "status": "turso-only",
+                },
+                {
+                    "table": "tasks",
+                    "d1_count": 12,
+                    "turso_count": 8,
+                    "delta": 4,
+                    "status": "d1-ahead",
+                },
+            ],
+        )
+
+    def test_delta_sign_is_consistent_for_every_small_count_pair(self):
+        for d1 in range(7):
+            for turso in range(7):
+                row = parity.compare_counts({"tasks": d1}, {"tasks": turso})[0]
+                self.assertEqual(row["delta"], d1 - turso)
+                self.assertEqual(
+                    row["status"],
+                    "equal"
+                    if d1 == turso
+                    else "d1-ahead"
+                    if d1 > turso
+                    else "turso-ahead",
+                )
+
+    def test_count_sql_is_select_only_and_rejects_untrusted_identifiers(self):
+        queries = parity.count_queries(["tasks", "repo_task_lane_ledger"])
+        self.assertEqual(len(queries), 1)
+        self.assertTrue(queries[0].startswith("SELECT "))
+        self.assertTrue(
+            all(
+                part.strip().startswith("SELECT ")
+                for part in queries[0].split("UNION ALL")
+            )
+        )
+        with self.assertRaises(parity.ParityError):
+            parity.count_queries(["tasks; DROP TABLE events"])
+
+    def test_count_queries_keep_compound_selects_below_the_d1_limit(self):
+        names = [f"table_{n}" for n in range(25)]
+        queries = parity.count_queries(names)
+        self.assertEqual(len(queries), 7)
+        self.assertTrue(all(q.count("SELECT ") <= 4 for q in queries))
+        self.assertEqual(sum(q.count("SELECT ") for q in queries), 25)
+
+
+class ParsingTests(unittest.TestCase):
+    def test_d1_rows_parse_counts(self):
+        self.assertEqual(
+            parity._counts_from_d1([{"table_name": "tasks", "row_count": 42}]),
+            {"tasks": 42},
+        )
+
+    def test_turso_hrana_rows_parse_counts(self):
+        body = {
+            "results": [
+                {
+                    "type": "ok",
+                    "response": {
+                        "result": {
+                            "rows": [
+                                [
+                                    {"type": "text", "value": "tasks"},
+                                    {"type": "integer", "value": "42"},
+                                ]
+                            ]
+                        }
+                    },
+                }
+            ]
+        }
+        rows = parity._turso_rows(body)
+        self.assertEqual(parity._counts_from_turso(rows), {"tasks": 42})
+
+    def test_schema_filters_internal_tables_and_invalid_names(self):
+        self.assertEqual(
+            parity.application_tables(
+                [
+                    "tasks",
+                    "sqlite_sequence",
+                    "d1_migrations",
+                    "_cf_KV",
+                    "__turso_internal_meta",
+                    "bad;drop",
+                ]
+            ),
+            ["tasks"],
+        )
+
+
+class MainTests(unittest.TestCase):
+    def test_unexpected_argument_is_rejected_before_secret_or_network(self):
+        calls = []
+
+        def forbidden(*_args):
+            calls.append("called")
+            raise AssertionError("must not perform IO")
+
+        err = io.StringIO()
+        code = parity.main(
+            ["--force"], secret_get=forbidden, post=forbidden, stderr=err
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("usage:", err.getvalue())
+        self.assertEqual(calls, [])
+
+    def test_report_uses_read_only_queries_and_never_emits_credentials(self):
+        secrets = {
+            parity.D1_TOKEN_SECRET: "D1-PRIVATE-TOKEN",
+            parity.TURSO_TOKEN_SECRET: "TURSO-PRIVATE-TOKEN",
+        }
+        calls = []
+        d1_tables = ["events", "tasks"]
+        turso_tables = ["events", "leases", "tasks"]
+
+        def secret_get(name):
+            return secrets[name]
+
+        def post(url, token, payload):
+            calls.append((url, token, payload))
+            sql = payload.get("sql") or payload["requests"][0]["stmt"]["sql"]
+            self.assertTrue(sql.startswith("SELECT "))
+            if "sqlite_master" in sql:
+                names = d1_tables if url == parity.D1_QUERY_URL else turso_tables
+                if url == parity.D1_QUERY_URL:
+                    return {
+                        "success": True,
+                        "result": [{"results": [{"name": n} for n in names]}],
+                    }
+                return {
+                    "results": [
+                        {
+                            "type": "ok",
+                            "response": {
+                                "result": {
+                                    "rows": [
+                                        [{"type": "text", "value": n}] for n in names
+                                    ]
+                                }
+                            },
+                        }
+                    ]
+                }
+            if url == parity.D1_QUERY_URL:
+                return {
+                    "success": True,
+                    "result": [
+                        {
+                            "results": [
+                                {"table_name": "events", "row_count": 7},
+                                {"table_name": "tasks", "row_count": 12},
+                            ]
+                        }
+                    ],
+                }
+            return {
+                "results": [
+                    {
+                        "type": "ok",
+                        "response": {
+                            "result": {
+                                "rows": [
+                                    [
+                                        {"type": "text", "value": "events"},
+                                        {"type": "integer", "value": "10"},
+                                    ],
+                                    [
+                                        {"type": "text", "value": "leases"},
+                                        {"type": "integer", "value": "2"},
+                                    ],
+                                    [
+                                        {"type": "text", "value": "tasks"},
+                                        {"type": "integer", "value": "8"},
+                                    ],
+                                ]
+                            }
+                        },
+                    }
+                ]
+            }
+
+        out = io.StringIO()
+        code = parity.main([], secret_get=secret_get, post=post, stdout=out)
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertNotIn("D1-PRIVATE-TOKEN", text)
+        self.assertNotIn("TURSO-PRIVATE-TOKEN", text)
+        report = __import__("json").loads(text)
+        self.assertTrue(report["read_only"])
+        self.assertEqual(
+            report["summary"], {"d1-ahead": 1, "turso-ahead": 1, "turso-only": 1}
+        )
+        self.assertTrue(all(c[1] in secrets.values() for c in calls))
+        self.assertEqual(len(calls), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
