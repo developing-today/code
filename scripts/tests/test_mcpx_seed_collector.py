@@ -38,7 +38,7 @@ case "$cmd" in
   api)
     url="$1"
     if [[ "$url" == *"/actions/workflows/mcpx.yml/runs"* ]]; then
-      page="$(sed -n 's/.*[?&]page=\([0-9]*\).*/\\1/p' <<<"$url")"
+      page="$(sed -n 's/.*[?&]page=\([0-9]*\).*/\1/p' <<<"$url")"
       f="$STUB_DATA/pages/$page.json"
       [ -f "$f" ] && jq -c '.[]' "$f" || true
     elif [[ "$url" == *"/pulls" ]]; then
