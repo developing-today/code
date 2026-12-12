@@ -25,13 +25,17 @@ def read_regular(path):
     return path.read_text()
 
 
-def strip_comments(text, nested):
+def strip_comments(text, nested, blank_strings=True):
     # Substring assertions over raw text pass on commented-out code:
     # `// adapter.enableForegroundDispatch(...)` kept every required
     # token present while the wiring was dead (#23939). Strip line and
     # block comments, string-literal aware (a "//" inside a string is
-    # not a comment, and required tokens inside strings, e.g.
-    # loadLibrary("id_android_remote"), stay visible). Block comments
+    # not a comment). String/char literal contents are blanked by
+    # default: a required token carried only inside a string
+    # (`val fake = "enableForegroundDispatch"`) must not satisfy a
+    # code assertion (#23981). Callers that legitimately assert a
+    # string's contents (loadLibrary("id_android_remote"), "cargo")
+    # pass blank_strings=False for that one check. Block comments
     # nest in Kotlin/Rust, not in Java.
     out = []
     i, n = 0, len(text)
@@ -53,14 +57,14 @@ def strip_comments(text, nested):
         elif text[i : i + 3] == '"""':
             end = text.find('"""', i + 3)
             end = n if end < 0 else end + 3
-            out.append(text[i:end])
+            out.append('""""""' if blank_strings else text[i:end])
             i = end
         elif text[i] == '"':
             j = i + 1
             while j < n and text[j] not in '"\n':
                 j += 2 if text[j] == "\\" else 1
             j = min(j + 1, n)
-            out.append(text[i:j])
+            out.append('""' if blank_strings else text[i:j])
             i = j
         elif text[i] == "'" and i + 2 < n and (text[i + 2] == "'" or text[i + 1] == "\\"):
             # A char literal ('x', '\n'); a Rust lifetime ('a) is not.
@@ -68,7 +72,7 @@ def strip_comments(text, nested):
             while j < n and text[j] not in "'\n":
                 j += 2 if text[j] == "\\" else 1
             j = min(j + 1, n)
-            out.append(text[i:j])
+            out.append("''" if blank_strings else text[i:j])
             i = j
         else:
             out.append(text[i])
@@ -76,8 +80,10 @@ def strip_comments(text, nested):
     return "".join(out)
 
 
-def read_code(path):
-    return strip_comments(read_regular(path), path.suffix in (".kt", ".kts", ".rs"))
+def read_code(path, blank_strings=True):
+    return strip_comments(
+        read_regular(path), path.suffix in (".kt", ".kts", ".rs"), blank_strings
+    )
 
 
 manifest_text = read_regular(root / "app/src/main/AndroidManifest.xml")
@@ -141,12 +147,21 @@ assert "native.nativeValidateIdUri(candidate)" in source, "candidate validation 
 assert "NdefReadOutcome.Malformed" in source and "NdefReadOutcome.ParserUnavailable" in source, "malformed and unavailable parser outcomes must differ"
 for outcome in ("ReaderUnavailable", "Denied", "Canceled", "Offline", "UnsupportedPayload"):
   assert f"NdefReadOutcome.{outcome}" in source, f"missing typed NDEF outcome: {outcome}"
-handler = source.split("private fun handleNdefIntent", 1)[1].split("@Suppress(\"DEPRECATION\")", 1)[0]
+handler = source.split("private fun handleNdefIntent", 1)[1].split("@Suppress(\"\")", 1)[0]
 for forbidden in ("startActivity(", "ACTION_VIEW", "nativeStart(", "writeToTag", "enableEnrollment", "grantUriPermission("):
   assert forbidden not in handler, f"NDEF handler must not trigger side effect: {forbidden}"
-assert "Not connected" in source, "shell must not imply a live relay"
+source_strings = read_code(
+    root / "app/src/main/java/org/developingtoday/id/MainActivity.kt",
+    blank_strings=False,
+)
+assert "Not connected" in source_strings, "shell must not imply a live relay"
 bridge = read_code(root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt")
-assert "System.loadLibrary(\"id_android_remote\")" in bridge
+bridge_strings = read_code(
+    root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt",
+    blank_strings=False,
+)
+assert "System.loadLibrary(" in bridge
+assert "System.loadLibrary(\"id_android_remote\")" in bridge_strings
 assert "external fun nativeStart" in bridge and "external fun nativeSnapshot" in bridge
 assert "external fun nativeTouch" in bridge, "shell must expose the touch relay"
 assert "setOnTouchListener" in source and "nativeTouch" in source, "surface touches must be relayed"
@@ -154,14 +169,22 @@ assert "nativeTouch" in read_code(root / "../crates/id-android-remote/src/androi
 assert "AndroidGestures" in read_code(root / "../crates/id-android-remote/src/android_jni.rs"), "touches go through the design's gesture translator"
 decoder = read_code(root / "app/src/main/java/org/developingtoday/id/NdefUriDecoder.java")
 assert "class NdefUriDecoder" in decoder and "URI" in decoder, "the NDEF URI decoder must be reader-independent"
-gradle = read_code(root / "app/build.gradle.kts")
+gradle = read_code(root / "app/build.gradle.kts", blank_strings=False)
 assert '"cargo"' in gradle and '"ndk"' in gradle, "Gradle must build the Rust bridge"
 native = read_code(root / "../crates/id-android-remote/src/android_jni.rs")
 core = read_code(root / "../crates/id-android-remote/src/lib.rs")
 assert "nativeStart" in native and "nativeSnapshot" in native and "nativeStop" in native
 assert "nativeValidateIdUri" in native and "IdUri::parse(&candidate)" in native, "validation must use id_core's canonical parser"
 assert "WorldClient" in core and "WorldProtocol" not in core + native, "the Android process must be a client only"
-assert "VpnService" not in source and "VpnService" not in manifest_text, "no VPN service may be declared or referenced"
+# Parsed manifest, not raw text: a comment mentioning VpnService is
+# not a declaration and must not false-fail (#23981); the component
+# allowlist above already forbids any <service>.
+assert "VpnService" not in source, "no VPN service may be referenced"
+assert not any(
+    "VpnService" in (value or "")
+    for element in manifest.iter()
+    for value in [element.tag, *element.attrib.values()]
+), "no VPN service may be declared"
 print("PASS: Android remote-drive shell, touch relay, foreground read-only NDEF dispatch, and typed reader states are wired; optional NFC; no VPN or implicit host")
 PY
 
