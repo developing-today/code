@@ -5014,6 +5014,7 @@
         "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
         "pkgs/id/crates/id-client/tests/authenticated_session.rs",
         "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",
+        "pkgs/id/crates/id-client/tests/local_journal.rs",
         "pkgs/id/crates/id-core/tests/board_view_forest.rs",
         "pkgs/id/crates/id-core/tests/board_view_paging.rs",
         "pkgs/id/crates/id-core/tests/board_view_tokens.rs",
