@@ -10,9 +10,22 @@ expected="$(bash "$dir/id-pr-checks-matrix.sh" "$dir/id-pr-checks.txt")"
 actual="$(bash "$dir/id-pr-checks-matrix.sh" "$tmp/variant")"
 [[ $expected == "$actual" ]]
 
-printf ' alpha \r\n beta\r\n\talpha\t\r\n # comment\r\n \r\n' >"$tmp/duplicates"
-[[ "$(bash "$dir/id-pr-checks-matrix.sh" "$tmp/duplicates")" == '["alpha","beta"]' ]]
+printf ' alpha \r\n beta\r\n # comment\r\n \r\n' >"$tmp/normalized"
+[[ "$(bash "$dir/id-pr-checks-matrix.sh" "$tmp/normalized")" == '["alpha","beta"]' ]]
 echo 'id-pr-checks-matrix normalization passed'
+
+# Duplicates and misshapen tokens refuse with no matrix on stdout.
+printf 'alpha\nalpha\n' >"$tmp/duplicates"
+if out="$(bash "$dir/id-pr-checks-matrix.sh" "$tmp/duplicates" 2>/dev/null)"; then
+  echo "FAIL: duplicate check should refuse (got $out)" >&2; exit 1
+fi
+for bad in 'not a check!' '--evil' 'Alpha' '-alpha' 'alpha-'; do
+  printf '%s\n' "$bad" >"$tmp/bad"
+  if bash "$dir/id-pr-checks-matrix.sh" "$tmp/bad" >/dev/null 2>&1; then
+    echo "FAIL: invalid check '$bad' should refuse" >&2; exit 1
+  fi
+done
+echo 'id-pr-checks-matrix duplicate/invalid cases passed'
 
 # Boundary (#23702): default list is script-anchored (CWD-independent),
 # extra/empty arguments refuse, and an empty list never emits [].

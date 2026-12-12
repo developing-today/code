@@ -42,7 +42,10 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -f "$1" ]; }; }; t
   echo "usage: check-id-pr-checks.sh [list-file]" >&2
   exit 2
 fi
-if [[ -n ${ID_FLAKE_CHECKS_FILE:-} && ! -f $ID_FLAKE_CHECKS_FILE ]]; then
+# Set-but-empty is a usage error too (#23843): treating it as unset
+# silently falls through to live flake evaluation and certifies
+# against that instead of the caller's intended fixture.
+if [[ -n ${ID_FLAKE_CHECKS_FILE+set} && ! -f $ID_FLAKE_CHECKS_FILE ]]; then
   echo "check-id-pr-checks: ID_FLAKE_CHECKS_FILE '$ID_FLAKE_CHECKS_FILE' is not a regular file" >&2
   exit 2
 fi
@@ -72,7 +75,7 @@ normalise_names() {
     grep -v -e '^#' -e '^$' || true
 }
 
-if [[ -n ${ID_FLAKE_CHECKS_FILE:-} ]]; then
+if [[ -n ${ID_FLAKE_CHECKS_FILE+set} ]]; then
   flake_checks="$(normalise_names <"$ID_FLAKE_CHECKS_FILE" | sort -u)"
 else
   flake_checks="$(

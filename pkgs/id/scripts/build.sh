@@ -34,7 +34,16 @@ export RUST_LOG="${RUST_LOG:-info}"
 # silently build the default variant/profile.
 VARIANT="${1-web}"
 PROFILE="${2-debug}"
-TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+# Same unset-variable rule for the environment: an explicitly empty
+# CARGO_TARGET_DIR must refuse, not silently fall back to target/.
+if [[ -z ${CARGO_TARGET_DIR+x} ]]; then
+  TARGET_DIR="target"
+elif [[ -z $CARGO_TARGET_DIR ]]; then
+  echo "Error: CARGO_TARGET_DIR is set but empty" >&2
+  exit 1
+else
+  TARGET_DIR="$CARGO_TARGET_DIR"
+fi
 
 # Validate inputs
 if [[ $VARIANT != "lib" && $VARIANT != "web" && $VARIANT != "assets" ]]; then
@@ -58,6 +67,56 @@ else
   CARGO_FLAGS=""
 fi
 
+# Freshness-scan helpers (#23832). The scans below used to run `find`
+# inside process substitution with stderr discarded, so a missing or
+# unreadable source tree (wrong CWD, partial checkout) produced an
+# empty scan and an "up to date" verdict on a binary whose sources
+# were never seen. Capture the NUL-delimited file list to a temp file
+# instead: find failures fail closed, and newline filenames survive.
+now_epoch="$(date +%s)"
+scan_list="$(mktemp)"
+trap 'rm -f "$scan_list"' EXIT
+
+scan_reset() { : >"$scan_list"; }
+scan_find() {
+  if ! find "$@" -print0 >>"$scan_list"; then
+    echo "Error: source scan failed (find $*); refusing to certify freshness" >&2
+    exit 1
+  fi
+}
+# Print the first scanned file newer than $1 (epoch). Returns 0 when
+# one is found, 1 when none is, 2 on a stat failure.
+scan_newer_than() {
+  local epoch="$1" f t
+  while IFS= read -r -d '' f; do
+    [[ -f $f ]] || continue
+    t="$(stat -c %Y "$f")" || return 2
+    if [[ $t -gt $epoch ]]; then
+      printf '%s' "$f"
+      return 0
+    fi
+  done <"$scan_list"
+  return 1
+}
+# Require the tree markers this variant reads, so running from the
+# wrong directory refuses instead of certifying whatever binary and
+# marker happen to be under the caller's CWD.
+require_tree() {
+  local marker
+  for marker in "$@"; do
+    if [[ ! -e $marker ]]; then
+      echo "Error: expected $marker under $(pwd); run build.sh from the pkgs/id root" >&2
+      exit 1
+    fi
+  done
+}
+if [[ $VARIANT == "web" || $VARIANT == "assets" ]]; then
+  require_tree web
+fi
+if [[ $VARIANT == "lib" || $VARIANT == "web" ]]; then
+  require_tree Cargo.toml Cargo.lock src crates scripts/variant-features.sh
+fi
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Step 1: Build web assets if needed (for web and assets variants)
 # ─────────────────────────────────────────────────────────────────────────────
@@ -72,24 +131,31 @@ if [[ $VARIANT == "web" || $VARIANT == "assets" ]]; then
     echo "[web] Manifest is empty or missing entries, frontend build needed"
     needs_frontend=true
   else
-    manifest_time=$(stat -c %Y web/dist/manifest.json 2>/dev/null || echo 0)
-
-    # Use find for robust recursive file discovery
-    # Check all .ts, .css, .json config files under web/ (excluding dist/ and node_modules/)
-    # Also check bun.lock for dependency changes
-    while IFS= read -r f; do
-      if [[ -f $f ]]; then
-        file_time=$(stat -c %Y "$f" 2>/dev/null || echo 0)
-        if [[ $file_time -gt $manifest_time ]]; then
-          echo "[web] $f is newer than manifest"
-          needs_frontend=true
-          break
-        fi
+    manifest_time="$(stat -c %Y web/dist/manifest.json)" || {
+      echo "Error: cannot stat web/dist/manifest.json" >&2
+      exit 1
+    }
+    if [[ $manifest_time -gt $now_epoch ]]; then
+      # A future-dated manifest (clock skew, restored backup) is
+      # newer than every real edit forever; treat it as stale.
+      echo "[web] Manifest is future-dated, frontend build needed"
+      needs_frontend=true
+    else
+      # Check all .ts, .css, .json config files under web/ (excluding
+      # dist/ and node_modules/), plus bun.lock for dependency changes.
+      scan_reset
+      scan_find web -type f \( -name '*.ts' -o -name '*.css' -o -name '*.json' -o -name 'bun.lock' \) \
+        ! -path 'web/dist/*' ! -path 'web/node_modules/*'
+      scan_rc=0
+      newer="$(scan_newer_than "$manifest_time")" || scan_rc=$?
+      if [[ $scan_rc -eq 0 ]]; then
+        echo "[web] $newer is newer than manifest"
+        needs_frontend=true
+      elif [[ $scan_rc -ne 1 ]]; then
+        echo "Error: cannot stat a web source file; refusing to certify freshness" >&2
+        exit 1
       fi
-    done < <(
-      find web -type f \( -name '*.ts' -o -name '*.css' -o -name '*.json' -o -name 'bun.lock' \) \
-        ! -path 'web/dist/*' ! -path 'web/node_modules/*' 2>/dev/null
-    )
+    fi
   fi
 
   if [[ $needs_frontend == "true" ]]; then
@@ -134,31 +200,38 @@ elif [[ ${frontend_just_built:-false} == "true" ]]; then
   echo "[rust] Frontend assets were just rebuilt, need to re-embed"
   needs_backend=true
 else
-  binary_time=$(stat -c %Y "$BINARY" 2>/dev/null || echo 0)
-
-  # Use find for robust recursive file discovery
-  while IFS= read -r f; do
-    if [[ -f $f ]]; then
-      file_time=$(stat -c %Y "$f" 2>/dev/null || echo 0)
-      if [[ $file_time -gt $binary_time ]]; then
-        echo "[rust] $f is newer than binary"
-        needs_backend=true
-        break
-      fi
-    fi
-  done < <(
-    find src -name '*.rs' -type f 2>/dev/null
-    # This package is a workspace root; extracted crate sources and resources
-    # also affect the binary and must invalidate the timestamp cache.
-    find crates -type f 2>/dev/null
-    echo Cargo.toml
-    echo Cargo.lock
-    # For web variant, also check embedded assets (exclude .map files - not embedded)
-    # Only scan web/dist when frontend wasn't just rebuilt (that case is handled above)
+  binary_time="$(stat -c %Y "$BINARY")" || {
+    echo "Error: cannot stat $BINARY" >&2
+    exit 1
+  }
+  if [[ $binary_time -gt $now_epoch ]]; then
+    # Same future-dated-artifact rule as the manifest: a binary from
+    # the future is newer than every real source edit forever.
+    echo "[rust] Binary is future-dated, rebuilding as '$VARIANT'"
+    needs_backend=true
+  else
+    scan_reset
+    scan_find src -name '*.rs' -type f
+    # This package is a workspace root; extracted crate sources and
+    # resources also affect the binary and must invalidate the cache.
+    scan_find crates -type f
+    printf '%s\0' Cargo.toml Cargo.lock >>"$scan_list"
+    # For web variant, also check embedded assets (exclude .map files
+    # - not embedded). Only scan web/dist when the frontend wasn't
+    # just rebuilt (that case is handled above).
     if [[ $VARIANT == "web" ]]; then
-      find web/dist -type f ! -name '*.map' 2>/dev/null
+      scan_find web/dist -type f ! -name '*.map'
     fi
-  )
+    scan_rc=0
+    newer="$(scan_newer_than "$binary_time")" || scan_rc=$?
+    if [[ $scan_rc -eq 0 ]]; then
+      echo "[rust] $newer is newer than binary"
+      needs_backend=true
+    elif [[ $scan_rc -ne 1 ]]; then
+      echo "Error: cannot stat a source file; refusing to certify freshness" >&2
+      exit 1
+    fi
+  fi
 fi
 
 if [[ $needs_backend == "true" ]]; then

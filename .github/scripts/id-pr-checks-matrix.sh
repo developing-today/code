@@ -25,11 +25,27 @@ if [[ $list_file == -* || ! -f $list_file ]]; then
   exit 2
 fi
 
-matrix="$(
+entries="$(
   sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$list_file" |
-    awk '!/^#/ && NF && !seen[$0]++' |
-    jq -R . | jq -cs .
+    awk '!/^#/ && NF'
 )"
+# A duplicated or misshapen token must not silently become a
+# different CI matrix than the list names (check-id-pr-checks.sh
+# likewise treats duplicates as an error).
+if [[ -n $entries ]]; then
+  while IFS= read -r entry; do
+    if [[ ! $entry =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+      echo "::error::id-pr-checks-matrix: invalid check name '$entry' in $list_file" >&2
+      exit 1
+    fi
+  done <<<"$entries"
+  duplicates="$(printf '%s\n' "$entries" | sort | uniq -d)"
+  if [[ -n $duplicates ]]; then
+    echo "::error::id-pr-checks-matrix: duplicate check name(s) in $list_file: $(printf '%s' "$duplicates" | tr '\n' ' ')" >&2
+    exit 1
+  fi
+fi
+matrix="$(printf '%s' "$entries" | jq -R . | jq -cs .)"
 if [[ $matrix == '[]' ]]; then
   echo "::error::id-pr-checks-matrix: $list_file lists no checks; refusing to emit an empty matrix" >&2
   exit 1

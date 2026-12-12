@@ -172,3 +172,91 @@ class CompilerPrecedenceTests(unittest.TestCase):
 class TailLinesTests(unittest.TestCase):
     def test_zero_tail_is_empty(self):
         self.assertEqual(cf.tail_lines("a\nb\nc", 0), [])
+
+
+class BoundaryHardeningTests(unittest.TestCase):
+    """#23836: boundary input must not drop jobs or vacuously classify."""
+
+    def _run(self, argv):
+        import contextlib
+        import io
+
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                rc = cf.main(argv)
+        except SystemExit as exc:  # argparse usage errors
+            rc = exc.code
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_same_stem_logs_refused_not_overwritten(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp) / "a"
+            b = Path(tmp) / "b"
+            a.mkdir()
+            b.mkdir()
+            (a / "job.log").write_text("error[E0308]: mismatched types\n")
+            (b / "job.log").write_text("all good\n")
+            rc, out, err = self._run([str(a / "job.log"), str(b / "job.log")])
+            self.assertEqual(rc, 2)
+            self.assertIn("refusing to drop one", err)
+            self.assertNotIn("unknown", out)
+
+    def test_zero_and_duplicate_tail_lines_are_usage_errors(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "job.log"
+            log.write_text("error[E0308]: mismatched types\n")
+            for argv in (
+                ["--tail-lines", "0", str(log)],
+                ["--tail-lines", "-5", str(log)],
+                ["--tail-lines", "400", "--tail-lines", "0", str(log)],
+                ["--tail", "1", str(log)],
+                ["--help", "--nope"],
+            ):
+                rc, _, _ = self._run(argv)
+                self.assertEqual(rc, 2, argv)
+
+    def test_missing_logs_dir_not_silently_ignored(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "job.log"
+            log.write_text("all good\n")
+            rc, _, err = self._run(
+                ["--logs-dir", str(Path(tmp) / "nope"), str(log)]
+            )
+            self.assertEqual(rc, 2)
+            self.assertIn("not an existing directory", err)
+
+    def test_malformed_and_duplicate_manifest_rows_refused(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "job.log"
+            log.write_text("all good\n")
+            for manifest_text in (
+                "job\tFirst\njob\tSecond\n",
+                "no-tab-row\n",
+                "job\t\n",
+            ):
+                manifest = Path(tmp) / "man.tsv"
+                manifest.write_text(manifest_text)
+                rc, _, _ = self._run(
+                    ["--jobs-manifest", str(manifest), str(log)]
+                )
+                self.assertEqual(rc, 2, manifest_text)
+
+    def test_fifo_log_refused_promptly(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = Path(tmp) / "job.log"
+            os.mkfifo(fifo)
+            rc, _, err = self._run([str(fifo)])
+            self.assertEqual(rc, 2)
+            self.assertIn("not a regular file", err)

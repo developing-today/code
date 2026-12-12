@@ -92,22 +92,80 @@ fi
 if ! grep -qE '^  contents: write$' "$WF"; then
   err "workflow does not declare contents: write, the one permission release creation needs"
 fi
-for perm in actions packages deployments issues pull-requests; do
-  if grep -qE "^  ${perm}:" "$WF"; then
-    err "workflow declares ${perm} permission — contents: write is the whole grant"
-  fi
-done
+# The grant is exact, not a denylist (#23803): any permissions block
+# (top-level or job-level) may declare contents and nothing else, and
+# a scalar grant (write-all/read-all) is refused by name. A denylist
+# silently allowed id-token/attestations/statuses write.
+if ! python3 - "$WF" <<'PYEOF'
+import re
+import sys
+
+lines = open(sys.argv[1]).read().splitlines()
+problems = []
+blocks = 0
+i = 0
+while i < len(lines):
+    m = re.match(r"^(\s*)permissions:\s*(\S.*)?$", lines[i])
+    if not m:
+        i += 1
+        continue
+    indent = len(m.group(1))
+    scalar = (m.group(2) or "").split("#", 1)[0].strip()
+    if scalar:
+        problems.append(f"scalar permissions grant: {scalar}")
+        i += 1
+        continue
+    blocks += 1
+    keys = []
+    i += 1
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        cur = len(line) - len(line.lstrip())
+        if cur <= indent:
+            break
+        if cur == indent + 2:
+            km = re.match(r"^\s*([A-Za-z][A-Za-z0-9-]*):", line)
+            if km:
+                keys.append(km.group(1))
+        i += 1
+    if keys != ["contents"]:
+        problems.append(
+            f"permissions block declares {keys or 'nothing'}, expected exactly ['contents']"
+        )
+if blocks == 0 and not problems:
+    problems.append("no permissions block declared")
+for p in problems:
+    print(p, file=sys.stderr)
+sys.exit(1 if problems else 0)
+PYEOF
+then
+  err "workflow permissions are broader than contents: write — contents: write is the whole grant"
+fi
 
 # 3. The registry row is mapped and names this workflow.
 if ! python3 - "$REGISTRY" <<'PYEOF'
 import json, sys
-rows = {s["id"]: s for s in json.load(open(sys.argv[1]))["suites"]}
-row = rows.get("fleet.static-release")
-ok = (
-    row is not None
-    and row.get("status") == "mapped"
-    and row.get("venue", {}).get("workflow") == ".github/workflows/fleet-static-release.yml"
-)
+try:
+    with open(sys.argv[1]) as fh:
+        registry = json.load(fh)
+    suites = registry["suites"] if isinstance(registry, dict) else None
+    if not isinstance(suites, list) or not all(isinstance(s, dict) for s in suites):
+        sys.exit(1)
+    rows = [s for s in suites if s.get("id") == "fleet.static-release"]
+    if len(rows) != 1:
+        sys.exit(1)
+    row = rows[0]
+    venue = row.get("venue")
+    ok = (
+        row.get("status") == "mapped"
+        and isinstance(venue, dict)
+        and venue.get("workflow") == ".github/workflows/fleet-static-release.yml"
+    )
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
 sys.exit(0 if ok else 1)
 PYEOF
 then

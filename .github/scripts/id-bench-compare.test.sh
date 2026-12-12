@@ -195,6 +195,20 @@ assert_exit "unbounded threshold exits 2" 2 "$?"
 BENCH_REGRESSION_THRESHOLD_PCT= "$compare" "$tmp/cur-ok.txt" "$tmp/base-ok.txt" >/dev/null 2>&1
 assert_exit "empty threshold exits 2" 2 "$?"
 
+# --- boundary (#23827): JSONL exponent values parse whole, never
+# truncated at the e (1.5e3 against a 1000 baseline is +50%, not -99.9%)
+{
+  echo "$man_fleet"
+  cell alpha in_process 1000
+} >"$tmp/base-exp.jsonl"
+{
+  echo "$man_fleet"
+  cell alpha in_process 1.5e3
+} >"$tmp/cur-exp.jsonl"
+out="$("$compare" "$tmp/cur-exp.jsonl" "$tmp/base-exp.jsonl")"
+assert_contains "exponent value compares whole" "$out" "+50.0%"
+assert_not_contains "exponent value never truncates to 1.5" "$out" "-99.9%"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures test(s) failed" >&2
   exit 1

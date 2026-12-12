@@ -96,4 +96,23 @@ if (cd "$tmp/elsewhere" && bash "$script" >"$tmp/output" 2>&1); then
   echo "unexpected success: foreign-CWD drifted fixture with matching decoy" >&2
   exit 1
 fi
+# Boundary regressions (#23824): vacuous empty set, duplicate keys,
+# and a FIFO committed registry must all fail closed.
+cp "$tmp/pristine.json" just-recipes.json
+printf '{"recipes":{},"aliases":{}}' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'vacuous empty recipe set'
+printf '{"recipes":{"run":{"doc":"evil","parameters":[],"dependencies":[],"private":false}},"recipes":{},"aliases":{}}' >just-recipes.json
+printf '{"recipes":{},"aliases":{}}' >"$FRESH"
+check_fail 'duplicate recipes key last-wins'
+rm just-recipes.json
+mkfifo just-recipes.json
+if timeout 5 bash "$script" >"$tmp/output" 2>&1; then
+  echo 'unexpected success: FIFO just-recipes.json' >&2
+  exit 1
+fi
+rm just-recipes.json
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_pass
 echo 'just-recipes-check tests passed'

@@ -96,4 +96,24 @@ run_check verify "$ROOT" "$TMP/absolute.manifest" "$TMP/source"
 expect_fail "FIFO in source copy" "evil-fifo"
 rm "$TMP/source/evil-fifo"
 
+# Manifest target that is a directory / FIFO refuses up front (#23764):
+# no silent success with the manifest dropped inside the directory.
+mkdir -p "$TMP/manifest-dir"
+run_check snapshot "$ROOT" "$TMP/manifest-dir"
+expect_fail "directory manifest target" "not a regular file"
+[ -z "$(ls -A "$TMP/manifest-dir")" ]
+mkfifo "$TMP/manifest-fifo"
+run_check snapshot "$ROOT" "$TMP/manifest-fifo"
+expect_fail "FIFO manifest target" "not a regular file"
+
+# Tracked file replaced by a FIFO fails named instead of hanging (#23764).
+printf 'beta\n' >"$ROOT/pkgs/id/sub/b.txt"
+rm "$ROOT/pkgs/id/a.txt"
+mkfifo "$ROOT/pkgs/id/a.txt"
+run_check snapshot "$ROOT" "$TMP/fifo-tracked.manifest"
+expect_fail "FIFO tracked file" "tracked file is not a regular file: $ROOT/pkgs/id/a.txt"
+[ ! -e "$TMP/fifo-tracked.manifest" ]
+rm "$ROOT/pkgs/id/a.txt"
+printf 'alpha\n' >"$ROOT/pkgs/id/a.txt"
+
 echo "check-id-source-snapshot.test: all contract tests passed"

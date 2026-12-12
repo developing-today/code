@@ -300,6 +300,49 @@ class RecordWorkerDeployTest(unittest.TestCase):
             git(clone, "diff", "--quiet", check=False).returncode, 0
         )
 
+    def test_option_like_remote_and_branch_rejected_before_mutation(self):
+        """#23784: an option-like REMOTE reaches `git push` as an
+        option (--receive-pack/--exec execute commands) and a
+        misshapen TARGET_BRANCH corrupts refspecs. Both, and a
+        misshapen WORKER, are usage errors before any mutation."""
+        clone = self.clone("option-like-env")
+        head_before = git(clone, "rev-parse", "HEAD").stdout.strip()
+        cases = [
+            {"REMOTE": "--upload-pack=echo"},
+            {"REMOTE": "--receive-pack=touch /tmp/pwned"},
+            {"REMOTE": "-oProxyCommand=echo"},
+            {"TARGET_BRANCH": "--force"},
+            {"TARGET_BRANCH": "../evil"},
+            {"TARGET_BRANCH": "a..b"},
+        ]
+        for extra in cases:
+            result = self.run_script(
+                clone, "github-ci", "e" * 40, extra_env=extra
+            )
+            self.assertEqual(result.returncode, 2, f"{extra}: {result.stderr}")
+        bad_worker = self.run_script(clone, "--upload-pack=echo", "e" * 40)
+        self.assertEqual(bad_worker.returncode, 2, bad_worker.stderr)
+        self.assertEqual(git(clone, "rev-parse", "HEAD").stdout.strip(), head_before)
+        self.assertEqual(git(clone, "diff", "--quiet", check=False).returncode, 0)
+
+    def test_duplicate_worker_entries_refused_before_write(self):
+        """#23784: two entries sharing the Worker name must not
+        silently first-win, leaving a stale second copy."""
+        clone = self.clone("duplicate-worker")
+        target = clone / REL_WORKERS_JSON
+        data = json.loads(target.read_text())
+        data["workers"].append(dict(data["workers"][0]))
+        target.write_text(json.dumps(data, indent=2) + "\n")
+        git(clone, "add", REL_WORKERS_JSON)
+        git(clone, "commit", "-q", "-m", "duplicate worker fixture")
+        head_before = git(clone, "rev-parse", "HEAD").stdout.strip()
+        before = target.read_text()
+        result = self.run_script(clone, WORKERS[0], "e" * 40)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("duplicate entries", result.stderr)
+        self.assertEqual(target.read_text(), before)
+        self.assertEqual(git(clone, "rev-parse", "HEAD").stdout.strip(), head_before)
+
     def test_malformed_workers_json_is_named_error_not_traceback(self):
         clone = self.clone("malformed-workers")
         (clone / REL_WORKERS_JSON).write_text("{not json\n")

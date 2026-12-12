@@ -124,4 +124,23 @@ for spec in "extra-arg" "nonnumeric-run"; do
   [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
 done
 
+# Case 9 (#23828): a full 200-entry page (possible truncation), a
+# misshapen entry, and a misshapen GH_REPO are exit 2, never
+# "no existing issue".
+jq -n '[range(200) | {number: (1000 + .), state: "CLOSED", body: "unrelated"}]' >"$TMP/full.json"
+echo '[{"number": 9528, "state": "open", "body": "Breakage-ID: f846e6189265"}]' >"$TMP/lower.json"
+for spec in full lower badrepo; do
+  set +e
+  if [ "$spec" = "badrepo" ]; then
+    PATH="$TMP/bin:$PATH" FAKE_ISSUES_JSON="$TMP/none.json" \
+      GH_REPO="not-a-repo" BID=f846e6189265 RUN_ID=43392267205 \
+      bash "$SCRIPT" >/dev/null 2>&1
+  else
+    find_existing_env "$TMP/$spec.json" f846e6189265 43392267205 >/dev/null 2>&1
+  fi
+  code=$?
+  set -e
+  [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
+done
+
 echo "main-broken-find-existing.test: all tests passed"

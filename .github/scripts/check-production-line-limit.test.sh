@@ -276,4 +276,22 @@ if bash "$SCRIPT" "" >"$TMP/boundary.out" 2>&1; then
 fi
 echo "pass: bogus/empty roots and malformed command lines fail closed"
 
+# Non-regular sources (#23752): a symlinked over-limit .rs and a FIFO
+# .ts must fail closed, not be silently skipped by the -type f scans.
+gen "$TMP/link/pkgs/id/src/small.rs" 10
+gen "$TMP/link-target.rs" 3000
+ln -s "$TMP/link-target.rs" "$TMP/link/pkgs/id/src/big.rs"
+if bash "$SCRIPT" "$TMP/link" >"$TMP/link.out" 2>&1; then
+  echo "FAIL: guard accepted a symlinked over-limit .rs" >&2; exit 1
+fi
+grep -q "non-regular production source file" "$TMP/link.out"
+gen "$TMP/fifo/pkgs/id/src/small.rs" 10
+mkdir -p "$TMP/fifo/pm-stack/demo/src"
+mkfifo "$TMP/fifo/pm-stack/demo/src/big.ts"
+if timeout 10 bash "$SCRIPT" "$TMP/fifo" >"$TMP/fifo.out" 2>&1; then
+  echo "FAIL: guard accepted a FIFO .ts" >&2; exit 1
+fi
+grep -q "non-regular production source file" "$TMP/fifo.out"
+echo "pass: symlinked/FIFO production sources fail closed"
+
 echo "check-production-line-limit.test.sh: all contract tests passed"

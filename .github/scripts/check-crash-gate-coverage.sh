@@ -44,12 +44,30 @@ justfile="$repo_root/pkgs/id/justfile"
 
 excluded=(write_corpus write_corpus_identity)
 
+# Inputs must be regular files before anything opens them: a FIFO
+# justfile or crash source hangs the reader forever instead of
+# failing named.
+if [[ ! -f $justfile ]]; then
+  echo "::error::check-crash-gate-coverage: pkgs/id/justfile is missing or not a regular file — the guard cannot verify the partition."
+  exit 1
+fi
+crash_sources=("$crash_dir"/*.rs)
+for src in "${crash_sources[@]}"; do
+  if [[ ! -f $src ]]; then
+    echo "::error::check-crash-gate-coverage: crash source is missing or not a regular file: $src — refusing to assert coverage it did not check."
+    exit 1
+  fi
+done
+
 # --- split filters from the justfile recipes -------------------------------
 filters=()
 for recipe in crash-gate-sweep crash-gate-control crash-gate-ingest; do
   filter="$(
     awk -v header="^${recipe}:" '
       $0 ~ header { in_recipe = 1; next }
+      # Stop at the next recipe header: a split that lost its filter
+      # must fail named, not borrow the following recipe'\''s filter.
+      in_recipe && /^[A-Za-z_][A-Za-z0-9_-]*([[:space:]][^:]*)?:([^=]|$)/ { exit }
       in_recipe && /--include-ignored/ {
         for (i = 1; i <= NF; i++) {
           if ($i == "--include-ignored") { print $(i + 1); exit }
@@ -198,7 +216,7 @@ if ! ignored_raw="$(
       if (pending) drift(FILENAME " (end of file)")
       if (bad) exit 1
     }
-  ' "$crash_dir"/*.rs
+  ' "${crash_sources[@]}"
 )"; then
   echo "::error::check-crash-gate-coverage: enumeration of #[ignore]d tests failed (see above) — refusing to assert coverage it did not check."
   exit 1

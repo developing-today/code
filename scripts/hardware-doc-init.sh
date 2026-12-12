@@ -29,8 +29,33 @@ if [ "$#" -ne 0 ]; then
   exit 2
 fi
 
+# Env contract (#23822): unset means default; explicitly empty is a
+# usage error, never a request to clone the default repo into the
+# default directory.
+for _var in HARDWARE_DOC_URL HARDWARE_DOC_DIR_NAME REPO_ARCHIVE_ROOT; do
+  if [ -n "${!_var+x}" ] && [ -z "${!_var}" ]; then
+    printf 'hardware-doc-init: usage error: %s is set but empty\n' "$_var" >&2
+    exit 2
+  fi
+done
 REPO_URL="${HARDWARE_DOC_URL:-https://github.com/developing-today/hardware-doc.git}"
 DIR_NAME="${HARDWARE_DOC_DIR_NAME:-hardware-doc}"
+# DIR_NAME is a single directory name beside this repo, not a path:
+# traversal, separators, and option-like/padded values are refused.
+case "$DIR_NAME" in
+'' | . | .. | */* | -* | ' '* | *' ')
+  printf 'hardware-doc-init: usage error: HARDWARE_DOC_DIR_NAME must be a single directory name: %s\n' "$DIR_NAME" >&2
+  exit 2
+  ;;
+esac
+# An option-like URL would be parsed by git clone as a flag
+# (e.g. --upload-pack=...), not as the repository.
+case "$REPO_URL" in
+-* | ' '* | *' ')
+  printf 'hardware-doc-init: usage error: HARDWARE_DOC_URL must not be option-like or padded: %s\n' "$REPO_URL" >&2
+  exit 2
+  ;;
+esac
 LINK_REL="doc/hardware"
 
 c_red=$'\033[31m'
@@ -124,7 +149,7 @@ if [ -d "$TARGET/.git" ]; then
   fi
 elif [ ! -e "$TARGET" ]; then
   info "no $DIR_NAME beside this repo - cloning $REPO_URL"
-  if git clone "$REPO_URL" "$TARGET"; then
+  if git clone -- "$REPO_URL" "$TARGET"; then
     ok "cloned to $TARGET"
   else
     err "clone failed"

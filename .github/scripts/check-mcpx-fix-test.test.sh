@@ -130,4 +130,21 @@ printf 'README.md\n' >"$TMP/usage2.files"
 expect_usage "duplicate files-file" --title "fix: x" \
   --files-file "$TMP/usage.files" --files-file "$TMP/usage2.files"
 
+# 12. Required inputs (#23780): missing/blank title, missing
+#     body-file, and an empty files list fail open if accepted.
+expect_usage "missing title" --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files"
+expect_usage "empty title" --title "" --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files"
+expect_usage "blank title" --title "   " --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files"
+expect_usage "missing body-file" --title "fix: x" \
+  --files-file "$TMP/usage.files"
+: >"$TMP/empty.files"
+expect_usage "empty files-file" --title "fix: x" \
+  --body-file "$TMP/usage.body" --files-file "$TMP/empty.files"
+printf '\n  \n' >"$TMP/blank.files"
+expect_usage "all-blank files-file" --title "fix: x" \
+  --body-file "$TMP/usage.body" --files-file "$TMP/blank.files"
+
 echo "check-mcpx-fix-test.test.sh: all contract tests passed"

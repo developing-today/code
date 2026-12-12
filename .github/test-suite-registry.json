@@ -5589,6 +5589,44 @@
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "scripts.check-design-19585",
+      "paths": [
+        "scripts/check-design-19585.test.sh",
+        "scripts/check-design-19585.sh"
+      ],
+      "invocation": "bash scripts/check-design-19585.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-design-19585 contract tests (#23823)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23823
+      ],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: cited refs must be regular files (#23823). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.check-seat-scripts",
+      "paths": [
+        "scripts/muse/check-seat-scripts.test.sh",
+        "scripts/muse/check-seat-scripts.sh"
+      ],
+      "invocation": "bash scripts/muse/check-seat-scripts.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-seat-scripts contract tests (#23821)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23821
+      ],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: argument/hash boundary (#23821); the #19390 heal oracle inside the script is separately red on main (stale SB_SOCK grep). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "nixos.turso-mesh-snapshots",
       "paths": [
         "nixos/home/turso_mesh_verify_snapshots_test.py"
@@ -6697,6 +6735,45 @@
         22593
       ],
       "notes": "Synthetic Checklist browser scenario exercises the normal roc-wasm-app entry point. Its oracle reads the per-window Checklist operation log and selected ID before and after narrow to wide to narrow resize; two page sessions and cancel prove isolation and no duplicate write. Physical posture is outside this browser receipt."
+    },
+    {
+      "id": "model-deprecation-watch-sweep.contract",
+      "paths": [
+        "scripts/model-deprecation-watch-sweep.test.sh",
+        "scripts/model-deprecation-watch-sweep.sh"
+      ],
+      "invocation": "bash scripts/model-deprecation-watch-sweep.test.sh (hermetic stub curl; no network)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run model-deprecation sweep contract tests (#23792)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23792
+      ],
+      "notes": "Added by lane 0936-R-BE803 (#23792): the sweep previously exited 0 when every provider fetch failed, ignored arguments, and defaulted on an explicitly-empty MODEL_DEPRECATION_WATCH_DIR. The contract suite pins fail-closed exits; wired as an explicit scripts-test step in the same change. The registry records configuration, not an automatic coverage claim."
+    }
+,
+    {
+      "id": "check-design-14478.contract",
+      "paths": [
+        "scripts/check-design-14478.test.sh",
+        "scripts/check-design-14478.sh"
+      ],
+      "invocation": "bash scripts/check-design-14478.test.sh (hermetic fixture git repos)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-design-14478 contract tests (#23793)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23793
+      ],
+      "notes": "Added by lane 0936-R-BE803 (#23793): the scope guard previously ignored arguments and certified scope when origin/main did not resolve (the diff failure was masked inside a command substitution). The contract suite pins refusal paths; wired as an explicit scripts-test step in the same change. The registry records configuration, not an automatic coverage claim."
     }
   ],
   "waivers": []

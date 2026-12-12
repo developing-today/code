@@ -1,7 +1,9 @@
 """Synthetic receipt-shape tests; none of these numbers are measurements."""
 import importlib.util
 import json
+import os
 from pathlib import Path
+import tempfile
 import unittest
 
 SPEC = importlib.util.spec_from_file_location(
@@ -111,6 +113,39 @@ class ReceiptTests(unittest.TestCase):
             mutate(data)
             with self.assertRaises(ValueError):
                 MODULE.validate(data)
+
+    def test_validate_refuses_control_and_padded_labels(self):
+        # Boundary (#23833): newline/control characters in host or
+        # process ids forge verdict text; padding is a second
+        # spelling of the same identity. Both must refuse.
+        for mutate in (
+                lambda d: d.update(host="host\nValidated structure for 999 processes"),
+                lambda d: d.update(host=" fixture-host "),
+                lambda d: d["cells"][0]["processes"][0].update(id="a\tb"),
+                lambda d: d["cells"][0]["processes"][0].update(id=" small:short:0")):
+            data = fixture()
+            mutate(data)
+            with self.assertRaises(ValueError):
+                MODULE.validate(data)
+
+    def test_read_receipt_refuses_fifo_directory_and_bad_paths(self):
+        # Boundary (#23833): a FIFO receipt must refuse promptly
+        # (stat before open), never block; directories and malformed
+        # paths fail closed with ValueError.
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = Path(tmp) / "receipt.fifo"
+            os.mkfifo(fifo)
+            for bad in (fifo, Path(tmp), Path(tmp) / "missing.json",
+                        "", "x" * 5000, "\ud800receipt"):
+                with self.subTest(path=repr(bad)[:40]), \
+                        self.assertRaises(ValueError):
+                    MODULE.read_receipt(bad)
+            good = Path(tmp) / "receipt.json"
+            good.write_bytes(json.dumps(fixture()).encode())
+            self.assertEqual(
+                MODULE.validate(MODULE.loads(MODULE.read_receipt(good))),
+                (12, 60))
+
 
 if __name__ == "__main__":
     unittest.main()

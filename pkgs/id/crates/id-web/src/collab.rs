@@ -78,7 +78,7 @@ use id_grants::{Grant, GrantError, GrantId, GrantSet, GrantSetSnapshot, LoadErro
 use id_store::documents::{DocumentError, DocumentRef};
 use id_store::grant_authority::{identity_key, may_read_with_grants};
 use id_store::note_checkpoints::{
-    CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NotePolicyRecord,
+    CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NotePolicyRecord, NoteRole,
 };
 use id_store::notes::{AppliedNote, NoteRecord};
 use id_store::read_authority::{ReadDefaults, resolve_read};
@@ -799,6 +799,16 @@ impl CollabState {
             return false;
         };
         resolve_read(Some(&access), defaults).access == NoteAccess::Public
+    }
+
+    /// Whether `author` may append edits or checkpoints to `note`.
+    /// Unknown notes and every role below Write are denied.
+    pub async fn may_write_note(&self, note: Hash, author: AuthorKey) -> bool {
+        self.note_log
+            .lock()
+            .await
+            .effective_role(note, author, &self.note_group_roles)
+            .is_some_and(|role| role >= NoteRole::Write)
     }
 
     /// Get or create a document for editing.
@@ -1768,8 +1778,7 @@ async fn store_and_broadcast_cursor(
     effective_name
 }
 
-/// Check the per-note read boundary using the identity from the verified
-/// first-frame token. Anonymous sockets are admitted only for public notes.
+/// Check note read access for a verified identity or an anonymous public reader.
 async fn can_read_note_ws(
     collab: &CollabState,
     note: Hash,
@@ -1778,11 +1787,10 @@ async fn can_read_note_ws(
 ) -> bool {
     let defaults = ReadDefaults::none();
     match identity_client_id {
-        Some(client_id) => {
-            collab
-                .may_read_note(note, note_author_key_for_client(client_id), &defaults, now)
-                .await
-        }
+        Some(client_id) => match super::identity::IdentityStore::client_author_key(client_id) {
+            Some(author) => collab.may_read_note(note, author, &defaults, now).await,
+            None => false,
+        },
         None => collab.may_read_note_anonymously(note, &defaults).await,
     }
 }
@@ -1800,11 +1808,12 @@ async fn handle_collab_socket(
 
     tracing::info!("[collab] New connection for doc '{}' (page load)", doc_id,);
 
+    // Authenticate before resolving or hydrating note content. Filename
+    // sessions retain the legacy optional-auth behavior; note sessions
+    // fail closed unless the first frame carries a valid identity token.
     let (mut sender, mut receiver) = socket.split();
-
-    // Authenticate before loading a note head or creating a collaborative
-    // document. File sessions keep their existing anonymous behavior.
     let mut identity_client_id: Option<String> = None;
+    let mut caller_author: Option<AuthorKey> = None;
     let mut cached_display_name: Option<String> = None;
     let mut name_watcher: Option<tokio::sync::watch::Receiver<Option<String>>> = None;
     let mut buffered_msg: Option<CollabMessage> = None;
@@ -1814,8 +1823,11 @@ async fn handle_collab_socket(
 
     tokio::select! {
         maybe_msg = receiver.next() => {
-            if let Some(Ok(ws_msg)) = maybe_msg {
-                if let Some(data) = extract_binary(&ws_msg)
+            let Some(Ok(ws_msg)) = maybe_msg else {
+                tracing::debug!("[collab] Client disconnected before authentication");
+                return;
+            };
+            if let Some(data) = extract_binary(&ws_msg)
                     && let Some(decoded) = CollabMessage::decode(&data) {
                         match decoded {
                             CollabMessage::Auth { ref token } => {
@@ -1832,6 +1844,7 @@ async fn handle_collab_socket(
                                         tracing::warn!("[collab] Client disconnected during auth response");
                                         return;
                                     }
+                                    caller_author = super::identity::IdentityStore::client_author_key(&identity.client_id);
                                     cached_display_name = Some(display_name);
                                     identity_client_id = Some(identity.client_id);
                                 } else {
@@ -1843,10 +1856,6 @@ async fn handle_collab_socket(
                                 buffered_msg = Some(other);
                             }
                         }
-                    }
-            } else {
-                tracing::warn!("[collab] Client disconnected before first message");
-                return;
             }
         }
         () = &mut auth_deadline => {
@@ -1859,19 +1868,22 @@ async fn handle_collab_socket(
     // filename. Anything else is a filename — resolve to hash, then
     // load content, exactly as before.
     let note_session = parse_note_doc_id(&doc_id);
-    if let Some(note) = &note_session {
-        if !can_read_note_ws(
+    if let Some(note) = note_session {
+        let allowed = can_read_note_ws(
             &collab,
-            *note,
+            note,
             identity_client_id.as_deref(),
             unix_millis() / 1_000,
         )
-        .await
-        {
-            // Unknown and unauthorized notes have the same wire outcome.
-            // In particular, this runs before note_head_content, blob reads,
-            // or get_or_create_for_note can hydrate or expose note bytes.
-            let _ = sender.send(Message::Close(None)).await;
+        .await;
+        if !allowed {
+            // Unknown notes and unauthorized callers receive the same
+            // response, before note content is hydrated or a session exists.
+            let denied = CollabMessage::Error {
+                error: "note unavailable".to_owned(),
+            };
+            let _ = sender.send(Message::Binary(denied.encode().into())).await;
+            let _ = sender.close().await;
             return;
         }
     }
@@ -1954,6 +1966,25 @@ async fn handle_collab_socket(
 
     let mut rx = doc.broadcast.subscribe();
 
+    // The policy may have changed while the head blob was loading.
+    if let Some(note) = note_session
+        && !can_read_note_ws(
+            &collab,
+            note,
+            identity_client_id.as_deref(),
+            unix_millis() / 1_000,
+        )
+        .await
+    {
+        let denied = CollabMessage::Error {
+            error: "note unavailable".to_owned(),
+        };
+        let _ = sender.send(Message::Binary(denied.encode().into())).await;
+        let _ = sender.close().await;
+        doc.client_disconnected().await;
+        return;
+    }
+
     // Send initial document state (binary MessagePack)
     let init_msg = CollabMessage::Init {
         version: 0,
@@ -1975,6 +2006,25 @@ async fn handle_collab_socket(
         .is_err()
     {
         tracing::warn!("[collab] Client disconnected during init send");
+        doc.client_disconnected().await;
+        return;
+    }
+
+    // Recheck before catch-up because the preceding Init send yielded.
+    if let Some(note) = note_session
+        && !can_read_note_ws(
+            &collab,
+            note,
+            identity_client_id.as_deref(),
+            unix_millis() / 1_000,
+        )
+        .await
+    {
+        let denied = CollabMessage::Error {
+            error: "note unavailable".to_owned(),
+        };
+        let _ = sender.send(Message::Binary(denied.encode().into())).await;
+        let _ = sender.close().await;
         doc.client_disconnected().await;
         return;
     }
@@ -2071,12 +2121,35 @@ async fn handle_collab_socket(
     let client_id_for_cleanup: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
     let client_id_for_disconnect = Arc::clone(&client_id_for_cleanup);
 
-    // Spawn task to forward broadcasts to this client (binary)
+    // Spawn task to forward broadcasts to this client (binary). Note
+    // authorization is rechecked for every live frame so a revoked reader
+    // cannot keep receiving edits on an already-open socket.
     let doc_id_for_broadcast = doc_id.clone();
+    let collab_for_broadcast = Arc::clone(&collab);
+    let note_for_broadcast = note_session;
+    let author_for_broadcast = caller_author;
     let broadcast_task = tokio::spawn(async move {
         loop {
             match rx.recv().await {
                 Ok(msg) => {
+                    if let (Some(note), Some(author)) = (note_for_broadcast, author_for_broadcast)
+                        && !collab_for_broadcast
+                            .may_read_note(
+                                note,
+                                author,
+                                &ReadDefaults::none(),
+                                unix_millis() / 1_000,
+                            )
+                            .await
+                    {
+                        let denied = CollabMessage::Error {
+                            error: "note unavailable".to_owned(),
+                        };
+                        let mut sender = sender_for_broadcast.lock().await;
+                        let _ = sender.send(Message::Binary(denied.encode().into())).await;
+                        let _ = sender.close().await;
+                        break;
+                    }
                     let bytes = msg.encode();
                     let mut sender = sender_for_broadcast.lock().await;
                     if sender.send(Message::Binary(bytes.into())).await.is_err() {
@@ -2191,6 +2264,22 @@ async fn handle_collab_socket(
                             steps.len()
                         );
 
+                        let may_write = match (note_session, caller_author) {
+                            (Some(note), Some(author)) => collab.may_write_note(note, author).await,
+                            (Some(_), None) => false,
+                            (None, _) => true,
+                        };
+                        if !may_write {
+                            let error_msg = CollabMessage::Error {
+                                error: "not authorized to edit note".to_owned(),
+                            };
+                            let mut sender = sender.lock().await;
+                            let _ = sender
+                                .send(Message::Binary(error_msg.encode().into()))
+                                .await;
+                            continue;
+                        }
+
                         let new_version = match apply_steps(&doc, version, &steps, client_id).await {
                             Ok(version) => version,
                             Err(error) => {
@@ -2274,7 +2363,16 @@ async fn handle_collab_socket(
                                 .await;
                             continue;
                         };
-                        let author_key = identity_store.author_key();
+                        let Some(author_key) = caller_author else {
+                            let error_msg = CollabMessage::Error {
+                                error: "not authorized to publish note".to_owned(),
+                            };
+                            let mut sender = sender.lock().await;
+                            let _ = sender
+                                .send(Message::Binary(error_msg.encode().into()))
+                                .await;
+                            continue;
+                        };
                         let key = note_session_key(note);
                         match collab
                             .publish_note_checkpoint_text(&key, author_key, &text)
@@ -2421,6 +2519,7 @@ async fn handle_collab_socket(
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use id_store::note_checkpoints::{NoteGrant, NotePrincipal};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn test_try_apply_steps_concurrent_same_base_version() {
@@ -4206,13 +4305,21 @@ mod tests {
         assert!(!can_read_note_ws(&collab, note, None, GRANT_NOW).await);
         assert!(!can_read_note_ws(&collab, note, Some(client_id), GRANT_NOW).await);
 
-        let reader = note_author_key_for_client(client_id);
+        let reader = super::super::identity::IdentityStore::client_author_key(client_id).unwrap();
         collab
             .grant_note_access(owner, note_read_grant("ws-reader", owner, reader, note))
             .await
             .unwrap();
         assert!(can_read_note_ws(&collab, note, Some(client_id), GRANT_NOW).await);
-        assert!(!can_read_note_ws(&collab, Hash::from_bytes([99u8; 32]), Some(client_id), GRANT_NOW).await);
+        assert!(
+            !can_read_note_ws(
+                &collab,
+                Hash::from_bytes([99u8; 32]),
+                Some(client_id),
+                GRANT_NOW
+            )
+            .await
+        );
 
         let public = CollabState::new();
         let public_note = Hash::from_bytes([63u8; 32]);
@@ -4833,9 +4940,27 @@ mod tests {
         }
     }
 
+    async fn authenticate_wire_client(client: &mut WireClient, token: &str) {
+        use futures::SinkExt;
+        client
+            .send(tokio_tungstenite::tungstenite::Message::Binary(
+                CollabMessage::Auth {
+                    token: token.to_owned(),
+                }
+                .encode()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            next_collab_message(client).await,
+            CollabMessage::AuthOk { .. }
+        ));
+    }
+
     #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
     #[tokio::test]
-    async fn test_scoped_note_websocket_denies_before_init_and_allows_granted_reader() {
+    async fn test_note_websocket_authorizes_before_hydration_and_attributes_checkpoints() {
         use axum::Router;
         use futures::SinkExt;
         use iroh::endpoint::{Endpoint, RelayMode, presets};
@@ -4844,10 +4969,11 @@ mod tests {
         use iroh_gossip::net::Gossip;
         use tokio_tungstenite::tungstenite::Message as ClientMessage;
 
-        // Oracle: a scoped note closes for an authenticated ungranted
-        // principal and an unknown note with the same wire outcome, before
-        // any Init/Update content is sent. An explicit Read grant admits
-        // that same principal and exposes the note body.
+        // Oracle: unauthenticated and ungranted clients receive the same
+        // denial before Init and before a note document is created. Readers
+        // can hydrate but cannot edit or checkpoint, and an already-open
+        // reader is cut off after revocation. A granted writer's checkpoint
+        // is attributed to that caller, never the server key.
         let endpoint = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .bind()
@@ -4861,34 +4987,79 @@ mod tests {
             .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let tags = Arc::new(
-            id_store::tags::TagStore::init_in(&docs, "collab-note-read-gate-test", dir.path().join("meta"))
-                .await
-                .unwrap(),
+            id_store::tags::TagStore::init_in(
+                &docs,
+                "collab-note-auth-wire-test",
+                dir.path().join("meta"),
+            )
+            .await
+            .unwrap(),
         );
-        let mut state = crate::AppState::new(
+        let state = crate::AppState::new(
             store,
             None,
-            "collab-note-read-gate-test".to_owned(),
+            "collab-note-auth-wire-test".to_owned(),
             tags,
-            [8; 32],
+            [9; 32],
             dir.path().join(".identity.redb"),
         )
         .await
         .unwrap();
-        let owner: AuthorKey = [7u8; 32];
-        let note = Hash::from_bytes([64u8; 32]);
-        let content = DocumentRef::for_bytes("text/markdown", b"# Private checkpoint").unwrap();
-        let mut checkpoint_log = NoteCheckpoints::new();
-        checkpoint_log
-            .create_with_access(note, owner, content, NoteAccess::Scoped(vec![]))
+        let (_owner_token, owner_identity) = state
+            .identity
+            .register(Some("owner".to_owned()))
+            .await
             .unwrap();
-        let collab = CollabState::new().with_note_snapshot_path(dir.path().join(".note-checkpoints.json"));
-        collab.seed_note_events(checkpoint_log.events().to_vec()).await.unwrap();
-        state.store.blobs().add_bytes(b"# Private checkpoint".to_vec()).await.unwrap();
-        state.collab = Arc::new(collab);
-        let (token, identity) = state.identity.register(Some("reader".to_owned())).await.unwrap();
-        let reader = note_author_key_for_client(&identity.client_id);
-        let original_head = state.collab.note_head_content(note).await.unwrap();
+        let (reader_token, reader_identity) = state
+            .identity
+            .register(Some("reader".to_owned()))
+            .await
+            .unwrap();
+        let (writer_token, writer_identity) = state
+            .identity
+            .register(Some("writer".to_owned()))
+            .await
+            .unwrap();
+        let (stranger_token, _) = state
+            .identity
+            .register(Some("stranger".to_owned()))
+            .await
+            .unwrap();
+        let owner =
+            super::super::identity::IdentityStore::client_author_key(&owner_identity.client_id)
+                .unwrap();
+        let reader =
+            super::super::identity::IdentityStore::client_author_key(&reader_identity.client_id)
+                .unwrap();
+        let writer =
+            super::super::identity::IdentityStore::client_author_key(&writer_identity.client_id)
+                .unwrap();
+        let note = Hash::from_bytes([61u8; 32]);
+        let secret_text = "# Secret scoped note";
+        let secret = DocumentRef::for_bytes("text/markdown", secret_text.as_bytes()).unwrap();
+        state
+            .store
+            .blobs()
+            .add_bytes(secret_text.as_bytes().to_vec())
+            .await
+            .unwrap();
+        let access = NoteAccess::Scoped(vec![
+            NoteGrant {
+                principal: NotePrincipal::User(reader),
+                role: NoteRole::Read,
+            },
+            NoteGrant {
+                principal: NotePrincipal::User(writer),
+                role: NoteRole::Write,
+            },
+        ]);
+        let mut log = NoteCheckpoints::new();
+        log.create_with_access(note, owner, secret, access).unwrap();
+        state
+            .collab
+            .seed_note_events(log.events().to_vec())
+            .await
+            .unwrap();
         let app = Router::new()
             .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
             .with_state(state.clone());
@@ -4899,84 +5070,177 @@ mod tests {
         });
         let url = format!("ws://{addr}/ws/collab/{}", note_session_key(&note));
 
-        let (mut ungranted, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-        ungranted
-            .send(ClientMessage::Binary(
-                CollabMessage::Auth { token: token.clone() }.encode().into(),
-            ))
-            .await
-            .unwrap();
-        ungranted
+        let (mut anonymous, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        anonymous
             .send(ClientMessage::Binary(
                 CollabMessage::Steps {
                     version: 0,
-                    steps: vec![serde_json::json!({
-                        "stepType": "replace", "from": 0, "to": 0, "text": "unauthorized"
-                    })],
-                    client_id: 99,
+                    steps: vec![],
+                    client_id: 1,
                 }
                 .encode()
                 .into(),
             ))
             .await
             .unwrap();
-        ungranted
-            .send(ClientMessage::Binary(
-                CollabMessage::Checkpoint { text: "# Unauthorized checkpoint".to_owned() }
-                    .encode()
-                    .into(),
-            ))
-            .await
-            .unwrap();
-        assert!(matches!(wait_for_message(&mut ungranted, "auth_ok").await, CollabMessage::AuthOk { .. }));
-        let denied = tokio::time::timeout(std::time::Duration::from_secs(5), ungranted.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        assert!(matches!(denied, ClientMessage::Close(_)));
+        let anonymous_denial = next_collab_message(&mut anonymous).await;
         assert!(
-            state.collab.documents.read().await.is_empty(),
-            "a denied socket must not hydrate or create a note document",
+            matches!(anonymous_denial, CollabMessage::Error { ref error } if error == "note unavailable")
         );
-        assert_eq!(state.collab.note_head_content(note).await.unwrap(), original_head);
+        drop(anonymous);
+
+        let (mut stranger, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut stranger, &stranger_token).await;
+        let stranger_denial = next_collab_message(&mut stranger).await;
+        assert!(matches!(
+            stranger_denial,
+            CollabMessage::Error { ref error } if error == "note unavailable"
+        ));
+        assert!(
+            !state
+                .collab
+                .documents
+                .read()
+                .await
+                .contains_key(&note_session_key(&note)),
+            "denied callers must not create or hydrate a note session"
+        );
+        drop(stranger);
 
         let unknown_url = format!(
             "ws://{addr}/ws/collab/{}",
-            note_session_key(&Hash::from_bytes([65u8; 32]))
+            note_session_key(&Hash::from_bytes([62u8; 32]))
         );
-        let (mut unknown, _) = tokio_tungstenite::connect_async(&unknown_url).await.unwrap();
-        unknown
+        let (mut unknown, _) = tokio_tungstenite::connect_async(&unknown_url)
+            .await
+            .unwrap();
+        authenticate_wire_client(&mut unknown, &stranger_token).await;
+        assert!(matches!(
+            next_collab_message(&mut unknown).await,
+            CollabMessage::Error { ref error } if error == "note unavailable"
+        ));
+        drop(unknown);
+
+        let (mut reader_client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut reader_client, &reader_token).await;
+        let CollabMessage::Init { doc, .. } = wait_for_message(&mut reader_client, "init").await
+        else {
+            panic!("reader should receive Init");
+        };
+        assert_eq!(
+            super::super::routes::file_handlers::extract_plain_text(&doc),
+            "Secret scoped note"
+        );
+        reader_client
             .send(ClientMessage::Binary(
-                CollabMessage::Auth { token: token.clone() }.encode().into(),
+                CollabMessage::Steps {
+                    version: 0,
+                    steps: vec![serde_json::json!({"stepType": "replace", "from": 0, "to": 0})],
+                    client_id: 2,
+                }
+                .encode()
+                .into(),
             ))
             .await
             .unwrap();
-        assert!(matches!(wait_for_message(&mut unknown, "auth_ok").await, CollabMessage::AuthOk { .. }));
-        let unknown_outcome = tokio::time::timeout(std::time::Duration::from_secs(5), unknown.next())
+        assert!(matches!(
+            wait_for_message(&mut reader_client, "error").await,
+            CollabMessage::Error { .. }
+        ));
+        reader_client
+            .send(ClientMessage::Binary(
+                CollabMessage::Checkpoint {
+                    text: "# reader must not publish".to_owned(),
+                }
+                .encode()
+                .into(),
+            ))
             .await
-            .unwrap()
-            .unwrap()
             .unwrap();
-        assert!(matches!(unknown_outcome, ClientMessage::Close(_)));
-
+        assert!(matches!(
+            wait_for_message(&mut reader_client, "error").await,
+            CollabMessage::Error { .. }
+        ));
+        assert_eq!(
+            state.collab.note_events().await.len(),
+            2,
+            "reader attempts record no events"
+        );
+        assert!(
+            state
+                .collab
+                .may_read_note(note, owner, &ReadDefaults::none(), unix_millis() / 1_000)
+                .await,
+            "owner retains read access"
+        );
+        assert!(
+            state.collab.may_write_note(note, owner).await,
+            "owner retains write access"
+        );
         state
             .collab
-            .grant_note_access(owner, note_read_grant("ws-reader", owner, reader, note))
+            .set_note_access(
+                note,
+                owner,
+                NoteAccess::Scoped(vec![NoteGrant {
+                    principal: NotePrincipal::User(writer),
+                    role: NoteRole::Write,
+                }]),
+            )
             .await
             .unwrap();
-        let (mut granted, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-        granted
+
+        let (mut writer_client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut writer_client, &writer_token).await;
+        assert!(matches!(
+            wait_for_message(&mut writer_client, "init").await,
+            CollabMessage::Init { .. }
+        ));
+        writer_client
             .send(ClientMessage::Binary(
-                CollabMessage::Auth { token }.encode().into(),
+                CollabMessage::Steps {
+                    version: 0,
+                    steps: vec![serde_json::json!({"stepType": "replace", "from": 0, "to": 0})],
+                    client_id: 3,
+                }
+                .encode()
+                .into(),
             ))
             .await
             .unwrap();
-        assert!(matches!(wait_for_message(&mut granted, "auth_ok").await, CollabMessage::AuthOk { .. }));
-        let CollabMessage::Init { doc, .. } = wait_for_message(&mut granted, "init").await else {
-            panic!("granted reader must receive the initialized note");
-        };
-        assert!(serde_json::to_string(&doc).unwrap().contains("Private"));
+        assert!(matches!(
+            wait_for_message(&mut writer_client, "ack").await,
+            CollabMessage::Ack { version: 1 }
+        ));
+        assert!(
+            matches!(
+                next_collab_message(&mut reader_client).await,
+                CollabMessage::Error { ref error } if error == "note unavailable"
+            ),
+            "an open reader socket is closed when its grant is revoked"
+        );
+        writer_client
+            .send(ClientMessage::Binary(
+                CollabMessage::Checkpoint {
+                    text: "# writer checkpoint".to_owned(),
+                }
+                .encode()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(
+            wait_for_message(&mut writer_client, "checkpointed").await,
+            CollabMessage::Checkpointed { .. }
+        ));
+        let events = state.collab.note_events().await;
+        let revision = events.last().unwrap();
+        assert_eq!(
+            revision.author, writer,
+            "the caller, not the server, signs the checkpoint"
+        );
+        assert_ne!(revision.author, state.identity.author_key());
+
         server.abort();
     }
 
@@ -5028,8 +5292,36 @@ mod tests {
         .unwrap();
         let snapshot_path = dir.path().join(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
         state.collab = Arc::new(CollabState::new().with_note_snapshot_path(snapshot_path));
+        let (wire_token, wire_identity) = state
+            .identity
+            .register(Some("wire-editor".to_owned()))
+            .await
+            .unwrap();
 
         let note = Hash::from_bytes([42u8; 32]);
+        let initial_text = "# Wire note\n";
+        state
+            .store
+            .blobs()
+            .add_bytes(initial_text.as_bytes().to_vec())
+            .await
+            .unwrap();
+        let mut note_log = NoteCheckpoints::new();
+        let wire_author =
+            super::super::identity::IdentityStore::client_author_key(&wire_identity.client_id)
+                .unwrap();
+        note_log
+            .create(
+                note,
+                wire_author,
+                DocumentRef::for_bytes("text/markdown", initial_text.as_bytes()).unwrap(),
+            )
+            .unwrap();
+        state
+            .collab
+            .seed_note_events(note_log.events().to_vec())
+            .await
+            .unwrap();
         let doc = state
             .collab
             .get_or_create_for_note(&note, "", Some(b"# Wire note\n"), Some("wire.md"))
@@ -5046,6 +5338,7 @@ mod tests {
 
         // A opens the note and publishes its first step before B joins.
         let (mut a, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut a, &wire_token).await;
         a.send(ClientMessage::Binary(
             CollabMessage::Steps {
                 version: 0,
@@ -5071,6 +5364,7 @@ mod tests {
         // B's first frame is a stale version probe. Its socket sends
         // Init and the catch-up Update before rejecting that probe.
         let (mut b, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut b, &wire_token).await;
         b.send(ClientMessage::Binary(
             CollabMessage::Steps {
                 version: 999,
@@ -5172,7 +5466,13 @@ mod tests {
             .unwrap()
             .expect("A's updated note was checkpointed");
         assert_eq!(record.heads.len(), 1);
-        assert_eq!(record.revisions[0].content, expected_content);
+        assert_eq!(
+            record
+                .revision(record.heads.first().unwrap())
+                .unwrap()
+                .content,
+            expected_content
+        );
 
         server.abort();
     }
@@ -5225,6 +5525,11 @@ mod tests {
         // ProseMirror document.
         let snapshot_path = dir.path().join(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
         state.collab = Arc::new(CollabState::new().with_note_snapshot_path(snapshot_path.clone()));
+        let (wire_token, _) = state
+            .identity
+            .register(Some("wire-editor".to_owned()))
+            .await
+            .unwrap();
 
         let app = Router::new()
             .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
@@ -5236,13 +5541,25 @@ mod tests {
         });
 
         let note = Hash::from_bytes([41u8; 32]);
+        let empty_content = DocumentRef::for_bytes("text/markdown", b"").unwrap();
+        state.store.blobs().add_bytes(Vec::new()).await.unwrap();
+        let mut initial_log = NoteCheckpoints::new();
+        initial_log
+            .create(note, state.identity.author_key(), empty_content)
+            .unwrap();
+        state
+            .collab
+            .seed_note_events(initial_log.events().to_vec())
+            .await
+            .unwrap();
         let mut url = format!("ws://{addr}/ws/collab/{}", note_session_key(&note));
 
         // First session: connect, edit (steps), checkpoint the live
         // text, disconnect.
         let (mut client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
-        // A non-auth first frame ends the auth wait immediately; the
-        // step batch is buffered and acked after Init.
+        authenticate_wire_client(&mut client, &wire_token).await;
+        // A non-auth first frame ends the post-auth wait immediately;
+        // the step batch is buffered and acked after Init.
         let steps = CollabMessage::Steps {
             version: 0,
             steps: vec![serde_json::json!({"stepType": "replace", "from": 0, "to": 0})],
@@ -5278,11 +5595,10 @@ mod tests {
         assert_eq!(head.len(), 64, "head is a hex hash: {head}");
         drop(client);
 
-        // Exactly one durable event exists: the client-driven
-        // checkpoint. Publication already happened, synchronously,
-        // before the Checkpointed reply.
+        // The note-create event and client-driven checkpoint are both
+        // durable before the Checkpointed reply.
         let events = state.collab.note_events().await;
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 1);
 
         // A new process rebuilds the durable log from its snapshot. The
@@ -5309,6 +5625,7 @@ mod tests {
         // heading parses as a heading and its plain text drops the
         // `#` marker.
         let (mut client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut client, &wire_token).await;
         let init = wait_for_message(&mut client, "init").await;
         let CollabMessage::Init { doc, .. } = init else {
             panic!("expected Init for the reopened note session");
@@ -5328,12 +5645,12 @@ mod tests {
         assert!(matches!(done, CollabMessage::Checkpointed { .. }));
         drop(client);
         let events_after_restart = state.collab.note_events().await;
-        assert_eq!(events_after_restart.len(), 2);
+        assert_eq!(events_after_restart.len(), 3);
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 1);
-        let id_store::notes::NoteOp::Revise { parents, .. } = &events_after_restart[1].op else {
+        let id_store::notes::NoteOp::Revise { parents, .. } = &events_after_restart[2].op else {
             panic!("post-restart checkpoint must be a revision");
         };
-        assert_eq!(parents, &vec![Hash::from_bytes([41u8; 32])]);
+        assert_eq!(parents, &vec![events_after_restart[1].id]);
 
         // Concurrent/offline branches remain separate. A wire save from
         // that state is refused until an explicit merge is made through
@@ -5368,6 +5685,7 @@ mod tests {
             .unwrap();
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 2);
         let (mut client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        authenticate_wire_client(&mut client, &wire_token).await;
         let _ = wait_for_message(&mut client, "init").await;
         client
             .send(ClientMessage::Binary(
@@ -5382,7 +5700,7 @@ mod tests {
         let refused = wait_for_message(&mut client, "error").await;
         assert!(matches!(refused, CollabMessage::Error { .. }));
         drop(client);
-        assert_eq!(state.collab.note_events().await.len(), 4);
+        assert_eq!(state.collab.note_events().await.len(), 5);
         assert_eq!(state.collab.note_heads(note).await.unwrap().len(), 2);
         let merge_id = Hash::from_bytes([53u8; 32]);
         let merged = forked_log

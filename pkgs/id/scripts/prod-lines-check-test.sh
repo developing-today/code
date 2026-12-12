@@ -143,4 +143,48 @@ if PROD_LINES_ROOT="$tmp/empty" bash "$script" >"$out" 2>&1; then
   exit 1
 fi
 
+# Boundary (#23761): FIFO .rs refused by name, a symlinked src dir
+# hiding .rs files refused, explicitly-empty seam env refused.
+reset_tree
+write_small src
+mkfifo "$tmp/src/fifo.rs"
+check_fail 2500 'FIFO .rs refused' 'src/fifo.rs is not a regular file'
+reset_tree
+write_small src
+mkdir -p "$tmp/elsewhere"
+printf 'pub fn hidden() {}\n' >"$tmp/elsewhere/hidden.rs"
+ln -s "$tmp/elsewhere" "$tmp/src/linked"
+check_fail 2500 'symlinked src dir refused' 'symlinked directory src/linked contains .rs files'
+reset_tree
+write_small src
+if PROD_LINES_ROOT= bash "$script" >"$out" 2>&1; then
+  echo "unexpected success: empty PROD_LINES_ROOT defaulted" >&2; exit 1
+fi
+grep -q 'PROD_LINES_ROOT must not be empty' "$out" || { cat "$out" >&2; exit 1; }
+if PROD_LINES_ROOT="$tmp" PROD_LINES_LIMIT= bash "$script" >"$out" 2>&1; then
+  echo "unexpected success: empty PROD_LINES_LIMIT defaulted" >&2; exit 1
+fi
+grep -q 'PROD_LINES_LIMIT must not be empty' "$out" || { cat "$out" >&2; exit 1; }
+echo "pass: explicitly-empty seam env refused"
+
+# Failed find (#23799): a find that errors mid-scan (unreadable subtree)
+# must refuse, not pass on the partial listing. Stub find prints one
+# real file then exits 1, for both the symlink and .rs listings.
+reset_tree
+write_small src
+mkdir -p "$tmp/stubbin"
+{
+  echo '#!/bin/sh'
+  echo "printf '%s\\0' \"$tmp/src/lib.rs\""
+  echo 'echo "find: permission denied" >&2'
+  echo 'exit 1'
+} >"$tmp/stubbin/find"
+chmod +x "$tmp/stubbin/find"
+if PATH="$tmp/stubbin:$PATH" PROD_LINES_ROOT="$tmp" bash "$script" >"$out" 2>&1; then
+  echo "unexpected success: failed find passed on a partial scan" >&2
+  exit 1
+fi
+grep -q 'refusing to certify a partial scan' "$out" || { cat "$out" >&2; exit 1; }
+echo "pass: failed find refused, not a partial-scan pass"
+
 echo "prod-lines-check tests passed"

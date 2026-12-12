@@ -68,7 +68,8 @@ tier = 1
 # #22048 slice: declaration.rs property test proves suspended declarations
 # expire absolutely, retain immutable audit records, and cannot resume after
 # tick marks them stale. A live replacement also supersedes its suspended
-# predecessor without changing the filed audit record. Heartbeat/session TTL
+# predecessor without changing the filed audit record. Same-epoch activation
+# also remembers the latest live version after withdrawal. Heartbeat/session TTL
 # and persistent deployment remain.
 status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
@@ -320,9 +321,9 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts"]
+sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts", "pkgs/id/hosted-worker/test/three-store-equivalence.test.ts", "pkgs/id/hosted-worker/test/three-store-remainder.test.ts"]
 depends_on = "signed inputs, bounded waiting policy, fixed clock and finite causal cut"
-evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
+evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. Continued on #22076: PR #23217 pinned the policy snapshot and visible projection in the shared fixture (cargo bridge_fixtures and node bridge-store suites pass); PR #23561 added the D1 store as third oracle over the identical signed bytes plus the loopback trace (interrupted batch, reordered note, duplicate reply, repeated transfer); the remainder suite pins the sync-layer limbs — a resume watermark never implies a server receipt, an unauthenticated pull is denied, and unsupported envelope formats (header version other than 1, foreign domain tag) are explicitly flagged as malformed refusals on both hosted stores. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
 unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"
 issues = [22076]
 

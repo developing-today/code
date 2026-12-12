@@ -46,9 +46,42 @@ case "$BID" in
   exit 2
   ;;
 esac
+case "$GH_REPO" in
+*[!A-Za-z0-9_./-]* | /* | */ | *//* | *.*/* | */.*)
+  echo "main-broken-find-existing: usage error: GH_REPO must be owner/name, got: $GH_REPO" >&2
+  exit 2
+  ;;
+*/*/*)
+  echo "main-broken-find-existing: usage error: GH_REPO must be owner/name, got: $GH_REPO" >&2
+  exit 2
+  ;;
+*/*) ;;
+*)
+  echo "main-broken-find-existing: usage error: GH_REPO must be owner/name, got: $GH_REPO" >&2
+  exit 2
+  ;;
+esac
 
 issues=$(gh issue list --repo "$GH_REPO" --state all --label main-broken \
   --limit 200 --json number,state,body)
+# A misshapen list must never read as "no existing issue" (#23828):
+# an entry whose state is not OPEN/CLOSED would silently never match
+# and the watcher would file a duplicate.
+if ! printf '%s' "$issues" | jq -e \
+  'type == "array" and all(.[]; type == "object"
+     and (.number | type == "number")
+     and (.state == "OPEN" or .state == "CLOSED")
+     and ((.body // "") | type == "string"))' >/dev/null; then
+  echo "main-broken-find-existing: issue list is misshapen; refusing to certify no existing issue" >&2
+  exit 2
+fi
+# A full page means the set may continue past the limit: the match
+# that suppresses a duplicate filing (or a higher-priority match)
+# could sit beyond it, so absence is unprovable (#23828, #9546).
+if [ "$(printf '%s' "$issues" | jq 'length')" -ge 200 ]; then
+  echo "main-broken-find-existing: 200 main-broken issues returned (the list limit); the set may be truncated, refusing to certify no existing issue" >&2
+  exit 2
+fi
 printf '%s' "$issues" | jq -r --arg bid "$BID" --arg run "/actions/runs/$RUN_ID" '
   # Whole-token match: the needle must not be flanked by a token
   # character (for the run URL, a following digit would make it a

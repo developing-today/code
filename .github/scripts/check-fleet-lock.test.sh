@@ -69,6 +69,31 @@ else
   echo "ok: a missing manifest fails"
 fi
 
+# Boundary (#23685): extra/empty arguments refuse instead of silently
+# certifying the first or default manifest.
+if bash "$CHECK" "$MANIFEST" EXTRA >/dev/null 2>&1; then
+  note_fail "an extra argument should fail"
+else
+  echo "ok: an extra argument fails"
+fi
+if bash "$CHECK" "" >/dev/null 2>&1; then
+  note_fail "an empty MANIFEST argument should fail"
+else
+  echo "ok: an empty MANIFEST argument fails"
+fi
+
+# Option-like MANIFEST (#23800) is a usage error (exit 2), not a
+# "manifest not found" lock failure (exit 1).
+rc=0
+out=$(bash "$CHECK" --help 2>&1) || rc=$?
+if [ "$rc" -ne 2 ]; then
+  note_fail "an option-like MANIFEST should exit 2 (usage error), got $rc"
+elif ! printf '%s' "$out" | grep -qF 'option-like'; then
+  note_fail "the option-like failure should name the argument shape"
+else
+  echo "ok: an option-like MANIFEST is a usage error (exit 2)"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-lock.test: $failures failure(s)"
   exit 1

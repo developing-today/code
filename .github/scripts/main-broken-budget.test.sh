@@ -250,4 +250,20 @@ set -e
 [ "$code" -eq 2 ] || fail "s8: an extra argument should exit 2 (got $code)"
 [ "$(labelled "$TMP/s8.json")" = "" ] || fail "s8: an extra argument must not label"
 
+# --- Scenario 9 (#23778): explicitly-empty DRY_RUN is a usage -----
+# --- error, never a silent live run --------------------------------
+{
+  mkissue 18 "main-broken,queue/queued"
+} | jq -s '.' >"$TMP/s9.json"
+set +e
+PATH="$TMP/bin:$PATH" FAKE_STATE="$TMP/s9.json" \
+  GH_REPO=developing-today/code DRY_RUN= \
+  bash "$SCRIPT" >/dev/null 2>&1
+code=$?
+set -e
+[ "$code" -eq 2 ] || fail "s9: DRY_RUN= (empty) should exit 2 (got $code)"
+[ "$(labelled "$TMP/s9.json")" = "" ] || fail "s9: empty DRY_RUN must not label"
+count=$(jq '[.[] | .comments | length] | add' "$TMP/s9.json")
+[ "$count" = "0" ] || fail "s9: empty DRY_RUN must not comment"
+
 echo "main-broken-budget.test: all tests passed"
