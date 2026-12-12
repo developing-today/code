@@ -52,6 +52,32 @@ test("replay only verified solutions for the current beacon, without awarding du
   assert.equal((await h.read()).members[0].turns,3);
 });
 
+test("cabin guestbooks cap unique greetings, allow retraction and clear departed names",async t=>{
+  const h=dock(t);
+  await h.act(alice,join);
+  const sign=kind=>({op:"stamp",to:1,kind});
+  await h.act(alice,sign(0),409);
+  await h.act(alice,{op:"clearbook"},409);
+  for(let i=0;i<7;i++) {
+    const visitor="v"+i;
+    await h.act(visitor,join);
+    await h.act(visitor,sign(0));
+  }
+  const read=async()=> (await h.read()).members[0].book;
+  assert.deepEqual((await read()).map(e=>e.id),[8,7,6,5,4,3]);
+  await h.act("v0",sign(3),409);
+  await h.act("v1",sign(0),409);
+  await h.act("v1",sign(4),400);
+  await h.act("v1",sign(1));
+  assert.deepEqual((await read())[0],{id:3,kind:1});
+  assert.equal((await read()).length,6);
+  await h.act("v1",sign(3));
+  await h.act("v2",{op:"leave"});
+  assert.deepEqual((await read()).map(e=>e.id),[8,7,6,5]);
+  await h.act(alice,{op:"clearbook"});
+  assert.deepEqual(await read(),[]);
+});
+
 test("an offer reserves inventory once, only one acceptance transfers it and observers see no account or cargo",async t=>{
   const h = dock(t);
   await h.act(alice,join);

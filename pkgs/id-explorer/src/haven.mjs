@@ -17,7 +17,7 @@ const specs = {
   join:{pet:item}, leave:{}, donate:{good:item}, gather:{good:item},
   decorate:{decor:n=>item(n)||n===3,pet:item},
   offer:{give:item,want:item}, cancel:{}, trade:{to:seat}, gift:{to:seat,good:item},
-  wave:{to:seat},
+  wave:{to:seat}, stamp:{to:seat,kind:n=>item(n)||n===3}, clearbook:{},
   relay:{board:n=>seat(n)&&n<=lastBoard,moves:s=>typeof s==="string"&&/^[0-9a-z]{1,150}$/.test(s)},
 };
 
@@ -66,6 +66,10 @@ function recharge(p,now) {
 }
 const needed = s => 2+Math.min(4,Math.floor(s.lit/3));
 
+function vacate(s,member) {
+  s.members=s.members.filter(p=>p!==member);
+  for (const p of s.members) if (p.book) p.book=p.book.filter(entry=>entry.id!==member.id);
+}
 function apply(s,owner,o,now) {
   requireAction(o.version===s.version,"The dock changed. Check the latest offers and try again.");
   let me=s.members.find(p=>p.owner===owner);
@@ -80,7 +84,7 @@ function apply(s,owner,o,now) {
     if (s.members.length===capacity) {
       const oldest=s.members.reduce((a,b)=>a.active<=b.active ? a : b);
       requireAction(now-oldest.active>=30*86_400_000,"This dock is full. Try another dock.");
-      s.members.splice(s.members.indexOf(oldest),1);
+      vacate(s,oldest);
     }
     me={owner,id:++s.serial,pet:o.pet,decor:0,energy:reserve,at:now,stars:0,stock:[1,1,1],offer:null,active:now};
     s.members.push(me);
@@ -137,6 +141,19 @@ function apply(s,owner,o,now) {
       tell("lit relay "+o.board+" in "+game.turns+" turns.");
       break;
     }
+    case "stamp": {
+      const entries=other.book??[];
+      const existing=entries.find(entry=>entry.id===me.id);
+      requireAction(existing?.kind!==o.kind && (existing || o.kind!==3),"Choose a new greeting.");
+      other.book=entries.filter(entry=>entry.id!==me.id);
+      if (o.kind!==3) other.book.unshift({id:me.id,kind:o.kind});
+      other.book=other.book.slice(0,6);
+      break;
+    }
+    case "clearbook":
+      requireAction(me.book?.length,"Your guestbook is empty.");
+      me.book=[];
+      break;
     case "wave":
       tell("waved to "+callSign(other.id)+".");
       break;
@@ -169,7 +186,7 @@ function apply(s,owner,o,now) {
       break;
     }
     case "leave":
-      s.members=s.members.filter(p=>p!==me);
+      vacate(s,me);
       s.departures.unshift({owner,until:now+10*interval});
       s.departures=s.departures.filter(p=>p.until>now).slice(0,capacity);
       tell("left the dock.");
@@ -199,7 +216,8 @@ export function dockFrame(storage,owner,order,now) {
       }
       return reply({version:s.version,signedIn:!!owner,capacity,me,lit:s.lit,progress:s.progress,
         board:1+s.lit%lastBoard,need:needed(s),events:s.events,
-        members:s.members.map(({id,pet,decor,stars,offer,active,relay})=>({
+        members:s.members.map(({id,pet,decor,stars,offer,active,relay,book=[]})=>({
+          book,
           turns:relay?.round===s.lit?relay.moves:null,
           id,name:callSign(id),pet,decor,stars,offer,recent:now-active<5*interval,
         }))});

@@ -187,6 +187,33 @@ export function setupDock(pets,goods) {
         left.append(home);
       }
     }
+    if (current) {
+      const book=panel("Cabin guestbook");
+      const greetings=["Beautiful cabin!","Thanks for trading!","Let’s light the beacon!"];
+      const pages=el("ul");
+      pages.id="greetings";
+      for (const entry of current.book) {
+        const visitor=members.find(p=>p.id===entry.id);
+        if (!visitor) continue;
+        const line=el("li",null,"postcard card"+entry.kind);
+        line.append(el("b",greetings[entry.kind]),el("small",visitor.name));
+        pages.append(line);
+      }
+      book.append(pages.children.length?pages:note("Visitors can leave a greeting here, even when the owner is away."));
+      if (me && away) {
+        const mine=current.book.find(e=>e.id===me.id);
+        const send=kind=>request({op:"stamp",to:current.id,kind});
+        book.append(note("One public greeting per visitor. The six most recent stay on display."),
+          group(choose("Greeting","greeting",greetings,mine?.kind??0),
+            button(mine?"Change greeting":"Sign guestbook","stamp",()=>send(choice("greeting")))));
+        if (mine) book.append(button("Remove mine","retract",()=>send(3)));
+      } else if (me && pages.children.length) {
+        book.append(button("Clear guestbook","clear-book",()=>{
+          if (confirm("Clear all greetings in your cabin?")) request({op:"clearbook"});
+        }));
+      }
+      left.append(book);
+    }
     const build=panel("Beacon "+(lit+1)+" · "+lit+" lit");
     build.append(note("Fill all three bars together. Each finished beacon opens the next round."));
     if (me) build.append(note("Energy "+me.energy+"/6 · One charge per minute. Gather one supply per charge. Solo cargo stays on your ship."));
@@ -255,7 +282,16 @@ export function setupDock(pets,goods) {
     for (const event of events) feed.append(el("li",event.text+" · "+new Date(event.at).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})));
     news.append(events.length?feed:note("Visits, trades and contributions will appear here."));
     right.append(news);
-    harbor.replaceChildren(layout);
+    const jumps=el("div",null,"jumps");
+    for (const [key,label,section] of [["crew","Neighbors",list],["give","Beacon",build],["play","Puzzle",relay],["trade","Trade",market],["news","Journal",news]]) {
+      const title=section.querySelector("h2");
+      title.tabIndex=-1;
+      jumps.append(button(label,"jump-"+key,()=>{
+        title.focus({preventScroll:true});
+        section.scrollIntoView({block:"start"});
+      }));
+    }
+    harbor.replaceChildren(jumps,layout);
     if (me) {
       const leave=button("Leave dock","leave",()=>{
         if (confirm("Give up this berth, stars, stock and any reserved offer? You can rejoin in ten minutes. Public events remain.")) request({op:"leave"});

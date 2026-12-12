@@ -63,6 +63,16 @@ summary{line-height:1.8}
 .elsewhere span{display:block;font-weight:450}
 footer{padding:16px 0 32px;font-size:.87rem;color:var(--mute)}
 #community{margin-top:18px}
+.jumps{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
+.jumps button{padding:6px 11px;font-size:.88rem}
+#community section{scroll-margin-top:12px}
+.postcard{padding:12px 14px;margin:8px 0;border-radius:10px;background:#28335a;border-left:4px solid currentColor;color:var(--mint)}
+.postcard b,.postcard small{display:block}
+.postcard small{color:var(--mute)}
+.card1{color:var(--sun)}
+.card2{color:#d6b3ff}
+#greeting{max-width:100%}
+#community .offer label{max-width:100%}
 .actions a{display:inline-flex;align-items:center;min-height:44px;padding:4px}
 .offer{margin-top:12px}
 .offer label{display:flex;flex-direction:column;font-size:.86rem;color:var(--mute)}

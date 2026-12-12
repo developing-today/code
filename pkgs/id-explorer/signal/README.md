@@ -4,7 +4,9 @@ Light every relay by tapping tiles to turn the wires clockwise. The gold star su
 
 The default board is a three-turn introduction. Boards 4, 11 and 22 introduce larger fields up to 6 × 6. Send a starting board to another player with **Copy challenge link**. **Play today’s relay** selects the same board worldwide from the current UTC day. The last 96 solved boards keep their personal best turn counts in this browser when storage works. Undo retains up to 1,024 actions. Restart discards the current run.
 
-A link such as `/try/signal/?dock=3&board=314` identifies the dock (1–16) and starting puzzle (1–999999). Invalid values revert independently to 1. No player name, score or current progress travels in the link. Players solve the same challenge independently. Scores are local and self-reported.
+A link such as `/try/signal/?dock=3&board=314` identifies the dock (1–16) and starting puzzle (1–999999). Invalid values revert independently to 1. No player name, score or current progress travels in the link. Players solve the same challenge independently. Normal challenges keep scores local.
+
+For a crew competition, open **Play Signal Loom** inside a shared Drift Haven dock. Residents can explicitly post a completed solution up to 150 turns long. The Worker replays it, records the best valid turn count for that resident and awards a star once per beacon. The dock shows the top five. Lighting the beacon changes the board. Posting is optional and ordinary challenge links omit the competition flag.
 
 ## Generation
 
