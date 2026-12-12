@@ -200,12 +200,32 @@ if [ "$#" -gt 0 ]; then
     if [ "$(classify "$f")" = action ]; then ACTIONS+=("$f"); else WORKFLOWS+=("$f"); fi
   done
 else
+  # Discovery must not pass vacuously: missing roots or an empty
+  # discovered set mean the gate scanned nothing, and a discovered
+  # non-regular file (FIFO, directory) must be refused before the
+  # linter opens it, exactly like an explicit argument.
+  for root in .github/workflows .github/actions; do
+    if [ ! -d "$root" ]; then
+      echo "check-workflows: discovery root is missing or not a directory: $root" >&2
+      exit 1
+    fi
+  done
   while IFS= read -r f; do WORKFLOWS+=("$f"); done < <(
     find .github/workflows -maxdepth 1 \( -name '*.yml' -o -name '*.yaml' \) | sort
   )
   while IFS= read -r f; do ACTIONS+=("$f"); done < <(
     find .github/actions -name 'action.yml' -o -name 'action.yaml' | sort
   )
+  if [ "${#WORKFLOWS[@]}" -eq 0 ] && [ "${#ACTIONS[@]}" -eq 0 ]; then
+    echo "check-workflows: no workflow or action files discovered — refusing to pass vacuously" >&2
+    exit 1
+  fi
+  for f in "${WORKFLOWS[@]}" "${ACTIONS[@]}"; do
+    if [ ! -f "$f" ]; then
+      echo "check-workflows: discovered file is not a regular file: $f" >&2
+      exit 1
+    fi
+  done
 fi
 
 status=0

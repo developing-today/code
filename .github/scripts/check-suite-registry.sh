@@ -111,6 +111,16 @@ for i, s in enumerate(suites):
         shape_errors.append(
             f"{where}: paths must be a non-empty list of relative paths")
     check_str_fields(s, ["invocation", "status", "waiver"], where)
+    # A typo'd status must not exempt the suite from the venue check
+    # below, which runs only for "mapped" (#23791): the value set is
+    # closed, and a missing status is the same silent exemption.
+    if s.get("status") not in ("mapped", "uncovered", "uncovered-in-fact"):
+        shape_errors.append(
+            f"{where}: status must be mapped, uncovered or "
+            f"uncovered-in-fact, got {s.get('status')!r}")
+    if "waiver" in s and s["waiver"] is not None \
+            and not nonempty_str(s["waiver"]):
+        shape_errors.append(f"{where}: waiver must be a non-empty reason")
     venue = s.get("venue")
     if venue is not None:
         if not isinstance(venue, dict):
@@ -130,8 +140,10 @@ for i, e in enumerate(excluded):
     if not isinstance(e, dict) or not rel_path_ok(e.get("path")):
         shape_errors.append(
             f"excluded_suites[{i}]: path must be a relative path string")
-    elif "reason" in e and not isinstance(e["reason"], str):
-        shape_errors.append(f"excluded_suites[{i}]: reason must be a string")
+    elif not nonempty_str(e.get("reason")):
+        # An exclusion without a reason is a silent exemption (#23791).
+        shape_errors.append(
+            f"excluded_suites[{i}]: reason must be a non-empty string")
 
 waivers = reg.get("waivers", [])
 if not isinstance(waivers, list):
@@ -145,6 +157,10 @@ for i, w in enumerate(waivers):
     if not nonempty_str(w.get("suite")) and not nonempty_str(w.get("path")):
         shape_errors.append(
             f"waivers[{i}]: must name a suite or a path")
+    if not nonempty_str(w.get("reason")):
+        # A waiver without a reason is a silent exemption (#23791).
+        shape_errors.append(
+            f"waivers[{i}]: reason must be a non-empty string")
 
 scope = reg.get("scope")
 boundaries = scope.get("boundaries") if isinstance(scope, dict) else None

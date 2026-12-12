@@ -174,6 +174,12 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   -h | --help)
+    # Help must be the whole command line (#23808).
+    if [[ $# -ne 1 ]]; then
+      echo "::error::--help takes no other arguments." >&2
+      usage >&2
+      exit 2
+    fi
     usage
     exit 0
     ;;
@@ -211,9 +217,33 @@ if [[ ${#configs[@]} -gt 0 ]]; then
       echo "::error::Specified config file does not exist: $cfg" >&2
       exit 2
     fi
-    resolved_configs+=("$cfg")
+    # Dedup explicit configs (#23808): searching the same file twice
+    # inflates the violation count.
+    already=0
+    for existing in "${resolved_configs[@]}"; do
+      if [[ $existing == "$cfg" ]]; then
+        already=1
+        break
+      fi
+    done
+    if [[ $already -eq 0 ]]; then
+      resolved_configs+=("$cfg")
+    fi
   done
 else
+  # Explicitly-empty XDG/HOME must fail closed, not silently default
+  # via ${VAR:-...} and steer the gate away from the named location
+  # (#23808).
+  for var in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME HOME; do
+    if [[ -v $var && -z ${!var} ]]; then
+      echo "::error::$var is explicitly empty; refusing to default the config search path." >&2
+      exit 2
+    fi
+  done
+  if [[ -z ${HOME:-} ]]; then
+    echo "::error::HOME is unset; cannot resolve default config paths." >&2
+    exit 2
+  fi
   # Default paths checked for OpenCode configurations
   default_candidates=(
     "$repo_root/.opencode/opencode.jsonc"

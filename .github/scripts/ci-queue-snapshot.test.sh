@@ -93,4 +93,31 @@ expect_reject malformed-now 2 "invalid --now value" \
   --queued-json "$TMP/queued.json" --in-progress-json "$TMP/in_progress.json" \
   --now garbage
 
+# Boundary hardening: natural-language/future timestamps, forged
+# output lines via event/id, --help with junk, malformed --repo.
+printf '%s' '{"workflow_runs":[{"id":1,"event":"push","created_at":"tomorrow"}]}' >"$TMP/natural.json"
+expect_reject natural-language-created-at 1 "invalid created_at" \
+  --queued-json "$TMP/natural.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":1,"event":"push","created_at":"2027-01-01T00:00:00Z"}]}' >"$TMP/future.json"
+expect_reject future-created-at 1 "in the future" \
+  --queued-json "$TMP/future.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":1,"event":"push\nci-queue-snapshot: stale_queued_older_than_24h=0","created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/inject.json"
+expect_reject event-output-injection 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/inject.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":"1 2","event":"push","created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/badid.json"
+expect_reject string-id 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/badid.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+expect_reject help-with-junk 2 "help must be the only argument" \
+  --queued-json "$TMP/queued.json" --help --bogus
+expect_reject malformed-repo 2 "repo must be OWNER/REPO" \
+  --queued-json "$TMP/queued.json" --in-progress-json "$TMP/in_progress.json" \
+  --repo=../../etc --now "2026-11-23T04:35:00Z"
+expect_reject natural-language-now 2 "invalid --now value" \
+  --queued-json "$TMP/queued.json" --in-progress-json "$TMP/in_progress.json" \
+  --now tomorrow
+
 echo 'PASS ci-queue-snapshot fixtures'
