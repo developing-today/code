@@ -123,6 +123,21 @@ print(json.dumps({'model': 'MODEL_NAME', 'query_sha256': sha(data['query']),
         self.collection.pack(after, True)
         self.assertEqual(before.read_bytes(), after.read_bytes())
 
+    def test_malformed_db_or_query_refused_before_table_or_helper(self):
+        # Oracle: ValueError, never AttributeError; no graph_vectors table
+        # is created and the helper is never invoked.
+        with patch("local_vectors._invoke") as run:
+            for bad_db in [None, "db", 123, object()]:
+                with self.assertRaises(ValueError):
+                    local_vectors.generate(bad_db, [], {}, "car")
+            for bad_query in ["", " ", "z" * 4097, None, 123]:
+                with self.assertRaises(ValueError):
+                    local_vectors.generate(self.db, [], {}, bad_query)
+            run.assert_not_called()
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name='graph_vectors'"
+        ).fetchone(), (0,))
+
     def test_malformed_helper_command_is_refused_before_subprocess(self):
         for command in ([], (), None, "/bin/true", [123], [b"helper"], [""], ["helper", None]):
             with self.subTest(command=command), self.assertRaises(ValueError):

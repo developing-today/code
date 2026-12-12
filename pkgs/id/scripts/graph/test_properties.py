@@ -225,6 +225,25 @@ class PropertyGraph(unittest.TestCase):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaises(ValueError):
                     match(self.c, Pattern(**kwargs))
+        # Malformed pattern/collection shapes fail closed with ValueError,
+        # never AttributeError/KeyError; parse() never yields empty returns.
+        with self.assertRaises(ValueError):
+            match(self.c, Pattern(**{**base, "returns": []}))
+        for bad_pattern in [None, "MATCH", 123, object()]:
+            with self.assertRaises(ValueError):
+                match(self.c, bad_pattern)
+            with self.assertRaises(ValueError):
+                candidates(bad_pattern, False)
+        for bad_collection in [None, "store", 123, object()]:
+            with self.assertRaises(ValueError):
+                match(bad_collection, Pattern(**base))
+            with self.assertRaises(ValueError):
+                show(bad_collection, self.a)
+        with self.assertRaises(ValueError):
+            candidates(Pattern(**{**base, "filters": [("z", "id", self.a)]}), False)
+        for bad_reverse in ["yes", 1, None]:
+            with self.assertRaises(ValueError):
+                candidates(Pattern(**base), bad_reverse)
 
     def test_cli(self):
         # Oracle: no store creation for invalid syntax, then a full CLI read.

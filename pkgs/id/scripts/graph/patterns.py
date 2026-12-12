@@ -13,7 +13,10 @@ STRUCTURAL = frozenset({
 
 class _Reader:
     def __init__(self, collection):
-        self.db = collection.db
+        db = getattr(collection, "db", None)
+        if db is None or not callable(getattr(db, "execute", None)):
+            raise ValueError("expected a collection with a database")
+        self.db = db
         self.remaining = 100000
         self.bytes = 64 << 20
 
@@ -62,6 +65,9 @@ def show(collection, key):
 
 def candidates(pattern, reverse):
     """Only structural keys vary the fixed SQL. Every user value is bound."""
+    _validate_pattern(pattern)
+    if type(reverse) is not bool:
+        raise ValueError("reverse must be a boolean")
     sql = """SELECT id,descriptor FROM objects
              WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'"""
     params = []
