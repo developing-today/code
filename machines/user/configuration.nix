@@ -14,14 +14,16 @@
   # identity fallback for the already-established ZeroTier network.
   assertions = [
     {
-      assertion = builtins.pathExists ../../sops/secrets/user-zerotier-identity-secret/secret;
-      message = "The existing ZeroTier controller identity source is required; refusing to generate a replacement.";
+      assertion =
+        builtins.pathExists ../../sops/secrets/user-zerotier-identity-secret/secret
+        && builtins.pathExists ../../vars/shared/zerotier-network-zerotier/network-id/value;
+      message = "The existing ZeroTier identity source and network ID are required; refusing to generate a replacement or new network.";
     }
   ];
 
   clan.core.vars.generators."zerotier-identity-user" = {
     script = lib.mkForce ''
-      ${pkgs.bash}/bin/bash ${../../scripts/zerotier-identity-source.sh} ${../../sops/secrets/user-zerotier-identity-secret/secret} "$out"
+      ${pkgs.bash}/bin/bash ${../../scripts/zerotier-identity-source.sh} ${../../sops/secrets/user-zerotier-identity-secret/secret} ${../../vars/shared/zerotier-network-zerotier/network-id/value} "$out"
     '';
     runtimeInputs = lib.mkForce [ pkgs.bash pkgs.sops ];
   };
