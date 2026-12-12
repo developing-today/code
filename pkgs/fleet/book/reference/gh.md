@@ -64,31 +64,32 @@ Runs the real `gh` under the first rotation token that succeeds, failing over on
 ## fleet gh tiers
 
 ```
-fleet gh tiers
+fleet gh tiers [--all]
 ```
 
-| Flag | Argument | Default | Meaning         |
-| ---- | -------- | ------- | --------------- |
-| —    | —        | —       | Takes no flags. |
+| Flag     | Argument | Default | Meaning                                                                                     |
+| -------- | -------- | ------- | ------------------------------------------------------------------------------------------- |
+| `--all`  | —        | off     | List every installation of each built-in and configured App, then probe each and personal.  |
 
 ### Behaviour
 
-Probes _every_ rotation source and prints its core and GraphQL rate-limit headroom — labels and numbers only; token values never leave the provider.
+Without `--all`, probes each source in the configured token rotation and prints its core and GraphQL rate-limit headroom. With `--all`, enumerates every installation of each built-in and configured App, including owners omitted from the rotation lists, then probes those installations and the personal token. App installation lists are paginated; the per-installation probes can make `--all` take longer when an App has many installations. Both forms print labels and rate-limit numbers only; token values never leave the provider.
 
-Help: `fleet gh tiers --help` prints the verb's own usage and exits 0; any other argument is a usage error naming it.
+Help: `fleet gh tiers --help` prints the verb's own usage and exits 0. `--all` is the only supported flag; any other argument is a usage error naming it.
 
 ### Exit codes
 
 - `0` — every source answers.
-- `3` — any source is down.
+- `3` — any source is down, including an App installation-list failure in `--all` mode.
 
 ### Example
 
 ```console
 $ fleet gh tiers
+$ fleet gh tiers --all
 ```
 
-Prints per-source core and GraphQL headroom for all three Apps' installations and the personal token.
+The first command prints headroom for the configured rotation. The second prints per-installation headroom for every built-in and configured App, followed by the personal token.
 
 ## fleet gh cache-serve
 
