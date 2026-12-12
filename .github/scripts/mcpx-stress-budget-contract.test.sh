@@ -14,6 +14,9 @@ import re
 
 workflow = Path(".github/workflows/mcpx.yml").read_text()
 docs = Path("pkgs/mcpx/docs/testing.md").read_text()
+triggers = workflow.split("on:\n", 1)[1].split("# Push-to-main runs", 1)[0]
+if "  push:\n" not in triggers or "  pull_request:\n" not in triggers:
+    raise SystemExit("mcpx workflow must run its push and PR jobs")
 try:
     stress_pr = workflow.split("  stress-pr:\n", 1)[1].split("\n  stress-nightly:\n", 1)[0]
 except IndexError as exc:
