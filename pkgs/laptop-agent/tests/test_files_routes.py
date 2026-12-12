@@ -627,6 +627,52 @@ class FilesRoutesTest(unittest.TestCase):
         self.assertEqual(dest.read_bytes(), data)
         self.assertFalse(temp.exists())
 
+    def test_write_rejects_bytes_beyond_declared_size(self):
+        dest = self.work / "declared-size-write.bin"
+        dest.write_bytes(b"KEEP-ME")
+        data = b"payload"
+        sha = sha_hex(data)
+        self.ok(
+            "/files/begin",
+            {"path": str(dest), "sha256": sha, "size": len(data) - 1},
+        )
+
+        reply = self.err(
+            "/files/write",
+            {
+                "path": str(dest),
+                "sha256": sha,
+                "offset": 0,
+                "data_b64": base64.b64encode(data).decode(),
+            },
+        )
+        self.assertIn("declared size", reply["error"])
+        self.assertEqual(dest.read_bytes(), b"KEEP-ME")
+        self.assertEqual(Path(temp_for(str(dest), sha)).stat().st_size, 0)
+
+    def test_write_rejects_bytes_beyond_declared_size(self):
+        dest = self.work / "declared-size-write.bin"
+        dest.write_bytes(b"KEEP-ME")
+        data = b"payload"
+        sha = sha_hex(data)
+        self.ok(
+            "/files/begin",
+            {"path": str(dest), "sha256": sha, "size": len(data) - 1},
+        )
+
+        reply = self.err(
+            "/files/write",
+            {
+                "path": str(dest),
+                "sha256": sha,
+                "offset": 0,
+                "data_b64": base64.b64encode(data).decode(),
+            },
+        )
+        self.assertIn("declared size", reply["error"])
+        self.assertEqual(dest.read_bytes(), b"KEEP-ME")
+        self.assertEqual(Path(temp_for(str(dest), sha)).stat().st_size, 0)
+
     def test_commit_hash_mismatch_keeps_temp_and_destination(self):
         dest = self.work / "mismatch.bin"
         dest.write_bytes(b"KEEP-ME")
