@@ -78,12 +78,38 @@ export default {
           !result.headers.get("content-type")?.startsWith("text/html")) return result;
       // Only inject on the public deployment. Neither static exports nor the
       // Access-protected Explorer inherit Launchpad networking.
+      // The Everyday asset is also used by the private Explorer. Its full
+      // workspace routes have no backing service on public Launchpad.
+      const everyday=url.pathname==="/try/";
+      const demos=new Map([
+        ["/files","/try/player/?app=file-explorer"],
+        ["/obsidian/editor","/try/player/?app=obsidian"],
+        ["/apps/graph","/try/graph/"],
+      ]);
       const rewrite = new HTMLRewriter().on("a[href]", {
         element(el) {
           const href=el.getAttribute("href");
-          if (href && new URL(href,url).pathname.startsWith("/try/"))
-            el.setAttribute("href",withTarget(href,url));
+          if (!href || href.startsWith("#")) return;
+          const target=everyday ? demos.get(href) ?? href : href;
+          const dest=new URL(target,url);
+          if (dest.origin!==url.origin) return;
+          if (dest.pathname==="/" && url.pathname!=="/try/store/") {
+            dest.pathname="/try/store/";
+            if (everyday && !el.hasAttribute("class")) el.setInnerContent("Open Launchpad ↗");
+          }
+          if (dest.pathname==="/try/store/" && url.pathname!=="/try/store/") {
+            // An app may be inside the launcher's iframe, but the store
+            // itself deliberately refuses framing.
+            el.setAttribute("target","_blank");
+            el.setAttribute("rel","noopener noreferrer");
+            el.setAttribute("href",withTarget(dest.href,url));
+          } else if (dest.pathname.startsWith("/try/")) {
+            el.setAttribute("href",withTarget(target,url));
+          }
         },
+      });
+      if (everyday) rewrite.on("noscript", {
+        element(el) { el.setInnerContent("Enable JavaScript to use these browser demos."); },
       });
       const path=url.pathname.slice(5).split("/").filter(Boolean);
       const room=path[0]==="graph"?"connections":path[0]==="services"?path[1]:path[0];

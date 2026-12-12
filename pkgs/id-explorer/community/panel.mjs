@@ -78,6 +78,13 @@ export async function readMessage(item, send = fetch) {
   return new TextDecoder("utf-8", {fatal:true,ignoreBOM:true}).decode(bytes);
 }
 
+// A readable first line keeps topics compatible with plain-text clients.
+// Replies keep their existing graph edge and never inherit a draft title.
+export function postText(room, title, body, replyTo) {
+  if (room !== "forum" || replyTo || !title.trim() || !body.trim()) return body;
+  return title.trim()+"\n\n"+body;
+}
+
 function mount(room) {
   const host = document.querySelector("[data-public-room]") || document.createElement("aside");
   if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
@@ -107,12 +114,13 @@ function mount(room) {
   }
   const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/",target:"_blank",rel:"noopener"});
   const composer = element("form");
+  const title = element("input", null, {maxlength:120, placeholder:"Topic title (optional)", "aria-label":"Topic title"});
   const input = element("textarea", null, {rows:2, required:"", maxlength:32768,
     "aria-label":"Message to everyone in #"+room, placeholder:"Write a public message…"});
   const send = element("button","Post publicly",{type:"submit"});
   const reply = element("span");
   const cancel = button("Cancel reply", () => setReply());
-  composer.append(reply, cancel, input, send);
+  composer.append(reply, cancel, title, input, send);
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
   tools.append(refresh, login);
@@ -124,26 +132,51 @@ function mount(room) {
   function setReply(item) {
     replyTo = item?.id;
     cancel.hidden = !item;
+    title.hidden = room !== "forum" || !!item;
+    input.placeholder = item ? "Write a public reply…" : room === "forum" ? "Start a public discussion…" : "Write a public message…";
+    send.textContent = item ? "Reply publicly" : room === "forum" ? "Post public topic" : "Post publicly";
     reply.textContent = item ? "Replying to " + short(item.actor) + " · " + item.id.slice(-9) : "";
     if (item) input.focus();
   }
   setReply();
 
+  function message(item, text) {
+    const section = element("div");
+    const split = text.indexOf("\n\n");
+    if (room === "forum" && !item.replyTo && split > 0 && split <= 120 && !text.slice(0,split).includes("\n")) {
+      section.append(element("h3",text.slice(0,split),{dir:"auto"}));
+      text = text.slice(split+2);
+    }
+    section.append(element("p",text,{dir:"auto"}));
+    return section;
+  }
+
   function card(item) {
-    const row = element("li");
+    const row = element("li",null,{id:item.id});
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
     stamp.append(element("strong", item.actor === viewer ? "You" : short(item.actor), {title:item.actor}),
       element("time", date.toLocaleString(), {datetime:date.toISOString()}),
       element("small", item.id.slice(-9), {title:item.id}));
-    if (item.replyTo) stamp.append(element("small", "↳ " + item.replyTo.slice(-9), {title:item.replyTo}));
+    if (item.replyTo) {
+      const parent = button("↳ " + item.replyTo.slice(-9), () => {
+        const target = root.getElementById(item.replyTo);
+        if (target) {
+          target.tabIndex = -1;
+          target.focus();
+          target.scrollIntoView({block:"nearest"});
+        } else status.textContent = "Load older posts to find the original message.";
+      });
+      parent.title = "Go to original message";
+      stamp.append(parent);
+    }
     row.append(stamp);
-    if (typeof item.text === "string") row.append(element("p", item.text, {dir:"auto"}));
+    if (typeof item.text === "string") row.append(message(item,item.text));
     else if (item.object.kind === "file" && item.object.format === "text") {
       const view = button("Read full message", async () => {
         if (room !== defaultRoom(new URL(location.href),document.body.dataset.graphRoom,navigator.onLine)) return;
         view.disabled = true;
-        try { view.replaceWith(element("p",await readMessage(item),{dir:"auto"})); }
+        try { view.replaceWith(message(item,await readMessage(item))); }
         catch (error) { status.textContent = error.message; view.disabled = false; }
       });
       row.append(view);
@@ -160,7 +193,7 @@ function mount(room) {
 
   function lock(value) {
     busy = value;
-    refresh.disabled = older.disabled = send.disabled = input.disabled = cancel.disabled = value;
+    refresh.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
     for (const button of list.querySelectorAll("button")) button.disabled = value;
   }
 
@@ -170,11 +203,12 @@ function mount(room) {
     let posted = false;
     try {
       if (publish) {
-        pending = postDraft(room, input.value, replyTo, pending);
+        pending = postDraft(room, postText(room,title.value,input.value,replyTo), replyTo, pending);
         status.textContent = "Publishing…";
         await request(room, null, pending);
         pending = undefined;
         input.value = "";
+        if (!replyTo) title.value = "";
         setReply();
         posted = true;
       }
