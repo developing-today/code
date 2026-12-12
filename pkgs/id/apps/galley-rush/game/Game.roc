@@ -67,7 +67,7 @@ update = |model, _pid, raw| {
     } else if model.done {
         model
     } else if event == "tab" or event == "next" or event == "p" {
-        { model & active: 1 - model.active }
+        { ..model, active: 1 - model.active }
     } else {
         command = named_claim(event)
         if command.valid {
@@ -93,10 +93,10 @@ record_claim = |model, cook, recipe| {
     if recipe > 2 {
         model
     } else if cook == 0 and model.claim_a == claim_none {
-        after_a = { model & claim_a: recipe, active: 1 }
+        after_a = { ..model, claim_a: recipe, active: 1 }
         settle(after_a)
     } else if cook == 1 and model.claim_b == claim_none {
-        after_b = { model & claim_b: recipe, active: 0 }
+        after_b = { ..model, claim_b: recipe, active: 0 }
         settle(after_b)
     } else {
         model
@@ -110,11 +110,11 @@ settle = |model| {
     } else {
         won = model.claim_a == ticket(model) and model.claim_b == ticket(model)
         finished = model.round >= round_limit
-        gained = if won 1 else 0
-        burned = if won 0 else 1
+        gained = if won { 1 } else { 0 }
+        burned = if won { 0 } else { 1 }
         {
-            model &
-            round: if finished model.round else model.round + 1,
+            ..model,
+            round: if finished { model.round } else { model.round + 1 },
             score: model.score + gained,
             burnt: model.burnt + burned,
             baked: model.baked + 1,
@@ -171,7 +171,7 @@ click_recipe = |event| match RocJson.decode(event) {
         is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
         x = u64_field(doc, "x")
         y = u64_field(doc, "y")
-        if is_click and y == 2 and x <= 2 x else claim_none
+        if is_click and y == 2 and x <= 2 { x } else { claim_none }
     }
     Err(_) => claim_none
 }
@@ -182,9 +182,9 @@ view = |model| {
         "GALLEY RUSH — service complete\nBaked: ${model.baked.to_str()}  matched tickets: ${model.score.to_str()}  burned: ${model.burnt.to_str()}\n${result_summary(model)}\nPress R to reset."
     } else {
         ticket_name = recipe_name(ticket(model))
-        a_status = if model.claim_a == claim_none "ready" else "locked"
-        b_status = if model.claim_b == claim_none "ready" else "locked"
-        active_name = if model.active == 0 "Cook A" else "Cook B"
+        a_status = if model.claim_a == claim_none { "ready" } else { "locked" }
+        b_status = if model.claim_b == claim_none { "ready" } else { "locked" }
+        active_name = if model.active == 0 { "Cook A" } else { "Cook B" }
         "GALLEY RUSH — Round ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${ticket_name}  |  oven: one dish per round\n[0] Soup    [1] Stew    [2] Tart\nCook A: ${a_status}    Cook B: ${b_status}\n${active_name}, choose 0/1/2 (Tab swaps cooks)\nMatched: ${model.score.to_str()}  Burned: ${model.burnt.to_str()}  Baked: ${model.baked.to_str()}\nR resets the shift."
     }
 }
@@ -200,9 +200,9 @@ compact_view = |model|
     if model.done {
         "Galley Rush complete\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}\nPress R to reset."
     } else {
-        a_status = if model.claim_a == claim_none "ready" else "locked"
-        b_status = if model.claim_b == claim_none "ready" else "locked"
-        active_name = if model.active == 0 "Cook A" else "Cook B"
+        a_status = if model.claim_a == claim_none { "ready" } else { "locked" }
+        b_status = if model.claim_b == claim_none { "ready" } else { "locked" }
+        active_name = if model.active == 0 { "Cook A" } else { "Cook B" }
         "Galley Rush ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${recipe_name(ticket(model))}\n0 Soup  1 Stew  2 Tart\nA ${a_status}  B ${b_status}\n${active_name}: choose 0/1/2\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}\nR resets"
     }
 
@@ -234,7 +234,7 @@ records = |model| encode_or_crash(
         { key: "score", value: RocJson.Number(model.score.to_str()) },
         { key: "burnt", value: RocJson.Number(model.burnt.to_str()) },
         { key: "baked", value: RocJson.Number(model.baked.to_str()) },
-        { key: "active_cook", value: RocJson.String(if model.active == 0 "A" else "B") },
+        { key: "active_cook", value: RocJson.String(if model.active == 0 { "A" } else { "B" }) },
         { key: "ticket", value: RocJson.String(recipe_name(ticket(model))) },
         { key: "done", value: RocJson.Bool(model.done) },
         {
@@ -305,7 +305,7 @@ restore = |text| match RocJson.decode(text) {
 
 recipe_name : U64 -> Str
 recipe_name = |recipe|
-    if recipe == 0 "Soup" else if recipe == 1 "Stew" else "Tart"
+    if recipe == 0 { "Soup" } else if recipe == 1 { "Stew" } else { "Tart" }
 
 field = |value, key| match RocJson.get(value, key) {
     Ok(found) => found
