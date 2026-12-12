@@ -1,3 +1,5 @@
+import { figure } from "./motion.mjs";
+
 // Only draw what Roc made public in view(). No model or snapshot access.
 // Return the contiguous range illustrated in place. Keep the surrounding
 // instructions, scores and handoff prompts visible on the text surface.
@@ -187,6 +189,7 @@ function boards(scene,id,lines) {
         else star(c,x,y,12,gold);
       }
     }
+    figure(c,"tile",owner<0?".":"ABCD"[owner],x,y,34,34,target);
     if (owner>=0) {
       medallion(scene,owner,x-1,y-1,target||source?13:15);
       box(c,x+3,y+2,13,14,4,seats[owner]);
@@ -252,6 +255,8 @@ function burrow(scene,lines) {
     for (let i=0;i<11;i++) {
       const x=50+i*38, y=27+j*29;
       const cell=row[i];
+      if (cell==="@") figure(c,"actor",cell,x,y,29);
+      else if (cell==="!" || cell==="o") figure(c,"actor","shade",x,y,29);
       if (cell===":") {
         box(c,x-19,y-14,38,29,0,t.floor);
         for (let k=0;k<6;k++) {
@@ -290,6 +295,8 @@ function vault(scene,lines) {
     if (!row || !/^[ @#+*!oH~]{18}$/.test(row)) return null;
     for (let i=0;i<18;i++) {
       const x=19+26*i, y=24+j*40;
+      if (row[i]==="@") figure(c,"actor","@",x,y-1,27,29);
+      else if (row[i]==="!" || row[i]==="o") figure(c,"actor","sentry",x,y,26,30);
       switch (row[i]) {
         case "#":
           tintTile(scene,x,y,26,40);
@@ -364,6 +371,7 @@ function rally(scene,lines) {
         shape(c,"#893f56",x-10,y+6,x-4,y-5,x+5,y-6,x+11,y+5,x+3,y+10);
         label(c,"!",x,y+1,17);
       } else if ("@AB".includes(tile)) {
+        figure(c,"actor",tile,x,y,39,32);
         const pilot="@AB".indexOf(tile);
         const color=pilot?seats[pilot-1]:t.light;
         shape(c,color,x,y-15,x+18,y+12,x,y+7,x-18,y+12);
@@ -403,6 +411,7 @@ function pip(c,s,x,y,r,color) {
 }
 
 function card({c,t},x,y,w,h,face,selected=false) {
+  figure(c,"card",face,x,y,w,h,selected);
   const left=x-w/2, top=y-h/2;
   box(c,left,top+3,w,h,5,ink);
   if (selected) {
@@ -462,6 +471,7 @@ function seatStrip(scene,lines) {
     medallion(scene,i,x+24,31,20);
     const score=scores[i];
     if (score) {
+      figure(c,"score",score[2],x+73,41,36,20);
       label(c,score[1],x+73,21,14,seats[i]);
       label(c,score[2],x+73,41,18);
     } else label(c,"P"+(i+1),x+73,31,18,seats[i]);
@@ -531,6 +541,7 @@ function bluff(scene,lines) {
     [353,"Raise",raise[1],raise[2]],
   ]) {
     deck(scene,x-99,68,198,93);
+    figure(c,"bid",count+"x"+face,x,124,140,45);
     label(c,title,x,87,17,t.light);
     if (!face) label(c,"—",x,128,25);
     else {
@@ -546,7 +557,11 @@ function bluff(scene,lines) {
   } else {
     const dice=cup[1].split(" ");
     label(c,"Your cup",240,188,17);
-    for (const [i,face] of dice.entries()) die(c,240+(i-(dice.length-1)/2)*68,235,52,face,t.light);
+    for (const [i,face] of dice.entries()) {
+      const x=240+(i-(dice.length-1)/2)*68;
+      figure(c,"die",face,x,235,52);
+      die(c,x,235,52,face,t.light);
+    }
   }
   return [2,4];
 }
@@ -566,6 +581,7 @@ function harbor(scene,lines) {
   if (cargo) {
     box(c,23,75,434,76,14,t.floor);
     for (const [x,title,value] of [[132,"Cargo",cargo[1]],[348,"Pot",cargo[2]]]) {
+      figure(c,"score",value,x,127,52,32);
       label(c,title,x,94,16,t.light);
       label(c,value,x,127,26);
     }
@@ -582,6 +598,7 @@ function harbor(scene,lines) {
   const step=Math.min(57,448/Math.max(1,bids.length));
   for (const [j,[,mark,rank]] of bids.entries()) {
     const x=240+(j-(bids.length-1)/2)*step, y=mark?205:221;
+    figure(c,"card",rank,x,y,step-4,70,!!mark);
     box(c,x-step/2+2,y-35,step-4,70,6,mark?gold:white);
     label(c,rank,x,y-8,21,ink,step-6);
     star(c,x,y+16,9,t.haze);
@@ -615,6 +632,7 @@ function shells(scene,lines) {
   for (let j=0;j<5;j++) for (let i=0;i<5;i++) {
     const x=136+i*52, y=39+j*52;
     const token=rows[j].slice(3*i,3*i+3), mark=token[1];
+    figure(c,"tile",mark,x,y,48,48,token==="[.]");
     box(c,x-24,y-24,48,48,t.corner,t.floor);
     if (token==="[.]") {
       box(c,x-24,y-24,48,48,t.corner,t.light);
@@ -657,6 +675,8 @@ function cavern(scene,lines) {
   deck(scene,6,4,468,277);
   for (let j=0;j<9;j++) for (let i=0;i<13;i++) {
     const x=30+35*i, y=23+30*j;
+    if (rows[j][i]==="@") figure(c,"actor","@",x,y,29);
+    if ("gO".includes(rows[j][i])) figure(c,"foe",rows[j][i],x,y,28);
     switch (rows[j][i]) {
       case "#":
         tintTile(scene,x,y,35,30);
@@ -741,6 +761,8 @@ function lanes(scene,lines) {
   let last;
   for (let j=0;j<9;j++) for (let i=0;i<15;i++) {
     const y=22+j*29, x=laneX(i,y), tile=rows[j][i];
+    if (tile==="O" || tile===".") figure(c,"pin",tile,x,y,17,28);
+    if (tile==="+" || tile==="!") figure(c,"track",tile,x,y,18);
     if (tile==="O") {
       oval(c,x,y+11,10,4,"#57263388");
       oval(c,x,y+4,8,10,white);
@@ -753,7 +775,10 @@ function lanes(scene,lines) {
     } else if ("+!@".includes(tile)) {
       if (last) line(c,...last,x,y,3,t.sky);
       last=[x,y];
-      if (tile==="@") medallion(scene,player,x,y,23);
+      if (tile==="@") {
+        figure(c,"actor","ball",x,y,46);
+        medallion(scene,player,x,y,23);
+      }
       else if (tile==="!") {
         oval(c,x,y,12,12,"#c22448");
         label(c,"!",x,y,18);

@@ -1,13 +1,16 @@
 import { everyday } from "./everyday.mjs";
 import apps from "./packaged.json" with {type:"json"};
 import { platforms } from "../platforms/listings.mjs";
+import { classics, gardenListing } from "../player/club/classics.mjs";
 
 // The Everyday calculators retain their specialized forms and joint offline package.
 export const bundled = [
   ...apps.filter(x=>!everyday.includes(x.id)).map(x=>{
     const asset = x.service ? null : "/try/player/apps/"+x.id+"-web.wasm";
+    const game = classics.get(x.id);
     return {
       ...x, namespace:"id", name:x.id, kind:"app", featured:false,
+      description:game?.description ?? x.description,
       asset, filename:asset?.split("/").pop() ?? null,
       launch:x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
       topology:"local", shards:1, capacity:null, audience:"", image:"", video:"",
@@ -17,5 +20,16 @@ export const bundled = [
         x.permissions.length ? "Local session. Network, execution and private workspace capabilities are unavailable." : "",
     };
   }),
+  // This world lives on the public service. No WASM download, local
+  // snapshot or room picker can stand in for the shared garden.
+  {
+    id:"garden", namespace:"id", name:"garden", title:gardenListing.name,
+    description:gardenListing.description, launch:"/try/player/?app=garden",
+    kind:"app", platforms:["Web"], version:"1", featured:false,
+    required:["Canvas","Network"], optional:[], pages:[], image:"", video:"",
+    topology:"global", shards:1, capacity:null, audience:"One shared garden",
+    degraded:"Connect to the public garden to plant flowers and see other players’ changes.",
+    asset:null, filename:null,
+  },
   ...platforms,
 ];
