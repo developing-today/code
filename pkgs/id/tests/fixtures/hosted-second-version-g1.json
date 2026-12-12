@@ -414,5 +414,483 @@
       "waiting": [],
       "proofs": ["70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae:0:34639be106a848d8d51eff1739a96026fe93efddabb3737b8f412714cd37e392:80cc2722b0d9c9590bf048e1de8989a966beaab6fe77cabbff8a5ec8fc59df23"]
     }
+  },
+  "bridge_policy_matrix": {
+    "oracle": "The hosted policy-snapshot matrix (pkgs/id/hosted-worker/test/policy-snapshot-matrix.test.ts, PR #24178) driven natively: the same signed inputs and waiting-policy snapshots must yield the same outcome labels, the same canonical record in author-neutral list form (the visible projection), and the same application-visible projection - every applied event's author, sequence, ID, kind and backlink, in (author, seq) order - on the native EventStore. Events are signed by the hosted signEvent with seeds 61/62 (bodies first/second/third, chained by backlink), the exact runtime inputs of the hosted matrix suite.",
+    "events": [
+      {
+        "name": "a0",
+        "seed": 61,
+        "seq": 0,
+        "author_hex": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+        "id_hex": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+        "bytes_hex": "8701582070df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae5840c7364531b1b8d8e0d2a688458af6a4180569013c737798e515288883ebfd81969f9026218ce5d8e40d153689a4656fa796e57ec2280909fa6f165e6da4dac70605582022896bcbc3d1c76a0b90c4c3523dbea532ad63196fafdbd52cced52200d3dae400a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
+      },
+      {
+        "name": "a1",
+        "seed": 61,
+        "seq": 1,
+        "author_hex": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+        "id_hex": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+        "bytes_hex": "8801582070df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae5840a180b60c4ae94f7fd2396d261fe0a7c72c6b83ef5555fa1ddd44ab08ecc44c4f58354930ffc90b2eba427a812c82e9c9df1e29e02454bd5b56029bbb7ff74403065820cd85637651ec7a557bddd61c5ddd1df21ad8bbbaf6c3c098482b3ed1c1014964015820e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
+      },
+      {
+        "name": "a2",
+        "seed": 61,
+        "seq": 2,
+        "author_hex": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+        "id_hex": "9689d1a2b24924fe8b686b4ca5ffe303ee8aaad8aba7bd00029b6bdbd8625fb8",
+        "bytes_hex": "8801582070df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae5840b11947c404ecefe91e2cc69b7b2fc0a4c9c0a890c4568bbd68fab26bdf10916bac6a14546f57fe1b7b5406d3a05d35e2e7e0a8c2466c9409416a2c913414480805582042f1d0a285aebbec81c29b9e334aaa322f6f24ac7d5f14c3b89aa50a9bc7b2d1025820bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
+      },
+      {
+        "name": "b0",
+        "seed": 62,
+        "seq": 0,
+        "author_hex": "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
+        "id_hex": "a2767db2e83eab18b788456ecbb0d07681c9e1a4acf126c5532a77931d7311fe",
+        "bytes_hex": "87015820f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d5840c140693e00e9835653316f19b9391710f9d7da7565f76e98b4f17a7ff39708859a6b5ebfe3edbf93a088d716cef8c6719ef57e1dab9f94a87f682154078ec00d05582022896bcbc3d1c76a0b90c4c3523dbea532ad63196fafdbd52cced52200d3dae400a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
+      },
+      {
+        "name": "b1",
+        "seed": 62,
+        "seq": 1,
+        "author_hex": "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
+        "id_hex": "f15893f5b1e7323af75021dd83bdf12b1c6d7523a30b9a9b8f1fefa14c639e19",
+        "bytes_hex": "88015820f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d58402463e7c7c727cf67686bf92c91168e9877ae752b271571645481feb87b071c5fb6bc07457a75fcf9f8578d82e723b1250dc3a92c136637e9e507430f8b9e1a02065820cd85637651ec7a557bddd61c5ddd1df21ad8bbbaf6c3c098482b3ed1c1014964015820a2767db2e83eab18b788456ecbb0d07681c9e1a4acf126c5532a77931d7311fea4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
+      },
+      {
+        "name": "b2",
+        "seed": 62,
+        "seq": 2,
+        "author_hex": "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
+        "id_hex": "5d7acf1166a4e0ac3b2e4c574b62386936b92233ed72ac3de32df1c6e08cf390",
+        "bytes_hex": "88015820f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d5840147757a714d8e661a86eed4480ad7be22ba64849c8ef7dee47e63340f22b3d301da0ad16c75ebbd11e81aebf914958cd7dead5d8dae77c4d6dd6c0281c50c00205582042f1d0a285aebbec81c29b9e334aaa322f6f24ac7d5f14c3b89aa50a9bc7b2d1025820f15893f5b1e7323af75021dd83bdf12b1c6d7523a30b9a9b8f1fefa14c639e19a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
+      }
+    ],
+    "cells": [
+      {
+        "name": "generous",
+        "waiting_limits": {
+          "per_author": 256,
+          "total": 4096,
+          "max_age_ms": 604800000
+        },
+        "steps": [
+          {
+            "deliver": [
+              "a1"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "waiting"
+            ]
+          },
+          {
+            "deliver": [
+              "a0"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "accepted+released:bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+            ]
+          }
+        ],
+        "visible_projection": {
+          "chains": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "next_seq": 2,
+              "head": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+              "frozen": false
+            }
+          ],
+          "applied": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "ids": [
+                "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+                "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+              ]
+            }
+          ],
+          "waiting": [],
+          "proofs": []
+        },
+        "application_projection": [
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 0,
+            "id": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+            "kind": "message",
+            "backlink": null
+          },
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 1,
+            "id": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+            "kind": "message",
+            "backlink": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3"
+          }
+        ]
+      },
+      {
+        "name": "per_author_cap",
+        "waiting_limits": {
+          "per_author": 1,
+          "total": 4096,
+          "max_age_ms": 604800000
+        },
+        "steps": [
+          {
+            "deliver": [
+              "a1"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "waiting"
+            ]
+          },
+          {
+            "deliver": [
+              "a2"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "refused:waiting_full"
+            ]
+          },
+          {
+            "deliver": [
+              "a0"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "accepted+released:bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+            ]
+          },
+          {
+            "deliver": [
+              "a2"
+            ],
+            "now_ms": 1000001,
+            "expected": [
+              "accepted+released:"
+            ]
+          }
+        ],
+        "visible_projection": {
+          "chains": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "next_seq": 3,
+              "head": "9689d1a2b24924fe8b686b4ca5ffe303ee8aaad8aba7bd00029b6bdbd8625fb8",
+              "frozen": false
+            }
+          ],
+          "applied": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "ids": [
+                "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+                "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+                "9689d1a2b24924fe8b686b4ca5ffe303ee8aaad8aba7bd00029b6bdbd8625fb8"
+              ]
+            }
+          ],
+          "waiting": [],
+          "proofs": []
+        },
+        "application_projection": [
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 0,
+            "id": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+            "kind": "message",
+            "backlink": null
+          },
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 1,
+            "id": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+            "kind": "message",
+            "backlink": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3"
+          },
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 2,
+            "id": "9689d1a2b24924fe8b686b4ca5ffe303ee8aaad8aba7bd00029b6bdbd8625fb8",
+            "kind": "message",
+            "backlink": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+          }
+        ]
+      },
+      {
+        "name": "total_cap",
+        "waiting_limits": {
+          "per_author": 256,
+          "total": 1,
+          "max_age_ms": 604800000
+        },
+        "steps": [
+          {
+            "deliver": [
+              "a1"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "waiting"
+            ]
+          },
+          {
+            "deliver": [
+              "b1"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "refused:waiting_full"
+            ]
+          },
+          {
+            "deliver": [
+              "b0"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "accepted+released:"
+            ]
+          },
+          {
+            "deliver": [
+              "b1"
+            ],
+            "now_ms": 1000001,
+            "expected": [
+              "accepted+released:"
+            ]
+          },
+          {
+            "deliver": [
+              "a0"
+            ],
+            "now_ms": 1000002,
+            "expected": [
+              "accepted+released:bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+            ]
+          }
+        ],
+        "visible_projection": {
+          "chains": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "next_seq": 2,
+              "head": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+              "frozen": false
+            },
+            {
+              "author": "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
+              "next_seq": 2,
+              "head": "f15893f5b1e7323af75021dd83bdf12b1c6d7523a30b9a9b8f1fefa14c639e19",
+              "frozen": false
+            }
+          ],
+          "applied": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "ids": [
+                "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+                "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+              ]
+            },
+            {
+              "author": "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
+              "ids": [
+                "a2767db2e83eab18b788456ecbb0d07681c9e1a4acf126c5532a77931d7311fe",
+                "f15893f5b1e7323af75021dd83bdf12b1c6d7523a30b9a9b8f1fefa14c639e19"
+              ]
+            }
+          ],
+          "waiting": [],
+          "proofs": []
+        },
+        "application_projection": [
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 0,
+            "id": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+            "kind": "message",
+            "backlink": null
+          },
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 1,
+            "id": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+            "kind": "message",
+            "backlink": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3"
+          },
+          {
+            "author": "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
+            "seq": 0,
+            "id": "a2767db2e83eab18b788456ecbb0d07681c9e1a4acf126c5532a77931d7311fe",
+            "kind": "message",
+            "backlink": null
+          },
+          {
+            "author": "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
+            "seq": 1,
+            "id": "f15893f5b1e7323af75021dd83bdf12b1c6d7523a30b9a9b8f1fefa14c639e19",
+            "kind": "message",
+            "backlink": "a2767db2e83eab18b788456ecbb0d07681c9e1a4acf126c5532a77931d7311fe"
+          }
+        ]
+      },
+      {
+        "name": "zero_cap",
+        "waiting_limits": {
+          "per_author": 0,
+          "total": 0,
+          "max_age_ms": 604800000
+        },
+        "steps": [
+          {
+            "deliver": [
+              "a1"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "refused:waiting_full"
+            ]
+          },
+          {
+            "deliver": [
+              "a0"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "accepted+released:"
+            ]
+          },
+          {
+            "deliver": [
+              "a1"
+            ],
+            "now_ms": 1000001,
+            "expected": [
+              "accepted+released:"
+            ]
+          }
+        ],
+        "visible_projection": {
+          "chains": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "next_seq": 2,
+              "head": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+              "frozen": false
+            }
+          ],
+          "applied": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "ids": [
+                "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+                "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+              ]
+            }
+          ],
+          "waiting": [],
+          "proofs": []
+        },
+        "application_projection": [
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 0,
+            "id": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+            "kind": "message",
+            "backlink": null
+          },
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 1,
+            "id": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+            "kind": "message",
+            "backlink": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3"
+          }
+        ]
+      },
+      {
+        "name": "max_age",
+        "waiting_limits": {
+          "per_author": 256,
+          "total": 4096,
+          "max_age_ms": 100
+        },
+        "steps": [
+          {
+            "deliver": [
+              "a1"
+            ],
+            "now_ms": 1000000,
+            "expected": [
+              "waiting"
+            ]
+          },
+          {
+            "deliver": [
+              "a0"
+            ],
+            "now_ms": 1000100,
+            "expected": [
+              "accepted+released:"
+            ]
+          },
+          {
+            "deliver": [
+              "a1"
+            ],
+            "now_ms": 1000100,
+            "expected": [
+              "accepted+released:"
+            ]
+          }
+        ],
+        "visible_projection": {
+          "chains": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "next_seq": 2,
+              "head": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+              "frozen": false
+            }
+          ],
+          "applied": [
+            {
+              "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+              "ids": [
+                "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+                "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2"
+              ]
+            }
+          ],
+          "waiting": [],
+          "proofs": []
+        },
+        "application_projection": [
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 0,
+            "id": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3",
+            "kind": "message",
+            "backlink": null
+          },
+          {
+            "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+            "seq": 1,
+            "id": "bb50a7722d015982f4f5cbb4278973a453b64065d1607388994b0b7d8af2bad2",
+            "kind": "message",
+            "backlink": "e3657eaf0fffb475e7f570ee5c9049b9718b2a3aa017abf640f6ba55ec8f3eb3"
+          }
+        ]
+      }
+    ]
   }
 }
