@@ -133,16 +133,39 @@ async function exercise(page, mf) {
     assert.deepEqual((await catalog()).library,[]);
     // The room's link must expose sign-in choices without an extra hunt
     // through the catalog. No sign-in starts before a user chooses a method.
-    await page.goto(origin+"/try/player/?app=irc");
+    const playerResponse = await page.goto(origin+"/try/player/?app=irc");
+    assert.equal(await playerResponse.headerValue("referrer-policy"), "no-referrer");
+    assert.doesNotMatch(await playerResponse.headerValue("content-security-policy"), /accounts[.]google[.]com/);
     const loginLink = page.getByText("Sign in at Launchpad to post");
     await loginLink.waitFor();
     const signIn = new URL(await loginLink.getAttribute("href"),origin);
     assert.equal(signIn.pathname,"/try/store/");
-    await page.goto(signIn.href);
+    const signInResponse = await page.goto(signIn.href);
+    assert.match(await signInResponse.headerValue("content-security-policy"), /img-src [^;]*data:/);
     // The client library loads only on demand. A configured Worker must
     // advertise the Google option without changing passkey sign-in.
     await page.locator("#google").waitFor();
     assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
+    // Browser oracle: a dynamically created GIS button receives only the
+    // authorized origin. No network connection or real Google account.
+    const provider = "https://accounts.google.com/gsi/";
+    await page.route(provider+"client", route=>route.fulfill({
+      contentType:"text/javascript",
+      body:`window.google = {accounts:{id:{
+        initialize() {},
+        renderButton(container) {
+          const frame = document.createElement("iframe");
+          frame.src = "${provider}button";
+          container.append(frame);
+        }
+      }}};`,
+    }));
+    await page.route(provider+"button", route=>route.fulfill({contentType:"text/html",body:"Sign in"}));
+    const buttonLoad = page.waitForResponse(provider+"button");
+    await page.click("#google");
+    const buttonRequest = (await buttonLoad).request();
+    assert.equal(await buttonRequest.headerValue("referer"), origin+"/");
+    console.log("Verified Google button receives only the Launchpad origin");
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
