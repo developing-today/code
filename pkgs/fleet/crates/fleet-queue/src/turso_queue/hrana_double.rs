@@ -25,7 +25,7 @@ const KEY: &str = "repo-health:v1:fix:developing-today/code:issue:7709";
 const QUARANTINE: &str = "quarantined by claim path: packet failed validation (#5444): payload.dedupe: must have checked_at and basis as non-empty strings";
 
 #[derive(Clone, Copy, PartialEq)]
-enum Fault {
+pub(crate) enum Fault {
     None,
     /// Refuse the first `UPDATE tasks` with HTTP 503 before it runs.
     RejectUpdate,
@@ -37,13 +37,13 @@ enum Fault {
     ReclaimBeforeHeartbeat,
 }
 
-struct Double {
-    url: String,
-    path: std::path::PathBuf,
+pub(crate) struct Double {
+    pub(crate) url: String,
+    pub(crate) path: std::path::PathBuf,
     log: Arc<Mutex<Vec<String>>>,
 }
 
-fn start(name: &str, fault: Fault) -> Double {
+pub(crate) fn start(name: &str, fault: Fault) -> Double {
     let path = std::env::temp_dir().join(format!("hrana-double-{}-{name}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let server = tiny_http::Server::http("127.0.0.1:0").expect("bind double");
@@ -224,7 +224,7 @@ fn backend(d: &Double) -> TursoBackend {
     TursoBackend::new(d.url.clone(), "test".to_string(), ureq::agent())
 }
 
-fn direct(d: &Double) -> Connection {
+pub(crate) fn direct(d: &Double) -> Connection {
     Connection::open(&d.path).expect("direct connection")
 }
 
@@ -483,7 +483,7 @@ fn claimed_row_is_refused_without_mutation_13579() {
     assert_eq!(logged(&d, "INSERT INTO events"), 0);
 }
 
-fn seed_claimable(d: &Double, key: &str) -> i64 {
+pub(crate) fn seed_claimable(d: &Double, key: &str) -> i64 {
     schema(d);
     // A guard-valid packet: defect_payload() plus the dedupe block
     // the claim guard requires (its absence is the #7709 defect the

@@ -2209,6 +2209,264 @@ mod tests {
         }
     }
 
+    fn claim_test_agent() -> ureq::Agent {
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .into()
+    }
+
+    // tcp_http::serve and the reused Hrana double have no shutdown seam, so
+    // their loopback listeners/threads remain until test-process exit. The
+    // Hrana double's SQLite file is left in the system temp directory because
+    // it cannot be safely removed while its unjoinable server thread runs.
+    // Avoid adding production shutdown APIs solely for this fixture.
+    fn start_test_broker(
+        fixture: &crate::turso_queue::hrana_double::Double,
+    ) -> (String, Arc<State>) {
+        let state = Arc::new(test_state());
+        state
+            .turso
+            .set(crate::turso_queue::TursoBackend::new(
+                fixture.url.clone(),
+                "test".to_string(),
+                claim_test_agent(),
+            ))
+            .ok()
+            .expect("install disposable backend");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handler_state = Arc::clone(&state);
+        std::thread::spawn(move || {
+            crate::tcp_http::serve(
+                listener,
+                |head| {
+                    pre_body_refusal(
+                        &head.method,
+                        &head.target,
+                        head.header("X-Agent-Token"),
+                        "broker-test-token",
+                        head.header("Content-Length").and_then(|v| v.parse().ok()),
+                    )
+                    .map(|(status, value)| (status, serde_json::to_vec(&value).unwrap()))
+                },
+                move |req| {
+                    let (status, value) = handle_request(&handler_state, "broker-test-token", req);
+                    (status, serde_json::to_vec(&value).unwrap())
+                },
+            );
+        });
+        (format!("http://{addr}"), state)
+    }
+
+    fn concurrent_claim_requests(
+        endpoint: &str,
+        count: usize,
+        token: &'static str,
+    ) -> Vec<(String, u16, Value)> {
+        let start = Arc::new(std::sync::Barrier::new(count));
+        let threads: Vec<_> = (0..count)
+            .map(|i| {
+                let endpoint = endpoint.to_string();
+                let start = Arc::clone(&start);
+                std::thread::spawn(move || {
+                    let agent = claim_test_agent();
+                    let worker = format!("worker-{i}");
+                    start.wait();
+                    let response = agent
+                        .post(&format!("{endpoint}/claim"))
+                        .header("X-Agent-Token", token)
+                        .send_json(json!({
+                            "worker": worker.clone(),
+                            "queue": "repo",
+                            "lease_seconds": 3600,
+                        }))
+                        .expect("claim HTTP response");
+                    let status = response.status().as_u16();
+                    let body = response.into_body().read_json::<Value>().unwrap();
+                    (worker, status, body)
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().expect("claim request thread"))
+            .collect()
+    }
+
+    fn assert_durable_claim(
+        fixture: &crate::turso_queue::hrana_double::Double,
+        id: i64,
+        worker: &str,
+        response_lease_until: &str,
+    ) {
+        let conn = crate::turso_queue::hrana_double::direct(fixture);
+        let (status, holder, task_lease): (String, Option<String>, Option<String>) = conn
+            .query_row(
+                "SELECT status, worker_id, lease_until FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("durable task row");
+        assert_eq!(status, "claimed");
+        assert_eq!(holder.as_deref(), Some(worker));
+        assert_eq!(task_lease.as_deref(), Some(response_lease_until));
+
+        let (lease_task_id, lease_worker, lease_until): (i64, String, String) = conn
+            .query_row(
+                "SELECT task_id, worker_id, lease_until FROM leases WHERE task_id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("durable lease row");
+        assert_eq!(lease_task_id, id);
+        assert_eq!(lease_worker, worker);
+        assert_eq!(lease_until, response_lease_until);
+
+        let (event_count, event_worker): (i64, Option<String>) = conn
+            .query_row(
+                "SELECT COUNT(*), MIN(worker_id) FROM events \
+                 WHERE task_id = ?1 AND kind = 'claimed'",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .expect("claimed-event row");
+        assert_eq!(event_count, 1, "one durable claimed event");
+        assert_eq!(event_worker.as_deref(), Some(worker));
+    }
+
+    #[test]
+    fn concurrent_http_claims_have_exactly_one_durable_winner_13602() {
+        // Oracle (#13602): count response task envelopes, not HTTP success
+        // statuses or affected-row counts. Concurrent requests must claim
+        // each eligible task at most once, and the committed lease and event
+        // must agree with grants returned over the actual broker socket. The
+        // Hrana test double serializes transport requests; this is a
+        // correctness oracle, not a throughput measurement.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-single",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let id = crate::turso_queue::hrana_double::seed_claimable(
+            &fixture,
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:136020001",
+        );
+        let (base, _state) = start_test_broker(&fixture);
+        let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
+        let mut grants = Vec::new();
+        let mut no_task_count = 0;
+        for (caller, status, body) in &responses {
+            assert_eq!(*status, 200, "claim response: {body}");
+            assert_eq!(body["ok"], true, "claim envelope: {body}");
+            assert!(body.get("row").is_some(), "claim row envelope: {body}");
+            if body["row"].is_null() {
+                no_task_count += 1;
+                continue;
+            }
+            assert_eq!(
+                body["row"]["worker_id"], caller,
+                "grant holder matches caller"
+            );
+            let lease_until = body["row"]["lease_until"]
+                .as_str()
+                .expect("grant includes lease expiry")
+                .to_string();
+            grants.push((
+                caller.clone(),
+                body["row"]["id"].as_i64().expect("grant id"),
+                lease_until,
+            ));
+        }
+        assert_eq!(grants.len(), 1, "one task produces exactly one grant");
+        assert_eq!(grants[0].1, id);
+        assert_eq!(no_task_count, 7, "seven explicit no-task envelopes");
+        assert_durable_claim(&fixture, id, &grants[0].0, &grants[0].2);
+    }
+
+    #[test]
+    fn concurrent_http_claims_grant_eight_distinct_durable_tasks_13602() {
+        // Oracle: with eight eligible tasks, each response grants one
+        // different task and every returned row has a committed lease/event.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-eight",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let ids: Vec<_> = (1..=8)
+            .map(|suffix| {
+                crate::turso_queue::hrana_double::seed_claimable(
+                    &fixture,
+                    &format!("repo-health:v1:fix:developing-today/code:issue:7709:dispatch:13602{suffix:04}"),
+                )
+            })
+            .collect();
+        let (base, _state) = start_test_broker(&fixture);
+        let responses = concurrent_claim_requests(&base, 8, "broker-test-token");
+        let grants: Vec<_> = responses
+            .iter()
+            .map(|(caller, status, body)| {
+                assert_eq!(*status, 200, "claim response: {body}");
+                assert_eq!(body["ok"], true, "claim envelope: {body}");
+                assert_eq!(
+                    body["row"]["worker_id"], caller,
+                    "grant holder matches caller"
+                );
+                let id = body["row"]["id"].as_i64().expect("one granted row");
+                let lease_until = body["row"]["lease_until"]
+                    .as_str()
+                    .expect("grant includes lease expiry")
+                    .to_string();
+                (caller.clone(), id, lease_until)
+            })
+            .collect();
+        let distinct: std::collections::BTreeSet<_> = grants.iter().map(|grant| grant.1).collect();
+        assert_eq!(grants.len(), 8, "eight response-level grants");
+        assert_eq!(distinct.len(), 8, "no task is granted twice");
+        assert_eq!(distinct, ids.iter().copied().collect());
+        for (caller, id, lease_until) in grants {
+            assert_durable_claim(&fixture, id, &caller, &lease_until);
+        }
+    }
+
+    #[test]
+    fn unauthorized_http_claim_does_not_mutate_queue_13602() {
+        // Oracle: actual TCP admission rejects an unauthorized claim with
+        // HTTP 401 before any queue state or event is written.
+        let fixture = crate::turso_queue::hrana_double::start(
+            "broker-13602-unauthorized",
+            crate::turso_queue::hrana_double::Fault::None,
+        );
+        let id = crate::turso_queue::hrana_double::seed_claimable(
+            &fixture,
+            "repo-health:v1:fix:developing-today/code:issue:7709:dispatch:136020099",
+        );
+        let (base, _state) = start_test_broker(&fixture);
+        let before = crate::turso_queue::hrana_double::direct(&fixture);
+        let before: (String, i64) = before
+            .query_row(
+                "SELECT status, (SELECT COUNT(*) FROM events WHERE task_id = tasks.id) FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        let agent = claim_test_agent();
+        let response = agent
+            .post(&format!("{base}/claim"))
+            .header("X-Agent-Token", "wrong-token")
+            .send_json(json!({"worker": "unauthorized", "queue": "repo", "lease_seconds": 3600}))
+            .expect("unauthorized HTTP response");
+        assert_eq!(response.status().as_u16(), 401);
+        let after = crate::turso_queue::hrana_double::direct(&fixture);
+        let after: (String, i64) = after
+            .query_row(
+                "SELECT status, (SELECT COUNT(*) FROM events WHERE task_id = tasks.id) FROM tasks WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(after, before, "unauthorized request leaves DB unchanged");
+    }
+
     #[test]
     fn bt6_pairing_log_correlates_certificate_and_token_without_logging_tokens() {
         // Oracle: TLS pairing telemetry contains stable SHA-256 identities

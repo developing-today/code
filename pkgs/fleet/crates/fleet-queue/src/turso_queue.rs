@@ -52,7 +52,7 @@ mod closed_bound;
 mod core;
 pub mod ctx_scope;
 #[cfg(all(test, feature = "queue-broker"))]
-mod hrana_double;
+pub(crate) mod hrana_double;
 mod label_enrich;
 mod lane_share;
 mod lifecycle;
