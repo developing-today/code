@@ -7,7 +7,7 @@ use id::event_store::EventStore;
 use id::waiting::WaitingLimits;
 use id_store::event_types::FILE_NAME;
 use id_store::turso::{STORE_TABLES, TableKind};
-use redb::{Database, ReadableDatabase as _, TableHandle as _};
+use redb::{Database, MultimapTableHandle as _, ReadableDatabase as _, TableHandle as _};
 
 #[test]
 fn turso_catalogue_matches_fresh_native_event_store() {
