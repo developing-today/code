@@ -2,6 +2,23 @@
 
 Two halls share an underground machine. Feed your workers, excavate new floors, and change the instructions under a rival's feet.
 
+## Realms
+
+[Open the public map](https://id-launchpad.developing-today.workers.dev/try/realms/). Pick one of 16 realms and share its link. Anyone can watch. Sign in with a Launchpad passkey or your existing ID to claim one of 128 permanent halls in that realm. Use the same ID when returning from a different device. Positions, programs, resources, orders in effect and seat numbers are public. The game feed omits account IDs.
+
+The first hall starts the clock. A day lasts five minutes, a season an hour and a year four hours. You can leave at any time. If everyone leaves, the server processes the elapsed days in batches on the next visit. Keep the map open during catch-up. Orders resume when the clock reaches the present. There is no arena deadline or unanimous ready check.
+
+- Start with **Build** or install **Works** for lasting infrastructure. Every floor and successful aid delivery advances the realm's shared milestone. A collapse resets your plan, stores, course and link. Ownership, floors, projects and aid credit survive.
+- Use **Fit**, zoom and **Locate** to explore a 4096 by 4096 wrapping world. Pick a destination and press **Set course**. Travel moves up to 32 steps per axis after work. Springs and lodes add one food or ore per day. Refuges restore one health at season end.
+- Try **Give 5 food + 5 ore** once per game day. The other hall must have space and be within 128 steps on each axis. Aid and memory links are independent.
+- **Set link** maps addresses 12–23 to the selected hall while in range. Otherwise those addresses read your own code. All crews read the day's starting memory. One in-range link per recipient gets the write port, with priority rotating by seat each day. Only that sender's damage and writes arrive. Patch protects memory as in solo play.
+
+### Running the shared host
+
+The [realm program](realm/main.roc) uses the same Roc instruction engine as the smaller game. Each world's Launchpad Durable Object owns a compact LR1 checkpoint, clock and seat roster in a single SQLite row. It calculates terrain from coordinates and follows direct links. It never allocates a 16-million-cell grid or accumulates a per-day event log. The browser polls for the current public view and sends versioned orders. No client runs the authoritative clock.
+
+Build with `bash apps/loomdeep/realm/build.sh` in the same toolchain as the other hosts. Run `roc test apps/loomdeep/realm/main.roc` and, from `pkgs/id-explorer`, `node test/realms.mjs`. After the starter build, `node test/realms-browser.mjs` exercises the Worker and browser using the same Chromium and Playwright setup as `test/public-browser.mjs`. Use Fleet for builds and tests.
+
 ## First shift
 
 Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition. Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.

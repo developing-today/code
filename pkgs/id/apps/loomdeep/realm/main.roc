@@ -244,7 +244,9 @@ row = |s| {
 records : Model -> Str
 records = |m| {
     lines = Str.join_with(List.map(m.sites, row), ",")
-    total = List.fold(m.sites, 0, |sum, s| sum + s.hall.depth + s.aid)
+    zero : U64
+    zero = 0
+    total = List.fold(m.sites, zero, |sum, s| sum + s.hall.depth + s.aid)
     "{\"world\":${m.world.to_str()},\"day\":${m.day.to_str()},\"progress\":${total.to_str()},\"sites\":[${lines}]}"
 }
 
