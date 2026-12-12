@@ -1252,6 +1252,58 @@ mod tests {
     }
 
     #[cfg(feature = "sandbox-exec")]
+    proptest::proptest! {
+        #[test]
+        fn streaming_comparison_matches_first_divergence_oracle(
+            first_records in proptest::collection::vec(
+                proptest::collection::btree_map(
+                    proptest::prelude::any::<u8>(),
+                    proptest::prelude::any::<i16>(),
+                    0..6,
+                ),
+                0..32,
+            ),
+            second_records in proptest::collection::vec(
+                proptest::collection::btree_map(
+                    proptest::prelude::any::<u8>(),
+                    proptest::prelude::any::<i16>(),
+                    0..6,
+                ),
+                0..32,
+            ),
+        ) {
+            let make_snapshots = |records: Vec<std::collections::BTreeMap<u8, i16>>| {
+                records
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, records)| RecordSnapshot {
+                        sequence: u64::try_from(index).unwrap(),
+                        records: records
+                            .into_iter()
+                            .map(|(key, value)| (key.to_string(), serde_json::Value::from(value)))
+                            .collect(),
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let first = make_snapshots(first_records);
+            let second = make_snapshots(second_records);
+            let expected = first_divergence(&first, &second);
+            let expected_steps = first.len().max(second.len());
+            let mut first_stream = first.iter().cloned().map(Ok);
+            let mut second_stream = second.iter().cloned().map(Ok);
+            let (actual, steps) = compare_snapshot_streams(
+                &mut first_stream,
+                &mut second_stream,
+                compare_snapshot_pair,
+            )
+            .unwrap();
+
+            proptest::prop_assert_eq!(actual, expected);
+            proptest::prop_assert_eq!(steps, expected_steps);
+        }
+    }
+
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn verify_streams_snapshots_with_bounded_retention_and_keeps_earliest_divergence() {
         use std::sync::Arc;
