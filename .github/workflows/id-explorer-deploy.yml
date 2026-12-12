@@ -10,7 +10,7 @@ name: id-explorer deploy
 # places that must move together: IMAGE_TAG below and the `image` in
 # pkgs/id-explorer/wrangler.jsonc.
 #
-# Changes under pkgs/id do NOT rebuild the image by themselves: the
+# Changes outside the selected starter paths under pkgs/id do NOT rebuild the image by themselves: the
 # explorer ships the `id` binary as of the last run of this workflow.
 # Dispatch it manually to refresh the binary, and bump the tag when
 # the old image should stay addressable.
@@ -32,6 +32,12 @@ on:
     branches: [main]
     paths:
       - "pkgs/id-explorer/**"
+      - "pkgs/id/apps/bill-split/**"
+      - "pkgs/id/apps/recipe-scaler/**"
+      - "pkgs/id/packages/id-portions/**"
+      - "pkgs/id/peer-explorer/**"
+      - "pkgs/id/examples/flock-view/**"
+      - "pkgs/id/examples/roc-web-wasm/web/runtime.mjs"
       - ".github/workflows/id-explorer-deploy.yml"
 
 permissions:
@@ -112,20 +118,8 @@ jobs:
     needs: image
     if: needs.image.outputs.cloudflare-ready == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
-      - name: Select the Cloudflare token
-        env:
-          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
-          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
-          echo "::add-mask::$token"
-          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
-          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
-
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -137,6 +131,28 @@ jobs:
       - name: Install the Worker dependencies
         working-directory: pkgs/id-explorer
         run: npm install --no-audit --no-fund
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Build and check browser apps before releasing the Worker
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          node --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+          nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          node ../id/examples/roc-web-wasm/test/portions.mjs
+
+      - name: Select the Cloudflare token
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          echo "::add-mask::$token"
+          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
 
       - name: Release the Worker
         working-directory: pkgs/id-explorer
