@@ -169,6 +169,14 @@ class PortableTests(unittest.TestCase):
         for path in (123, None, b"note", ""):
             with self.assertRaises(ValueError):
                 graph_cli.load(path, 10)
+        # Boundary: surrogate/overlong paths and absurd limits fail
+        # closed with plain ValueError, not UnicodeEncodeError/OSError.
+        for path in ("\ud800", "x" * 4097):
+            with self.assertRaises(ValueError) as caught:
+                graph_cli.load(path, 10)
+            self.assertIs(type(caught.exception), ValueError)
+        with self.assertRaises(ValueError):
+            graph_cli.load(self.path, (1 << 30) + 1)
         with self.assertRaises(ValueError):
             graph_cli.load(self.path, len(self.data) - 1)
         item = self.a.add(self.path, "a")
