@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -307,11 +308,16 @@ class AreaTest(unittest.TestCase):
 
 
 def git(cwd, *args):
+    # Hermetic fixture: caller-set GIT_* must not retarget fixture
+    # creation (#24211); the leaked-env case sets them inline around
+    # read_mainline only.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     subprocess.run(
         ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
         cwd=cwd,
         check=True,
         capture_output=True,
+        env=env,
     )
 
 
@@ -382,6 +388,34 @@ class MainlineTest(unittest.TestCase):
             # PR titles, not merge subjects, give the type.
             self.assertEqual(section["id_touching_types"], {"fix": 1, "feat": 1})
             self.assertEqual(section["id_fix_pct"], 50.0)
+
+    def test_leaked_git_dir_does_not_read_decoy_mainline(self):
+        # #24211: GIT_DIR/GIT_WORK_TREE/... pointing at a decoy repo
+        # must not redirect read_mainline away from its git_dir.
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            decoy = Path(tmp) / "decoy"
+            for root, subject in ((real, "real subject"), (decoy, "decoy subject")):
+                root.mkdir()
+                git(root, "init", "-q", "-b", "main")
+                (root / "README.md").write_text("x\n")
+                git(root, "add", "-A")
+                git(root, "commit", "-q", "-m", subject)
+            leaked = {
+                "GIT_DIR": str(decoy / ".git"),
+                "GIT_WORK_TREE": str(decoy),
+                "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
+                "GIT_OBJECT_DIRECTORY": str(decoy / ".git" / "objects"),
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(
+                    decoy / ".git" / "objects"
+                ),
+                "GIT_COMMON_DIR": str(decoy / ".git"),
+            }
+            with patch.dict(os.environ, leaked):
+                commits = fr.read_mainline(real, "main", None)
+            self.assertEqual(
+                [commit["subject"] for commit in commits], ["real subject"]
+            )
 
     def test_a_failing_git_call_is_an_error_not_an_empty_section(self):
         with tempfile.TemporaryDirectory() as tmp, self.assertRaises(fr.ToolError):
