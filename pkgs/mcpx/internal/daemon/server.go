@@ -621,7 +621,9 @@ func (s *Server) publish() error {
 	daemonKey := ""
 	if cfg := s.currentConfig(); cfg != nil {
 		cfgPath = cfg.Path
-		daemonKey = FingerprintConfig(cfg.Sources)
+		if len(cfg.Sources) > 0 {
+			daemonKey = FingerprintConfig(cfg.Sources)
+		}
 	}
 	return s.paths.WriteInfo(Info{
 		PID:        os.Getpid(),
