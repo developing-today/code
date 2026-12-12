@@ -195,7 +195,7 @@ restore = |text| {
             } else {
                 { ..base, a: { ..base.a, choice: pending_a }, b: { ..base.b, choice: pending_b } }
             }
-        if snapshot(pending) == text and List.len(base.tape) == List.len(tape) { pending } else { init(0) }
+        if (pending_a == 0 or pending_b == 0) and snapshot(pending) == text and List.len(base.tape) == List.len(tape) { pending } else { init(0) }
     }
 }
 
@@ -249,5 +249,9 @@ expect update(finish_tie, 1, "p1 coast") == finish_tie
 replay_sample : Model
 replay_sample = run(["p1 coast", "p2 coast", "p1 draft", "p2 coast"])
 expect restore(snapshot(replay_sample)) == replay_sample
+pending_sample : Model
+pending_sample = run(["p1 coast"])
+expect restore(snapshot(pending_sample)) == pending_sample
+expect restore("S111") == init(0)
 expect restore("invalid") == init(0)
 expect snapshot(init(0)) == "S100"
