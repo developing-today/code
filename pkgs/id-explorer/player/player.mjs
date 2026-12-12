@@ -446,18 +446,32 @@ function gameShelf(instantiate) {
   const bank = checkpoints(meta,()=>localStorage);
   const slot = $("slot"), save = $("save"), load = $("resume");
   for (const name of slots) slot.add(new Option(name,name));
+  slot.value = slots.find(bank.exists) ?? "A";
+  $("manage-slots").hidden = false;
+  const forget = $("forget-slot");
+  forget.onclick = ()=>{
+    if (!confirm("Remove checkpoint "+slot.value+"? Your open game will stay here.")) return;
+    try {
+      bank.forget(slot.value);
+      $("status").textContent = "Removed checkpoint "+slot.value+".";
+    } catch {
+      $("status").textContent = "Browser storage unavailable. The checkpoint may still be saved.";
+    }
+    refresh();
+  };
   function refresh() {
     for (const option of slot.options) {
       option.textContent = option.value + (bank.exists(option.value) ? " · saved" : " · empty");
     }
-    load.disabled = !bank.exists(slot.value);
+    forget.textContent = "Remove checkpoint "+slot.value;
+    load.disabled = forget.disabled = !bank.exists(slot.value);
   }
   slot.onchange = refresh;
   window.addEventListener("storage",()=>{ if (!slot.disabled) refresh(); });
   refresh();
   async function checkpoint(writing) {
     cancelHold();
-    slot.disabled = save.disabled = load.disabled = true;
+    slot.disabled = save.disabled = load.disabled = forget.disabled = true;
     const name = slot.value;
     const status = $("status");
     try {

@@ -60,5 +60,16 @@ export function checkpoints(meta, storage) {
     if (seed != null && !validSeed(seed)) throw new Error("Invalid deal");
     return {app:await stageCopy(state,instantiate),seed};
   }
-  return {exists,save,load};
+  function forget(slot) {
+    // Remove legacy A before the new value, so it cannot unexpectedly
+    // reappear after a reload. Do not touch the other slots or open game.
+    const disk = storage();
+    if (slot === "A") {
+      disk.removeItem(legacy+"/deal");
+      disk.removeItem(legacy);
+    }
+    disk.removeItem(key(meta,slot));
+    memory.delete(slot);
+  }
+  return {exists,save,load,forget};
 }

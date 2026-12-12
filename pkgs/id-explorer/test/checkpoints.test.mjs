@@ -5,7 +5,7 @@ import {checkpoints, slots} from "../player/checkpoints.mjs";
 const meta = {id:"demo", version:"1"};
 const store = () => {
   const data = new Map();
-  return {getItem:key=>data.get(key) ?? null, setItem:(key,value)=>data.set(key,value)};
+  return {getItem:key=>data.get(key) ?? null, setItem:(key,value)=>data.set(key,value), removeItem:key=>data.delete(key)};
 };
 // Oracle: a guest that silently falls back to its initial state on bad input.
 const guest = async () => ({
@@ -63,4 +63,16 @@ test("failed storage writes preserve both the running tab and the last durable p
   assert.equal(await bank.save("A","ok2",undefined,guest),false);
   assert.equal((await bank.load("A",guest)).app.snapshot(),"ok2");
   assert.equal((await checkpoints(meta,()=>disk).load("A",guest)).app.snapshot(),"ok1");
+});
+
+test("forget clears only the chosen position, including superseded legacy A", async()=>{
+  const disk = store();
+  const bank = checkpoints(meta,()=>disk);
+  disk.setItem("id-midway/v1/demo","ok-legacy");
+  await bank.save("A","ok-new",undefined,guest);
+  await bank.save("C","ok-other",undefined,guest);
+  bank.forget("A");
+  const reopened = checkpoints(meta,()=>disk);
+  assert.equal(reopened.exists("A"),false);
+  assert.equal((await reopened.load("C",guest)).app.snapshot(),"ok-other");
 });
