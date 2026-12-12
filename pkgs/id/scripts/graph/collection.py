@@ -227,7 +227,12 @@ class Collection:
             return self.insert(obj)
 
     def check_sizes(self, sizes):
+        if not isinstance(sizes, dict):
+            raise ValueError("expected a mapping of content hashes to sizes")
         for key, size in sizes.items():
+            digest(key)
+            if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
+                raise ValueError("bad size")
             conflict = self.db.execute("""
                 SELECT 1 FROM objects
                 WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
@@ -246,6 +251,8 @@ class Collection:
 
     def link(self, subject, relation, target, note="", *, undirected=False):
         _require_bool(undirected, "undirected")
+        digest(subject)
+        digest(target)
         with self.db:
             for key in (subject, target):
                 if not self.db.execute("SELECT 1 FROM objects WHERE id=?", (key,)).fetchone():
@@ -268,7 +275,11 @@ class Collection:
         return key, Path(out.name)
 
     def publish(self, staged):
+        if not isinstance(staged, dict):
+            raise ValueError("expected a mapping of content hashes to staged paths")
         for key, path in staged.items():
+            digest(key)
+            path = _require_path(path, "staged path")
             data = None
             if path.stat().st_size <= self.inline:
                 data = path.read_bytes()
@@ -279,7 +290,7 @@ class Collection:
     def add(self, path, name=None, sources=(), fmt="bytes", expected=None):
         """Attach a file, or hydrate an existing reference with exact bytes."""
         sources = _sources(sources)
-        path = Path(path)
+        path = _require_path(path, "path")
         with tempfile.TemporaryDirectory(dir=self.bucket) as tmp, path.open("rb") as src:
             size = os.fstat(src.fileno()).st_size
             key, staged = self.stage(src, size, tmp, expected)
@@ -314,7 +325,12 @@ class Collection:
         return "bucket" if row[0] else "inline"
 
     def write_content(self, obj, dst):
-        key = obj["hash"]
+        if not isinstance(obj, dict):
+            raise ValueError("expected a file descriptor")
+        key = obj.get("hash")
+        digest(key)
+        if type(obj.get("size")) is not int or not 0 <= obj["size"] <= MAX_PAYLOAD:
+            raise ValueError("bad size")
         row = self.db.execute("SELECT data FROM cache WHERE hash=?", (key,)).fetchone()
         if not row:
             raise ValueError("missing content " + key)
@@ -324,6 +340,9 @@ class Collection:
                 raise ValueError("corrupt cache " + key)
 
     def read(self, obj):
+        if not isinstance(obj, dict) or type(obj.get("size")) is not int \
+                or not 0 <= obj["size"] <= MAX_PAYLOAD:
+            raise ValueError("expected a file descriptor with a valid size")
         if obj["size"] > MAX_INLINE:
             raise ValueError("projection limited to 1 MiB per document")
         data = io.BytesIO()
@@ -368,7 +387,7 @@ class Collection:
         return len(objects)
 
     def unpack(self, path):
-        with Path(path).open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
+        with _require_path(path, "path").open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
             magic = src.read(len(MAGIC))
             if magic not in (MAGIC, MAGIC_V2):
                 raise ValueError("unknown graph pack")
@@ -405,7 +424,7 @@ class Collection:
 @contextmanager
 def exclusive_output(path):
     """Publish only completed exports, without replacing an existing file."""
-    path = Path(path)
+    path = _require_path(path, "path")
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
             yield out
