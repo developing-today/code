@@ -239,7 +239,13 @@ class TestRefreshNixDepPins(unittest.TestCase):
     def test_prefetch_failure_leaves_pin(self):
         tmp, repo = make_repo(BASE_FILES)
         try:
-            shim = write_shim(repo, "fake-prefetch", "exit 1\n")
+            shim = write_shim(
+                repo,
+                "fake-prefetch",
+                "printf '%s\\n' '" + FAKE_HASH + "'\n"
+                "echo 'cache file unavailable for the lockfile' >&2\n"
+                "exit 1\n",
+            )
             (repo / "pkgs/wrangler/package-lock.json").write_text(
                 '{"lockfileVersion":3,"bump":true}\n'
             )
@@ -249,6 +255,57 @@ class TestRefreshNixDepPins(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 1, result.stdout)
             self.assertIn("FAILED", result.stderr)
+            self.assertIn("exited 1", result.stderr)
+            self.assertIn("cache file unavailable for the lockfile", result.stderr)
+            self.assertIn(OLD_HASH, (repo / "pkgs/wrangler/default.nix").read_text())
+        finally:
+            tmp.cleanup()
+
+    def test_labeled_sri_output_is_extracted_without_guessing(self):
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            shim = write_shim(
+                repo,
+                "fake-prefetch",
+                "printf 'prefetch-npm-deps result: %s\\n' '" + FAKE_HASH + "'\n",
+            )
+            (repo / "pkgs/wrangler/package-lock.json").write_text(
+                '{"lockfileVersion":3,"bump":true}\n'
+            )
+            commit_all(repo, "bump npm dep")
+            result = run_refresh(
+                ["--repo", str(repo), "--base", "base", "--prefetch-cmd", str(shim)]
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Refreshed: pkgs/wrangler", result.stdout)
+            content = (repo / "pkgs/wrangler/default.nix").read_text()
+            self.assertIn(FAKE_HASH, content)
+            self.assertNotIn(OLD_HASH, content)
+        finally:
+            tmp.cleanup()
+
+    def test_success_without_an_sri_hash_is_actionable_and_leaves_pin(self):
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            shim = write_shim(
+                repo,
+                "fake-prefetch",
+                "echo 'prefetch produced diagnostic-only output'\n"
+                "echo 'hash: sha256-not-a-real-hash'\n"
+                "echo 'lockfile source could not be read' >&2\n",
+            )
+            (repo / "pkgs/wrangler/package-lock.json").write_text(
+                '{"lockfileVersion":3,"bump":true}\n'
+            )
+            commit_all(repo, "bump npm dep")
+            result = run_refresh(
+                ["--repo", str(repo), "--base", "base", "--prefetch-cmd", str(shim)]
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("completed without a usable SRI hash", result.stderr)
+            self.assertIn("prefetch produced diagnostic-only output", result.stderr)
+            self.assertIn("sha256-not-a-real-hash", result.stderr)
+            self.assertIn("lockfile source could not be read", result.stderr)
             self.assertIn(OLD_HASH, (repo / "pkgs/wrangler/default.nix").read_text())
         finally:
             tmp.cleanup()
@@ -284,9 +341,26 @@ class TestRefreshNixDepPins(unittest.TestCase):
             tmp.cleanup()
 
     def test_unknown_option_fails_closed(self):
-        result = run_refresh(["--bogus"])
+        with tempfile.TemporaryDirectory(prefix="refresh-path-contract-") as scratch:
+            bindir = Path(scratch) / "bin"
+            bindir.mkdir()
+            marker = Path(scratch) / "dirname-was-run"
+            shim = bindir / "dirname"
+            shim.write_text(
+                "#!/bin/sh\n"
+                "printf bad > \"$REFRESH_DENIED_SUBPROCESS_MARKER\"\n"
+                "exec /usr/bin/dirname \"$@\"\n"
+            )
+            shim.chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{bindir}:/usr/bin:/bin",
+                REFRESH_DENIED_SUBPROCESS_MARKER=str(marker),
+            )
+            result = run_refresh(["--bogus"], env=env)
         self.assertEqual(result.returncode, 2)
         self.assertIn("Unknown option", result.stderr)
+        self.assertFalse(marker.exists(), "strict usage rejection must precede subprocess path lookup")
 
     def test_positional_refused(self):
         result = run_refresh(["main"])

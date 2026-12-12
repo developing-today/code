@@ -116,10 +116,9 @@ pkgs/id|flake.nix|flake-lock|
 EOF
 }
 
-default_repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 base="origin/main"
 head="HEAD"
-repo="$default_repo"
+repo=""
 dry_run=0
 all_rows=0
 list_only=0
@@ -254,6 +253,25 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Resolve the default repo path only after the full argument list has
+# been parsed. The operator-script contract requires usage errors to
+# happen before any subprocess; resolving the path uses `command -v`
+# only for the uncommon PATH invocation with no slash in BASH_SOURCE.
+if [[ -z $repo ]]; then
+  script_path="${BASH_SOURCE[0]}"
+  if [[ $script_path != */* ]]; then
+    script_path="$(command -v -- "$script_path")" || {
+      echo "::error::Cannot resolve the script path: ${BASH_SOURCE[0]}" >&2
+      exit 2
+    }
+  fi
+  repo="${script_path%/*}/.."
+fi
+repo="$(cd "$repo" 2>/dev/null && pwd -P)" || {
+  echo "::error::Repository directory does not exist or is unreadable: $repo" >&2
+  exit 2
+}
+
 gate="$repo/scripts/check-nix-dep-gate.sh"
 if [[ ! -x $gate ]]; then
   echo "::error::Gate script not found or not executable: $gate" >&2
@@ -357,14 +375,29 @@ refresh_npm() {
   if [[ -n $fver ]]; then
     cmd+=(--fetcher-version "$fver")
   fi
-  local computed
-  if ! computed="$("${cmd[@]}" "$lockfile" 2>/dev/null | grep -E '^sha256-[A-Za-z0-9+/]+={0,2}$' | tail -1)"; then
-    computed=""
+  local computed prefetch_status prefetch_stdout prefetch_stderr prefetch_detail
+  prefetch_stdout="$(mktemp)"
+  prefetch_stderr="$(mktemp)"
+  if "${cmd[@]}" "$lockfile" >"$prefetch_stdout" 2>"$prefetch_stderr"; then
+    prefetch_status=0
+  else
+    prefetch_status=$?
   fi
-  if [[ -z $computed ]]; then
-    echo "::error::Refresh FAILED for $dir: prefetch-npm-deps produced no SRI hash for $dir/package-lock.json (pin left untouched)." >&2
+  # Nix tooling can prefix or annotate its SRI result (for example,
+  # `hash: sha256-...`). Extract the hash token from stdout, but never
+  # accept a hash after a failed prefetch command.
+  computed="$(grep -Eo 'sha256-[A-Za-z0-9+/]{43}=' "$prefetch_stdout" | tail -1 || true)"
+  if [[ $prefetch_status -ne 0 || -z $computed ]]; then
+    prefetch_detail="$(cat "$prefetch_stderr" "$prefetch_stdout" | tail -n 8 | tr '\n' ' ' | cut -c 1-600)"
+    rm -f -- "$prefetch_stdout" "$prefetch_stderr"
+    if [[ $prefetch_status -ne 0 ]]; then
+      echo "::error::Refresh FAILED for $dir: prefetch-npm-deps exited $prefetch_status without a usable SRI hash for $dir/package-lock.json; output: ${prefetch_detail:-<empty>} (pin left untouched)." >&2
+    else
+      echo "::error::Refresh FAILED for $dir: prefetch-npm-deps completed without a usable SRI hash for $dir/package-lock.json; output: ${prefetch_detail:-<empty>} (pin left untouched)." >&2
+    fi
     return 1
   fi
+  rm -f -- "$prefetch_stdout" "$prefetch_stderr"
   if [[ $computed == "$current" ]]; then
     echo "Pin fresh: $dir $attr already matches $dir/package-lock.json."
     outcome="fresh"
