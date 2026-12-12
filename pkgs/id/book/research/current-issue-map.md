@@ -1,10 +1,12 @@
 # Current ID issue map
 
+## December 12 pickup order
+
+Use the [ordered pickup list](ordered-pickup.md) for the priority sequence and [ID through 2031](five-year-roadmap.md) for review dates and tests. The [December 12 census](evidence/pickup-census-2026-12-12.json) covers 815 issues. Check the [Drive source reconciliation](ordered-pickup.md#reconcile-source-before-pickup) before working from a proposal. The [December 11 census](evidence/pickup-census-2026-12-11.json) and earlier decisions below remain dated evidence.
+
+[#21851](https://github.com/developing-today/code/issues/21851), [#21887](https://github.com/developing-today/code/issues/21887) and [#22586](https://github.com/developing-today/code/issues/22586) are closed. Start with a terminal passage and a reference-only card under [#24341](https://github.com/developing-today/code/issues/24341). The calendar path [#22595](https://github.com/developing-today/code/issues/22595) can proceed independently. For release checks, use [#24370](https://github.com/developing-today/code/issues/24370) for actual phone behavior and [#22280](https://github.com/developing-today/code/issues/22280) for offline saves. The peer restart [#22798](https://github.com/developing-today/code/issues/22798) and readiness [#21852](https://github.com/developing-today/code/issues/21852) tests share the user task and measure different outcomes.
+
 ## December 11 pickup order
-
-Use the [ordered list of 502 issues](ordered-pickup.md) for the latest census and [ID through 2031](five-year-roadmap.md) for the first twelve weeks, application and platform decisions, and recovery tests. The [machine-readable census](evidence/pickup-census-2026-12-11.json) records the scope, rank and dependency evidence. Recheck active claims before pickup.
-
-[Atlas Notes search](https://github.com/developing-today/code/issues/21851) and [checklist VTODO export](https://github.com/developing-today/code/issues/21871) have landed. Keep the separate [session and personal notebook follow-up](https://github.com/developing-today/code/issues/21887) open until its full user-owned workflow is covered. The tables below preserve earlier pickup decisions.
 
 ### Changes since the 21:59 UTC census
 
