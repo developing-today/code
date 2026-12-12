@@ -492,6 +492,39 @@ class RecentlyClosedPaginationTests(unittest.TestCase):
         self.assertEqual(len(issues), 102)
 
 
+class OpenSubIssueCountPaginationTests(unittest.TestCase):
+    """#23249: the sub-issues read must be cursor-based like the
+    recently-closed list (#23224) and the timeline (#23235) — a
+    single `per_page=100` page misses open sub-issues past the
+    first 100, so the open-sub-issues rule under-fires.
+
+    Oracle: an open sub-issue past the first 100 is counted, and
+    no `page` parameter is sent."""
+
+    def test_open_sub_issue_past_first_page_is_counted(self):
+        captured = {}
+
+        class Stdout:
+            def __init__(self, stdout):
+                self.stdout = stdout
+
+        class PagingGh(wd.GhClient):
+            def run(self, args, check=True):
+                captured["args"] = args
+                # Simulate gh --paginate concatenating two pages:
+                # 100 closed sub-issues, then one open one.
+                payload = [{"state": "closed"} for _ in range(100)]
+                payload.append({"state": "open"})
+                return Stdout(json.dumps(payload))
+
+        count = PagingGh().open_sub_issue_count(REPO, 9106)
+        self.assertIn("--paginate", captured["args"])
+        path = captured["args"][-1]
+        params = urllib.parse.parse_qs(path.split("?", 1)[1])
+        self.assertNotIn("page", params)
+        self.assertEqual(count, 1)
+
+
 class RecentlyClosedIssuesUrlTests(unittest.TestCase):
     def test_since_query_is_percent_encoded(self):
         """Regression (2026-11-25, #10105): the since timestamp's
@@ -719,24 +752,40 @@ class TimelinePaginationTests(unittest.TestCase):
     the watermark can still advance past its close on other
     issues' evidence.
 
-    Oracle: GhClient.timeline reads every page, and the close
-    event from page 2 is visible to latest_close.
+    #23235: the traversal must be cursor-based — the #18190 offset
+    walk (?page=N) 422s on a large result set, like the
+    recently-closed list (#23224), so no `page` parameter may be
+    sent at all.
+
+    Oracle: GhClient.timeline reads every page through --paginate,
+    and the close event from the later page is visible to
+    latest_close.
     """
 
     def test_timeline_reads_every_page(self):
-        pages = []
+        captured = {}
         filler = {"event": "labeled", "created_at": "2026-11-13T00:00:00Z"}
 
+        class Stdout:
+            def __init__(self, stdout):
+                self.stdout = stdout
+
         class PagingGh(wd.GhClient):
-            def api(self, path):
-                pages.append(path)
-                params = urllib.parse.parse_qs(path.split("?", 1)[1])
-                if params["page"] == ["1"]:
-                    return [dict(filler) for _ in range(100)]
-                return [close_event(BOT, "2026-11-13T03:04:00Z")]
+            def run(self, args, check=True):
+                captured["args"] = args
+                # Simulate gh --paginate concatenating two pages:
+                # 100 filler events, then the close event.
+                payload = [dict(filler) for _ in range(100)]
+                payload.append(
+                    close_event(BOT, "2026-11-13T03:04:00Z")
+                )
+                return Stdout(json.dumps(payload))
 
         events = PagingGh().timeline(REPO, 9106)
-        self.assertEqual(len(pages), 2)
+        self.assertIn("--paginate", captured["args"])
+        path = captured["args"][-1]
+        params = urllib.parse.parse_qs(path.split("?", 1)[1])
+        self.assertNotIn("page", params)
         self.assertEqual(len(events), 101)
         close = wd.latest_close(events)
         self.assertIsNotNone(close)

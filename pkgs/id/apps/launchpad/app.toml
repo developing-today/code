@@ -10,7 +10,7 @@ source = "program/"
 
 [interfaces.web]
 mode = "adapter"
-route = "/try/store/"
+route = "/try/store"
 
 [platforms]
 supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html"]

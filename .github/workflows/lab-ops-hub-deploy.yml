@@ -4,6 +4,7 @@ name: lab-ops-hub automatic Worker release
 # this trigger: image publication and the Container rollout have their own
 # explicitly documented path and must not race the Worker version gate.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
