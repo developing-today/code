@@ -986,6 +986,10 @@ mod tests {
         )
         .await
         .unwrap();
+        serve_writer(service).await
+    }
+
+    async fn serve_writer(service: WorldService) -> Writer {
         let world = service.world().clone();
         let hub = WorldHub::single(service);
         let server_endpoint = endpoint().await;
@@ -1099,8 +1103,34 @@ mod tests {
         ) {
             return;
         }
+        // A native test program subscribes to players without installing a
+        // Wasm module: this keeps the journal/cursor regression runnable in
+        // the no-sandbox build. EmptyProgram has no presence subscription.
+        struct Players;
+        impl crate::world::WorldProgram for Players {
+            fn wants(&mut self) -> Result<Option<String>> {
+                Ok(Some(
+                    r#"{"v":1,"subscribe":["players"],"requests":[]}"#.to_owned(),
+                ))
+            }
+        }
         let writer_dir = TempDir::new().unwrap();
-        let writer = start_writer(writer_dir.path()).await;
+        let (journal, entries) = crate::world_store::FileJournal::open(
+            &writer_dir.path().join("journal.jsonl"),
+            "lobby",
+        )
+        .unwrap();
+        let restored = WorldCore::restore("lobby", WorldLimits::default(), entries).unwrap();
+        let world = crate::world::WorldHandle::spawn_durable(
+            restored.core,
+            Box::new(Players),
+            Some(Box::new(journal)),
+        );
+        world
+            .update_caps(vec!["players".to_owned()], vec![])
+            .await
+            .unwrap();
+        let writer = serve_writer(WorldService::new(world, Some("test-admin".to_owned()))).await;
         let (participant, _) = writer.world.issue("ann", WorldScopes::GUEST).await.unwrap();
         let mut events = writer.world.subscribe();
         writer.world.presence(participant.id, true).await;
@@ -1178,12 +1208,34 @@ mod tests {
                         if event == &crate::world::presence_event(participant.id, "ann", false)
                 )
         )));
+        let writer_restore =
+            WorldCore::restore("lobby", WorldLimits::default(), recovered_entries.clone()).unwrap();
         let replica =
             WorldCore::restore_replica("lobby", WorldLimits::default(), recovered_entries).unwrap();
+        assert_eq!(
+            writer_restore.replay, replica.replay,
+            "writer and replica must replay the same program inputs at the verified cursor"
+        );
         assert!(
             replica.presence.is_empty(),
             "replica presence at the verified recovery cursor must match the restarted writer"
         );
+
+        // A second writer restart has no open presence to synthesize and
+        // therefore cannot append the recovery leave a second time.
+        stop_writer(writer).await;
+        let writer = start_writer(writer_dir.path()).await;
+        let reopened_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reopened_cursor, recovered_cursor);
+        assert_eq!(receiver.read_journal().unwrap(), recovered_journal);
 
         drop(receiver);
         stop_writer(writer).await;
