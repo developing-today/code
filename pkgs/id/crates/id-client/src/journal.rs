@@ -40,16 +40,18 @@
 //! confirmed yet, derived from the store itself, so the report is the
 //! same after a reopen as it was before it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use id_events::event_sync::sync_with_peer;
+use id_core::connectivity::{DIAL_TIMEOUT, connect};
+use id_events::event_store::sync::ALPN;
+use id_events::event_sync::{SESSION_DEADLINE, sync_with_peer};
 use id_events::local_events::LocalEvents;
 use id_events::pull_policy::PullGate;
-use iroh::{Endpoint, EndpointAddr};
-use p2panda_core::{Hash, SigningKey};
+use iroh::{Endpoint, EndpointAddr, EndpointId};
+use p2panda_core::{Hash, SeqNum, SigningKey};
 use tokio::sync::Mutex;
 
 /// How far one locally saved event has travelled.
@@ -74,6 +76,37 @@ pub struct SyncReport {
     pub received: usize,
     /// Whether the last session was clean, confirming every earlier save.
     pub clean: bool,
+}
+
+/// A caller-authorized replica selection for a single reconnect attempt.
+/// Both destinations must be allowed to receive the entire journal.
+#[derive(Clone, Debug)]
+pub enum JournalRoute {
+    /// Sync only with the server.
+    Primary(EndpointAddr),
+    /// Sync only with a direct replica.
+    Peer(EndpointAddr),
+    /// Try the server first on each reconnect. Only a dial timeout
+    /// before a range exchange can select the fallback.
+    PreferPrimary {
+        /// Normal server endpoint.
+        primary: EndpointAddr,
+        /// Independent replica speaking the same range protocol.
+        peer: EndpointAddr,
+        /// Positive primary dial budget shorter than the normal dial timeout.
+        dial_budget: std::time::Duration,
+    },
+}
+
+/// Which replica a reconnect selected and what the range sessions did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutedSyncReport {
+    /// Selected identity. A zero session budget leaves this undialed.
+    pub destination: EndpointId,
+    /// True only if the initial primary dial expired.
+    pub fell_back: bool,
+    /// The existing range-session accounting for that replica.
+    pub sync: SyncReport,
 }
 
 /// The client's local journal: one [`LocalEvents`] store in an
@@ -124,6 +157,9 @@ struct Confirmations {
     saved_at: HashMap<Hash, u64>,
     /// The start tick of the newest clean session, if any.
     clean_since: Option<u64>,
+    /// Exclusive end of the local author's confirmed prefix per replica.
+    /// Forgetting old destinations can only make more work look pending.
+    by_peer: VecDeque<(EndpointId, SeqNum)>,
 }
 
 impl ClientJournal {
@@ -243,30 +279,7 @@ impl ClientJournal {
     ///
     /// Fails if the store cannot be read.
     pub async fn unsynchronized(&self) -> Result<Vec<Hash>> {
-        let authored: Vec<Hash> = {
-            let events = self.events.lock().await;
-            let author = events.author();
-            // The shared handle's read preserves the store's own error
-            // the way `LocalEvents`' own read seam reports it.
-            match events.shared_store().read(|store| {
-                let result = (|| {
-                    let mut ids = Vec::new();
-                    if let Some(chain) = store.chain(&author)? {
-                        for seq in 0..chain.next_seq {
-                            if let Some(event) = store.event(&author, seq)? {
-                                ids.push(event.id);
-                            }
-                        }
-                    }
-                    Ok::<_, id_events::event_store::StoreError>(ids)
-                })();
-                Ok(result)
-            }) {
-                Ok(Ok(ids)) => ids,
-                Ok(Err(error)) => return Err(error.into()),
-                Err(_poisoned) => bail!("the event store lock is poisoned"),
-            }
-        };
+        let authored = self.authored_since(0).await?;
         let mut pending = Vec::new();
         for id in authored {
             if self.state(id).await == SyncState::SavedLocally {
@@ -274,6 +287,116 @@ impl ClientJournal {
             }
         }
         Ok(pending)
+    }
+
+    /// Local saves awaiting confirmation by this particular replica.
+    /// A clean peer session does not clear the primary's pending list.
+    /// Reopening or eviction from the last eight clean destinations
+    /// forgets confirmations and reports all local events again.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store cannot be read.
+    pub async fn unsynchronized_for(&self, destination: EndpointId) -> Result<Vec<Hash>> {
+        let from = self
+            .clock
+            .lock()
+            .await
+            .by_peer
+            .iter()
+            .find(|(id, _)| *id == destination)
+            .map_or(0, |(_, next)| *next);
+        self.authored_since(from).await
+    }
+
+    async fn authored_since(&self, from: SeqNum) -> Result<Vec<Hash>> {
+        let events = self.events.lock().await;
+        let author = events.author();
+        // The shared handle's read preserves the store's own error
+        // the way `LocalEvents`' own read seam reports it.
+        match events.shared_store().read(|store| {
+            let result = (|| {
+                let mut ids = Vec::new();
+                if let Some(chain) = store.chain(&author)? {
+                    for seq in from..chain.next_seq {
+                        if let Some(event) = store.event(&author, seq)? {
+                            ids.push(event.id);
+                        }
+                    }
+                }
+                Ok::<_, id_events::event_store::StoreError>(ids)
+            })();
+            Ok(result)
+        }) {
+            Ok(Ok(ids)) => Ok(ids),
+            Ok(Err(error)) => Err(error.into()),
+            Err(_poisoned) => bail!("the event store lock is poisoned"),
+        }
+    }
+
+    async fn authored_end(&self) -> Result<SeqNum> {
+        let events = self.events.lock().await;
+        let author = events.author();
+        match events.shared_store().read(|store| Ok(store.chain(&author))) {
+            Ok(chain) => Ok(chain?.map_or(0, |chain| chain.next_seq)),
+            Err(_poisoned) => bail!("the event store lock is poisoned"),
+        }
+    }
+
+    /// Change sync destinations without changing journals or re-signing events.
+    /// A reconnect stays on one destination once a connection is established.
+    /// The next preferred reconnect tries the primary again.
+    ///
+    /// # Errors
+    ///
+    /// Rejects ambiguous routes and invalid dial budgets. Propagates explicit
+    /// connection errors, refusals and session failures without replay elsewhere.
+    pub async fn reconnect_via(
+        &self,
+        endpoint: &Endpoint,
+        route: JournalRoute,
+        gate: &PullGate,
+        max_sessions: u32,
+    ) -> Result<RoutedSyncReport> {
+        let (target, first, fell_back) = match route {
+            JournalRoute::Primary(addr) | JournalRoute::Peer(addr) => (addr, None, false),
+            JournalRoute::PreferPrimary {
+                primary,
+                peer,
+                dial_budget,
+            } => {
+                if primary.id == peer.id || dial_budget.is_zero() || dial_budget >= DIAL_TIMEOUT {
+                    bail!(
+                        "expected distinct replicas and a positive budget below the dial timeout"
+                    );
+                }
+                if max_sessions == 0 {
+                    (primary, None, false)
+                } else {
+                    if !gate.admits(&primary.id) {
+                        bail!("pull policy refused primary");
+                    }
+                    match tokio::time::timeout(
+                        dial_budget,
+                        connect(endpoint, primary.clone(), ALPN),
+                    )
+                    .await
+                    {
+                        Ok(connection) => (primary, Some(connection?), false),
+                        Err(_) => (peer, None, true),
+                    }
+                }
+            }
+        };
+        let destination = target.id;
+        let sync = self
+            .reconnect_inner(endpoint, target, gate, max_sessions, first)
+            .await?;
+        Ok(RoutedSyncReport {
+            destination,
+            fell_back,
+            sync,
+        })
     }
 
     /// Syncs with `peer` through the existing range-sync seam until a
@@ -292,6 +415,18 @@ impl ClientJournal {
         gate: &PullGate,
         max_sessions: u32,
     ) -> Result<SyncReport> {
+        self.reconnect_inner(endpoint, peer, gate, max_sessions, None)
+            .await
+    }
+
+    async fn reconnect_inner(
+        &self,
+        endpoint: &Endpoint,
+        peer: EndpointAddr,
+        gate: &PullGate,
+        max_sessions: u32,
+        mut first: Option<iroh::endpoint::Connection>,
+    ) -> Result<SyncReport> {
         let mut report = SyncReport::default();
         while report.sessions < max_sessions {
             let start = {
@@ -299,7 +434,20 @@ impl ClientJournal {
                 clock.tick += 1;
                 clock.tick
             };
-            let outcome = sync_with_peer(endpoint, peer.clone(), &self.events, gate).await?;
+            // Capture before the exchange so concurrent appends stay pending.
+            let through = self.authored_end().await?;
+            let outcome = if let Some(conn) = first.take() {
+                let result = self
+                    .events
+                    .lock()
+                    .await
+                    .sync_session(&conn, true, SESSION_DEADLINE, gate)
+                    .await;
+                conn.close(0_u32.into(), b"done");
+                result?
+            } else {
+                sync_with_peer(endpoint, peer.clone(), &self.events, gate).await?
+            };
             report.sessions += 1;
             report.sent += outcome.sent;
             report.received += outcome.received;
@@ -307,6 +455,11 @@ impl ClientJournal {
                 let mut clock = self.clock.lock().await;
                 if clock.clean_since.is_none_or(|old| start > old) {
                     clock.clean_since = Some(start);
+                }
+                clock.by_peer.retain(|(id, _)| *id != peer.id);
+                clock.by_peer.push_back((peer.id, through));
+                if clock.by_peer.len() > 8 {
+                    clock.by_peer.pop_front();
                 }
                 report.clean = true;
                 return Ok(report);
