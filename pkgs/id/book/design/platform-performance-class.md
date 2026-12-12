@@ -117,6 +117,26 @@ The profiles were built with different signed compiler versions (Rust 1.99.0
 and 1.99.1). This is a comparison of the retained profiles, not a controlled
 CPU comparison or a prediction for another workload or a future runner.
 
+## Startup and steady updates need separate evidence
+
+A throughput pass says nothing about how long a user waits to start or resume.
+Keep these timing intervals separate, even when they use the same guest and
+recording:
+
+| Interval | Start and end | Record alongside it |
+| --- | --- | --- |
+| Cold session startup | Launch a fresh process to its first completed logical tick | Whether artifacts were already built, which caches were warm, and the process CPU limit |
+| Warm route or engine handoff | Accept a switch from an active session to the first completed tick on the destination | Source and destination names, state size, and the boundary tick or state digest |
+| Steady updates | First measured post-start sample to last sample, excluding startup and handoff | Workload identity, sample range, entity count, input trace, and minimum observed updates/s |
+
+Compare each interval only against its own budget. A run may meet the steady
+rate and still miss the startup budget. Missing startup or handoff evidence is
+unknown, not zero and not inferred from v1's signed throughput. If resuming
+changes the recorded state or drops a tick, report that separately from timing.
+The [matched flock experiment](../../examples/flock-lab/MATCHED.md) demonstrates
+an engine switch to first completed tick from a running source; it does not
+measure cold startup, actual display cadence, or a signed v1 performance bound.
+
 ## Compatibility
 
 `PlatformDeclaration::canonical_bytes()` and all v1 signatures remain unchanged.
