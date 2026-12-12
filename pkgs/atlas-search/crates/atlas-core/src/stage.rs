@@ -3046,14 +3046,24 @@ mod tests {
         let reg_a = Registry::open(&reg_path).expect("registry a");
         let reg_b = Registry::open(&reg_path).expect("registry b");
         let barrier = std::sync::Barrier::new(2);
+        let barrier_ref = &barrier;
+        // Each registry moves into its promoter thread: a rusqlite
+        // connection is Send but not Sync, so the two promoters
+        // cannot share one by reference — which is exactly the
+        // two-process shape this test stands in for.
         let results: Vec<std::result::Result<(), String>> = std::thread::scope(|scope| {
-            let run = |reg: &Registry| {
-                barrier.wait();
-                reg.promote("unit-race", "2026-12-11T00:00:00Z")
+            let ha = scope.spawn(move || {
+                barrier_ref.wait();
+                reg_a
+                    .promote("unit-race", "2026-12-11T00:00:00Z")
                     .map_err(|e| e.to_string())
-            };
-            let ha = scope.spawn(|| run(&reg_a));
-            let hb = scope.spawn(|| run(&reg_b));
+            });
+            let hb = scope.spawn(move || {
+                barrier_ref.wait();
+                reg_b
+                    .promote("unit-race", "2026-12-11T00:00:00Z")
+                    .map_err(|e| e.to_string())
+            });
             vec![ha.join().expect("promoter a"), hb.join().expect("promoter b")]
         });
         let winners = results.iter().filter(|r| r.is_ok()).count();
