@@ -42,7 +42,7 @@ def roc_str(value: str) -> str:
     if not isinstance(value, str):
         refuse(f"expected a string fixture value, found {type(value).__name__}")
     out = []
-    for ch in value:
+    for index, ch in enumerate(value):
         code = ord(ch)
         if 0xD800 <= code <= 0xDFFF:
             refuse("fixture string contains a lone surrogate")
@@ -58,6 +58,10 @@ def roc_str(value: str) -> str:
             out.append("\\t")
         elif code < 0x20 or code == 0x7F:
             out.append(f"\\u({code:x})")
+        elif ch == "$" and value[index + 1:index + 2] == "{":
+            # Roc string interpolation is ${...}: a fixture value must
+            # stay literal text, never a live interpolation expression.
+            out.append("\\u(24)")
         else:
             out.append(ch)
     return '"' + "".join(out) + '"'
