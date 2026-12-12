@@ -4,29 +4,64 @@
 set -euo pipefail
 if [ "$#" -gt 0 ]; then
   echo "usage: check-android-shell.sh (takes no arguments)" >&2
-  echo "check-android-shell.sh: usage error: unexpected argument: $1" >&2
+  # %q keeps a newline-bearing argument on one line: echoing it raw
+  # would let it forge a PASS/FAIL verdict line in CI output (#23863).
+  printf 'check-android-shell.sh: usage error: unexpected argument: %q\n' "$1" >&2
   exit 2
 fi
 cd "$(dirname "$0")"
 python3 -I - <<'PY'
 import pathlib
+import stat
 import xml.etree.ElementTree as ET
 
 root = pathlib.Path(".")
-manifest = ET.parse(root / "app/src/main/AndroidManifest.xml").getroot()
+
+
+def read_regular(path):
+    # A FIFO/device in place of a checked file would hang read_text()
+    # or ET.parse() forever instead of failing the gate (#23863).
+    assert stat.S_ISREG(path.stat().st_mode), f"{path} must be a regular file"
+    return path.read_text()
+
+
+manifest_text = read_regular(root / "app/src/main/AndroidManifest.xml")
+manifest = ET.fromstring(manifest_text)
 ns = "{http://schemas.android.com/apk/res/android}"
 application = manifest.find("application")
 assert application is not None, "application element is required"
 assert application.get(ns + "allowBackup") == "false", "the PoC must not back up connection inputs"
+assert application.get(ns + "usesCleartextTraffic") == "false", "the PoC must not allow cleartext traffic"
+# Every declared component is in scope: checking only the first
+# <activity> let a second exported activity, a service (e.g. a
+# VpnService), a receiver, or a provider pass unseen (#23863).
+components = [
+    (e.tag, e.get(ns + "name"))
+    for e in application
+    if e.tag in ("activity", "activity-alias", "service", "receiver", "provider")
+]
+assert components == [("activity", ".MainActivity")], f"only .MainActivity may be declared, got {components}"
 activity = application.find("activity")
-assert activity is not None and activity.get(ns + "name") == ".MainActivity"
-assert activity.get(ns + "exported") == "true"
+assert activity is not None and activity.get(ns + "exported") == "true"
 assert activity.find("intent-filter/action").get(ns + "name") == "android.intent.action.MAIN"
-permissions = [e.get(ns + "name") for e in manifest if e.tag.endswith("uses-permission")]
+# uses-permission-sdk-23 / -sdk-m grant permissions too; a plain
+# endswith("uses-permission") scan misses them (#23863).
+permissions = [
+    e.get(ns + "name")
+    for e in manifest
+    if e.tag == "uses-permission" or e.tag.startswith("uses-permission-")
+]
 assert permissions == ["android.permission.INTERNET", "android.permission.NFC"], "shell may request Internet and NFC permissions"
-assert not any("VPN" in p for p in permissions), "PoC must not request VPN permission"
-features = [e for e in manifest if e.tag.endswith("uses-feature")]
-assert any(e.get(ns + "name") == "android.hardware.nfc" and e.get(ns + "required") == "false" for e in features), "NFC must remain optional"
+features = [(e.get(ns + "name"), e.get(ns + "required")) for e in manifest if e.tag == "uses-feature"]
+assert features == [("android.hardware.nfc", "false")], "NFC must remain the only, optional feature"
+for intent_filter in activity.findall("intent-filter"):
+    for action in intent_filter.findall("action"):
+        assert action.get(ns + "name") in ("android.intent.action.MAIN", "android.nfc.action.NDEF_DISCOVERED"), "unexpected intent action"
+    for category in intent_filter.findall("category"):
+        assert category.get(ns + "name") in ("android.intent.category.LAUNCHER", "android.intent.category.DEFAULT"), "unexpected intent category"
+    for data in intent_filter.findall("data"):
+        assert data.get(ns + "scheme") == "id", "only the id:// scheme may be claimed"
+        assert data.get(ns + "host") is None and data.get(ns + "mimeType") is None, "no host/mime intent claims"
 assert activity.get(ns + "launchMode") == "singleTop", "foreground NDEF dispatch must reuse the active activity"
 filters = activity.findall("intent-filter")
 assert any(
@@ -34,10 +69,9 @@ assert any(
     and any(data.get(ns + "scheme") == "id" for data in intent_filter.findall("data"))
     for intent_filter in filters
 ), "activity must receive id:// NDEF discovery intents"
-assert (root / "settings.gradle.kts").is_file()
-assert (root / "build.gradle.kts").is_file()
-assert (root / "app/build.gradle.kts").is_file()
-source = (root / "app/src/main/java/org/developingtoday/id/MainActivity.kt").read_text()
+for gradle_file in ("settings.gradle.kts", "build.gradle.kts", "app/build.gradle.kts"):
+  read_regular(root / gradle_file)
+source = read_regular(root / "app/src/main/java/org/developingtoday/id/MainActivity.kt")
 assert "class MainActivity" in source
 assert "override fun onNewIntent(intent: Intent)" in source
 assert "NfcAdapter.EXTRA_NDEF_MESSAGES" in source
@@ -56,23 +90,23 @@ handler = source.split("private fun handleNdefIntent", 1)[1].split("@Suppress(\"
 for forbidden in ("startActivity(", "ACTION_VIEW", "nativeStart(", "writeToTag", "enableEnrollment", "grantUriPermission("):
   assert forbidden not in handler, f"NDEF handler must not trigger side effect: {forbidden}"
 assert "Not connected" in source, "shell must not imply a live relay"
-bridge = (root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt").read_text()
+bridge = read_regular(root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt")
 assert "System.loadLibrary(\"id_android_remote\")" in bridge
 assert "external fun nativeStart" in bridge and "external fun nativeSnapshot" in bridge
 assert "external fun nativeTouch" in bridge, "shell must expose the touch relay"
 assert "setOnTouchListener" in source and "nativeTouch" in source, "surface touches must be relayed"
-assert "nativeTouch" in (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
-assert "AndroidGestures" in (root / "../crates/id-android-remote/src/android_jni.rs").read_text(), "touches go through the design's gesture translator"
-decoder = (root / "app/src/main/java/org/developingtoday/id/NdefUriDecoder.java").read_text()
+assert "nativeTouch" in read_regular(root / "../crates/id-android-remote/src/android_jni.rs")
+assert "AndroidGestures" in read_regular(root / "../crates/id-android-remote/src/android_jni.rs"), "touches go through the design's gesture translator"
+decoder = read_regular(root / "app/src/main/java/org/developingtoday/id/NdefUriDecoder.java")
 assert "class NdefUriDecoder" in decoder and "URI" in decoder, "the NDEF URI decoder must be reader-independent"
-gradle = (root / "app/build.gradle.kts").read_text()
+gradle = read_regular(root / "app/build.gradle.kts")
 assert '"cargo"' in gradle and '"ndk"' in gradle, "Gradle must build the Rust bridge"
-native = (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
-core = (root / "../crates/id-android-remote/src/lib.rs").read_text()
+native = read_regular(root / "../crates/id-android-remote/src/android_jni.rs")
+core = read_regular(root / "../crates/id-android-remote/src/lib.rs")
 assert "nativeStart" in native and "nativeSnapshot" in native and "nativeStop" in native
 assert "nativeValidateIdUri" in native and "IdUri::parse(&candidate)" in native, "validation must use id_core's canonical parser"
 assert "WorldClient" in core and "WorldProtocol" not in core + native, "the Android process must be a client only"
-assert "VpnService" not in source and "VpnService" not in manifest.attrib
+assert "VpnService" not in source and "VpnService" not in manifest_text, "no VPN service may be declared or referenced"
 print("PASS: Android remote-drive shell, touch relay, foreground read-only NDEF dispatch, and typed reader states are wired; optional NFC; no VPN or implicit host")
 PY
 

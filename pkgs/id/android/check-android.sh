@@ -26,7 +26,9 @@ set -euo pipefail
 
 if [ "$#" -gt 0 ]; then
   echo "usage: check-android.sh (takes no arguments)" >&2
-  echo "check-android.sh: usage error: unexpected argument: $1" >&2
+  # %q keeps a newline-bearing argument on one line: echoing it raw
+  # would let it forge a PASS/FAIL verdict line in CI output (#23863).
+  printf 'check-android.sh: usage error: unexpected argument: %q\n' "$1" >&2
   exit 2
 fi
 

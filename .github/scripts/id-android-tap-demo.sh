@@ -23,6 +23,15 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 mode=$1
+# Validate the mode before any filesystem side effect: a usage error
+# must not create the output directory (#23864).
+case $mode in
+build-apk | start-host | drive) ;;
+*)
+  usage
+  exit 2
+  ;;
+esac
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 idroot="$repo/pkgs/id"
@@ -33,6 +42,22 @@ host_log="$out/host.log"
 apk="$idroot/android/app/build/outputs/apk/debug/app-debug.apk"
 pkg=org.developingtoday.id
 mkdir -p "$out"
+
+# The host address/capability flow into host.env, a ::add-mask::
+# workflow command, and single-quoted `adb shell input text`. Only a
+# single line from a conservative charset is safe in all three: a
+# newline forges workflow commands / extra host.env keys, and a
+# quote breaks out of the device-shell quoting (#23864).
+valid_token() { [[ $1 =~ ^[A-Za-z0-9._@:~+/=-]+$ ]]; }
+
+# extract_one <prefix> <file>: print the value iff exactly one line
+# carries the prefix; fail otherwise (duplicates forge keys).
+extract_one() {
+  local count
+  count=$(grep -c "^$1" "$2" || true)
+  [[ $count == 1 ]] || return 1
+  sed -n "s/^$1//p" "$2"
+}
 
 build_apk() {
   cd "$idroot"
@@ -77,6 +102,10 @@ build_apk() {
 
 start_host() {
   cd "$idroot"
+  # A failed start must not leave a previous run's host.env for a
+  # later drive step to pick up.
+  rm -f "$host_env"
+  : >"$host_log"
   cargo build --locked --release -p id-android-remote --example live_host
   nohup "$idroot/target/release/examples/live_host" >"$host_log" 2>&1 &
   echo $! >"$tmp/id-tap-demo-host.pid"
@@ -84,9 +113,9 @@ start_host() {
   for _ in $(seq 1 60); do
     if grep -q '^Host ready' "$host_log"; then
       local addr cap
-      addr=$(sed -n 's/^ANDROID_ENDPOINT_ADDR=//p' "$host_log")
-      cap=$(sed -n 's/^ANDROID_JOIN_CAPABILITY=//p' "$host_log")
-      [[ -n $addr && -n $cap ]] || break
+      addr=$(extract_one 'ANDROID_ENDPOINT_ADDR=' "$host_log") || break
+      cap=$(extract_one 'ANDROID_JOIN_CAPABILITY=' "$host_log") || break
+      valid_token "$addr" && valid_token "$cap" || break
       # The capability is a bearer secret for this throwaway host: keep
       # it out of the log and the uploaded host.log.
       echo "::add-mask::$cap"
@@ -161,6 +190,12 @@ hide_keyboard() {
 
 # fill <content-desc> <hint text> <value>
 fill() {
+  # The value is single-quoted for the device shell below; refuse
+  # anything that could break out of that quoting (#23864).
+  valid_token "$3" || {
+    echo "id-android-tap-demo: refusing to type a non-token value into '$1'" >&2
+    return 1
+  }
   local node
   node=$(wait_ui desc "$1" 30) || node=$(ui text "$2") || {
     echo "id-android-tap-demo: no field labelled '$1' (screen kept in ui-dump.xml)" >&2
@@ -193,13 +228,23 @@ probe() {
 }
 
 drive() {
-  [[ -s $host_env ]] || {
+  [[ -f $host_env && -s $host_env ]] || {
     echo "id-android-tap-demo: run start-host first" >&2
     exit 2
   }
   local addr cap
-  addr=$(sed -n 's/^addr=//p' "$host_env")
-  cap=$(sed -n 's/^cap=//p' "$host_env")
+  addr=$(extract_one 'addr=' "$host_env") || {
+    echo "id-android-tap-demo: host.env must carry exactly one addr= line" >&2
+    exit 2
+  }
+  cap=$(extract_one 'cap=' "$host_env") || {
+    echo "id-android-tap-demo: host.env must carry exactly one cap= line" >&2
+    exit 2
+  }
+  valid_token "$addr" && valid_token "$cap" || {
+    echo "id-android-tap-demo: host.env address/capability is not a plain token" >&2
+    exit 2
+  }
   adb wait-for-device
   adb shell getprop ro.build.version.release
   adb install -r "$apk"
