@@ -387,7 +387,7 @@ if (publicEnabled()) {
     if (!publicEnabled()) return;
     const full = id === "publishFull";
     const warning = "Publish all " + state.objects.size +
-      " objects publicly, including names, hashes, sources, links and annotations? " +
+      " objects publicly, including names, hashes, sources, property values, links and annotations? " +
       (full ? "This includes every file and note in full. " : "File bytes and note text are excluded. ") +
       "Anyone can keep a copy.";
     if (!window.confirm(warning)) return;

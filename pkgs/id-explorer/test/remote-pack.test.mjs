@@ -68,3 +68,15 @@ test("oracle: malformed roots, missing bytes and excess objects cause no network
   await assert.rejects(publishPack({ objects }, false, send), /250/);
   assert.equal(calls, 0);
 });
+
+test("oracle: v2 property values are public even when file contents are omitted", async () => {
+  const prop = { kind: "property", key: "color", value: "blue", subject: descriptor(file) };
+  const objects = new Map([...state.objects, [descriptor(prop), prop]]);
+  const id = await publishPack({ ...state, objects }, false, async (_, { body }) => {
+    assert.equal(new TextDecoder().decode(body).includes("blue"), true);
+    assert.equal(new TextDecoder().decode(body).includes("Do not send this text"), false);
+    return Response.json({ id: digest(body) });
+  });
+  const received = await loadPack(id, false, async () => new Response(pack({ ...state, objects })));
+  assert.deepEqual(received, { objects, blobs: new Map() });
+});
