@@ -2,7 +2,8 @@ import { WebWasmApp } from "./runtime.mjs";
 import { calculate, maxFileBytes, parseFile, validate } from "./model.mjs";
 
 import { tools } from "./tools.mjs";
-import { comparisonCSV, maxOptions, summary } from "./compare.mjs";
+import { csv } from "./tables/table.mjs";
+import { comparisonTable, maxOptions, summary } from "./compare.mjs";
 
 const byId = id => document.getElementById(id);
 function element(tag,text,cls) {
@@ -302,7 +303,7 @@ pin.onclick = ()=>{
 };
 action("export-options",()=>{
   const id = current.id;
-  download(comparisonCSV(id, choices.get(id) || []),"text/csv;charset=utf-8",id+"-comparison.csv");
+  download(csv(comparisonTable(id, choices.get(id) || [])),"text/csv;charset=utf-8",id+"-comparison.csv");
   notice.textContent = "Open the CSV in Table Workshop or a spreadsheet.";
 });
 addItem("1.5", "cups flour");

@@ -88,6 +88,13 @@ async function exercise(page, mf) {
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
+    // The local table tool has no public composer or injected room client.
+    const workshop = await mf.dispatchFetch(origin+"/try/tables/");
+    assert.equal(workshop.status,200);
+    const html = await workshop.text();
+    assert.match(html,/Table Workshop/);
+    assert.doesNotMatch(html,/community\/panel|data-graph-room/);
+    assert.match(html,/connect-src 'none'/);
     // Device-only guest bookmarks stay out of the new account.
     await page.click("#bookmark");
     assert.deepEqual((await catalog()).library,[]);

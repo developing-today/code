@@ -223,6 +223,11 @@ start the container.
 - **Recipe Scaler** resizes up to 32 ingredients from their original quantities.
 - **Unit Price** compares two prices and package sizes in the same unit.
 - **Savings Goal** turns a remaining balance into weekly amounts that add up exactly.
+- **Sale Price** applies a discount and estimates tax on the reduced price.
+- **Trip Cost** estimates fuel for a drive in miles and US gallons, then shares the cost to the cent.
+- **Shift Hours** totals repeated shifts, including overnight work and unpaid breaks. It uses clock time without daylight saving adjustments.
+- **Paint Plan** rounds up to whole cans after accounting for coats and extra coverage.
+- **[Table Workshop](https://id-launchpad.developing-today.workers.dev/try/tables/)** previews delimited text, filters rows, chooses columns, removes duplicates and exports CSV or JSON locally. [Limits and file formats](tables/README.md).
 - **Compare copies** opens a sample automatically. Open one or two ID bridge
   exports to compare signed changes and recover cited files. Choose **Missing
   from A** and download the selection. On the other device open the original
@@ -235,8 +240,15 @@ start the container.
 - **Flight recorder** lets you follow a bird in the built-in sample or
   inspect a local recording.
 
-**Download all four calculators for offline use** produces a self-contained
-HTML file with all four Roc modules, the browser runtime and clean examples.
+Try [Trip Cost](https://id-launchpad.developing-today.workers.dev/try/#trip-cost).
+Choose **Pin result**, change the distance and calculate again. Pin the second
+estimate to see both sets of numbers. **Use inputs** reopens any estimate.
+Each calculator keeps up to eight pins in the current tab. To keep a comparison,
+use **Download comparison (CSV)** and open the file in Table Workshop. To
+recalculate on a different device, download the individual input file instead.
+
+**Download all eight calculators for offline use** produces a self-contained
+HTML file with all eight Roc modules, the browser runtime and clean examples.
 It works without a network connection or ID account. The file has no
 account information, saved inputs or links into the private workspace.
 Browser storage for local HTML files varies. Use JSON downloads to
