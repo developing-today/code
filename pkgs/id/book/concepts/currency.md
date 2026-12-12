@@ -10,7 +10,7 @@ Ledger numbers are allocated monotonically and are never recycled. Ledger 0 is n
 
 Persistence is a Postgres schema with migrations for four tables — `ledger_allocation`, `currency`, `currency_issuer` and `account` — with the migration text carried in the crate as the constants `MIGRATION_0001_UP` and `MIGRATION_0001_DOWN`. The crate also ships a `Store` trait with an `InMemoryStore`: the in-memory store enforces the same constraints as the Postgres migration, so acceptance behaviour is testable without a database.
 
-The crate has five public modules: `allocator`, `factory`, `grants`, `registry` and `store`. It depends on nothing else in the workspace, and nothing at the facade's public surface re-exports it: its only production consumer is the facade's own currency gateway proof of concept, which names it by its crate path (`id_currency_registry::…`). A library consumer who wants the registry names the crate directly.
+The crate has six public modules: `allocator`, `factory`, `grants`, `postgres`, `registry` and `store`. It depends on nothing else in the workspace, and nothing at the facade's public surface re-exports it: its only production consumer is the facade's own currency gateway proof of concept, which names it by its crate path (`id_currency_registry::…`). A library consumer who wants the registry names the crate directly.
 
 ## The account factory
 

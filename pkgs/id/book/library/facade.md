@@ -97,17 +97,19 @@ Beyond whole modules, `src/lib.rs` re-exports individual items as the convenienc
 
 Nothing from five crates is available at `id::` paths: `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed by the facade-internal `src/currency/gateway_poc.rs` under its own crate path), `id-render`, `id-import-notion`, `id-native-shell`, and `id-hw-shell`. A library consumer who wants those names the crates directly. The facade's role as the only public surface holds for the split family, not for these crates.
 
-One documentation disagreement sits in the facade's own manifest: the `dht` feature comment in the root `Cargo.toml` states that `src/dht.rs` decides per server. No `src/dht.rs` exists in the facade; the module is `crates/id-sync/src/dht.rs`, re-exported as `id::dht` (disagreement LIB-15).
+An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature comment in the root `Cargo.toml` used to state that `src/dht.rs` decides per server. It now states the implementation is in `id-sync` with the command wiring in `id-cli`, and no `src/dht.rs` exists in the facade; the module is `crates/id-sync/src/dht.rs`, re-exported as `id::dht`.
 
 ## Features
 
-- `default = ["sandbox", "world"]`.
-- `sandbox` forwards to `id-core/sandbox`, `id-caps/sandbox`, `id-worlds/sandbox`, and `id-cli/sandbox`, and implies `world`.
-- `world` forwards to `id-core/world` and `id-cli/world`.
-- `ssh` forwards to `id-worlds/ssh` and `id-cli/ssh`.
-- `web` adds the optional `id-web` dependency and forwards to `id-core/web` and `id-cli/web`.
+- `default = ["world-state", "sandbox-exec"]`.
+- `world-state` forwards to `id-core/world-state`, `id-worlds/world-state`, and `id-cli/world-state`, plus `dep:num-bigint`.
+- `sandbox-exec` forwards to `world-state`, `id-core/sandbox-exec`, `id-caps/sandbox`, `id-worlds/sandbox-exec`, and `id-cli/sandbox-exec`.
+- `world` and `sandbox` are compatibility aliases for `world-state` and `sandbox-exec`.
+- `ssh` forwards to `world-state`, `id-worlds/ssh`, and `id-cli/ssh`.
+- `web` forwards to `world-state`, `dep:id-web`, `id-core/web`, and `id-cli/web`.
 - `dht` forwards to `id-sync/dht` and `id-cli/dht`.
 - `currency-poc-tb` adds the optional `tigerbeetle` dependency, the official TigerBeetle Rust client, for the #2289 live-cluster proof of concept.
+- `currency-registry-postgres` forwards to `id-currency-registry/postgres`, explicitly opting in to the durable currency-registry Postgres adapter; ordinary `id` builds keep Postgres out of their dependency graph.
 
 ## Dependents
 
@@ -115,20 +117,22 @@ Two production consumers depend on the facade from outside the split family: `id
 
 ## Embedding examples from real call sites
 
-The shipped binary is the first example. `pkgs/id/src/main.rs:10-13`:
+The shipped binary is the first example. `pkgs/id/src/main.rs:10-16`:
 
 ```rust
 use id::{Cli, Command, PeekOptions, PeersOptions, SearchOptions,
          ServeOptions, cmd_find, cmd_get_multi, cmd_gethash, cmd_id,
          cmd_list, cmd_migrate_tags, cmd_peek, cmd_peers, cmd_put_hash,
-         cmd_put_multi, cmd_search, cmd_serve, cmd_show, cmd_tag, run_repl};
+         cmd_put_multi, cmd_search, cmd_serve_with_protocol, cmd_show,
+         cmd_tag, run_repl,
+         serve_proxy_broker::{SERVE_PROXY_ALPN, ServeProxyProtocol}};
 ```
 
-The same file calls `id::cli::normalize_args(std::env::args_os())` at line 202, reads structured-logging configuration through `id::structured_logging::{LogConfig, LogFormat}` at lines 98–99, and calls the `id-core` discovery module by its direct crate path at line 195: `let provenance = id_core::discovery::defaults_provenance();`.
+The same file calls `id::cli::normalize_args(std::env::args_os())` at line 209, reads structured-logging configuration through `id::structured_logging::{LogConfig, LogFormat}` at lines 99–100, and calls the `id-core` discovery module by its direct crate path at line 195: `let provenance = id_core::discovery::defaults_provenance();`.
 
 The documented quick-start in the `src/lib.rs` header is the embedding form for the store: `open_store(false).await?`, then `store.as_store().blobs().add_bytes(…)` and `store.as_store().tags().set(…)`. All three entry points — `open_store`, `StoreType`, and `load_or_create_keypair` — reach the consumer through the facade's re-exports from `id_store::store`.
 
-A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1597-1600` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
+A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1607-1610` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
 
 ```rust
 let sandbox = crate::sandbox::Sandbox::compile(
@@ -137,4 +141,4 @@ let sandbox = crate::sandbox::Sandbox::compile(
 )?;
 ```
 
-The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 1781 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.
+The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 1859 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.
