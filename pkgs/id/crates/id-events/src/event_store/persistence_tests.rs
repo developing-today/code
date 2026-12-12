@@ -900,3 +900,52 @@ fn tenant_and_native_ingest_retry_preserve_first_receipt_across_reopen() {
         ingest_and_check(&mut tenant, &input, first_open);
     }
 }
+
+/// A held child must survive reopening and apply when its predecessor arrives.
+#[test]
+fn tenant_and_native_release_a_waiting_child_after_reopen() {
+    fn hold<B: EventStoreStorage>(store: &mut EventStore<B>, child: &Event) {
+        let outcome = store.ingest(&child.bytes, 100).unwrap();
+        assert!(matches!(outcome, Ingest::Waiting { id } if id == child.id));
+    }
+
+    fn release<B: EventStoreStorage>(store: &mut EventStore<B>, parent: &Event, child: &Event) {
+        let outcome = store.ingest(&parent.bytes, 200).unwrap();
+        match outcome {
+            Ingest::Accepted { id, released } => {
+                assert_eq!(id, parent.id);
+                assert_eq!(released, vec![child.id]);
+            }
+            other => panic!("predecessor did not apply: {other:?}"),
+        }
+        let retained = store.event_by_id(&child.id).unwrap().unwrap();
+        assert_eq!(retained.bytes, child.bytes);
+        assert!(matches!(
+            store.ingest(&child.bytes, 300).unwrap(),
+            Ingest::Duplicate { id, .. } if id == child.id
+        ));
+    }
+
+    let parent = event("predecessor", None);
+    let child = sign(
+        &SigningKey::from_bytes(&[73; 32]),
+        1,
+        Some(parent.id),
+        None,
+        parent.header.extensions.clone(),
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    let transport = SqliteEndpoint::new();
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+        hold(&mut native, &child);
+        hold(&mut tenant, &child);
+    }
+    let mut native = EventStore::open(dir.path(), limits(), 150).unwrap();
+    let mut tenant = TenantEventStore::open_tenant(transport, limits(), 150).unwrap();
+    release(&mut native, &parent, &child);
+    release(&mut tenant, &parent, &child);
+}
