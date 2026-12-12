@@ -36,9 +36,9 @@ On a Fleet runner from the repository root, use the existing pinned browser tool
 ```sh
 cd pkgs/id/e2e
 bun install --frozen-lockfile
-bunx playwright install chromium
+bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
 cd ../examples/flock-view
-node check-browser.cjs
+bun check-browser.cjs
 ```
 
 Set `FLOCK_CAPTURE` to the absolute path of a real recording to exercise it
