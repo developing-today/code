@@ -181,9 +181,12 @@ expect arg(lines(restore("print 999999 999998 1 1")), 4) == "Filling trims under
 expect ppi(1, 200) == "under 1 ppi" and ppi(100, 300) == "33 ppi" and size_text(0) == "under 0.01"
 expect snapshot(restore("print 1680 1050 8.5 11")) == "print 1680 1050 8.50 11.00"
 expect List.all(["print 0 1200 8 10", "print 1200 0 8 10", "print 20.5 20 8 10", "print 1000000 1 1 1", "print 60 50 0.001 2", "print 60 50 0 2", "print 60 50 2 10000", "print 1 1 1"], |text| !restore(text).ok)
-expect List.all([1, 13, 157, 999999], |n| {
-    m = restore("print ${n.to_str()} ${n.to_str()} 3.5 3.50")
-    arg(lines(m), 4) == "No cropping needed" and restore(snapshot(m)) == m
+## Pixel input is a whole-number token. Exercise decimal normalization
+## only in the two fields that take fractional inches.
+expect List.all(["1", "13", "157", "999999"], |side| {
+    m = restore("print ${side} ${side} 3.5 3.50")
+    m.ok and snapshot(m) == "print ${side} ${side} 3.50 3.50" and
+        arg(lines(m), 4) == "No cropping needed" and restore(snapshot(m)) == m
 })
 
 ## Host contract: rejected inputs do not overwrite the last good save.
