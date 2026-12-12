@@ -99,9 +99,6 @@ pub struct Replay {
     peak_projectile_speed: f32,
 }
 
-// The first checkpoint format persists physics state and its action cursor.
-// The event-ledger state is deliberately added after the red test proves that
-// a world-only checkpoint does not replay application events exactly.
 #[derive(Serialize)]
 struct ReplayCheckpointRef<'a> {
     format_version: u16,
@@ -109,6 +106,9 @@ struct ReplayCheckpointRef<'a> {
     tick: u32,
     actions: &'a [ImpulseAction],
     next_action: usize,
+    application_events: &'a [ApplicationEvent],
+    previous_contacts: &'a BTreeSet<ContactId>,
+    previous_sleeping_bodies: &'a BTreeSet<u32>,
     peak_projectile_speed: f32,
 }
 
@@ -119,6 +119,9 @@ struct StoredReplayCheckpoint {
     tick: u32,
     actions: Vec<ImpulseAction>,
     next_action: usize,
+    application_events: Vec<ApplicationEvent>,
+    previous_contacts: BTreeSet<ContactId>,
+    previous_sleeping_bodies: BTreeSet<u32>,
     peak_projectile_speed: f32,
 }
 
@@ -182,6 +185,9 @@ impl Replay {
                 tick: self.tick,
                 actions: &self.actions,
                 next_action: self.next_action,
+                application_events: &self.application_events,
+                previous_contacts: &self.previous_contacts,
+                previous_sleeping_bodies: &self.previous_sleeping_bodies,
                 peak_projectile_speed: self.peak_projectile_speed,
             },
             bincode::config::standard(),
@@ -200,17 +206,24 @@ impl Replay {
             return Err("unsupported Rapier replay checkpoint version or tick".into());
         }
         validate_tape(&checkpoint.actions, TOTAL_TICKS)?;
-        let previous_contacts = active_contacts(&checkpoint.world);
-        let previous_sleeping_bodies = sleeping_bodies(&checkpoint.world);
+        if checkpoint.next_action > checkpoint.actions.len() {
+            return Err("Rapier replay checkpoint action cursor is out of bounds".into());
+        }
+        let (applied, pending) = checkpoint.actions.split_at(checkpoint.next_action);
+        if applied.iter().any(|action| action.tick >= checkpoint.tick)
+            || pending.iter().any(|action| action.tick < checkpoint.tick)
+        {
+            return Err("Rapier replay checkpoint action cursor disagrees with its tick".into());
+        }
         Ok(Self {
             format_version: checkpoint.format_version,
             world: checkpoint.world,
             tick: checkpoint.tick,
             actions: checkpoint.actions,
             next_action: checkpoint.next_action,
-            application_events: Vec::new(),
-            previous_contacts,
-            previous_sleeping_bodies,
+            application_events: checkpoint.application_events,
+            previous_contacts: checkpoint.previous_contacts,
+            previous_sleeping_bodies: checkpoint.previous_sleeping_bodies,
             peak_projectile_speed: checkpoint.peak_projectile_speed,
         })
     }
