@@ -1614,10 +1614,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S6",
-          "D3-S11"
-        ],
+        "related_design_slices": ["D6-S6", "D3-S11"],
         "current_issue": null,
         "current_task": null,
         "reason": "Feedback gauges and observer perspectives have no settled shared storage contract: D6-S6 is blocked on the D3/D6 storage choice and D3-S11 is blocked on the D6 shared contract. No current implementation issue or live queue task covers this row."
@@ -1631,11 +1628,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Per-decision/per-work-item outcome capture depends on the unresolved D3/D6 outcome and link storage contract; D6-S6 and D6-S8 have no sink until that choice is settled. No current implementation issue or live queue task covers this row."
@@ -1649,11 +1642,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Per-decision/per-work-item outcome capture depends on the unresolved D3/D6 outcome and link storage contract; D6-S6 and D6-S8 have no sink until that choice is settled. No current implementation issue or live queue task covers this row."
@@ -2355,10 +2344,7 @@
       ],
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S12",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D6-S12", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "The report command is blocked by unresolved Q6 because no in-scope repo ships trail_add, and the automatic sweep needs the unsettled D6 outcome sink. Issues #9373/#9374 are completed producer ledgers only and do not cover session outcome reporting. No current implementation issue or live queue task covers this row."
@@ -2372,11 +2358,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Outcome/report linkage needs the unresolved D3/D6 storage contract and D6 capture sink. Historical related issues (including #8176 where present) do not implement the requested outcome linkage. No current implementation issue or live queue task covers this row."
@@ -2390,11 +2372,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Outcome/report linkage needs the unresolved D3/D6 storage contract and D6 capture sink. Historical related issues (including #8176 where present) do not implement the requested outcome linkage. No current implementation issue or live queue task covers this row."
@@ -2408,11 +2386,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Outcome/report linkage needs the unresolved D3/D6 storage contract and D6 capture sink. Historical related issues (including #8176 where present) do not implement the requested outcome linkage. No current implementation issue or live queue task covers this row."
@@ -2435,11 +2409,7 @@
       ],
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Outcome/report linkage needs the unresolved D3/D6 storage contract and D6 capture sink. Historical related issues (including #8176 where present) do not implement the requested outcome linkage. No current implementation issue or live queue task covers this row."
@@ -2453,11 +2423,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Outcome/report linkage needs the unresolved D3/D6 storage contract and D6 capture sink. Historical related issues (including #8176 where present) do not implement the requested outcome linkage. No current implementation issue or live queue task covers this row."
@@ -2471,10 +2437,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S1",
-          "D3-S4"
-        ],
+        "related_design_slices": ["D3-S1", "D3-S4"],
         "current_issue": null,
         "current_task": null,
         "reason": "The requested session, token, timing and tool-call facts require event-grain sources absent from current APIs; D3-S1 and D3-S4 are explicitly blocked on those source contracts. No current implementation issue or live queue task covers this row."
@@ -2488,10 +2451,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S1",
-          "D3-S4"
-        ],
+        "related_design_slices": ["D3-S1", "D3-S4"],
         "current_issue": null,
         "current_task": null,
         "reason": "The requested session, token, timing and tool-call facts require event-grain sources absent from current APIs; D3-S1 and D3-S4 are explicitly blocked on those source contracts. No current implementation issue or live queue task covers this row."
@@ -2505,10 +2465,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S1",
-          "D3-S4"
-        ],
+        "related_design_slices": ["D3-S1", "D3-S4"],
         "current_issue": null,
         "current_task": null,
         "reason": "The requested session, token, timing and tool-call facts require event-grain sources absent from current APIs; D3-S1 and D3-S4 are explicitly blocked on those source contracts. No current implementation issue or live queue task covers this row."
@@ -2522,10 +2479,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S1",
-          "D3-S4"
-        ],
+        "related_design_slices": ["D3-S1", "D3-S4"],
         "current_issue": null,
         "current_task": null,
         "reason": "The requested session, token, timing and tool-call facts require event-grain sources absent from current APIs; D3-S1 and D3-S4 are explicitly blocked on those source contracts. No current implementation issue or live queue task covers this row."
@@ -2548,10 +2502,7 @@
       ],
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S1",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S1", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "The route/error event source lacks the required current row-grain API, and the D6 automatic outcome sweep also needs the unsettled sink. Historical related issue #2223 does not cover this outcome-feedback row. No current implementation issue or live queue task covers this row."
@@ -2565,10 +2516,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S1",
-          "D3-S11"
-        ],
+        "related_design_slices": ["D6-S1", "D3-S11"],
         "current_issue": null,
         "current_task": null,
         "reason": "Decision and leg semantics are blocked on the D5 executor contract, and outcome storage is blocked on the D3/D6 shared contract. No current implementation issue or live queue task covers this row."
@@ -2582,11 +2530,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D3-S11",
-          "D6-S6",
-          "D6-S8"
-        ],
+        "related_design_slices": ["D3-S11", "D6-S6", "D6-S8"],
         "current_issue": null,
         "current_task": null,
         "reason": "Outcome/report linkage needs the unresolved D3/D6 storage contract and D6 capture sink. Historical related issues (including #8176 where present) do not implement the requested outcome linkage. No current implementation issue or live queue task covers this row."
@@ -2600,10 +2544,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S6",
-          "D3-S11"
-        ],
+        "related_design_slices": ["D6-S6", "D3-S11"],
         "current_issue": null,
         "current_task": null,
         "reason": "Feedback gauges and observer perspectives have no settled shared storage contract: D6-S6 is blocked on the D3/D6 storage choice and D3-S11 is blocked on the D6 shared contract. No current implementation issue or live queue task covers this row."
@@ -2617,10 +2558,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S6",
-          "D3-S11"
-        ],
+        "related_design_slices": ["D6-S6", "D3-S11"],
         "current_issue": null,
         "current_task": null,
         "reason": "Feedback gauges and observer perspectives have no settled shared storage contract: D6-S6 is blocked on the D3/D6 storage choice and D3-S11 is blocked on the D6 shared contract. No current implementation issue or live queue task covers this row."
@@ -2634,10 +2572,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S6",
-          "D3-S11"
-        ],
+        "related_design_slices": ["D6-S6", "D3-S11"],
         "current_issue": null,
         "current_task": null,
         "reason": "Feedback gauges and observer perspectives have no settled shared storage contract: D6-S6 is blocked on the D3/D6 storage choice and D3-S11 is blocked on the D6 shared contract. No current implementation issue or live queue task covers this row."
@@ -2651,10 +2586,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S6",
-          "D3-S11"
-        ],
+        "related_design_slices": ["D6-S6", "D3-S11"],
         "current_issue": null,
         "current_task": null,
         "reason": "Feedback gauges and observer perspectives have no settled shared storage contract: D6-S6 is blocked on the D3/D6 storage choice and D3-S11 is blocked on the D6 shared contract. No current implementation issue or live queue task covers this row."
@@ -2668,10 +2600,7 @@
       "theme": "T13 outcome-feedback-loop",
       "disposition": {
         "kind": "contingent",
-        "related_design_slices": [
-          "D6-S6",
-          "D3-S11"
-        ],
+        "related_design_slices": ["D6-S6", "D3-S11"],
         "current_issue": null,
         "current_task": null,
         "reason": "Feedback gauges and observer perspectives have no settled shared storage contract: D6-S6 is blocked on the D3/D6 storage choice and D3-S11 is blocked on the D6 shared contract. No current implementation issue or live queue task covers this row."

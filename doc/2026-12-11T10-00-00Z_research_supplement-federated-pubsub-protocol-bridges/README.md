@@ -50,13 +50,13 @@ Track E §2.1 enumerates a 19-carrier long-tail transport matrix and defines a t
 
 ## 3. Unified Bridge Comparison Matrix
 
-| Protocol | Identity Model | Ordering / Delivery | Backpressure Primitive | ID Bridge Mapping Rule |
-|---|---|---|---|---|
-| ActivityPub (S1) | HTTPS Actor URI | Best-effort async HTTP POST | HTTP 429 + per-host retry queue | Explicit public/audience projection; strip internal caps |
-| ATProto (S2–S4) | `did:plc` / `did:web` + MST | Sequence-numbered CBOR firehose | Cursor resume (`since` seq) | Public-publication export only; verify MST commit signatures |
-| MQTT 5.0 (S5) | ClientID + Auth method | QoS 0 / 1 / 2 per hop | `Receive Maximum` + expiry | Carry `ID-ENV/1` headers in `User Properties`; dedupe end-to-end |
-| IRCv3 (S6) | Nick / Account + SASL | Ordered per-channel lines | Server flood throttling | Chunk lines < 400 bytes; map blobs to short preview links |
-| MCP (S7–S8) | Transport session / OAuth | JSON-RPC request/response + SSE | Request concurrency cap | Map graph reads -> `resources`, attenuated writes -> `tools` |
+| Protocol         | Identity Model              | Ordering / Delivery             | Backpressure Primitive          | ID Bridge Mapping Rule                                           |
+| ---------------- | --------------------------- | ------------------------------- | ------------------------------- | ---------------------------------------------------------------- |
+| ActivityPub (S1) | HTTPS Actor URI             | Best-effort async HTTP POST     | HTTP 429 + per-host retry queue | Explicit public/audience projection; strip internal caps         |
+| ATProto (S2–S4)  | `did:plc` / `did:web` + MST | Sequence-numbered CBOR firehose | Cursor resume (`since` seq)     | Public-publication export only; verify MST commit signatures     |
+| MQTT 5.0 (S5)    | ClientID + Auth method      | QoS 0 / 1 / 2 per hop           | `Receive Maximum` + expiry      | Carry `ID-ENV/1` headers in `User Properties`; dedupe end-to-end |
+| IRCv3 (S6)       | Nick / Account + SASL       | Ordered per-channel lines       | Server flood throttling         | Chunk lines < 400 bytes; map blobs to short preview links        |
+| MCP (S7–S8)      | Transport session / OAuth   | JSON-RPC request/response + SSE | Request concurrency cap         | Map graph reads -> `resources`, attenuated writes -> `tools`     |
 
 ## 4. Concrete Recommendations for ID Bridge Implementations
 
@@ -65,11 +65,11 @@ Track E §2.1 enumerates a 19-carrier long-tail transport matrix and defines a t
 
 ## 5. Verified Primary Sources
 
-- **S1:** W3C Recommendation, *ActivityPub* — <https://www.w3.org/TR/activitypub/>
-- **S2:** Bluesky / AT Protocol, *Protocol Overview* — <https://atproto.com/specs/atp>
-- **S3:** Bluesky / AT Protocol, *Repository Sync Specification* — <https://atproto.com/specs/sync>
-- **S4:** Bluesky / AT Protocol, *DID Specification* — <https://atproto.com/specs/did>
-- **S5:** OASIS Standard, *MQTT Version 5.0* — <https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html>
-- **S6:** IRCv3 Working Group, *IRCv3 Specifications Overview* — <https://ircv3.net/irc/>
-- **S7:** Model Context Protocol, *Specification (2025-03-26)* — <https://modelcontextprotocol.io/specification/2025-03-26>
-- **S8:** Model Context Protocol, *Official Specification Repository* — <https://github.com/modelcontextprotocol/modelcontextprotocol>
+- **S1:** W3C Recommendation, _ActivityPub_ — <https://www.w3.org/TR/activitypub/>
+- **S2:** Bluesky / AT Protocol, _Protocol Overview_ — <https://atproto.com/specs/atp>
+- **S3:** Bluesky / AT Protocol, _Repository Sync Specification_ — <https://atproto.com/specs/sync>
+- **S4:** Bluesky / AT Protocol, _DID Specification_ — <https://atproto.com/specs/did>
+- **S5:** OASIS Standard, _MQTT Version 5.0_ — <https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html>
+- **S6:** IRCv3 Working Group, _IRCv3 Specifications Overview_ — <https://ircv3.net/irc/>
+- **S7:** Model Context Protocol, _Specification (2025-03-26)_ — <https://modelcontextprotocol.io/specification/2025-03-26>
+- **S8:** Model Context Protocol, _Official Specification Repository_ — <https://github.com/modelcontextprotocol/modelcontextprotocol>

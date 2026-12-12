@@ -29,17 +29,17 @@ Track F §2.2 and §2.3 position the **Calculator Family (5 apps)** and **Calend
 
 ## 4. Conformance matrix for ID's Calendar Family (`F18`)
 
-| Edge Case | Required Canonical Storage | Conformance Assertion | Source |
-| :--- | :--- | :--- | :--- |
-| **DST spring-forward gap** | Local wall-clock + IANA `TZID` | Recurrence expansion preserves `COUNT` and applies deterministic shift/policy without dropping appointments | S1, S4 |
-| **DST fall-back overlap** | IXDTF (`offset` + `[IANA/Zone]`) | Explicit offset disambiguates repeated local hour deterministically | S3, S4 |
-| **Composite recurrence set** | `RRULE` + `RDATE` + `EXDATE` | `RDATE` additions and `EXDATE` exclusions compose identically on import/export | S1, S2 |
-| **TZDB rule update** | Re-project from wall-clock + `TZID` | Future recurring instances remain anchored to intended local wall-clock time | S4 |
+| Edge Case                    | Required Canonical Storage          | Conformance Assertion                                                                                       | Source |
+| :--------------------------- | :---------------------------------- | :---------------------------------------------------------------------------------------------------------- | :----- |
+| **DST spring-forward gap**   | Local wall-clock + IANA `TZID`      | Recurrence expansion preserves `COUNT` and applies deterministic shift/policy without dropping appointments | S1, S4 |
+| **DST fall-back overlap**    | IXDTF (`offset` + `[IANA/Zone]`)    | Explicit offset disambiguates repeated local hour deterministically                                         | S3, S4 |
+| **Composite recurrence set** | `RRULE` + `RDATE` + `EXDATE`        | `RDATE` additions and `EXDATE` exclusions compose identically on import/export                              | S1, S2 |
+| **TZDB rule update**         | Re-project from wall-clock + `TZID` | Future recurring instances remain anchored to intended local wall-clock time                                | S4     |
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** IETF RFC 5545 — *Internet Calendaring and Scheduling Core Object Specification (iCalendar)*: <https://datatracker.ietf.org/doc/html/rfc5545>
-- **S2:** IETF RFC 7986 — *New Properties for iCalendar*: <https://datatracker.ietf.org/doc/html/rfc7986>
-- **S3:** IETF RFC 9557 — *Date and Time on the Internet: Timestamps with Additional Information (IXDTF)*: <https://datatracker.ietf.org/doc/html/rfc9557>
-- **S4:** IANA — *Time Zone Database (TZDB)*: <https://www.iana.org/time-zones>
-- **S5:** Mike Cowlishaw / Speleotrove — *General Decimal Arithmetic Specification*: <https://speleotrove.com/decimal/decarith.html>
+- **S1:** IETF RFC 5545 — _Internet Calendaring and Scheduling Core Object Specification (iCalendar)_: <https://datatracker.ietf.org/doc/html/rfc5545>
+- **S2:** IETF RFC 7986 — _New Properties for iCalendar_: <https://datatracker.ietf.org/doc/html/rfc7986>
+- **S3:** IETF RFC 9557 — _Date and Time on the Internet: Timestamps with Additional Information (IXDTF)_: <https://datatracker.ietf.org/doc/html/rfc9557>
+- **S4:** IANA — _Time Zone Database (TZDB)_: <https://www.iana.org/time-zones>
+- **S5:** Mike Cowlishaw / Speleotrove — _General Decimal Arithmetic Specification_: <https://speleotrove.com/decimal/decarith.html>

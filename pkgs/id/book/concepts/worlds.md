@@ -21,7 +21,7 @@ Every guest provides eight functions. The platform `requires` block in `examples
 - `snapshot : model -> Str` — the state as text, for journal checkpoints.
 - `restore : Str -> model` — the inverse of `snapshot`.
 
-`update` and `view` are pure. The platform requires no `Task`. An app provides all eight; an app that does not use a function provides it as a stub. The platform exposes six pure-Roc modules to apps: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap` and `RocText`.
+`update` and `view` are pure. The platform requires no `Task`. An app provides all eight; an app that does not use a function provides it as a stub. The platform exposes nine pure-Roc modules to apps: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui` and `Line`.
 
 ## Plaza ABI v1: the host/guest boundary
 

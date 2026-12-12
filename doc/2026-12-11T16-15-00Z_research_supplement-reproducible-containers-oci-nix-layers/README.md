@@ -37,12 +37,12 @@ Traditional OCI pulls must download and decompress every layer tarball before st
 
 ## 3. Comparative Summary
 
-| Technique | Registry Compatibility | Determinism | Cold-Start Pull Cost | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Standard Dockerfile OCI | Universal | Low without strict pinning | Full layer download | Legacy third-party bases |
-| Nix `buildLayeredImage` | Universal OCI | Bit-for-bit reproducible | Minimal delta (top layer only) | ID relay and server container releases |
-| eStargz | Universal OCI (gzip compat) | Reproducible with sorted TOC | On-demand chunk range reads | Large toolchains or multi-binary workers |
-| Nydus (RAFS) | OCI artifacts / custom snapshotter | Content-addressed chunk Merkle | On-demand + cross-image dedup | High-density fleet or serverless cold starts |
+| Technique               | Registry Compatibility             | Determinism                    | Cold-Start Pull Cost           | Best Fit in ID                               |
+| ----------------------- | ---------------------------------- | ------------------------------ | ------------------------------ | -------------------------------------------- |
+| Standard Dockerfile OCI | Universal                          | Low without strict pinning     | Full layer download            | Legacy third-party bases                     |
+| Nix `buildLayeredImage` | Universal OCI                      | Bit-for-bit reproducible       | Minimal delta (top layer only) | ID relay and server container releases       |
+| eStargz                 | Universal OCI (gzip compat)        | Reproducible with sorted TOC   | On-demand chunk range reads    | Large toolchains or multi-binary workers     |
+| Nydus (RAFS)            | OCI artifacts / custom snapshotter | Content-addressed chunk Merkle | On-demand + cross-image dedup  | High-density fleet or serverless cold starts |
 
 ## 4. Design Takeaways for ID
 

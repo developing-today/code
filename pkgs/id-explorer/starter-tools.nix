@@ -1,4 +1,6 @@
-{ browser ? false }:
+{
+  browser ? false,
+}:
 # Only the web compiler tools. Use the same locked nixpkgs and Roc as
 # pkgs/id without pulling the Rust, Android and CLI dev shells into a deploy.
 let
@@ -16,6 +18,8 @@ pkgs.mkShell {
     pkgs.binaryen
     pkgs.wasm-tools
     pkgs.nodejs_24
-  ] ++ pkgs.lib.optional browser pkgs.chromium;
-  ID_BROWSER_FONTS = if browser then pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; } else "";
+  ]
+  ++ pkgs.lib.optional browser pkgs.chromium;
+  ID_BROWSER_FONTS =
+    if browser then pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; } else "";
 }

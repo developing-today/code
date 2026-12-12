@@ -17,7 +17,7 @@ Diagnosing multi-hop sync stalls, slow local folds, and relay bottlenecks in ID 
 
 ### 2.1 Rust `tracing` Spans and Subscriber Layers (I25)
 
-Unlike line-oriented logging, Rust's `tracing` ecosystem models time-bounded *spans* with structured key-value fields and explicit enter/exit lifecycle hooks (see [tracing Crate Documentation](https://docs.rs/tracing/latest/tracing/) and [tokio-rs/tracing Repository](https://github.com/tokio-rs/tracing)).
+Unlike line-oriented logging, Rust's `tracing` ecosystem models time-bounded _spans_ with structured key-value fields and explicit enter/exit lifecycle hooks (see [tracing Crate Documentation](https://docs.rs/tracing/latest/tracing/) and [tokio-rs/tracing Repository](https://github.com/tokio-rs/tracing)).
 
 - **Async-safe span attachment**: Instrumenting futures with `.instrument(span)` ensures span context follows a task across `.await` points even when `tokio` moves the task between worker threads.
 - **Composable `Subscriber` layers**: Applications stack formatting layers (compact CLI output, JSONL files), filtering layers (`EnvFilter`), and OpenTelemetry exporters without changing instrumentation call sites.
@@ -37,11 +37,11 @@ Averages hide user-visible stalls (such as SQLite checkpoint pauses or cold cach
 
 ## 3. Comparative Summary
 
-| Signal / Tool | Granularity | Cardinality Tolerance | Memory Footprint | Primary Role in ID |
-| --- | --- | --- | --- | --- |
-| Rust `tracing` Spans | Per-operation lifecycle | High (structured fields) | Low (filtered/sampled) | Async task waterfalls, local debug logs |
-| W3C Trace Context / OTel | Cross-process distributed trace | High (span attributes) | Configurable sampling | Correlating client <-> relay <-> store hops |
-| HDR Histogram | Aggregated latency percentiles | Low (fixed metric labels) | Fixed small array | Tracking p50/p95/p99 fold and sync SLOs |
+| Signal / Tool            | Granularity                     | Cardinality Tolerance     | Memory Footprint       | Primary Role in ID                          |
+| ------------------------ | ------------------------------- | ------------------------- | ---------------------- | ------------------------------------------- |
+| Rust `tracing` Spans     | Per-operation lifecycle         | High (structured fields)  | Low (filtered/sampled) | Async task waterfalls, local debug logs     |
+| W3C Trace Context / OTel | Cross-process distributed trace | High (span attributes)    | Configurable sampling  | Correlating client <-> relay <-> store hops |
+| HDR Histogram            | Aggregated latency percentiles  | Low (fixed metric labels) | Fixed small array      | Tracking p50/p95/p99 fold and sync SLOs     |
 
 ## 4. Design Takeaways for ID
 

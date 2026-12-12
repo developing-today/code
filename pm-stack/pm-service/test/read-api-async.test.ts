@@ -249,7 +249,8 @@ describe("async read path parity with the synchronous handler", () => {
     const profilePool = [
       ...POOL,
       ...Array.from({ length: unrelatedCount }, (_, index) =>
-        poolItem({ number: 10_000 + index, title: `Unrelated fixture ${index}` })),
+        poolItem({ number: 10_000 + index, title: `Unrelated fixture ${index}` }),
+      ),
     ];
     landSnapshot(db, {
       snapshotId: "snap-item-profile",

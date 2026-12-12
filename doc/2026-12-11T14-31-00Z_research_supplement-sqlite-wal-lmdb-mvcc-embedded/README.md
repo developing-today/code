@@ -39,11 +39,11 @@ Row-oriented embedded stores excel at point lookups and transactional updates, w
 
 ## 3. Comparative Summary
 
-| Engine | Storage Structure | Concurrency Model | Crash Recovery | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| SQLite (WAL) + Litestream | B-tree + append-only WAL | 1 writer, N readers | WAL replay on open | Relational workspace metadata, FTS, object-store backups |
-| LMDB / redb | Copy-on-write B-tree | 1 writer, N readers (MVCC) | Instant meta-page root | High-throughput KV indexes, content-ID lookup tables |
-| DuckDB / Arrow | Columnar blocks / vectors | Vectorized analytical scans | WAL / immutable Parquet | Local analytics, bulk exports, timeline rollups |
+| Engine                    | Storage Structure         | Concurrency Model           | Crash Recovery          | Best Fit in ID                                           |
+| ------------------------- | ------------------------- | --------------------------- | ----------------------- | -------------------------------------------------------- |
+| SQLite (WAL) + Litestream | B-tree + append-only WAL  | 1 writer, N readers         | WAL replay on open      | Relational workspace metadata, FTS, object-store backups |
+| LMDB / redb               | Copy-on-write B-tree      | 1 writer, N readers (MVCC)  | Instant meta-page root  | High-throughput KV indexes, content-ID lookup tables     |
+| DuckDB / Arrow            | Columnar blocks / vectors | Vectorized analytical scans | WAL / immutable Parquet | Local analytics, bulk exports, timeline rollups          |
 
 ## 4. Design Takeaways for ID
 

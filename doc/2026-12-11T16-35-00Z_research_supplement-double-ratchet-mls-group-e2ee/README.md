@@ -37,11 +37,11 @@ OpenMLS provides a pure-Rust implementation of RFC 9420 suitable for embedding i
 
 ## 3. Comparative Summary
 
-| Protocol | Group Cost (Remove/Rotate) | Post-Compromise Healing | Ordering Requirement | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| Signal Double Ratchet | O(N) pairwise or Sender Key | Yes (per DH round trip) | None (tolerates reorder) | 1-to-1 peer sessions, DMs |
-| RFC 9420 MLS (TreeKEM) | O(log N) Commit | Yes (per leaf update) | Total order on Commits | Shared multi-device spaces (3 to 50k+ members) |
-| MLS Epoch Exporter | O(1) AEAD per blob | Inherited per MLS epoch | Epoch ID tagged on blobs | Encrypted CRDT journals and media blobs |
+| Protocol               | Group Cost (Remove/Rotate)  | Post-Compromise Healing | Ordering Requirement     | Best Fit in ID                                 |
+| ---------------------- | --------------------------- | ----------------------- | ------------------------ | ---------------------------------------------- |
+| Signal Double Ratchet  | O(N) pairwise or Sender Key | Yes (per DH round trip) | None (tolerates reorder) | 1-to-1 peer sessions, DMs                      |
+| RFC 9420 MLS (TreeKEM) | O(log N) Commit             | Yes (per leaf update)   | Total order on Commits   | Shared multi-device spaces (3 to 50k+ members) |
+| MLS Epoch Exporter     | O(1) AEAD per blob          | Inherited per MLS epoch | Epoch ID tagged on blobs | Encrypted CRDT journals and media blobs        |
 
 ## 4. Design Takeaways for ID
 

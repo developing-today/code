@@ -12,11 +12,11 @@ Track A §2 surveys four generations of user-generated-content (UGC) social worl
 
 ## 2. Sandboxed world scripting — Second Life LSL, Roblox Luau & VRChat Udon (`A22`)
 
-| Platform | Scripting Runtime | Isolation & Resource Bound | Primary Trade-off | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **Second Life** | LSL (Linden Scripting Language) on Mono | Event-driven state machines with strict per-script memory caps (`64 KiB` in Mono) and per-region script time budgets | Keeps shared region servers alive under thousands of scripts, but forces awkward state splitting for complex apps | S1 |
-| **Roblox** | Luau (gradually typed Lua 5.1 derivative) | Custom bytecode VM with removed unsafe standard libraries (`io`, `os.execute`), per-place sandbox, and fast native type checking | High ergonomics and performance, but tightly coupled to Roblox's proprietary engine and centralized hosting | S2 |
-| **VRChat** | Udon VM (graph or UdonSharp compiled to Udon bytecode) | Restricted instruction set with explicit allow-listed Unity API bindings and zero arbitrary .NET reflection | Safe client-side execution of untrusted world logic, at the cost of a smaller standard library and indirect heap model | S4 |
+| Platform        | Scripting Runtime                                      | Isolation & Resource Bound                                                                                                       | Primary Trade-off                                                                                                      | Source |
+| :-------------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------- | :----- |
+| **Second Life** | LSL (Linden Scripting Language) on Mono                | Event-driven state machines with strict per-script memory caps (`64 KiB` in Mono) and per-region script time budgets             | Keeps shared region servers alive under thousands of scripts, but forces awkward state splitting for complex apps      | S1     |
+| **Roblox**      | Luau (gradually typed Lua 5.1 derivative)              | Custom bytecode VM with removed unsafe standard libraries (`io`, `os.execute`), per-place sandbox, and fast native type checking | High ergonomics and performance, but tightly coupled to Roblox's proprietary engine and centralized hosting            | S2     |
+| **VRChat**      | Udon VM (graph or UdonSharp compiled to Udon bytecode) | Restricted instruction set with explicit allow-listed Unity API bindings and zero arbitrary .NET reflection                      | Safe client-side execution of untrusted world logic, at the cost of a smaller standard library and indirect heap model | S4     |
 
 - **Lesson for ID:** ID's choice of pure **Roc** guests communicating strictly through declared host capabilities avoids both LSL's cramped memory ceiling and Udon's ad-hoc allow-list maintenance, because every external effect is mediated by the host platform ABI rather than bolted onto an imperative VM.
 
@@ -32,8 +32,8 @@ Track A §2 surveys four generations of user-generated-content (UGC) social worl
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** Second Life Wiki — *LSL Portal*: <https://wiki.secondlife.com/wiki/LSL_Portal>
-- **S2:** Roblox — *Luau Language*: <https://luau.org/>
-- **S3:** Roblox Creator Documentation — *Client-Server Runtime*: <https://create.roblox.com/docs/projects/client-server>
-- **S4:** VRChat Creator Documentation — *Udon*: <https://creators.vrchat.com/worlds/udon/>
-- **S5:** Minecraft Wiki — *Data pack*: <https://minecraft.wiki/w/Data_pack>
+- **S1:** Second Life Wiki — _LSL Portal_: <https://wiki.secondlife.com/wiki/LSL_Portal>
+- **S2:** Roblox — _Luau Language_: <https://luau.org/>
+- **S3:** Roblox Creator Documentation — _Client-Server Runtime_: <https://create.roblox.com/docs/projects/client-server>
+- **S4:** VRChat Creator Documentation — _Udon_: <https://creators.vrchat.com/worlds/udon/>
+- **S5:** Minecraft Wiki — _Data pack_: <https://minecraft.wiki/w/Data_pack>
