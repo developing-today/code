@@ -12,6 +12,11 @@ from patterns import candidates, match
 
 
 def measure(fn, count):
+    # Boundary (#23470): fail closed with a clear error instead of
+    # leaking TypeError/StatisticsError, and never call fn on bad input.
+    if not callable(fn) or isinstance(count, bool) \
+            or not isinstance(count, int) or count < 1:
+        raise ValueError("expected a callable and a positive integer count")
     times = []
     for _ in range(count):
         start = time.perf_counter()
