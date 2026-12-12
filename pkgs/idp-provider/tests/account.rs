@@ -317,12 +317,12 @@ fn location(resp: &reqwest::Response) -> String {
         .to_string()
 }
 
-/// The session cookie pair (`idp_account_session=<token>`) from a
+/// The session cookie pair (`__Host-idp_account_session=<token>`) from a
 /// login response's Set-Cookie header, if a session was established.
 fn session_cookie(resp: &reqwest::Response) -> Option<String> {
     let raw = resp.headers().get(header::SET_COOKIE)?.to_str().ok()?;
     let pair = raw.split(';').next()?.trim();
-    pair.starts_with("idp_account_session=")
+    pair.starts_with("__Host-idp_account_session=")
         .then(|| pair.to_string())
 }
 
@@ -615,7 +615,7 @@ async fn account_surface_without_session_is_denied_and_audited() {
     assert_eq!(status, 401, "list without a session denied");
     let (status, _) = post_decide(&h, None, "approve", "google", PENDING_SUB).await;
     assert_eq!(status, 401, "approve without a session denied");
-    let (status, _) = get_pending(&h, Some("idp_account_session=bogus-token")).await;
+    let (status, _) = get_pending(&h, Some("__Host-idp_account_session=bogus-token")).await;
     assert_eq!(status, 401, "unknown session token denied");
 
     let denials = h
