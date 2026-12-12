@@ -20,6 +20,8 @@ use std::any::{Any, TypeId};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use id_store::port::Port;
+
 /// One row of the seam-map classification: a single port, owned by a
 /// single crate, holding a single authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
