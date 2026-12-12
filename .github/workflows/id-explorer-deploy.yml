@@ -138,7 +138,7 @@ jobs:
         working-directory: pkgs/id-explorer
         run: |
           set -euo pipefail
-          node --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+          node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
           node ../id/examples/roc-web-wasm/test/portions.mjs
 

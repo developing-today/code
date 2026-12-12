@@ -132,7 +132,7 @@ same pinned Roc compiler as both apps. Run from `pkgs/id-explorer`:
 
 ```sh
 npm install --no-fund --no-audit
-node --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
 nix-shell starter-tools.nix --run 'bash build-starter.sh'
 node ../id/examples/roc-web-wasm/test/portions.mjs
 node deploy.mjs --dry-run
