@@ -574,21 +574,25 @@ impl FileJournal {
         self.version = new_version;
         Ok(())
     }
-    /// Check the `Created` header before decoding any journal entry. Older
-    /// binaries must reject a newer format at this boundary; otherwise an
-    /// entry variant unknown to that binary can fail during deserialization
-    /// before restore gets a chance to check the version.
+    /// Check the first non-empty `Created` header before decoding any journal
+    /// entry. Empty lines are tolerated by the scanner, so older binaries must
+    /// skip them here too or a leading blank could bypass the version boundary.
     fn check_header_version(file: &mut File, max_supported_version: u32) -> Result<()> {
         file.seek(SeekFrom::Start(0))?;
         let header = {
             let mut reader = BufReader::new(&*file);
             let mut line = Vec::new();
-            if reader.read_until(b'\n', &mut line)? == 0 {
-                None
-            } else {
-                serde_json::from_slice::<JournalHeader>(&line)
+            loop {
+                line.clear();
+                if reader.read_until(b'\n', &mut line)? == 0 {
+                    break None;
+                }
+                if line == b"\n" {
+                    continue;
+                }
+                break serde_json::from_slice::<JournalHeader>(&line)
                     .ok()
-                    .filter(|header| header.entry == "created")
+                    .filter(|header| header.entry == "created");
             }
         };
         file.seek(SeekFrom::Start(0))?;
