@@ -772,6 +772,118 @@ dialog::backdrop {
   display: none;
 }
 
+/* Midway: the same stage color, mint selection and gold type as the
+   player. A complete board always fits, even for tall game views. */
+.art.game-cover {
+  background: radial-gradient(#203653,#0b1423);
+}
+.art.game-cover::before,
+.art.game-cover::after {
+  display: none;
+}
+.art.game-cover canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  min-height: 0;
+}
+#directory-list li.game-entry {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  align-items: center;
+  background: #101a29;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+#directory-list .game-entry button {
+  border-color: transparent;
+  gap: 8px;
+  padding: 8px 6px;
+}
+#directory-list .game-entry button:hover {
+  border-color: var(--accent);
+}
+.directory-preview {
+  display: grid;
+  align-items: center;
+  padding: 0 10px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 650;
+  border-left: 1px solid var(--border);
+  text-decoration: none;
+  color: #ffde93;
+}
+.game-reel {
+  background: radial-gradient(ellipse at 50% 100%, #203756, transparent 90%), #09121f;
+}
+.game-stage {
+  display: grid;
+  place-items: center;
+  touch-action: pan-y pinch-zoom;
+  overflow: hidden;
+}
+.game-stage canvas {
+  display: block;
+  width: 100%;
+  max-height: clamp(178px,38vh,410px);
+  max-height: clamp(178px,38dvh,410px);
+  object-fit: contain;
+  min-width: 0;
+}
+.game-scenes {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 0;
+  gap: 10px;
+  background: #0f1b2b;
+  border-bottom: 1px solid var(--border);
+}
+.game-scenes button {
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 19px;
+  padding: 4px 8px;
+}
+.scene-current {
+  font: 700 13px ui-monospace, monospace;
+  color: #ffdc8a;
+  text-align: center;
+  min-width: 15ch;
+}
+.tags b.game-mode {
+  color: var(--accent);
+  font-weight: 650;
+}
+.game-download {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.game-guide summary {
+  padding: 10px 0;
+  min-height: 44px;
+}
+.game-guide p {
+  color: #c6d6ed;
+}
+@media (max-width: 740px) {
+  .game-reel + .body {
+    gap: 10px;
+    padding-top: 14px;
+  }
+  .game-reel + .body h1 {
+    font-size: 27px;
+  }
+  .game-reel + .body .desc {
+    font-size: 15px;
+  }
+  .game-reel + .body .actions button {
+    min-height: 44px;
+
 #publisher,
 .sharing,
 .conversation,
