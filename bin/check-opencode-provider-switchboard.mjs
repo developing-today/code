@@ -13,7 +13,15 @@ import { parseJsonc } from './provider-catalog-sync.mjs';
 export const DEFAULT_CONFIG = '.opencode/opencode.jsonc';
 export const DEFAULT_PROVIDER_URL = 'http://127.0.0.1:13420/api/provider';
 const REQUEST_TIMEOUT_MS = 5000;
-const USAGE = `Usage: node bin/check-opencode-provider-switchboard.mjs [--config PATH] [--url URL | --provider-json PATH]\n\nChecks the effective provider IDs returned by GET /api/provider against the\ntracked config's disabled_providers list. The default URL targets the local\nOpenCode server. Set OPENCODE_SERVER_PASSWORD when the endpoint uses Basic auth.\n`;
+
+class ProviderProbeError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ProviderProbeError';
+  }
+}
+
+const USAGE = `Usage: node bin/check-opencode-provider-switchboard.mjs [--config PATH] [--url URL | --provider-json PATH]\n\nChecks the effective provider IDs returned by GET /api/provider against the\ntracked config's disabled_providers list. The default URL targets the local\nOpenCode server. Set OPENCODE_SERVER_PASSWORD when the endpoint uses Basic auth.\nExit 1 = provider drift, 2 = config/argument error, 3 = live probe inconclusive.\n`;
 
 function parseArgs(argv) {
   const options = { config: DEFAULT_CONFIG, url: DEFAULT_PROVIDER_URL, providerJson: null, help: false };
@@ -48,7 +56,7 @@ function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function inspectProviderSwitchboard({ config, providerPayload }) {
+function validateDisabledProviders(config) {
   if (!isRecord(config) || !Array.isArray(config.disabled_providers)) {
     throw new Error('tracked config must contain a disabled_providers array');
   }
@@ -59,6 +67,11 @@ export function inspectProviderSwitchboard({ config, providerPayload }) {
   if (new Set(disabledProviders).size !== disabledProviders.length) {
     throw new Error('tracked disabled_providers contains duplicate provider IDs');
   }
+  return disabledProviders;
+}
+
+export function inspectProviderSwitchboard({ config, providerPayload }) {
+  const disabledProviders = validateDisabledProviders(config);
   if (!isRecord(providerPayload) || !Array.isArray(providerPayload.data)) {
     throw new Error('provider response must contain a data array');
   }
@@ -85,12 +98,17 @@ async function readProviderPayload(options, env) {
   if (password) {
     headers.Authorization = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
   }
-  const response = await fetch(options.url, {
-    headers,
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-  });
-  if (!response.ok) throw new Error(`GET ${options.url} returned HTTP ${response.status}`);
-  return response.json();
+  try {
+    const response = await fetch(options.url, {
+      headers,
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) throw new ProviderProbeError(`GET ${options.url} returned HTTP ${response.status}`);
+    return await response.json();
+  } catch (error) {
+    if (error instanceof ProviderProbeError) throw error;
+    throw new ProviderProbeError(`GET ${options.url} could not be read: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 export async function run(argv = process.argv.slice(2), env = process.env) {
@@ -102,8 +120,17 @@ export async function run(argv = process.argv.slice(2), env = process.env) {
 
   const configText = fs.readFileSync(options.config, 'utf8');
   const config = parseJsonc(configText);
+  validateDisabledProviders(config);
   const providerPayload = await readProviderPayload(options, env);
-  const result = inspectProviderSwitchboard({ config, providerPayload });
+  let result;
+  try {
+    result = inspectProviderSwitchboard({ config, providerPayload });
+  } catch (error) {
+    if (options.providerJson === null && error instanceof Error && error.message.startsWith('provider response')) {
+      throw new ProviderProbeError(error.message);
+    }
+    throw error;
+  }
   if (result.drift.length > 0) {
     process.stderr.write(
       `opencode-provider-switchboard: ALERT: tracked-disabled provider(s) are present in the live provider list: ${result.drift.join(', ')}\n`,
@@ -122,6 +149,6 @@ if (isMain) {
     process.exitCode = code;
   }).catch((error) => {
     process.stderr.write(`opencode-provider-switchboard: ERROR: ${error instanceof Error ? error.message : String(error)}\n`);
-    process.exitCode = 2;
+    process.exitCode = error instanceof ProviderProbeError ? 3 : 2;
   });
 }
