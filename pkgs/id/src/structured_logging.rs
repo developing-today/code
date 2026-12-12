@@ -13,7 +13,13 @@
 //! - `ID_LOG_FORMAT` — `text` (default) or `json`. `json` emits one
 //!   JSON object per line (JSON-lines) including the event's fields and,
 //!   for events inside a span, the current span's name and fields as
-//!   trace context. An unrecognized value falls back to `text` and the
+//!   trace context. JSON records also carry explicit `trace_id` and
+//!   `span_id` fields (see [`TraceContextJsonFormat`]): the trace ID is
+//!   the record's root span, shared by every record in that trace, and
+//!   the span ID is the record's own span; a record emitted outside any
+//!   span carries JSON `null` for both, so missing trace context is
+//!   explicit rather than a fabricated process-wide trace. An
+//!   unrecognized value falls back to `text` and the
 //!   caller warns about the fallback (as `ID_LOG_TZ` does).
 //! - `ID_LOG_FILE` — path of a second destination. Events are appended
 //!   to the file in the same format as the console destination, without
@@ -51,12 +57,15 @@ use std::{
 };
 
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat, Utc};
+use tracing::Subscriber;
 use tracing_subscriber::{
     field::RecordFields,
     fmt::{
-        format::{DefaultFields, FormatFields, Writer},
+        FmtContext, FormatEvent,
+        format::{DefaultFields, Format, FormatFields, Json, Writer},
         time::FormatTime,
     },
+    registry::LookupSpan,
 };
 
 /// Output format for a log destination.
@@ -193,6 +202,95 @@ pub struct Rfc3339TzTimer {
 impl FormatTime for Rfc3339TzTimer {
     fn format_time(&self, writer: &mut Writer<'_>) -> std::fmt::Result {
         write!(writer, "{}", self.zone.format_timestamp(SystemTime::now()))
+    }
+}
+
+/// JSON event format that adds explicit trace/span identifiers
+/// (#22754, residual criterion of #1791).
+///
+/// This wraps the stock `tracing_subscriber` JSON format (current span
+/// + span list, as configured by the caller through the layer) and
+/// splices two top-level fields into every record:
+///
+/// - `trace_id` — the root span of the record's span scope, as a
+///   32-hex-digit (128-bit-shaped, zero-extended) string. Every record
+///   in one trace — root span, nested spans, and async work that
+///   inherits the span context — shares this value.
+/// - `span_id` — the record's own span, as a 16-hex-digit string;
+///   nested spans have distinct span IDs under one trace ID.
+///
+/// A record emitted outside any span gets `"trace_id":null` and
+/// `"span_id":null`: missing trace context is represented explicitly,
+/// never as an invented shared process-wide trace. Identifiers are
+/// derived from `tracing` span IDs, so they correlate records within
+/// this process only; no OpenTelemetry export or on-wire propagation
+/// is implied (that propagation stays deferred, per #1791 / PR #5287).
+#[derive(Debug, Clone)]
+pub struct TraceContextJsonFormat {
+    inner: Format<Json, Rfc3339TzTimer>,
+}
+
+impl TraceContextJsonFormat {
+    /// Wrap the stock JSON format with the given timer, keeping the
+    /// current span and the span list in every record.
+    pub fn new(timer: Rfc3339TzTimer) -> Self {
+        Self {
+            inner: Format::default()
+                .json()
+                .with_timer(timer)
+                .with_current_span(true)
+                .with_span_list(true),
+        }
+    }
+
+    /// The `(trace_id, span_id)` JSON fragments for one event: quoted
+    /// hex strings inside a span scope, `null` outside one.
+    fn trace_fields<S, N>(ctx: &FmtContext<'_, S, N>, event: &tracing::Event<'_>) -> (String, String)
+    where
+        S: Subscriber + for<'a> LookupSpan<'a>,
+        N: for<'a> FormatFields<'a> + 'static,
+    {
+        let Some(scope) = ctx.event_scope(event) else {
+            return ("null".to_owned(), "null".to_owned());
+        };
+        let ids: Vec<u64> = scope
+            .from_root()
+            .map(|span| span.id().clone().into_u64())
+            .collect();
+        let (Some(&root), Some(&leaf)) = (ids.first(), ids.last()) else {
+            return ("null".to_owned(), "null".to_owned());
+        };
+        (format!("\"{root:032x}\""), format!("\"{leaf:016x}\""))
+    }
+}
+
+impl<S, N> FormatEvent<S, N> for TraceContextJsonFormat
+where
+    S: Subscriber + for<'a> LookupSpan<'a>,
+    N: for<'a> FormatFields<'a> + 'static,
+{
+    fn format_event(
+        &self,
+        ctx: &FmtContext<'_, S, N>,
+        mut writer: Writer<'_>,
+        event: &tracing::Event<'_>,
+    ) -> std::fmt::Result {
+        let (trace_id, span_id) = Self::trace_fields(ctx, event);
+        let mut buffer = String::new();
+        self.inner
+            .format_event(ctx, Writer::new(&mut buffer), event)?;
+        let line = buffer.trim_end_matches(['\n', '\r']);
+        let Some(head) = line.strip_suffix('}') else {
+            // Not a JSON object line (should not happen for the JSON
+            // format): pass the record through untouched.
+            return writer.write_str(&buffer);
+        };
+        writer.write_str(head)?;
+        writer.write_str(",\"trace_id\":")?;
+        writer.write_str(&trace_id)?;
+        writer.write_str(",\"span_id\":")?;
+        writer.write_str(&span_id)?;
+        writer.write_str("}\n")
     }
 }
 
@@ -734,6 +832,84 @@ mod tests {
             span["name"] == "probe_span" || spans.to_string().contains("probe_span"),
             "span context in line: {line}"
         );
+    }
+
+    #[test]
+    fn structured_logging_json_trace_and_span_ids() {
+        use tracing_subscriber::{Layer, layer::SubscriberExt};
+
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer = buffer.clone();
+        let layer = tracing_subscriber::fmt::layer()
+            .json()
+            .event_format(TraceContextJsonFormat::new(Rfc3339TzTimer {
+                zone: LogZone::Utc,
+            }))
+            .with_writer(move || SharedVecWriter(writer.clone()))
+            .with_filter(tracing_subscriber::EnvFilter::new("trace"));
+        let subscriber = tracing_subscriber::registry().with(layer);
+
+        let (root_id, nested_id) = tracing::subscriber::with_default(subscriber, || {
+            let root = tracing::info_span!("root_span");
+            let root_id = root.id().expect("root span id");
+            let nested_id = {
+                let _entered = root.enter();
+                tracing::info!("in root");
+                let nested = tracing::info_span!("nested_span");
+                let nested_id = nested.id().expect("nested span id");
+                let _nested_entered = nested.enter();
+                tracing::info!("in nested");
+                nested_id
+            };
+            (root_id, nested_id)
+        });
+
+        let bytes = buffer.lock().expect("buffer lock").clone();
+        let text = String::from_utf8(bytes).expect("utf8 log lines");
+        let lines: Vec<serde_json::Value> = text
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json log line"))
+            .collect();
+        assert_eq!(lines.len(), 2, "log lines: {text}");
+        let expected_trace = format!("{:032x}", root_id.clone().into_u64());
+        let expected_root_span = format!("{:016x}", root_id.into_u64());
+        let expected_nested_span = format!("{:016x}", nested_id.into_u64());
+        assert_ne!(expected_root_span, expected_nested_span);
+        // Root-span record: trace = root, span = root.
+        assert_eq!(lines[0]["trace_id"], expected_trace);
+        assert_eq!(lines[0]["span_id"], expected_root_span);
+        // Nested-span record: same trace, distinct span.
+        assert_eq!(lines[1]["trace_id"], expected_trace);
+        assert_eq!(lines[1]["span_id"], expected_nested_span);
+    }
+
+    #[test]
+    fn structured_logging_json_event_without_span_has_null_trace_context() {
+        use tracing_subscriber::{Layer, layer::SubscriberExt};
+
+        let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let writer = buffer.clone();
+        let layer = tracing_subscriber::fmt::layer()
+            .json()
+            .event_format(TraceContextJsonFormat::new(Rfc3339TzTimer {
+                zone: LogZone::Utc,
+            }))
+            .with_writer(move || SharedVecWriter(writer.clone()))
+            .with_filter(tracing_subscriber::EnvFilter::new("trace"));
+        let subscriber = tracing_subscriber::registry().with(layer);
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("no span here");
+        });
+
+        let bytes = buffer.lock().expect("buffer lock").clone();
+        let text = String::from_utf8(bytes).expect("utf8 log line");
+        let value: serde_json::Value =
+            serde_json::from_str(text.trim()).expect("json log line");
+        // Missing trace context is explicit null, never an invented
+        // shared process-wide trace.
+        assert!(value["trace_id"].is_null(), "line: {text}");
+        assert!(value["span_id"].is_null(), "line: {text}");
     }
 
     #[test]
