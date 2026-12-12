@@ -12,7 +12,7 @@ from urllib.request import urlopen
 import unittest
 from unittest.mock import patch
 
-from planner import Handler as PlannerHttpHandler, PORTABLE, selection_page
+from planner import Handler as PlannerHttpHandler, MAX_SELECTION_FILE_BYTES, PORTABLE, selection_page
 from selection import (
     ACTION,
     CONTENT_TYPE,
@@ -146,6 +146,31 @@ class SelectionTests(unittest.TestCase):
                 result = self.run_portable(value)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, "")
+
+    def test_terminal_selection_file_limit_applies_to_both_entry_points(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T12:00:00Z"
+        plain = json.dumps(value).encode("utf-8")
+        self.assertLess(len(plain), MAX_SELECTION_FILE_BYTES)
+        boundary = plain.ljust(MAX_SELECTION_FILE_BYTES, b" ")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            for mode in ("portable", "draft"):
+                for data, expected_status in ((boundary, 0), (boundary + b" ", 2)):
+                    with self.subTest(mode=mode, size=len(data)):
+                        path.write_bytes(data)
+                        result = subprocess.run(
+                            [sys.executable, str(Path(__file__).with_name("planner.py")),
+                             mode, "--selection-file", str(path)],
+                            capture_output=True, text=True, check=False, timeout=10,
+                        )
+                        self.assertEqual(result.returncode, expected_status, result.stderr)
+                        if expected_status == 2:
+                            self.assertIn("exceeds 4096 bytes", result.stderr)
+                            self.assertEqual(result.stdout, "")
+                        else:
+                            self.assertTrue(result.stdout)
+                        self.assertEqual(path.read_bytes(), data)
 
     def run_portable(self, value):
         with TemporaryDirectory() as directory:
