@@ -13,3 +13,18 @@ actual="$(bash "$dir/id-pr-checks-matrix.sh" "$tmp/variant")"
 printf ' alpha \r\n beta\r\n\talpha\t\r\n # comment\r\n \r\n' >"$tmp/duplicates"
 [[ "$(bash "$dir/id-pr-checks-matrix.sh" "$tmp/duplicates")" == '["alpha","beta"]' ]]
 echo 'id-pr-checks-matrix normalization passed'
+
+# Boundary (#23702): default list is script-anchored (CWD-independent),
+# extra/empty arguments refuse, and an empty list never emits [].
+[[ "$(cd "$tmp" && bash "$dir/id-pr-checks-matrix.sh")" == "$expected" ]]
+if bash "$dir/id-pr-checks-matrix.sh" "$dir/id-pr-checks.txt" EXTRA >/dev/null 2>&1; then
+  echo "FAIL: extra argument should refuse" >&2; exit 1
+fi
+if bash "$dir/id-pr-checks-matrix.sh" "" >/dev/null 2>&1; then
+  echo "FAIL: empty argument should refuse" >&2; exit 1
+fi
+printf '# only a comment\n \r\n' >"$tmp/empty"
+if bash "$dir/id-pr-checks-matrix.sh" "$tmp/empty" >/dev/null 2>&1; then
+  echo "FAIL: empty list should refuse" >&2; exit 1
+fi
+echo 'id-pr-checks-matrix boundary cases passed'
