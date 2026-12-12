@@ -752,5 +752,25 @@ class PriorStateCaseTests24195(unittest.TestCase):
             sorted(state["repos"]), ["Owner/Repo", "owner/repo"]
         )
 
+class FixtureCaseTests24221(unittest.TestCase):
+    """#24221: fixture lookup is case-insensitive; case-variant
+    duplicate fixture keys fail closed."""
+
+    def test_case_variant_inventory_spelling_finds_fixture(self):
+        got = check_issues.fetch_issues_fixture(
+            "Owner/Repo", {"owner/repo": [issue(1, repo="owner/repo")]}
+        )
+        self.assertEqual([i["number"] for i in got], [1])
+
+    def test_case_variant_duplicate_fixture_keys_rejected(self):
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.fetch_issues_fixture(
+                "owner/repo", {"owner/repo": [], "Owner/Repo": []}
+            )
+
+    def test_absent_repo_still_fetch_error(self):
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.fetch_issues_fixture("a/b", {"c/d": []})
+
 if __name__ == "__main__":
     unittest.main()

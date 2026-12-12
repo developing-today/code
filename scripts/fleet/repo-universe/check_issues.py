@@ -314,7 +314,17 @@ def load_fixture(path: Path) -> dict:
 def fetch_issues_fixture(repo: str, fixture: dict) -> list[dict]:
     if not isinstance(fixture, dict):
         raise FetchError("fixture is not a JSON object mapping repos to issue lists")
-    entry = fixture.get(repo)
+    # GitHub names are case-insensitive (#24221): an inventory
+    # spelling whose case differs from the fixture key must still
+    # find its entry. Case-variant duplicate keys are ambiguous —
+    # fail closed rather than silently picking one, mirroring
+    # lookup_prior_entry for persisted state.
+    matches = [k for k in fixture if isinstance(k, str) and k.lower() == repo.lower()]
+    if len(matches) > 1:
+        raise FetchError(
+            f"fixture holds case-variant duplicate entries for {repo}"
+        )
+    entry = fixture[matches[0]] if matches else None
     if entry is None:
         raise FetchError(f"repo {repo} absent from fixture")
     if isinstance(entry, dict) and "error" in entry:
