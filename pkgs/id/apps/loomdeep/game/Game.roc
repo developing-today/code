@@ -418,7 +418,7 @@ line = |h, name| {
 
 view : Model -> Str
 view = |m| {
-    year = m.day // 48 + 1
+    year = m.day / 48 + 1
     label = if versus(m) { "Versus" } else { "Solo" }
     status = if outcome(m) != "in_progress" { "Result ${outcome(m)}  reset to replay" }
         else if m.auto { "Running   C stops the clock" }
@@ -464,7 +464,7 @@ records = |m| {
     doc = RocJson.Object([
         { key: "app_result", value: result },
         { key: "moss", value: details(m.moss) }, { key: "iris", value: details(m.iris) },
-        { key: "day", value: number(m.day) }, { key: "year", value: number(m.day // 48 + 1) },
+        { key: "day", value: number(m.day) }, { key: "year", value: number(m.day / 48 + 1) },
         { key: "wins", value: number(m.wins) }, { key: "mode", value: RocJson.String(mode(m)) },
         { key: "season", value: RocJson.String(season(m.day)) },
         { key: "harvest", value: number(yield_food(m.day)) },
@@ -494,3 +494,51 @@ expect update(init(0), 5, "FMFMFMFMFMF.") == init(0)
 expect update(init(0), 0, "x") == init(0)
 expect restore("bad") == init(0)
 expect restore(snapshot(update(init(2), 17, "z"))) == update(init(2), 17, "z")
+
+# Oracles: simultaneous patching, seat separation and order symmetry.
+paired : Model
+paired = update(update(init(0), 11, "p"), 37, "p")
+
+expect {
+    left = update(paired, 11, "SCMMFJFMFMBJ")
+    right = update(left, 37, "PFMMFJFMFMBJ")
+    ready = update(right, 11, "z")
+    after = update(ready, 37, "x")
+    after.day == 1 and after.iris.ram == after.iris.plan and after.iris.hp == 15
+    and ready.day == 0 and update(ready, 11, "h") == ready
+    and update(ready, 23, "x") == ready and update(ready, 37, "reset") == ready
+    and restore(snapshot(ready)) == ready
+    and after == update(update(right, 37, "x"), 11, "z")
+}
+expect {
+    live = update(init(0), 7, "r")
+    update(live, 7, "tick") == live and update(live, 0, "tick").day == 1
+    and update(live, 0, "{\"cap\":\"players\"}") == live
+    and !update(live, 7, "c").auto
+}
+expect {
+    camp = paired.moss
+    hall = { ..camp, hp: 2 }
+    quake = step({ ..paired, day: 11, moss: hall, iris: hall })
+    outcome(quake) == "draw" and step(quake) == quake
+}
+expect {
+    camp = update(init(1), 5, "slot 11")
+    update(camp, 5, "d").moss.cursor == 0 and update(camp, 5, "slot 12") == camp
+    and update(camp, 5, "slot nope") == camp and update(camp, 6, "x") == camp
+}
+expect {
+    m = update(init(0), 1, "NNNNNNNNNNNN")
+    cross = update(m, 1, "z")
+    cross.moss.a == 12 and cross.moss.b == 18 and cross.day == 12
+    and update(cross, 1, "x").moss.food == cross.moss.food + 5
+}
+expect {
+    m = update(init(1), 1, "t")
+    end = List.fold([1, 2, 3, 4], m, |state, _| update(state, 1, "z"))
+    end.day == 48 and outcome(end) == "draw" and restore(snapshot(end)) == end
+}
+expect {
+    good = snapshot(paired)
+    restore(Str.concat(good, "!")) == init(0) and restore("L1|2|4") == init(0)
+}
