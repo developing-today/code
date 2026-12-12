@@ -151,4 +151,24 @@ check_fail 'recipe value not an object (#24018)'
 cp "$tmp/pristine.json" just-recipes.json
 cp "$tmp/pristine.json" "$FRESH"
 check_pass
+# #24072: symlinked committed file certifying another tree's copy must
+# fail even when content matches; failing mktemp must fail by name.
+cp "$tmp/pristine.json" "$tmp/outside.json"
+rm just-recipes.json
+ln -s "$tmp/outside.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'symlinked committed just-recipes.json (#24072)'
+grep -q 'not a regular file' "$tmp/output"
+rm just-recipes.json
+cp "$tmp/pristine.json" just-recipes.json
+mkdir -p "$tmp/badbin"
+printf '#!/bin/sh\nexit 1\n' >"$tmp/badbin/mktemp"
+chmod +x "$tmp/badbin/mktemp"
+if PATH="$tmp/badbin:$PATH" bash "$script" >"$tmp/output" 2>&1; then
+  echo "unexpected success: failing mktemp (#24072)" >&2
+  exit 1
+fi
+grep -q 'mktemp -d failed' "$tmp/output"
+check_pass
+
 echo 'just-recipes-root-check tests passed'
