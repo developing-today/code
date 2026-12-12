@@ -918,7 +918,7 @@ impl DeclarationRegistry {
 
     /// Move an admitted declaration live (D6). Going live supersedes
     /// every lower `manifest_version` of the same (provider, instance,
-    /// epoch) that is admitted or live (D5: the discovery view updates
+    /// epoch) that is admitted, live, or suspended (D5: the discovery view updates
     /// atomically to the new version; superseded versions stay
     /// fetchable by digest, I4).
     pub fn mark_live(&mut self, digest: &str) -> Result<(), DeclarationRefusal> {
@@ -945,7 +945,7 @@ impl DeclarationRegistry {
                 && d.manifest_version < version
                 && matches!(
                     record.state,
-                    LifecycleState::Admitted | LifecycleState::Live
+                    LifecycleState::Admitted | LifecycleState::Live | LifecycleState::Suspended
                 )
             {
                 record.state = LifecycleState::Superseded;
@@ -1539,6 +1539,38 @@ mod tests {
             registry.resolve_tuple(&identity, "echo", 2).as_deref(),
             Some(d2.as_str())
         );
+    }
+
+    #[test]
+    fn a_suspended_version_stays_historical_when_its_replacement_goes_live() {
+        let provider = key(15);
+        let mut registry = DeclarationRegistry::new();
+        let v1 = SignedManifest::sign(declaration(&provider, "versioned.provider", 1), &provider);
+        let d1 = registry.file_signed(&v1, 200).expect("v1 files");
+        registry.admit(&d1, "registry-1", 200).expect("v1 admitted");
+        registry.mark_live(&d1).expect("v1 live");
+        registry.suspend(&d1).expect("v1 suspended");
+        assert!(registry.declaration_view().is_empty());
+
+        let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
+        let d2 = registry.file_signed(&v2, 300).expect("v2 files");
+        registry.admit(&d2, "registry-1", 300).expect("v2 admitted");
+        assert_eq!(
+            registry.fetch_by_digest(&d1).expect("v1 retained").state,
+            LifecycleState::Suspended
+        );
+        registry.mark_live(&d2).expect("v2 live");
+
+        assert_eq!(
+            registry.resume(&d1),
+            Err(DeclarationRefusal::WrongLifecycleState)
+        );
+        let old = registry.fetch_by_digest(&d1).expect("v1 retained");
+        assert_eq!(old.state, LifecycleState::Superseded);
+        assert_eq!(old.declaration, v1.declaration);
+        let view = registry.declaration_view();
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].digest, d2);
     }
 
     /// Oracle: D6 — withdrawal is a signed provider act; a forged

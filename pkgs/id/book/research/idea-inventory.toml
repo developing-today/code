@@ -67,7 +67,9 @@ size = "L"
 tier = 1
 # #22048 slice: declaration.rs property test proves suspended declarations
 # expire absolutely, retain immutable audit records, and cannot resume after
-# tick marks them stale. Heartbeat/session TTL and persistent deployment remain.
+# tick marks them stale. A live replacement also supersedes its suspended
+# predecessor without changing the filed audit record. Heartbeat/session TTL
+# and persistent deployment remain.
 status = "open-issue"
 sources = ["pkgs/id/book/design/capabilities-providers.md"]
 depends_on = "capability model, provider security model (#5905)"
