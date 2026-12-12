@@ -259,6 +259,16 @@ def parse_census(text: str) -> dict[str, dict]:
         if owner in ("repos", "orgs", "users"):
             continue
         full = f"{owner}/{name}"
+        if not FULL_NAME_RE.fullmatch(full) or name in (".", ".."):
+            # Census names were emitted verbatim as the artifact's
+            # name/url (#24107): `-bad-/..` and friends are repos
+            # that cannot exist, perpetuated on every regeneration.
+            # Enumeration entries and overrides already fail closed
+            # on shape (#6814/#23976); census mentions do too.
+            raise ValueError(
+                f"census repo name is not a well-formed owner/name: "
+                f"{full!r:.80}"
+            )
         # A table row's first cell is the clone path; a clone under
         # /repo-archive/ is a nested clone of the archive repo.
         nested = (

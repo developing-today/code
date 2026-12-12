@@ -578,5 +578,39 @@ class BoundaryTests23976(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gen.parse_overrides(text)
 
+class CensusNameValidationTests24107(unittest.TestCase):
+    """#24107: malformed census owner/name fails closed instead of
+    being emitted verbatim into the artifact name/url."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_malformed_census_names_rejected(self):
+        for text in (
+            "https://github.com/-bad-/.. x",
+            "https://github.com/foo/.. x",
+            "https://github.com/-foo/bar x",
+            "https://github.com/foo-/bar x",
+        ):
+            with self.assertRaises(ValueError, msg=text):
+                self.gen.parse_census(text)
+
+    def test_build_rejects_malformed_census_name(self):
+        with self.assertRaises(ValueError):
+            self.gen.build([], [], "https://github.com/-bad-/.. x", "lbl", {})
+
+    def test_well_formed_census_name_still_parses(self):
+        found = self.gen.parse_census(
+            "| /x | https://github.com/acme/widgets.git | main |"
+        )
+        self.assertEqual(
+            found,
+            {"acme/widgets": {"url": "https://github.com/acme/widgets",
+                              "nested": False}},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
