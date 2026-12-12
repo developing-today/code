@@ -91,9 +91,15 @@ def open_bucket(location: str, endpoint: str | None = None):
         if ".." in bucket or len(path) > 880 or any(part in (".", "..") for part in parts):
             raise ValueError("invalid S3 bucket or prefix")
         if endpoint is not None:
-            url = urlsplit(endpoint)
-            if (url.scheme != "https" or not url.hostname or url.username is not None
-                    or url.query or url.fragment):
+            try:
+                url = urlsplit(endpoint)
+                port = url.port
+            except ValueError:
+                raise ValueError("expected an HTTPS S3 endpoint") from None
+            if (any(ord(char) <= 0x20 or ord(char) == 0x7f for char in endpoint)
+                    or url.scheme != "https" or not url.hostname
+                    or url.username is not None or url.query or url.fragment
+                    or port == 0):
                 raise ValueError("expected an HTTPS S3 endpoint")
         return _S3(bucket, "".join(part + "/" for part in parts), endpoint)
     if not location or "://" in location or endpoint is not None:
