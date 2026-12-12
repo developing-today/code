@@ -71,6 +71,26 @@ if [ -z "$WORKER" ]; then
   usage
   exit 2
 fi
+# WORKER / REMOTE / TARGET_BRANCH are interpolated into git argv and
+# refspecs (#23784): an option-like REMOTE reaches `git push` as an
+# option (--receive-pack/--exec are command-execution spellings), and
+# a misshapen branch corrupts the fetch/push refspecs. Validate all
+# three before any git or file operation, like WORKFLOW above.
+if ! [[ $WORKER =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "record-worker-deploy: WORKER must be a worker name (got '${WORKER}')" >&2
+  usage
+  exit 2
+fi
+if ! [[ $REMOTE =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ $REMOTE == *".."* ]]; then
+  echo "record-worker-deploy: REMOTE must be a remote name (got '${REMOTE}')" >&2
+  usage
+  exit 2
+fi
+if ! [[ $TARGET_BRANCH =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ $TARGET_BRANCH == *".."* || $TARGET_BRANCH == */ || $TARGET_BRANCH == *.lock ]]; then
+  echo "record-worker-deploy: TARGET_BRANCH must be a branch name (got '${TARGET_BRANCH}')" >&2
+  usage
+  exit 2
+fi
 if ! [[ $DEPLOYED_COMMIT =~ ^[0-9a-f]{7,64}$ ]]; then
   echo "record-worker-deploy: DEPLOYED_COMMIT must be a hex commit SHA (got '${DEPLOYED_COMMIT}')" >&2
   usage
@@ -116,14 +136,24 @@ try:
 except Exception as exc:
     print(f"record-worker-deploy: cannot parse {path}: {exc}", file=sys.stderr)
     sys.exit(1)
-for entry in workers:
-    if isinstance(entry, dict) and entry.get("name") == os.environ["WORKER"]:
-        entry["deploy"] = "actions"
-        entry["workflow"] = os.environ["WORKFLOW"]
-        entry["lastDeployedCommit"] = os.environ["DEPLOYED_COMMIT"]
-        break
-else:
+matches = [
+    entry
+    for entry in workers
+    if isinstance(entry, dict) and entry.get("name") == os.environ["WORKER"]
+]
+if not matches:
     raise SystemExit(f"worker not in workers.json: {os.environ['WORKER']}")
+if len(matches) > 1:
+    # Duplicate entries (#23784): updating only the first would leave
+    # a stale second copy certifying a different deploy. Refuse
+    # before any write so the registry disagreement is fixed first.
+    raise SystemExit(
+        f"duplicate entries for worker {os.environ['WORKER']} in {path}: "
+        f"{len(matches)} entries share the name; refusing to record"
+    )
+matches[0]["deploy"] = "actions"
+matches[0]["workflow"] = os.environ["WORKFLOW"]
+matches[0]["lastDeployedCommit"] = os.environ["DEPLOYED_COMMIT"]
 with open(path, "w") as fh:
     json.dump(data, fh, indent=2)
     fh.write("\n")

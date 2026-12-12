@@ -361,7 +361,7 @@ class TestCheckProviderRetirementGate(unittest.TestCase):
                 text=True, capture_output=True, check=False, env=env,
             )
             self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
-            self.assertIn("XDG_CONFIG_HOME is set but empty", result.stderr)
+            self.assertIn("XDG_CONFIG_HOME is explicitly empty", result.stderr)
 
     def test_fifo_default_candidate_fails_closed(self):
         # #23807: a default candidate that exists as a FIFO is an

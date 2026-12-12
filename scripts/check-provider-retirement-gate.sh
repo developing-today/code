@@ -159,16 +159,6 @@ configs=()
 providers=()
 allow_empty=0
 
-# --help is valid only as the sole argument (#23807): help anywhere
-# else would swallow a malformed command line and exit 0.
-for arg in "$@"; do
-  if [[ $arg == -h || $arg == --help ]] && [[ $# -ne 1 ]]; then
-    echo "::error::--help must be the sole argument." >&2
-    usage >&2
-    exit 2
-  fi
-done
-
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --config)
@@ -184,6 +174,13 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   -h | --help)
+    # Help must be the whole command line (#23808, #23807): remaining
+    # $# alone misses `provider --help`, where help is last.
+    if [[ $# -ne 1 || ${#providers[@]} -ne 0 || ${#configs[@]} -ne 0 || $allow_empty -ne 0 ]]; then
+      echo "::error::--help takes no other arguments." >&2
+      usage >&2
+      exit 2
+    fi
     usage
     exit 0
     ;;
@@ -221,20 +218,31 @@ if [[ ${#configs[@]} -gt 0 ]]; then
       echo "::error::Specified config file does not exist: $cfg" >&2
       exit 2
     fi
-    resolved_configs+=("$cfg")
+    # Dedup explicit configs (#23808): searching the same file twice
+    # inflates the violation count.
+    already=0
+    for existing in "${resolved_configs[@]}"; do
+      if [[ $existing == "$cfg" ]]; then
+        already=1
+        break
+      fi
+    done
+    if [[ $already -eq 0 ]]; then
+      resolved_configs+=("$cfg")
+    fi
   done
 else
-  # An explicitly-empty XDG dir is a wiring slip, not a request for
-  # the $HOME default (#23807): defaulting would steer the gate to a
-  # config tree the caller never named. Unset still defaults.
-  for xdg_var in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME; do
-    if [[ -v $xdg_var && -z ${!xdg_var} ]]; then
-      echo "::error::$xdg_var is set but empty; refusing to guess the config tree." >&2
+  # Explicitly-empty XDG/HOME must fail closed, not silently default
+  # via ${VAR:-...} and steer the gate away from the named location
+  # (#23808).
+  for var in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME HOME; do
+    if [[ -v $var && -z ${!var} ]]; then
+      echo "::error::$var is explicitly empty; refusing to default the config search path." >&2
       exit 2
     fi
   done
   if [[ -z ${HOME:-} ]]; then
-    echo "::error::HOME is unset or empty; cannot resolve default config paths." >&2
+    echo "::error::HOME is unset; cannot resolve default config paths." >&2
     exit 2
   fi
   # Default paths checked for OpenCode configurations

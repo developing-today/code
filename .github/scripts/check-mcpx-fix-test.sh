@@ -99,9 +99,30 @@ true | false) ;;
 *) usage_error "--linked-bug must be true or false, got: $LINKED_BUG" ;;
 esac
 
+# Required inputs (#23780): a missing or blank --title silently
+# reads as "not a fix PR", and a missing --body-file drops the
+# attestation context — both fail open. The usage line names all
+# three flags required; enforce it before any verdict.
+if [ "$SEEN_TITLE" -ne 1 ]; then
+  usage_error "--title <title> is required"
+fi
+case "$TITLE" in
+*[![:space:]]*) ;;
+*) usage_error "--title must not be empty" ;;
+esac
+if [ "$SEEN_BODY_FILE" -ne 1 ]; then
+  usage_error "--body-file <file> is required"
+fi
+
 if [ -z "$FILES_FILE" ] || [ ! -f "$FILES_FILE" ]; then
   echo "::error::check-mcpx-fix-test: --files-file <file> is required and must exist" >&2
   exit 2
+fi
+# An empty (or all-blank) changed-file list silently reads as
+# out-of-scope (#23780): a PR always changes something, so an empty
+# list is a wiring slip, not a pass.
+if ! grep -q '[^[:space:]]' "$FILES_FILE"; then
+  usage_error "--files-file must list at least one changed file: $FILES_FILE"
 fi
 # A named --body-file must be a regular file: silently reading a
 # missing or FIFO body as empty would drop the `No test:`

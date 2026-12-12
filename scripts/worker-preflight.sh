@@ -37,14 +37,31 @@ fi
 # model fail with provider.no-route. Fail loudly here instead of at session time.
 config_rel='.opencode/opencode.jsonc'
 config_abs="$repo_root/$config_rel"
-if [[ -f $config_abs ]]; then
-  if grep -qE '^(<<<<<<<|=======|>>>>>>>)' "$config_abs"; then
+# A missing or non-regular config is the casualty class this guard
+# exists to catch, not a clean tree: certifying it would silently
+# disable every routed model. Fail closed.
+if [[ ! -f $config_abs ]]; then
+  printf 'worker-preflight: refusing to continue: %s is missing or not a regular file; a missing/stub config disables every routed model. Restore it from HEAD (git checkout HEAD -- %s) before doing Git-based work.\n' "$config_rel" "$config_rel" >&2
+  exit 1
+fi
+if true; then
+  grep_status=0
+  grep -qE '^(<<<<<<<|=======|>>>>>>>)' "$config_abs" || grep_status=$?
+  if [[ $grep_status -gt 1 ]]; then
+    printf 'worker-preflight: refusing to continue: %s could not be read (grep exited %s); failing closed.\n' "$config_rel" "$grep_status" >&2
+    exit 1
+  fi
+  if [[ $grep_status -eq 0 ]]; then
     printf 'worker-preflight: refusing to continue: %s contains unresolved merge-conflict markers; a stub like this disables every routed model. Restore it from HEAD (git checkout HEAD -- %s) before doing Git-based work.\n' "$config_rel" "$config_rel" >&2
     exit 1
   fi
 
   actual_bytes="$(wc -c <"$config_abs" | tr -d '[:space:]')"
-  if head_bytes="$(git -C "$repo_root" cat-file -s "HEAD:$config_rel" 2>/dev/null)"; then
+  if ! head_bytes="$(git -C "$repo_root" cat-file -s "HEAD:$config_rel" 2>/dev/null)"; then
+    printf 'worker-preflight: refusing to continue: cannot read HEAD:%s size; failing closed instead of skipping the truncation check.\n' "$config_rel" >&2
+    exit 1
+  fi
+  if true; then
     if ((actual_bytes * 2 < head_bytes)); then
       printf 'worker-preflight: refusing to continue: %s is %s bytes but HEAD holds %s bytes (less than half); this looks like a truncated stub that would disable routed models. Restore it from HEAD before doing Git-based work.\n' "$config_rel" "$actual_bytes" "$head_bytes" >&2
       exit 1

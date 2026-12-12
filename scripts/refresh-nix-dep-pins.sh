@@ -126,10 +126,20 @@ list_only=0
 prefetch_cmd="nix run nixpkgs#prefetch-npm-deps --"
 nix_cmd="nix"
 only_dirs=()
+declare -A seen_scalar=()
+mark_scalar() {
+  # Duplicate scalar options must not silently last-win (#23810).
+  if [[ -n ${seen_scalar[$1]:-} ]]; then
+    echo "::error::Option $1 given more than once." >&2
+    exit 2
+  fi
+  seen_scalar[$1]=1
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --base)
+    mark_scalar --base
     [[ $# -ge 2 && -n ${2:-} ]] || {
       echo "::error::--base requires a non-empty ref." >&2
       exit 2
@@ -138,6 +148,7 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --base=*)
+    mark_scalar --base
     [[ -n ${1#--base=} ]] || {
       echo "::error::--base requires a non-empty ref." >&2
       exit 2
@@ -146,6 +157,7 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --head)
+    mark_scalar --head
     [[ $# -ge 2 && -n ${2:-} ]] || {
       echo "::error::--head requires a non-empty ref." >&2
       exit 2
@@ -154,6 +166,7 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --head=*)
+    mark_scalar --head
     [[ -n ${1#--head=} ]] || {
       echo "::error::--head requires a non-empty ref." >&2
       exit 2
@@ -162,6 +175,7 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --repo)
+    mark_scalar --repo
     [[ $# -ge 2 && -n ${2:-} ]] || {
       echo "::error::--repo requires a non-empty directory." >&2
       exit 2
@@ -170,6 +184,7 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --repo=*)
+    mark_scalar --repo
     [[ -n ${1#--repo=} ]] || {
       echo "::error::--repo requires a non-empty directory." >&2
       exit 2
@@ -182,6 +197,12 @@ while [[ $# -gt 0 ]]; do
       echo "::error::--only requires a non-empty directory." >&2
       exit 2
     }
+    for existing in "${only_dirs[@]}"; do
+      if [[ $existing == "$2" ]]; then
+        echo "::error::--only $2 given more than once." >&2
+        exit 2
+      fi
+    done
     only_dirs+=("$2")
     shift 2
     ;;
@@ -190,6 +211,12 @@ while [[ $# -gt 0 ]]; do
       echo "::error::--only requires a non-empty directory." >&2
       exit 2
     }
+    for existing in "${only_dirs[@]}"; do
+      if [[ $existing == "${1#--only=}" ]]; then
+        echo "::error::--only ${1#--only=} given more than once." >&2
+        exit 2
+      fi
+    done
     only_dirs+=("${1#--only=}")
     shift
     ;;
@@ -202,6 +229,7 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --prefetch-cmd)
+    mark_scalar --prefetch-cmd
     [[ $# -ge 2 && -n ${2:-} ]] || {
       echo "::error::--prefetch-cmd requires a non-empty command." >&2
       exit 2
@@ -210,6 +238,7 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --prefetch-cmd=*)
+    mark_scalar --prefetch-cmd
     [[ -n ${1#--prefetch-cmd=} ]] || {
       echo "::error::--prefetch-cmd requires a non-empty command." >&2
       exit 2
@@ -218,6 +247,7 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   --nix-cmd)
+    mark_scalar --nix-cmd
     [[ $# -ge 2 && -n ${2:-} ]] || {
       echo "::error::--nix-cmd requires a non-empty command." >&2
       exit 2
@@ -226,6 +256,7 @@ while [[ $# -gt 0 ]]; do
     shift 2
     ;;
   --nix-cmd=*)
+    mark_scalar --nix-cmd
     [[ -n ${1#--nix-cmd=} ]] || {
       echo "::error::--nix-cmd requires a non-empty command." >&2
       exit 2
@@ -238,6 +269,12 @@ while [[ $# -gt 0 ]]; do
     shift
     ;;
   -h | --help)
+    # Help must be the whole command line (#23810).
+    if [[ $# -ne 1 ]]; then
+      echo "::error::--help takes no other arguments." >&2
+      usage >&2
+      exit 2
+    fi
     usage
     exit 0
     ;;

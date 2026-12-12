@@ -19,6 +19,12 @@ fi
 # the CWD happens to hold (the pkgs/id guard's #6957 lesson, applied
 # to the root file under #8029).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# A FIFO/directory/missing committed file must be refused by name,
+# not hang in the jq projection (#23804).
+if [[ ! -f just-recipes.json ]]; then
+  echo "error: just-recipes.json is not a regular file — refusing to certify" >&2
+  exit 1
+fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 just --dump --dump-format json >"$tmp/fresh.json"
@@ -29,24 +35,24 @@ just --dump --dump-format json >"$tmp/fresh.json"
 # projected out — a byte diff would false-positive forever (the same
 # projection as pkgs/id/scripts/just-recipes-check.sh, #2729).
 project() {
-  jq -S '{recipes: (.recipes | to_entries | map({key, value: {doc: .value.doc, parameters: .value.parameters, dependencies: .value.dependencies, private: (.value.private // false)}}) | from_entries), aliases: ((.aliases // {}) | to_entries | map({key, value: .value.target}) | from_entries)}' "$1"
+  # Shape + vacuity gate (#23804): a misshapen document or zero
+  # recipes must fail by name, never certify an empty match.
+  jq -S 'if type != "object" then error("top level is not an object")
+    elif (.recipes | type) != "object" then error("recipes is not an object")
+    elif (.recipes | length) == 0 then error("zero recipes (vacuous)")
+    elif ((.aliases // {}) | type) != "object" then error("aliases is not an object")
+    else {recipes: (.recipes | to_entries | map({key, value: {doc: .value.doc, parameters: .value.parameters, dependencies: .value.dependencies, private: (.value.private // false)}}) | from_entries), aliases: ((.aliases // {}) | to_entries | map({key, value: .value.target}) | from_entries)} end' "$1"
 }
 # Project separately: failures inside process substitutions are otherwise hidden
 # by diff's exit status and can incorrectly report a match.
-project just-recipes.json >"$tmp/committed.json"
-project "$tmp/fresh.json" >"$tmp/projected.json"
-# An empty recipe set on either side is vacuous, not a match (#23811):
-# if the dump wiring breaks so no recipes are seen, the guard must
-# name it instead of certifying that nothing drifted.
-for side in committed projected; do
-  count="$(jq '.recipes | length' "$tmp/$side.json")"
-  if [[ $count -eq 0 ]]; then
-    label=committed
-    [[ $side == projected ]] && label=fresh
-    echo "error: $label just-recipes projection has zero recipes — refusing to certify an empty recipe set" >&2
-    exit 1
-  fi
-done
+if ! project just-recipes.json >"$tmp/committed.json"; then
+  echo "error: committed just-recipes.json is misshapen or vacuous — refusing to certify" >&2
+  exit 1
+fi
+if ! project "$tmp/fresh.json" >"$tmp/projected.json"; then
+  echo "error: fresh just --dump output is misshapen or vacuous — refusing to certify" >&2
+  exit 1
+fi
 if ! diff "$tmp/committed.json" "$tmp/projected.json"; then
   echo "error: root just-recipes.json has drifted from the justfile — run 'just just-recipes' and commit the result" >&2
   exit 1

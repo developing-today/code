@@ -32,7 +32,6 @@ DEFAULT_PATHS=("doc/hardware" "ai-crawler-site-access-table.md")
 dry_run=0
 scope=""
 explicit_path=""
-explicit_path_set=0
 argc=$#
 
 while [ $# -gt 0 ]; do
@@ -40,10 +39,10 @@ while [ $# -gt 0 ]; do
   --dry-run | -n) dry_run=1 ;;
   --all | -a) scope="all" ;;
   -h | --help)
-    # Help is valid only as the sole argument (#23809): anywhere else
-    # it would swallow a malformed command line and exit 0.
+    # Help must be the whole command line (#23802): --help with junk
+    # is a usage error, not a successful no-op.
     if [ "$argc" -ne 1 ]; then
-      printf 'error: --help must be the sole argument\n' >&2
+      printf 'error: --help takes no other arguments\n\n' >&2
       printf 'usage: %s [--dry-run] [--all] [PATH]\n' "${0##*/}" >&2
       exit 1
     fi
@@ -56,20 +55,16 @@ while [ $# -gt 0 ]; do
     exit 1
     ;;
   *)
-    if [ "$explicit_path_set" -eq 1 ]; then
-      printf 'error: only one PATH may be given (got %s and %s)\n' \
-        "$explicit_path" "$1" >&2
-      exit 1
-    fi
-    # An explicitly-empty PATH is a usage error, not the default
-    # scope (#23809): an empty variable expansion must not stage
-    # doc/hardware by accident.
     if [ -z "$1" ]; then
       printf 'error: PATH must not be empty\n' >&2
       exit 1
     fi
+    if [ -n "$explicit_path" ]; then
+      printf 'error: only one PATH may be given (got %s and %s)\n' \
+        "$explicit_path" "$1" >&2
+      exit 1
+    fi
     explicit_path="$1"
-    explicit_path_set=1
     ;;
   esac
   shift
@@ -82,34 +77,20 @@ repo_root="$(git rev-parse --show-toplevel 2>/dev/null)" || {
 }
 cd "$repo_root"
 
-# An explicit PATH must be a literal path in this repo (#23809):
-# pathspec magic/globs and nonexistent paths used to read as an
-# empty scope and exit 0 "Nothing to stage".
-if [ "$explicit_path_set" -eq 1 ]; then
-  case "$explicit_path" in
-  :* | *'*'* | *'?'* | *'['*)
-    printf 'error: PATH must be a literal path, not pathspec magic/glob syntax: %s\n' "$explicit_path" >&2
-    exit 1
-    ;;
-  esac
-  if [ ! -e "$explicit_path" ] && [ -z "$(git ls-files -- "$explicit_path")" ]; then
-    printf 'error: PATH does not exist in this repository: %s\n' "$explicit_path" >&2
-    exit 1
-  fi
+# A nonexistent explicit PATH is a caller error, not a clean
+# "nothing to stage" (#23802).
+# Pathspec magic/glob PATH is not a literal path (#23809): an
+# exclude-magic scope used to read as empty and exit 0.
+case "$explicit_path" in
+:* | *'*'* | *'?'* | *'['*)
+  printf 'error: PATH must be a literal path, not pathspec magic/glob syntax: %s\n' "$explicit_path" >&2
+  exit 1
+  ;;
+esac
+if [ -n "$explicit_path" ] && [ ! -e "$explicit_path" ]; then
+  printf 'error: PATH does not exist: %s\n' "$explicit_path" >&2
+  exit 1
 fi
-
-# Enumerate via files so a git failure aborts instead of being masked
-# by process substitution and reading as an empty set (#23809).
-enum_tmp="$(mktemp -d)"
-trap 'rm -rf "$enum_tmp"' EXIT
-enumerate() { # enumerate <outfile> <git args...>
-  local out="$1"
-  shift
-  if ! git "$@" >"$out"; then
-    printf 'error: git %s failed; refusing to read it as empty\n' "$*" >&2
-    exit 1
-  fi
-}
 
 # Resolve the pathspec. An explicit PATH always wins over --all.
 if [ -n "$explicit_path" ]; then
@@ -140,13 +121,28 @@ else
   label="<entire repository>"
 fi
 
+# Enumerations run into temp files with git's exit status checked:
+# inside a process substitution a failed git is invisible and the
+# script would report "Nothing to stage" having checked nothing
+# (#23802).
+enum_tmp="$(mktemp -d)"
+trap 'rm -rf "$enum_tmp"' EXIT
+git_enum() {
+  local out="$1"
+  shift
+  if ! git "$@" >"$out"; then
+    printf 'error: git %s failed; refusing to report an empty staging set\n' "$1" >&2
+    exit 1
+  fi
+}
+
 # Set 1: untracked files. --exclude-standard applies .gitignore et al.
-enumerate "$enum_tmp/untracked" ls-files --others --exclude-standard -z -- "${untracked_spec[@]+"${untracked_spec[@]}"}"
+git_enum "$enum_tmp/untracked" ls-files --others --exclude-standard -z -- "${untracked_spec[@]+"${untracked_spec[@]}"}"
 mapfile -d '' -t untracked <"$enum_tmp/untracked"
 
 # Set 2: modified Markdown. --diff-filter=M selects modifications only;
 # D (deleted) is structurally excluded rather than filtered out afterwards.
-enumerate "$enum_tmp/modified" diff --name-only --diff-filter=M -z -- "${md_spec[@]}"
+git_enum "$enum_tmp/modified" diff --name-only --diff-filter=M -z -- "${md_spec[@]}"
 mapfile -d '' -t modified_md <"$enum_tmp/modified"
 
 files=("${untracked[@]+"${untracked[@]}"}" "${modified_md[@]+"${modified_md[@]}"}")
@@ -158,7 +154,7 @@ printf 'Total to stage  : %d\n' "${#files[@]}"
 
 # Report deletions we are deliberately leaving alone, so their absence from the
 # staged set is a visible decision rather than a silent omission.
-enumerate "$enum_tmp/deleted" diff --name-only --diff-filter=D -z -- "${untracked_spec[@]+"${untracked_spec[@]}"}"
+git_enum "$enum_tmp/deleted" diff --name-only --diff-filter=D -z -- "${untracked_spec[@]+"${untracked_spec[@]}"}"
 mapfile -d '' -t deleted <"$enum_tmp/deleted"
 if [ "${#deleted[@]}" -gt 0 ]; then
   printf 'Deletions left unstaged: %d (not touched by this script)\n' "${#deleted[@]}"
@@ -170,8 +166,8 @@ if [ "${#files[@]}" -eq 0 ]; then
   # outside the scope". Distinguish the two rather than leaving the caller to
   # guess that the default pathspec silently excluded their file.
   if [ "${#targets[@]}" -gt 0 ]; then
-    enumerate "$enum_tmp/oos1" ls-files --others --exclude-standard -z
-    enumerate "$enum_tmp/oos2" diff --name-only --diff-filter=M -z -- '*.md'
+    git_enum "$enum_tmp/oos1" ls-files --others --exclude-standard -z
+    git_enum "$enum_tmp/oos2" diff --name-only --diff-filter=M -z -- '*.md'
     cat "$enum_tmp/oos1" "$enum_tmp/oos2" >"$enum_tmp/oos"
     mapfile -d '' -t out_of_scope <"$enum_tmp/oos"
     if [ "${#out_of_scope[@]}" -gt "${#files[@]}" ]; then
