@@ -4,7 +4,7 @@ import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
-import { renderBorough } from "./borough.mjs";
+import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { clubBoard } from "./club/view.mjs";
@@ -118,6 +118,7 @@ function controls(kind) {
     if (game?.family) b.dataset.bind=key.toUpperCase();
     b.title = key === " " ? "Space" : key;
     b.onclick = () => {
+      if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
@@ -350,7 +351,11 @@ function paint(preserve = false) {
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
-  if (id === "basalt-borough") renderBorough(surface,app.records());
+  if (id === "basalt-borough") {
+    const state = app.records();
+    renderBorough(surface,state,input);
+    boroughTools($("keys"),state);
+  }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
   if (id === "sheets" && !preserve) {
@@ -508,7 +513,7 @@ function gameShelf(instantiate) {
 function localProgress(instantiate) {
   // Host-scheduled alarms and the launcher catalog are not guest state.
   if (meta.permissions?.includes("schedule.at") || id === "launchpad" ||
-      id === "lending" || id === "basalt-borough") return;
+      id === "lending") return;
   const slot = "id-progress/v1/"+id+"/"+meta.version;
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
@@ -649,7 +654,9 @@ async function start() {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
   }
   $("restart").disabled = false;
-  $("restart").onclick = ()=>location.reload();
+  $("restart").onclick = ()=>{
+    if (id !== "basalt-borough" || confirm("Restart from district one? Your saved copy will stay available.")) location.reload();
+  };
   if (wantsPlayers(app.wants())) {
     $("seats").hidden = false;
     for (let i=1;i<=4;i++) $("seat").add(new Option("P"+i,i));
@@ -693,6 +700,10 @@ async function start() {
   }
   const kind = paint();
   controls(kind);
+  if (id === "basalt-borough") {
+    document.body.dataset.borough = "";
+    boroughTools($("keys"),app.records());
+  }
   if (game) {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");

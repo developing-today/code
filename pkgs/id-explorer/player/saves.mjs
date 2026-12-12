@@ -2,7 +2,7 @@
 // document with an empty snapshot or external services needs its own adapter.
 export const portable = new Set([
   "checklist", "obsidian", "sheets", "jira", "mind-map", "sticky-didit",
-  "phpbb", "irc", "calc-basic", "sketch", "cloud-cobbler",
+  "phpbb", "irc", "calc-basic", "sketch", "cloud-cobbler", "basalt-borough",
 ]);
 const format = "id.player-save/v1";
 const utf8 = new TextEncoder();

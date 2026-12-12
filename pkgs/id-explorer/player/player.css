@@ -778,3 +778,72 @@ body:has(#game-dialog[open]) {overflow:hidden}
   [data-focus] #keys button::before { display: none; }
   [data-focus] #keys button { font-size: 12px; }
 }
+
+/* The complete mine stays in view at eight rooms per floor. */
+[data-borough]:not([data-focus]) main { max-width: 44rem; }
+[data-borough] #surface {
+  background: linear-gradient(158deg,#192c38,#171928 58%,#251f2d);
+  border-color: #465262;
+  padding: 9px;
+}
+.district { font: 600 14px/1.35 system-ui; font-variant-numeric: tabular-nums; }
+.district-info {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  align-items: center;
+}
+.district-info strong { font-size: 16px; color: #fff2d3; }
+.district-info span:first-of-type { color: #ffda80; }
+.district .stock { margin: 5px 0 10px; font-size: 13px; color: #bec9dc; }
+.district .stock span:first-child { color: #93dbff; }
+.corridor { display: flex; gap: 3px; background: linear-gradient(transparent 46%,#866959 46% 54%,transparent 54%); }
+.corridor .chamber {
+  flex: 1 1 0;
+  position: relative;
+  min-height: 48px;
+  border: 1px solid #515869;
+  border-bottom-width: 4px;
+  border-radius: 9px 9px 5px 5px;
+  padding: 0;
+  color: #8d99ae;
+  font-size: 21px;
+  background: #282d3e;
+}
+.chamber.seam { color: #78cfff; background: #113244; border-color: #2e799d; }
+.chamber.beacon { color: #ffb35f; border-color: #9b6037; background: #3c2a2c; }
+.chamber.gate { color: #ffda80; background: #46351f; border-color: #967242; }
+.chamber[aria-current] { border-color: var(--accent); background: #173639; }
+.chamber[aria-current] .marker { position: absolute; right: 1px; top: -2px; font-size: 14px; }
+.miner { color: var(--accent); text-shadow: 0 0 10px #80f1c680; }
+.stair {
+  margin: 0 auto;
+  width: max-content;
+  padding: 3px 10px;
+  font-size: 12px;
+  border-inline: 2px dashed #637080;
+  color: #b1becb;
+}
+.stair.queued { color: #ffd789; border-color: currentColor; }
+.stair.built { color: #80f1c6; border-style: solid; border-color: currentColor; }
+.district-legend {
+  margin: 8px auto 0;
+  text-align: center;
+  font-size: 12px;
+  color: #ccd5e5;
+  white-space: pre-wrap;
+}
+.district-guide { min-height: 2.75em; margin-bottom: 0; color: #ffe0a4; }
+[data-borough] #keys { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); gap: 5px; }
+[data-borough] #keys button { grid-column: span 4; min-height: 44px; padding: 5px 1px; }
+[data-borough] #keys button:nth-child(n+4):nth-child(-n+7) { grid-column: span 3; font-size: 20px; }
+[data-borough] #keys [data-key="descend"] { grid-column: 1 / -1; }
+[data-borough] #keys [data-key="retry"] { grid-column: 9 / -1; }
+[data-borough] #keys [data-key="harvest"] { grid-column: 1 / 5; }
+[data-borough] #keys [data-key="light"] { grid-column: 5 / 9; }
+@media (max-height: 430px) and (min-width: 600px) {
+  [data-focus] .corridor .chamber { min-height: 40px; }
+  [data-focus] .district-guide { font-size: 13px; margin-block: 3px; }
+  [data-focus] .district .stock { margin-block: 1px 5px; }
+  [data-focus] .district-legend { margin-top: 4px; }
+}
