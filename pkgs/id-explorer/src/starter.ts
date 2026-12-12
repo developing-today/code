@@ -5,11 +5,14 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
   const url = new URL(request.url);
-  url.search = "";
-  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers") {
+
+  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers" || url.pathname === "/try/store") {
     url.pathname += "/";
     return Response.redirect(url, 308);
   }
+  url.search = "";
+  const store = url.pathname.startsWith("/try/store/");
+  const embedded = ["/try/", "/try/peers/", "/try/flight/"].includes(url.pathname);
   const result = await assets.fetch(new Request(url, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
@@ -17,7 +20,9 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Content-Security-Policy", [
     "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'",
-    "connect-src 'self'", "img-src 'self'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'",
+    "connect-src 'self'", store ? "img-src 'self' https:" : "img-src 'self'",
+    "form-action 'none'", "base-uri 'none'", store ? "frame-src 'self'" : "frame-src 'none'",
+    embedded ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
   ].join("; "));
   // Static host MIME tables differ on .mjs across releases.
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
@@ -38,7 +43,7 @@ export function linkStarter(request: Request, response: Response): Response {
   for (const id of ["apps-launcher", "mobile-page-nav", "zero-js-nav"]) {
     rewriter.on("nav#" + id, {
       element(nav) {
-        nav.prepend('<a href="/try/">Try ID apps</a>', { html: true });
+        nav.prepend('<a href="/try/store/">App store</a><a href="/try/">Try ID apps</a>', { html: true });
       },
     });
   }

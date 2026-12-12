@@ -32,6 +32,7 @@ on:
     branches: [main]
     paths:
       - "pkgs/id-explorer/**"
+      - "pkgs/id/apps/launchpad/**"
       - "pkgs/id/apps/bill-split/**"
       - "pkgs/id/apps/recipe-scaler/**"
       - "pkgs/id/packages/id-portions/**"

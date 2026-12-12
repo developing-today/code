@@ -1,3 +1,4 @@
+import { storeActor, storeResponse } from "./store.mjs";
 import { starterResponse, linkStarter } from "./starter";
 import { Container, getContainer } from "@cloudflare/containers";
 
@@ -48,6 +49,9 @@ export class IdExplorerContainer extends Container {
 
 interface Env {
   STARTER: Fetcher;
+  STORE: DurableObjectNamespace;
+  // Optional additional Access-verified humans. Never grants workspace access.
+  STORE_MEMBERS?: string;
   ID_EXPLORER: DurableObjectNamespace<IdExplorerContainer>;
   // Worker secret: `wrangler secret put ID_WEB_TOKEN` (deploy.mjs /
   // README.md). Optional in the type only so a misconfigured deploy
@@ -177,6 +181,16 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
   return null;
 }
 
+// A single consistent catalog. Only this Worker can address the binding.
+// Construct a new request so the catalog never sees cookies or assertions.
+export class Launchpad {
+  constructor(private state: DurableObjectState, private env: Env) {}
+  async fetch(request: Request) {
+    const actor = { id: request.headers.get("x-publisher"), admin: request.headers.get("x-curator") === "1" };
+    return storeResponse(request, this.state.storage, actor, this.env.STARTER);
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const { pathname } = new URL(request.url);
@@ -219,6 +233,19 @@ export default {
     const identity = await verifyAccessJwt(assertion, env.ACCESS_TEAM_DOMAIN, env.ACCESS_AUD);
     if (!identity) {
       return json({ error: "invalid cloudflare access identity" }, 403);
+    }
+    if (pathname === "/try/store" || pathname.startsWith("/try/store/")) {
+      const actor = await storeActor(identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS);
+      if (!actor) return json({ error: "store membership required" }, 403);
+      if (pathname !== "/try/store/api") return starterResponse(request, env.STARTER);
+      const headers = new Headers({
+        "x-publisher": actor.id, "x-curator": actor.admin ? "1" : "0",
+        "content-type": request.headers.get("content-type") || "",
+        origin: request.headers.get("origin") || "",
+      });
+      return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request.url, {
+        headers, method: request.method, body: request.body,
+      }));
     }
     if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL) {
       return json({ error: "access identity is not authorized for this app" }, 403);

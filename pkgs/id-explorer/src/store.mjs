@@ -113,13 +113,14 @@ export async function storeResponse(request, storage, actor, assets) {
     const catalog = new Catalog(storage.sql,seeds);
     if (!command) return Response.json(catalog.read(actor), {headers});
     if (command.op === "download") {
-      const item = storage.transactionSync(()=>catalog.download(command.id));
-      let body = item.bytes;
-      if (item.asset) {
-        const asset = await assets.fetch(new Request(new URL(item.asset,request.url)));
+      const seed = seeds.find(item => item.id === command.id);
+      let asset;
+      if (seed?.asset) {
+        asset = await assets.fetch(new Request(new URL(seed.asset,request.url)));
         check(asset.ok,"Release unavailable",503);
-        body = asset.body;
       }
+      const item = storage.transactionSync(()=>catalog.download(command.id));
+      const body = asset?.body ?? item.bytes;
       return new Response(body,{headers:{...headers,"content-type":"application/octet-stream",
         "content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(item.filename).replace(/['()*]/g,x=>"%"+x.charCodeAt(0).toString(16))}});
     }
