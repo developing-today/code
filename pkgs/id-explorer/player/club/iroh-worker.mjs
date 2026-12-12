@@ -110,3 +110,4 @@ self.onmessage = ({data}) => {
     write(data.line).then(() => self.postMessage({type:"sent"}), () => finish(problem));
   }
 };
+self.postMessage({type:"ready"});

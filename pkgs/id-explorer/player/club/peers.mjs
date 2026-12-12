@@ -100,7 +100,7 @@ export function peerLink({game, invite, mode = invite ? peerMode(invite) : "iroh
     // Only the dedicated module worker can connect to the relay hosts.
     // Its path is fixed by the app, never supplied by the invitation.
     const worker = new Worker("./club/iroh-worker.mjs",{type:"module"});
-    let pending = 0;
+    let pending = 0, started = false;
     stop = () => {
       worker.postMessage({type:"close"});
       setTimeout(() => worker.terminate(),1000);
@@ -109,6 +109,13 @@ export function peerLink({game, invite, mode = invite ? peerMode(invite) : "iroh
     worker.onmessage = ({data}) => {
       if (ended) return;
       switch (data.type) {
+        // Top-level await in the WASM loader yields the worker's event
+        // loop. An earlier post can arrive before its listener exists.
+        case "ready":
+          if (started) break;
+          started = true;
+          worker.postMessage({type:"start",game,invite:invite || null,nonce:invite ? invite.split(".")[2] : randomId()});
+          break;
         case "invite": offer(data.code); break;
         case "open": connected(); break;
         case "data": receive(data.line); break;
@@ -125,7 +132,6 @@ export function peerLink({game, invite, mode = invite ? peerMode(invite) : "iroh
       worker.postMessage({type:"data",line});
       return true;
     };
-    worker.postMessage({type:"start",game,invite:invite || null,nonce:invite ? invite.split(".")[2] : randomId()});
   }
 
   queueMicrotask(() => {

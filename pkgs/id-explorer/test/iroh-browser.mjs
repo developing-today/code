@@ -30,7 +30,10 @@ try {
     'const fetchResource=self.fetch.bind(self);',
     'self.fetch=async (...args)=>{const u=new URL(args[0]?.url??args[0],location.href);try{const res=await fetchResource(...args);console.log("Worker response",u.host,u.pathname,res.status);return res;}catch(e){console.error("Worker fetch",u.host,u.pathname,e.message);throw e}};',
     'self.WebSocket=class extends WebSocket {constructor(...args){super(...args);const host=new URL(args[0]).host;console.log("Worker relay",host);for(const kind of ["open","error","close"])this.addEventListener(kind,e=>console.log("Worker socket",host,e.type,e.code))}};',
-    source.replace('run(data).catch(() => finish(problem));','run(data).catch(e => { console.error("Worker error", e.code, e.message); finish(problem); });'),
+    source.replace('run(data).catch(() => finish(problem));','console.log("Iroh starting"); run(data).catch(e => { console.error("Worker error", e.code, e.message); finish(problem); });')
+      .replace("const ep = await Endpoint.bind",'console.log("Iroh binding"); const ep = await Endpoint.bind')
+      .replace("endpoint = ep;",'endpoint = ep; console.log("Iroh bound");')
+      .replace("await ep.online();",'await ep.online(); console.log("Iroh online");'),
   ].join("\n"));
   await writeFile(dir+"/index.html",'<script type="module" src="./fixture.mjs"></script>');
   await writeFile(dir+"/fixture.mjs",[
