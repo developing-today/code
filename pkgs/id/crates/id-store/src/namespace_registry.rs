@@ -79,6 +79,16 @@
 //! ([`RegistryState::resolve`], [`RegistryState::definitions`])
 //! still show the record until it is revoked or re-granted.
 //!
+//! # Resolution cache (IDEA-0009, issue #22060)
+//!
+//! A [`ResolutionCache`] memoizes resolutions against this state.
+//! Each entry is the full [`NamespaceResolutionContext`] —
+//! authority, registry/namespace identity, handler/schema version
+//! and registry generation — and an entry is reusable only at the
+//! generation it was captured at: any mutation steps the
+//! generation, so a stale context can never be silently reused
+//! against a changed registry.
+//!
 //! This state is the *local configuration* registry only. The
 //! existing Iroh namespace registries are a different mechanism and
 //! coexist untouched: nothing here reads or writes them, and no ID
@@ -684,6 +694,145 @@ impl NamespaceResolutionContext {
     #[must_use]
     pub const fn registry_generation(&self) -> u64 {
         self.registry_generation
+    }
+}
+
+/// A resolution cache backed by a [`RegistryState`] (IDEA-0009,
+/// issue #22060).
+///
+/// Resolving a namespace on every read re-walks the registry; this
+/// cache memoizes the [`NamespaceResolutionContext`] of each
+/// successful resolution, keyed by the authority and namespace it
+/// was resolved under. Every cached entry therefore carries the
+/// full context the checklist names — authority, registry and
+/// namespace identity, handler and schema version, and the
+/// registry generation it was captured at.
+///
+/// The cache never outlives the state it was resolved from: every
+/// mutation steps the generation by exactly one, so an entry is
+/// current exactly when its generation still equals the state's.
+/// [`ResolutionCache::resolve`] re-checks that on every hit and
+/// re-resolves instead of serving a stale entry;
+/// [`ResolutionCache::validate`] is the explicit check for a
+/// context a caller is already holding — a stale generation is
+/// [`RegistryStateError::GenerationConflict`], never a silent
+/// reuse.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResolutionCache {
+    entries: Vec<NamespaceResolutionContext>,
+}
+
+impl ResolutionCache {
+    /// An empty cache.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many resolutions are cached.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether nothing is cached yet.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The cached context for `authority` + `namespace`, if any.
+    /// The entry may be stale: pass it to
+    /// [`ResolutionCache::validate`] against the current state
+    /// before trusting it.
+    #[must_use]
+    pub fn get(
+        &self,
+        authority: &ServerAuthority,
+        namespace: &NamespaceId,
+    ) -> Option<&NamespaceResolutionContext> {
+        self.entries.iter().find(|entry| {
+            entry.server_authority() == authority && entry.namespace_id() == namespace
+        })
+    }
+
+    /// Checks a resolution context against the current state: it
+    /// is reusable only while the state is still at the generation
+    /// the context was captured at and a fresh resolution still
+    /// produces exactly that context.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryStateError::GenerationConflict`] when the context
+    /// is from an older (or newer) generation than the state's,
+    /// the record's `UnknownNamespace` when the namespace no
+    /// longer resolves, or [`RegistryStateError::Invalid`] when a
+    /// same-generation context does not match a fresh resolution
+    /// (a context minted by another registry).
+    pub fn validate(
+        &self,
+        state: &RegistryState,
+        context: &NamespaceResolutionContext,
+    ) -> Result<(), RegistryStateError> {
+        if context.registry_generation() != state.generation() {
+            return Err(RegistryStateError::GenerationConflict {
+                expected: context.registry_generation(),
+                actual: state.generation(),
+            });
+        }
+        let fresh =
+            state.resolve_context(context.server_authority().clone(), context.namespace_id())?;
+        if fresh == *context {
+            Ok(())
+        } else {
+            Err(RegistryStateError::Invalid {
+                field: "resolution_context",
+                problem: "does not match a fresh resolution at this generation",
+            })
+        }
+    }
+
+    /// Resolves `namespace` under `authority` through the cache:
+    /// a cached entry that still validates against `state` is
+    /// returned as-is; a missing or stale entry is re-resolved
+    /// from the state and the cache is refreshed with the fresh
+    /// context. A namespace that no longer resolves is an error,
+    /// never a stale hit.
+    ///
+    /// # Errors
+    ///
+    /// The record's `UnknownNamespace` when this registry does not
+    /// define the name at the current generation.
+    pub fn resolve(
+        &mut self,
+        state: &RegistryState,
+        authority: ServerAuthority,
+        namespace: &NamespaceId,
+    ) -> Result<NamespaceResolutionContext, RegistryStateError> {
+        if let Some(cached) = self.get(&authority, namespace).cloned() {
+            if self.validate(state, &cached).is_ok() {
+                return Ok(cached);
+            }
+        }
+        let fresh = state.resolve_context(authority, namespace)?;
+        if let Some(entry) = self.entries.iter_mut().find(|entry| {
+            entry.server_authority() == fresh.server_authority()
+                && entry.namespace_id() == fresh.namespace_id()
+        }) {
+            *entry = fresh.clone();
+        } else {
+            self.entries.push(fresh.clone());
+        }
+        Ok(fresh)
+    }
+
+    /// Drops every entry that no longer validates against `state`
+    /// and returns how many were dropped.
+    pub fn invalidate_stale(&mut self, state: &RegistryState) -> usize {
+        let before = self.entries.len();
+        self.entries
+            .retain(|entry| self.validate(state, entry).is_ok());
+        before - self.entries.len()
     }
 }
 
