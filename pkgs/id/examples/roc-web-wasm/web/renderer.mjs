@@ -648,13 +648,24 @@ function firstChildTagged(el, tag) {
 }
 
 /**
- * Give every tree branch's `<details>` a key made of its position and label
- * path, so a rebuilt view can find the branch it replaces.
+ * Give every tree branch's `<details>` a key made of its containing tree,
+ * position and label path, so a rebuilt view can find the branch it replaces.
+ * Two trees with identical branch layouts must never share a key: each
+ * `.sem-tree` contributes its document-order index and title to the prefix,
+ * so identical labels and positions in separate trees stay distinct. A title
+ * or order change only loses carried state, never hands it to another tree.
  */
-function assignTreeKeys(el, prefix) {
+function assignTreeKeys(el, prefix, state = { trees: 0 }) {
   let index = 0;
   for (const child of el?.childNodes ?? []) {
     if (child?.nodeType !== 1) continue;
+    if (child.classList?.contains("sem-tree")) {
+      const title = child.getAttribute?.("aria-label") ?? "";
+      const treePrefix = `${prefix}/tree:${state.trees}:${title}`;
+      state.trees += 1;
+      assignTreeKeys(child, treePrefix, state);
+      continue;
+    }
     if (child.classList?.contains("sem-tree-item")) {
       const details = firstChildTagged(child, "DETAILS");
       const label = details
@@ -664,10 +675,10 @@ function assignTreeKeys(el, prefix) {
       index++;
       if (details) {
         details.dataset.treeKey = key;
-        assignTreeKeys(firstChildTagged(details, "UL"), key);
+        assignTreeKeys(firstChildTagged(details, "UL"), key, state);
       }
     } else {
-      assignTreeKeys(child, prefix);
+      assignTreeKeys(child, prefix, state);
     }
   }
 }

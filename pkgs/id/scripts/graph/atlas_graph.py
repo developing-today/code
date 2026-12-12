@@ -82,7 +82,7 @@ def _semantic_ranking(vectors, query, texts):
 
 
 def search(documents: dict[str, str], query: str, *, binary: str | None = None,
-           vectors: dict | None = None) -> list[dict]:
+           vectors: dict | None = None, embed=None) -> list[dict]:
     """Fuse lexical and optional local cosine ranks, then fan out equal text.
 
     Supply only current, readable revisions. The SHA-256 keys are temporary
@@ -104,6 +104,11 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
         texts[key] = text
         ids.setdefault(key, []).append(object_id)
 
+    if embed is not None:
+        if vectors is not None:
+            raise ValueError("choose either generated or precomputed embeddings")
+        if texts:
+            vectors = embed(texts, query)
     semantic = [] if vectors is None else _semantic_ranking(vectors, query, texts)
     if binary is not None and texts:
         lexical = _atlas_ranking(binary, texts, query)

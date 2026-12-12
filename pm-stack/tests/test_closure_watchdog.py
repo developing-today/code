@@ -342,7 +342,7 @@ class PerRepoStateSaveTests(unittest.TestCase):
 
         real_process_repo = wd.process_repo
 
-        def fake_process_repo(client, repo, watermark_iso, dry_run=False):
+        def fake_process_repo(client, repo, watermark_iso, dry_run=False, **_kw):
             if repo == "developing-today-forks/opencode":
                 raise RuntimeError("boom")
             return [], "2026-12-01T00:00:00Z"
@@ -1032,6 +1032,159 @@ class TimelinePaginationTests(unittest.TestCase):
         self.assertIsNotNone(close)
         self.assertEqual(close[0], "2026-11-13T03:04:00Z")
         self.assertEqual(close[1], BOT)
+
+
+class KillGh(FlakyGh):
+    """FlakyGh whose timeline read raises KeyboardInterrupt for the
+    given issue numbers while armed — a run killed mid-sweep (the
+    2026-12-12 catch-up run died to a sandbox restart 25 minutes
+    in). Disarm by clearing kill_on."""
+
+    def __init__(self, *a, kill_on=(), **kw):
+        super().__init__(*a, **kw)
+        self.kill_on = set(kill_on)
+
+    def timeline(self, repo, number):
+        if number in self.kill_on:
+            self.timeline_calls.append(number)
+            raise KeyboardInterrupt
+        return super().timeline(repo, number)
+
+
+class CheckpointTests(unittest.TestCase):
+    """Checkpointing (this fix): process_repo reports the running
+    watermark through on_progress after every issue, and main()
+    persists it, so a run killed mid-repo resumes from the last
+    examined close instead of the repo's starting watermark — the
+    pre-fix catch-up sweep examined ~220 closes in 25 minutes and
+    a sandbox restart lost every one of them.
+
+    Oracle: a checkpoint never advances past a close that has not
+    been examined (the list is sorted by updated_at, not
+    closed_at), never moves backward, and a killed run's state
+    file lets the next run skip the closes already handled.
+    """
+
+    def test_checkpoints_never_pass_an_unexamined_close(self):
+        # Issue A is listed first (later updated_at) but closed
+        # LATER than issue B: after examining A, the checkpoint
+        # must stop one second before B's still-unexamined close.
+        t1 = "2026-11-13T01:00:00Z"
+        t3 = "2026-11-13T03:00:00Z"
+        gh = FlakyGh(
+            issues={REPO: [9106, 9200]},
+            timelines={
+                (REPO, 9106): [close_event(HUMAN, t3)],
+                (REPO, 9200): [close_event(HUMAN, t1)],
+            },
+            sub_issues={},
+            closed_ats={9106: t3, 9200: t1},
+        )
+        seen = []
+        _, watermark = wd.process_repo(
+            gh, REPO, "2026-11-13T00:00:00Z", on_progress=seen.append
+        )
+        self.assertEqual(seen, ["2026-11-13T00:59:59Z", t3])
+        self.assertEqual(watermark, t3)
+
+    def test_killed_run_resumes_from_checkpoint(self):
+        import tempfile
+
+        t1 = "2026-11-13T01:00:00Z"
+        t2 = "2026-11-13T02:00:00Z"
+        t3 = "2026-11-13T03:00:00Z"
+        gh = KillGh(
+            issues={REPO: [1, 2, 3]},
+            timelines={
+                (REPO, 1): [close_event(BOT, t1)],
+                (REPO, 2): [close_event(BOT, t2)],
+                (REPO, 3): [close_event(BOT, t3)],
+            },
+            sub_issues={(REPO, 1): 1, (REPO, 2): 1, (REPO, 3): 1},
+            closed_ats={1: t1, 2: t2, 3: t3},
+            kill_on={3},
+        )
+        real_client = wd.GhClient
+        wd.GhClient = lambda: gh
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                state_path = str(Path(td) / "state.json")
+                with self.assertRaises(KeyboardInterrupt):
+                    wd.main(["--state", state_path, "--repo", REPO])
+                # Issues 1 and 2 were reopened, and the state file
+                # holds the checkpoint at issue 2's close.
+                self.assertEqual(
+                    [c[2] for c in gh.calls if c[0] == "reopen"], [1, 2]
+                )
+                self.assertEqual(wd.load_state(state_path).get(REPO), t2)
+
+                # Second run from the checkpointed state: issues 1
+                # and 2 are not re-reopened, issue 3 is examined
+                # exactly once and reopened, watermark completes.
+                gh.kill_on = set()
+                gh.calls = []
+                gh.timeline_calls = []
+                self.assertEqual(
+                    wd.main(["--state", state_path, "--repo", REPO]), 0
+                )
+                self.assertEqual(gh.timeline_calls.count(3), 1)
+                self.assertEqual(
+                    [c[2] for c in gh.calls if c[0] == "reopen"], [3]
+                )
+                self.assertEqual(wd.load_state(state_path).get(REPO), t3)
+        finally:
+            wd.GhClient = real_client
+
+    def test_skipped_issue_caps_checkpoint_at_incoming_watermark(self):
+        # Same fixture shape as the final-watermark skip test: the
+        # persistently skipped close caps every checkpoint at the
+        # incoming watermark, exactly as it caps the final one.
+        watermark = "2026-11-13T00:00:00Z"
+        gh = FlakyGh(
+            issues={REPO: [9106, 9200]},
+            timelines={
+                (REPO, 9106): [close_event(BOT, "2026-11-13T03:04:00Z")],
+                (REPO, 9200): [close_event(BOT, "2026-11-13T04:04:00Z")],
+            },
+            sub_issues={(REPO, 9106): 6, (REPO, 9200): 2},
+            fail_always={9106},
+            closed_ats={
+                9106: "2026-11-13T03:04:00Z",
+                9200: "2026-11-13T04:04:00Z",
+            },
+        )
+        seen = []
+        actions, new_watermark = wd.process_repo(
+            gh, REPO, watermark, on_progress=seen.append
+        )
+        self.assertEqual([a["issue"] for a in actions], [9200])
+        self.assertEqual(new_watermark, watermark)
+        self.assertTrue(seen)
+        self.assertTrue(all(cp == watermark for cp in seen))
+
+    def test_old_retouched_close_never_moves_checkpoint_backward(self):
+        # A late list entry whose close predates the watermark (an
+        # old close re-touched by later activity) is out of scope:
+        # it neither caps the checkpoint nor drags it backward.
+        watermark = "2026-11-13T00:00:00Z"
+        t_new = "2026-11-14T05:00:00Z"
+        t_old = "2026-11-12T05:00:00Z"
+        gh = FlakyGh(
+            issues={REPO: [1, 2]},
+            timelines={
+                (REPO, 1): [close_event(BOT, t_new)],
+                (REPO, 2): [close_event(BOT, t_old)],
+            },
+            sub_issues={(REPO, 1): 0, (REPO, 2): 0},
+            closed_ats={1: t_new, 2: t_old},
+        )
+        seen = []
+        _, new_watermark = wd.process_repo(
+            gh, REPO, watermark, on_progress=seen.append
+        )
+        self.assertEqual(new_watermark, t_new)
+        self.assertTrue(seen)
+        self.assertTrue(all(cp == t_new for cp in seen))
 
 
 if __name__ == "__main__":

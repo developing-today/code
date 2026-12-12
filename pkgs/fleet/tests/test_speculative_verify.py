@@ -232,6 +232,37 @@ class SpeculativeVerifyTests(unittest.TestCase):
                 code, _ = call("lookup", "--worktree", d, "--check", "true")
         self.assertEqual(code, 2)
 
+    def test_abbreviated_long_options_are_rejected(self):
+        # #23296: argparse abbreviation is off on the root parser and every
+        # subparser, so an unambiguous prefix of a declared long option is
+        # a usage error (exit 2), never a silent alias.
+        abbrevs = {
+            "run": ["--work", "--chec", "--tool", "--bud", "--slot", "--lock"],
+            "lookup": ["--work", "--chec", "--tool"],
+            "gate": ["--work", "--chec", "--tool", "--bud"],
+        }
+        for verb, flags in abbrevs.items():
+            for flag in flags:
+                argv = [verb, flag, "x", "--worktree", self.repo.path,
+                        "--check", "true"]
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    with self.assertRaises(SystemExit) as cm:
+                        sv.parser().parse_args(argv)
+                self.assertEqual(cm.exception.code, 2)
+                self.assertIn("unrecognized arguments", err.getvalue())
+        # The rejection happens before any check runs or any result/lock
+        # file is created: no result directory exists after all rejections.
+        result_dir = os.path.join(self.repo.path, ".git", sv.RESULT_DIR)
+        self.assertFalse(os.path.exists(result_dir))
+        # The full declared flags still parse for every verb.
+        for verb in ("run", "lookup", "gate"):
+            a = sv.parser().parse_args(
+                [verb, "--worktree", self.repo.path, "--check", "true"]
+            )
+            self.assertEqual(a.verb, verb)
+            self.assertEqual(a.worktree, self.repo.path)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -118,7 +118,29 @@ Each owner has an independent, ordered list. Only an absent exact name falls thr
 
 `search TEXT` uses local keyword matching. Add `--atlas-binary /path/to/atlas-search` to run the existing [Atlas Notes provider](../../apps/atlas-notes/provider.py) over a temporary index of this collection. Search indexes verified UTF-8 text, JSON (the original text field for Atlas Notes exports), annotation notes or relations, and labels for other objects. Equal text shares one transient session and expands back to every matching ID. Atlas Notes returns up to ten text hits.
 
-Both search and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without persisting search history or vectors.
+Both search and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without adding derived facts to the collection.
+
+## Generate vectors locally with Atlas
+
+Use `--embed-local HELPER MODEL_DIR ORT_LIB` to run the existing Atlas encoder without preparing a vector JSON file. Choose either this option or `--vectors`. You can combine either with the separate `--atlas-binary` keyword provider.
+
+Build `cargo build --locked --release -p atlas-core --bin atlas-graph-embed` in `pkgs/atlas-search` through Fleet. Use a trusted local executable, the [pinned Atlas snapshot and ONNX runtime](../../../atlas-search/book/library/atlas-embed.md) already installed on that device, and a private collection directory. Set the three paths in your environment, then run the following commands from the graph directory.
+
+```sh
+python3 graph.py --store laptop search "river bird" --embed-local "$HELPER" "$MODEL_DIR" "$ORT_LIB"
+python3 graph.py --store laptop query --search "river bird" \
+  --embed-local "$HELPER" "$MODEL_DIR" "$ORT_LIB" \
+  'SELECT ?object ?neighbor ?score WHERE {
+     ?object id:vectorRank ?rank ; id:score ?score .
+     OPTIONAL { ?object rel:seen-on ?neighbor }
+   } ORDER BY DESC(?score)'
+```
+
+One process per search verifies the pinned files and loads the model. It receives only the query and distinct uncached text from this collection. The first run can be slow. Later runs reuse document vectors in the collection SQLite database. Cache keys combine the model revision with SHA-256 of the exact text. A changed document receives a different key. Corrupt rows are recomputed. Neither packs nor bucket transfers include vectors. Protect the database as you would the original files. Query text and query vectors are not written to this cache.
+
+This mode supports up to 1,024 distinct texts and 8 MiB combined per collection search. Each input must fit the model's 8,192 tokens, including the query prompt. Use smaller documents if needed. The helper times out after five minutes. A failed request reports an error and leaves existing cache entries intact. To search with keywords alone, omit the embedding options.
+
+Check a local installation with `python3 verify_local_model.py "$HELPER" "$MODEL_DIR" "$ORT_LIB"`. It compares document bits and query direction against the Atlas Gate A fixtures in this checkout, then asks a second query using the cached document. It performs no downloads.
 
 ## Wire limits and verification
 
