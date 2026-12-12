@@ -5589,6 +5589,44 @@
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "scripts.check-design-19585",
+      "paths": [
+        "scripts/check-design-19585.test.sh",
+        "scripts/check-design-19585.sh"
+      ],
+      "invocation": "bash scripts/check-design-19585.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-design-19585 contract tests (#23823)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23823
+      ],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: cited refs must be regular files (#23823). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.check-seat-scripts",
+      "paths": [
+        "scripts/muse/check-seat-scripts.test.sh",
+        "scripts/muse/check-seat-scripts.sh"
+      ],
+      "invocation": "bash scripts/muse/check-seat-scripts.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-seat-scripts contract tests (#23821)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        23821
+      ],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: argument/hash boundary (#23821); the #19390 heal oracle inside the script is separately red on main (stale SB_SOCK grep). The registry records configuration, not an automatic coverage claim."
+    },
+    {
       "id": "nixos.turso-mesh-snapshots",
       "paths": [
         "nixos/home/turso_mesh_verify_snapshots_test.py"
