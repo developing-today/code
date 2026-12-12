@@ -46,8 +46,29 @@ async function run() {
     assert.equal(await page.innerText("#summary"),"3 of 3 available");
     assert.equal(await card.locator("strong").first().textContent(),"On loan");
     await click(row);
+    const [privateFile] = await Promise.all([page.waitForEvent("download"), click("#save-desk")]);
+    assert.equal(privateFile.suggestedFilename(), "Toolroom-private-desk.json");
+    const saved = JSON.parse(fs.readFileSync(await privateFile.path(), "utf8"));
+    assert.equal(saved.format, "id.lending-desk.loans.v1");
+    assert.deepEqual(saved.loans, [{equipment:"DRILL-01", borrower:"BORROWER-ALICE"}]);
     await page.reload();
     await page.waitForSelector(row);
+    assert.equal(await page.innerText("#summary"),"3 of 3 available");
+    const input = page.locator("#load-desk");
+    await input.setInputFiles({
+      name:"saved.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(saved)),
+    });
+    await page.getByText("Private desk restored.").waitFor();
+    assert.equal(await page.innerText("#summary"),"2 of 3 available");
+    assert.equal(await page.innerText(row),"Return");
+    const invalid = {...saved, loans:[...saved.loans, ...saved.loans]};
+    await input.setInputFiles({
+      name:"invalid.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(invalid)),
+    });
+    await page.getByText("Could not load that desk file. Current loans were kept.").waitFor();
+    assert.equal(await page.innerText("#summary"),"2 of 3 available");
+    page.once("dialog", dlg=>dlg.accept());
+    await click(row);
     assert.equal(await page.innerText("#summary"),"3 of 3 available");
     assert.deepEqual(bad,[]);
     console.log("TOOLROOM_OK", mobile?"touch":"desktop", JSON.stringify(rows));

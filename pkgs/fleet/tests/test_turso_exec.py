@@ -1,0 +1,163 @@
+"""Oracle: fleet-queue SQL is sent only to its D1 gateway endpoint."""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "turso-exec.py"
+SPEC = importlib.util.spec_from_file_location("turso_exec", SCRIPT)
+TURSO_EXEC = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(TURSO_EXEC)
+
+D1_QUEUE_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+
+
+class TursoExecD1RouteTest(unittest.TestCase):
+    def make_sql_file(self, directory):
+        path = Path(directory) / "query.sql"
+        path.write_text("SELECT 1\n", encoding="utf-8")
+        settings = Path(directory) / ".config" / "turso" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"token": "platform-token-for-test"}), encoding="utf-8")
+        return path
+
+    @staticmethod
+    def pipeline_reply():
+        return json.dumps(
+            {
+                "results": [
+                    {
+                        "response": {
+                            "result": {
+                                "rows": [],
+                                "affected_row_count": 0,
+                                "last_insert_rowid": 0,
+                            }
+                        }
+                    },
+                    {"type": "close"},
+                ]
+            }
+        )
+
+    def test_fleet_queue_query_uses_the_d1_gateway_not_turso_platform(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sql_file = self.make_sql_file(directory)
+            calls = []
+
+            def fake_req(method, url, token, body=None, **kwargs):
+                calls.append((method, url, token, body, kwargs))
+                if "api.turso.tech/" in url:
+                    return 200, json.dumps({"jwt": "legacy-database-token"})
+                return 200, self.pipeline_reply()
+
+            env = {
+                "HOME": directory,
+                "TURSO_QUEUE_URL": D1_QUEUE_URL,
+                "TURSO_QUEUE_TOKEN": "queue-token-for-test",
+            }
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]),
+                patch.object(TURSO_EXEC, "req", side_effect=fake_req),
+                patch("subprocess.run") as subprocess_run,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                TURSO_EXEC.main()
+
+            self.assertEqual(
+                [(method, url, token) for method, url, token, _, _ in calls],
+                [("POST", D1_QUEUE_URL + "/v2/pipeline", "queue-token-for-test")],
+            )
+            self.assertEqual(calls[0][3]["requests"][0]["stmt"]["sql"], "SELECT 1")
+            subprocess_run.assert_not_called()
+
+    def test_fleet_queue_rejects_a_turso_origin_before_secret_lookup_or_network(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sql_file = self.make_sql_file(directory)
+            env = {
+                "HOME": directory,
+                "TURSO_QUEUE_URL": "https://fleet-queue-dezren39.aws-us-east-1.turso.io",
+            }
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]),
+                patch.object(
+                    TURSO_EXEC,
+                    "req",
+                    side_effect=lambda *args, **kwargs: (
+                        200,
+                        json.dumps({"jwt": "legacy-database-token"})
+                        if "api.turso.tech/" in args[1]
+                        else self.pipeline_reply(),
+                    ),
+                ) as request,
+                patch("subprocess.run") as subprocess_run,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                result = TURSO_EXEC.main()
+
+            self.assertEqual(result, 1)
+            request.assert_not_called()
+            subprocess_run.assert_not_called()
+
+    def test_other_database_keeps_the_existing_turso_platform_route(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sql_file = self.make_sql_file(directory)
+            calls = []
+
+            def fake_req(method, url, token, body=None, **kwargs):
+                calls.append((method, url, token, body, kwargs))
+                if "api.turso.tech/" in url:
+                    return 200, json.dumps({"jwt": "legacy-database-token"})
+                return 200, self.pipeline_reply()
+
+            env = {"HOME": directory}
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(sys, "argv", ["turso-exec.py", "other-db", str(sql_file)]),
+                patch.object(TURSO_EXEC, "req", side_effect=fake_req),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                TURSO_EXEC.main()
+
+            self.assertIn("https://api.turso.tech/v1/organizations/dezren39/databases/other-db/auth/tokens", calls[0][1])
+            self.assertEqual(
+                calls[1][1],
+                "https://other-db-dezren39.aws-us-east-1.turso.io/v2/pipeline",
+            )
+
+    def test_unaccounted_argument_fails_before_file_or_network_io(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"HOME": directory}
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(
+                    sys,
+                    "argv",
+                    ["turso-exec.py", "fleet-queue", "/missing/query.sql", "--unexpected"],
+                ),
+                patch("builtins.open", side_effect=AssertionError("opened before parse")),
+                patch.object(Path, "read_text", side_effect=AssertionError("read before parse")),
+                patch.object(TURSO_EXEC, "req") as request,
+                patch("subprocess.run") as subprocess_run,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                with self.assertRaises(SystemExit) as raised:
+                    TURSO_EXEC.main()
+
+            self.assertEqual(raised.exception.code, 2)
+            request.assert_not_called()
+            subprocess_run.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
