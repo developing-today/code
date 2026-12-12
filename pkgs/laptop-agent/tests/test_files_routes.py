@@ -677,14 +677,18 @@ class FilesRoutesTest(unittest.TestCase):
         dest = self.work / "mismatch.bin"
         dest.write_bytes(b"KEEP-ME")
         sha = sha_hex(b"the-true-content")
-        self.ok("/files/begin", {"path": str(dest), "sha256": sha, "size": 0})
+        corrupted = b"corrupted"
+        self.ok(
+            "/files/begin",
+            {"path": str(dest), "sha256": sha, "size": len(corrupted)},
+        )
         self.ok(
             "/files/write",
             {
                 "path": str(dest),
                 "sha256": sha,
                 "offset": 0,
-                "data_b64": base64.b64encode(b"corrupted").decode(),
+                "data_b64": base64.b64encode(corrupted).decode(),
             },
         )
         reply = self.err("/files/commit", {"path": str(dest), "sha256": sha})
@@ -693,6 +697,30 @@ class FilesRoutesTest(unittest.TestCase):
         # Destination untouched; temp retained for resume or abort.
         self.assertEqual(dest.read_bytes(), b"KEEP-ME")
         self.assertTrue(Path(temp_for(str(dest), sha)).exists())
+
+    def test_commit_rejects_temp_shorter_than_declared_size(self):
+        dest = self.work / "declared-size-commit.bin"
+        dest.write_bytes(b"KEEP-ME")
+        data = b"payload"
+        sha = sha_hex(data)
+        self.ok(
+            "/files/begin",
+            {"path": str(dest), "sha256": sha, "size": len(data) + 1},
+        )
+        self.ok(
+            "/files/write",
+            {
+                "path": str(dest),
+                "sha256": sha,
+                "offset": 0,
+                "data_b64": base64.b64encode(data).decode(),
+            },
+        )
+
+        reply = self.err("/files/commit", {"path": str(dest), "sha256": sha})
+        self.assertIn("declared size", reply["error"])
+        self.assertEqual(dest.read_bytes(), b"KEEP-ME")
+        self.assertEqual(Path(temp_for(str(dest), sha)).read_bytes(), data)
 
     # -- AC2: a killed transfer resumes and completes -------------------
 
