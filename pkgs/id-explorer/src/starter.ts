@@ -6,7 +6,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   }
   const url = new URL(request.url);
   url.search = "";
-  if (url.pathname === "/try" || url.pathname === "/try/peers") {
+  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers") {
     url.pathname += "/";
     return Response.redirect(url, 308);
   }

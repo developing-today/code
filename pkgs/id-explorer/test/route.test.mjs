@@ -22,7 +22,7 @@ test("only a read of the bare asset path reaches the asset binding", async () =>
   }
 });
 test("canonical folders resolve relative links and leave other routes alone", async () => {
-  for (const path of ["/try", "/try/peers"]) {
+  for (const path of ["/try", "/try/flight", "/try/peers"]) {
     const url = "https://example.org" + path;
     assert.equal((await starterResponse(new Request(url))).headers.get("location"), url + "/");
   }

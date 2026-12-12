@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Everyday apps · ID Explorer</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header><a class="brand" href="/"><b>ID</b> Explorer</a><a href="/">Full workspace ↗</a></header>
+  <main>
+    <h1>Everyday apps</h1>
+    <p class="intro">Start with an example or use your own numbers. Calculations stay in this browser.</p>
+    <nav aria-label="Everyday apps">
+      <a href="#bill-split" aria-current="page">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#ffb376" d="M9 4l5 4 5-4 5 4 5-4 5 4 5-4v40l-5-4-5 4-5-4-5 4-5-4-5 4z"/><path d="M16 16h16m-16 6h6m6 0h4m-16 9h16"/></svg>
+        Bill Split
+      </a>
+      <a href="#recipe-scaler">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 24L37 6q6-4 5 3L28 25"/><path fill="#a0d5b2" d="M4 21h40q-3 15-15 18H18Q7 35 4 21z"/><path d="M18 42h12M11 14q4-3 0-8m8 8q4-3 0-8"/></svg>
+        Recipe Scaler
+      </a>
+      <a href="./peers/">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 33L24 9l14 24z"/><g fill="#ccc4ff"><circle cx="24" cy="10" r="7"/><circle cx="10" cy="34" r="7"/><circle cx="38" cy="34" r="7"/></g></svg>
+        Compare copies ↗
+      </a>
+    </nav>
+    <noscript>Enable JavaScript to use these apps. You can still <a href="/files">browse files</a>.</noscript>
+    <section class="desk" aria-label="Calculator">
+      <div>
+        <form id="bill-split">
+          <h2>Split a bill</h2>
+          <label>Bill before tip ($)<input name="bill" inputmode="decimal" type="number" min="0" max="999999.99" step="0.01" required value="42.50"></label>
+          <div class="pair">
+            <label>People<input name="people" inputmode="numeric" type="number" min="1" max="100" required value="3"></label>
+            <label>Tip (%)<input name="tip" inputmode="numeric" type="number" min="0" max="100" required value="18"></label>
+          </div>
+          <button class="primary">Split bill</button>
+        </form>
+        <form id="recipe-scaler" hidden>
+          <h2>Resize a recipe</h2>
+          <div class="pair">
+            <label>Original servings<input name="base" inputmode="numeric" type="number" min="1" max="1000" required value="4"></label>
+            <label>New servings<input name="target" inputmode="numeric" type="number" min="1" max="1000" required value="6"></label>
+          </div>
+          <div id="ingredients"></div>
+          <button type="button" id="add">+ Ingredient</button>
+          <button class="primary">Scale recipe</button>
+        </form>
+        <template id="ingredient">
+          <div class="row">
+            <label>Amount<input type="number" inputmode="decimal" min="0.001" max="999999.999" step="0.001" required></label>
+            <label>Unit &amp; ingredient<input type="text" maxlength="60" placeholder="cups flour" required></label>
+            <button type="button" aria-label="Remove ingredient">×</button>
+          </div>
+        </template>
+      </div>
+      <aside>
+        <h2 id="result-title">Your split</h2>
+        <div role="status" id="result">Loading the example…</div>
+        <button id="copy" disabled>Copy result</button>
+      </aside>
+    </section>
+    <section aria-labelledby="keep">
+      <h2 id="keep">Keep your work</h2>
+      <p>Save one version per app in this browser, or download a file to open on another device. Anyone using this browser profile can see saved versions.</p>
+      <div class="tools">
+        <button id="save">Save here</button>
+        <button id="load" disabled>Open saved</button>
+        <button id="forget" disabled>Forget saved</button>
+        <button id="download">Download file</button>
+        <button id="open">Open file</button>
+        <input id="file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="notice" role="status"></p>
+    </section>
+    <section aria-labelledby="explore">
+      <h2 id="explore">Explore more of ID</h2>
+      <p><a href="./flight/">Track a bird in flight →</a> Play the sample or open a recording from your device.</p>
+      <p>See what changes when two people keep copies of the same files. <a href="./peers/">Compare two sample copies →</a></p>
+      <p>Use the <a href="/files">file browser</a>, <a href="/obsidian/editor">notes</a> or <a href="/apps/graph">connection map</a> on the hosted node. Its data can disappear when it restarts. Keep a separate copy of important files.</p>
+    </section>
+  </main>
+</body>
+</html>
