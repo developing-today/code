@@ -29,7 +29,7 @@ bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
 cp player/{index.html,player.mjs,forms.mjs,commands.mjs,player.css} "$dest/player/"
-cp "$web/web/"{renderer.mjs,runtime.mjs,styles.css} "$dest/player/"
+cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 const target = process.argv[2];

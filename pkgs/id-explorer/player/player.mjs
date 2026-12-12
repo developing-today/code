@@ -1,6 +1,7 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { renderSurface } from "./renderer.mjs";
@@ -15,7 +16,8 @@ function appLink(appId) {
   return url.href;
 }
 const surface = $("surface");
-const pad = commandPad(id);
+const game = midway.get(id);
+const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta;
 let player = 1;
@@ -120,7 +122,10 @@ function input(text) {
   if (typeof text !== "string") return;
   update(()=>{
     join();
-    if (pad) {
+    if (game) {
+      const key = gameKey(text);
+      if (key) app.update(player,key);
+    } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
     } else app.update(player,text);
     if (id === "launchpad" && text === "launch") {
@@ -303,6 +308,7 @@ function paint(preserve = false) {
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
+  if (game) highlightBoard(surface,id);
   surface.dataset.kind = kind;
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
@@ -364,6 +370,10 @@ async function start() {
     $("seats").hidden = false;
     for (let i=1;i<=4;i++) $("seat").add(new Option("P"+i,i));
     join();
+  }
+  if (game) {
+    document.body.dataset.midway = id;
+    watchControllers(surface,id,input);
   }
   const kind = paint();
   controls(kind);

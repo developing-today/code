@@ -63,6 +63,34 @@ try {
     await open(id);
     console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
   }
+  // Oracle: the actual 360px touch pad must change the guest's view.
+  // No wall-clock assumptions about how far a timed game has progressed.
+  for (const [id,key] of Object.entries({
+    "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
+    "emberhold":"d","bellhop-peak":"a","switchback":"w",
+    "lantern-karts":"w","drift-salvage":"d",
+  })) {
+    await open(id);
+    const surface = page.locator("#surface");
+    const before = await surface.textContent();
+    assert.ok(await surface.locator(".midway-title").count(),id+" title");
+    await page.tap('#keys [data-key="'+key+'"]');
+    await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
+    assert.equal((await records()).app_result.app_id,id);
+    assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
+    assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    console.log("Midway touch OK",id);
+  }
+  await open("tide-lines");
+  await page.tap('#keys [data-key=p]');
+  await page.selectOption("#seat","2");
+  await page.tap('#keys [data-key=p]');
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).plays,0);
+  await page.selectOption("#seat","1");
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).plays,1);
+
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {
     requests.length = 0;

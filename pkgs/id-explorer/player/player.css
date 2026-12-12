@@ -84,3 +84,40 @@ main:has(.keypad) #surface .screen-grid {font-size:min(2.2vw,16px);line-height:1
 .local-channels {margin-bottom:8px}
 .local-channels [aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
 #surface td p {min-width:min(12rem,42vw);white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Keep the text grid intact for copying and assistive technology. */
+[data-midway] main {max-width:760px}
+[data-midway] #surface {
+  background:radial-gradient(ellipse at 50% 0%,#192d40 0%,#090f1e 85%);
+  border-color:#476479;
+}
+[data-midway] #surface .plain-pre {
+  font:600 clamp(10px,calc((100vw - 56px) / var(--columns, 39) * 1.55),20px)/1.23 ui-monospace,monospace;
+  color:#b8c6dd;
+  font-variant-ligatures:none;
+}
+.midway-title {color:#fff1c6}
+.midway-player {color:#61f9d2;text-shadow:0 0 8px #3de8d590}
+.midway-reward {color:#ffce66}
+.midway-rock {color:#ff9378}
+.midway-ground {color:#7d97b9}
+.midway-water {color:#5ac9ff}
+.midway-secondary {color:#d6a2ff}
+[data-midway] #keys {
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:6px;
+}
+[data-midway] #keys button {
+  touch-action:manipulation;
+  user-select:none;
+  padding:6px 2px;
+  border-bottom-width:3px;
+  font-size:clamp(12px,3.6vw,16px);
+  min-height:48px;
+}
+[data-midway] #keys button:active {transform:translateY(2px)}
+[data-midway] #keys :is([data-key=x],[data-key=w]) {color:#7dfbda;border-color:#268873;background:#153737}
+[data-midway=lantern-karts] #keys button:nth-child(n+6) {color:#dfbdff;border-color:#845aa6;background:#2f2046}
+[data-midway] #hint {font-size:.94rem;line-height:1.44;grid-row:2}
+[data-midway] #line {margin-top:.5rem}
