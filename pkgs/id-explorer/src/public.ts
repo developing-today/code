@@ -1,6 +1,7 @@
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
+import { validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
 import { storeResponse } from "./store.mjs";
@@ -13,6 +14,7 @@ interface Env {
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
+  GOOGLE_CLIENT_ID?: string;
 }
 
 export class PublicLaunchpad {
@@ -22,7 +24,7 @@ export class PublicLaunchpad {
     private state: DurableObjectState,
     private env: Env,
   ) {
-    this.accounts = new PublisherAccounts(state.storage);
+    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
@@ -165,6 +167,16 @@ export default {
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
         });
+      if (["/try/store/", "/try/realms/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
+        // Only public sign-in pages may load Google, after the user opts in.
+        const policy = result.headers.get("content-security-policy")!;
+        result.headers.set("content-security-policy", policy
+          .replace("script-src 'self'", "script-src 'self' https://accounts.google.com/gsi/client")
+          .replace("style-src 'self'", "style-src 'self' https://accounts.google.com/gsi/style")
+          .replace("connect-src 'self'", "connect-src 'self' https://accounts.google.com/gsi/")
+          .replace(/frame-src '(?:none|self)'/, "frame-src 'self' https://accounts.google.com/gsi/"));
+        result.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+      }
       return rewrite.transform(result);
     }
     return new Response("Not found", { status: 404 });
