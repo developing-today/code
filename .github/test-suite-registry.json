@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 15,
+  "uncovered_count": 13,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -164,33 +164,65 @@
       "id": "id.scripts.board-games-two-player",
       "paths": ["pkgs/id/scripts/test_board_games_two_player.py"],
       "invocation": "python3 -I pkgs/id/scripts/test_board_games_two_player.py -v",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); run on demand via Fleet. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run board-games two-player unit tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); wired into scripts-test.yml by #24217. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
     },
     {
       "id": "id.scripts.parity-generators",
       "paths": ["pkgs/id/scripts/test_parity_generators.py"],
       "invocation": "python3 -I pkgs/id/scripts/test_parity_generators.py -v",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); run on demand via Fleet. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run parity-generators unit tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); wired into scripts-test.yml by #24217. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
     },
     {
       "id": "id.scripts.variant-features",
       "paths": ["pkgs/id/scripts/variant-features-test.sh"],
       "invocation": "bash pkgs/id/scripts/variant-features-test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); run on demand via Fleet."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run variant-features boundary tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); wired into scripts-test.yml by #24217."
     },
     {
       "id": "id.scripts.build-midway",
       "paths": ["pkgs/id/scripts/build-midway-test.sh"],
       "invocation": "bash pkgs/id/scripts/build-midway-test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for build-midway.sh path anchoring (#23896); run on demand via Fleet."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run build-midway boundary tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for build-midway.sh path anchoring (#23896); wired into scripts-test.yml by #24217."
     },
     {
       "id": "scripts.update-nixpkgs-inputs-wrapper",
