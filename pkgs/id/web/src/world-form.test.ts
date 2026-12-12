@@ -100,6 +100,7 @@ describe("form result frames", () => {
     expect(frame).toEqual({
       type: "form_result",
       form_id: "signup",
+      revision: 1,
       presentation_token: TOKEN,
       action: "submit",
       values: { name: "Ada", plan: "pro", terms: true },
@@ -266,6 +267,49 @@ describe("form presenter", () => {
     expect(reloaded.sent[0]?.values).toEqual({ name: "Ada Lovelace", plan: null, terms: true });
   });
 
+  it("retries one persisted submission attempt after a presenter reload", () => {
+    // Oracle: a lost acknowledgement followed by a fresh presenter must send
+    // the same attempt ID, form ID, revision, action, and answer bytes.
+    const first = mounted();
+    first.presenter.present(signupForm({ revision: 4 }));
+    first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+    first.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.dispatchEvent(
+      new Event("input", { bubbles: true }),
+    );
+    first.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
+    first.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.dispatchEvent(
+      new Event("change", { bubbles: true }),
+    );
+    first.root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    const original = first.sent[0] as unknown as Record<string, unknown>;
+
+    const reloaded = mounted(false);
+    expect(reloaded.presenter.present(signupForm({ revision: 4, presentation_token: NEXT_TOKEN }))).toBe(true);
+    reloaded.root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    const retried = reloaded.sent[0] as unknown as Record<string, unknown>;
+
+    expect(original.attempt_id).toBeTypeOf("string");
+    expect(retried).toMatchObject({
+      attempt_id: original.attempt_id,
+      form_id: "signup",
+      revision: 4,
+      action: "submit",
+      values: { name: "Ada", plan: null, terms: true },
+    });
+
+    const changed = mounted(false);
+    expect(changed.presenter.present(signupForm({ revision: 5, presentation_token: TOKEN }))).toBe(false);
+    expect(changed.root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 4");
+    expect(changed.sent).toHaveLength(0);
+    changed.root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
+    changed.root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+    changed.root.querySelector<HTMLSelectElement>('[data-world-form-field="terms"]')!.value = "true";
+    changed.root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    const restarted = changed.sent[0] as unknown as Record<string, unknown>;
+    expect(restarted.revision).toBe(5);
+    expect(restarted.attempt_id).not.toBe(original.attempt_id);
+  });
+
   it("requires an explicit discard when a saved draft belongs to another revision", () => {
     // Oracle: revision equality gates restoration; the old answer is absent
     // until the user explicitly discards the stale draft and restarts.
@@ -307,7 +351,7 @@ describe("form presenter", () => {
     root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "ignored";
     root.querySelector<HTMLButtonElement>('[data-world-form-action="cancel"]')!.click();
     expect(sent).toEqual([
-      { type: "form_result", form_id: "signup", presentation_token: TOKEN, action: "cancel", values: {} },
+      { type: "form_result", form_id: "signup", revision: 1, presentation_token: TOKEN, action: "cancel", values: {} },
     ]);
   });
 

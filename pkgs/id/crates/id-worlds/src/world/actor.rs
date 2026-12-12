@@ -845,10 +845,17 @@ impl WorldActor {
                 session_id,
                 caller_account,
                 result,
+                attempt,
                 reply,
             } => {
                 let outcome = self
-                    .submit_form_result(token, session_id, caller_account, result)
+                    .submit_form_result_with_attempt(
+                        token,
+                        session_id,
+                        caller_account,
+                        result,
+                        attempt,
+                    )
                     .await;
                 let _ = reply.send(outcome);
             }

@@ -53,6 +53,22 @@ For two permitted notes containing the same text, the temporary index stores one
 
 This follows [Atlas occurrence tracking](../../../atlas-search/book/concepts/corpus-and-provenance.md). The synthetic adapter groups exact text and hashes its UTF-8 bytes locally. The hash is not a portable publication identifier. The host verifier exercises duplicate Unicode notes in an isolated copy of the sample notebook.
 
+## Copy and reopen a passage
+
+In a local notebook, publish `Orchard 🍎 café and café share a table`. Search for `orchard`, open the revision, enter `café` in **Exact quotation** and choose **Create citation**. Add `and ` (including the space) in **Immediately before** to select the second occurrence. Use **Copy citation** and paste the JSON into **Citation JSON** in another session, then choose **Open passage**. If clipboard access is unavailable, copy the selected text manually.
+
+The same operations work in the terminal. Use the selector object form for context or to preserve surrounding spaces.
+
+    search orchard
+    cite 1 café
+    cite 1 {"exact":"café","prefix":"and "}
+
+Copy the one-line object after `Citation: ` and enter `resolve ` followed by the object. Reader B needs a current grant. After revocation or replacement the same citation cannot reopen that revision, even if the phrase still exists in the new one.
+
+The record uses `id.atlas-quote.v1` with source, revision, publication, SHA-256 of the original UTF-8 note and a [TextQuoteSelector](https://www.w3.org/TR/annotation-model/#text-quote-selector). Resolution compares NFC-normalized Unicode, preserving case, spacing and punctuation. Prefix and suffix must touch the quotation. Offsets count Unicode code points from zero in that normalized text, ending just after the match. Overlapping matches count separately.
+
+**Copies disclose the quoted words and any context.** A digest can reveal whether a guess about note contents is correct. Share with care. Local demo IDs can repeat in another notebook, so use the intended notebook. A citation has no signature or credentials and cannot establish authorship. Revocation cannot erase copies.
+
 ## Export one revision
 
 After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.

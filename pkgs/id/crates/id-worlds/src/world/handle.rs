@@ -704,7 +704,7 @@ impl WorldHandle {
         &self,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
-        self.submit_form_result_with_session(None, None, None, result)
+        self.submit_form_result_with_session(None, None, None, result, None)
             .await
     }
 
@@ -717,8 +717,33 @@ impl WorldHandle {
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
     ) -> Result<FormSubmissionStatus> {
-        self.submit_form_result_with_session(Some(token), Some(session_id), caller_account, result)
-            .await
+        self.submit_form_result_with_session(
+            Some(token),
+            Some(session_id),
+            caller_account,
+            result,
+            None,
+        )
+        .await
+    }
+
+    /// Submit with a stable browser retry identity pinned to a form revision.
+    pub async fn submit_form_result_for_session_with_attempt(
+        &self,
+        token: JoinCapability,
+        session_id: crate::world::SessionId,
+        caller_account: Option<String>,
+        result: id_core::world_presentation::FormResult,
+        attempt: Option<FormSubmissionAttempt>,
+    ) -> Result<FormSubmissionStatus> {
+        self.submit_form_result_with_session(
+            Some(token),
+            Some(session_id),
+            caller_account,
+            result,
+            attempt,
+        )
+        .await
     }
 
     async fn submit_form_result_with_session(
@@ -727,6 +752,7 @@ impl WorldHandle {
         session_id: Option<crate::world::SessionId>,
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
+        attempt: Option<FormSubmissionAttempt>,
     ) -> Result<FormSubmissionStatus> {
         let (reply, response) = oneshot::channel();
         self.commands
@@ -735,6 +761,7 @@ impl WorldHandle {
                 session_id,
                 caller_account,
                 result,
+                attempt,
                 reply,
             })
             .await
