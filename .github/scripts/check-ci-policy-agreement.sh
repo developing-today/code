@@ -18,7 +18,19 @@ if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
   exit 2
 fi
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    echo "check-ci-policy-agreement: usage error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 if [[ ! -d $ROOT ]]; then
   echo "check-ci-policy-agreement: usage error: ROOT is not a directory: $ROOT" >&2
   exit 2

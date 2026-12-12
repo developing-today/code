@@ -24,7 +24,18 @@
 # checksum verification) before calling this script.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  # %q everywhere a caller path is named below: a newline-bearing
+  # argument/path must not forge a verdict or workflow-command line
+  # at column 0 (#24189). Plain paths print unchanged under %q.
+  printf 'check-workflows: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+SCRIPT_DIR="$(cd "$(dirname "$script_path")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CALLER_DIR="$PWD"
 cd "$REPO_ROOT"
@@ -36,7 +47,7 @@ cd "$REPO_ROOT"
 for f in "$@"; do
   case "$f" in
   "" | -*)
-    echo "check-workflows: unexpected argument '$f'" >&2
+    printf 'check-workflows: unexpected argument %q\n' "$f" >&2
     echo "usage: check-workflows.sh [FILE...]" >&2
     exit 2
     ;;
@@ -46,7 +57,7 @@ for f in "$@"; do
   *) resolved="$CALLER_DIR/$f" ;;
   esac
   if { [ -e "$resolved" ] || [ -L "$resolved" ]; } && [ ! -f "$resolved" ]; then
-    echo "check-workflows: $f is not a regular file" >&2
+    printf 'check-workflows: %q is not a regular file\n' "$f" >&2
     exit 2
   fi
 done
@@ -61,7 +72,7 @@ if [ "$#" -gt 0 ]; then
     *) resolved="$CALLER_DIR/$f" ;;
     esac
     if [[ -n ${seen_files[$resolved]:-} ]]; then
-      echo "check-workflows: duplicate file argument: $f" >&2
+      printf 'check-workflows: duplicate file argument: %q\n' "$f" >&2
       exit 2
     fi
     seen_files[$resolved]=1
@@ -102,7 +113,7 @@ validate_action_metadata() {
     # it "invalid YAML" or the fallback can invent an empty key (#6872).
     local reason="Permission denied"
     [ -e "$file" ] || reason="No such file or directory"
-    echo "$file: cannot read action file: $reason" >&2
+    printf '%q: cannot read action file: %s\n' "$file" "$reason" >&2
     return 1
   fi
   if python3 -c 'import yaml' >/dev/null 2>&1; then
@@ -133,10 +144,10 @@ try:
     with open(path, encoding="utf-8") as fh:
         doc = yaml.load(fh, Loader=UniqueLoader)
 except OSError as exc:  # cannot read the file at all: say so, plainly
-    print(f"{path}: cannot read action file: {exc}", file=sys.stderr)
+    print(f"{path!r}: cannot read action file: {exc!r}", file=sys.stderr)
     sys.exit(1)
 except Exception as exc:  # YAML syntax error: fail with the parser's words
-    print(f"{path}: invalid YAML: {exc}", file=sys.stderr)
+    print(f"{path!r}: invalid YAML: {exc!r}", file=sys.stderr)
     sys.exit(1)
 
 errors = []
@@ -186,16 +197,16 @@ else:
             elif main.startswith("/") or ".." in main.split("/"):
                 errors.append(f"{using} action runs.main must be a relative path inside the action directory")
 for err in errors:
-    print(f"{path}: {err}", file=sys.stderr)
+    print(f"{path!r}: {err}", file=sys.stderr)
 sys.exit(1 if errors else 0)
 PYEOF
   else
-    echo "check-workflows: PyYAML not importable; structural fallback for $file" >&2
+    printf 'check-workflows: PyYAML not importable; structural fallback for %q\n' "$file" >&2
     local keys using key
     raw_keys="$(grep -oE '^[A-Za-z][A-Za-z0-9_-]*:' "$file" | tr -d ':')"
     keys="$(printf '%s\n' "$raw_keys" | sort -u)"
     if [ "$(printf '%s\n' "$raw_keys" | grep -c .)" -ne "$(printf '%s\n' "$keys" | grep -c .)" ]; then
-      echo "$file: duplicate top-level key" >&2
+      printf '%q: duplicate top-level key\n' "$file" >&2
       return 1
     fi
     local allowed=" name author description inputs outputs runs branding "
@@ -203,14 +214,14 @@ PYEOF
       case "$allowed" in
       *" $key "*) ;;
       *)
-        echo "$file: unexpected top-level key '$key'" >&2
+        printf "%q: unexpected top-level key '%s'\n" "$file" "$key" >&2
         return 1
         ;;
       esac
     done <<<"$keys"
     for key in name description runs; do
       if ! grep -qx "$key" <<<"$keys"; then
-        echo "$file: missing top-level key '$key'" >&2
+        printf "%q: missing top-level key '%s'\n" "$file" "$key" >&2
         return 1
       fi
     done
@@ -220,7 +231,7 @@ PYEOF
     case "$using" in
     composite | docker | node16 | node20 | node24) ;;
     *)
-      echo "$file: runs.using is missing or not a supported runtime" >&2
+      printf '%q: runs.using is missing or not a supported runtime\n' "$file" >&2
       return 1
       ;;
     esac
@@ -269,7 +280,7 @@ else
   fi
   for f in "${WORKFLOWS[@]}" "${ACTIONS[@]}"; do
     if [ ! -f "$f" ]; then
-      echo "check-workflows: discovered file is not a regular file: $f" >&2
+      printf 'check-workflows: discovered file is not a regular file: %q\n' "$f" >&2
       exit 1
     fi
   done
@@ -281,7 +292,7 @@ if [ "${#WORKFLOWS[@]}" -gt 0 ]; then
   "$ACTIONLINT" "${SHELLCHECK_OPT[@]}" "${WORKFLOWS[@]}" || status=1
 fi
 for f in "${ACTIONS[@]}"; do
-  echo "check-workflows: validating action metadata $f"
+  printf 'check-workflows: validating action metadata %q\n' "$f"
   validate_action_metadata "$f" || status=1
 done
 if [ "$status" -eq 0 ]; then

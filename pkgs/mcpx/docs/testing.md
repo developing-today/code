@@ -98,14 +98,17 @@ off the critical path, never by retrying a failure away:
   `-race -shuffle=<seed> -count=3` on `ubuntu-latest` **and** `macos-latest`.
   On failure it opens or updates the single "mcpx nightly stress failure"
   issue; it never blocks a PR.
-- **Explicit timeouts.** `-count=3` runs every pass of a package inside one
-  test binary, and one `internal/e2e` race pass is about fifteen minutes on
-  `ubuntu-latest` (#18294), so go test's default 10m timeout cannot hold it
-  (#10489). The e2e stress run passes `-timeout 25m` and the nightly passes
-  `-timeout 75m` (job limit 90m), each under its job's own limit, so a real
-  hang still panics with goroutine dumps instead of being killed by the
-  runner. The PR stress leg is inside the CI time budget, so it cannot grow
-  without a reviewed budget change (#1995).
+- **Explicit timeouts and reviewed budgets.** `-count=3` runs every pass of a
+  package inside one test binary. PR #20455 measured the three-pass
+  `internal/e2e` race workload at 2,507–2,842 seconds (42–47 minutes), so the
+  old 25m Go timeout could not finish the PR workload. The PR `stress-pr` job
+  now has a 75m runner limit and uses `-timeout 65m`: this leaves at least
+  17m beyond the longest measured test run and 10m after the Go timeout for
+  setup/cleanup, while preserving goroutine dumps for real hangs. Its budget
+  gate is 3,900s (65m); the basic-test gate remains 1,600s. Manual
+  `workflow_dispatch` budget overrides still apply to every completed leg.
+  The nightly full-suite job separately uses `-timeout 75m` under its 90m job
+  limit. Both Go timeouts stay strictly below their runner limits.
 - **Fix first.** A flake the stress jobs surface is a bug: fix it. Only when
   a fix genuinely cannot land yet, quarantine the test with
   `testsupport.Quarantine(t, "<issue URL>", "YYYY-MM-DD")` from

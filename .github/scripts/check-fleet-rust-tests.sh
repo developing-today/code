@@ -22,7 +22,19 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; }; t
   echo "usage: check-fleet-rust-tests.sh [ROOT]" >&2
   exit 2
 fi
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#24089): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [ "$#" -eq 1 ]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [ -z "$script_path" ] || [ ! -f "$script_path" ]; then
+    echo "check-fleet-rust-tests: usage error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 WF="$ROOT/.github/workflows/fleet-rust-tests.yml"
 POLICY="$ROOT/.github/ci-policy.md"
 REGISTRY="$ROOT/.github/test-suite-registry.json"

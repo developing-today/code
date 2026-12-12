@@ -2529,6 +2529,27 @@ mod save_publication_tests {
         assert!(!body.contains("action=\"/talk/threads/accept\""));
     }
 
+    #[test]
+    fn disputed_object_talk_copy_handles_one_distinct_conversation() {
+        let object = p2panda_core::Hash::digest(b"an object with competing bindings");
+        let conversation = p2panda_core::Hash::digest(b"the shared conversation");
+        let body = disputed_object_threads_content(&object, &[conversation]);
+
+        assert!(body.contains("talk-page bindings"));
+        assert!(body.contains("conflict"));
+        assert!(body.contains("none is opened"));
+        assert!(body.contains("This node can read 1 distinct conversation:"));
+        assert!(!body.contains("these distinct conversations"));
+        assert!(!body.contains("more than one conversation"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 1);
+        assert!(body.contains(&conversation.to_hex()));
+
+        let other = p2panda_core::Hash::digest(b"another distinct conversation");
+        let body = disputed_object_threads_content(&object, &[conversation, other]);
+        assert!(body.contains("This node can read 2 distinct conversations:"));
+        assert_eq!(body.matches("/talk/threads?group=").count(), 2);
+    }
+
     #[tokio::test]
     async fn talk_thread_step_refuses_a_bad_group_a_bad_line_an_accept_and_a_stranger() {
         let (state, _endpoint, _docs) = state().await;

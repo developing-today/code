@@ -3,6 +3,14 @@
 # and refuses to certify scope when origin/main does not resolve.
 # Hermetic fixture git repos in a temp dir.
 set -u
+
+# Caller-set git redirection variables would retarget every fixture
+# git call below at the caller's repository instead of the hermetic
+# temp fixture (#24162, the #23879 pattern). Explicit redirected-env
+# cases set GIT_DIR inline for the subprocess under test, so this
+# top-level unset does not affect them.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 guard="$here/check-design-14478.sh"
 tmp="$(mktemp -d)" || { echo "FAIL: mktemp -d failed" >&2; exit 1; }
@@ -88,6 +96,28 @@ git -C "$tmp/inscope" update-ref refs/remotes/origin/main HEAD
 echo 'more design' >>"$tmp/inscope/doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md"
 run_guard "$tmp/inscope" >"$tmp/inscope.out" 2>&1
 check "in-scope working change exits 0" 0 $?
+
+# Symlinked design note (#24017): test -f follows the link, so a note
+# pointing outside the repo with the right phrases must be refused.
+make_fixture "$tmp/linkdoc"
+git -C "$tmp/linkdoc" update-ref refs/remotes/origin/main HEAD
+mv "$tmp/linkdoc/doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md" "$tmp/outside-note.md"
+ln -s "$tmp/outside-note.md" "$tmp/linkdoc/doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md"
+run_guard "$tmp/linkdoc" >"$tmp/linkdoc.out" 2>&1
+check "symlinked design note exits 1" 1 $?
+
+# Symlinked referenced path: resolves to a regular file, still refused.
+make_fixture "$tmp/linkref"
+git -C "$tmp/linkref" update-ref refs/remotes/origin/main HEAD
+rm "$tmp/linkref/pkgs/id/ARCHITECTURE.md"
+ln -s "$tmp/outside-note.md" "$tmp/linkref/pkgs/id/ARCHITECTURE.md"
+run_guard "$tmp/linkref" >"$tmp/linkref.out" 2>&1
+check "symlinked referenced path exits 1" 1 $?
+
+# Redirected git env (#24071): GIT_DIR/GIT_WORK_TREE pointing at the
+# no-origin decoy must not redirect certification; cwd fixture rules.
+(cd "$tmp/clean" && GIT_DIR="$tmp/no-origin/.git" GIT_WORK_TREE="$tmp/no-origin" GIT_COMMON_DIR="$tmp/no-origin/.git" bash "$guard") >"$tmp/redirect.out" 2>&1
+check "redirected GIT_DIR/GIT_WORK_TREE ignored, exits 0" 0 $?
 
 if ((failures > 0)); then
   echo "check-design-14478.test: $failures failure(s)" >&2

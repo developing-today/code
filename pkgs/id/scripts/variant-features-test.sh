@@ -62,5 +62,57 @@ printf 'not toml [[[\n' >"$profile"
 check_fail "malformed toml" web
 printf '[variant.web]\nfeatures = ["web"]\n[root]\ndefault = "web"\n' >"$profile"
 check_fail "string root default" web --minus-defaults
+# Unknown keys at every level (#23895): a typo'd key beside the real
+# one must not be silently ignored.
+printf '[variant.web]\nfeatures = ["web"]\nfeature = ["typo"]\n[root]\ndefault = ["web"]\n' >"$profile"
+check_fail "unknown profile key" web
+printf '[variant.web]\ndescription = "ok"\nfeatures = ["web"]\n[variant.lib]\nfeatures = ["x"]\nbogus = true\n[root]\ndefault = ["web"]\n' >"$profile"
+check_fail "unknown key in unselected profile" web
+printf '[variant.web]\nfeatures = ["web"]\n[root]\ndefault = ["web"]\ndefaults = ["typo"]\n' >"$profile"
+check_fail "unknown root key" web
+printf '[variant.web]\nfeatures = ["web"]\n[root]\ndefault = ["web"]\n[extra]\nanything = 1\n' >"$profile"
+check_fail "unknown top-level table" web
+printf '[variant.web]\ndescription = 42\nfeatures = ["web"]\n[root]\ndefault = ["web"]\n' >"$profile"
+check_fail "non-string description" web
+printf '[variant.web]\nfeatures = ["web"]\n[root]\ndefault = "web"\n' >"$profile"
+check_fail "garbled root without minus-defaults" web
+# The empty --minus-defaults output for lib is load-bearing (build.sh):
+# it must keep succeeding with empty output.
+cat >"$profile" <<'TOML'
+[variant.web]
+description = "web"
+features = ["web", "sandbox-exec"]
+[variant.lib]
+description = "lib"
+features = ["sandbox-exec"]
+[root]
+default = ["sandbox-exec"]
+TOML
+check_out "" lib --minus-defaults
+check_out "web" web --minus-defaults
+# A symlinked profile source certifies another tree's file.
+mv "$profile" "$tmp/real-variants.toml"
+ln -s "$tmp/real-variants.toml" "$profile"
+check_fail "symlinked profile source" web
+rm "$profile"
+mv "$tmp/real-variants.toml" "$profile"
+check_out "web,sandbox-exec" web
+
+# Symlink anchor (#23949): invoking a symlinked copy must read the
+# script tree's variants.toml, not the decoy tree's (absent here).
+mkdir -p "$tmp/decoy/scripts"
+ln -s "$script" "$tmp/decoy/scripts/variant-features.sh"
+got="$(bash "$tmp/decoy/scripts/variant-features.sh" web)"
+if [[ $got != "web,sandbox-exec" ]]; then
+  echo "symlinked invocation must read the script tree profile, got '$got'" >&2
+  exit 1
+fi
+echo "ok - symlinked invocation reads the script tree, not the decoy tree"
+
+# Header contract (#24074): the documented caller pattern must name
+# the empty --minus-defaults case and the non-empty guard, so the next
+# caller does not copy `--features "$(...)"` unconditionally.
+grep -q 'MAY BE EMPTY' "$source_script"
+grep -q 'feature_flags' "$source_script"
 
 echo "variant-features-test: PASS"

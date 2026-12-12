@@ -54,6 +54,16 @@ jobs:
         run: bash .github/scripts/fleet-sync-probe.test.sh
       - name: Contract tests for the workflow validator (#5743)
         run: bash .github/scripts/check-workflows.test.sh
+      - name: Contract tests for pm-console-edge-cf-release secret guards (#24087)
+        run: bash .github/scripts/pm-console-edge-cf-release-secrets.test.sh
+      - name: Contract tests for pm-console-edge-deploy secret guard (#24088)
+        run: bash .github/scripts/pm-console-edge-deploy-secrets.test.sh
+      - name: Contract tests for worker-deploy secret guards (#24150)
+        run: bash .github/scripts/worker-deploy-secrets.test.sh
+      - name: Contract tests for kv-nonprod/decision-release secret guards (#24151)
+        run: bash .github/scripts/kv-nonprod-decision-release-secrets.test.sh
+      - name: Contract tests for cf-versions/message-bridge/pm-service secret guards (#24225)
+        run: bash .github/scripts/deploy-ready-gate-secrets.test.sh
       - name: Contract tests for pm-dispatch retry safety (#8950)
         run: bash .github/scripts/pm-dispatch-queue-post.test.sh
       - name: Validate workflows and composite actions

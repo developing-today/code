@@ -5,7 +5,15 @@
 # failures must fail the script visibly.
 set -euo pipefail
 
-root="$(cd "$(dirname "$0")" && pwd)"
+# Resolve symlinks before anchoring (#24126): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would test the decoy tree's script.
+script_path="$(readlink -f "$0")" || script_path=""
+if [[ -z $script_path || ! -f $script_path ]]; then
+  echo "test-attach-scheduled-issues-to-epic: cannot resolve script path: $0" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$script_path")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/gh" <<'MOCK'
@@ -21,12 +29,23 @@ if [[ "$*" == *'query($owner:String!'* ]]; then
   for arg in "$@"; do
     [[ "$arg" == child=* ]] && child="${arg#child=}"
   done
-  if [[ "${EXISTING_PARENT:-none}" == same ]]; then
-    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID"},"child":{"id":"CHILD_%s","parent":{"id":"PARENT_ID","number":8979}}}}}\n' "$child"
+  if [[ -n ${FAIL_CHILD:-} && $child == "$FAIL_CHILD" ]]; then
+    echo '{"errors":[{"message":"denied"}]}'
+    exit 1
+  elif [[ "${BAD_SHAPE:-none}" == numeric ]]; then
+    printf '{"data":{"repository":{"parent":{"id":123,"number":8979},"child":{"id":456,"number":%s,"parent":null}}}}\n' "$child"
+  elif [[ "${BAD_SHAPE:-none}" == parent-string ]]; then
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID","number":8979},"child":{"id":"CHILD_%s","number":%s,"parent":"oops"}}}}\n' "$child" "$child"
+  elif [[ "${BAD_SHAPE:-none}" == wrong-parent-number ]]; then
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID","number":42},"child":{"id":"CHILD_%s","number":%s,"parent":null}}}}\n' "$child" "$child"
+  elif [[ "${BAD_SHAPE:-none}" == wrong-child-number ]]; then
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID","number":8979},"child":{"id":"CHILD_%s","number":999999,"parent":null}}}}\n' "$child"
+  elif [[ "${EXISTING_PARENT:-none}" == same ]]; then
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID","number":8979},"child":{"id":"CHILD_%s","number":%s,"parent":{"id":"PARENT_ID","number":8979}}}}}\n' "$child" "$child"
   elif [[ "${EXISTING_PARENT:-none}" == other ]]; then
-    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID"},"child":{"id":"CHILD_%s","parent":{"id":"OTHER_PARENT","number":12}}}}}\n' "$child"
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID","number":8979},"child":{"id":"CHILD_%s","number":%s,"parent":{"id":"OTHER_PARENT","number":12}}}}}\n' "$child" "$child"
   else
-    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID"},"child":{"id":"CHILD_%s","parent":null}}}}\n' "$child"
+    printf '{"data":{"repository":{"parent":{"id":"PARENT_ID","number":8979},"child":{"id":"CHILD_%s","number":%s,"parent":null}}}}\n' "$child" "$child"
   fi
 elif [[ "$*" == *addSubIssue* ]]; then
   parent=""
@@ -122,10 +141,13 @@ bash "$root/attach-scheduled-issues-to-epic.sh" \
   --repo Developing-Today/Code --bolt 606
 grep -F 'issue edit 606 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
 
-# Token boundary (#23861): whitespace-only/padded GH_TOKEN fails
+# Token boundary (#23861, #24049): whitespace-only/padded GH_TOKEN
+# (ASCII or NBSP/BOM/ZWSP padding) fails
 # closed naming GH_TOKEN, with no gh calls and without echoing it.
 : >"$GH_CALLS"
-for bad_token in "   " " padded-secret" "padded-secret " "$(printf 'pad\tded-secret')"; do
+for bad_token in "   " " padded-secret" "padded-secret " "$(printf 'pad\tded-secret')" \
+  "$(printf '\xc2\xa0padded-secret\xc2\xa0')" "$(printf '\xef\xbb\xbfpadded-secret')" \
+  "$(printf '\xe2\x80\x8bpadded-secret\xe2\x80\x8b')" "$(printf '\xc2\xa0')"; do
   set +e
   out=$(GH_TOKEN="$bad_token" bash "$root/attach-scheduled-issues-to-epic.sh" \
     --repo developing-today/code --bolt 707 2>&1)
@@ -144,5 +166,75 @@ for bad_token in "   " " padded-secret" "padded-secret " "$(printf 'pad\tded-sec
   esac
 done
 test ! -s "$GH_CALLS"
+
+
+# Repo shape (#24022): owner-illegal and dot-only names are usage
+# errors with no gh calls, never the foreign-repo skip; a well-formed
+# foreign repo still skips with exit 0.
+: >"$GH_CALLS"
+for bad_repo in '../..' './.' 'foo_bar/baz' 'foo.bar/baz' 'foo-/baz' 'foo/..' 'foo/.' 'foo/...' 'foo/.git'; do
+  if bash "$root/attach-scheduled-issues-to-epic.sh" \
+    --repo "$bad_repo" --bolt 5 >/dev/null 2>&1; then
+    echo "FAIL: misshapen repo accepted: $bad_repo" >&2; exit 1
+  fi
+done
+test ! -s "$GH_CALLS"
+bash "$root/attach-scheduled-issues-to-epic.sh" \
+  --repo foo-bar/baz_qux.txt --bolt 5 >/dev/null
+test ! -s "$GH_CALLS"
+
+# GraphQL shape (#24022): numeric ids, a string parent, and wrong
+# parent/child numbers fail cleanly with no mutation or label call.
+for shape in numeric parent-string wrong-parent-number wrong-child-number; do
+  : >"$GH_CALLS"
+  set +e
+  out=$(BAD_SHAPE="$shape" bash "$root/attach-scheduled-issues-to-epic.sh" \
+    --repo developing-today/code --bolt 808 2>&1)
+  code=$?
+  set -e
+  if [[ $code -eq 0 ]]; then
+    echo "FAIL: bad GraphQL shape accepted: $shape" >&2; exit 1
+  fi
+  case "$out" in
+  *'::error::could not resolve epic and child issue IDs for #808'*) ;;
+  *) echo "FAIL: bad GraphQL shape error is not clean ($shape): $out" >&2; exit 1 ;;
+  esac
+  ! grep -F addSubIssue "$GH_CALLS" >/dev/null
+  ! grep -F 'issue edit' "$GH_CALLS" >/dev/null
+done
+
+# Partial progress (#24022): a palette failure must not abandon
+# suggestions; the run still exits non-zero.
+: >"$GH_CALLS"
+if FAIL_CHILD=202 bash "$root/attach-scheduled-issues-to-epic.sh" \
+  --repo developing-today/code --bolt 101 --palette 202 --suggestions 303 \
+  >/dev/null 2>&1; then
+  echo "FAIL: partial failure exited 0" >&2; exit 1
+fi
+grep -F 'issue edit 101 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
+grep -F 'issue edit 303 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
+! grep -F 'issue edit 202' "$GH_CALLS" >/dev/null
+
+# Newline-forging (#24237): $0 in the usage line must be %q-quoted; a
+# newline-named copy must not forge an ::error:: workflow-command line.
+cp "$root/attach-scheduled-issues-to-epic.sh" "$tmp/"$'attach\n::error::FORGED.sh'
+set +e
+out=$(bash "$tmp/"$'attach\n::error::FORGED.sh' --bogus 1 2>&1)
+code=$?
+set -e
+if [[ $code -ne 2 ]] || printf '%s\n' "$out" | grep -qx '::error::FORGED.sh --repo REPO [--bolt ISSUE] [--palette ISSUE] [--suggestions ISSUE]'; then
+  echo "FAIL: newline-bearing $0 forged a log line (exit $code): $out" >&2; exit 1
+fi
+
+# Symlink-decoy regression (#24126): invoking this suite through a
+# symlink in a decoy tree (broken attach script, empty workflows)
+# must still test the real tree and pass. Guarded against recursion.
+if [[ -z ${ATTACH_SYMLINK_DECOY:-} ]]; then
+  decoy="$tmp/decoy"
+  mkdir -p "$decoy/scripts" "$decoy/workflows"
+  printf '#!/usr/bin/env bash\necho decoy attach script >&2\nexit 99\n' >"$decoy/scripts/attach-scheduled-issues-to-epic.sh"
+  ln -s "$script_path" "$decoy/scripts/test-attach-scheduled-issues-to-epic.sh"
+  ATTACH_SYMLINK_DECOY=1 bash "$decoy/scripts/test-attach-scheduled-issues-to-epic.sh" >/dev/null
+fi
 
 echo "scheduled issue lineage test: passed (oracle: mocked label and addSubIssue calls plus workflow wiring)"

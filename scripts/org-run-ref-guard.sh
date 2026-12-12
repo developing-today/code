@@ -25,9 +25,21 @@
 # The guard takes no arguments.
 set -euo pipefail
 
+# Caller-set git redirection variables would make the ls-remote below
+# run in the caller's repository context (its config, e.g.
+# url.insteadOf rewrites, applying to the lookup) instead of resolving
+# against github.com/${repo} (#24161, the #23879 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 if [ "$#" -ne 0 ]; then
   echo "usage: org-run-ref-guard.sh < matrix.json" >&2
-  echo "org-run-ref-guard: unexpected argument(s): $*" >&2
+  # %q-quote each argument (#24206): a newline-bearing argument must
+  # not forge log/workflow-command lines, the #23873 rule applied to
+  # the command line as well as the matrix.
+  printf 'org-run-ref-guard: unexpected argument(s):' >&2
+  for arg in "$@"; do printf ' %q' "$arg" >&2; done
+  printf '\n' >&2
   exit 2
 fi
 

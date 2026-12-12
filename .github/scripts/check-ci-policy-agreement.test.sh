@@ -119,4 +119,15 @@ for bad_seam in "" "$TMP" "$TMP/seam-fifo" "$TMP/no-such-fixture.yml"; do
     exit 1
   fi
 done
+# Symlink anchor (#23948): invoking a symlinked copy with no ROOT must
+# check the script's own tree, not the symlink's (decoy) tree, which
+# here has no ci-policy.md at all.
+mkdir -p "$TMP/real/.github/scripts" "$TMP/real/.github/workflows" "$TMP/decoy/.github/scripts"
+cp "$SCRIPT" "$TMP/real/.github/scripts/check-ci-policy-agreement.sh"
+cp "$BASE/.github/ci-policy.md" "$TMP/real/.github/"
+cp "$BASE/.github/workflows/"*.yml "$TMP/real/.github/workflows/"
+rm -f "$TMP/real/.github/workflows/note-submission-pr.yml"
+ln -s "$TMP/real/.github/scripts/check-ci-policy-agreement.sh" "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
+bash "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
+echo "pass: symlinked invocation checks the script tree, not the decoy tree"
 echo 'PASS main-only CI trigger policy fixtures' 

@@ -34,7 +34,11 @@ if [[ ${STUB_CURL_FAIL:-} == all || ( -n ${STUB_CURL_FAIL:-} && $url == *"$STUB_
   echo "stub curl: $url unreachable" >&2
   exit 22
 fi
-printf '<html>snapshot</html>\n' >"$out"
+if [[ ${STUB_CURL_EMPTY:-} == 1 ]]; then
+  : >"$out"
+else
+  printf '<html>snapshot</html>\n' >"$out"
+fi
 STUB
 chmod +x "$tmp/bin/curl"
 run() { # extra env assignments..., then args
@@ -92,6 +96,46 @@ else
   echo "FAIL: unset env did not write under the HOME default" >&2
   failures=$((failures + 1))
 fi
+
+# Empty-body success is a failed fetch, never an ok snapshot (#23955).
+mkdir -p "$tmp/emptybody"
+STUB_CURL_EMPTY=1 MODEL_DEPRECATION_WATCH_DIR="$tmp/emptybody" run bash "$sweep" 2>"$tmp/emptybody.err"
+check "empty-body exits 1" 1 $?
+check "empty-body logs five FAIL lines" 5 "$(grep -c '^FAIL ' "$tmp/emptybody/sweep.log")"
+
+# Padded output dir: usage error, no look-alike tree created (#23955).
+MODEL_DEPRECATION_WATCH_DIR=" $tmp/padded" run bash "$sweep" 2>"$tmp/padded.err"
+check "padded dir exits 2" 2 $?
+if [[ -e " $tmp/padded" ]]; then
+  echo "FAIL: padded dir created a look-alike tree" >&2
+  failures=$((failures + 1))
+else
+  echo "ok: padded dir writes nothing"
+fi
+
+# Empty HOME with no explicit dir: usage error, not /.local (#23955).
+HOME='' run env -u MODEL_DEPRECATION_WATCH_DIR bash "$sweep" 2>"$tmp/nohome.err"
+check "empty HOME exits 2" 2 $?
+
+# Symlinked sweep.log: refused before any fetch writes through it.
+mkdir -p "$tmp/linklog"
+printf 'sentinel\n' >"$tmp/linklog-target"
+ln -s "$tmp/linklog-target" "$tmp/linklog/sweep.log"
+MODEL_DEPRECATION_WATCH_DIR="$tmp/linklog" run bash "$sweep" 2>"$tmp/linklog.err"
+check "symlinked sweep.log exits 1" 1 $?
+if [[ $(cat "$tmp/linklog-target") == sentinel ]]; then
+  echo "ok: symlinked sweep.log target untouched"
+else
+  echo "FAIL: symlinked sweep.log target was written through" >&2
+  failures=$((failures + 1))
+fi
+
+# Symlinked snapshots dir: refused, nothing written through it.
+mkdir -p "$tmp/linksnaps" "$tmp/linksnaps-target"
+ln -s "$tmp/linksnaps-target" "$tmp/linksnaps/snapshots"
+MODEL_DEPRECATION_WATCH_DIR="$tmp/linksnaps" run bash "$sweep" 2>"$tmp/linksnaps.err"
+check "symlinked snapshots exits 1" 1 $?
+check "symlinked snapshots target empty" 0 "$(find "$tmp/linksnaps-target" -type f | wc -l)"
 
 if ((failures > 0)); then
   echo "model-deprecation-watch-sweep.test: $failures failure(s)" >&2
