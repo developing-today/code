@@ -66,6 +66,11 @@
 #      closed: an unreadable tree is never "refreshed").
 set -euo pipefail
 
+# Strip caller git-redirection env (#24142): inherited GIT_DIR etc.
+# would redirect git -C "$repo" diff/status/hash-object/checkout to a
+# decoy repo/index instead of the named --repo tree.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 usage() {
   cat <<'EOF'
 Usage: scripts/refresh-nix-dep-pins.sh [options]
