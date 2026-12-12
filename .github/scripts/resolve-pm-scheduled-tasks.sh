@@ -47,6 +47,16 @@ case "$schedule_normalized" in
 esac
 schedule="$schedule_normalized"
 
+# The task input gets the schedule's printable-ASCII check (#24053):
+# a newline/CR/ANSI-bearing token was echoed raw by the unknown-token
+# error (log forging), and NBSP/BOM padding got a misleading
+# unknown-token message instead of a clean rejection. Reject
+# atomically; do not echo the value.
+if [[ $tasks_input =~ [^$'\x09\x20-\x7e'] ]]; then
+  printf 'resolve-pm-scheduled-tasks: task input contains non-ASCII or control characters\n' >&2
+  exit 1
+fi
+
 # Whitespace-only input means no explicit task selection. Per-token
 # trimming below also handles surrounding whitespace on individual names.
 tasks_input_trimmed="${tasks_input#"${tasks_input%%[![:space:]]*}"}"
