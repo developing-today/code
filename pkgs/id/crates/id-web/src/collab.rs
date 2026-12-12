@@ -4976,6 +4976,20 @@ mod tests {
         );
         drop(stranger);
 
+        let unknown_url = format!(
+            "ws://{addr}/ws/collab/{}",
+            note_session_key(&Hash::from_bytes([62u8; 32]))
+        );
+        let (mut unknown, _) = tokio_tungstenite::connect_async(&unknown_url)
+            .await
+            .unwrap();
+        authenticate_wire_client(&mut unknown, &stranger_token).await;
+        assert!(matches!(
+            wait_for_message(&mut unknown, "error").await,
+            CollabMessage::Error { ref error } if error == "note unavailable"
+        ));
+        drop(unknown);
+
         let (mut reader_client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         authenticate_wire_client(&mut reader_client, &reader_token).await;
         let CollabMessage::Init { doc, .. } = wait_for_message(&mut reader_client, "init").await
