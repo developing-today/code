@@ -1,0 +1,491 @@
+import lib.RocJson
+
+# Loomdeep. Each colony addresses the same ring from its own origin.
+# Local 0..11 are home. 12..23 execute the other colony's live code.
+Colony : {
+    owner : U64, ready : U64, cursor : U64,
+    plan : Str, ram : Str,
+    a : U64, b : U64, c : U64,
+    hp : U64, food : U64, ore : U64, depth : U64,
+}
+
+Model : {
+    moss : Colony, iris : Colony,
+    seed : U64, day : U64, arena : Bool, auto : Bool, wins : U64,
+}
+
+Game := {}.{
+    State : Model
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+}
+
+slots : List(U64)
+slots = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+
+alphabet : Str
+alphabet = "FMBGSPCJH?N"
+
+builder : Str
+builder = "FMFMBJMGFMPJ"
+
+raider : Str
+raider = "MFSMSJFGMFPJ"
+
+keeper : Str
+keeper = "FMMGPJMF?FBJ"
+
+start : Str -> Colony
+start = |code| {
+    owner: 0, ready: 0, cursor: 0, plan: code, ram: code,
+    a: 0, b: 6, c: 3, hp: 16, food: 16, ore: 4, depth: 0,
+}
+
+opponent : U64 -> Str
+opponent = |seed| if seed % 3 == 0 { keeper } else if seed % 3 == 1 { builder } else { raider }
+
+init : U64 -> Model
+init = |seed| {
+    moss: start(builder), iris: start(opponent(seed)),
+    seed: seed % 3, day: 0, arena: Bool.False, auto: Bool.False, wins: 0,
+}
+
+letter : Str, U64 -> Str
+letter = |s, i| match List.get(Str.to_utf8(s), i) {
+    Ok(b) => match Str.from_utf8([b]) {
+        Ok(ch) => ch
+        Err(_) => ""
+    }
+    Err(_) => ""
+}
+
+write : Str, U64, Str -> Str
+write = |s, i, ch| match List.get(Str.to_utf8(ch), 0) {
+    Err(_) => s
+    Ok(b) => match List.set(Str.to_utf8(s), i, b) {
+        Err(_) => s
+        Ok(bytes) => match Str.from_utf8(bytes) {
+            Ok(t) => t
+            Err(_) => s
+        }
+    }
+}
+
+valid : Str, Bool -> Bool
+valid = |s, live| {
+    allowed = if live { Str.concat(alphabet, ".") } else { alphabet }
+    List.len(Str.to_utf8(s)) == 12 and List.all(slots, |i| {
+        op = letter(s, i)
+        op != "" and Str.contains(allowed, op)
+    })
+}
+
+cap : U64, U64 -> U64
+cap = |n, limit| if n < limit { n } else { limit }
+
+sub : U64, U64 -> U64
+sub = |n, amount| if n >= amount { n - amount } else { 0 }
+
+crew : Colony -> U64
+crew = |h| if h.depth >= 3 { 3 } else { 2 }
+
+season : U64 -> Str
+season = |day| {
+    t = day % 48
+    if t < 12 { "Spring" } else if t < 24 { "Summer" } else if t < 36 { "Autumn" } else { "Winter" }
+}
+
+yield_food : U64 -> U64
+yield_food = |day| if day % 48 >= 36 { 1 } else if day % 48 >= 24 { 3 } else { 5 }
+
+cost : Colony -> U64
+cost = |h| if h.depth < 3 { 6 } else { 9 }
+
+score : Colony -> U64
+score = |h| 10 * h.depth + 2 * h.hp + h.food + h.ore
+
+versus : Model -> Bool
+versus = |m| m.iris.owner != 0
+
+outcome : Model -> Str
+outcome = |m|
+    if m.moss.hp == 0 and m.iris.hp == 0 { "draw" }
+    else if m.moss.hp == 0 { "Iris" }
+    else if m.iris.hp == 0 { "Moss" }
+    else if (m.arena and m.day >= 48) or m.day >= 480000 {
+        left = score(m.moss)
+        right = score(m.iris)
+        if left > right { "Moss" } else if left < right { "Iris" } else { "draw" }
+    } else { "in_progress" }
+
+# All reads use the pre-tick image. Workers spend shared stock in A/B/C
+# order. A patch shields the entire home segment at the commit boundary.
+Work : { hall : Colony, incoming : Str, hit : U64, shield : Bool }
+
+run_worker : Work, Str, U64, U64, U64 -> Work
+run_worker = |w, ring, pc, home, day| {
+    h = w.hall
+    op = letter(ring, pc)
+    next = if op == "J" { (pc + 19) % 24 }
+        else if op == "H" { home }
+        else if op == "?" and h.food >= 14 { (pc + 2) % 24 }
+        else { (pc + 1) % 24 }
+    moved = if home == 0 { { ..h, a: next } }
+        else if home == 6 { { ..h, b: next } }
+        else { { ..h, c: next } }
+    base = { ..w, hall: moved }
+    if op == "F" {
+        { ..base, hall: { ..moved, food: cap(h.food + yield_food(day), 48) } }
+    } else if op == "M" {
+        { ..base, hall: { ..moved, ore: cap(h.ore + 3, 48) } }
+    } else if op == "B" and h.ore >= cost(h) {
+        { ..base, hall: { ..moved, ore: h.ore - cost(h), depth: h.depth + 1 } }
+    } else if op == "G" and h.ore >= 3 and h.hp < 20 {
+        { ..base, hall: { ..moved, ore: h.ore - 3, hp: cap(h.hp + 4, 20) } }
+    } else if op == "P" and h.ore >= 2 {
+        { ..base, hall: { ..moved, ore: h.ore - 2 }, shield: Bool.True }
+    } else if op == "S" and h.ore >= 2 {
+        { ..base, hall: { ..moved, ore: h.ore - 2 }, hit: w.hit + 1,
+            incoming: write(w.incoming, (pc + 2) % 12, ".") }
+    } else if op == "C" and h.ore > 0 {
+        copied = letter(ring, (pc + 1) % 24)
+        { ..base, hall: { ..moved, ore: h.ore - 1 },
+            incoming: write(w.incoming, (pc + 3) % 12, copied) }
+    } else if op == "." {
+        { ..base, hall: { ..moved, hp: sub(h.hp, 2) } }
+    } else {
+        base
+    }
+}
+
+work : Colony, Colony, U64 -> Work
+work = |h, rival, day| {
+    ring = Str.concat(h.ram, rival.ram)
+    initial = { hall: h, incoming: rival.ram, hit: 0, shield: Bool.False }
+    first = run_worker(initial, ring, h.a, 0, day)
+    second = run_worker(first, ring, h.b, 6, day)
+    if crew(h) == 3 { run_worker(second, ring, h.c, 3, day) } else { second }
+}
+
+# A quake arrives after each season. Supply is counted before upkeep.
+commit : Work, Work, U64 -> Colony
+commit = |own, other, day| {
+    h = own.hall
+    need = if day % 2 == 0 { crew(h) } else { 0 }
+    hungry = sub(need, h.food)
+    quake = if day % 48 == 0 { 5 } else if day % 12 == 0 { 2 } else { 0 }
+    {
+        ..h, ready: 0, ram: if own.shield { h.plan } else { other.incoming },
+        food: sub(h.food, need), hp: sub(h.hp, other.hit + quake + 2 * hungry),
+    }
+}
+
+step : Model -> Model
+step = |m|
+    if outcome(m) != "in_progress" {
+        m
+    } else {
+        day = m.day + 1
+        left = work(m.moss, m.iris, m.day)
+        right = work(m.iris, m.moss, m.day)
+        moss = commit(left, right, day)
+        iris = commit(right, left, day)
+        # In the solo expedition a new rival settles a fallen hall.
+        replace = !m.arena and !versus(m) and moss.hp > 0 and iris.hp == 0
+        wins = if replace { m.wins + 1 } else { m.wins }
+        next = {
+            ..m, day: day, moss: moss, wins: wins,
+            iris: if replace { start(opponent(m.seed + wins)) } else { iris },
+        }
+        if outcome(next) == "in_progress" { next } else { { ..next, auto: Bool.False } }
+    }
+
+advance : Model, U64 -> Model
+advance = |m, count| if count == 1 { step(m) } else { List.fold(slots, m, |state, _| step(state)) }
+
+
+# Installing code never clears damaged memory. Only a P instruction
+# repairs corruption. New instructions take effect at the current PC.
+install : Colony, Str -> Colony
+install = |h, plan| {
+    live = List.fold(slots, "", |s, i| {
+        old = letter(h.ram, i)
+        Str.concat(s, if old == letter(h.plan, i) { letter(plan, i) } else { old })
+    })
+    { ..h, plan: plan, ram: live }
+}
+
+rotate : Str, U64 -> Str
+rotate = |ch, delta| {
+    n = List.len(Str.to_utf8(alphabet))
+    index = List.fold(slots, 0, |found, i| if letter(alphabet, i) == ch { i } else { found })
+    letter(alphabet, (index + delta) % n)
+}
+
+edit : Colony, Str -> Colony
+edit = |h, key|
+    if key == "a" { { ..h, cursor: (h.cursor + 11) % 12 } }
+    else if key == "d" { { ..h, cursor: (h.cursor + 1) % 12 } }
+    else if key == "w" or key == "s" {
+        op = rotate(letter(h.plan, h.cursor), if key == "w" { 1 } else { 10 })
+        install(h, write(h.plan, h.cursor, op))
+    } else if key == "b" { install(h, builder) }
+    else if key == "f" { install(h, keeper) }
+    else if key == "h" { install(h, raider) }
+    else if valid(key, Bool.False) { install(h, key) }
+    else { h }
+
+seat : Model, Bool, Colony -> Model
+seat = |m, left, h| if left { { ..m, moss: h } } else { { ..m, iris: h } }
+
+clear : Colony -> Colony
+clear = |h| { ..h, ready: 0 }
+
+order : Model, Bool, U64 -> Model
+order = |m, left, n| {
+    self = if left { m.moss } else { m.iris }
+    rival = if left { m.iris } else { m.moss }
+    if versus(m) and rival.ready == 0 {
+        seat(m, left, { ..self, ready: n })
+    } else {
+        span = if versus(m) { cap(n, rival.ready) } else { n }
+        if span == 48 {
+            { ..m, auto: Bool.True, moss: clear(m.moss), iris: clear(m.iris) }
+        } else { advance(m, span) }
+    }
+}
+
+clock : Model, Str -> Model
+clock = |m, key|
+    if !m.auto { m }
+    else {
+        tick = if key == "tick" { Bool.True } else {
+            match RocJson.decode(key) {
+                Ok(doc) => match RocJson.get(doc, "cap") {
+                    Ok(value) => match RocJson.as_string(value) {
+                        Ok(name) => name == "time.tick"
+                        Err(_) => Bool.False
+                    }
+                    Err(_) => Bool.False
+                }
+                Err(_) => Bool.False
+            }
+        }
+        if tick {
+            next = step(m)
+            if next.day % 48 == 0 { { ..next, auto: Bool.False } } else { next }
+        } else { m }
+    }
+
+assign : Colony, U64 -> Colony
+assign = |h, pid| { ..h, owner: pid }
+
+# The host supplies identities. The first order claims Moss. A second
+# participant may join Iris explicitly before the first tick. Shorter
+# orders win, so either player can insist on single stepping.
+update : Model, U64, Str -> Model
+update = |m, pid, key|
+    if List.len(Str.to_utf8(key)) > 512 { m }
+    else if pid == 0 { clock(m, key) }
+    else if key == "p" and m.day == 0 and !m.auto and !versus(m) {
+        if m.moss.owner == 0 { { ..m, moss: assign(m.moss, pid) } }
+        else if m.moss.owner != pid { { ..m, iris: assign(start(builder), pid) } }
+        else { m }
+    } else {
+        left = m.moss.owner == 0 or pid == m.moss.owner
+        h = if left { m.moss } else { m.iris }
+        claimed = seat(m, left, { ..h, owner: pid })
+        if !left and pid != m.iris.owner { m }
+        else if key == "reset" and (!versus(m) or outcome(m) != "in_progress") { init(m.seed) }
+        else if outcome(m) != "in_progress" { m }
+        else if key == "c" { seat({ ..m, auto: Bool.False }, left, { ..h, ready: 0 }) }
+        else if m.auto or h.ready != 0 { m }
+        else if key == "t" and m.day == 0 and left and !versus(m) {
+            { ..claimed, arena: !m.arena }
+        } else if key == "x" { order(claimed, left, 1) }
+        else if key == "z" { order(claimed, left, 12) }
+        else if key == "r" { order(claimed, left, 48) }
+        else {
+            next = edit(h, key)
+            if next == h { m } else { seat(m, left, { ..next, owner: pid }) }
+        }
+    }
+
+wants : Model -> Str
+wants = |m| if m.auto {
+    "{\"v\":1,\"subscribe\":[\"players\",\"time.tick:400\"],\"requests\":[]}"
+} else {
+    "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
+}
+
+# A bounded checkpoint, including both the live and intended programs.
+# Keep U64 participant IDs as decimal strings on every host.
+pack : Colony -> Str
+pack = |h| Str.join_with([
+    h.owner.to_str(), h.ready.to_str(), h.cursor.to_str(), h.plan, h.ram,
+    h.a.to_str(), h.b.to_str(), h.c.to_str(), h.hp.to_str(), h.food.to_str(),
+    h.ore.to_str(), h.depth.to_str(),
+], ",")
+
+bit : Bool -> Str
+bit = |yes| if yes { "1" } else { "0" }
+
+snapshot : Model -> Str
+snapshot = |m| Str.join_with([
+    "L1", m.seed.to_str(), m.day.to_str(), bit(m.arena), bit(m.auto),
+    m.wins.to_str(), pack(m.moss), pack(m.iris),
+], "|")
+
+at : List(Str), U64 -> Str
+at = |parts, i| match List.get(parts, i) {
+    Ok(value) => value
+    Err(_) => ""
+}
+
+num : List(Str), U64 -> U64
+num = |parts, i| match U64.from_str(at(parts, i)) {
+    Ok(n) => n
+    Err(_) => 0
+}
+
+unpack : Str -> Colony
+unpack = |s| {
+    parts = Str.split_on(s, ",")
+    {
+        owner: num(parts, 0), ready: num(parts, 1), cursor: num(parts, 2),
+        plan: at(parts, 3), ram: at(parts, 4),
+        a: num(parts, 5), b: num(parts, 6), c: num(parts, 7),
+        hp: num(parts, 8), food: num(parts, 9), ore: num(parts, 10), depth: num(parts, 11),
+    }
+}
+
+sane : Colony, U64 -> Bool
+sane = |h, day|
+    h.a < 24 and h.b < 24 and h.c < 24 and h.cursor < 12
+    and h.food <= 48 and h.ore <= 48 and h.hp <= 20 and h.depth <= day * 3
+    and (h.ready == 0 or h.ready == 1 or h.ready == 12 or h.ready == 48)
+    and valid(h.ram, Bool.True) and valid(h.plan, Bool.False)
+
+legal : Model -> Bool
+legal = |m| {
+    a = m.moss
+    b = m.iris
+    pending = a.ready != 0 or b.ready != 0
+    m.seed < 3 and m.day <= 480000 and (!m.arena or m.day <= 48)
+    and m.wins <= m.day and (m.wins == 0 or (!versus(m) and !m.arena))
+    and sane(a, m.day) and sane(b, m.day)
+    and (a.owner != 0 or (!versus(m) and m.day == 0 and !m.auto))
+    and (!versus(m) or a.owner != b.owner)
+    and (!pending or (versus(m) and !m.auto and (a.ready == 0 or b.ready == 0)))
+    and ((!pending and !m.auto) or outcome(m) == "in_progress")
+}
+
+restore : Str -> Model
+restore = |s| if List.len(Str.to_utf8(s)) > 256 { init(0) } else {
+    fields = Str.split_on(s, "|")
+    m = {
+        seed: num(fields, 1), day: num(fields, 2), arena: at(fields, 3) == "1",
+        auto: at(fields, 4) == "1", wins: num(fields, 5),
+        moss: unpack(at(fields, 6)), iris: unpack(at(fields, 7)),
+    }
+    if legal(m) and snapshot(m) == s { m } else { init(0) }
+}
+
+mode : Model -> Str
+mode = |m| if m.arena { "Arena" } else { "Expedition" }
+
+line : Colony, Str -> Str
+line = |h, name| {
+    flag = if h.ready == 0 { "" } else { " READY" }
+    stats = "${name}  HP ${h.hp.to_str()}  F ${h.food.to_str()}  M ${h.ore.to_str()}  B ${h.depth.to_str()}${flag}"
+    pcs = if crew(h) == 3 { "/${h.c.to_str()}" } else { "" }
+    "${stats}\n  ${h.ram}   pc ${h.a.to_str()}/${h.b.to_str()}${pcs}\n  ${h.plan}   edit ${h.cursor.to_str()} ${letter(h.plan, h.cursor)}"
+}
+
+view : Model -> Str
+view = |m| {
+    year = m.day // 48 + 1
+    label = if versus(m) { "Versus" } else { "Solo" }
+    status = if outcome(m) != "in_progress" { "Result ${outcome(m)}  reset to replay" }
+        else if m.auto { "Running   C stops the clock" }
+        else if m.arena { "Highest score at day 48 wins" }
+        else { "Quake in ${sub(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}" }
+    title = "LOOMDEEP  ${mode(m)}  ${label}"
+    time = "Y${year.to_str()} ${season(m.day)}  Day ${m.day.to_str()}"
+    help = "X day  Z +12  R run  C stop\nA/D select  W/S change  B/F/H plans\nT mode  P join before day 1\nF farm M mine B dig G guard P patch\nS spoil C copy J -5 H home N wait\n? skips next if food >=14"
+    "${title}\n${time}\n${line(m.moss, "Moss")}\n${line(m.iris, "Iris")}\n${status}\n${help}"
+}
+
+layout : Model, U64, U64 -> Str
+layout = |m, _width, _height| view(m)
+
+number : U64 -> RocJson
+number = |n| RocJson.Number(n.to_str())
+
+details : Colony -> RocJson
+details = |h| RocJson.Object([
+    { key: "owner", value: RocJson.String(h.owner.to_str()) },
+    { key: "ready", value: number(h.ready) },
+    { key: "cursor", value: number(h.cursor) },
+    { key: "ram", value: RocJson.String(h.ram) },
+    { key: "plan", value: RocJson.String(h.plan) },
+    { key: "a", value: number(h.a) }, { key: "b", value: number(h.b) },
+    { key: "c", value: number(h.c) }, { key: "crew", value: number(crew(h)) },
+    { key: "hp", value: number(h.hp) }, { key: "food", value: number(h.food) },
+    { key: "ore", value: number(h.ore) }, { key: "depth", value: number(h.depth) },
+    { key: "score", value: number(score(h)) },
+])
+
+records : Model -> Str
+records = |m| {
+    summary = "Loomdeep ${mode(m)} day ${m.day.to_str()} - ${outcome(m)}"
+    result = RocJson.Object([
+        { key: "app_id", value: RocJson.String("loomdeep") },
+        { key: "result_kind", value: RocJson.String("match") },
+        { key: "players", value: RocJson.Array([RocJson.String("Moss"), RocJson.String("Iris")]) },
+        { key: "score", value: number(score(m.moss)) },
+        { key: "outcome", value: RocJson.String(outcome(m)) },
+        { key: "summary", value: RocJson.String(summary) },
+    ])
+    doc = RocJson.Object([
+        { key: "app_result", value: result },
+        { key: "moss", value: details(m.moss) }, { key: "iris", value: details(m.iris) },
+        { key: "day", value: number(m.day) }, { key: "year", value: number(m.day // 48 + 1) },
+        { key: "wins", value: number(m.wins) }, { key: "mode", value: RocJson.String(mode(m)) },
+        { key: "season", value: RocJson.String(season(m.day)) },
+        { key: "harvest", value: number(yield_food(m.day)) },
+        { key: "auto", value: RocJson.Bool(m.auto) },
+    ])
+    match RocJson.encode(doc) {
+        Ok(text) => text
+        Err(_) => crash "bounded Loomdeep records"
+    }
+}
+
+# Oracles: hand-counted opening stock and simultaneous memory writes.
+expect {
+    m = update(init(0), 7, "x")
+    m.day == 1 and m.moss.food == 21 and m.moss.ore == 7 and m.moss.a == 1 and m.moss.b == 7
+}
+expect {
+    m = update(update(init(0), 7, "SCNNNNFNNNNN"), 7, "x")
+    letter(m.iris.ram, 2) == "." and m.iris.hp == 15 and m.iris.food == 21
+}
+expect {
+    m = update(update(init(0), 7, "CJNNNNFNNNNN"), 7, "x")
+    letter(m.iris.ram, 3) == "J" and m.moss.ore == 3
+}
+expect update(init(0), 5, "FM") == init(0)
+expect update(init(0), 5, "FMFMFMFMFMF.") == init(0)
+expect update(init(0), 0, "x") == init(0)
+expect restore("bad") == init(0)
+expect restore(snapshot(update(init(2), 17, "z"))) == update(init(2), 17, "z")
