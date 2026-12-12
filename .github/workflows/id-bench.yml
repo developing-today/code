@@ -125,6 +125,10 @@ jobs:
         if: github.event_name == 'workflow_dispatch'
         run: nix develop ./pkgs/id --command bash pkgs/id/examples/flock-lab/check-recordings.sh
 
+      - name: Test Avian fixed-step replay
+        if: github.event_name == 'workflow_dispatch'
+        run: nix develop ./pkgs/id --command cargo test --locked --manifest-path pkgs/id/examples/flock-avian/Cargo.toml
+
       - name: Test world-bench chat pacing
         if: ${{ inputs.transport_session_roundtrip }}
         working-directory: pkgs/id

@@ -361,6 +361,21 @@
       "notes": "#22767 manual bench runs compare full IDFLOCK1 recordings, a storage switch and valid and truncated policy streams."
     },
     {
+      "id": "id.rust.flock-avian",
+      "paths": [
+        "pkgs/id/examples/flock-avian/src/**"
+      ],
+      "invocation": "nix develop ./pkgs/id --command cargo test --locked --manifest-path pkgs/id/examples/flock-avian/Cargo.toml",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "bench / Test Avian fixed-step replay",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#22773 standalone Avian contact replay, checked in manual benchmark runs."
+    },
+    {
       "id": "id.rust.unit",
       "paths": [
         "pkgs/id/src/**",
