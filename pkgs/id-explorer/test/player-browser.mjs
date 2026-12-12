@@ -89,12 +89,15 @@ async function exercise() {
   }
   await open("copper-current");
   await page.tap('#surface .sem-button[data-action="switch"]');
-  await page.tap('#surface .sem-button[data-action="step"]');
-  await page.tap('#surface .sem-button[data-action="step"]');
+  for (let step = 0; step < 4; step++) {
+    await page.tap('#surface .sem-button[data-action="step"]');
+  }
   const copperResult = await records();
+  assert.equal(copperResult.position,4);
   assert.equal(copperResult.route,"bonus");
   assert.equal(copperResult.bonus,true);
   assert.equal(copperResult.app_result.app_id,"copper-current");
+  assert.equal(copperResult.app_result.outcome,"bonus");
   assert.ok(await page.locator('#surface .sem-button').evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),"Copper Current touch targets are at least 44px tall");
   assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Copper Current has no horizontal scrolling");
   console.log("Copper Current 360px touch OK");
