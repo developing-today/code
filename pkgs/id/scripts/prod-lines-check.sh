@@ -43,6 +43,26 @@ root="${PROD_LINES_ROOT:-$pkg_dir}"
 root="$(cd "$root" && pwd)"
 limit="${PROD_LINES_LIMIT:-2500}"
 
+# A non-integer or overflowing limit makes the `[ -gt ]` comparison
+# below error out, which the elif treats as false: every file passes
+# and the guard silently disables itself. Refuse anything that is not
+# a positive decimal integer in a sane range before scanning (#23642).
+case "$limit" in
+'' | *[!0-9]*)
+  echo "prod-lines-check: PROD_LINES_LIMIT must be a positive integer, got: $limit" >&2
+  exit 2
+  ;;
+esac
+# Normalize leading zeroes so the range check and comparisons see the
+# decimal value (08 is eight, not an octal error).
+while [[ ${#limit} -gt 1 && ${limit:0:1} == 0 ]]; do
+  limit="${limit#0}"
+done
+if [[ ${#limit} -gt 9 || $limit -eq 0 ]]; then
+  echo "prod-lines-check: PROD_LINES_LIMIT must be a positive integer, got: ${PROD_LINES_LIMIT:-}" >&2
+  exit 2
+fi
+
 # Grandfathered over-limit production files: path|allowance|reason.
 # Allowance is lines of production code, not total lines.
 #
