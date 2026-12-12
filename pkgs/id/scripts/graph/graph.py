@@ -12,6 +12,7 @@ from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsF
 
 import atlas_graph
 import exchange
+import signed_names
 from collection import Collection, decode, exclusive_output
 from names import resolve
 from projection import add_hits, project, query, searchable
@@ -53,6 +54,12 @@ def parser():
     for cmd in (publish, pull):
         cmd.add_argument("--endpoint", help="HTTPS endpoint for an S3-compatible bucket")
         cmd.add_argument("--full", action="store_true", help="include source bytes")
+    sign = command("sign-names", "sign one owner's JSON descriptor", "policy_id", "owner")
+    sign.add_argument("--signer", required=True, help="trusted path to id-graph-sign-names")
+    sign.add_argument("--key-file", required=True, help="explicit private signing key file")
+    sign.add_argument("--expires", required=True, help="expiry in Unix seconds")
+    lookup = command("resolve-signed", "resolve under one pinned owner record", "owner", "pin", "name")
+    lookup.add_argument("--verifier", required=True, help="trusted path to id-graph-export")
     command("resolve", "look up a local per-owner name", "policy", "owner", "name")
     search = command("search", "rank local text and annotations", "query")
 
@@ -115,6 +122,13 @@ def run(c, a):
             print(exchange.publish(c, exchange.open_bucket(a.bucket, a.endpoint), a.full))
         case "pull":
             print(exchange.pull(c, exchange.open_bucket(a.bucket, a.endpoint), a.pin, a.full))
+        case "sign-names":
+            print(signed_names.sign(c, a.policy_id, a.owner, a.expires, a.signer, a.key_file))
+        case "resolve-signed":
+            answer = signed_names.lookup(c, a.owner, a.pin, a.name, a.verifier)
+            if answer is None:
+                raise ValueError("no available answer")
+            print(answer)
         case "resolve":
             answer = resolve(load(a.policy, 1 << 20), a.owner, a.name, set(c.objects()))
             if answer is None:
