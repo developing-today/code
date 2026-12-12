@@ -23,6 +23,11 @@
 #pair-box small { display: block; color: #bfd0e6; }
 #pair-box .row { margin: .62rem 0; flex-wrap: wrap; }
 #pair-box button { min-height: 44px; }
+#pair-box #pair-resume-iroh, #pair-box #pair-resume-local {
+  background: #1d443f;
+  color: #a9f5da;
+  border-color: #579c8b;
+}
 #pair-box :is(#pair-host,#pair-join) { color: #8ff6d1; border-color: #5e9e90; }
 #pair-box #pair-leave { color: #fec3a8; border-color: #996452; }
 #pair-url { flex: 1 1 145px; font: 16px ui-monospace,monospace; min-width: 0; width: 100%; }

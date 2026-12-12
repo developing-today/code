@@ -61,13 +61,21 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   const summary = document.createElement("summary");
   summary.textContent = "Play with a friend";
   const help = document.createElement("p");
-  help.textContent = "Start a fresh game. Your current game returns when you leave. Only your nickname and game actions are shared. Give the invite to one trusted friend.";
   const actions = document.createElement("div");
   actions.className = "row";
   const local = button("Pair tabs","local",actions);
   const remote = button("Host Iroh β","host",actions);
   const join = button("Join invite","join",actions);
+  const dismiss = button("Dismiss invite","dismiss",actions);
   const leave = button("Leave","leave",actions);
+  const resume = document.createElement("div");
+  const resumeHint = document.createElement("p");
+  const choices = document.createElement("div");
+  choices.className = "row";
+  const resumeLocal = button("Resume in tabs","resume-local",choices);
+  const resumeIroh = button("Resume via Iroh β","resume-iroh",choices);
+  const discard = button("Forget round","forget",choices);
+  resume.append(resumeHint,choices);
   const explain = document.createElement("small");
   explain.textContent = "Pair tabs uses this browser profile. Iroh works across devices via n0 public relays. Both players need internet access.";
   const row = document.createElement("div");
@@ -93,42 +101,75 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   const status = document.createElement("p");
   status.id = "pair-note";
   status.setAttribute("role","status");
-  root.append(summary,help,actions,explain,row,status);
+  root.append(summary,resume,help,actions,explain,row,status);
   $("hint").after(root);
-  const incoming = new URLSearchParams(location.hash.slice(1)).get("peer");
-  const transport = peerMode(incoming);
-  const valid = !!transport && incoming.split(".")[1] === id;
+  let incoming, transport, valid, continuing;
+  function readInvite() {
+    const params = new URLSearchParams(location.hash.slice(1));
+    incoming = params.get("peer");
+    transport = peerMode(incoming);
+    valid = !!transport && incoming.split(".")[1] === id;
+    continuing = valid && params.get("resume") === "1";
+  }
+  function forgetInvite() {
+    const url = new URL(location.href);
+    const params = new URLSearchParams(url.hash.slice(1));
+    if (!params.has("peer") || params.get("peer") !== incoming) return;
+    params.delete("peer");
+    params.delete("resume");
+    url.hash = params.toString();
+    history.replaceState(history.state,"",url);
+    readInvite();
+  }
   if (splitPads.has(id)) {
     for (const key of $("keys").querySelectorAll("button[data-key]")) {
       key.classList.add(Object.hasOwn(second,key.dataset.key) ? "pair-first" : "pair-second");
     }
   }
-  let active;
+  let active, saved;
   function idle(reason) {
     delete document.body.dataset.paired;
     delete root.dataset.live;
     root.removeAttribute("data-busy");
+    dismiss.hidden = incoming === null;
     join.hidden = !valid;
     join.textContent = transport==="local" ? "Join in this tab" : "Join via Iroh β";
+    help.textContent = continuing ? "This guest seat starts from the host’s shared round. Your personal game returns when you leave."
+      : "Start a fresh game. Your personal game returns when you leave. Share the invite with one trusted friend. Unused invites expire in five minutes.";
     local.hidden = remote.hidden = valid;
+    resume.hidden = !saved || valid;
+    if (saved) resumeHint.textContent = "Continue the last shared round with a fresh invite. This shares the round’s moves and clock with your next guest. Reloading or starting another shared round clears it.";
     row.hidden = leave.hidden = true;
     invite.value = "";
     summary.textContent = "Play with a friend";
     status.textContent = reason;
     help.hidden = explain.hidden = false;
   }
-  idle(valid ? "Join to start a new table with the host." : incoming !== null ? "Invalid invite or wrong game." : "");
-  if (incoming !== null) {
-    root.open = true;
-    // Keep joining explicit while making the invitation visible above the fold.
-    $("surface").before(root);
+  function showInvite() {
+    if (active) return;
+    readInvite();
+    idle(continuing ? "Join to replay the host’s moves and continue their round." :
+      valid ? "Join to start a new table with the host." : incoming !== null ? "Invalid invite or wrong game." : "");
+    if (incoming !== null) {
+      root.open = true;
+      // Keep joining explicit while making the invitation visible above the fold.
+      $("surface").before(root);
+    }
   }
+  showInvite();
+  window.addEventListener("hashchange",showInvite);
 
   function finish(s,reason) {
     if (!s || active !== s) return;
     active = null;
     clearTimeout(s.timeout);
     s.link?.close();
+    if (s.undo && !s.guest && s.round) {
+      saved = {...s.round,stamp:stamp(s.app)};
+      root.open = true;
+    } else if (s.undo && !s.guest) {
+      reason += " The round exceeded the resume limit.";
+    }
     s.undo?.();
     idle(reason);
     if (s.undo) paint();
@@ -156,17 +197,19 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
       s.app.update(2,"p");
     }
   }
-  function begin(s,seed) {
+  function mount(s) {
     if (busy()) return finish(s,"A save is busy. Finish loading and start a new table.");
-    reset(s,seed);
+    if (s.guest) forgetInvite();
+    saved = null;
     s.undo = swap(s.app,s.seat);
     clearTimeout(s.timeout);
     row.hidden = help.hidden = explain.hidden = true;
     invite.value = "";
     root.dataset.live = "true";
     document.body.dataset.paired = s.guest ? "guest" : "host";
-    status.textContent = (s.mode==="iroh" ? "Iroh relay" : "Two tabs")+
+    s.notice = (s.resuming ? "Round restored · " : "")+(s.mode==="iroh" ? "Iroh relay" : "Two tabs")+
       (s.guest ? " · Host controls the clock and restarts." : " · You control the clock and restarts.");
+    status.textContent = s.notice;
     render(s);
   }
   function keyOK(key,seat) {
@@ -196,8 +239,48 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     } else return false;
     return true;
   }
+  // A host may re-invite after any disconnect. Only the current round's
+  // accepted commands are replayable. Never serialize or import guest memory.
+  const maxFrames = 1024, maxHistory = 12 * 1024;
+  function newRound(s,seed) {
+    s.round = {seed,now:s.now,moves:[]};
+    s.size = 0;
+  }
+  function record(s,seat,act) {
+    if (act.seed !== undefined) {
+      status.textContent = s.notice;
+      return newRound(s,act.seed);
+    }
+    if (!s.round) return;
+    const move = [seat,act.keys ?? act.ms];
+    // Allowed commands are ASCII. Reserve space in the 16 KiB transport
+    // frame for the sequence metadata and final state check.
+    s.size += JSON.stringify(move).length + 1;
+    if (s.size > maxHistory || s.round.moves.length >= maxFrames) {
+      s.round = null;
+      status.textContent = "This round is too long to resume. You can keep playing. A restart enables resume again.";
+      return;
+    }
+    s.round.moves.push(move);
+  }
+  function replay(s,round) {
+    if (!Number.isInteger(round?.seed) || round.seed < 0 || round.seed > 4294967295 ||
+        !Number.isSafeInteger(round.now) || round.now < 0 || !Array.isArray(round.moves) ||
+        round.moves.length > maxFrames || JSON.stringify(round.moves).length > maxHistory+1) return false;
+    s.now = round.now;
+    reset(s,round.seed);
+    s.turn = turn(id,s.app,s.turn);
+    for (const move of round.moves) {
+      if (!Array.isArray(move) || move.length!==2) return false;
+      const [seat,payload] = move;
+      if (!apply(s,seat,Array.isArray(payload) ? {keys:payload} : {ms:payload})) return false;
+      s.turn = turn(id,s.app,s.turn);
+    }
+    return stamp(s.app) === round.stamp;
+  }
   function order(s,seat,act) {
     if (!apply(s,seat,act)) return;
+    record(s,seat,act);
     send(s,{t:"frame",seq:++s.seq,seat,act,stamp:stamp(s.app)});
     if (active===s) render(s);
   }
@@ -206,25 +289,41 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     if (msg.t==="hello" && !s.friend && msg.v===String(version)) {
       s.friend = nickname(msg.name) || "Friend";
       if (!s.guest) {
-        const seed = random();
-        begin(s,seed);
-        if (active===s) send(s,{t:"start",seed,stamp:stamp(s.app)});
+        if (s.resuming) {
+          if (msg.resume!==1 || !replay(s,saved)) return invalid(s);
+          s.round = {seed:saved.seed,now:saved.now,moves:[...saved.moves]};
+          s.size = JSON.stringify(saved.moves).length - 1;
+          send(s,{t:"replay",round:saved});
+        } else {
+          const seed = random();
+          reset(s,seed);
+          newRound(s,seed);
+          mount(s);
+          if (active===s) send(s,{t:"start",seed,stamp:stamp(s.app)});
+        }
       }
-    } else if (s.guest && s.friend && !s.undo && msg.t==="start" && Number.isInteger(msg.seed) &&
+    } else if (s.guest && s.friend && !s.undo && !s.resuming && msg.t==="start" && Number.isInteger(msg.seed) &&
         msg.seed>=0 && msg.seed<=4294967295) {
-      begin(s,msg.seed);
-      if (stamp(s.app)!==msg.stamp) invalid(s);
+      reset(s,msg.seed);
+      if (stamp(s.app)!==msg.stamp) return invalid(s);
+      mount(s);
+    } else if (s.guest && s.friend && s.resuming && !s.undo && msg.t==="replay") {
+      if (!replay(s,msg.round)) return invalid(s);
+      mount(s);
+      send(s,{t:"restored",stamp:msg.round.stamp});
+    } else if (!s.guest && s.round && s.resuming && !s.undo && msg.t==="restored" && msg.stamp===stamp(s.app)) {
+      mount(s);
     } else if (s.undo && !s.guest && msg.t==="input") {
       order(s,2,{keys:msg.keys});
     } else if (s.undo && s.guest && msg.t==="frame" && msg.seq===++s.seq &&
         apply(s,msg.seat,msg.act) && stamp(s.app)===msg.stamp) render(s);
     else invalid(s);
   }
-  async function start(mode,code) {
+  async function start(mode,code,resuming=false) {
     if (active || busy()) return;
-    const s = {mode,guest:!!code,seat:code?2:1,seq:0,now:0};
+    const s = {mode,resuming,guest:!!code,seat:code?2:1,seq:0,now:0};
     active = s;
-    local.hidden = remote.hidden = join.hidden = true;
+    resume.hidden = dismiss.hidden = local.hidden = remote.hidden = join.hidden = true;
     leave.hidden = false;
     copy.textContent = "Copy invite";
     status.textContent = mode==="iroh" ? "Connecting to an Iroh relay…" : "Opening a local table…";
@@ -238,7 +337,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
           if (active!==s) return;
           const url=new URL(location.pathname,location.origin);
           url.searchParams.set("app",id);
-          url.hash="peer="+value;
+          url.hash="peer="+value+(resuming?"&resume=1":"");
           invite.value=url.href;
           row.hidden=false;
           status.textContent=mode==="local" ? "Open this link in another tab of this browser." : "Send this link to a friend. Keep this page open.";
@@ -246,7 +345,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
         onOpen() {
           if (active!==s) return;
           s.timeout=setTimeout(()=>invalid(s),15000);
-          send(s,{t:"hello",v:String(version),name:nickname(name?.())});
+          send(s,{t:"hello",v:String(version),name:nickname(name?.()),resume:resuming ? 1 : undefined});
         },
         onMessage(message) {
           try { receive(s,message); } catch { invalid(s); }
@@ -257,7 +356,11 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   }
   local.onclick=()=>start("local");
   remote.onclick=()=>start("iroh");
-  join.onclick=()=>start(transport,incoming);
+  join.onclick=()=>start(transport,incoming,continuing);
+  dismiss.onclick=()=>{ forgetInvite(); idle("Invite dismissed."); };
+  resumeLocal.onclick=()=>start("local",null,true);
+  resumeIroh.onclick=()=>start("iroh",null,true);
+  discard.onclick=()=>{ saved=null; idle("Shared round forgotten."); };
   leave.onclick=()=>finish(active,"You left the table.");
   window.addEventListener("pagehide",()=>{ if (active) finish(active,"You left the table."); });
   return {
