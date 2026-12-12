@@ -99,8 +99,9 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
     if binary is not None and (not isinstance(binary, str) or not binary.strip()
                                or "\0" in binary):
         raise ValueError("expected a nonempty Atlas binary path")
-    if binary is not None:
-        _utf8(binary, "expected a nonempty Atlas binary path")
+    if binary is not None and len(_utf8(
+            binary, "expected a nonempty Atlas binary path")) > 4096:
+        raise ValueError("expected a nonempty Atlas binary path")
     if embed is not None and not callable(embed):
         raise ValueError("expected a callable embedding function")
     if not isinstance(query, str) or not query.strip() \
@@ -117,7 +118,9 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
         if not isinstance(object_id, str) or not object_id.strip() \
                 or not isinstance(text, str):
             raise ValueError("expected string object IDs and text")
-        _utf8(object_id, "expected string object IDs and text")
+        if "\0" in object_id or len(_utf8(
+                object_id, "expected string object IDs and text")) > 4096:
+            raise ValueError("expected string object IDs and text")
         data = _utf8(text, "expected string object IDs and text")
         size += len(data)
         if len(data) > 1024**2 or size > 32 * 1024**2:
