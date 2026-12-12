@@ -851,8 +851,8 @@ mod tests {
     use chrono_tz::America::Los_Angeles;
 
     use super::{
-        CalendarDate, ExceptionType, GtfsFeedLimits, GtfsParseError, Schedule, ServiceCalendar,
-        StopTime, Trip, parse_gtfs_tables,
+        CalendarDate, ExceptionType, GtfsFeedLimits, GtfsParseError, Schedule, ScheduleError,
+        ServiceCalendar, StopTime, Trip, parse_gtfs_tables,
     };
 
     // Oracle: exact rows from the named synthetic fixture, not an output
