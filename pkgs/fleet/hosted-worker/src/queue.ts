@@ -47,6 +47,7 @@ import {
   type Json,
   type JsonObject,
 } from "./queue-validate.ts";
+import { FailClosed } from "./errors.ts";
 import {
   NO_DEP_PROBE,
   type DepObs,
@@ -2694,6 +2695,9 @@ async function verbDepRecheck(store: QueueStore, env: QueueEnv, req: Req): Promi
     });
   }
   const limit = intOr(req["limit"], 200);
+  if (limit < 0) {
+    throw new FailClosed(400, "invalid_query", "limit: a non-negative whole number");
+  }
   const now = nowIso(env);
   // Bounded due scan in the store (#17168), never an allTasks load.
   const { rows: due } = await store.listTasksPage({

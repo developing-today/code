@@ -789,6 +789,28 @@ test("cancel is idempotent and terminal rows answer unchanged", async () => {
   assert.equal(missing["exit"], 5);
 });
 
+test("dep-recheck rejects negative limits before scanning and preserves bounded defaults", async () => {
+  const { store } = setup();
+  const calls: number[] = [];
+  const listTasksPage = store.listTasksPage.bind(store);
+  store.listTasksPage = async (options) => {
+    calls.push(options.limit);
+    return await listTasksPage(options);
+  };
+
+  const negative = await verb(store, nativeEnv(), "dep-recheck", { limit: -1 });
+  assert.equal(negative["exit"], 4);
+  assert.equal(calls.length, 0);
+
+  const omitted = await verb(store, nativeEnv(), "dep-recheck", {});
+  assert.equal(omitted["ok"], true);
+  assert.deepEqual(calls, [200]);
+
+  const positive = await verb(store, nativeEnv(), "dep-recheck", { limit: 1 });
+  assert.equal(positive["ok"], true);
+  assert.deepEqual(calls, [200, 1]);
+});
+
 test("block with a task dep rechecks through the store and unblocks when the dep lands", async () => {
   const { store } = setup();
   const depEnq = await enqueue(store, nativeEnv(), triagePacket(555));
