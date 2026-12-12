@@ -2314,3 +2314,94 @@ surface = "interface:cli"
 task = "mark a miss after the browser review and export the fixture card at box 0 due on day 2"
 revision = "0c58e7941ef1cfb4b72c6f8468c0cc1edc4a9da9"
 run = "https://github.com/dezren39/fleet/actions/runs/49033490734"
+
+[[receipt]]
+app = "bricks"
+surface = "host:roc-web-wasm"
+task = "Chromium player, pause the clock and step once, watching the displayed time advance by exactly one"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "burrow"
+surface = "host:roc-web-wasm"
+task = "Chromium player, dig east twice, south once and walk east, then verify three cleared cells"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "cells"
+surface = "host:roc-web-wasm"
+task = "Chromium player, step once and read generation 1"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "chess"
+surface = "host:roc-web-wasm"
+task = "Chromium player, select seat two and confirm the records identify p2"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "chip8"
+surface = "host:roc-web-wasm"
+task = "Chromium player, advance one frame and check nine cycles with V0 equal to 5"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "colony"
+surface = "host:roc-web-wasm"
+task = "Chromium player, mine east, walk west and deposit a unit of ore in storage"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "connect-four"
+surface = "host:roc-web-wasm"
+task = "Chromium player, play column 3 by click, check X at cell 38 and play a second move by keyboard"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "instagram"
+surface = "host:roc-web-wasm"
+task = "Chromium player, enter the Garden caption on a local media item and inspect the guest record"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "orbit"
+surface = "host:roc-web-wasm"
+task = "Chromium player, move right and fire, then check tick 1 and score 10"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "tic-tac-toe"
+surface = "host:roc-web-wasm"
+task = "Chromium player, play cells 0, 3, 1, 4 and 2 and see X win"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "timers"
+surface = "host:roc-web-wasm"
+task = "Chromium player, start a one-second tea timer and wait for one recorded ring"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "twitter"
+surface = "host:roc-web-wasm"
+task = "Chromium player, submit Good day through the local form and check the latest post"
+revision = "b7bf7a3e77f0a4861232d009e41c809b2408d638"
+run = "https://github.com/dezren39/fleet/actions/runs/49039683062"
+
+[[receipt]]
+app = "loomdeep"
+surface = "host:roc-web-wasm"
+task = "Chromium player, click First day in the classic player and confirm Day 1 and the Next day action"
+revision = "cb6de375b80a54a2415595a9168b1aa8d85d9ab5"
+run = "https://github.com/dezren39/fleet/actions/runs/49038853798"
