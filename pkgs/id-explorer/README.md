@@ -77,7 +77,7 @@ manifest data. The database stores one latest release per name.
 
 ### Community edition
 
-Private Explorer and the optional community edition have separate
+Private Explorer and the [public community store](https://id-launchpad.developing-today.workers.dev/try/store/) have separate
 catalogs. Private releases and grants stay in Explorer. The community
 Worker has no container binding. Anyone can browse, launch and download
 in that edition. Choose **Sign in** to create a passkey or use an existing
@@ -86,12 +86,10 @@ email recovery. To use an existing Ed25519 ID, sign the exact challenge
 with your own signer and supply the public ID and signature in hex.
 Never enter a private key. Sessions last seven days or until sign-out.
 
-The release workflow defaults to Access-only. With repository variable
-`ID_LAUNCHPAD_MODE=public` it provisions `id-launchpad-releases` if
+The release workflow provisions `id-launchpad-releases` if
 needed, deploys the separate `id-launchpad` Worker, then binds the
 Explorer owner's **Manage public store** view to its catalog. The
-owner can hide and restore community listings. Keep this setting in
-place while R2 releases are live. Removing bindings prevents access to
+owner can hide and restore community listings. Removing bindings prevents access to
 those downloads and does not delete the data or stop the public Worker.
 The bucket must stay private. Public transfers and storage can incur
 Cloudflare usage charges.
