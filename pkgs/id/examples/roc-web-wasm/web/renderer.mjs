@@ -648,26 +648,29 @@ function firstChildTagged(el, tag) {
 }
 
 /**
- * Give every tree branch's `<details>` a key made of its position and label
- * path, so a rebuilt view can find the branch it replaces.
+ * Give every tree branch's `<details>` a key made of its containing tree's
+ * structural path and branch position/label, so rebuilt roots cannot collide.
  */
 function assignTreeKeys(el, prefix) {
-  let index = 0;
+  let branchIndex = 0;
+  let childIndex = 0;
   for (const child of el?.childNodes ?? []) {
     if (child?.nodeType !== 1) continue;
-    if (child.classList?.contains("sem-tree-item")) {
+    const childPath = `${prefix}/child:${childIndex++}`;
+    if (child.classList?.contains("sem-tree")) {
+      assignTreeKeys(child, `${childPath}/tree`);
+    } else if (child.classList?.contains("sem-tree-item")) {
       const details = firstChildTagged(child, "DETAILS");
       const label = details
         ? (firstChildTagged(details, "SUMMARY")?.textContent ?? "")
         : child.textContent;
-      const key = `${prefix}/${index}:${label}`;
-      index++;
+      const key = `${prefix}/branch:${branchIndex++}:${label}`;
       if (details) {
         details.dataset.treeKey = key;
         assignTreeKeys(firstChildTagged(details, "UL"), key);
       }
     } else {
-      assignTreeKeys(child, prefix);
+      assignTreeKeys(child, childPath);
     }
   }
 }

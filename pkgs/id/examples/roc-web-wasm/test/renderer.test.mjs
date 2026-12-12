@@ -1606,6 +1606,63 @@ test("semantic/2: parseView accepts version 2 and the six new kinds render nativ
   }
 });
 
+test("semantic/2: identical branches in separate trees keep independent reader expansion", () => {
+  const doc = {
+    kind: "semantic",
+    version: 2,
+    root: {
+      kind: "page",
+      children: [
+        {
+          kind: "tree",
+          children: [
+            {
+              kind: "tree-item",
+              attrs: { label: "shared", expanded: false },
+              children: [{ kind: "tree-item", attrs: { label: "first child" } }],
+            },
+          ],
+        },
+        {
+          kind: "tree",
+          children: [
+            {
+              kind: "tree-item",
+              attrs: { label: "shared", expanded: false },
+              children: [{ kind: "tree-item", attrs: { label: "second child" } }],
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const { container } = makeContainer();
+  renderSemantic(container, doc);
+
+  const trees = container.querySelectorAll(".sem-tree");
+  const branch = (tree) => tree.querySelector(".sem-tree-item");
+  const details = (tree) => branch(tree).querySelector("details");
+  details(trees[0]).setAttribute("open", "");
+  details(trees[0]).dispatchEvent({ type: "toggle" });
+  assert.equal(branch(trees[0]).getAttribute("aria-expanded"), "true");
+
+  // An unrelated page update must restore each branch by its containing tree
+  // path, not let the second root overwrite the first in a Map.
+  const updatedDoc = {
+    ...doc,
+    root: {
+      ...doc.root,
+      children: [...doc.root.children, { kind: "text", text: "unrelated update" }],
+    },
+  };
+  renderSemantic(container, updatedDoc);
+  const rerenderedTrees = container.querySelectorAll(".sem-tree");
+  assert.equal(details(rerenderedTrees[0]).hasAttribute("open"), true);
+  assert.equal(branch(rerenderedTrees[0]).getAttribute("aria-expanded"), "true");
+  assert.equal(details(rerenderedTrees[1]).hasAttribute("open"), false);
+  assert.equal(branch(rerenderedTrees[1]).getAttribute("aria-expanded"), "false");
+});
+
 test("renderScreen: invalid and no-op style spans do not mask overlapping subsequent valid spans", () => {
   const { container } = makeContainer();
   renderScreen(container, {
