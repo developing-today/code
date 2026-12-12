@@ -27,6 +27,10 @@ The optional `roc` feature shares the [Rust guest adapter](../roc-egui/src/guest
 
 Use `--plan` for repeatable offline measurements and `--wasm` for interactive steering. The guest clock runs independently of the playback length, so omit `--ticks` with Wasm. The window does not yet feed observed crowding back to Roc. See [the adaptive policy experiment](https://github.com/developing-today/code/issues/22779).
 
+![The native flight at tick 140 with all 10,000 birds drawn and the parallel backend selected](evidence/roc-window.jpg)
+
+[Captured on Fleet](https://github.com/dezren39/fleet/actions/runs/48912183832/job/150430129725) under Linux with software OpenGL. Keyboard input switched hosts, selected flight modes, paused and stepped. The paused frame shows the display refresh estimate. Use the headless timings below for movement throughput.
+
 ## Compare and replay
 
 ```sh
