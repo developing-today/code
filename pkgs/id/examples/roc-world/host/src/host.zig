@@ -31,9 +31,21 @@ var last_crash: [4096]u8 = undefined;
 var last_crash_len: usize = 0;
 
 const PLAZA_ABI_VERSION: u32 = 1;
+const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
+const PLAZA_STATE_CODEC_VERSION: u32 = 1;
 
 export fn plaza_abi_version() u32 {
     return PLAZA_ABI_VERSION;
+}
+
+/// `roc-v1`, the compiler dialect recorded by the guest/library profile.
+export fn plaza_compiler_dialect_version() u32 {
+    return PLAZA_COMPILER_DIALECT_VERSION;
+}
+
+/// `utf8-text-v1`, the codec used by `plaza_snapshot` and `plaza_restore`.
+export fn plaza_state_codec_version() u32 {
+    return PLAZA_STATE_CODEC_VERSION;
 }
 
 fn hostCrashed(bytes: [*]const u8, len: usize) callconv(.c) void {

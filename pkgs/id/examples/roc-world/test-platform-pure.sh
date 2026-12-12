@@ -236,6 +236,8 @@ const { pathToFileURL } = require("url");
 
   assert.strictEqual(ex.plaza_wants, undefined, "plaza_wants must not be exported");
   assert.strictEqual(ex.plaza_abi_version(), 1);
+  assert.strictEqual(ex.plaza_compiler_dialect_version(), 1);
+  assert.strictEqual(ex.plaza_state_codec_version(), 1);
 
   const readOut = (ptr) => {
     const len = ex.plaza_out_len();

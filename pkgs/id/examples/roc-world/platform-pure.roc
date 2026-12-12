@@ -35,6 +35,8 @@ platform ""
             output: Shared,
             exports: [
                 "plaza_abi_version",
+                "plaza_compiler_dialect_version",
+                "plaza_state_codec_version",
                 "plaza_alloc",
                 "plaza_free",
                 "plaza_init",
