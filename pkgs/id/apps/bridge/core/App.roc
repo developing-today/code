@@ -308,21 +308,28 @@ snapshot = |m| encode_json_safe(RocJson.Object([
 ]))
 
 restore : Str -> Model
-restore = |raw| match RocJson.decode(raw) {
-    Err(_) => init(0)
-    Ok(obj) => {
-        seed = json_u64_or(obj, "seed", 0)
-        viewer = json_str_or(obj, "viewer", "n")
-        if json_str_or(obj, "v", "") != "BRIDGE1" or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
-            init(0)
-        } else {
-            replayed = List.fold(json_array(obj, "auction_calls"), { model: init(seed), valid: Bool.True }, |acc, value| {
-                call = json_as_str(value)
-                acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
-                next = update(acting, 0, "bid ${call}")
-                { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
-            })
-            if replayed.valid { { ..replayed.model, viewer: viewer } } else { init(0) }
+restore = |raw| {
+    legacy_seed = parse_u64_or(raw, 0)
+    if legacy_seed > 0 {
+        init(legacy_seed)
+    } else {
+        match RocJson.decode(raw) {
+            Err(_) => init(0)
+            Ok(obj) => {
+                seed = json_u64_or(obj, "seed", 0)
+                viewer = json_str_or(obj, "viewer", "n")
+                if json_str_or(obj, "v", "") != "BRIDGE1" or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
+                    init(0)
+                } else {
+                    replayed = List.fold(json_array(obj, "auction_calls"), { model: init(seed), valid: Bool.True }, |acc, value| {
+                        call = json_as_str(value)
+                        acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
+                        next = update(acting, 0, "bid ${call}")
+                        { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
+                    })
+                    if replayed.valid { { ..replayed.model, viewer: viewer } } else { init(0) }
+                }
+            }
         }
     }
 }
@@ -376,9 +383,13 @@ expect sha256_hex(Str.to_utf8("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361
 expect {
     original = init(31)
     restored = restore(snapshot(original))
+    legacy = restore("31")
     restored.deck == original.deck
     and restored.commitment == original.commitment
     and restored.hands == original.hands
+    and legacy.deck == original.deck
+    and legacy.commitment == original.commitment
+    and legacy.hands == original.hands
 }
 bytes_to_str : List(U8) -> Str
 bytes_to_str = |bytes| match Str.from_utf8(bytes) {
