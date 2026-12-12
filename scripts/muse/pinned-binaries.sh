@@ -342,11 +342,22 @@ stage() {
   }
   parent=$(dirname "$STAGE_DIR")
   mkdir -p "$parent"
-  STAGING_DIR=$(mktemp -d "$parent/.pinned-binaries-stage.XXXXXX")
+  # || STAGING_DIR="" keeps the guard reachable under set -e. An empty
+  # result must fail by name (#24180): derived paths would otherwise
+  # anchor at the filesystem root (/.pinned-binaries-download.*, /<bin>).
+  STAGING_DIR=$(mktemp -d "$parent/.pinned-binaries-stage.XXXXXX") || STAGING_DIR=""
+  if [ -z "$STAGING_DIR" ] || [ ! -d "$STAGING_DIR" ]; then
+    echo "pinned-binaries: mktemp -d failed creating the staging directory under $parent; refusing to stage through an empty path" >&2
+    return 1
+  fi
   trap 'rm -rf "${STAGING_DIR:-}"' EXIT
   while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
     [ "$version" != "-" ] || continue
-    archive=$(mktemp "$STAGING_DIR/.pinned-binaries-download.XXXXXX")
+    archive=$(mktemp "$STAGING_DIR/.pinned-binaries-download.XXXXXX") || archive=""
+    if [ -z "$archive" ] || [ ! -f "$archive" ]; then
+      echo "pinned-binaries: mktemp failed creating the download temp file for $binary; refusing to download through an empty path" >&2
+      return 1
+    fi
     if ! curl --fail --silent --show-error --location --retry 4 --retry-delay 2 \
       -o "$archive" "$url"; then
       rm -f "$archive"
