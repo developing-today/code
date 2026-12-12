@@ -4596,12 +4596,12 @@ unblocks = "programme sequencing"
 [[idea]]
 id = "IDEA-0327"
 title = "Related path links in hash metadata"
-statement = "A hash should be able to point at related paths via links carried in `hash.metadata`, without a separate index (#9114)."
+statement = "The sidecar supports canonical related path links per #9114; #13801 landed typed validation and preserves explicit dangling targets."
 area = "platform-and-language"
 kind = "proposal"
 size = "S"
 tier = 3
-status = "open-issue"
+status = "landed"
 sources = ["pkgs/id/book/design/foundations.md"]
 depends_on = "content addressing, metadata model"
 unblocks = "graph navigation, knowledge-layer links"
