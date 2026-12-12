@@ -221,6 +221,12 @@ class PropertyGraph(unittest.TestCase):
             {**base, "returns": [("a", 123)]},
             {**base, "returns": [("a", "f" * 129)]},
             {**base, "returns": [("a",)]},
+            # #23564: surrogates refuse with ValueError, not a leaked
+            # UnicodeEncodeError (its subclass) from byte-length checks.
+            {**base, "left": "a\ud800"}, {**base, "relation": "r\ud800"},
+            {**base, "filters": [("a", "f\ud800", "x")]},
+            {**base, "filters": [("a", "id", "v\ud800")]},
+            {**base, "returns": [("a", "f\ud800")]},
         ]
         for kwargs in bad:
             with self.subTest(kwargs=kwargs):
@@ -245,6 +251,11 @@ class PropertyGraph(unittest.TestCase):
         for bad_reverse in ["yes", 1, None]:
             with self.assertRaises(ValueError):
                 candidates(Pattern(**base), bad_reverse)
+        # Exact-message oracle: a leaked UnicodeEncodeError would not match.
+        with self.assertRaisesRegex(ValueError, "three distinct variables"):
+            match(self.c, Pattern(**{**base, "left": "a\ud800"}))
+        with self.assertRaisesRegex(ValueError, "boolean, safe integer"):
+            match(self.c, Pattern(**{**base, "filters": [("a", "id", "v\ud800")]}))
 
     def test_copy_exact_and_placement_boundaries(self):
         # Oracle: a stream returning more than requested, text blocks, or

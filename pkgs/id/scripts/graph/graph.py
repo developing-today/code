@@ -90,13 +90,19 @@ def parser():
 
 
 def load(path, limit):
-    if type(limit) is not int or limit < 0:
+    if type(limit) is not int or not 0 <= limit <= 1 << 30:
         raise ValueError("expected a non-negative integer limit")
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError("expected a file path")
     path = os.fspath(path)
-    if not isinstance(path, str) or not path or "\x00" in path:
+    # Boundary: surrogate/overlong paths leaked UnicodeEncodeError or
+    # OSError from open instead of failing closed.
+    if not isinstance(path, str) or not path or "\x00" in path or len(path) > 4096:
         raise ValueError("expected a non-empty file path")
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a non-empty file path") from None
     with Path(path).open("rb") as src:
         data = src.read(limit + 1)
     if len(data) > limit:

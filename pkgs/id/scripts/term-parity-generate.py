@@ -30,6 +30,30 @@ def refuse(message: str) -> None:
     raise SystemExit(f"term-parity-generate: {message}")
 
 
+def _object_no_duplicates(pairs: list) -> dict:
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            refuse(f"duplicate JSON key in fixtures: {key!r}")
+        obj[key] = value
+    return obj
+
+
+def load_fixtures(path: str):
+    # Malformed fixtures must refuse cleanly, never traceback: duplicate
+    # keys are ambiguous (json.load would silently keep the last), and
+    # unreadable / non-UTF-8 / non-JSON / deeply nested input is a
+    # fixture defect, not a generator crash.
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh, object_pairs_hook=_object_no_duplicates)
+    except SystemExit:
+        raise
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError,
+            RecursionError) as exc:
+        refuse(f"cannot read fixtures {path}: {exc}")
+
+
 def require_int(value, field: str, low: int, high: int) -> int:
     # Fixture numbers are spliced into generated Roc code; only a plain
     # bounded int may pass (bool is an int subclass and is refused).
@@ -42,8 +66,14 @@ def roc_str(value: str) -> str:
     if not isinstance(value, str):
         refuse(f"expected a string fixture value, found {type(value).__name__}")
     out = []
-    for ch in value:
+    for index, ch in enumerate(value):
         code = ord(ch)
+        if ch == "$" and value[index + 1 : index + 2] in ("{", "("):
+            # Roc string interpolation (${...} in this codebase's dialect):
+            # a literal ${ in fixture data must not splice an expression
+            # into the generated expect.
+            out.append("\\u(24)")
+            continue
         if 0xD800 <= code <= 0xDFFF:
             refuse("fixture string contains a lone surrogate")
         if ch == "\\":
@@ -93,10 +123,13 @@ def main() -> None:
     if len(sys.argv) != 4:
         raise SystemExit("usage: term-parity-generate.py FIXTURES_JSON TERM_ROC OUTPUT_ROC")
     fixtures_path, term_path, out_path = sys.argv[1:4]
-    with open(fixtures_path, encoding="utf-8") as fh:
-        corpus = json.load(fh)
-    if not isinstance(corpus, dict) or not isinstance(corpus.get("cases"), list):
-        refuse("fixtures must be an object carrying a cases list")
+    corpus = load_fixtures(fixtures_path)
+    if not isinstance(corpus, dict) or not isinstance(corpus.get("cases"), list) \
+            or not set(corpus) <= {"cases", "comment"}:
+        refuse("fixtures must be an object carrying a cases list "
+               "and no keys besides comment")
+    if "comment" in corpus and not isinstance(corpus["comment"], str):
+        refuse(f"comment must be a string: {corpus['comment']!r}")
     cases = corpus["cases"]
     if len(cases) < MIN_CASES:
         raise SystemExit(
@@ -105,8 +138,14 @@ def main() -> None:
         )
     lines = []
     for case in cases:
-        if not isinstance(case, dict) or not {"width", "height", "prev", "next", "paint", "full"} <= set(case):
-            refuse(f"case must carry width/height/prev/next/paint/full: {case!r}")
+        if not isinstance(case, dict) \
+                or not {"width", "height", "prev", "next", "paint", "full"} <= set(case) \
+                or not set(case) <= {"name", "width", "height", "prev", "next",
+                                     "paint", "full", "next_width", "next_height"}:
+            refuse(f"case must carry width/height/prev/next/paint/full "
+                   f"and no keys besides name/next_width/next_height: {case!r}")
+        if "name" in case and not isinstance(case["name"], str):
+            refuse(f"case name must be a string: {case['name']!r}")
         prev = frame_expr(case["width"], case["height"], case["prev"])
         next_frame = frame_expr(
             case.get("next_width", case["width"]),
@@ -119,13 +158,16 @@ def main() -> None:
         lines.append(
             f"expect Term.paint_primary_full({next_frame}) == {roc_str(case['full'])}"
         )
-    with open(term_path, encoding="utf-8") as fh:
-        source = fh.read()
-    with open(out_path, "w", encoding="utf-8") as fh:
-        fh.write(source)
-        fh.write("\n# --- generated parity expects: paint-primary fixtures (#14936) ---\n")
-        fh.write("\n".join(lines))
-        fh.write("\n")
+    try:
+        with open(term_path, encoding="utf-8") as fh:
+            source = fh.read()
+        with open(out_path, "w", encoding="utf-8") as fh:
+            fh.write(source)
+            fh.write("\n# --- generated parity expects: paint-primary fixtures (#14936) ---\n")
+            fh.write("\n".join(lines))
+            fh.write("\n")
+    except (OSError, UnicodeDecodeError) as exc:
+        refuse(f"cannot read/write Roc source: {exc}")
     print(f"term-parity-generate: {len(cases)} cases -> {out_path}")
 
 

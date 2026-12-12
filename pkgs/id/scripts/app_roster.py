@@ -29,6 +29,9 @@ APPS_ROOT = ID_ROOT / "apps"
 ROSTER_PATH = ID_ROOT / "book/reference/app-roster.md"
 RECEIPTS_PATH = ID_ROOT / "book/reference/app-receipts.toml"
 APP_ID = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+HOST = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+MODULE_HASH = re.compile(r"^[0-9a-fA-F]{32,128}$")
+REVISION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/+-]*$")
 
 
 class RosterError(ValueError):
@@ -83,6 +86,8 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
     if not isinstance(manifest_paths, (list, tuple)):
         raise RosterError("expected a list of manifest paths")
     manifest_paths = [_path(path, "manifest") for path in manifest_paths]
+    if not apps_root.is_dir():
+        raise RosterError(f"apps root is not an existing directory: {apps_root}")
     root = apps_root.resolve()
     rows: list[dict[str, object]] = []
     seen: dict[str, Path] = {}
@@ -93,6 +98,8 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
         resolved_folder = folder.resolve()
         if not resolved_folder.is_relative_to(root):
             raise RosterError(f"{manifest_path}: app folder resolves outside {apps_root}")
+        if not manifest_path.resolve().is_relative_to(root):
+            raise RosterError(f"{manifest_path}: manifest resolves outside {apps_root}")
 
         try:
             contents = manifest_path.read_bytes()
@@ -123,19 +130,33 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
         seen[app_id] = manifest_path
 
         program = manifest.get("program")
-        if isinstance(program, dict) and isinstance(program.get("source"), str):
+        if isinstance(program, dict) and "source" in program:
             source = program["source"]
-        elif isinstance(program, dict) and isinstance(program.get("module_hash"), str):
-            source = f"module hash `{program['module_hash']}`"
+            if (
+                not isinstance(source, str)
+                or not source.strip()
+                or source != source.strip()
+                or not source.isprintable()
+            ):
+                raise RosterError(f"{manifest_path}: program.source must be a printable string")
+        elif isinstance(program, dict) and "module_hash" in program:
+            module_hash = program["module_hash"]
+            if not isinstance(module_hash, str) or not MODULE_HASH.fullmatch(module_hash):
+                raise RosterError(f"{manifest_path}: program.module_hash must be a hex digest")
+            source = f"module hash `{module_hash}`"
         else:
             source = "not declared"
 
         platforms = manifest.get("platforms")
         supported = platforms.get("supported", []) if isinstance(platforms, dict) else []
-        if not isinstance(supported, list) or not all(
-            isinstance(host, str) and host for host in supported
+        if (
+            not isinstance(supported, list)
+            or not all(isinstance(host, str) and HOST.fullmatch(host) for host in supported)
+            or len(set(supported)) != len(supported)
         ):
-            raise RosterError(f"{manifest_path}: platforms.supported must be a list of strings")
+            raise RosterError(
+                f"{manifest_path}: platforms.supported must be unique host names"
+            )
 
         interfaces = manifest.get("interfaces", {})
         if not isinstance(interfaces, dict) or not all(
@@ -162,12 +183,30 @@ def scan_apps(apps_root: Path) -> tuple[list[dict[str, object]], str]:
 
 
 def _cell(value: str) -> str:
-    return value.replace("|", "\\|").replace("\n", " ").strip()
+    # A cell value must not break out of its table cell or code span, or
+    # inject raw HTML into the generated roster.
+    return (
+        value.replace("\r", " ")
+        .replace("\n", " ")
+        .replace("`", "\\`")
+        .replace("|", "\\|")
+        .replace("<", "&lt;")
+        .strip()
+    )
+
+
+def _revision(revision: object) -> str:
+    if not isinstance(revision, str) or not REVISION.fullmatch(revision):
+        raise RosterError("expected a revision token")
+    return revision
 
 
 def _str_list(value: object, name: str) -> list[str]:
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise RosterError(f"expected a list of strings for {name}")
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item and item == item.strip()
+        for item in value
+    ):
+        raise RosterError(f"expected a list of non-empty strings for {name}")
     return value
 
 
@@ -189,10 +228,9 @@ def _rows(rows: object, fields: tuple[str, ...]) -> list[dict[str, object]]:
 def render_roster(rows: list[dict[str, object]], revision: str) -> str:
     """Render one deterministic Markdown reference from the manifest rows."""
     _rows(rows, ("hosts",))
-    if not isinstance(revision, str) or not all(
-        isinstance(row.get("source"), str) for row in rows
-    ):
-        raise RosterError("expected a string revision and row sources")
+    _revision(revision)
+    if not all(isinstance(row.get("source"), str) for row in rows):
+        raise RosterError("expected row sources")
     lines = [
         "# Current packaged app roster",
         "",
@@ -232,8 +270,7 @@ def diff_rosters(expected: str, actual: str) -> str:
 def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> dict:
     """Intersect exact declarations. Neither interface names nor hosts imply each other."""
     _rows(rows, ("hosts", "interfaces"))
-    if not isinstance(revision, str):
-        raise RosterError("expected a string revision")
+    _revision(revision)
     required_hosts = set(_str_list(hosts, "hosts"))
     required_interfaces = set(_str_list(interfaces, "interfaces"))
     matches = [
