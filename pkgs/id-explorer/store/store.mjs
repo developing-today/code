@@ -1,3 +1,4 @@
+import { withTarget } from "../community/target.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
@@ -21,7 +22,7 @@ function button(label, action, id, cls) {
 }
 function link(label, url) {
   const a = el("a",label);
-  a.href = community && url.startsWith("?") ? url+"&community=1" : url;
+  a.href = url.startsWith("?") ? withTarget(community ? url+"&community=1" : url) : url;
   a.target = "_blank";
   a.rel = "noopener noreferrer";
   return a;
@@ -165,7 +166,7 @@ function show() {
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
   if (community) url.searchParams.set("community","1");
-  history.replaceState(null,"",url);
+  history.replaceState(null,"",withTarget(url.href));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
@@ -312,7 +313,7 @@ async function launch(x,shard) {
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
-  if (local) frame.src = x.launch;
+  if (local) frame.src = withTarget(x.launch);
   else {
     external.replaceChildren("You are opening a publisher’s site. End this launcher session when you finish.");
     if (x.launch) {

@@ -15,6 +15,68 @@ not a static site — Pages cannot host it.
   a browser UI — never a copy of, or a window into, any operator's
   node data.
 
+## Public graph
+
+[Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=irc),
+[Forum](https://id-launchpad.developing-today.workers.dev/try/player/?app=phpbb)
+and [Connections](https://id-launchpad.developing-today.workers.dev/try/graph/)
+share a public graph. Read as a guest. Sign in at the store to post under
+your Launchpad ID. Use the **Public discussion** composer to publish. The
+app's local input and records stay local. Switch rooms with `?room=your-room`.
+For example, add `&room=books` to the chat link. Room names use 1–48 lower-case
+ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
+
+The player uses the app ID by default and the platform examples use their
+profile ID. Explicit peer, iroh, DNS, server or graph targets disable the
+hosted fallback. These need their own transport in the native host. The
+offline edition and private Explorer do not mount the public reader.
+For native use see the [portable client](../id/scripts/graph/README.md).
+
+### Read API
+
+Discover the endpoint at [/.well-known/id-graph](https://id-launchpad.developing-today.workers.dev/.well-known/id-graph).
+Use GET on `/try/graph/api`. Omit credentials on cross-origin reads.
+List results contain `items`, a descending `next` cursor and an optional
+signed-in `viewer`. Pass the cursor as `before` with the same query. The
+default page has 25 items, up to 50 with `limit`. IDs include the entire
+`content/raw-blake3-256.` prefix and 64 lowercase hex digits.
+
+| Query | Result |
+| --- | --- |
+| `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time |
+| `?id=ID` | Single descriptor or collection card |
+| `?blob=FILE_ID` | Verified content download using the file descriptor ID |
+| `?hash=CONTENT_ID` | File descriptors naming the same bytes |
+| `?node=ID&direction=both` | Adjacent links, optionally just `in` or `out`. Symmetric links appear in both directions |
+| `?subject=ID` | Typed properties, including properties of links |
+| `?member=ID` | Collections containing the object |
+| `?pack=ROOT&full=0` | Canonical references. Use `full=1` to require all source bytes |
+
+### Publishing and operations
+
+Same-origin POST with a Launchpad session accepts JSON containing `room`,
+`text`, a unique `nonce` (use a UUID) and optional `replyTo` in the same room.
+Retry the identical request to get the same ID. Reply links point from child
+to parent. POST binary `application/octet-stream` packs to `?room=connections`.
+The server returns `{id}`. Reference packs include labels, annotations,
+property values and source hints. They can resolve to content already public
+under the same hash. Do not include private material. Publication is public
+and append-only. This release has no end-user deletion or moderation UI.
+
+The public Worker uses dedicated GRAPH D1 and GRAPH_BLOBS R2 bindings.
+Wrangler provisions these on initial deploy. Never repoint either binding at
+Explorer storage. Schema creation is idempotent. Anonymous reads bypass the
+account actor. Check the deployed version, discovery document, a room read
+and the Workers bindings after release. Roll back the Worker version without
+dropping either data store. Preserve both bindings on subsequent deploys.
+
+Provisional ceilings are 30 attempts per publisher per minute, 32 KiB of
+UTF-8 per message and 250 objects / 8 MiB per pack. Payloads over 4 KiB
+move to R2. These are request limits, not an aggregate storage budget.
+Track D1 rows and R2 bytes, failed uploads and abuse before raising them.
+See the [design record](../../doc/2026-12-12T07-00-00Z_architecture_public_graph/2026-12-12T07-00-00Z_architecture_public_graph.md)
+for private tenants, replication, recovery and Turso tradeoffs.
+
 ## Launchpad
 
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
