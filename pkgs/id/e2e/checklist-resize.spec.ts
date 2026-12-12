@@ -69,6 +69,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   const first = page;
   const second = await context.newPage();
 
+  await first.setViewportSize({ width: 1280, height: 1600 });
   await first.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
   await expectWasmReady(first);
   await expectChecklistReady(first);
