@@ -73,6 +73,11 @@ def verify(binary, root):
     rows = [{"s": proof}]
     check(json.loads(native("match", pattern)) == rows, "textual join")
     check(json.loads(native("query", data=json.dumps(statement).encode())) == rows, "structured join")
+    for var, identifier in (("a", a), ("b", b), ("e", e), ("s", proof), ("r", shared)):
+        anchored = pattern.replace("WHERE", f"WHERE {var}.id='{identifier}' AND")
+        check(json.loads(native("match", anchored)) == rows, "indexed anchor " + var)
+    unknown = pattern.replace("WHERE", f"WHERE a.id='{cid(b'unknown')}' AND")
+    check(json.loads(native("match", unknown)) == [], "empty anchored query")
     pure_query = {**snapshot, "query": statement}
     check(json.loads(invoke("graph", "eval", data=json.dumps(pure_query).encode()))["rows"] == rows,
           "pure and host query disagreement")

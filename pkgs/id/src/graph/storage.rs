@@ -116,7 +116,53 @@ impl GraphStore {
 
     /// Query a bounded snapshot without changing it.
     pub fn query(&self, request: &Value) -> Result<Value> {
-        super::query::query(&self.snapshot()?, request)
+        let Some(scope) = super::query::neighborhood(request)? else {
+            return super::query::query(&self.snapshot()?, request);
+        };
+        // The grammar guarantees a connected pattern. After n expansions
+        // every possible binding lies in this neighborhood. Include the
+        // edge ID in the frontier so links to links are traversable.
+        let mut incident = self.db.prepare(
+            "SELECT id, json_extract(CAST(descriptor AS TEXT), '$.from'),
+                        json_extract(CAST(descriptor AS TEXT), '$.to')
+             FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
+             AND id=?1
+             UNION ALL
+             SELECT id, json_extract(CAST(descriptor AS TEXT), '$.from'),
+                        json_extract(CAST(descriptor AS TEXT), '$.to')
+             FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
+             AND json_extract(CAST(descriptor AS TEXT), '$.from')=?1
+             UNION ALL
+             SELECT id, json_extract(CAST(descriptor AS TEXT), '$.from'),
+                        json_extract(CAST(descriptor AS TEXT), '$.to')
+             FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
+             AND json_extract(CAST(descriptor AS TEXT), '$.to')=?1",
+        )?;
+        let mut seen = BTreeSet::new();
+        let mut edges = BTreeSet::new();
+        let mut frontier = vec![scope.anchor];
+        let mut visits = 0;
+        for _ in 0..scope.hops {
+            let mut next = Vec::new();
+            for id in frontier {
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let mut rows = incident.query([id])?;
+                while let Some(row) = rows.next()? {
+                    visits += 1;
+                    ensure!(visits <= 100_000, "graph neighborhood work limit");
+                    let edge: String = row.get(0)?;
+                    if edges.insert(edge.clone()) {
+                        next.extend([edge, row.get(1)?, row.get(2)?]);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        let roots: Vec<_> = edges.into_iter().collect();
+        let objects = self.dependencies(&roots, false, false, &scope.keys)?;
+        super::query::query(&objects, request)
     }
 
     /// Inspect one ID and all its direct assertions in key and ID order.
@@ -158,6 +204,18 @@ impl GraphStore {
             keys.len() <= 32 && (!properties || keys.is_empty()),
             "bad property policy"
         );
+        let objects = self.dependencies(roots, aliases, properties, keys)?;
+        // The same pure selection rules are the final authority on what leaves.
+        super::query::select(&objects, roots, aliases, properties, keys)
+    }
+
+    fn dependencies(
+        &self,
+        roots: &[String],
+        aliases: bool,
+        properties: bool,
+        keys: &[String],
+    ) -> Result<Objects> {
         let mut queue: VecDeque<_> = roots.iter().cloned().collect();
         let mut seen = BTreeSet::new();
         let mut objects = Objects::new();
@@ -213,8 +271,7 @@ impl GraphStore {
             }
             objects.insert(id, obj);
         }
-        // The same pure selection rules are the final authority on what leaves.
-        super::query::select(&objects, roots, aliases, properties, keys)
+        Ok(objects)
     }
 
     /// Commit one app proposal atomically, returning an ID for each operation.
@@ -283,7 +340,7 @@ impl GraphStore {
                      WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
                      AND json_extract(CAST(descriptor AS TEXT), '$.hash')=?1
                      AND json_extract(CAST(descriptor AS TEXT), '$.size') != ?2)",
-                    params![hash, size],
+                    params![hash, i64::try_from(size)?],
                     |row| row.get(0),
                 )?;
                 ensure!(!conflict, "inconsistent content sizes");
@@ -333,7 +390,7 @@ impl GraphStore {
     /// Fill an existing file reference without adding another descriptor.
     pub fn hydrate(&mut self, hash: &str, path: &Path) -> Result<()> {
         digest(hash)?;
-        let size: u64 = self
+        let size: i64 = self
             .db
             .query_row(
                 "SELECT json_extract(CAST(descriptor AS TEXT), '$.size') FROM objects
@@ -344,7 +401,7 @@ impl GraphStore {
             )
             .context("unknown content reference")?;
         let mut src = regular(path)?;
-        let (_, tmp) = self.stage(&mut src, size, Some(hash))?;
+        let (_, tmp) = self.stage(&mut src, u64::try_from(size)?, Some(hash))?;
         ensure!(src.read(&mut [0])? == 0, "wrong content length");
         self.merge(
             &Objects::new(),

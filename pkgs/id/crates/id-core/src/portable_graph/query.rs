@@ -441,6 +441,33 @@ impl<'a> Search<'a> {
     }
 }
 
+/// Upper bound on the connected neighborhood needed by a bound query.
+/// A link is incident to its own ID as well as both of its endpoints.
+#[derive(Debug)]
+pub struct Neighborhood {
+    /// One known variable value in the connected pattern.
+    pub anchor: String,
+    /// Maximum number of link expansions.
+    pub hops: usize,
+    /// Assertion keys that might be consulted by a predicate.
+    pub keys: Vec<String>,
+}
+
+/// Validate the query before storage access. With no bound ID the host
+/// must supply its full authorized snapshot.
+pub fn neighborhood(value: &Value) -> Result<Option<Neighborhood>> {
+    let request = Request::parse(value)?;
+    Ok(request.bind.values().next().map(|id| Neighborhood {
+        anchor: id.clone(),
+        hops: request.hops.len(),
+        keys: request
+            .filters
+            .iter()
+            .map(|p| p.key.strip_prefix("prop:").unwrap_or(&p.key).to_owned())
+            .collect(),
+    }))
+}
+
 /// Validate the request produced by the textual parser before any I/O.
 pub(super) fn validate_query(value: &Value) -> Result<()> {
     Request::parse(value).map(drop)
