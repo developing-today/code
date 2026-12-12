@@ -68,6 +68,21 @@ class ReceiptTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "duplicate receipt key"):
                 MODULE.loads(encoded)
 
+    def test_validate_refuses_surrogate_host_and_process_id(self):
+        for mutate in (
+            lambda d: d.update(host="\ud800host"),
+            lambda d: d["cells"][0]["processes"][0].update(id="\ud800"),
+        ):
+            data = fixture()
+            mutate(data)
+            with self.assertRaises(ValueError):
+                MODULE.validate(data)
+
+    def test_loads_refuses_surrogates_and_deep_nesting(self):
+        for bad in (b'{"x":"\\ud800"}', b"[" * 10000 + b"]" * 10000):
+            with self.assertRaises(ValueError):
+                MODULE.loads(bad)
+
     def test_loads_accepts_a_valid_receipt(self):
         encoded = json.dumps(fixture()).encode()
         self.assertEqual(MODULE.validate(MODULE.loads(encoded)), (12, 60))

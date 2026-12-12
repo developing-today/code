@@ -85,7 +85,19 @@ class NamespaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve(policy, ALICE, name, visible)
 
-
+    def test_unbounded_policy_and_visible_refused(self):
+        # Boundary: owners/bindings/visible caps fail closed.
+        owners = {f"{i:064x}": [] for i in range(1025)}
+        with self.assertRaises(ValueError):
+            resolve(owners, ALICE, "chat", {FIRST})
+        bindings = {f"n{i}": FIRST for i in range(4097)}
+        with self.assertRaises(ValueError):
+            resolve({ALICE: [{"layer": "apps", "bindings": bindings}]},
+                    ALICE, "chat", {FIRST})
+        visible = {"content/raw-blake3-256." + f"{i:064x}"
+                   for i in range(100001)}
+        with self.assertRaises(ValueError):
+            resolve({}, ALICE, "chat", visible)
 class NamespaceBoundTests(unittest.TestCase):
     """Oracle (#23585): outer containers capped before iterating."""
 
