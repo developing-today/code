@@ -51,7 +51,19 @@ if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
 fi
 
 LIMIT=2500
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    echo "check-production-line-limit: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 
 # A ROOT that is not a directory containing pkgs/ cannot be the
 # tree this guard certifies: every scanned root below is skipped

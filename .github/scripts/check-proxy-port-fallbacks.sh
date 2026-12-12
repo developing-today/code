@@ -88,7 +88,15 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "check-proxy-port-fallbacks: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 nix_file="$repo_root/home/common/default.nix"
 config_file="$repo_root/.opencode/opencode.jsonc"
 

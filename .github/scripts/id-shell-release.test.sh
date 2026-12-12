@@ -70,4 +70,17 @@ if output=$(GRADLE_VERSION='../../etc' bash "$release" --plan id-android-shell a
 fi
 grep -Fq 'GRADLE_VERSION must be a dotted numeric version' <<<"$output"
 
+# Symlink anchor (#23967): invoking a symlinked copy must read the
+# script tree's manifest, not the decoy tree's (absent there).
+tmp="$(mktemp -d)"
+[[ -n $tmp && -d $tmp ]]
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/real/.github/scripts" "$tmp/real/pkgs/id/crates/id-tui-shell" "$tmp/decoy/.github/scripts"
+cp "$release" "$tmp/real/.github/scripts/id-shell-release.sh"
+printf '[package]\nversion = "%s"\n' "$version" >"$tmp/real/pkgs/id/crates/id-tui-shell/Cargo.toml"
+ln -s "$tmp/real/.github/scripts/id-shell-release.sh" "$tmp/decoy/.github/scripts/id-shell-release.sh"
+actual=$(bash "$tmp/decoy/.github/scripts/id-shell-release.sh" --plan id-tui-shell linux-x86_64)
+[[ $actual == "$expected" ]]
+echo "pass: symlinked invocation reads the script tree, not the decoy tree"
+
 echo "id-shell-release plan oracle passed"

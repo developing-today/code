@@ -149,6 +149,17 @@ else
   note_fail "restored contents-only grant should pass"
 fi
 
+# Symlink anchor (#23967): invoking a symlinked copy with no ROOT must
+# check the script's own fixture tree, not the decoy tree.
+mkdir -p "$FIX/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$CHECK" "$FIX/.github/scripts/check-fleet-static-release.sh"
+ln -s "$FIX/.github/scripts/check-fleet-static-release.sh" "$TMP/decoy/.github/scripts/check-fleet-static-release.sh"
+if bash "$TMP/decoy/.github/scripts/check-fleet-static-release.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-static-release.test: $failures failure(s)"
   exit 1

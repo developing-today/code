@@ -347,4 +347,17 @@ if [ "$(id -u)" -ne 0 ]; then
   echo "pass: unreadable source file refused by name"
 fi
 
+# Symlink anchor (#23967): invoking a symlinked copy with no REPO_ROOT
+# must scan the script's own tree (pkgs/id + pkgs/fleet defaults), not
+# the decoy tree.
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$SCRIPT" "$TMP/real/.github/scripts/check-rust-module-reach.sh"
+for pkg in id fleet; do
+  put "$TMP/real/pkgs/$pkg/a/Cargo.toml" <<<"[package]"
+  put "$TMP/real/pkgs/$pkg/a/src/lib.rs" <<<"pub fn f() {}"
+done
+ln -s "$TMP/real/.github/scripts/check-rust-module-reach.sh" "$TMP/decoy/.github/scripts/check-rust-module-reach.sh"
+bash "$TMP/decoy/.github/scripts/check-rust-module-reach.sh" >/dev/null
+echo "pass: symlinked invocation scans the script tree, not the decoy tree"
+
 echo "check-rust-module-reach: all contract tests passed"
