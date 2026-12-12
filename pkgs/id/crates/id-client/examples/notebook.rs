@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
+use id_client::journal::JournalTraffic;
 use id_client::{ClientJournal, JournalMode, JournalPlan, JournalUpdate};
 use id_events::event_store::sync::ALPN;
 use id_events::event_sync::{EventSyncProtocol, open_gate};
@@ -272,10 +273,13 @@ async fn run(interactive: bool, restart: bool) -> Result<()> {
         mode: JournalMode::Automatic(addr(&peer)),
     };
     let mut previous_wakes = 0;
+    let mut before_restart = JournalTraffic::default();
     let running = if restart {
         // Finish the old exchange before saving. Neither destination can
         // receive this edit until the replacement supervisor starts.
         previous_wakes = session.stop().await?;
+        before_restart = client.journal.traffic().await;
+        ensure!(before_restart.connections >= 2);
         None
     } else {
         session
@@ -296,6 +300,7 @@ async fn run(interactive: bool, restart: bool) -> Result<()> {
         drop(client);
         let reopened = Instant::now();
         client = Notebook::open(&root, &author)?;
+        ensure!(client.journal.traffic().await == JournalTraffic::default());
         // The first local event creates this dedicated journal's only note.
         // Reconstruct the selection and check the actual bytes before dialing.
         let pending = client.journal.unsynchronized().await?;
@@ -376,8 +381,16 @@ async fn run(interactive: bool, restart: bool) -> Result<()> {
         copied,
         previous_wakes + repeat.timer_wakes
     );
-    println!("Repeated sync transferred zero events. Demo files are temporary.");
     session.stop().await?;
+    let totals = client.journal.traffic().await;
+    ensure!(totals.connections >= 3 && totals.sent_bytes > 0 && totals.received_bytes > 0);
+    println!(
+        "Dialer sampled {} QUIC connections. UDP payload bytes sent {}, received {}.",
+        before_restart.connections.saturating_add(totals.connections),
+        before_restart.sent_bytes.saturating_add(totals.sent_bytes),
+        before_restart.received_bytes.saturating_add(totals.received_bytes)
+    );
+    println!("Repeated sync transferred zero events. Demo files are temporary.");
     restored_router.shutdown().await?;
     peer_router.shutdown().await?;
     Ok(())

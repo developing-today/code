@@ -14,11 +14,12 @@ cd "$(dirname "$script_path")/.."
 python3 -I scripts/app_roster.py --check
 python3 ../id-explorer/catalog.py --check
 node --test examples/roc-web-wasm/test/midway-controls.test.mjs
-for app in faultline switchback tide-lines lantern-karts emberhold bellhop-peak prism-quay drift-salvage cairn; do
+games=$(node --input-type=module -e 'import {midway} from "./examples/roc-web-wasm/web/midway.mjs"; console.log([...midway.keys()].join("\n"))')
+while read -r app; do
   printf '\n=== %s\n' "$app"
   roc test "apps/$app/program/main.roc"
   for host in web program stdio; do
     bash "apps/$app/$host/build.sh"
   done
-done
+done <<< "$games"
 node examples/roc-web-wasm/test/midway.mjs

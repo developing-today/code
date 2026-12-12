@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { midway, gameKey, gamepadEdges } from "../web/midway.mjs";
 
 test("oracle: every labeled touch control is also a legal keyboard command",()=>{
-  assert.equal(midway.size,9);
+  assert.equal(midway.size,15);
   for (const [,game] of midway) {
     assert.ok(game.hint && game.keys.length);
     for (const [key,label] of game.keys) {
@@ -16,7 +16,7 @@ test("oracle: every labeled touch control is also a legal keyboard command",()=>
     ["a","w","s","d","x","x",null]);
 });
 
-test("oracle: press edges fire once, each standard kart controller owns distinct keys",()=>{
+test("oracle: press edges fire once, each standard race controller owns distinct keys",()=>{
   const pad = button=>({mapping:"standard",buttons:{[button]:{pressed:true}}});
   const devices = [null,pad(14),pad(0)];
   const first = gamepadEdges(devices,new Set(),true);

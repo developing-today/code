@@ -1,0 +1,42 @@
+# Cistern Keep
+
+Feed four districts for twelve nights. The aqueduct runs dry after night eight. A full town needs five units of water per night, and each district needs five units of its own to last through the drought.
+
+## Play
+
+| Key | Action |
+| --- | --- |
+| w a s d | Select a gate on the two-by-two map |
+| x | Toggle the selected gate |
+| z | Commit the settings and advance one night |
+| reset | Restart with the same festival schedule |
+
+Brackets mark the selected gate. A **v** lets water through and a **-** shuts it off. The numbers by each district preview the delivery and the draw for the upcoming night. Each tilde on the gauge is one stored unit. Gate settings persist until you change them. Move and toggle as often as you like before committing.
+
+The game starts with four units in each tank and an empty basin. Each night resolves in this order.
+
+1. Rain adds eight units on odd nights and four on even nights through night eight. No rain falls after that.
+2. The distributor passes up to six units. Divide that amount equally among open gates, rounding down. Each tank holds nine units. Water that cannot fit or divide evenly stays in the basin.
+3. The basin can carry two units into tomorrow. The rest spills.
+4. Each district draws one unit. The district hosting the festival draws two instead. The festival moves clockwise, starting at the Port in seed zero. The seed shifts its starting point by up to three districts. The first missed payment ends the game. An empty tank is safe if it covered tonight's draw.
+
+**Opening tip** — On the first night, compare opening all four gates with opening three. Four gates carry one unit each. Three carry two each and leave exactly two in the basin for the next light rain.
+
+## Replay and scoring
+
+Send each character separately for this seed-zero route. The resting gate moves clockwise ahead of the festival. Balances are in map order, Mill, Port, Hall, Farm.
+
+| Nights | Keys | Stored at the end | Basin |
+| --- | --- | --- | --- |
+| 1 | `dxsxaxwz` | 3, 4, 5, 5 | 2 |
+| 2–4 | `xdxzxsxzxaxz` | 5, 5, 5, 5 | 0 |
+| 5–8 | `xwxzxdxzxsxzxaxz` | 6, 6, 6, 6 | 0 |
+| 9–12 | `zzzz` | 1, 1, 1, 1 | 0 |
+
+Each resolved night earns ten points. Surviving earns another 100 plus one per remaining unit. This route earns 224 points. The water ledger balances the initial 16 plus 48 from rain against 60 drawn, zero spilled and four remaining.
+
+## Host contract
+
+The pure Roc program takes one order at a time and uses no timers. All players in a shared world operate the same gate panel. Hosts serialize their inputs. Records include water balances, the gate mask, the first district to go dry and a completion result for the keeper. Outcomes are `in_progress`, `dry` and `survived`.
+
+A C1 save contains the festival offset, cursor, two decimal digits per night's gate mask and the pending mask. Set bits 1, 2, 4 and 8 open the Mill, Port, Hall and Farm respectively. Saves are at most 30 ASCII bytes. Restore replays the committed settings and checks for an exact re-encoding. Bad saves fall back to seed zero.
