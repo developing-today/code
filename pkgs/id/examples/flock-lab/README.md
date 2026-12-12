@@ -12,6 +12,22 @@ cargo run --locked --release --features live -- --live --birds 10000 --ticks 256
 
 Press **1** for Bevy, **2** for hecs, **3** for packed or **4** for parallel. **Space** pauses. **Right** steps once while paused. **R** returns to the seed. **Esc** closes the window. It aims for 30 logical ticks per second, catches up at most four at a time, and loops the selected policy. Resizing and redraws leave the simulation clock independent. To bound drawing costs the window renders at most 24,000 stable IDs. The simulator moves every bird.
 
+## Change engines while flying
+
+Tap or click a numbered engine in the control strip or use the number keys. **Flat** is serial packed storage. **Par** runs packed motion in parallel. Add `ID_FLOCK_HANDOFF=prepared` to the launch command to prepare a spare engine in the background. The default `sync` path still constructs the destination on the display thread.
+
+Watch the highlighted owner and the tick readout. The latest destination replaces any outstanding selection. Pick the highlighted owner to cancel. The pilot and controls stay on the current engine until the copy at a completed tick. Reset cancels the request. No movement or user command runs on the background worker.
+
+The optional path estimates extra space as 4 MiB plus 192 bytes per bird and compares it to `ID_FLOCK_EXTRA_MIB` (default 256). This estimates admission cost only. The actual high-water mark includes the renderer, allocator and source. A preparation that takes more than eight simulation ticks or 750 ms leaves the original engine active. A slow allocation can finish and retire after refusal. Try a zero allowance to see the refusal without allocating a spare.
+
+To compare the paths in a window after building the Wasm guest, run the following once each with `sync` and `prepared` at 10000, 100000 and 1000000 birds.
+
+```sh
+ID_FLOCK_TRACE=1 ID_FLOCK_HANDOFF=prepared cargo run --release --locked --features roc,cpu -- --live --workers 4 --backend packed --birds 10000 --wasm ../flock-roc/web/flock.wasm
+```
+
+The trace requests each of the twelve directed changes once. It exercises button coordinates, pauses, resizes and issues steering presets with feedback enabled. Each unpaused frame advances one tick to keep the scripts comparable. Times run to the next Macroquad frame return, including render and swap. Input times start at the frame that issues a preset. A switch frame is the interval ending with the new owner. Request latency includes intervening frames. Physical input delivery and display scan-out need separate tests. Peak Linux RSS is sampled before replaying every command on a serial reference and comparing every position and velocity.
+
 ## Steer the flight with the actual Roc guest
 
 For live steering, build the [same browser module](../flock-roc/web/main.roc) with the pinned Roc and Zig tools, then open the window. From this directory on Linux x86-64 with the tools in the [Roc verification script](../flock-roc/verify.sh) available, run
