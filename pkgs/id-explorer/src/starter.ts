@@ -42,8 +42,8 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   // Static host MIME tables differ on .mjs across releases.
   if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
-  if (result.ok && ["/try/everyday.download", "/try/midway.download"].includes(url.pathname)) {
-    const name = url.pathname === "/try/midway.download" ? "Midway" : "Everyday";
+  if (result.ok && ["/try/everyday.download", "/try/midway.download", "/try/tables.download"].includes(url.pathname)) {
+    const name = url.pathname === "/try/midway.download" ? "Midway" : url.pathname === "/try/tables.download" ? "Tables" : "Everyday";
     headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
   }

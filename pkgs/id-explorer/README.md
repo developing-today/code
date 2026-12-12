@@ -130,7 +130,7 @@ show **Save & move** instead. Both types appear in **Saved in this browser**
 in the directory. Midway games keep their own slots.
 
 The release build reads every packaged ID app manifest. It fails if a
-browser target is missing. The two calculators share one downloadable
+browser target is missing. The eight calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
 the session on this device. Atlas Notes uses a sample collection and
 Meeting Planner uses local calendar data. They do not connect to a private
@@ -227,7 +227,7 @@ start the container.
 - **Trip Cost** estimates fuel for a drive in miles and US gallons, then shares the cost to the cent.
 - **Shift Hours** totals repeated shifts, including overnight work and unpaid breaks. It uses clock time without daylight saving adjustments.
 - **Paint Plan** rounds up to whole cans after accounting for coats and extra coverage.
-- **[Table Workshop](https://id-launchpad.developing-today.workers.dev/try/tables/)** previews delimited text, filters rows, chooses columns, removes duplicates and exports CSV or JSON locally. [Limits and file formats](tables/README.md).
+- **[Table Workshop](https://id-launchpad.developing-today.workers.dev/try/tables/)** previews delimited text, filters rows, chooses columns, removes duplicates and exports CSV or JSON locally. [Download the standalone HTML file](https://id-launchpad.developing-today.workers.dev/try/tables.download) to work offline. [Limits and file formats](tables/README.md).
 - **Compare copies** opens a sample automatically. Open one or two ID bridge
   exports to compare signed changes and recover cited files. Choose **Missing
   from A** and download the selection. On the other device open the original

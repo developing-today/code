@@ -49,6 +49,18 @@ test("oracle: only allowlisted humans can publish and only the owner curates",as
   assert.equal(x.downloads,1);
   assert.equal(x.sha256,"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 });
+test("the bundled Workshop download points to the offline file", async t=>{
+  const db = catalogDb();
+  t.after(db.close);
+  const actor = await storeActor("issuer/subject",owner,owner);
+  const res = await storeResponse(new Request(origin+"/try/store/api",{
+    method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({op:"download",id:"table-workshop"}),
+  }),db,actor,{fetch:req=>new Response(new URL(req.url).pathname)});
+  assert.equal(res.status,200);
+  assert.equal(await res.text(),"/try/tables.download");
+  assert.match(res.headers.get("content-disposition"), /ID-Tables\.html$/);
+});
+
 test("oracle: manifest limits, server targets and HTTPS links are enforced at the host",()=>{
   const listing = {...input,namespace:"g-art"};
   for (const extra of [{image:"data:,x"},{video:"file:///x"},{launch:"javascript:0"},

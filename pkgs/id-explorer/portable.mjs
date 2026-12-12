@@ -28,11 +28,29 @@ const page = (await read("index.html", "utf8"))
   .replace('<script type="module" src="./app.mjs"></script>', "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Everyday apps</strong>Offline edition</header>")
   .replace(/<nav class="utilities"[^>]*>[\s\S]*?<\/nav\s*>/, "")
+  .replace(/<p id="inspect-csv">[\s\S]*?<\/p>/, "")
   .replace(/<noscript\s*>[\s\S]*?<\/noscript\s*>/, "<noscript>Enable JavaScript to use this file.</noscript>")
   .replace(/<section aria-labelledby="explore">[\s\S]*?<\/section>/, "")
   .replace("</body>", () => "<script>" + bundle.outputFiles[0].text + "</script></body>");
 if (/\b(?:href|src)="(?!#)/.test(page)) throw new Error("Unexpected external link in offline edition");
 await writeFile(join(dir, "everyday.download"), page);
+
+// Table Workshop is also distributed as one self-contained file. It
+// includes the bundled sample and local parser, never imported user data.
+const tableBundle = await build({
+  entryPoints: [join(dir, "tables/app.mjs")], format:"iife", bundle:true, minify:true, write:false,
+});
+const tableCss = await read("tables/workshop.css", "utf8");
+const workshop = (await read("tables/index.html", "utf8"))
+  .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Table Workshop</strong>Offline edition</header>")
+  .replace(/<p id="get-offline">[\s\S]*?<\/p>/, "")
+  .replace('<link rel="stylesheet" href="./workshop.css" />', () =>
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
+    "<style>" + tableCss + "</style>")
+  .replace('<script type="module" src="./app.mjs"></script>', "")
+  .replace("</body>", () => "<script>" + tableBundle.outputFiles[0].text + "</script></body>");
+if (/\b(?:href|src)="(?!#)/.test(workshop)) throw new Error("Unexpected external link in offline workshop");
+await writeFile(join(dir,"tables.download"),workshop);
 
 // Use the staged player and its exact compiled game set. No third-party
 // catalog entries, identity code, live rooms or external URLs travel with it.

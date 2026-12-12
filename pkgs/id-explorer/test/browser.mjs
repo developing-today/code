@@ -34,7 +34,22 @@ try {
     await page.click("#pin");
     await page.getByRole("button",{name:"Use inputs from Option 1"}).click();
     await page.locator("#result").getByText("Buy 3 cans").waitFor();
+    await page.setInputFiles("#file", { name:"drive.json",mimeType:"application/json",buffer:Buffer.from(
+      JSON.stringify({version:1,app:"trip-cost",miles:"600",mpg:"30",fuel:"3.5",travelers:"2"})) });
+    await page.locator("#result").getByText("Fuel cost: $70.00").waitFor({ timeout:8000 });
+    assert.equal(await page.inputValue("[name=miles]"),"600");
     assert.equal(await page.locator("a[href]:not([href^='#'])").count(),0);
+    await page.click("#pin");
+    const [download] = await Promise.all([page.waitForEvent("download"),page.click("#export-options")]);
+    const tableFile = dir+"/Tables.html";
+    await copyFile("built/try/tables.download",tableFile);
+    await page.goto(pathToFileURL(tableFile).href);
+    assert.equal(await page.locator("a[href],link[href],script[src]").count(),0);
+    await page.setInputFiles("#file",{name:"trip.csv",mimeType:"text/csv",buffer:await readFile(await download.path())});
+    await page.click("#apply");
+    await page.locator("#workshop tbody tr").filter({hasText:"70.00"}).waitFor({timeout:8000});
+    const [json] = await Promise.all([page.waitForEvent("download"),page.click("#json")]);
+    assert.match(await readFile(await json.path(),"utf8"), /Fuel cost: \$70\.00/);
     await page.close();
     console.log("Verified all eight calculators in a disconnected file");
   } finally {
@@ -46,7 +61,7 @@ try {
     const errors = [];
     page.on("pageerror", err => errors.push(err.message));
     page.on("console", msg => { if (msg.type() === "error") console.warn(msg.text()); });
-    await page.route("**/*", async route => {
+    await page.context().route("**/*", async route => {
       const url = route.request().url();
       if (!url.startsWith("https://id.test/try/")) {
         errors.push(url);
@@ -126,7 +141,7 @@ try {
     }
     await page.fill('[name="unpaid"]',"465");
     await page.click("#shift-hours .primary");
-    await output.getByText(/shorter than the shift/).waitFor();
+    await output.filter({hasText:/shorter than the shift/}).waitFor();
     assert.ok(await page.isDisabled("#pin"));
     await page.click("#load");
     await output.getByText("Total: 29 h 0 min (29.00 hours)").waitFor();
@@ -150,18 +165,23 @@ try {
     assert.equal(await page.inputValue('[name="miles"]'),"300");
     const [sheet] = await Promise.all([page.waitForEvent("download"),page.click("#export-options")]);
     assert.equal(sheet.suggestedFilename(),"trip-cost-comparison.csv");
-    await page.getByRole("button",{name:"Remove Option 2"}).click();
-    assert.equal(await page.locator("#options article").count(),1);
-    await page.click('nav a[href="./tables/"]');
-    await page.setInputFiles("#file",{name:sheet.suggestedFilename(),mimeType:"text/csv",buffer:await readFile(await sheet.path())});
-    await page.click("#apply");
-    const rows = page.locator("#workshop table tbody tr");
+    const [workshop] = await Promise.all([
+      page.context().waitForEvent("page"), page.click("#inspect-csv a")
+    ]);
+    workshop.setDefaultTimeout(8000);
+    await workshop.setInputFiles("#file",{name:sheet.suggestedFilename(),mimeType:"text/csv",buffer:await readFile(await sheet.path())});
+    await workshop.click("#apply");
+    const rows = workshop.locator("#workshop table tbody tr");
     await rows.first().waitFor();
     assert.equal(await rows.count(),2);
-    await page.fill("#find","70.00");
+    await workshop.fill("#find","70.00");
     assert.equal(await rows.count(),1);
     assert.match(await rows.first().innerText(),/Option 2/);
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    assert.ok(await workshop.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    await workshop.close();
+    assert.equal(await page.locator("#options article").count(),2);
+    await page.getByRole("button",{name:"Remove Option 2"}).click();
+    assert.equal(await page.locator("#options article").count(),1);
     console.log("Verified comparison CSV handoff at width",width);
     await page.goto("https://id.test/try/");
     await page.click('nav a[href="./peers/"]');

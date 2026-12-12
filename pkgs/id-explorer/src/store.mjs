@@ -6,7 +6,7 @@ import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleS
 const seeds = [
   ["flight", "Flight Recorder", "Follow a bird through a flock. Scrub through a sample or explore your own recording.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], null],
   ...tools.map(t=>[t.id,t.title,t.description,"/try/#"+t.id,t.audience,["WebAssembly"],"/try/everyday.download"]),
-  ["table-workshop", "Table Workshop", "Open a CSV or TSV, find rows, choose columns and remove duplicates. Export a clean CSV or JSON on this device.", "/try/tables/", "People working with spreadsheets", [], null],
+  ["table-workshop", "Table Workshop", "Open a CSV or TSV, find rows, choose columns and remove duplicates. Export a clean CSV or JSON on this device.", "/try/tables/", "People working with spreadsheets", [], "/try/tables.download"],
   ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
@@ -16,7 +16,9 @@ const seeds = [
   optional: asset === "/try/everyday.download" ? ["Local storage"] : [],
   degraded: asset === "/try/everyday.download" ? "Without storage, use JSON files to save your work." : "",
   topology:"local", shards:1, capacity:1, version:"Bundled", featured:i === 0,
-  image:"", video:"", pages:[], asset, filename:asset ? id === "web-wasm" ? "runtime.mjs" : "ID-Everyday.html" : null
+  image:"", video:"", pages:[], asset, filename: {
+    "/try/tables.download":"ID-Tables.html", "/try/everyday.download":"ID-Everyday.html", "/try/runtime.mjs":"runtime.mjs",
+  }[asset] ?? null
 })).concat(bundled);
 
 function check(ok, message, status = 400) {
