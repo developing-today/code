@@ -144,7 +144,12 @@ import { addConsoleShortcut } from "./console-gate.ts";
 import type { Source } from "./source.ts";
 import { boardJsonBody, boardJsonViewBody } from "./board-json.ts";
 import { computeFlowAnalytics } from "./flow-analytics.ts";
-import { buildEscalationTicker, startSnapshotIngestion, startSloSampler } from "./server-schedulers.ts";
+import {
+  buildEscalationTicker,
+  startSnapshotIngestion,
+  startSloSampler,
+  startWeeklyItemHistoryCapture,
+} from "./server-schedulers.ts";
 import { FORECAST_CONTRACT_VERSION } from "./forecast-contract.ts";
 import {
   cfg,
@@ -2313,6 +2318,20 @@ if (cfg.source === "live") {
 // wiring) live in ./server-schedulers.ts (#19013 S3); server.ts
 // starts each of them once here, in boot order.
 startSnapshotIngestion(source.ingestSnapshots);
+
+// #23272: capture the Project pool at the durable coverage anchor on
+// startup and each feed interval. The existing coverage anchor rotates
+// weekly; repeated passes are idempotent by anchor and retry failed writes.
+if (cfg.source === "live") {
+  startWeeklyItemHistoryCapture(async () => {
+    const [pool, census, poolAvailable] = await Promise.all([
+      source.projects().catch(() => [] as ProjectPoolItem[]),
+      source.coverageCensus ? source.coverageCensus().catch(() => null) : Promise.resolve(null),
+      source.projectsAvailable ? source.projectsAvailable().catch(() => false) : Promise.resolve(true),
+    ]);
+    await coverageSnapshot(census, pool, poolAvailable);
+  });
+}
 
 // The hot-list consumer is a server-owned writer just like snapshot
 // ingestion: it runs immediately on startup and then periodically, never

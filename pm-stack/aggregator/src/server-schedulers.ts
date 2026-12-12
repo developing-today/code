@@ -15,6 +15,49 @@ import type { healthContext, sloSummaries } from "./server-contexts.ts";
 
 type IngestSnapshotsFn = (typeof source)["ingestSnapshots"];
 
+export interface WeeklyItemHistoryCaptureRuntime {
+  runNow(): Promise<void>;
+  stop(): void;
+}
+
+/** Capture the active coverage anchor at startup and on the feed cadence. */
+export function startWeeklyItemHistoryCapture(
+  capture: () => Promise<void>,
+  options: {
+    setInterval?: (callback: () => void, delayMs: number) => ReturnType<typeof setInterval>;
+    clearInterval?: (timer: ReturnType<typeof setInterval>) => void;
+  } = {},
+): WeeklyItemHistoryCaptureRuntime {
+  const intervalMs = 5 * 60_000;
+  const setTimer =
+    options.setInterval ??
+    ((callback, delayMs) => {
+      const timer = setInterval(callback, delayMs);
+      timer.unref?.();
+      return timer;
+    });
+  const clearTimer = options.clearInterval ?? clearInterval;
+  let inFlight: Promise<void> | null = null;
+  const runNow = (): Promise<void> => {
+    if (inFlight) return inFlight;
+    inFlight = (async () => {
+      try {
+        await capture();
+      } catch (error) {
+        console.error(
+          `[item-history] WARNING: scheduled weekly capture failed; it will retry next pass: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      } finally {
+        inFlight = null;
+      }
+    })();
+    return inFlight;
+  };
+  const timer = setTimer(() => void runNow(), intervalMs);
+  void runNow();
+  return { runNow, stop: () => clearTimer(timer) };
+}
+
 export function startSnapshotIngestion(ingestSnapshotsFn: IngestSnapshotsFn): void {
   // Collector feeds are replaced on a ~5-minute cadence. Land their
   // snapshot records from a server-owned writer tick rather than from

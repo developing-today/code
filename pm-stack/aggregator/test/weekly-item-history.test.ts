@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ItemHistoryStore } from "../src/item-history.ts";
 import { persistWeeklyItemHistory } from "../src/weekly-item-history.ts";
+import { startWeeklyItemHistoryCapture } from "../src/server-schedulers.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
 
 const W1 = "2026-10-05T00:00:00.000Z";
@@ -106,5 +107,41 @@ describe("persistWeeklyItemHistory", () => {
     expect(await persistWeeklyItemHistory(retryingStore, input)).toBe(true);
     expect(await persistWeeklyItemHistory(retryingStore, input)).toBe(false);
     expect((await history.readAll()).map((cutoff) => cutoff.cutoffAt)).toEqual([W1]);
+  });
+
+  test("the scheduled startup pass persists the weekly cutoff and retries failed passes", async () => {
+    const history = await store();
+    let scheduledTick: (() => void) | undefined;
+    let intervalMs = 0;
+    let failOnce = true;
+    let calls = 0;
+    const timer = {} as ReturnType<typeof setInterval>;
+    const runtime = startWeeklyItemHistoryCapture(
+      async () => {
+        calls += 1;
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("temporary source failure");
+        }
+        await persistWeeklyItemHistory(history, input);
+      },
+      {
+        setInterval: (callback, delayMs) => {
+          scheduledTick = callback;
+          intervalMs = delayMs;
+          return timer;
+        },
+        clearInterval: (stopped) => expect(stopped).toBe(timer),
+      },
+    );
+
+    await runtime.runNow();
+    expect(calls).toBe(1);
+    expect(intervalMs).toBe(5 * 60_000);
+    scheduledTick?.();
+    await runtime.runNow();
+    expect(calls).toBe(2);
+    expect((await history.readAll()).map((cutoff) => cutoff.cutoffAt)).toEqual([W1]);
+    runtime.stop();
   });
 });
