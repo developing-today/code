@@ -6,6 +6,14 @@
 # Oracle: malformed TMPDIR and malformed roc pin each exit 1 with the
 # named diagnostic, before any network access (curl is stubbed).
 set -u
+
+# Caller-set git redirection variables would retarget every fixture
+# git call below at the caller's repository instead of the hermetic
+# temp fixture (#24162, the #23879 pattern). Explicit redirected-env
+# cases set GIT_DIR inline for the subprocess under test, so this
+# top-level unset does not affect them.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d "${TMPDIR:-/tmp}/godot-smoke-test.XXXXXXXX")"
 if [[ -z $work || ! -d $work ]]; then
