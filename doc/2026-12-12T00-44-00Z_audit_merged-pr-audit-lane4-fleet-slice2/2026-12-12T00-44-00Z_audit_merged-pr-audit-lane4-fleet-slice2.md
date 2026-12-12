@@ -6,7 +6,7 @@
 - **Umbrella:** [code#13871](https://github.com/developing-today/code/issues/13871)
 - **Repository audited:** [`dezren39/fleet`](https://github.com/dezren39/fleet)
 - **Census source:** exact PR set in task 28228, produced by set subtraction against earlier Lane 4 packets from the merged-PR census checked through `2026-12-11T23:58:12Z` at code main `be4985d6dd928891828083b64a484d5b963d2523`.
-- **Public ledger:** [code#13879 comment 7641548138](https://github.com/developing-today/code/issues/13879#issuecomment-7641548138); the post was made by the sanctioned `gh-post` helper through its developing.today GitHub App leg and read back from the API.
+- **Public ledger:** canonical [code#13879 comment 7641548138](https://github.com/developing-today/code/issues/13879#issuecomment-7641548138). The same 26-row ledger was accidentally posted a second time as [comment 7641818597](https://github.com/developing-today/code/issues/13879#issuecomment-7641818597); both were read back, each has the exact 26-row set, and the first is the canonical reference. No further ledger comment was posted. Both posts used the sanctioned `gh-post` helper's developing.today GitHub App leg.
 
 ## Brief (verbatim)
 
@@ -26,7 +26,17 @@
 - GitHub reads used `fleet gh api` only. Four independent read-only batches captured each full PR object/body, complete file list/patch, conversation and review-comment sets, linked spawning issue/comment records with comment counts, and relevant later-merged PR evidence.
 - PR changed-file counts and conversation-comment counts were checked against API metadata. Linked issue comment counts were checked against issue metadata; issues referenced only as later completion evidence were retained in raw captures.
 - Existing `audit:*` labels were absent on these packet PRs. The label set already existed in `dezren39/fleet`; exactly one verdict label was applied per PR via the Fleet GitHub API and read back. The final readback snapshot is in `supplements/label-readbacks/`.
+- The canonical #13879 ledger was posted by the `gh-post` GitHub App leg after its pre-post scan and read back via `fleet gh api`. A duplicate post was made accidentally; both readbacks are preserved as `supplements/tracking/ledger-comment-7641548138.json` and `supplements/tracking/ledger-comment-7641818597.json`.
 - No issue was reopened or closed, and no new gap/bug issue was filed. The partial remainder for #126 is already tracked by the still-open fleet#88; no duplicate was created.
+
+## Parallel evidence batches
+
+The read-only workers wrote disjoint raw captures and summaries on their own pushed branches; this record branch merged those commits:
+
+- Batch A, PRs #1/#114–#117/#120–#121 — `code-g/28228-audit-a` @ `c198fea60c0507fde305a323e198db556ef92f68`.
+- Batch B, PRs #123/#125–#126/#129/#131–#132 — `code-g/28228-audit-b` @ `34b14ed325f22252bbff5bf3ab215bb189d27aeb`.
+- Batch C, PRs #134–#139 — `code-g/28228-audit-c` @ `809ab0f2b3bd54a517006ec11fc93db21d43b8ca`.
+- Batch D, PRs #140–#143/#145–#146/#148 — `code-g/28228-audit-d` @ `7c914c2dc8a54301c27967caa97c586d8d8952c1`.
 - Tracker #13879 and umbrella #13871 were read live before acting. The active Lane 4 claims found there cover other repositories/slices, not these `dezren39/fleet` PR IDs.
 
 ## Results

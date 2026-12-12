@@ -14,10 +14,13 @@
   "tracker_ledger_readback": {
     "issue": 13879,
     "comment_id": 7641548138,
+    "duplicate_comment_id": 7641818597,
     "rows": 26,
     "unique_pr_ids": 26,
     "matched_packet_ids": true,
-    "link": "https://github.com/developing-today/code/issues/13879#issuecomment-7641548138"
+    "both_comments_have_exact_packet": true,
+    "canonical_link": "https://github.com/developing-today/code/issues/13879#issuecomment-7641548138",
+    "duplicate_link": "https://github.com/developing-today/code/issues/13879#issuecomment-7641818597"
   },
   "outcome_distribution": {
     "audit:complete": 9,
