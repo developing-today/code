@@ -189,6 +189,7 @@ async function exercise(browser, width) {
       ["roc-ssh","Browser example"],
       ["checklist","Save & move"],
       ["chess","Tap the board"],
+      ["cloud-cobbler","12 skies"],
       ["shutter-nine","Three local save slots"],
     ]) {
       await page.goto(home+"?id="+id);
@@ -198,8 +199,15 @@ async function exercise(browser, width) {
         assert.match(await guide.innerText(),/No network listener/);
         assert.equal(await page.locator(".runtimes").innerText(),"SSH");
       }
+      if (id==="cloud-cobbler") {
+        await page.locator("#detail .opening-board svg[aria-label^='Sky 1']").waitFor();
+      }
       if (id==="chess") {
         await page.locator("#detail .opening-board > *").waitFor();
+        const pieces=page.locator("#detail .opening-board .figure");
+        assert.equal(await pieces.count(),32);
+        const size=await pieces.first().boundingBox();
+        assert.ok(size.width>9 && size.width<45,JSON.stringify(size));
         assert.match(await guide.innerText(),/computer opponent/);
       }
       if (id==="shutter-nine") {

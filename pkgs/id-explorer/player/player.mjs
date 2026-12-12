@@ -5,6 +5,7 @@ import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { renderChecklist } from "./checklist.mjs";
+import { renderVault } from "./vault.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
@@ -76,6 +77,7 @@ const examples = {
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
+  "obsidian":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
   "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
   "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
   "lounge":"Change seats to join as another player. The local clock updates every five seconds.",
@@ -130,6 +132,7 @@ function controls(kind) {
     };
     return b;
   }));
+  if (id==="obsidian") $("line").hidden=true;
   const note = table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
@@ -384,7 +387,8 @@ function socialControls() {
 }
 function paint(preserve = false) {
   settle();
-  if (id==="checklist" && renderChecklist(surface,app,input,preserve)) {
+  if ((id==="checklist" && renderChecklist(surface,app,input,preserve)) ||
+      (id==="obsidian" && renderVault(surface,app,input,preserve))) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
     return "semantic";
@@ -578,8 +582,8 @@ function gameShelf(instantiate) {
   load.onclick = ()=>checkpoint(false);
 }
 
-// One explicit device save per app version. Only the Roc guest's snapshot
-// is serialized. Form drafts, the public discussion panel and publisher
+// One explicit device save per app version with the guest snapshot, seats
+// and board opponent. Form drafts, the public discussion panel and publisher
 // identity never enter the save. The Midway edition keeps its own slots.
 function localProgress(instantiate) {
   // Host-scheduled alarms and the launcher catalog are not guest state.
@@ -602,7 +606,7 @@ function localProgress(instantiate) {
   async function checkpoint(writing) {
     busy(true);
     try {
-      const value = writing ? {id,version:meta.version,player,seats:[...seated],state:app.snapshot()} : JSON.parse(stored);
+      const value = writing ? {id,version:meta.version,player,seats:[...seated],opponent:table?.mode(),state:app.snapshot()} : JSON.parse(stored);
       if (value?.id !== id || value.version !== meta.version ||
           !validSeat(value.player) || !Array.isArray(value.seats) ||
           value.seats.length > 4 || !value.seats.every(validSeat) ||
@@ -627,8 +631,9 @@ function localProgress(instantiate) {
           notice.textContent = "Saved for this session only. Browser storage is unavailable.";
         }
       } else {
-        const previous = {app,player,paused,seats:[...seated]};
+        const previous = {app,player,paused,seats:[...seated],opponent:table?.mode()};
         try {
+          table?.restoreMode(value.opponent);
           app = candidate;
           seated.clear();
           for (player of value.seats) join();
@@ -638,6 +643,7 @@ function localProgress(instantiate) {
           $("seat").value = String(player);
           notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
         } catch (error) {
+          table?.restoreMode(previous.opponent);
           ({app,player,paused} = previous);
           seated.clear();
           for (const seat of previous.seats) seated.add(seat);
@@ -832,7 +838,8 @@ $("pause").onclick = () => { cancelHold(); paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
-  if (e.key==="Shift" || game && !gameKey(e.key)) return;
+  // The vault interprets unstructured key input as a replacement note.
+  if (id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();

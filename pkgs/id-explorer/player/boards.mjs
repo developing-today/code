@@ -277,5 +277,11 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
     body.append(actions);
     surface.replaceChildren(body);
   }
-  return {draw,busy,cancel};
+  function restoreMode(value) {
+    cancel();
+    mode=opponent(id) && ["easy","tactical"].includes(value) ? value : "shared";
+    previous=undefined;
+    message="";
+  }
+  return {draw,busy,cancel,restoreMode,mode:()=>opponent(id)?mode:undefined};
 }

@@ -70,7 +70,7 @@ for (const {id} of games) {
   const guest = await WebWasmApp.instantiate(bytes,0n);
   openings[id] = id==="loomdeep" ? guest.records() : guest.view();
 }
-for (const {id} of catalog.filter(g=>boardGames.has(g.id))) {
+for (const {id} of catalog.filter(g=>boardGames.has(g.id) || g.id==='cloud-cobbler')) {
   const guest = await WebWasmApp.instantiate(await read("player/apps/"+id+"-web.wasm"),0n);
   openings[id] = guest.records();
 }

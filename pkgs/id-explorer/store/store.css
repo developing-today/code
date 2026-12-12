@@ -235,7 +235,7 @@ footer {
   border-radius: 8px;
   font-size: 32px;
 }
-.art b {
+.art > b {
   font:
     750 1em / 1 ui-monospace,
     monospace;
@@ -258,7 +258,7 @@ footer {
   width: 84%;
   transform: rotate(58deg);
 }
-.art svg,
+.art > svg,
 .art img {
   position: absolute;
   width: 100%;

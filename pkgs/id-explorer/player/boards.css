@@ -124,6 +124,8 @@
   @keyframes settle-piece {from{transform:translateY(-14%) scale(.91)}to{transform:none}}
   @keyframes flip-piece {from{transform:rotateY(135deg)}to{transform:none}}
 }
+/* Keep each hit target inside its own grid cell on narrow phones. */
+#surface .tabletop button {min-height:0;}
 [data-table] #surface {max-height:none;padding:10px;}
 [data-table] #keys button {flex:1 1 auto;padding:5px;}
 [data-table] #hint {font-size:.94rem;}

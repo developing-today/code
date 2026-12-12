@@ -508,6 +508,15 @@ async function exercise() {
     await tap(3);
     await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).plays===2);
     assert.equal(await page.inputValue(".board-mode"),"tactical");
+    const match=await records();
+    await page.tap("#save-local");
+    await page.waitForSelector("#load-local:enabled");
+    await open("connect-four");
+    await page.tap("#load-local");
+    await page.getByText("Progress restored.",{exact:true}).waitFor();
+    assert.deepEqual(await records(),match);
+    assert.equal(await page.inputValue(".board-mode"),"tactical");
+    await page.tap("#forget-local");
     await tap(2);
     await page.selectOption(".board-mode","shared");
     await page.waitForTimeout(450);
@@ -540,6 +549,9 @@ async function exercise() {
     console.log("Verified Reversi through the final move, Go scoring and Mancala bonus turn");
     await open("chess");
     assert.equal(await page.locator(".tabletop .figure").count(),32);
+    const first=await page.locator(".sq").nth(0).boundingBox();
+    const below=await page.locator(".sq").nth(8).boundingBox();
+    assert.ok(first.y+first.height<=below.y+1,"Phone squares overlap");
     await tap(52);
     assert.ok((await records()).choices.includes(36));
     await tap(36);
@@ -553,6 +565,36 @@ async function exercise() {
     await tap(40,33);
     assert.equal((await records()).plies,2);
     console.log("Verified chess computer reply and shared checkmate, checkers computer reply");
+  }
+  {
+    await open("obsidian");
+    const editor=page.locator('form[data-form-id="save_note"]');
+    const name=editor.locator('[name="name"]');
+    const body=editor.locator('[name="content"]');
+    const save=()=>editor.locator("button").first().tap();
+    const route="---\nseason: winter\n---\nPack for [[Trip]].\n✓";
+    await name.fill("List");
+    await body.fill(route);
+    await save();
+    await page.tap('[data-link="Trip"]');
+    assert.equal(await name.inputValue(),"Trip");
+    await body.fill("Buy train tickets");
+    await save();
+    await page.tap('[data-backlink="List"]');
+    assert.equal(await body.inputValue(),route);
+    await page.fill("#vault-search","tickets");
+    assert.ok(await page.isVisible('[data-note="Trip"]'));
+    assert.ok(!await page.isVisible('[data-note="List"]'));
+    await page.fill("#vault-search","");
+    const [file]=await Promise.all([page.waitForEvent("download"),page.tap("#vault-export")]);
+    assert.match(file.suggestedFilename(),/\.md$/i);
+    assert.equal(await readFile(await file.path(),"utf8"),route);
+    await page.tap("#vault-new");
+    assert.equal(await body.inputValue(),"");
+    await page.tap('[data-note="Trip"]');
+    assert.equal(await body.inputValue(),"Buy train tickets");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log("Verified linked notes, backlinks, full-text search and lossless Markdown export");
   }
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {

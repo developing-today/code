@@ -2,7 +2,7 @@ import { hasOverride, withTarget } from "../community/target.mjs";
 import { midway } from "../player/midway.mjs";
 import { portable } from "../player/saves.mjs";
 import { commandPad } from "../player/commands.mjs";
-import { boardGames, renderPreview } from "../player/boards.mjs";
+import { boardGames, boardHints, renderPreview } from "../player/boards.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
@@ -431,7 +431,7 @@ const statRows = x=>[["Downloads",x.downloads],["Users",x.users],["Active now",x
 async function preview(art,x) {
   if (x.namespace!=="id" || x.hidden || x.image) return;
   const game = midway.get(x.id);
-  if (!game && !boardGames.has(x.id)) return;
+  if (!game && !boardGames.has(x.id) && x.id!=="cloud-cobbler") return;
   try {
     const openings = (await import("../player/club/openings.mjs")).default;
     if (!art.isConnected || !Object.hasOwn(openings,x.id)) return;
@@ -440,6 +440,12 @@ async function preview(art,x) {
       const {thumbnail} = await import("../player/club/gallery.mjs");
       if (!art.isConnected) return;
       board = thumbnail(x.id,game,openings[x.id],2).querySelector("canvas");
+    } else if (x.id==="cloud-cobbler") {
+      const {renderCloud}=await import("../player/cloud.mjs");
+      if (!art.isConnected) return;
+      const sky=document.createElement("div");
+      renderCloud(sky,openings[x.id]);
+      board=sky.querySelector("svg");
     } else board = renderPreview(x.id,openings[x.id]);
     if (!board) return;
     art.classList.add("opening-board");
@@ -476,6 +482,10 @@ function launchGuide(x) {
   if (game?.mode) rows.push(["Play",game.mode+" · on this device"]);
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
     ? " · computer opponent available" : "")]);
+  if (board) rows.push(["First move",boardHints[x.id]]);
+  if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
+  if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
+  if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
   if (pad) rows.push(["Controls","Touch buttons or keyboard"]);
   if (game) rows.push(["Progress","Three local save slots · A, B and C"]);
   else if (portable.has(x.id)) rows.push(["Progress","Save & move · this browser or a file"]);
