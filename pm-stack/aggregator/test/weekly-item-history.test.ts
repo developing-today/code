@@ -90,6 +90,17 @@ describe("persistWeeklyItemHistory", () => {
     expect(cutoff?.items).toEqual([]);
   });
 
+  test("a later available pass supersedes an incomplete cutoff for the same anchor", async () => {
+    const history = await store();
+
+    expect(await persistWeeklyItemHistory(history, { ...input, poolAvailable: false })).toBe(true);
+    expect(await persistWeeklyItemHistory(history, input)).toBe(true);
+    expect(await persistWeeklyItemHistory(history, input)).toBe(false);
+    const [cutoff] = await history.readAll();
+    expect(cutoff?.coverage.complete).toBe(true);
+    expect(cutoff?.items.map((captured) => captured.ref)).toEqual(["developing-today/code#7"]);
+  });
+
   test("a failed append can retry with the same anchor and dedupes after success", async () => {
     const history = await store();
     let failOnce = true;

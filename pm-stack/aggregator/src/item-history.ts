@@ -186,12 +186,13 @@ export function itemHistoryFile(dataDir?: string): string {
 export class ItemHistoryStore {
   constructor(private readonly file: string) {}
 
-  /** Append one cutoff. A cutoff for an already-recorded `cutoffAt`
-   * is not written twice — re-running a collector for the same week
-   * must not double-count the week. Returns false when skipped. */
+  /** Append one cutoff. A complete cutoff for an already-recorded
+   * `cutoffAt` is not written twice. A complete observation may supersede
+   * an incomplete one for that anchor after a transient source failure;
+   * readers expose the latest complete version. Returns false when skipped. */
   async append(cutoff: ItemHistoryCutoff): Promise<boolean> {
-    const existing = await this.readAll();
-    if (existing.some((c) => c.cutoffAt === cutoff.cutoffAt)) return false;
+    const existing = (await this.readAll()).find((c) => c.cutoffAt === cutoff.cutoffAt);
+    if (existing && (existing.coverage.complete || !cutoff.coverage.complete)) return false;
     await mkdir(dirname(this.file), { recursive: true });
     await appendFile(this.file, JSON.stringify(cutoff) + "\n", "utf8");
     return true;
@@ -207,17 +208,25 @@ export class ItemHistoryStore {
     } catch {
       return [];
     }
-    const cutoffs: ItemHistoryCutoff[] = [];
+    const cutoffsByAnchor = new Map<string, ItemHistoryCutoff>();
     for (const line of text.split("\n")) {
       if (!line.trim()) continue;
       try {
         const parsed: unknown = JSON.parse(line);
-        if (isItemHistoryCutoff(parsed)) cutoffs.push(parsed);
+        if (!isItemHistoryCutoff(parsed)) continue;
+        const existing = cutoffsByAnchor.get(parsed.cutoffAt);
+        if (
+          !existing ||
+          (parsed.coverage.complete && !existing.coverage.complete) ||
+          parsed.coverage.complete === existing.coverage.complete
+        ) {
+          cutoffsByAnchor.set(parsed.cutoffAt, parsed);
+        }
       } catch {
         // Skip the malformed line; see the doc comment above.
       }
     }
-    return cutoffs.sort((a, b) => a.cutoffAt.localeCompare(b.cutoffAt));
+    return [...cutoffsByAnchor.values()].sort((a, b) => a.cutoffAt.localeCompare(b.cutoffAt));
   }
 }
 

@@ -224,9 +224,10 @@ export async function coverageSnapshot(
           anchorAt,
           fetchedAt: next.current.generatedAt,
         }).then(() => {
-          // `false` means the same anchor was already durably recorded
-          // (e.g. before restart), so it is safe to memoize as well.
-          lastPersistedItemHistoryAnchor = anchorAt;
+          // Keep retrying incomplete anchors: a later available source can
+          // append a complete replacement. Complete anchors (including a
+          // duplicate already on disk after restart) need no more reads.
+          if (poolAvailable) lastPersistedItemHistoryAnchor = anchorAt;
         });
         itemHistoryCaptureInFlight = { anchorAt, promise };
         try {
