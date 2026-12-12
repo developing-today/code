@@ -63,6 +63,39 @@ Production `[dependencies]` edges only; dev-dependencies are named where they ma
 
 **`id-client` — 3 public modules.** Purpose: the client-only Rust facade for the id native Android client v1 (slice 1 of #7938, child #13403). Public modules: `enrollment`, `journal` (the client's local journal and reconnect sync, slice 3 of #7938) and `session`. Dependents: none in the workspace; it is a default member.
 
+### Continue a journal with the server offline
+
+A native shell can keep one `ClientJournal` open while changing its sync
+destination. Call `reconnect_via` with `JournalRoute::Primary` for a server
+or `JournalRoute::Peer` for a specifically chosen replica. For an automatic
+transition, use `JournalRoute::PreferPrimary` with both addresses and a
+short positive dial budget below the ordinary connection deadline. The next
+call tries the primary again. No process restart or second local database is
+needed. The caller schedules reconnects and decides which replicas may receive
+the entire journal.
+
+Both destinations speak the native `/id-range-sync/1` protocol. The client
+only changes destinations when the first primary dial runs out of time,
+before any exchange. A successful connection is reused. An explicit refusal,
+a protocol error or a session that moved data never triggers a fallback.
+After a failure the caller can select an authorized endpoint explicitly.
+A zero session budget makes no network request.
+
+Display the endpoint from the returned report. Use
+`unsynchronized_for(primary.id)` to report local work awaiting the server.
+A clean session with the peer confirms delivery there only. The older
+`unsynchronized()` still reports work unconfirmed by *any* destination.
+Confirmation records cover the last eight distinct clean destinations and
+are forgotten on restart or eviction, so the UI may report work pending
+until another clean exchange. They describe a past sync, not current
+availability. Replication does not grant world authority, move a live
+simulation or transfer browser or Worker sessions.
+
+The [loopback test](../../crates/id-client/tests/local_journal.rs) uses real
+Iroh endpoints with relay disabled. It compares saved IDs at each destination,
+forces a primary dial timeout, then resumes with the server and checks that a
+repeat sends no duplicate data.
+
 **`id-pg` — 0 public modules.** Purpose: the Postgres-over-HTTP adapter (#5805): allowlisted query translation (#13760), endpoint registration (#13758), typed mapping (#13761), error mapping (#13762), and live/materialized read paths (#13763). Its test harness includes injectable transport tests and real PostgREST container contracts (#13764). The public API is re-exported at the crate root; see `pkgs/id/crates/id-pg/src/lib.rs`. Features: none. Dependents: none yet.
 
 **`id-grants` — 2 public modules.** Purpose: the selective-sharing grants model core (decision record #5799; slice 1 of #14790): a pure library with no I/O that validates grants against the model's invariants and answers whether a requester may perform an operation on an object. The surface is re-exported at the crate root: the grant (`Grant`, `GrantId`, `Subject`, `Scope`, `Operation`, `Duration`, `Delegation`), the set (`GrantSet`, with root and attenuated delegated inserts, revocation that cascades to children, and one-time snapshot consumption), the checks (`check_attenuation`, `AccessRequest`, `Requester`, `Decision`), the error vocabulary (`GrantError`), and `MAX_DELEGATION_DEPTH`. Public grants carry read and subscribe only and are never delegable (#5802). The `publication` module (#14781) holds the owner's publish and unpublish actions for public shares: `Publications` creates the public grant and its `PublicationRecord` together, derives the `ShareManifest` from the live record, mints unguessable `ShareId`s that are never reused, resolves an unpublished identifier exactly like an unknown one, and gates objects by a `ClassLevel` ceiling. Its `listing` (#14782) is the owner's public catalogue: `ListingEntry` values for live, listed shares only, re-checked against each share's grant at read time, with no counts. The `persist` module (#14790 slice 2b) gives a set a versioned stored form, `GrantSetSnapshot`, written by `GrantSet::to_snapshot`; `GrantSet::from_snapshot` re-validates every grant and every delegation's attenuation on load and refuses the whole snapshot with a `LoadError` if any check fails. Features: none. Dependents: `id-store`, whose `grant_authority` module adds the owner's live grants at the object tier of the #5678 read order; the remaining public-share slices (#14781 to #14784) build on it.
