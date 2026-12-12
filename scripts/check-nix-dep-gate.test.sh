@@ -32,13 +32,15 @@ expect 'newline base value' 2 --base="$(printf 'x\n::error::FORGED')"
 tmp="$(mktemp -d)"
 [ -n "$tmp" ] || exit 1
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/repo/pkgs/mcpx"
+mkdir -p "$tmp/repo/pkgs/mcpx" "$tmp/repo/pkgs/id"
 git -C "$tmp/repo" init -q
 git -C "$tmp/repo" config user.email test@example.invalid
 git -C "$tmp/repo" config user.name test
 printf 'module x\n' >"$tmp/repo/pkgs/mcpx/go.mod"
 printf '{ vendorHash = "sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa="; }\n' \
   >"$tmp/repo/pkgs/mcpx/package.nix"
+printf '{ inputs = {}; }\n' >"$tmp/repo/pkgs/id/flake.nix"
+printf '{}\n' >"$tmp/repo/pkgs/id/flake.lock"
 git -C "$tmp/repo" add -A
 git -C "$tmp/repo" commit -qm base
 base_sha="$(git -C "$tmp/repo" rev-parse HEAD)"
@@ -62,6 +64,22 @@ printf '{ vendorHash = "sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb="; }\
 git -C "$tmp/repo" add -A
 git -C "$tmp/repo" commit -qm hash-refresh
 check_gate 'hash-refresh companion passes' 0
+# Deleted companion (#23920): the removed hash line must not count as
+# a refresh, and a deleted .lock companion is not "any change".
+git -C "$tmp/repo" reset -q --hard "$base_sha"
+printf 'module x // bump\n' >"$tmp/repo/pkgs/mcpx/go.mod"
+git -C "$tmp/repo" rm -q pkgs/mcpx/package.nix
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm deleted-companion
+check_gate 'deleted package.nix companion is stale' 1
+git -C "$tmp/repo" reset -q --hard "$base_sha"
+printf '{ inputs = { nixpkgs.url = "github:NixOS/nixpkgs"; }; }\n' \
+  >"$tmp/repo/pkgs/id/flake.nix"
+git -C "$tmp/repo" rm -q pkgs/id/flake.lock
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm deleted-lock-companion
+check_gate 'deleted flake.lock companion is stale' 1
+git -C "$tmp/repo" reset -q --hard "$base_sha"
 mkdir -p "$tmp/clean"
 git -C "$tmp/clean" init -q
 git -C "$tmp/clean" config user.email test@example.invalid
