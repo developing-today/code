@@ -8,8 +8,12 @@
 # lines are refused before any adb or workflow-command use. Also:
 # unset HOME / padded toolchain/NDK fail before cargo and the mktemp
 # wrapper is cleaned up on failure (#23936), negative ui bounds and
-# implausible density are refused (#23938), and commented-out code
-# does not satisfy the structural check (#23939).
+# implausible density are refused (#23938), commented-out code
+# does not satisfy the structural check (#23939), string-literal
+# tokens do not satisfy it either and a manifest comment mentioning
+# VpnService does not false-fail it (#23981), a non-NDK
+# ANDROID_NDK_HOME / nonexistent RUSTC fail before cargo (#23982),
+# and a FIFO host.log fails fast instead of hanging (#23985).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -181,6 +185,31 @@ for seam in toolchain ndk; do
   fi
 done
 
+# A fake but correctly shaped NDK for the tests that must reach cargo.
+mkdir -p "$TMP/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+for ndk_tool in aarch64-linux-android21-clang aarch64-linux-android21-clang++ llvm-ar; do
+  printf '#!/bin/sh\nexit 0\n' >"$TMP/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/$ndk_tool"
+  chmod +x "$TMP/ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/$ndk_tool"
+done
+
+for seam in ndk rustc; do
+  rm -f "$CARGO_LOG"
+  if [[ $seam == ndk ]]; then
+    out="$(ANDROID_NDK_HOME="$TMP/not-an-ndk" \
+      PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+  else
+    out="$(ANDROID_NDK_HOME="$TMP/ndk" RUSTC=/nonexistent/rustc \
+      PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+  fi
+  if [[ -e $CARGO_LOG ]]; then
+    note_fail "check-android ran cargo despite invalid $seam"
+  elif [[ $out != *"usage error"* ]]; then
+    note_fail "check-android invalid $seam is not a usage error: $out"
+  else
+    echo "ok: check-android refuses invalid $seam before cargo"
+  fi
+done
+
 rm -f "$CARGO_LOG" "$WRAPPER_LOG"
 if env -u RUSTC ANDROID_NDK_HOME="$TMP/ndk" \
   PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" >/dev/null 2>&1; then
@@ -203,6 +232,50 @@ else
   echo "ok: commented-out enableForegroundDispatch fails the structural check"
 fi
 cp "$TMP/MainActivity.orig" "$MAIN_ACTIVITY"
+
+# --- string-literal tokens / manifest comments (#23981) ---
+sed -i 's#adapter\.enableForegroundDispatch#// adapter.enableForegroundDispatch#' "$MAIN_ACTIVITY"
+printf '\nval be833_fake = "enableForegroundDispatch disableForegroundDispatch"\n' >>"$MAIN_ACTIVITY"
+if timeout 30 bash "$SHELL_CHECK" >/dev/null 2>&1; then
+  note_fail "string-literal enableForegroundDispatch passes the structural check"
+else
+  echo "ok: string-literal enableForegroundDispatch fails the structural check"
+fi
+cp "$TMP/MainActivity.orig" "$MAIN_ACTIVITY"
+
+sed -i 's#</manifest>#<!-- no VpnService here --></manifest>#' "$MANIFEST"
+if timeout 60 bash "$SHELL_CHECK" >/dev/null 2>&1; then
+  echo "ok: manifest comment mentioning VpnService does not false-fail"
+else
+  note_fail "manifest comment mentioning VpnService false-fails the structural check"
+fi
+rm -f "$MANIFEST"
+cp "$TMP/manifest.orig" "$MANIFEST"
+
+# --- FIFO host.log fails fast (#23985) ---
+mkdir -p "$TMP/tap-out-fifo"
+mkfifo "$TMP/tap-out-fifo/host.log"
+out="$(RUNNER_TEMP="$TMP/runner-temp" ID_TAP_DEMO_OUT="$TMP/tap-out-fifo" \
+  timeout 10 bash "$TMP/fixture/.github/scripts/id-android-tap-demo.sh" start-host 2>&1 || true)"
+if [[ $out != *"host.log is not a regular file"* ]]; then
+  note_fail "start-host with FIFO host.log did not fail fast: $out"
+else
+  echo "ok: start-host refuses FIFO host.log instead of hanging"
+fi
+rm -f "$TMP/tap-out-fifo/host.log"
+
+# drive refuses a symlinked host.env before touching adb.
+printf 'addr=node@10.0.2.2:1234\ncap=1.abc\n' >"$TMP/host-env-target"
+rm -f "$TMP/runner-temp/id-tap-demo-host.env"
+ln -s "$TMP/host-env-target" "$TMP/runner-temp/id-tap-demo-host.env"
+out="$(RUNNER_TEMP="$TMP/runner-temp" ID_TAP_DEMO_OUT="$TMP/tap-out" \
+  timeout 10 bash "$TMP/fixture/.github/scripts/id-android-tap-demo.sh" drive 2>&1 || true)"
+if [[ $out != *"host.env is not a regular file"* ]]; then
+  note_fail "drive accepted a symlinked host.env: $out"
+else
+  echo "ok: drive refuses a symlinked host.env"
+fi
+rm -f "$TMP/runner-temp/id-tap-demo-host.env"
 
 # --- tap-demo bounds/density guards (#23938): stub adb drive ---
 # Oracle: negative bounds are never sign-flipped into a tap, and an

@@ -8,7 +8,16 @@ if [[ $# != 1 ]]; then
   printf 'Expected one apps/<id>/{web,program,stdio} path, got %s\n' "$*" >&2
   exit 2
 fi
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+# Resolve the script file itself first (#24011): pwd -P resolves
+# symlinked directories but not a symlinked script file, so a
+# symlinked invocation anchored id_root (and the sourced
+# roc-toolchain.sh) to a decoy tree beside the link.
+self="$(readlink -f -- "${BASH_SOURCE[0]}")" || self=""
+if [[ -z $self || ! -f $self ]]; then
+  printf 'Cannot resolve script path %s\n' "${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+script_dir="$(dirname "$self")"
 id_root="$(cd "$script_dir/.." && pwd -P)"
 if [[ ! -d $1 ]]; then
   printf 'Expected one apps/<id>/{web,program,stdio} path, got %s\n' "$1" >&2

@@ -133,4 +133,22 @@ if ! bash "$tmp/decoy/scripts/just-recipes-root-check.sh" >"$tmp/output" 2>&1; t
   echo "unexpected failure: symlinked checker with in-sync real tree (#24009)" >&2
   exit 1
 fi
+# #24018: equal wrong-typed garbage on both sides must not certify
+# (the projection copies these fields verbatim), duplicate keys must
+# not last-win, and a wrong-typed fresh side fails by name.
+printf '{"recipes":{"x":{"doc":123,"parameters":"nope","dependencies":42,"private":"yes"}},"aliases":{"y":{"target":7}}}\n' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'equal wrong-typed garbage both sides (#24018)'
+printf '{"recipes":{"x":{"doc":null,"parameters":[],"dependencies":[]}},"recipes":{"x":{"doc":null,"parameters":[],"dependencies":[]}},"aliases":{}}\n' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'duplicate recipes key both sides (#24018)'
+cp "$tmp/pristine.json" just-recipes.json
+jq '.recipes.run.private = "yes"' just-recipes.json >"$FRESH"
+check_fail 'wrong-typed private on fresh side (#24018)'
+printf '{"recipes":{"x":"not-an-object"},"aliases":{}}\n' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'recipe value not an object (#24018)'
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+check_pass
 echo 'just-recipes-root-check tests passed'

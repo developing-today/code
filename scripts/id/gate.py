@@ -449,10 +449,18 @@ def run_batch(
                         paths = git(
                             ["diff", "--name-only", f"origin/main...{oid}"], cwd=repo
                         )
-                        selector = candidate / "scripts/id/affected-crates.py"
+                        # Trusted selector only (#23983): the candidate
+                        # tree is merged PR code, so executing its
+                        # affected-crates.py would run candidate code
+                        # on the operator host, outside the dev shell,
+                        # before batch_command ever validates its
+                        # output. Run the operator tree's selector
+                        # (the tree this gate.py came from); a selector
+                        # change takes effect only after it merges.
+                        selector = repo / "scripts/id/affected-crates.py"
                         selected = subprocess.run(
-                            [sys.executable, str(selector), "-"],
-                            cwd=candidate,
+                            [sys.executable, "-I", str(selector), "-"],
+                            cwd=repo,
                             input=paths,
                             text=True,
                             check=True,

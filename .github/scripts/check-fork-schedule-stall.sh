@@ -136,9 +136,20 @@ except Exception as exc:
     print(f"check-fork-schedule-stall: invalid --now value: {exc}", file=sys.stderr)
     sys.exit(2)
 
+def _no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.load, so a run saying
+    # "event":"workflow_dispatch","event":"schedule" would certify
+    # health the document does not unambiguously state (#23979).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in runs JSON")
+        obj[key] = value
+    return obj
+
 try:
     with open(path, encoding="utf-8") as fh:
-        doc = json.load(fh)
+        doc = json.load(fh, object_pairs_hook=_no_duplicate_keys)
 except Exception as exc:
     print(f"check-fork-schedule-stall: cannot parse {path}: {exc}", file=sys.stderr)
     sys.exit(1)

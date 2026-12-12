@@ -51,12 +51,25 @@ mkdir -p "$out"
 valid_token() { [[ $1 =~ ^[A-Za-z0-9._@:~+/=-]+$ ]]; }
 
 # extract_one <prefix> <file>: print the value iff exactly one line
-# carries the prefix; fail otherwise (duplicates forge keys).
+# carries the prefix; fail otherwise (duplicates forge keys). The
+# prefix is literal, never a regex: interpolating it into grep/sed
+# patterns let a `.` in the prefix match e.g. `addrX=` lines and
+# undermine the exactly-one guard (#23985).
 extract_one() {
-  local count
-  count=$(grep -c "^$1" "$2" || true)
-  [[ $count == 1 ]] || return 1
-  sed -n "s/^$1//p" "$2"
+  awk -v prefix="$1" '
+    index($0, prefix) == 1 { count++; value = substr($0, length(prefix) + 1) }
+    END { if (count != 1) exit 1; print value }
+  ' "$2"
+}
+
+# require_regular <path> <label>: refuse a pre-planted FIFO/device/
+# symlink where a plain file is truncated, grepped, or read — opening
+# a FIFO blocks forever instead of failing closed (#23985).
+require_regular() {
+  if [[ -L $1 ]] || { [[ -e $1 ]] && [[ ! -f $1 ]]; }; then
+    echo "id-android-tap-demo: $2 is not a regular file: $1" >&2
+    exit 2
+  fi
 }
 
 build_apk() {
@@ -104,6 +117,7 @@ start_host() {
   cd "$idroot"
   # A failed start must not leave a previous run's host.env for a
   # later drive step to pick up.
+  require_regular "$host_log" "host.log"
   rm -f "$host_env"
   : >"$host_log"
   cargo build --locked --release -p id-android-remote --example live_host
@@ -239,6 +253,18 @@ probe() {
 }
 
 drive() {
+  # Every artifact drive writes under $out is opened by redirect,
+  # printf >>, or Python write_text: a pre-planted FIFO hangs the
+  # step forever (the shell opens the redirect before `timeout`
+  # execs) and a symlink redirects the write outside $out. Refuse
+  # non-regular artifacts up front, before any adb call (#24024).
+  local artifact
+  for artifact in ui-dump.raw ui-dump.xml probes.md evidence.md \
+    field-missing.png connect-failed.png before.png after.png \
+    after-probes.png logcat.txt app-log.txt; do
+    require_regular "$out/$artifact" "$artifact"
+  done
+  require_regular "$host_env" "host.env"
   [[ -f $host_env && -s $host_env ]] || {
     echo "id-android-tap-demo: run start-host first" >&2
     exit 2
