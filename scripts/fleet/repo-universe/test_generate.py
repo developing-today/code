@@ -694,5 +694,37 @@ class CensusCaseVariantTests24173(unittest.TestCase):
         )
 
 
+class OverrideCaseTests24174(unittest.TestCase):
+    """#24174: case-mismatched overrides apply; case-variant
+    duplicate overrides are rejected."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_case_mismatched_override_applies_in_build(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [], "", "lbl",
+            {"Acme/Widgets": {"watch": "inventory-only"}},
+        )
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("    watch: inventory-only\n    sources:", artifact)
+
+    def test_parse_overrides_rejects_case_variant_duplicate(self):
+        with self.assertRaises(ValueError):
+            self.gen.parse_overrides(
+                "overrides:\n  a/b:\n    watch: issues\n"
+                "  A/B:\n    watch: inventory-only\n"
+            )
+
+    def test_build_rejects_case_variant_duplicate_overrides(self):
+        with self.assertRaises(ValueError):
+            self.gen.build(
+                [repo("a/b")], [], "", "lbl",
+                {"a/b": {"watch": "issues"},
+                 "A/B": {"watch": "inventory-only"}},
+            )
+
 if __name__ == "__main__":
     unittest.main()

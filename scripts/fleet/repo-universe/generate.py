@@ -324,7 +324,9 @@ def parse_overrides(text: str) -> dict[str, dict]:
             m = re.match(r"^  ([^\s#][^:]*):\s*$", line)
             if m:
                 current = m.group(1).strip()
-                if current in overrides:
+                # GitHub names are case-insensitive (#24174): A/B
+                # duplicates a/b just as an exact repeat does.
+                if current.lower() in {k.lower() for k in overrides}:
                     # A repeated override header silently reset the
                     # first entry's class/watch (#23976).
                     raise ValueError(
@@ -370,7 +372,16 @@ def build(
     # class/watch was perpetuated on every regeneration.
     if not isinstance(overrides, dict):
         raise ValueError(f"overrides is not a mapping: {overrides!r:.80}")
+    seen_override_names: set[str] = set()
     for name, override in overrides.items():
+        if isinstance(name, str):
+            # Case-variant duplicate overrides (#24174) would emit
+            # two contradictory headers; reject like parse_overrides.
+            if name.lower() in seen_override_names:
+                raise ValueError(
+                    f"duplicate overrides entry: {name!r:.80}"
+                )
+            seen_override_names.add(name.lower())
         if (
             not isinstance(name, str)
             or not FULL_NAME_RE.fullmatch(name)
@@ -468,11 +479,14 @@ def build(
     else:
         lines.append("  {}")
     lines.append("repos:")
+    overrides_by_lower = {k.lower(): v for k, v in overrides.items()}
     for full in names:
         repo = gh_by_lower.get(full.lower())
         centry = census_by_lower.get(full.lower())
         cls = classify(full, repo, centry)
-        ov = overrides.get(full, {})
+        # A case-mismatched override still names this repo
+        # (#24174); silently ignoring it dropped the hand edit.
+        ov = overrides_by_lower.get(full.lower(), {})
         if "class" in ov and ov["class"] in CLASSES:
             cls = ov["class"]
         # The watch default follows the FINAL class (an override that

@@ -183,9 +183,11 @@ def parse_inventory_classes(text: str) -> list[dict]:
     FetchError here too, never a `universe/<bogus>` label.
     """
     overrides, repos = check_issues.parse_inventory_sections(text)
+    # Case-mismatched override still applies (#24174).
+    overrides_by_lower = {k.lower(): v for k, v in overrides.items()}
     watched = []
     for repo in repos:
-        over = overrides.get(repo["name"], {})
+        over = overrides_by_lower.get(repo["name"].lower(), {})
         if over.get("watch", repo.get("watch")) == "issues":
             watched.append(
                 {

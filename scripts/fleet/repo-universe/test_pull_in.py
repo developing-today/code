@@ -644,5 +644,25 @@ class InventoryValidationTests24104(unittest.TestCase):
             pull_in.parse_inventory_classes(inv)
 
 
+class OverrideCaseTests24174(unittest.TestCase):
+    """#24174: pull-in applies case-mismatched overrides."""
+
+    def test_case_mismatched_override_unwatches(self):
+        inv = (
+            "overrides:\n  Acme/Widgets:\n    watch: inventory-only\n"
+            "repos:\n  - name: acme/widgets\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        self.assertEqual(pull_in.parse_inventory_classes(inv), [])
+
+    def test_case_variant_duplicate_override_rejected(self):
+        inv = (
+            "overrides:\n  a/b:\n    watch: issues\n"
+            "  A/B:\n    watch: inventory-only\n"
+            "repos:\n  - name: a/b\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
 if __name__ == "__main__":
     unittest.main()
