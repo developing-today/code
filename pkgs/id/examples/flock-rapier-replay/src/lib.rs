@@ -60,7 +60,7 @@ impl ContactId {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum EventKind {
+pub enum EventKind {
     ContactStarted,
     ContactStopped,
     BodySlept,
@@ -68,26 +68,26 @@ enum EventKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ApplicationEvent {
-    tick: u32,
-    kind: EventKind,
-    first: u32,
-    second: u32,
+pub struct ApplicationEvent {
+    pub tick: u32,
+    pub kind: EventKind,
+    pub first: u32,
+    pub second: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct BodyState {
-    id: u32,
-    x: f32,
-    y: f32,
-    rotation: f32,
-    velocity_x: f32,
-    velocity_y: f32,
-    angular_velocity: f32,
-    sleeping: bool,
+pub struct BodyState {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub velocity_x: f32,
+    pub velocity_y: f32,
+    pub angular_velocity: f32,
+    pub sleeping: bool,
 }
 
-struct Replay {
+pub struct Replay {
     format_version: u16,
     world: PhysicsWorld,
     tick: u32,
@@ -233,6 +233,14 @@ impl Replay {
             .collect();
         states.sort_by_key(|state| state.id);
         states
+    }
+
+    pub fn application_events(&self) -> &[ApplicationEvent] {
+        &self.application_events
+    }
+
+    pub fn tick(&self) -> u32 {
+        self.tick
     }
 
     fn apply(&mut self, action: ImpulseAction) -> Result<(), String> {
@@ -494,27 +502,15 @@ mod tests {
 
     proptest! {
         #[test]
-        fn generated_policy_tapes_stay_bounded_and_canonical(seed in any::<u64>()) {
-            let rows = parse_flock1(POLICY_TRACE).unwrap();
-            let actions = impulse_tape(&rows, seed);
-            prop_assert!(validate_tape(&actions, TOTAL_TICKS).is_ok());
-            prop_assert!(actions.iter().all(|action| {
-                action.impulse_x.unsigned_abs() <= MAX_IMPULSE_COMPONENT as u32
-                    && action.impulse_y.unsigned_abs() <= MAX_IMPULSE_COMPONENT as u32
-            }));
-        }
-    }
-
-    proptest! {
-        #[test]
         fn policy_tapes_stay_sorted_and_bounded_for_every_seed(seed in any::<u64>()) {
             let rows = parse_flock1(POLICY_TRACE).unwrap();
             let actions = impulse_tape(&rows, seed);
             prop_assert!(validate_tape(&actions, TOTAL_TICKS).is_ok());
-            prop_assert!(actions.iter().all(|action| {
+            let all_components_bounded = actions.iter().all(|action| {
                 action.impulse_x.unsigned_abs() <= MAX_IMPULSE_COMPONENT as u32
                     && action.impulse_y.unsigned_abs() <= MAX_IMPULSE_COMPONENT as u32
-            }));
+            });
+            prop_assert!(all_components_bounded, "generated impulse component exceeded its bound");
         }
     }
 
