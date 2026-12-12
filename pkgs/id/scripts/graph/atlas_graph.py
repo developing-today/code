@@ -122,7 +122,7 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
                 object_id, "expected string object IDs and text")) > 4096:
             raise ValueError("expected string object IDs and text")
         data = _utf8(text, "expected string object IDs and text")
-        size += len(data)
+        size += len(data) + len(object_id.encode("utf-8"))
         if len(data) > 1024**2 or size > 32 * 1024**2:
             raise ValueError("search text exceeds 1 MiB per object or 32 MiB total")
         key = hashlib.sha256(data).hexdigest()
