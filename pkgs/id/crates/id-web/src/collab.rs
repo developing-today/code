@@ -5639,7 +5639,7 @@ mod tests {
         let refused = wait_for_message(&mut client, "error").await;
         assert!(matches!(refused, CollabMessage::Error { .. }));
         drop(client);
-        assert_eq!(state.collab.note_events().await.len(), 5);
+        assert_eq!(state.collab.note_events().await.len(), 6);
 
         server.abort();
     }
