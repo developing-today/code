@@ -24,7 +24,13 @@ async function check(root, expected) {
     await page.goto(url + "live.html");
     const get = id => page.locator("#" + id);
     const label = id => get(id).textContent();
+    // The module awaits fetch and instantiation after the document load event.
+    await page.waitForFunction(() => !document.querySelector("#status").textContent.startsWith("Loading"));
     assert.equal(await label("status"), "");
+    const { parseRow } = await import("./flock.mjs");
+    const badRows = ["FLOCK1 1 0 8 16 -8 0", "FLOCK1 0 0 8 16 -9 0", "FLOCK1 0 17 8 16 -8 0",
+      "FLOCK1 0 0 8 16 -8 0 extra", "FLOCK1 0 0 8 16 -8 0\nFLOCK1 1 0 8 16 -8 0"];
+    for (const line of badRows) assert.throws(() => parseRow(line, 0), /Invalid Roc/);
     assert.equal(await label("badge"), "Paused · migrate");
     assert.ok(await get("save").isDisabled());
     const press = key => page.keyboard.press(key);
@@ -52,7 +58,7 @@ async function check(root, expected) {
     assert.equal(capture.length, 9600020);
     assert.ok(capture.equals(native), "browser recording differs from native Rust");
     console.log("PASS all 120 frames, 10,000 birds, 9,600,020 identical bytes after four mode changes");
-    await page.screenshot({ path: join(root, "live.png"), fullPage: true });
+    if (process.env.FLIGHT_SCREENSHOT) await page.screenshot({ path: process.env.FLIGHT_SCREENSHOT, type: "jpeg", quality: 82, fullPage: true });
     assert.ok(await get("sky").evaluate(canvas => {
       const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
       let bright = 0;
@@ -94,6 +100,7 @@ async function check(root, expected) {
     await phone.locator("#sky").tap();
     await phone.route("**/flock.wasm", route => route.fulfill({ status: 404 }));
     await phone.reload();
+    await phone.waitForFunction(() => !document.querySelector("#status").textContent.startsWith("Loading"));
     assert.match(await phone.locator("#status").textContent(), /HTTP 404/);
     assert.ok(await phone.locator("#play").isDisabled());
     assert.deepEqual(errors, []);
