@@ -3488,10 +3488,11 @@ mod tests {
         // reader's v1 ceiling.
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("journal.jsonl");
-        let mut bytes = journal_line(&JournalEntry::Created {
+        let mut bytes = b"\n".to_vec();
+        bytes.extend(journal_line(&JournalEntry::Created {
             world_id: "w".to_owned(),
             version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
-        });
+        }));
         bytes.extend(journal_line(&JournalEntry::ExecutionProfile {
             profile: crate::world_limits::WorldExecutionProfile {
                 wasm_fuel: Some(7),
