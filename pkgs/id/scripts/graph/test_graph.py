@@ -87,6 +87,14 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.add(self.path, sources="peer:one")
         self.assertEqual(self.a.objects(), {})
+        # Oracle (#23408): a rejected add publishes nothing — with inline=0
+        # the bucket replace cannot roll back, so validation must precede it.
+        for kwargs in ({"fmt": "bogus"}, {"name": "x" * 2000}):
+            with self.assertRaises(ValueError):
+                self.b.add(self.path, **kwargs)
+            self.assertEqual(self.b.objects(), {})
+            self.assertEqual(list(self.b.bucket.iterdir()), [])
+            self.assertEqual(self.b.placement(cid(self.data)), "missing")
         x = self.a.add(self.path, "a", ("peer:one",))
         y = self.a.add(self.path, "b")
         with self.assertRaises(ValueError):

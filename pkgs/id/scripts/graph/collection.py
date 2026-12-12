@@ -281,11 +281,18 @@ class Collection:
                 """, (expected,)).fetchone():
                     raise ValueError("unknown reference")
                 self.check_sizes({key: size})
+                obj = None
+                if expected is None:
+                    obj = dict(kind="file", hash=key, size=size,
+                               label=name or path.name, sources=sources, format=fmt)
+                    # Validate before publish: the bucket replace does not
+                    # roll back with the transaction, so a rejected add
+                    # would otherwise leave an orphan payload (#23408).
+                    validate(obj)
                 self.publish({key: staged})
                 if expected is not None:
                     return key
-                return self.insert(dict(kind="file", hash=key, size=size, label=name or path.name,
-                                        sources=sources, format=fmt))
+                return self.insert(obj)
 
     def placement(self, key):
         row = self.db.execute("SELECT data IS NULL FROM cache WHERE hash=?", (key,)).fetchone()
