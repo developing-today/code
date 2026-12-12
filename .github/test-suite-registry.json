@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 13,
+  "uncovered_count": 12,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -228,9 +228,17 @@
       "id": "scripts.update-nixpkgs-inputs-wrapper",
       "paths": ["scripts/update-nixpkgs-inputs-wrapper-test.sh"],
       "invocation": "bash scripts/update-nixpkgs-inputs-wrapper-test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for both update-nixpkgs-inputs.sh wrappers (#23897); run on demand via Fleet."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run update-nixpkgs-inputs wrapper boundary tests (#24223)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24223
+      ],
+      "reason": "Boundary tests for both update-nixpkgs-inputs.sh wrappers (#23897); wired into scripts-test.yml by #24223."
     },
     {
       "id": "id.scripts.preservation-fixture",
