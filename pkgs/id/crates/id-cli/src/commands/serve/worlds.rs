@@ -107,7 +107,7 @@ impl id_worlds::world_hub::WorldOpener for MemberReadReplicaOpener {
 }
 
 #[cfg(all(test, feature = "world-state"))]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod member_replica_config_tests {
     use super::*;
     use id_worlds::world_hub::WorldOpener;

@@ -4,6 +4,8 @@
 //! capabilities, admits no client, leaves the host event cursor unchanged,
 //! creates no receipt, and never includes the invitation bearer in an error.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::{collections::BTreeSet, net::SocketAddr, time::Duration};
 
 use ed25519_dalek::SigningKey;
