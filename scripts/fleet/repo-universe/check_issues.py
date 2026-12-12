@@ -55,6 +55,28 @@ from pathlib import Path
 ISSUE_FIELDS = ("number", "state", "title", "updated_at", "html_url")
 
 
+class StoreOnce(argparse.Action):
+    """Store one declared option value, rejecting repeated occurrences
+    (#23976). Plain argparse is last-won, so a duplicated flag in a
+    unit/wrapper silently redirects reads, writes, or the mirror
+    target; the drift-census scripts already reject repeats. Seen
+    dests are tracked on the namespace because several options carry
+    non-None defaults, so a value check cannot detect the first use.
+    Also usable for boolean flags with nargs=0/const=True."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_store_once_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._store_once_seen = seen
+        if self.dest in seen:
+            parser.error(
+                f"{option_string or self.dest} may be specified only once"
+            )
+        seen.add(self.dest)
+        setattr(namespace, self.dest, values)
+
+
 class FetchError(Exception):
     """A repo's issue fetch failed; carries a human-readable reason."""
 
@@ -392,13 +414,25 @@ def run_check(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--inventory", default="doc/fleet/repo-universe.yaml")
-    parser.add_argument(
-        "--state-dir", default="~/.local/state/repo-universe-issue-checker"
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
     )
-    parser.add_argument("--fixture", help="JSON fixture replacing GitHub fetches")
-    parser.add_argument("--now", help="ISO-8601 run timestamp (default: now, UTC)")
+    parser.add_argument(
+        "--inventory", default="doc/fleet/repo-universe.yaml", action=StoreOnce
+    )
+    parser.add_argument(
+        "--state-dir",
+        default="~/.local/state/repo-universe-issue-checker",
+        action=StoreOnce,
+    )
+    parser.add_argument(
+        "--fixture", help="JSON fixture replacing GitHub fetches", action=StoreOnce
+    )
+    parser.add_argument(
+        "--now",
+        help="ISO-8601 run timestamp (default: now, UTC)",
+        action=StoreOnce,
+    )
     args = parser.parse_args(argv)
 
     # Validate and read every input before any write (#23925): a bad
