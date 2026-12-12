@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use rapier2d::prelude::{ColliderBuilder, ColliderHandle, PhysicsWorld, RigidBodyBuilder, Vector};
+use rapier2d::prelude::{ColliderBuilder, PhysicsWorld, RigidBodyBuilder, Vector};
 use serde::{Deserialize, Serialize};
 
 pub const POLICY_TRACE: &str = include_str!("../../flock-roc/migration.flock");
@@ -87,7 +87,6 @@ struct BodyState {
     sleeping: bool,
 }
 
-#[derive(Clone, Debug)]
 struct Replay {
     format_version: u16,
     world: PhysicsWorld,
@@ -462,6 +461,13 @@ fn sleeping_bodies(world: &PhysicsWorld) -> BTreeSet<u32> {
         .iter()
         .filter_map(|(_, body)| body.is_sleeping().then_some(body.user_data as u32))
         .collect()
+}
+
+fn body_by_id(world: &PhysicsWorld, id: u32) -> Option<&rapier2d::dynamics::RigidBody> {
+    world
+        .bodies
+        .iter()
+        .find_map(|(_, body)| (body.user_data as u32 == id).then_some(body))
 }
 
 #[cfg(test)]
