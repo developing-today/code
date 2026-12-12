@@ -661,6 +661,8 @@ describe("world page offline read model (#10927)", () => {
       selection: [{ id: "small", status: "granted" }], records: { small: "ok" } });
 
     q<HTMLInputElement>("[data-world-working-set-ids]").value = "small";
+    q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
+    q<HTMLInputElement>("[data-world-working-set-max-bytes]").value = "20";
     q<HTMLButtonElement>("[data-world-working-set-plan]").click();
     const save = socket.sent("selected_records").at(-1)!;
     expect(save.requestId).not.toBe(initial.requestId);
@@ -675,6 +677,7 @@ describe("world page offline read model (#10927)", () => {
     expect(localStorage.getItem(snapshotKey)).toBe("separate snapshot bytes");
     expect(q<HTMLInputElement>("[data-world-working-set-ids]").value).toBe("");
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("forgotten");
+    q<HTMLInputElement>("[data-world-capability]").value = "";
     socket.close();
     await vi.waitFor(() => {
       expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("No saved working set");
