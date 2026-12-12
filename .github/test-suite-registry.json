@@ -338,6 +338,26 @@
       "notes": "Manual dispatch with Chromium and locked Playwright. The job builds the Study Cards WASM module before serving it."
     },
     {
+      "id": "id.roc.bridge",
+      "paths": [
+        "pkgs/id/apps/bridge/core/App.roc",
+        "pkgs/id/apps/bridge/program/main.roc",
+        "pkgs/id/apps/bridge/README.md"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Bridge tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        21455
+      ],
+      "notes": "The in-source Roc expect suite verifies Bridge secrecy before the last play, deal-commitment revelation after the 52nd card, and rejection of a mismatched reveal."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": [
         "pkgs/id/apps/codenames/program/main.roc"
