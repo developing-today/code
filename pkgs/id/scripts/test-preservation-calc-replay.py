@@ -19,10 +19,10 @@ FIXTURE = SCRIPTS.parent / "preservation" / "fixtures" / "offline-recovery-v1"
 APP = Path("pkgs/id/apps/calc-basic/core")
 ROC_GUEST_ORACLE = r"""
 expect {
-    restored = App.program.restore(__ARCHIVED_SNAPSHOT__)
-    replayed = App.program.update(restored, 1, "ans * 3")
-    separate = App.program.update(App.program.init(0), 1, "(1 + 2) * 3")
-    exported = App.program.records(replayed)
+    restored = restore(__ARCHIVED_SNAPSHOT__)
+    replayed = update(restored, 1, "ans * 3")
+    separate = update(init(0), 1, "(1 + 2) * 3")
+    exported = records(replayed)
     restored.steps == 2
     and restored.ans == 0.3
     and restored.mem == 0.3
