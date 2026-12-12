@@ -944,6 +944,7 @@ let
                 pkgs.bash
                 pkgs.jq
                 pkgs.just
+                pkgs.python3
               ];
             }
             ''
