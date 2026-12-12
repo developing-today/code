@@ -890,8 +890,8 @@ expect {
     completed = update(state, 0, "play 5C")
     Str.contains(completed.last_msg, "HAND COMPLETE")
     and List.len(completed.trick_cards) == 0
-    and Str.contains(records(completed), "hand_complete")
-    and Str.contains(records(completed), "play_turn")
+    and Str.contains(records(completed), "\"hand_complete\":true")
+    and Str.contains(records(completed), "\"play_turn\":\"\"")
     and Str.contains(Str.join_with(projection(completed), "\n"), "play turn: -")
     and Str.contains(update(completed, 0, "play 2C").last_msg, "ERROR: hand_complete")
 }
