@@ -4,7 +4,42 @@ const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
 const clubGame = (family,mode,name,hint,keys,caps=[]) =>
   ({...game(name,hint,keys,caps),family,mode});
+const playhouse = (family, name, hint, actions) => {
+  const solo = family === "arcade" || family === "console";
+  const keys = [...actions, ...(solo ? [] : [["u","Players"]]), ["v","Level"]];
+  return { ...clubGame(family,solo ? "Solo" : "1–4 players",name,hint,keys), playhouse:true };
+};
 export const midway = new Map([
+  ["euchre-table", playhouse("cards","Euchre Table",
+    "Partners sit opposite. Call the upcard suit or pass. If all pass, choose another suit. The dealer must call in round two. Follow suit, counting the matching-color jack as trump. First team to 10 wins.",
+    [["a","Left"],["d","Right"],["x","Reveal / Play"],["z","Pass"],["f","Alone"]])],
+  ["quarry-four", playhouse("boards","Quarry Four",
+    "Drop a stone in the marked column. Connect four horizontally, vertically or diagonally before the quarry fills.",
+    [["a","Previous"],["d","Next"],["x","Play"]])],
+  ["compass-flip", playhouse("boards","Compass Flip",
+    "Place a disc to bracket a line of rival colors. Every enclosed line flips. Most discs wins when nobody can move.",
+    [["a","Previous"],["d","Next"],["x","Play"]])],
+  ["citadel-race", playhouse("boards","Citadel Race",
+    "March one square toward the opposite edge, capturing diagonally. Reach that edge or be the last army standing. The marked pawn moves to the bracketed square.",
+    [["a","Previous"],["d","Next"],["x","Play"]])],
+  ["coral-casino", playhouse("casino","Coral Casino",
+    "Six rounds against a shared dealer. Stake two play chips per hand. Naturals win three. Double on your first two cards for one more card. Most chips wins.",
+    [["x","Deal / Hit"],["z","Stand"],["d","Double"]])],
+  ["summit-bluff", playhouse("dice","Summit Bluff",
+    "Three dice per player. Bid the total count of a face at the table, raising the previous bid, or challenge it. No wilds. Loser gives up a die. Last cup wins.",
+    [["a","Lower"],["d","Raise"],["w","+6"],["s","−6"],["x","Reveal / Bid"],["z","Challenge"]])],
+  ["harbor-auction", playhouse("cards","Harbor Auction",
+    "Bid one of your 13 ranks face down for each cargo. High bid wins. Tied highs carry the prize forward. Use every rank once and collect the most cargo.",
+    [["a","Left"],["d","Right"],["x","Reveal / Bid"]])],
+  ["burrow-bell", playhouse("arcade","Burrow Bell",
+    "Dig to three * chimes and bring them home to H. Ring X to freeze the pursuing shade !. Collect + for bonus ore.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Ring"]])],
+  ["volt-vault", playhouse("console","Volt Vault",
+    "Jump with W, then keep moving right. Grab * and exit each tower. Pulse X to disable the hovering sentry !.",
+    [["a","Left"],["d","Right"],["w","Jump"],["s","Wait"],["x","Pulse"]])],
+  ["comet-rally", playhouse("arcade","Comet Rally",
+    "Beat two rival pilots. Steer through gates, charge on +, then boost down clear straights. Avoid # debris.",
+    [["a","Left"],["d","Right"],["w","Throttle"],["s","Brake"],["x","Boost"]])],
   ["morris-mill", clubGame("boards","Hotseat","Morris Mill",
     "Take turns placing three stones each. Then select your stone and slide one step along a track. Three in a row wins.",
     [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Play"],["z","Cancel"]])],
