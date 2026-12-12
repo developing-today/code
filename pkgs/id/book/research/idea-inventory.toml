@@ -3966,13 +3966,13 @@ issues = [22339]
 [[idea]]
 id = "IDEA-0282"
 title = "Bloom-filter tail for large holder announcements"
-statement = "A future revision may swap the held-range announcement tail for a Bloom filter without changing the announcement contract."
+statement = "V1 holder announcements retain a capped exact prefix. The design defines optional negotiated public-world Bloom hints; wire implementation and measured benefit remain open."
 area = "platform-and-language"
 kind = "idea"
 size = "S"
 tier = 3
-status = "open-issue"
-sources = ["pkgs/id/crates/id-core/src/holders.rs:31"]
+status = "partially-landed"
+sources = ["pkgs/id/crates/id-core/src/holders.rs:31", "doc/2026-12-12_id-holder-bloom-tail/README.md"]
 depends_on = "holder announcement format"
 unblocks = "smaller announcements for very large worlds"
 issues = [22340]
