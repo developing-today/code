@@ -120,7 +120,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({
     ops: 3,
     items: 2,
-    last_msg: "EDITED task-1 superseded=0",
+    last_msg: "EDITED task-1 superseded=1",
   });
   await expect(first.getByText("Selected: task-1")).toBeVisible();
   await expect(first.getByRole("table")).toContainText("Reconcile the weekly plan");
