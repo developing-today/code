@@ -71,29 +71,25 @@ Timings are medians over the 3 runs, in microseconds, from a
 `debug` build. Storage bytes are identical in every run.
 
 <!-- bakeoff-table:begin -->
-
-| engine             | load µs | subject µs | p/o µs | page µs | write µs |   bytes | compacted | bytes after writes |
-| ------------------ | ------: | ---------: | -----: | ------: | -------: | ------: | --------: | -----------------: |
-| `chunked_binary`   |    7581 |      17673 | 189198 |   13413 |   878302 |  312475 |    312475 |             311511 |
-| `redb_tuple`       |  211690 |      18406 |   8976 |   28300 |   650901 | 1118208 |    974848 |            1945600 |
-| `sqlite_jsonb`     |  261045 |      23969 |   9483 |  133828 |   373096 | 2641920 |   2523136 |            2600960 |
-| `sqlite_blob_rows` |  213948 |      21221 |  10266 |   33220 |   378740 |  475136 |    438272 |             475136 |
-
+| engine | load µs | subject µs | p/o µs | page µs | write µs | bytes | compacted | bytes after writes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `chunked_binary` | 5127 | 10893 | 111791 | 8122 | 583974 | 312475 | 312475 | 311511 |
+| `redb_tuple` | 33869 | 10315 | 4640 | 12967 | 46586 | 1118208 | 974848 | 1945600 |
+| `sqlite_jsonb` | 145960 | 15726 | 5486 | 71423 | 145389 | 2641920 | 2523136 | 2600960 |
+| `sqlite_blob_rows` | 107810 | 13260 | 5925 | 16919 | 148276 | 475136 | 438272 | 475136 |
 <!-- bakeoff-table:end -->
 
 Lowest value per column in this run (a reading of the table, not a ranking):
 
 <!-- bakeoff-leaders:begin -->
-
 - load µs: `chunked_binary`
-- subject µs: `chunked_binary`
+- subject µs: `redb_tuple`
 - p/o µs: `redb_tuple`
 - page µs: `chunked_binary`
-- write µs: `sqlite_jsonb`
+- write µs: `redb_tuple`
 - bytes: `chunked_binary`
 - compacted: `chunked_binary`
 - bytes after writes: `chunked_binary`
-
 <!-- bakeoff-leaders:end -->
 
 ## What the numbers say
