@@ -81,5 +81,24 @@ class ReceiptTests(unittest.TestCase):
                 MODULE.loads(bad)
 
 
+    def test_loads_and_validate_refuse_surrogates_and_huge_counts(self):
+        # Boundary: unicode leaks become plain ValueError; host/id
+        # labels are bounded and encodable; counts are safe integers.
+        for bad in ('"\ud800"', b'"\\ud800"', b"\xff"):
+            with self.assertRaises(ValueError) as caught:
+                MODULE.loads(bad)
+            self.assertIs(type(caught.exception), ValueError)
+        for mutate in (
+                lambda d: d.update(host="\ud800"),
+                lambda d: d.update(host="x" * 257),
+                lambda d: d["cells"][0]["processes"][0].update(id="\ud800"),
+                lambda d: d["cells"][0].update(history_steps=2**53),
+                lambda d: d["cells"][0]["processes"][0]["samples"][0]
+                .update(view_fuel=10**30)):
+            data = fixture()
+            mutate(data)
+            with self.assertRaises(ValueError):
+                MODULE.validate(data)
+
 if __name__ == "__main__":
     unittest.main()
