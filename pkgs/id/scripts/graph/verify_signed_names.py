@@ -22,24 +22,38 @@ def verify(root, signer, verifier):
     if root is None or not str(root) or "\0" in str(root):
         raise ValueError("expected a non-empty root directory path")
     try:
-        str(root).encode("utf-8")
+        root_bytes = str(root).encode("utf-8")
     except UnicodeEncodeError:
         raise ValueError("expected a non-empty root directory path") from None
+    # Boundary (BE779): cap path lengths at 4096 bytes (as in
+    # verify_local_model) and require an existing root directory, so
+    # overlong/missing/file roots refuse with ValueError instead of
+    # leaking OSError from the first write or subprocess call.
+    if len(root_bytes) > 4096 or not root.is_dir():
+        raise ValueError("expected an existing root directory path")
     for label, value in (("signer", signer), ("verifier", verifier)):
         if not isinstance(value, (str, os.PathLike)) \
                 or not isinstance(os.fspath(value), str) \
                 or not os.fspath(value) or "\0" in os.fspath(value):
             raise ValueError(f"expected a non-empty {label} path")
         try:
-            os.fspath(value).encode("utf-8")
+            value_bytes = os.fspath(value).encode("utf-8")
         except UnicodeEncodeError:
             raise ValueError(f"expected a non-empty {label} path") from None
+        if len(value_bytes) > 4096:
+            raise ValueError(f"expected a non-empty {label} path")
     signer, verifier = os.fspath(signer), os.fspath(verifier)
 
     def cli(device, *args, refused=False):
-        process = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("graph.py")), "--store",
-             root / device, *args], text=True, capture_output=True)
+        try:
+            process = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("graph.py")), "--store",
+                 root / device, *args], text=True, capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            # Boundary (#24153): graph.py invokes external signer/
+            # verifier binaries; a hung one must refuse with
+            # ValueError, not block verification forever.
+            raise ValueError("unexpected CLI result for " + args[0] + " (timed out after 60s)") from None
         if (process.returncode != 0) != refused or (refused and process.stdout):
             raise ValueError("unexpected CLI result for " + args[0] + " " + process.stderr)
         return process.stdout.strip()

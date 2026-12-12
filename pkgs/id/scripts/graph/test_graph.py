@@ -175,6 +175,21 @@ class PortableTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 graph_cli.load(path, 10)
             self.assertIs(type(caught.exception), ValueError)
+        # Boundary (#23659): filesystem-shape paths fail closed with
+        # plain ValueError — a FIFO must return, not block on open —
+        # and the 4096 cap counts UTF-8 bytes, not characters.
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        for path in (self.root / "missing", self.root, fifo,
+                     self.path / "child", "é" * 4096):
+            with self.subTest(path=str(path)[:40]), \
+                    self.assertRaises(ValueError) as caught:
+                graph_cli.load(path, 10)
+            self.assertIs(type(caught.exception), ValueError)
+        # A symlink to a regular file still loads.
+        link = self.root / "note-link"
+        link.symlink_to(self.path)
+        self.assertEqual(graph_cli.load(link, len(self.data))["text"], "orchard")
         with self.assertRaises(ValueError):
             graph_cli.load(self.path, (1 << 30) + 1)
         with self.assertRaises(ValueError):
@@ -185,6 +200,18 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(self.pack.exists())
         self.assertEqual(self.a.pack(self.pack, only=cid(self.data)), 1)
 
+    def test_projection_boundary_shapes_fail_closed(self):
+        # Oracle (BE757): malformed collection / truthy expand / malformed
+        # verifier raise ValueError before any projection work.
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                project(bad)
+            with self.assertRaises(ValueError):
+                searchable(bad)
+        for kwargs in ({"expand": "false"}, {"expand": 1},
+                       {"verifier": 123}, {"verifier": ""}):
+            with self.assertRaises(ValueError):
+                project(self.a, **kwargs)
     def test_ranked_refuses_malformed_collection_and_arguments(self):
         # Oracle (#23500): ranked validates its collection, arguments
         # namespace, and embed_local triple before any file load.
@@ -223,7 +250,9 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(set(self.b.objects()), {x, y})
         self.assertEqual(self.b.read(self.b.objects()[x]), self.data)
         self.assertEqual(len(list(self.b.bucket.iterdir())), 1)
-        with self.assertRaises(FileExistsError):
+        # Existing pack (#23763): exclusive_output refuses with
+        # ValueError since #23639, never a leaked FileExistsError.
+        with self.assertRaises(ValueError):
             self.b.pack(self.pack)
 
     def test_corrupt_input_atomicity(self):

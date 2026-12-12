@@ -92,4 +92,60 @@ printf 'on:\n  push:\n    branches:\n      - |-\n        main\njobs: {}\n' >"$TM
 expect_parser yes 'block scalar branches entry decodes to main (construct 7 control 2)'
 printf 'on:\n  push:\n    branches-ignore:\n      - >-\n        develop\njobs: {}\n' >"$TMP/.github/workflows/fixture.yml"
 expect_parser yes 'folded block scalar entry is decoded too (construct 7 control 3)'
-echo 'PASS main-only CI trigger policy fixtures'
+# Argument contract (#23734): empty, option-like, and non-directory
+# ROOT are usage errors (exit 2), never a silent default to the
+# script's own tree or a missing-policy disagreement.
+for bad_root in "" "--help" "$TMP/.github/ci-policy.md" "$TMP/no-such-dir"; do
+  set +e
+  out=$(bash "$SCRIPT" "$bad_root" 2>&1)
+  code=$?
+  set -e
+  if [[ $code -ne 2 ]]; then
+    echo "FAIL: ROOT '$bad_root' should exit 2 (got $code): $out"
+    exit 1
+  fi
+done
+# Seam boundary (#23858): set-but-empty, directory, and FIFO
+# CI_POLICY_TEST_PUSH_TARGETS_FILE are usage errors (exit 2), never
+# a fallthrough to the full repository-wide guard.
+mkfifo "$TMP/seam-fifo"
+for bad_seam in "" "$TMP" "$TMP/seam-fifo" "$TMP/no-such-fixture.yml"; do
+  set +e
+  out=$(CI_POLICY_TEST_PUSH_TARGETS_FILE="$bad_seam" bash "$SCRIPT" "$TMP" 2>&1)
+  code=$?
+  set -e
+  if [[ $code -ne 2 ]]; then
+    echo "FAIL: seam '$bad_seam' should exit 2 (got $code): $out"
+    exit 1
+  fi
+done
+# Newline-forging (#24236): newline-bearing ROOT and seam values must
+# be %q-quoted, never echoed raw where they would forge an ::error::
+# workflow-command line.
+for forge_case in root seam; do
+  set +e
+  if [[ $forge_case == root ]]; then
+    out=$(bash "$SCRIPT" $'x\n::error::FORGED' 2>&1)
+  else
+    out=$(CI_POLICY_TEST_PUSH_TARGETS_FILE=$'x\n::error::FORGED' bash "$SCRIPT" "$TMP" 2>&1)
+  fi
+  code=$?
+  set -e
+  if [[ $code -ne 2 ]] || printf '%s\n' "$out" | grep -qx '::error::FORGED'; then
+    echo "FAIL: newline-bearing $forge_case forged a log line (exit $code): $out"
+    exit 1
+  fi
+done
+echo "pass: newline-bearing ROOT/seam cannot forge log lines"
+# Symlink anchor (#23948): invoking a symlinked copy with no ROOT must
+# check the script's own tree, not the symlink's (decoy) tree, which
+# here has no ci-policy.md at all.
+mkdir -p "$TMP/real/.github/scripts" "$TMP/real/.github/workflows" "$TMP/decoy/.github/scripts"
+cp "$SCRIPT" "$TMP/real/.github/scripts/check-ci-policy-agreement.sh"
+cp "$BASE/.github/ci-policy.md" "$TMP/real/.github/"
+cp "$BASE/.github/workflows/"*.yml "$TMP/real/.github/workflows/"
+rm -f "$TMP/real/.github/workflows/note-submission-pr.yml"
+ln -s "$TMP/real/.github/scripts/check-ci-policy-agreement.sh" "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
+bash "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
+echo "pass: symlinked invocation checks the script tree, not the decoy tree"
+echo 'PASS main-only CI trigger policy fixtures' 

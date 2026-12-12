@@ -689,7 +689,26 @@ def _judge_a_label(label, host):
     # fullwidth solidus U+FF0F, a space-class character such as
     # U+2000, or an ignored codepoint) passed every check while the
     # Worker's WHATWG validator refuses the label outright (#588).
-    mapped = unicodedata.normalize("NFKC", decoded).lower()
+    normalized = unicodedata.normalize("NFKC", decoded)
+    lowered = normalized.lower()
+    # UTS-46 preserves the Cherokee uppercase letters U+13A0-U+13F4:
+    # they are PVALID there and the Worker's WHATWG validator accepts
+    # a label carrying one, but Python's lower() maps each of them to
+    # the Cherokee lowercase block (U+AB70-U+ABC4), so the plain
+    # lower() above would refuse every such label (#24047, from the
+    # Codex review of PR #3774). Restore each Cherokee uppercase
+    # letter the full-string lower() folded, walking the two strings
+    # in step (a character's lower() can expand, e.g. U+0130, so the
+    # spans are aligned per character, not by index).
+    mapped_chars = []
+    pos = 0
+    for c in normalized:
+        span = lowered[pos : pos + len(c.lower())]
+        pos += len(span)
+        if 0x13A0 <= ord(c) <= 0x13F4:
+            span = c
+        mapped_chars.append(span)
+    mapped = "".join(mapped_chars)
     mapped = mapped.translate({cp: None for cp in _UTS46_IGNORED})
     if mapped != decoded:
         raise ValueError(

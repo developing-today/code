@@ -93,4 +93,59 @@ expect_pass "list with CRLF line endings"
 grep -q "3 checks" "$TMP/out"
 echo "pass: CRLF list counts 3 distinct checks"
 
+# 7. Argument contract (#23721): extra/empty/non-regular list-file and a
+# non-regular ID_FLAKE_CHECKS_FILE are usage errors (exit 2), never a
+# silent default or a FIFO hang.
+run_guard_args() { RC=0; ID_FLAKE_CHECKS_FILE="$FIXTURE" bash "$GUARD" "$@" >"$TMP/out" 2>&1 || RC=$?; }
+run_guard_args "$TMP/control.txt" extra; [ "$RC" -eq 2 ] || { echo "FAIL: extra arg exit $RC" >&2; exit 1; }
+run_guard_args ""; [ "$RC" -eq 2 ] || { echo "FAIL: empty arg exit $RC" >&2; exit 1; }
+run_guard_args "$TMP"; [ "$RC" -eq 2 ] || { echo "FAIL: directory list exit $RC" >&2; exit 1; }
+mkfifo "$TMP/list.fifo"
+run_guard_args "$TMP/list.fifo"; [ "$RC" -eq 2 ] || { echo "FAIL: FIFO list exit $RC" >&2; exit 1; }
+RC=0; ID_FLAKE_CHECKS_FILE="$TMP/list.fifo" bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 2 ] || { echo "FAIL: FIFO fixture exit $RC" >&2; exit 1; }
+echo "pass: bad arguments refused with exit 2"
+
+# 8. Vacuous pass (#23747): empty flake set + empty list, and
+# only-excluded flake set + empty list, must fail — never certify a
+# zero-check PR gate.
+: >"$TMP/empty.txt"
+RC=0; ID_FLAKE_CHECKS_FILE="$TMP/empty.txt" bash "$GUARD" "$TMP/empty.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -ne 0 ] || { echo "FAIL: empty/empty passed vacuously" >&2; exit 1; }
+grep -q "empty PR gate" "$TMP/out"
+printf 'default\ntest\n' >"$TMP/only-excluded.txt"
+RC=0; ID_FLAKE_CHECKS_FILE="$TMP/only-excluded.txt" bash "$GUARD" "$TMP/empty.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -ne 0 ] || { echo "FAIL: only-excluded/empty passed vacuously" >&2; exit 1; }
+echo "pass: vacuous empty gate refused"
+
+# 9. Empty seam env (#23843): set-but-empty ID_FLAKE_CHECKS_FILE is a
+# usage error (exit 2), never a fallthrough to live flake evaluation.
+RC=0; ID_FLAKE_CHECKS_FILE='' bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 2 ] || { echo "FAIL: empty ID_FLAKE_CHECKS_FILE exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+grep -q "ID_FLAKE_CHECKS_FILE '' is not a regular file" "$TMP/out"
+echo "pass: empty ID_FLAKE_CHECKS_FILE refused with exit 2"
+
+# 9b. Newline-forging (#24237): a newline-bearing ID_FLAKE_CHECKS_FILE
+# must be %q-quoted, never echoed raw where it would forge an
+# ::error:: workflow-command line.
+RC=0; ID_FLAKE_CHECKS_FILE=$'x\n::error::FORGED' bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 2 ] || { echo "FAIL: newline ID_FLAKE_CHECKS_FILE exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+if grep -qx '::error::FORGED' "$TMP/out"; then
+  echo "FAIL: newline-bearing ID_FLAKE_CHECKS_FILE forged a log line" >&2; cat "$TMP/out" >&2; exit 1
+fi
+echo "pass: newline-bearing ID_FLAKE_CHECKS_FILE cannot forge log lines"
+
+# 10. Symlink anchor (#23948): invoking a symlinked copy with no
+# list-file must read the script tree's id-pr-checks.txt, not the
+# decoy tree's (which lists only alpha and would fail as unlisted).
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$GUARD" "$TMP/real/.github/scripts/check-id-pr-checks.sh"
+printf 'alpha\nbeta\ngamma\n' >"$TMP/real/.github/scripts/id-pr-checks.txt"
+printf 'alpha\n' >"$TMP/decoy/.github/scripts/id-pr-checks.txt"
+ln -s "$TMP/real/.github/scripts/check-id-pr-checks.sh" "$TMP/decoy/.github/scripts/check-id-pr-checks.sh"
+RC=0; ID_FLAKE_CHECKS_FILE="$FIXTURE" bash "$TMP/decoy/.github/scripts/check-id-pr-checks.sh" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 0 ] || { echo "FAIL: symlinked invocation should check the script tree, exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+grep -q "3 checks" "$TMP/out"
+echo "pass: symlinked invocation checks the script tree, not the decoy tree"
+
 echo "check-id-pr-checks.test.sh: all contract tests passed"

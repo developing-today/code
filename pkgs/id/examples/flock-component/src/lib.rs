@@ -53,9 +53,40 @@ pub fn validate_tick_outputs(
     Ok(())
 }
 
+/// Why a checked flight call did not produce usable steering records.
+#[derive(Debug, PartialEq, Eq)]
+pub enum FlightCallError<E> {
+    /// Input is out of bounds; the backend was not called.
+    InvalidInput(&'static str),
+    /// The host adapter failed, for example with a component trap.
+    Backend(E),
+    /// The guest ran and returned a refusal through the WIT result.
+    Guest(String),
+    /// The guest returned success but reported the wrong tick records.
+    InvalidOutput(&'static str),
+}
+
+/// Validate a batch before dispatch and release only corresponding output.
+///
+/// The adapter must provide any runtime allocation and execution limits.
+/// This function distinguishes invocation failures from guest results and
+/// never retries a failed call.
+pub fn run_checked<E>(
+    first_tick: u32,
+    inputs: &[TickInput],
+    run: impl FnOnce(u32, &[TickInput]) -> Result<Result<Vec<TickOutput>, String>, E>,
+) -> Result<Vec<TickOutput>, FlightCallError<E>> {
+    validate_batch(first_tick, inputs).map_err(FlightCallError::InvalidInput)?;
+    let outputs = run(first_tick, inputs)
+        .map_err(FlightCallError::Backend)?
+        .map_err(FlightCallError::Guest)?;
+    validate_tick_outputs(inputs, &outputs).map_err(FlightCallError::InvalidOutput)?;
+    Ok(outputs)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MAX_TICKS_PER_CALL, TickInput, TickOutput, validate_batch, validate_tick_outputs};
+    use super::{FlightCallError, MAX_TICKS_PER_CALL, TickInput, TickOutput, run_checked, validate_batch, validate_tick_outputs};
 
     fn input(tick: u32) -> TickInput {
         TickInput {
@@ -135,5 +166,36 @@ mod tests {
                 Err("component steering records must match the requested tick order")
             );
         }
+    }
+
+    #[test]
+    fn checked_call_validates_before_invocation_and_preserves_tick_order() {
+        let invalid = run_checked::<()>(2, &[input(3)], |_, _| panic!("invalid batch invoked backend"));
+        assert!(matches!(invalid, Err(FlightCallError::InvalidInput(_))));
+
+        let outputs = run_checked::<()>(2, &[input(2), input(3)], |first, observations| {
+            assert_eq!(first, 2);
+            assert_eq!(observations.len(), 2);
+            Ok(Ok(observations.iter().map(|input| steering(input.tick)).collect()))
+        })
+        .unwrap();
+        assert_eq!(outputs.iter().map(|output| output.tick).collect::<Vec<_>>(), [2, 3]);
+    }
+
+    #[test]
+    fn checked_call_distinguishes_backend_guest_and_invalid_output() {
+        let inputs = [input(2)];
+        assert!(matches!(
+            run_checked(2, &inputs, |_, _| Err("trap")),
+            Err(FlightCallError::Backend("trap")),
+        ));
+        assert!(matches!(
+            run_checked::<()>(2, &inputs, |_, _| Ok(Err("refused".to_owned()))),
+            Err(FlightCallError::Guest(reason)) if reason == "refused"
+        ));
+        assert!(matches!(
+            run_checked::<()>(2, &inputs, |_, _| Ok(Ok(vec![steering(3)]))),
+            Err(FlightCallError::InvalidOutput(_))
+        ));
     }
 }

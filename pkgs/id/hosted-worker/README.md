@@ -1,9 +1,18 @@
 # id-hosted-worker — hosted data-plane scaffold (#5199)
 
-World identity bridge building block (#21827):
-[`src/world-caller-context.ts`](src/world-caller-context.ts) signs short-lived,
-audience-bound identity contexts. It is **not wired to a route** and authorizes
-no world access. See the [boundary and verification contract](../../../doc/2026-12-11T12-43-00Z_component_world_caller_context/2026-12-11T12-43-00Z_component_world_caller_context.md).
+World identity bridge (#21827): [`src/worker.ts`](src/worker.ts) routes
+`GET /ws/world`, `POST|DELETE /id/session/{id}`, and
+`GET /id/session/{id}/stream` only after bearer authentication and active
+central binding/account checks. It strips caller-supplied identity/context
+headers and jurisdiction/binding query overrides, then forwards a 30-second
+signed caller context through the optional `WORLD_SESSION_SERVICE` binding.
+Missing service or context configuration fails closed. The local-only
+`wrangler.toml` does not provision a production service binding or secret.
+
+The Rust session adapter must verify `x-id-world-caller-context` before
+populating the shared caller-jurisdiction guard. This package change provides
+the authenticated Worker side only; it does not enable a world session or
+complete #21827. See the [boundary and verification contract](../../../doc/2026-12-11T12-43-00Z_component_world_caller_context/2026-12-11T12-43-00Z_component_world_caller_context.md).
 
 First local-only vertical slice of the hosted data plane (slice 3 of
 #2852, child of #3811, grounded in #2258 §5 and the #2046 ruling):

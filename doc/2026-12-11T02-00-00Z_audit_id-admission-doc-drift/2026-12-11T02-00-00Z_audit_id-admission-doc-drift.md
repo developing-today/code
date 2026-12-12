@@ -90,3 +90,22 @@ files and diffs verdicts against this baseline.
 - D-1 filed as code issue #21900 with this row as its evidence.
 - Remaining #20792 scope (book, research tree, other crates) stays
   open on the issue for the next slice.
+
+### D-1 resolution recorded December 12, 2026
+
+[PR #21924](https://github.com/developing-today/code/pull/21924) resolved
+[#21900](https://github.com/developing-today/code/issues/21900) by making
+the constructor enforce the documented ceiling. The audit table above
+describes the original revision, not the current implementation.
+
+The [current gate and tests](../../pkgs/id/crates/id-core/src/admission_gate.rs)
+retain budgets at or below the ceiling and clamp larger configured values.
+Verify that contract from `pkgs/id`:
+
+```sh
+cargo test --locked -p id-core --lib gate_policy_budget_tests
+```
+
+This records the resolution and the focused test entry point. It does not
+extend the audit to other configured limits, host deployments, or the
+remaining docs trees under #20792.

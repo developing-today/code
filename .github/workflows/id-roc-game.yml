@@ -42,6 +42,7 @@ on:
       - "pkgs/id/apps/farkle/**"
       - "pkgs/id/apps/craps/**"
       - "pkgs/id/apps/backgammon/**"
+      - "pkgs/id/apps/basalt-borough/**"
       - "pkgs/id/apps/paddle-ball/**"
       - "pkgs/id/apps/bricks/**"
       - "pkgs/id/apps/light-trails/**"
@@ -233,6 +234,9 @@ jobs:
 
       - name: Patience tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/patience/program/main.roc
+
+      - name: Basalt Borough game tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/basalt-borough/game/main.roc
 
       - name: Codenames tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/program/main.roc

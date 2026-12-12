@@ -149,5 +149,55 @@ class ProjectorSelection(unittest.TestCase):
                 self.assertEqual(output, "rc=2\n")
 
 
+class BoundaryCases(unittest.TestCase):
+    def run_script(self, *args, **kwargs):
+        return subprocess.run(
+            ["python3", str(ROOT / ".github/scripts/pmo-contract-conformance.py"), *args],
+            capture_output=True, text=True, timeout=10, **kwargs,
+        )
+
+    def test_vacuous_fifo_and_bad_rc_refuse(self):
+        # #23756: empty manifest, FIFO input, non-integer rc.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"harness_tests": [], "families": []}))
+            listing = root / "list.txt"
+            listing.write_text("x: test\n")
+            fifo = root / "fifo"
+            os.mkfifo(fifo)
+            self.assertEqual(self.run_script("check-list", str(manifest), str(listing)).returncode, 1)
+            self.assertEqual(self.run_script("check-list", str(fifo), str(listing)).returncode, 2)
+            self.assertEqual(self.run_script("summary", str(manifest), str(listing), "0", "0").returncode, 1)
+            bad = self.run_script("summary", str(manifest), str(listing), "notanint", "0")
+            self.assertEqual(bad.returncode, 2)
+            self.assertNotIn("Traceback", bad.stderr)
+
+    def test_duplicate_manifest_keys_refuse(self):
+        # #24243: duplicate JSON keys must not silently last-win; a
+        # second "families" key erasing a landed family, or a second
+        # "status" inside a family, is refused naming the duplicate.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.json"
+            listing = root / "list.txt"
+            listing.write_text("real_test: test\n")
+            for text in [
+                '{"harness_tests":["real_test"],'
+                '"families":[{"id":"f1","status":"landed",'
+                '"tests":["missing_test"]}],"families":[]}',
+                '{"harness_tests":["real_test"],"families":'
+                '[{"id":"f1","status":"landed","status":"gated",'
+                '"gating_issue":1,"tests":["missing_test"]}]}',
+            ]:
+                manifest.write_text(text)
+                result = self.run_script(
+                    "check-list", str(manifest), str(listing)
+                )
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("duplicate key", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

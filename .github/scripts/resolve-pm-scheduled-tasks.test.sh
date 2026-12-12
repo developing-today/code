@@ -103,7 +103,9 @@ whitespace=("" " " $'\t' "  " $' \t')
 valid_property_cases=1000
 for ((case_no = 1; case_no <= valid_property_cases; case_no++)); do
   property_rand
-  token_count=$((property_random % 6 + 1))
+  token_count=$((property_random % 3 + 1))
+  property_rand
+  token_offset=$((property_random % 3))
   input=""
   expected_tasks=""
   expected_bolt=false
@@ -117,7 +119,7 @@ for ((case_no = 1; case_no <= valid_property_cases; case_no++)); do
     fi
 
     property_rand
-    token="${valid_names[$((property_random % ${#valid_names[@]}))]}"
+    token="${valid_names[$(((token_offset + token_no) % 3))]}"
     property_rand
     before="${whitespace[$((property_random % ${#whitespace[@]}))]}"
     property_rand
@@ -181,5 +183,52 @@ for ((case_no = 1; case_no <= invalid_property_cases; case_no++)); do
   fi
 done
 echo "pass: $invalid_property_cases generated invalid-token insertions reject atomically (seed $property_seed)"
+
+# Duplicate tokens (#23759) reject atomically, padded or not.
+run_resolver "unknown schedule" "bolt,bolt"
+expect_invalid "duplicate task" "duplicate task token 'bolt' at position 2"
+run_resolver "unknown schedule" "palette, bolt ,palette"
+expect_invalid "padded duplicate task" "duplicate task token 'palette' at position 3"
+
+# Schedule boundary (#23837): padded/multi-space/tab known slots keep
+# their mapping instead of widening to all tasks; option-like and
+# newline-bearing schedules reject atomically.
+run_resolver " 0 1 * * * " ""
+expect_success "padded known schedule keeps its slot" $'tasks=bolt,palette\nhas_bolt=true\nhas_palette=true\nhas_suggestions=false'
+run_resolver $'0\t13  * * *' ""
+expect_success "tab/multi-space known schedule keeps its slot" $'tasks=suggestions\nhas_bolt=false\nhas_palette=false\nhas_suggestions=true'
+run_resolver "--help" ""
+expect_invalid "option-like schedule" "option-like schedule '--help'"
+run_resolver $'0 1 * * *\n0 13 * * *' ""
+expect_invalid "newline schedule" "schedule must be a single line"
+
+
+# Non-ASCII/control schedule (#24023): NBSP/BOM/ZWSP-bearing known
+# slots reject atomically instead of missing their mapping and
+# widening to all tasks; unknown ASCII keeps the fallback above.
+run_resolver "$(printf '0\xc2\xa01 * * *')" ""
+expect_invalid "NBSP schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '\xef\xbb\xbf0 1 * * *')" ""
+expect_invalid "BOM schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '0\xe2\x80\x8b 1 * * *')" ""
+expect_invalid "ZWSP schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '0 1 * * *\x7f')" ""
+expect_invalid "DEL schedule" "schedule contains non-ASCII or control characters"
+
+# Non-ASCII/control task input (#24053): rejected atomically like the
+# schedule, never echoed raw (newline/CR/ANSI log forging).
+run_resolver "0 1 * * *" $'bolt\n::error::forged'
+expect_invalid "newline tasks" "task input contains non-ASCII or control characters"
+if grep -Fq '::error::forged' "$TMP/err"; then
+  echo "FAIL: newline tasks error echoes the forged line" >&2; exit 1
+fi
+run_resolver "0 1 * * *" "$(printf 'x\rforged')"
+expect_invalid "CR tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\x1b[31mred')"
+expect_invalid "ANSI tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\xc2\xa0')"
+expect_invalid "NBSP-only tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\xef\xbb\xbfbolt')"
+expect_invalid "BOM tasks" "task input contains non-ASCII or control characters"
 
 echo "resolve-pm-scheduled-tasks.test.sh: all contract tests passed"

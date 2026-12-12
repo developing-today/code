@@ -14,11 +14,13 @@ counts/bytes sum to the tip totals.
 """
 
 import json
+import os
 import random
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -150,6 +152,107 @@ class ArgumentContractTest(unittest.TestCase):
     def test_both_sources_is_usage_error(self):
         proc = run_fixture(FIXTURE_ENTRIES, "--repo-dir", ".")
         self.assertEqual(proc.returncode, 2)
+
+    def test_negative_top_is_usage_error(self):
+        proc = run_fixture(FIXTURE_ENTRIES, "--top", "-1")
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_non_finite_or_negative_threshold_is_usage_error(self):
+        for value in ("nan", "inf", "-1"):
+            proc = run_fixture(FIXTURE_ENTRIES, "--large-blob-mib", value)
+            self.assertEqual(proc.returncode, 2, value)
+            self.assertNotIn("Traceback", proc.stderr)
+
+
+class MalformedInputTest(unittest.TestCase):
+    def test_missing_fixture_is_clean_error(self):
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--fixture", "/nonexistent.json"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertIn("check_tip:", proc.stderr)
+
+    def test_malformed_fixture_entries_are_clean_errors(self):
+        for entries in (
+            [{"path": "a.log", "size": -5}],
+            [{"path": "a.log", "size": "5"}],
+            [{"path": "a.log", "size": True}],
+            [{"path": 123, "size": 5}],
+            [{"size": 5}],
+            ["a.log"],
+        ):
+            proc = run_fixture(entries)
+            self.assertEqual(proc.returncode, 1, entries)
+            self.assertNotIn("Traceback", proc.stderr)
+
+    def test_bad_repo_dir_is_clean_error(self):
+        proc = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo-dir", "/nonexistent"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_dash_prefixed_ref_is_refused(self):
+        with self.assertRaises(ValueError):
+            check_tip.entries_from_git(".", "--upload-pack=touch")
+
+    def test_git_quoted_path_classifies_by_real_extension(self):
+        quoted = '"logs/caf\\303\\251.log"'
+        self.assertEqual(check_tip._unquote_git(quoted), "logs/café.log")
+        self.assertEqual(
+            check_tip.classify(check_tip._unquote_git(quoted)), "log"
+        )
+
+
+class LeakedGitEnvTest(unittest.TestCase):
+    def test_leaked_git_dir_does_not_census_decoy(self):
+        # #24210: GIT_DIR/GIT_WORK_TREE/... pointing at a decoy repo
+        # must not redirect the census away from --repo-dir.
+        def make_repo(root, filename):
+            root.mkdir()
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if not k.startswith("GIT_")
+            }
+            def git(*args):
+                subprocess.run(
+                    ["git", "-C", str(root), *args],
+                    check=True,
+                    capture_output=True,
+                    env=env,
+                )
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "t")
+            git("config", "user.email", "t@example.invalid")
+            (root / filename).write_text("x\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", filename)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            decoy = Path(tmp) / "decoy"
+            make_repo(real, "real.txt")
+            make_repo(decoy, "decoy.txt")
+            leaked = {
+                "GIT_DIR": str(decoy / ".git"),
+                "GIT_WORK_TREE": str(decoy),
+                "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
+                "GIT_OBJECT_DIRECTORY": str(decoy / ".git" / "objects"),
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(
+                    decoy / ".git" / "objects"
+                ),
+                "GIT_COMMON_DIR": str(decoy / ".git"),
+            }
+            with unittest.mock.patch.dict(os.environ, leaked):
+                entries = check_tip.entries_from_git(str(real), "HEAD")
+            self.assertEqual([e["path"] for e in entries], ["real.txt"])
 
 
 if __name__ == "__main__":

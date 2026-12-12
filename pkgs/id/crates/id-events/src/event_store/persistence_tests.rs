@@ -1063,3 +1063,66 @@ fn tenant_and_native_release_nested_waiting_chain_across_two_reopens() {
     verify_reopen(&mut native, &chain);
     verify_reopen(&mut tenant, &chain);
 }
+
+
+/// Both row backends must retain the same verified body even if a stored
+/// signed header arrives before its payload.
+#[test]
+fn tenant_and_native_keep_a_late_signed_view_body_after_reopen() {
+    fn retained<B: EventStoreStorage>(store: &EventStore<B>, id: &Hash) -> Option<Vec<u8>> {
+        store.db.with_read(|rows| rows.get("writer_set_bodies", id.as_bytes())).unwrap()
+    }
+
+    fn header_first<B: EventStoreStorage>(store: &mut EventStore<B>, signed: &Event) {
+        assert!(matches!(
+            store.ingest(&signed.bytes, 10).unwrap(),
+            Ingest::Accepted { id, .. } if id == signed.id
+        ));
+        assert!(store.event_applied(&signed.id).unwrap());
+        assert_eq!(retained(store, &signed.id), None);
+    }
+
+    fn retry<B: EventStoreStorage>(store: &mut EventStore<B>, signed: &Event, body: &[u8]) {
+        let replay = store.ingest_with_body(&signed.bytes, Some(body), 50).unwrap();
+        assert!(matches!(replay, Ingest::Duplicate { id, .. } if id == signed.id));
+        assert_eq!(retained(store, &signed.id).as_deref(), Some(body));
+        assert_eq!(store.event_by_id(&signed.id).unwrap().unwrap().bytes, signed.bytes);
+    }
+
+    let descriptor = crate::idset::ViewDescriptor {
+        view_id: Hash::digest(b"fixture view"),
+        owner: *SigningKey::from_bytes(&[73; 32]).verifying_key().as_bytes(),
+        set_ref: crate::idset::SetRef {
+            set_id: Hash::digest(b"fixture set"),
+            seq: 0,
+            head_hash: Hash::digest(b"fixture set head"),
+        },
+        config_hash: Hash::digest(b"fixture config"),
+        frontier: vec![],
+    };
+    let body = crate::idset::encode_view_body(&descriptor).unwrap();
+    let key = SigningKey::from_bytes(&[73; 32]);
+    let kind = event(crate::idset::VIEW_KIND, None).header.extensions;
+    let signed = sign(&key, 0, None, Some(&body), kind).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    let transport = SqliteEndpoint::new();
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+        header_first(&mut native, &signed);
+        header_first(&mut tenant, &signed);
+    }
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 20).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 20).unwrap();
+        retry(&mut native, &signed, &body);
+        retry(&mut tenant, &signed, &body);
+    }
+    let mut native = EventStore::open(dir.path(), limits(), 40).unwrap();
+    let mut tenant = TenantEventStore::open_tenant(transport, limits(), 40).unwrap();
+    assert_eq!(retained(&native, &signed.id).as_deref(), Some(body.as_slice()));
+    assert_eq!(retained(&tenant, &signed.id).as_deref(), Some(body.as_slice()));
+    retry(&mut native, &signed, &body);
+    retry(&mut tenant, &signed, &body);
+}

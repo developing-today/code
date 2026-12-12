@@ -2,6 +2,7 @@
 import argparse
 from contextlib import closing
 from pathlib import Path
+import sqlite3
 from statistics import median
 import tempfile
 import time
@@ -33,7 +34,21 @@ def measure(fn, count):
 def benchmark(c):
     # Boundary (#23539): a malformed collection fails closed with
     # ValueError before any work, never AttributeError on c.db.
-    if not callable(getattr(c, "insert", None)) or not hasattr(c, "db"):
+    # Boundary (#23652): a malformed db -- non-connection, closed
+    # connection, or a connection without the collection schema --
+    # likewise fails closed before any insert, never leaking
+    # AttributeError/sqlite3 errors after partial work.
+    if not callable(getattr(c, "insert", None)) \
+            or not isinstance(getattr(c, "db", None), sqlite3.Connection):
+        raise ValueError("expected a collection with insert and db")
+    try:
+        schema = {row[0] for row in c.db.execute(
+            "SELECT name FROM sqlite_master WHERE name IN "
+            "('objects', 'graph_from', 'graph_to', 'graph_relation', "
+            "'graph_hash', 'graph_subject')")}
+    except sqlite3.Error:
+        raise ValueError("expected a collection with insert and db") from None
+    if len(schema) != 6:
         raise ValueError("expected a collection with insert and db")
     # Five outgoing and five incoming facts per file. Repeated labels avoid
     # accidentally benchmarking a selective relation instead of adjacency.

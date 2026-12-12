@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 
 SCHEMA = "id-preservation-fixture/v1"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -41,11 +42,29 @@ FALLBACK_FIELDS = {"mode", "instructions"}
 EXAMPLE_FIELDS = {"input", "output", "oracle"}
 
 
+def _display(value: object) -> str:
+    """Render an untrusted value on one diagnostic line (#23995).
+
+    Raw interpolation lets a newline forge extra ERROR/VERIFIED lines
+    and a lone surrogate (JSON \\ud800, surrogateescape filename) make
+    printing raise UnicodeEncodeError; repr() escapes both. Printable
+    values keep their existing plain form.
+    """
+    text = str(value)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return repr(text)
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
+        return repr(text)
+    return text
+
+
 def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
     result: dict[str, object] = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate manifest key: {key}")
+            raise ValueError(f"duplicate manifest key: {_display(key)}")
         result[key] = value
     return result
 
@@ -98,7 +117,14 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             "unmanifested_files": [],
         }
     text = os.fspath(fixture)
-    if not isinstance(text, str) or not text or "\x00" in text:
+    # Boundary (#23669): a lone-surrogate path leaked UnicodeEncodeError
+    # and a byte-overlong path leaked OSError from resolve(); both are
+    # invalid fixture paths and must be reported, not raised.
+    try:
+        encodable = isinstance(text, str) and len(text.encode("utf-8")) <= 4096
+    except UnicodeEncodeError:
+        encodable = False
+    if not isinstance(text, str) or not text or "\x00" in text or not encodable:
         # An empty path would resolve to the caller's cwd and verify
         # whatever manifest happens to live there; a NUL leaks ValueError
         # out of resolve(). Both are invalid fixture paths, reported here.
@@ -110,11 +136,15 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             "unmanifested_files": [],
         }
     fixture = Path(text)
-    root = fixture.resolve()
-    if not root.is_dir():
+    try:
+        root = fixture.resolve()
+        is_dir = root.is_dir()
+    except (OSError, ValueError):
+        root, is_dir = fixture, False
+    if not is_dir:
         return {
             "ok": False,
-            "errors": [f"fixture directory does not exist: {fixture}"],
+            "errors": [f"fixture directory does not exist: {_display(fixture)}"],
             "verified_bytes": verified_bytes,
             "identifier_only": identifier_only,
             "unmanifested_files": [],
@@ -125,6 +155,20 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
         return {
             "ok": False,
             "errors": ["manifest.json resolves outside the fixture directory"],
+            "verified_bytes": verified_bytes,
+            "identifier_only": identifier_only,
+            "unmanifested_files": [],
+        }
+    # Boundary (#23669): opening a FIFO manifest blocks forever; the
+    # manifest must be a regular file, like every component file.
+    try:
+        manifest_mode = manifest_path.stat().st_mode
+    except OSError:
+        manifest_mode = None
+    if manifest_mode is not None and not stat.S_ISREG(manifest_mode):
+        return {
+            "ok": False,
+            "errors": ["manifest.json is not a regular file"],
             "verified_bytes": verified_bytes,
             "identifier_only": identifier_only,
             "unmanifested_files": [],
@@ -140,7 +184,7 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
     except (OSError, UnicodeError, ValueError, RecursionError) as error:
         return {
             "ok": False,
-            "errors": [f"cannot read manifest.json: {error}"],
+            "errors": [f"cannot read manifest.json: {_display(error)}"],
             "verified_bytes": verified_bytes,
             "identifier_only": identifier_only,
             "unmanifested_files": [],
@@ -150,11 +194,47 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
         errors.append(f"manifest schema must be {SCHEMA}")
         manifest = {}
     for field in _unknown_fields(manifest, MANIFEST_FIELDS):
-        errors.append(f"unknown manifest field: {field}")
+        errors.append(f"unknown manifest field: {_display(field)}")
 
     fixture_id = manifest.get("fixture_id")
     if not isinstance(fixture_id, str) or not fixture_id.strip():
         errors.append("manifest fixture_id must be a non-empty string")
+
+    # Allowlisted provenance fields must still be well-formed (#23995):
+    # previously any JSON value passed unchecked.
+    captured_at = manifest.get("captured_at")
+    if captured_at is not None and (
+        not isinstance(captured_at, str)
+        or re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
+            captured_at,
+        )
+        is None
+    ):
+        errors.append("manifest captured_at must be an ISO-8601 timestamp")
+    source_commit = manifest.get("source_commit")
+    if source_commit is not None and (
+        not isinstance(source_commit, str)
+        or re.fullmatch(r"[0-9a-f]{40}", source_commit) is None
+    ):
+        errors.append("manifest source_commit must be a 40-hex commit id")
+    recovery = manifest.get("recovery")
+    if recovery is not None and (
+        not isinstance(recovery, dict)
+        or not recovery
+        or not all(
+            isinstance(value, str) and value.strip()
+            or (
+                isinstance(value, list)
+                and bool(value)
+                and all(isinstance(item, str) and item.strip() for item in value)
+            )
+            for value in recovery.values()
+        )
+    ):
+        errors.append(
+            "manifest recovery must map names to non-empty strings or string lists"
+        )
 
     application = manifest.get("application")
     if not isinstance(application, dict) or not all(
@@ -166,7 +246,7 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
     else:
         entrypoint = application["entrypoint"]
     for field in _unknown_fields(application, APPLICATION_FIELDS):
-        errors.append(f"unknown application field: {field}")
+        errors.append(f"unknown application field: {_display(field)}")
 
     runtime = manifest.get("runtime")
     if not isinstance(runtime, dict) or not all(
@@ -175,7 +255,7 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
     ):
         errors.append("manifest runtime must identify the host ABI, interpreter/version, availability, and fallback")
     for field in _unknown_fields(runtime, RUNTIME_FIELDS):
-        errors.append(f"unknown runtime field: {field}")
+        errors.append(f"unknown runtime field: {_display(field)}")
 
     toolchain = manifest.get("toolchain")
     if not isinstance(toolchain, dict) or not toolchain:
@@ -186,7 +266,7 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
                 errors.append("toolchain entries must map tool names to observation objects")
                 continue
             if not any(isinstance(observation.get(field), str) and observation[field].strip() for field in ("version", "status")):
-                errors.append(f"toolchain entry lacks an observed version/status: {name}")
+                errors.append(f"toolchain entry lacks an observed version/status: {_display(name)}")
 
     examples = manifest.get("examples")
     if not isinstance(examples, list) or len(examples) < 2:
@@ -199,12 +279,12 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             ):
                 errors.append(f"example {index} must include non-empty input and output strings")
             for field in _unknown_fields(example, EXAMPLE_FIELDS):
-                errors.append(f"unknown example {index} field: {field}")
+                errors.append(f"unknown example {index} field: {_display(field)}")
 
     for field in ("build_instructions", "launch_instructions"):
         steps = manifest.get(field)
         if not isinstance(steps, list) or not steps or any(not isinstance(step, str) or not step.strip() for step in steps):
-            errors.append(f"manifest {field} must contain non-empty instruction strings")
+            errors.append(f"manifest {_display(field)} must contain non-empty instruction strings")
 
     components = manifest.get("components")
     if not isinstance(components, list) or not components:
@@ -225,44 +305,44 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             errors.append("component id must be a non-empty string")
             continue
         if component_id in component_ids:
-            errors.append(f"duplicate component id: {component_id}")
+            errors.append(f"duplicate component id: {_display(component_id)}")
             continue
         component_ids.add(component_id)
         component_ok = True
         for field in _unknown_fields(component, COMPONENT_FIELDS):
-            errors.append(f"unknown component field in {component_id}: {field}")
+            errors.append(f"unknown component field in {_display(component_id)}: {_display(field)}")
             component_ok = False
         if required is not None and not isinstance(required, bool):
-            errors.append(f"component required must be a boolean: {component_id}")
+            errors.append(f"component required must be a boolean: {_display(component_id)}")
             component_ok = False
 
         if availability == "bundled":
             files = component.get("files")
             rights = component.get("rights")
             if not isinstance(files, list) or not files:
-                errors.append(f"bundled component has no files: {component_id}")
+                errors.append(f"bundled component has no files: {_display(component_id)}")
                 component_ok = False
                 files = []
             if not _has_rights_evidence(rights):
-                errors.append(f"bundled component lacks redistribution-rights evidence: {component_id}")
+                errors.append(f"bundled component lacks redistribution-rights evidence: {_display(component_id)}")
                 component_ok = False
             for file in files:
                 if not isinstance(file, dict):
-                    errors.append(f"invalid file record in component: {component_id}")
+                    errors.append(f"invalid file record in component: {_display(component_id)}")
                     component_ok = False
                     continue
                 for field in _unknown_fields(file, FILE_FIELDS):
-                    errors.append(f"unknown file field in {component_id}: {field}")
+                    errors.append(f"unknown file field in {_display(component_id)}: {_display(field)}")
                     component_ok = False
                 raw_path = file.get("path")
                 path = _safe_relative(root, raw_path)
                 if path is None:
-                    errors.append(f"unsafe or invalid path in {component_id}: {raw_path!r}")
+                    errors.append(f"unsafe or invalid path in {_display(component_id)}: {raw_path!r}")
                     component_ok = False
                     continue
                 rel = path.relative_to(root).as_posix()
                 if rel in declared_paths:
-                    errors.append(f"duplicate fixture path: {rel}")
+                    errors.append(f"duplicate fixture path: {_display(rel)}")
                     component_ok = False
                     continue
                 declared_paths.add(rel)
@@ -273,15 +353,15 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
                     or isinstance(expected_size, bool)
                     or not 0 <= expected_size <= MAX_COMPONENT_BYTES
                 ):
-                    errors.append(f"invalid size_bytes for {component_id}: {rel}")
+                    errors.append(f"invalid size_bytes for {_display(component_id)}: {_display(rel)}")
                     component_ok = False
                     continue
                 if not isinstance(expected_digest, str) or SHA256_RE.fullmatch(expected_digest) is None:
-                    errors.append(f"invalid sha256 for {component_id}: {rel}")
+                    errors.append(f"invalid sha256 for {_display(component_id)}: {_display(rel)}")
                     component_ok = False
                     continue
                 if path.is_symlink() or (path.exists() and not path.is_file()):
-                    errors.append(f"component path is not a regular file: {component_id} ({rel})")
+                    errors.append(f"component path is not a regular file: {_display(component_id)} ({_display(rel)})")
                     component_ok = False
                     continue
                 digest = hashlib.sha256()
@@ -295,18 +375,18 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
                             digest.update(chunk)
                 except OSError:
                     if required is True:
-                        errors.append(f"missing required component: {component_id} ({rel})")
+                        errors.append(f"missing required component: {_display(component_id)} ({_display(rel)})")
                     else:
-                        errors.append(f"missing optional component: {component_id} ({rel})")
+                        errors.append(f"missing optional component: {_display(component_id)} ({_display(rel)})")
                     component_ok = False
                     continue
                 file_ok = True
                 if actual_size != expected_size:
-                    errors.append(f"size mismatch: {component_id} ({rel})")
+                    errors.append(f"size mismatch: {_display(component_id)} ({_display(rel)})")
                     component_ok = False
                     file_ok = False
                 if digest.hexdigest() != expected_digest:
-                    errors.append(f"digest mismatch: {component_id} ({rel})")
+                    errors.append(f"digest mismatch: {_display(component_id)} ({_display(rel)})")
                     component_ok = False
                     file_ok = False
                 if file_ok:
@@ -318,28 +398,28 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             content_id = component.get("content_id")
             fallback = component.get("fallback")
             if not isinstance(locator, str) or not locator.strip():
-                errors.append(f"identifier-only component has no locator: {component_id}")
+                errors.append(f"identifier-only component has no locator: {_display(component_id)}")
                 component_ok = False
             if content_id is not None and (not isinstance(content_id, str) or not content_id.strip()):
-                errors.append(f"invalid content_id for identifier-only component: {component_id}")
+                errors.append(f"invalid content_id for identifier-only component: {_display(component_id)}")
                 component_ok = False
             if not _has_rights_evidence(component.get("rights")):
-                errors.append(f"identifier-only component lacks rights/fallback evidence: {component_id}")
+                errors.append(f"identifier-only component lacks rights/fallback evidence: {_display(component_id)}")
                 component_ok = False
             if not isinstance(fallback, dict) or not isinstance(fallback.get("instructions"), str) or not fallback["instructions"].strip():
-                errors.append(f"identifier-only component lacks a usable fallback: {component_id}")
+                errors.append(f"identifier-only component lacks a usable fallback: {_display(component_id)}")
                 component_ok = False
             for field in _unknown_fields(fallback, FALLBACK_FIELDS):
-                errors.append(f"unknown fallback field in {component_id}: {field}")
+                errors.append(f"unknown fallback field in {_display(component_id)}: {_display(field)}")
                 component_ok = False
             if component_ok:
                 identifier_only.append(component_id)
         else:
-            errors.append(f"unknown availability for component {component_id}: {availability!r}")
+            errors.append(f"unknown availability for component {_display(component_id)}: {availability!r}")
 
     if entrypoint is not None and entrypoint not in verified_paths:
         errors.append(
-            f"application entrypoint is not a verified bundled file: {entrypoint}"
+            f"application entrypoint is not a verified bundled file: {_display(entrypoint)}"
         )
 
     actual_paths = set()
@@ -355,7 +435,7 @@ def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
             actual_paths.add(rel)
     unmanifested = sorted(actual_paths - declared_paths)
     if unmanifested:
-        errors.extend(f"unmanifested fixture file: {path}" for path in unmanifested)
+        errors.extend(f"unmanifested fixture file: {_display(path)}" for path in unmanifested)
 
     return {
         "ok": not errors,
@@ -382,10 +462,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     report = verify_fixture(Path(args[1]))
     for error in report["errors"]:
-        print(f"ERROR: {error}", file=sys.stderr)
+        print(f"ERROR: {_display(error)}", file=sys.stderr)
     if report["ok"]:
         print(
-            f"VERIFIED {report['fixture_id']}: "
+            f"VERIFIED {_display(report['fixture_id'])}: "
             f"{len(report['verified_bytes'])} byte components, "
             f"{len(report['identifier_only'])} identifier-only references; offline, no network used"
         )

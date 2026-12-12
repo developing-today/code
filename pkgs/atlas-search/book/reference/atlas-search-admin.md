@@ -31,10 +31,11 @@ atlas-search serve [OPTIONS]
 | `--listen`      | address                | from the config (`127.0.0.1:18760`)        | Listen address override. Loopback only.                                                                                                                                                      |
 | `--job-ttl-ms`  | integer (milliseconds) | `600000`                                   | Completed-job TTL override: how long a finished job is retained.                                                                                                                             |
 | `--hard-ttl-ms` | integer (milliseconds) | `3600000`                                  | Submit hard-cap override: the longest a submitted job may run.                                                                                                                               |
+| `--local-db`    | path                   | — (none)                                   | Serve a single read-only SQLite publish database instead of the default Turso backend (#21878). The database's embedded labels and vectors serve the monolithic backend; the configured client tokens and sensitivity ceilings still apply, and `mode: "fts"` in the config serves keyword search without an embedding model. |
 
 Behaviour:
 
-- `serve` always uses the Turso backend and the default model/embedder; there are no backend or model flags on this verb.
+- `serve` uses the Turso backend unless `--local-db` names a read-only SQLite publish database (#21878), and the default model/embedder; there is no model flag on this verb.
 - A `shards` spec in the service config enables serve-mode shard fan-out, with periodic re-discovery of the shard set (default refresh 60 s, `DEFAULT_SHARD_REFRESH_SECONDS`).
 - Config-load failures — missing config, config not mode 0600, empty client table, duplicate client names, a bad `ceiling_cap` — exit 2, with `run atlas-search init first` guidance where applicable. Runtime serve failures (for example, the port is already bound) exit 1.
 

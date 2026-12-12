@@ -18,6 +18,13 @@ fn bind_guard_constants_and_backoff_cap() {
     assert_eq!(delay_for_attempt(20), CAP_DELAY);
 }
 
+/// Oracle: the retryable class is ONLY the Tailscale-not-ready
+/// signature (EADDRNOTAVAIL). AddrInUse, permission, and refused
+/// fail fast — the #15570 policy recorded in `bind_guard`'s module
+/// doc and in the in-module `retryable_class_is_only_eaddrnotavail`
+/// oracle. The earlier form of this test (9add659d1a) asserted
+/// AddrInUse retryable, contradicting both; that assertion failed
+/// the fleet-static build (run 48903522229) and was the defect.
 #[test]
 fn retryable_bind_classifies_addr_in_use_vs_permission_denied() {
     // Policy (#15533/#15570): ONLY the Tailscale-not-ready signature

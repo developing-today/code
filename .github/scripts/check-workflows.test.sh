@@ -6,7 +6,8 @@
 # runs section, and on action metadata with an unsupported runtime.
 # It also pins the explicit-file contract (#6872): relative FILE args
 # resolve against the caller's cwd, and a missing action file reports
-# a cannot-read diagnostic instead of a shape misdiagnosis.
+# a cannot-read diagnostic instead of a shape misdiagnosis. A
+# newline-bearing argument/path cannot forge a verdict line (#24189).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -225,5 +226,174 @@ if grep -qE "invalid YAML|unexpected top-level key ''" "$TMP/out"; then
   exit 1
 fi
 echo "pass: missing action file reports a cannot-read diagnostic"
+
+# 14. Empty and option-like FILE args are usage errors (exit 2), never
+# resolved as paths and handed to actionlint; an existing non-regular
+# file (FIFO action metadata) is refused before anything opens it.
+run_check ""
+if [ "$RC" -ne 2 ]; then
+  echo "FAIL: empty FILE argument should be a usage error (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: empty FILE argument is a usage error"
+run_check --help
+if [ "$RC" -ne 2 ]; then
+  echo "FAIL: --help should be a usage error (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: option-like FILE argument is a usage error"
+mkdir -p "$TMP/fifo-action"
+mkfifo "$TMP/fifo-action/action.yml"
+RC=0
+timeout 10 bash "$CHECK" "$TMP/fifo-action/action.yml" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -ne 2 ] || ! grep -q "not a regular file" "$TMP/out"; then
+  echo "FAIL: FIFO action file should be refused as non-regular (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: FIFO action file refused before opening"
+
+# Boundary hardening: discovery mode must not pass vacuously when the
+# roots are missing/empty, and discovered FIFOs are refused before the
+# linter opens them (stub actionlint: the refusal is the script's own).
+mkdir -p "$TMP/tree/.github/scripts"
+cp "$CHECK" "$TMP/tree/.github/scripts/check-workflows.sh"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/stub-actionlint"
+chmod +x "$TMP/stub-actionlint"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/tree/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] || ! grep -q "discovery root is missing" "$TMP/out"; then
+  echo "FAIL: missing discovery roots should fail named, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: missing discovery roots fail instead of vacuous OK"
+mkdir -p "$TMP/tree/.github/workflows" "$TMP/tree/.github/actions"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/tree/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] || ! grep -q "refusing to pass vacuously" "$TMP/out"; then
+  echo "FAIL: empty discovery set should fail named, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: empty discovery set fails instead of vacuous OK"
+mkfifo "$TMP/tree/.github/workflows/x.yml"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/tree/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] || ! grep -q "not a regular file" "$TMP/out"; then
+  echo "FAIL: discovered FIFO workflow should be refused, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: discovered FIFO workflow refused before linting"
+
+# #23883 legs (PyYAML branch where noted).
+if python3 -c 'import yaml' >/dev/null 2>&1; then
+  mkdir -p "$TMP/dup-key-action"
+  cat >"$TMP/dup-key-action/action.yml" <<'EOF'
+name: demo-action
+description: Duplicate runs key.
+runs:
+  using: bogus-runtime
+runs:
+  using: composite
+  steps:
+    - run: echo hi
+      shell: bash
+EOF
+  run_check "$TMP/dup-key-action/action.yml"
+  expect_fail "action metadata with duplicate runs key"
+  mkdir -p "$TMP/ws-action"
+  cat >"$TMP/ws-action/action.yml" <<'EOF'
+name: "   "
+description: "  "
+runs:
+  using: composite
+  steps:
+    - run: "   "
+      uses: actions/checkout@v4
+      shell: "  "
+EOF
+  run_check "$TMP/ws-action/action.yml"
+  expect_fail "action metadata with whitespace fields"
+  mkdir -p "$TMP/run-uses-action"
+  cat >"$TMP/run-uses-action/action.yml" <<'EOF'
+name: demo-action
+description: Step declares both run and uses.
+runs:
+  using: composite
+  steps:
+    - run: echo hi
+      uses: actions/checkout@v4
+      shell: bash
+EOF
+  run_check "$TMP/run-uses-action/action.yml"
+  expect_fail "composite step with both run and uses"
+  mkdir -p "$TMP/traversal-action"
+  cat >"$TMP/traversal-action/action.yml" <<'EOF'
+name: demo-action
+description: Node main escapes the action directory.
+runs:
+  using: node20
+  main: ../../etc/passwd
+EOF
+  run_check "$TMP/traversal-action/action.yml"
+  expect_fail "node action with traversing runs.main"
+fi
+RC=0
+bash "$CHECK" "$TMP/good-action/action.yml" "$TMP/good-action/action.yml" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -ne 2 ] || ! grep -q "duplicate file argument" "$TMP/out"; then
+  echo "FAIL: duplicate explicit file should be a usage error, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: duplicate explicit file refused"
+
+# Symlink anchor (#23948): invoking a symlinked copy in discovery mode
+# must lint the script's own tree, not the decoy tree (missing roots).
+mkdir -p "$TMP/real/.github/scripts" "$TMP/real/.github/workflows" "$TMP/real/.github/actions" "$TMP/decoy/.github/scripts"
+cp "$CHECK" "$TMP/real/.github/scripts/check-workflows.sh"
+cp "$TMP/valid-workflow.yml" "$TMP/real/.github/workflows/valid.yml"
+ln -s "$TMP/real/.github/scripts/check-workflows.sh" "$TMP/decoy/.github/scripts/check-workflows.sh"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/decoy/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -ne 0 ] || ! grep -q "actionlint over 1 workflow" "$TMP/out"; then
+  echo "FAIL: symlinked invocation should lint the script tree, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: symlinked invocation lints the script tree, not the decoy tree"
+
+# Newline-bearing caller values cannot forge a verdict line (#24189):
+# diagnostics %q-quote the argument/path, so the forged PASS stays
+# escaped on the diagnostic line while the exit code stays 2.
+run_check "$(printf -- '-x\nPASS: forged-workflows')"
+if [ "$RC" -ne 2 ] || ! grep -q "unexpected argument" "$TMP/out" \
+  || grep -q '^PASS: forged-workflows' "$TMP/out"; then
+  echo "FAIL: newline-bearing unexpected argument forged a verdict or misreported" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing unexpected argument cannot forge a verdict line"
+forge_dir="$TMP/wfdir"$'\n'"PASS: forged-wf2"
+mkdir -p "$forge_dir"
+run_check "$forge_dir"
+if [ "$RC" -ne 2 ] || ! grep -q "is not a regular file" "$TMP/out" \
+  || grep -q '^PASS: forged-wf2' "$TMP/out"; then
+  echo "FAIL: newline-bearing non-regular path forged a verdict or misreported" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing non-regular path cannot forge a verdict line"
+run_check "$forge_dir/action.yml" "$forge_dir/action.yml"
+if [ "$RC" -ne 2 ] || ! grep -q "duplicate file argument" "$TMP/out" \
+  || grep -q '^PASS: forged-wf2' "$TMP/out"; then
+  echo "FAIL: newline-bearing duplicate argument forged a verdict or misreported" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing duplicate argument cannot forge a verdict line"
 
 echo "check-workflows.test: all contract tests passed"

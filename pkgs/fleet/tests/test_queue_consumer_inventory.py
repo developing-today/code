@@ -21,10 +21,10 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         # execution ledger is absent or the task is cancelled/failed.
         self.assertIn("## D1 lane-share live readback (2026-12-12)", REPORT)
         self.assertIn("`fleet queue lane-share --from 2026-12-05 --through 2026-12-11`", REPORT)
-        self.assertIn("761 terminal rows", REPORT)
+        self.assertIn("761 terminal tasks", REPORT)
         self.assertIn("0 OpenCode, 0 direct, 761 excluded", REPORT)
         self.assertIn("673 unrecorded, 76 cancelled, and 12 failed", REPORT)
-        self.assertIn("`monitor-digest.py` is not present in this checkout", REPORT)
+        self.assertIn("`monitor-digest.py` reference does not name a current file", REPORT)
 
     def test_native_broker_route_matches_the_d1_gateway_constant(self):
         source = (
@@ -63,6 +63,15 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertIn(route, REPORT)
         self.assertIn('os.environ.get("TURSO_QUEUE_URL", "")', event_drain)
         self.assertIn("does not establish the live invocation's configured URL", REPORT)
+
+    def test_claimant_live_probe_is_complete_and_timer_gap_is_current(self):
+        self.assertIn(
+            "The first live read-only sentinel-ID probe through that helper returned `{}`",
+            REPORT,
+        )
+        self.assertIn("the full claimant timer has not been run", REPORT)
+        self.assertIn("issuecomment-7649664765", REPORT)
+        self.assertNotIn("check the first live claimant read", REPORT)
 
 
 if __name__ == "__main__":

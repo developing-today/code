@@ -337,6 +337,72 @@ code=$?
 assert_exit "code after a multiline string closes is processed" 1 "$code"
 assert_contains "test after string close named" "$out" "uncovered_after_string_close_gate"
 
+
+# --- argument contract (#23715): any argument is a usage error -------
+out="$("$scratch_guard" extra-arg 2>&1)"
+code=$?
+assert_exit "extra argument is a usage error" 2 "$code"
+assert_contains "usage error names the usage" "$out" "Usage: check-crash-gate-coverage.sh"
+out="$("$scratch_guard" "" 2>&1)"
+code=$?
+assert_exit "empty argument is a usage error" 2 "$code"
+out="$("$scratch_guard" /does-not-exist 2>&1)"
+code=$?
+assert_exit "root-like argument is a usage error" 2 "$code"
+
+# --- boundary hardening: recipe bleed + FIFO sources -------------------
+# A split recipe that lost its --include-ignored filter must fail
+# named, not borrow the following recipe's filter.
+cp "$tmp/pkgs/id/justfile" "$tmp/justfile.bak"
+cat >"$tmp/pkgs/id/justfile" <<'EOF'
+crash-gate-sweep:
+    cargo test --test crash sweep_thing
+crash-gate-control:
+    cargo test --test crash -- --include-ignored control_
+crash-gate-ingest:
+    cargo test --test crash -- --include-ignored ingest_
+EOF
+printf '%s' "$COVERED_HEAD" >"$crash_dir/fixture.rs"
+out="$("$scratch_guard" 2>&1)"
+code=$?
+assert_exit "filterless split recipe fails instead of borrowing the next filter" 1 "$code"
+assert_contains "filterless split recipe named" "$out" "crash-gate-sweep"
+mv "$tmp/justfile.bak" "$tmp/pkgs/id/justfile"
+# A FIFO crash source is refused promptly, never hung on.
+mkfifo "$crash_dir/fifo.rs"
+out="$(timeout 10 "$scratch_guard" 2>&1)"
+code=$?
+assert_exit "FIFO crash source refused" 1 "$code"
+assert_contains "FIFO crash source named" "$out" "not a regular file"
+rm "$crash_dir/fifo.rs"
+
+# Symlink anchor (#23948): invoking a symlinked copy must check the
+# script's own tree ($tmp, covered fixture in place), not the decoy
+# tree the symlink lives in (no justfile there).
+mkdir -p "$tmp/decoy/.github/scripts"
+ln -s "$scratch_guard" "$tmp/decoy/.github/scripts/check-crash-gate-coverage.sh"
+out="$("$tmp/decoy/.github/scripts/check-crash-gate-coverage.sh" 2>&1)"
+code=$?
+assert_exit "symlinked invocation checks the script tree, not the decoy tree" 0 "$code"
+assert_contains "symlinked invocation counted the real fixture" "$out" "covers all 1"
+
+# Newline forging (#24244): a guard tree under a newline-bearing
+# path with a non-regular crash source must not emit a forged
+# "covers all" verdict line; the source path is %q-quoted.
+nl_root="$tmp/$(printf 'evil\ncrash-gate partition covers all 99')"
+mkdir -p "$nl_root/.github/scripts" "$nl_root/pkgs/id/tests/crash/dir.rs"
+cp "$guard" "$nl_root/.github/scripts/check-crash-gate-coverage.sh"
+cp "$tmp/pkgs/id/justfile" "$nl_root/pkgs/id/justfile"
+out="$("$nl_root/.github/scripts/check-crash-gate-coverage.sh" 2>&1)"
+code=$?
+assert_exit "newline-path non-regular crash source refused" 1 "$code"
+if printf '%s\n' "$out" | grep -q '^crash-gate partition covers all 99'; then
+  fail "newline crash-source path forged a covers-all verdict line"
+else
+  pass "newline crash-source path cannot forge a verdict line"
+fi
+assert_contains "newline crash-source path is %q-escaped" "$out" '\ncrash-gate partition covers all 99'
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures check-crash-gate-coverage test(s) FAILED" >&2
   exit 1

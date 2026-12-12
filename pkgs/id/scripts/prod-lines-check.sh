@@ -38,7 +38,26 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 
-pkg_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "prod-lines-check: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+pkg_dir="$(cd "$(dirname "$script_path")/.." && pwd)"
+# Explicitly-empty seam env is a caller error, not a request for the
+# default: silently substituting the default certifies a tree/limit
+# the caller never named.
+if [[ ${PROD_LINES_ROOT+x} && -z $PROD_LINES_ROOT ]]; then
+  echo "prod-lines-check: PROD_LINES_ROOT must not be empty" >&2
+  exit 2
+fi
+if [[ ${PROD_LINES_LIMIT+x} && -z $PROD_LINES_LIMIT ]]; then
+  echo "prod-lines-check: PROD_LINES_LIMIT must not be empty" >&2
+  exit 2
+fi
 root="${PROD_LINES_ROOT:-$pkg_dir}"
 root="$(cd "$root" && pwd)"
 limit="${PROD_LINES_LIMIT:-2500}"
@@ -152,8 +171,49 @@ max_file=""
 max_lines=0
 grandfather_hits=0
 
-while IFS= read -r file; do
+# Capture both find listings with find's exit status checked (#23799):
+# inside a process substitution a failed find (unreadable subtree) is
+# invisible and the guard passes having scanned only part of the tree.
+# NUL-delimited so a newline in a path cannot split one entry in two.
+listing_dir="$(mktemp -d)"
+trap 'rm -rf "$listing_dir"' EXIT
+if ! find "$root" -type l -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 |
+  sort -z >"$listing_dir/links"; then
+  echo "::error::prod-lines-check: cannot list symlinks under $root — refusing to certify a partial scan" >&2
+  exit 2
+fi
+if ! find "$root" -name '*.rs' -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' -print0 |
+  sort -z >"$listing_dir/files"; then
+  echo "::error::prod-lines-check: cannot list .rs files under $root — refusing to certify a partial scan" >&2
+  exit 2
+fi
+
+# A symlinked directory under crates/ or a src/ tree hides production
+# files from find (which does not descend it); top-level convenience
+# links (doc, docs, thoughts) point outside the package and are not
+# production trees. Name the hiding link instead of passing over it.
+while IFS= read -r -d '' link; do
+  rel_link="${link#"$root"/}"
+  case "$rel_link" in
+  crates/* | src/* | */src/*)
+    if ! linked_rs="$(find -L "$link" -name '*.rs' -print -quit 2>/dev/null)"; then
+      echo "::error::prod-lines-check: cannot scan symlinked path $rel_link — refusing to pass over unscanned production code" >&2
+      exit 2
+    fi
+    if [ -n "$linked_rs" ]; then
+      echo "::error::prod-lines-check: symlinked directory $rel_link contains .rs files find would not scan — refusing to pass over unscanned production code" >&2
+      exit 2
+    fi
+    ;;
+  esac
+done <"$listing_dir/links"
+
+while IFS= read -r -d '' file; do
   rel="${file#"$root"/}"
+  if [[ ! -f $file ]]; then
+    echo "::error::prod-lines-check: $rel is not a regular file; refusing to read it" >&2
+    exit 2
+  fi
   if is_skipped_dir "$rel"; then
     continue
   fi
@@ -182,7 +242,7 @@ while IFS= read -r file; do
     violations=$((violations + 1))
     echo "::error file=$rel::$rel has $count production lines (limit $limit) — split the module per F11.10 (#1411)"
   fi
-done < <(find "$root" -name '*.rs' -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' | sort)
+done <"$listing_dir/files"
 
 if [ "$scanned" -eq 0 ]; then
   echo "::error::prod-lines-check found no .rs files under $root — the scan is broken, refusing to pass" >&2

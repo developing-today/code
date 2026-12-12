@@ -6,7 +6,7 @@
 //! that lets it run against what a store actually holds:
 //!
 //! - **Body retention.** Event headers commit to a body by hash but the store
-//!   otherwise keeps no bodies. When a writer-set or rescind event is ingested
+//!   otherwise keeps no bodies. When a writer-set, rescind, or view descriptor is ingested
 //!   with its body ([`EventStore::ingest_with_body`]) and the body is the one
 //!   the header commits to, the body is retained here, keyed by event ID, so
 //!   the object can be read back and checked against its header.
@@ -201,6 +201,27 @@ impl EventStore {
             return Ok(None);
         };
         Ok(Some(decode_rescind_body(&body)?))
+    }
+
+    /// Read an applied signed view descriptor by event ID. This verifies
+    /// the descriptor's body commitment and owner, not its referenced set
+    /// or frontier, and does not construct or admit a projection.
+    ///
+    /// # Errors
+    /// Returns the same body, header, or store errors as
+    /// [`EventStore::stored_writer_set`].
+    pub fn stored_view_descriptor(
+        &self,
+        id: &Hash,
+    ) -> Result<Option<crate::idset::ViewDescriptor>, WriterSetStoreError> {
+        let Some((event, body)) = self.writer_object_parts(id, crate::idset::VIEW_KIND)? else {
+            return Ok(None);
+        };
+        let descriptor = crate::idset::decode_view_body(&body)?;
+        if descriptor.owner != resolve::author_of(&event) {
+            return Err(WriterSetStoreError::Mismatch(*id));
+        }
+        Ok(Some(descriptor))
     }
 
     /// The event and retained body behind a writer-object read: the event
@@ -471,6 +492,33 @@ mod tests {
     }
 
     #[test]
+    fn view_descriptor_is_read_back_after_reopening_without_counting_it_as_a_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let owner = SigningKey::from_bytes(&[1; 32]);
+        let view = crate::idset::ViewDescriptor {
+            view_id: Hash::digest(b"view"),
+            owner: *owner.verifying_key().as_bytes(),
+            set_ref: crate::idset::SetRef {
+                set_id: Hash::digest(b"set"),
+                seq: 3,
+                head_hash: Hash::digest(b"set head"),
+            },
+            config_hash: Hash::digest(b"config"),
+            frontier: vec![Hash::digest(b"frontier")],
+        };
+        let body = crate::idset::encode_view_body(&view).unwrap();
+        let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::VIEW_KIND, Some(&body));
+        let unrelated = ingest(&mut store, &owner, 1, Some(id), vec![], "didit.record", None);
+        drop(store);
+
+        let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        assert_eq!(store.stored_view_descriptor(&id).unwrap(), Some(view));
+        assert!(store.stored_writer_set(&id).unwrap().is_none());
+        assert!(store.stored_view_descriptor(&unrelated).unwrap().is_none());
+    }
+
+    #[test]
     fn test_missing_and_unrelated_versions_are_absent() {
         // Oracle: no retained applied writer body means no projection input.
         let dir = tempfile::tempdir().unwrap();
@@ -494,7 +542,7 @@ mod tests {
 }
 
 impl<B: super::EventStoreStorage> EventStore<B> {
-    /// Retains a verified writer-set or rescind body on any event-store
+    /// Retains a verified writer-object body on any event-store
     /// backend. The row write shares the backend's transaction ownership.
     pub(super) fn record_writer_body(&self, id: &Hash, body: &[u8]) -> Result<(), StoreError> {
         self.db.with_write(|rows| {

@@ -113,7 +113,10 @@ def _validate_pattern(pattern):
             return False
 
     def name(value):
-        return isinstance(value, str) and value.strip() and within(value, 128)
+        # Exact spelling (#23666), mirroring parse(): no padded or
+        # control-character lookalike identifiers in direct Patterns.
+        return isinstance(value, str) and value == value.strip() and value \
+            and value.isprintable() and within(value, 128)
 
     variables = [pattern.left, pattern.edge, pattern.right]
     if not all(name(v) for v in variables) or len(set(variables)) != 3:
