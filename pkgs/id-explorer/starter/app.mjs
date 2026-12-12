@@ -60,9 +60,14 @@ async function run() {
     const data = inputData();
     // Keep compiled code, never reuse a previous recipe's model.
     if (!modules.has(data.app)) {
-      const response = await fetch("./" + data.app + ".wasm");
-      if (!response.ok) throw new Error("App unavailable. Check your connection and retry.");
-      modules.set(data.app, await response.arrayBuffer());
+      if (typeof EMBEDDED_APPS !== "undefined") {
+        const bytes = atob(EMBEDDED_APPS[data.app]);
+        modules.set(data.app, Uint8Array.from(bytes, c => c.charCodeAt(0)));
+      } else {
+        const response = await fetch("./" + data.app + ".wasm");
+        if (!response.ok) throw new Error("App unavailable. Check your connection and retry.");
+        modules.set(data.app, await response.arrayBuffer());
+      }
     }
     const module = await WebWasmApp.instantiate(modules.get(data.app));
     if (ticket !== revision) return;

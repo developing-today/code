@@ -21,6 +21,10 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   ].join("; "));
   // Static host MIME tables differ on .mjs across releases.
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
+  if (result.ok && url.pathname === "/try/everyday.download") {
+    headers.set("Content-Disposition", 'attachment; filename="ID-Everyday.html"');
+    headers.set("Content-Type", "application/octet-stream");
+  }
   return new Response(result.body, { status: result.status, headers });
 }
 

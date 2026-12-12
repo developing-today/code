@@ -31,6 +31,13 @@ start the container.
 - **Flight recorder** lets you follow a bird in the built-in sample or
   inspect a local recording.
 
+**Download both calculators for offline use** produces a self-contained
+HTML file with both Roc modules, the browser runtime and clean examples.
+It works without a network connection or ID account. The file has no
+account information, saved inputs or links into the private workspace.
+Browser storage for local HTML files varies. Use JSON downloads to
+keep copies across browsers.
+
 Bill and recipe inputs start in memory. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
 the open form alone. **Download file** saves editable inputs as plain JSON.

@@ -20,6 +20,7 @@ done
 mkdir -p "$dest/peers"
 cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
+node portable.mjs "$dest"
 # Publish only the allowlisted files, and only after both builds succeed.
 rm -rf -- built/try
 mkdir -p built

@@ -2,11 +2,28 @@
 // Exercise the actual build under the same policy as the static binding.
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { copyFile, readFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { starterResponse } from "../src/starter.ts";
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
+  const dir = await mkdtemp(tmpdir() + "/id-browser-");
+  try {
+    const page = await browser.newPage();
+    const file = dir + "/Everyday.html";
+    await copyFile("built/try/everyday.download", file);
+    await page.context().setOffline(true);
+    await page.goto(pathToFileURL(file).href);
+    await page.getByText("Total: $50.15").waitFor({ timeout: 8000 });
+    await page.click('a[href="#recipe-scaler"]');
+    await page.getByText("2.25 cups flour").waitFor({ timeout: 8000 });
+    await page.close();
+    console.log("Verified both calculators in a disconnected file");
+  } finally {
+    await rm(dir, { recursive: true });
+  }
   for (const width of [360, 1200]) {
     const page = await browser.newPage({ viewport: { width, height: 860 } });
     page.setDefaultTimeout(8000);
