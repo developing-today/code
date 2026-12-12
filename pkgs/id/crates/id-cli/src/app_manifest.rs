@@ -1997,6 +1997,19 @@ commands = ["play"]
     }
 
     #[test]
+    fn minimal_manifest_never_invents_capability_requests() {
+        let minimal = parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap();
+        assert!(minimal.capabilities.is_none());
+
+        let source = format!("{MANIFEST}\n[capabilities]\nrequest = []\n");
+        let explicit_empty = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        assert!(explicit_empty.capabilities.as_ref().unwrap().request.is_empty());
+
+        let encoded = toml::to_string(&explicit_empty).unwrap();
+        assert_eq!(parse_app_manifest(&encoded, "tic-tac-toe").unwrap(), explicit_empty);
+    }
+
+    #[test]
     fn rejects_padded_capability_requests() {
         // A padded duplicate cannot evade the #4082 duplicate gate.
         let padded_duplicate =
