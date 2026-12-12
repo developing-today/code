@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contentURL, defaultRoom, postDraft } from "../community/panel.mjs";
+import { contentURL, defaultRoom, postDraft, primaryRoom, readMessage } from "../community/panel.mjs";
 
 const page = query => new URL("https://id.test/try/player/" + query);
 
@@ -49,4 +49,27 @@ test("oracle: untrusted file and graph IDs are single query values on fixed loca
     assert.equal(url.pathname, kind === "pack" ? "/try/graph/" : "/try/graph/api");
     assert.deepEqual([...url.searchParams], [[kind === "pack" ? "pack" : "blob", id]]);
   }
+});
+
+test("oracle: social examples open shared rooms first, including custom rooms, unless a destination is set", () => {
+  for (const app of ["irc","phpbb"]) {
+    assert.ok(primaryRoom(page("?app="+app+"&room=reading")));
+    for (const key of ["iroh_id","dns","peer","server","offline","graph","tenant"])
+      assert.equal(primaryRoom(page("?app="+app+"&"+key+"=x")),false);
+  }
+  assert.equal(primaryRoom(page("?app=chess")),false);
+});
+
+test("oracle: external text is read on demand, same origin and byte exact", async () => {
+  const text="🌿".repeat(1500);
+  const item={id:"file",object:{kind:"file",format:"text",size:6000}};
+  const result=await readMessage(item,async (url,options)=>{
+    assert.equal(url,"/try/graph/api?blob=file");
+    assert.equal(options.credentials,"omit");
+    assert.equal(options.redirect,"error");
+    return new Response(text);
+  });
+  assert.equal(result,text);
+  await assert.rejects(readMessage(item,async()=>new Response("short")),/Incomplete/);
+  await assert.rejects(readMessage(item,async()=>new Response(null,{status:404})),/unavailable/);
 });

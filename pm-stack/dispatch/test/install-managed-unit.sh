@@ -50,11 +50,11 @@ STUB
   echo "$root"
 }
 
-run_install() { # $1 = fixture root
+run_install() { # $1 = fixture root; $2 = /health version (default: checkout commit)
   local root="$1"
   HOME="$root/home" PATH="$root/bin:$PATH" \
     SYSTEMCTL_LOG="$root/systemctl.log" \
-    FIXTURE_VERSION="$(git -C "$root/repo" rev-parse HEAD)" \
+    FIXTURE_VERSION="${2:-$(git -C "$root/repo" rev-parse HEAD)}" \
     bash "$root/repo/pm-stack/dispatch/install.sh" >"$root/install.out" 2>&1 \
     || { cat "$root/install.out" >&2; fail "install.sh failed in $root"; }
 }
@@ -66,26 +66,46 @@ echo 'nix-managed unit' >"$root/store/pm-dispatch.service"
 chmod 444 "$root/store/pm-dispatch.service"
 ln -s "$root/store/pm-dispatch.service" \
   "$root/home/.config/systemd/user/pm-dispatch.service"
-run_install "$root"
+# The managed service reports the Nix package version, never the
+# checkout commit; install.sh must accept it as authoritative.
+run_install "$root" 'nix-0123456789ab'
 [ "$(cat "$root/store/pm-dispatch.service")" = 'nix-managed unit' ] \
   || fail 'managed unit target was mutated'
 [ -L "$root/home/.config/systemd/user/pm-dispatch.service" ] \
   || fail 'managed unit symlink was replaced'
 [ -f "$root/home/pm-stack/dispatch/.env" ] || fail 'env not rendered (managed)'
+if grep -q '^DISPATCH_BUILD_VERSION=' "$root/home/pm-stack/dispatch/.env"; then
+  fail 'managed env must not claim the checkout commit as build version'
+fi
+[ ! -e "$root/home/pm-stack/dispatch/src/index.ts" ] \
+  || fail 'managed mode must not copy the source tree as a deployment'
 grep -q 'restart pm-dispatch.service' "$root/systemctl.log" \
-  || fail 'managed service not restarted after change'
+  || fail 'managed service not restarted after env change'
 if grep -q 'enable pm-dispatch.service' "$root/systemctl.log"; then
   fail 'managed unit must not be systemctl-enabled by install.sh'
 fi
+grep -q 'health version (Nix package, authoritative): nix-0123456789ab' "$root/install.out" \
+  || fail 'managed health check must report the package version'
 
-# Changed tree on the managed host refreshes the service again.
+# Source-only change on the managed host: no restart, no tree copy,
+# and a clear activation notice instead of a deployment claim.
 echo '// change' >>"$root/repo/pm-stack/dispatch/src/index.ts"
 (cd "$root/repo" && git add -A && git commit -qm change)
-run_install "$root"
-[ "$(grep -c 'restart pm-dispatch.service' "$root/systemctl.log")" -eq 2 ] \
-  || fail 'managed service not restarted after second change'
+run_install "$root" 'nix-0123456789ab'
+[ "$(grep -c 'restart pm-dispatch.service' "$root/systemctl.log")" -eq 1 ] \
+  || fail 'managed service restarted for a source-only change'
+grep -q 'NOT deployed by this script; a NixOS/Home Manager activation is required' "$root/install.out" \
+  || fail 'source-only change must print the activation notice'
+[ ! -e "$root/home/pm-stack/dispatch/src/index.ts" ] \
+  || fail 'managed mode copied the source tree on source-only change'
 [ "$(cat "$root/store/pm-dispatch.service")" = 'nix-managed unit' ] \
   || fail 'managed unit target mutated on second run'
+
+# Env-input change (operator secrets file) re-renders and restarts.
+echo '# rotated' >>"$root/home/secrets/dispatch.env"
+run_install "$root" 'nix-0123456789ab'
+[ "$(grep -c 'restart pm-dispatch.service' "$root/systemctl.log")" -eq 2 ] \
+  || fail 'managed service not restarted after env-input change'
 
 # --- Fallback host: no managed unit; hand unit installed + enabled ---
 root="$(make_fixture fallback)"
@@ -98,4 +118,4 @@ grep -q 'enable pm-dispatch.service' "$root/systemctl.log" \
 grep -q 'restart pm-dispatch.service' "$root/systemctl.log" \
   || fail 'fallback service not restarted'
 
-echo 'install-managed-unit: ok (managed + fallback)'
+echo 'install-managed-unit: ok (managed env/source split + fallback)'
