@@ -29,7 +29,7 @@ class CheckTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
+        root = Path(self.temp.name).resolve()
         self.book = root / "book"
         (self.book / "research").mkdir(parents=True)
         (self.book / "SUMMARY.md").write_text(
