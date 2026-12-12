@@ -17,10 +17,14 @@ not a static site — Pages cannot host it.
 
 ## Mobile demo controls
 
-Use the app directory to find a demo by name or activity. Chat and Forum
+Select **All apps** to filter by category or find a demo by name or activity. Chat and Forum
 open the public room first. The local demo below is a separate scratch
 session. A local form submission only calls the bundled WebAssembly guest.
 It never signs in, posts to the room or changes a private workspace.
+Use the channel buttons for a local chat and **Reply locally** for a local
+topic. In the public forum, an optional title is stored as the first line
+of the message, separated from its body by a blank line. Replies link to
+their parent ID and stay readable in clients that only support plain text.
 
 Use the browser guest's records as the oracle for interaction checks. Opening
 a nonempty view is insufficient. Check both form and toolbar actions, keyboard

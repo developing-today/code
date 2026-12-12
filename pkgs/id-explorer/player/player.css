@@ -80,3 +80,7 @@ details pre {overflow:auto; max-height:180px; font-size:.8rem}
 #keys.keypad {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;max-width:32rem}
 #keys.keypad [data-key=sample] {grid-column:span 2}
 main:has(.keypad) #surface .screen-grid {font-size:min(2.2vw,16px);line-height:1.05}
+#surface.wrap-lines .plain-pre {white-space:pre-wrap;width:auto;overflow-wrap:anywhere;font-size:14px}
+.local-channels {margin-bottom:8px}
+.local-channels [aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
+#surface td p {min-width:min(12rem,42vw);white-space:pre-wrap;overflow-wrap:anywhere}

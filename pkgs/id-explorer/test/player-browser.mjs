@@ -106,6 +106,19 @@ try {
     for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
     await entry.locator("button").first().tap();
     assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    if (id === "irc") {
+      await page.tap(".local-channels button:nth-child(2)");
+      assert.equal((await records()).active_channel,"#general");
+      await page.tap(".local-channels button:first-child");
+      assert.match(await page.textContent("#surface"),/Local hello/);
+    }
+    if (id === "phpbb") {
+      assert.match(await page.textContent("#surface"),/Let's meet/);
+      await page.getByText("Reply locally").tap();
+      assert.equal(await page.inputValue("#command"),"reply t1 ");
+      await command("reply t1 Count me in");
+      assert.equal((await records()).posts.at(-1).body,"Count me in");
+    }
     console.log("Verified form",id);
   }
   for (const [id,keys,check] of [

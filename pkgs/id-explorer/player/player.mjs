@@ -32,9 +32,17 @@ const examples = {
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
   "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
   "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
-  "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join lobby", "launchpad":"next", "light-trails":"players 3",
+  "phpbb":"topic general Weekend plans", "bridge":"bid 1C", "codenames":"as red-spymaster",
+  "notebook":"add_md intro My notebook", "core-graph":"object project Summer plans",
+  "mind-map":"add trip R Plan a trip", "sticky-didit":"note home Water the plants",
+  "cal-personal":"add 2026-12-15 09:00 30 Planning", "cal-shared":"add team 2026-12-15 09:00 30 Stand-up",
+  "sketch":"rect box 20 30", "file-explorer":"open readme.md", "jira":"create Plan a trip",
+  "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
+  "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
+  "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
+  "lounge":"Change seats to join as another player. The local clock updates every five seconds.",
   "backgammon":"Move with 24/18, bar/22 or 3/off.",
   "farkle":"Enter k15 to keep dice 1 and 5.",
   "go":"Enter row then column, for example 44.",
@@ -192,6 +200,14 @@ function submit(payload) {
 
 // Some document actions name a form or a view, not a raw text command.
 // Never let a toolbar label become a chat message or replace the open note.
+const commandPrompts = new Map([
+  ["mind-map/add_node",["add ","Enter add <new ID> <parent ID> <name>. The root is R."]],
+  ["mind-map/add_link",["link ","Enter link <source ID> <target ID>."]],
+  ["core-graph/object",["object ","Enter object <ID> <body>."]],
+  ["core-graph/transclude",["transclude live ","Enter transclude live <target ID> or transclude snapshot <target ID>."]],
+  ["sticky-didit/add_note",["note ","Enter note <ID> <text>."]],
+  ["sticky-didit/record_didit",["didit ","Enter didit <expectation ID> [author]."]],
+]);
 function action(name) {
   const form = toolbarForm(id,name);
   if (form) {
@@ -208,9 +224,19 @@ function action(name) {
     }
     return;
   }
-  if (id === "irc" && name === "list_channels") return input("/list");
+  if (id === "irc" && name === "list_channels") {
+    surface.querySelector(".local-channels button")?.focus();
+    return;
+  }
   if (id === "instagram" && name === "upload_media") {
     surface.querySelector('[name="caption"]')?.focus();
+    return;
+  }
+  const prompt = commandPrompts.get(id+"/"+name);
+  if (prompt) {
+    $("command").value = prompt[0];
+    $("hint").textContent = prompt[1];
+    $("command").focus();
     return;
   }
   if ((id === "notion" && ["page","row"].includes(name)) || (id === "jira" && name === "create_issue")) {
@@ -234,6 +260,40 @@ function navigate(href) {
   if (id === "obsidian") return;
   input(href);
 }
+// Local navigation never calls the public composer or changes its room.
+function socialControls() {
+  if (id === "irc") {
+    const state = app.records();
+    const channels = document.createElement("div");
+    channels.className = "row local-channels";
+    for (const {name} of state.channels) {
+      const button = document.createElement("button");
+      button.textContent = name;
+      button.setAttribute("aria-pressed",String(name === state.active_channel));
+      button.onclick = ()=>input("/join "+name);
+      channels.append(button);
+    }
+    surface.prepend(channels);
+  } else if (id === "phpbb") {
+    // The guest's summary table only shows titles. Include the full local
+    // body and an entry point to its existing reply command under each title.
+    const topics = new Map(app.records().topics.map(topic=>[topic.id,topic]));
+    for (const row of surface.querySelectorAll("tr")) {
+      const topic = topics.get(row.cells[0]?.textContent);
+      if (!topic || !row.cells[2]) continue;
+      const body = document.createElement("p");
+      body.textContent = topic.body;
+      const reply = document.createElement("button");
+      reply.textContent = "Reply locally";
+      reply.onclick = ()=>{
+        $("command").value = "reply "+topic.id+" ";
+        $("hint").textContent = "Type your reply after the topic ID and press Send.";
+        $("command").focus();
+      };
+      row.cells[2].append(body,reply);
+    }
+  }
+}
 function paint(preserve = false) {
   settle();
   const view = id === "layout" || id === "default-view" ? app.layout(innerWidth,innerHeight) : app.view();
@@ -244,6 +304,8 @@ function paint(preserve = false) {
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
+  surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
+  socialControls();
   if (id === "sheets" && !preserve) {
     const expr = surface.querySelector('[name="expr"]');
     // The original A1 example sums A1:A3, which includes itself.
