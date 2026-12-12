@@ -10,6 +10,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.
 - [Graph-native namespace delegation leases (#21508)](2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease/2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease.md) — signed `id.ns.delegation/v1` record, caller-clock renewal and component-prefix authorization contract; consumer-chain admission remains separate; lane oc-code-07.
 - [ID graph namespace binding leases, first slice (#21508)](2026-12-12T07-44-49Z_feature_id_namespace_binding_lease/2026-12-12T07-44-49Z_feature_id_namespace_binding_lease.md) — initial scope and verification plan for signed `id.ns.binding/v1` records; resolver wiring and other namespace record kinds remain open; lane oc-code-07.
 - [Typed-ID equipment lending, first slice (#22588)](2026-12-12T02-24-11Z_feature_typed-id-lending-slice/2026-12-12T02-24-11Z_feature_typed-id-lending-slice.md) — shared synthetic lending core with typed checkout/return on web and terminal; restart, offline conflict and optional hardware criteria stay open.
