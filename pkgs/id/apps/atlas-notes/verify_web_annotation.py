@@ -145,6 +145,107 @@ def main():
         tagged["tags"][f"bounded-tag-{wa.MAX_TAGS:04d}"] = ["cite:a"]
         refused(lambda: export(state=tagged))
 
+        # Round-trip oracle: importing this bounded subset preserves the exact
+        # collection, citation identities, selectors and tag bodies on re-export.
+        restored, restored_records = wa.import_collection(
+            encoded, {"cite:a": record}, [document], namespace="notebook:practice"
+        )
+        assert wa.export_collection(
+            restored, "reading", restored_records, [document],
+            namespace="notebook:practice",
+        ) == encoded
+        assert restored["citations"] == snapshot["citations"]
+        assert "passage" not in json.dumps(restored)
+        assert restored_records == {"cite:a": record}
+        assert restored_records["cite:a"] is not record
+
+        def import_page(value=encoded, *, records=None, documents=None, **limits):
+            return wa.import_collection(
+                value, {"cite:a": record} if records is None else records,
+                [document] if documents is None else documents,
+                namespace="notebook:practice", **limits,
+            )
+
+        assert import_page(max_bytes=len(encoded.encode("utf-8")), max_items=1)[0] == restored
+        refused(lambda: import_page(max_bytes=len(encoded.encode("utf-8")) - 1))
+        refused(lambda: import_page(max_bytes=len(encoded)))
+        for key, cap in (("max_items", wa.MAX_ITEMS), ("max_bytes", wa.MAX_BYTES)):
+            for value in (0, -1, True, 1.5, cap + 1):
+                refused(lambda key=key, value=value: import_page(**{key: value}))
+        refused(lambda: import_page(records={}))
+        refused(lambda: import_page(documents=[]))  # Revoked after export.
+        refused(lambda: import_page(documents=[document, document]))
+        refused(lambda: import_page(documents=[{**document, "current": False}]))
+        refused(lambda: import_page(documents=[{**document, "text": "changed"}]))
+        refused(lambda: import_page(records={"cite:a": citation.resolve([document], record)}))
+        refused(lambda: import_page(encoded.replace('"total":1', '"total":true')))
+        refused(lambda: import_page(encoded.replace('"total":1', '"total":1,"total":1')))
+        refused(lambda: import_page(encoded.replace('"total":1', '"total":NaN')))
+        refused(lambda: import_page("[" * 2000 + "]" * 2000))
+        refused(lambda: import_page("\"\\ud800\""))
+        for iri in (
+            collection["id"].replace("notebook%3Apractice", "other"),
+            collection["id"].replace("%3A", "%3a"),
+            collection["id"] + ":extra",
+            collection["id"].replace("reading", "%FF"),
+        ):
+            mutated = deepcopy(collection)
+            mutated["id"] = iri
+            refused(lambda mutated=mutated: import_page(json.dumps(mutated)))
+        # Schema mutation oracle: no extra field can smuggle a source excerpt,
+        # grant, alternate context, page or selector into returned shelf data.
+        for path in ((), ("first",), ("first", "items", 0),
+                     ("first", "items", 0, "target"),
+                     ("first", "items", 0, "target", "selector"),
+                     ("first", "items", 0, "body", 0)):
+            mutated = deepcopy(collection)
+            node = mutated
+            for component in path:
+                node = node[component]
+            node["untrusted"] = "source excerpt or grant"
+            refused(lambda mutated=mutated: import_page(json.dumps(mutated)))
+        for mutate in (
+            lambda value: value.update(total=2),
+            lambda value: value["first"].update(partOf="urn:foreign"),
+            lambda value: value["first"]["items"].append(deepcopy(value["first"]["items"][0])),
+            lambda value: value["first"]["items"][0]["body"].append(
+                deepcopy(value["first"]["items"][0]["body"][0])),
+            lambda value: value["first"]["items"][0]["target"]["selector"].update(exact="safe"),
+            lambda value: value["first"]["items"][0]["target"].update(source="urn:foreign"),
+        ):
+            mutated = deepcopy(collection)
+            mutate(mutated)
+            refused(lambda mutated=mutated: import_page(json.dumps(mutated)))
+        # Exact item/tag boundaries round trip, including assignments distributed
+        # across multiple annotations; one extra refuses rather than truncating.
+        many["citations"].pop("cite:overflow")
+        many["memberships"].remove(["cite:overflow", "reading"])
+        many_records.pop("cite:overflow")
+        full_encoded = export(state=many, records=many_records)
+        many_state, many_imported = import_page(full_encoded, records=many_records)
+        assert wa.export_collection(many_state, "reading", many_imported, [document],
+                                    namespace="notebook:practice") == full_encoded
+        refused(lambda: import_page(full_encoded, records=many_records, max_items=99))
+        overflow = json.loads(full_encoded)
+        overflow["first"]["items"].append(deepcopy(overflow["first"]["items"][0]))
+        refused(lambda: import_page(json.dumps(overflow), records=many_records))
+        distributed["tags"].pop("one-extra")
+        tags_encoded = export(state=distributed, records=two_records)
+        tags_state, tags_records = import_page(tags_encoded, records=two_records)
+        assert wa.export_collection(tags_state, "reading", tags_records, [document],
+                                    namespace="notebook:practice") == tags_encoded
+        overflow = json.loads(tags_encoded)
+        overflow["first"]["items"][0]["body"].append(
+            {"type": "TextualBody", "purpose": "tagging", "value": "extra"})
+        refused(lambda: import_page(json.dumps(overflow), records=two_records))
+        # Returned records are isolated; source text lives only in exchange/record
+        # selectors, not in the shelf snapshot or persisted shelf bytes.
+        restored_records["cite:a"]["selector"]["exact"] = "mutated"
+        assert record["selector"] == selector
+        assert import_page()[1]["cite:a"]["selector"] == selector
+        refused(lambda: wa.export_collection(restored, "reading", {"cite:a": record}, [],
+                                              namespace="notebook:practice"))
+
         empty = deepcopy(snapshot)
         empty["memberships"] = []
         assert json.loads(export(state=empty))["first"]["items"] == []
@@ -156,6 +257,11 @@ def main():
     # and distinct, including delimiter-looking, Unicode and normalization pairs.
     identities = ["a", "a:b", "a%3Ab", "a/b", "a?b", "🍎", "é", "e\u0301"]
     iris = set()
+    for identifier in identities:
+        for kind in ("collection", "citation"):
+            iri = wa.local_iri("scope", kind, identifier)
+            assert wa._local_id(iri, "scope", kind) == identifier
+            refused(lambda iri=iri, kind=kind: wa._local_id(iri, "other", kind))
     for source in identities:
         for revision in identities:
             iri = wa.local_iri("scope", "publication", source, revision, "pub")
