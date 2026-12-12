@@ -313,7 +313,10 @@ async fn test_handoff_confirms_only_the_destination_that_holds_each_save() {
     assert!(start.sync.clean && !start.fell_back);
     assert_eq!(start.destination, server.id());
     wait_until_held(&server_store, first).await;
-    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), [first]);
+    assert_eq!(
+        journal.unsynchronized_for(peer.id()).await.unwrap(),
+        [first]
+    );
 
     let next = journal.save("text/plain", b"offline edit").await.unwrap();
     let theirs = peer_store
@@ -354,8 +357,17 @@ async fn test_handoff_confirms_only_the_destination_that_holds_each_save() {
     wait_until_held(&peer_store, first).await;
     wait_until_held(&peer_store, next).await;
     assert!(server_store.lock().await.history(next).is_err());
-    assert!(journal.unsynchronized_for(peer.id()).await.unwrap().is_empty());
-    assert_eq!(journal.unsynchronized_for(server.id()).await.unwrap(), [next]);
+    assert!(
+        journal
+            .unsynchronized_for(peer.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        journal.unsynchronized_for(server.id()).await.unwrap(),
+        [next]
+    );
     assert!(journal.unsynchronized().await.unwrap().is_empty());
 
     let recovered = JournalRoute::PreferPrimary {
@@ -371,7 +383,13 @@ async fn test_handoff_confirms_only_the_destination_that_holds_each_save() {
     assert_eq!(back.destination, server.id());
     wait_until_held(&server_store, next).await;
     wait_until_held(&server_store, theirs).await;
-    assert!(journal.unsynchronized_for(server.id()).await.unwrap().is_empty());
+    assert!(
+        journal
+            .unsynchronized_for(server.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
     let repeat = journal
         .reconnect_via(&client, primary, &open_gate(), 1)
         .await
@@ -420,7 +438,12 @@ async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
     assert!(!idle.fell_back && !idle.sync.clean);
     // Oracle: the server declines after the handshake. The second endpoint
     // is reachable, but must receive nothing on a protocol refusal.
-    assert!(journal.reconnect_via(&client, route, &open_gate(), 10).await.is_err());
+    assert!(
+        journal
+            .reconnect_via(&client, route, &open_gate(), 10)
+            .await
+            .is_err()
+    );
     assert!(peer_store.lock().await.history(id).is_err());
     assert_eq!(journal.unsynchronized_for(server.id()).await.unwrap(), [id]);
     assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), [id]);
