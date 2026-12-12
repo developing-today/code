@@ -74,6 +74,25 @@ cp "$SCRIPT_DIR/doc/fleet-schedule-registry.md" "$FIX/doc/"
 rm "$FIX/scripts/muse/fleet-binary-keeper.sh"
 expect_leg_failure "keeper missing" "required file missing: scripts/muse/fleet-binary-keeper.sh"
 
+
+# Argument contract: empty/extra/non-directory/option-like ROOT is a
+# usage error (exit 2), never a silent default or an ignored argument.
+expect_usage_error() { # expect_usage_error <label> [args...]
+  local label=$1
+  shift
+  local rc=0
+  bash "$CHECK" "$@" >/dev/null 2>&1 || rc=$?
+  if [ "$rc" -eq 2 ]; then
+    echo "ok: $label is a usage error"
+  else
+    note_fail "$label should exit 2 (got $rc)"
+  fi
+}
+expect_usage_error "empty ROOT" ""
+expect_usage_error "extra argument" "$FIX" extra
+expect_usage_error "non-directory ROOT" "$TMP/does-not-exist"
+expect_usage_error "option-like ROOT" --root
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-static-release.test: $failures failure(s)"
   exit 1
