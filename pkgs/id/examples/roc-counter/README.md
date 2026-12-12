@@ -110,11 +110,12 @@ public relay/hosting. The CLI receipt is not evidence of browser admission.
 ### Reproduce the normal-entry-point witness
 
 From the repository root, dispatch the focused check (no web feature or Roc
-rebuild required; it uses the checked-in counter Wasm):
+rebuild required; it uses the checked-in counter Wasm). Point the receipt at
+the runner workspace path that the reusable-output step uploads:
 
 ```sh
 fleet queue dispatch --repo developing-today/code --ref YOUR_PUSHED_REF \
-  --command 'mkdir -p "$FLEET_OUTPUT_DIR" && cd pkgs/id && cargo build -p id --bin id && ID_CLI_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/id" ID_CLI_RECEIPT_PATH="$FLEET_OUTPUT_DIR/pasted-invitation-receipt.json" cargo test -p id-cli --lib pasted_invitation_normal_cli_receipt -- --ignored --nocapture' \
+  --command 'mkdir -p "$GITHUB_WORKSPACE/target/fleet-output" && cd pkgs/id && cargo build -p id --bin id && ID_CLI_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/id" ID_CLI_RECEIPT_PATH="$GITHUB_WORKSPACE/target/fleet-output/pasted-invitation-receipt.json" cargo test -p id-cli --lib pasted_invitation_normal_cli_receipt -- --ignored --nocapture' \
   --dispatch --json
 ```
 
