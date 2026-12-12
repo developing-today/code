@@ -1907,6 +1907,8 @@ where
     // scripted client's normal leave.
     let frames_printed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let frames_flag = frames_printed.clone();
+    let first_frame = std::sync::Arc::new(tokio::sync::Notify::new());
+    let reader_first_frame = first_frame.clone();
     let presenter = std::sync::Arc::new(std::sync::Mutex::new(presenter));
     let reader_presenter = presenter.clone();
     let mut reader = tokio::spawn(async move {
@@ -1950,14 +1952,16 @@ where
                 }
                 None => println!("{}", String::from_utf8_lossy(&body)),
             }
-            frames_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            if receipt.is_none() && !frames_flag.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                reader_first_frame.notify_one();
+            }
         }
         anyhow::Ok(())
     });
     let mut lines = BufReader::new(PreloadedStdin::new(replay)).lines();
-    // True once stdin hit EOF before the first server frame: the
-    // stdin arm is then disabled (it would return EOF forever) and
-    // the reader arm ends the pump when the stream closes.
+    // EOF before admission waits for the reader's first successfully printed
+    // frame (and any receipt write). A retained notification avoids a race
+    // between observing EOF and the reader completing that first frame.
     let mut eof_before_first_frame = false;
     let result = loop {
         tokio::select! {
@@ -1990,17 +1994,10 @@ where
                 // closing stdin (interactive users have Ctrl-C). Keeping
                 // the pump alive past EOF hung every scripted join until
                 // the server happened to close the connection first.
-                // One exception to that rule: EOF before the first server
-                // frame. The join request
-                // has been sent but its answer, a snapshot or a refusal
-                // frame such as "join denied", is still in flight, and
-                // breaking here aborts the reader before the answer can
-                // print, so a scripted join with stdin already closed
-                // (the one-shot probe shape) could never observe a
-                // refusal. A refusal closes the stream right after the
-                // error frame, so the pump waits: the stdin arm is
-                // disabled and the reader arm ends the pump when the
-                // stream closes, after the refusal has printed.
+                // EOF before the first frame must not abort an in-flight
+                // snapshot/receipt or refusal. Wait for the reader to finish
+                // the first frame or fail, rather than waiting indefinitely
+                // for a successfully joined host to close its live stream.
                 None => {
                     if frames_printed.load(std::sync::atomic::Ordering::SeqCst) {
                         break Ok(());
@@ -2012,6 +2009,7 @@ where
             ended = &mut reader => {
                 break ended.context("reader task")?;
             }
+            _ = first_frame.notified(), if eof_before_first_frame => break Ok(()),
             _ = tokio::signal::ctrl_c() => break Ok(()),
         }
     };
@@ -2522,6 +2520,26 @@ mod tests {
     };
 
     #[test]
+    fn join_receipt_requires_snapshot_not_replay() {
+        // Oracle: --after replaces the admission snapshot with replay frames;
+        // a snapshot receipt cannot be requested for that mode.
+        assert!(
+            crate::cli::try_parse_on_big_stack([
+                "id",
+                "world",
+                "join",
+                "--invitation",
+                "opaque",
+                "--receipt",
+                "receipt.json",
+                "--after",
+                "0",
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
     fn a_second_cli_client_can_select_the_invitation_without_node_or_capability_args() {
         let parsed = crate::cli::try_parse_on_big_stack([
             "id",
@@ -2645,6 +2663,207 @@ mod tests {
             0o600
         );
         assert!(write_join_receipt(&path, &receipt).is_err());
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires ID_CLI_BIN pointing to the built normal id executable"]
+    async fn pasted_invitation_normal_cli_receipt() {
+        use std::{collections::BTreeSet, process::Stdio, time::Duration};
+
+        use ed25519_dalek::SigningKey;
+        use id_worlds::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use iroh::{
+            Endpoint,
+            endpoint::{RelayMode, presets},
+            protocol::Router,
+        };
+        use iroh_blobs::store::mem::MemStore;
+
+        // Oracle: the normal executable must verify the signed counter release,
+        // admit the pasted invitation and create exactly the release-bound,
+        // bearer-free private receipt. Closed stdin is a bounded one-shot join,
+        // not permission to exit before admission or hang after the snapshot.
+        let binary = std::fs::canonicalize(std::env::var("ID_CLI_BIN").unwrap()).unwrap();
+        let publisher_key = SigningKey::from_bytes(&[7; 32]);
+        let bundle = export_with_capability_release(
+            include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec(),
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: None,
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &publisher_key,
+        )
+        .unwrap();
+        let service = id_worlds::world_session::WorldService::new(
+            id_worlds::world::WorldHandle::spawn(
+                id_worlds::world::WorldCore::new("arena", Default::default()).unwrap(),
+            ),
+            Some("admin".to_owned()),
+        )
+        .with_blob_store(MemStore::new().into())
+        .with_module_trust_keys(vec![publisher_key.verifying_key().to_bytes()]);
+        service
+            .install_bundle(Some("admin"), &bundle.to_bytes(), 1)
+            .await
+            .unwrap();
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind_addr("127.0.0.1:0")
+            .unwrap()
+            .bind()
+            .await
+            .unwrap();
+        let addr = endpoint.bound_sockets()[0].to_string();
+        let node = endpoint.id().to_string();
+        let router = Router::builder(endpoint.clone())
+            .accept(
+                id_worlds::world_net::WORLD_ALPN,
+                id_worlds::world_net::WorldProtocol::new(
+                    id_worlds::world_hub::WorldHub::single_named("arena", service),
+                ),
+            )
+            .spawn();
+        let home = tempfile::tempdir().unwrap();
+        let receipt_path = std::env::var_os("ID_CLI_RECEIPT_PATH")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| home.path().join("receipt.json"));
+        let mut expected_receipt = None;
+        for overwrite in [false, true] {
+            // Exercise the normal host-side share entry point too. Its output
+            // intentionally contains a bearer: capture it privately, never log it.
+            let issued = tokio::process::Command::new(&binary)
+                .current_dir(home.path())
+                .args([
+                    "world",
+                    "invite",
+                    &node,
+                    "--admin-token",
+                    "admin",
+                    "--name",
+                    "friend",
+                    "--world",
+                    "arena",
+                    "--share",
+                    "--addr",
+                    &addr,
+                    "--no-relay",
+                ])
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let issued = tokio::time::timeout(Duration::from_secs(30), issued)
+                .await
+                .unwrap()
+                .unwrap();
+            // Keep failure diagnostics useful without publishing any long
+            // bearer-like token from the host-side command's private capture.
+            let issuer_error = String::from_utf8_lossy(&issued.stderr)
+                .split_whitespace()
+                .map(|word| if word.len() > 48 { "<redacted>" } else { word })
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                issued.status.success(),
+                "normal share command failed: {issuer_error}"
+            );
+            let issued_text = String::from_utf8(issued.stdout).unwrap();
+            let paste = issued_text
+                .lines()
+                .find(|line| line.starts_with("idworld:invite:v1:"))
+                .unwrap();
+            let invitation = invitation::WorldInvitation::decode(paste).unwrap();
+            assert_eq!(invitation.publisher, bundle.manifest().author);
+            assert_eq!(invitation.module_hash, bundle.manifest().content_hash);
+            assert_eq!(
+                invitation.release_identity,
+                id_worlds::program_bundle::release_manifest_identity(&bundle.record().manifest)
+            );
+            let output = tokio::process::Command::new(&binary)
+                .current_dir(home.path())
+                .args(["world", "join", "--invitation", paste, "--receipt"])
+                .arg(&receipt_path)
+                .args(["--addr", &addr, "--no-relay", "--command-mode", "--json"])
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output();
+            let output = tokio::time::timeout(Duration::from_secs(30), output)
+                .await
+                .expect("normal CLI must finish after the admission snapshot")
+                .unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            let bytes = std::fs::read(&receipt_path).unwrap();
+            let receipt = String::from_utf8(bytes.clone()).unwrap();
+            for captured in [&stdout, &stderr, &receipt] {
+                assert!(
+                    !captured.contains(paste),
+                    "captured output leaked invitation"
+                );
+                assert!(
+                    !captured.contains(&invitation.capability),
+                    "captured output leaked capability"
+                );
+            }
+            if overwrite {
+                assert!(!output.status.success(), "existing receipt must be refused");
+                assert_eq!(Some(bytes), expected_receipt);
+                assert!(stderr.contains("create join receipt"));
+            } else {
+                assert!(output.status.success(), "normal pasted join failed");
+                let frames: Vec<serde_json::Value> = stdout
+                    .lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect();
+                assert!(
+                    frames.iter().any(|frame| frame["type"] == "snapshot"
+                        && frame["snapshot"]["world_id"] == "arena")
+                );
+                assert!(stderr.contains(&format!(
+                    "Invitation verified for world arena and publisher {}",
+                    invitation.publisher
+                )));
+                let value: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+                assert_eq!(
+                    value,
+                    serde_json::json!({
+                        "node": node, "world": "arena", "publisher": invitation.publisher,
+                        "module_hash": invitation.module_hash,
+                        "release_identity": invitation.release_identity,
+                        "command": "id world join --invitation",
+                    })
+                );
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    assert_eq!(
+                        std::fs::metadata(&receipt_path)
+                            .unwrap()
+                            .permissions()
+                            .mode()
+                            & 0o777,
+                        0o600
+                    );
+                }
+                expected_receipt = Some(bytes);
+            }
+        }
+        eprintln!(
+            "normal id CLI signed counter receipt: direct loopback; relay disabled; private create-only; bearer-free"
+        );
+        router.shutdown().await.unwrap();
+        endpoint.close().await;
     }
 
     #[cfg(feature = "sandbox-exec")]

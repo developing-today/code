@@ -468,7 +468,8 @@
         "state": "active",
         "dispatchable": true
       },
-      "status": "mapped"
+      "status": "mapped",
+      "notes": "pasted_invitation_normal_cli_receipt in id-cli world.rs is explicitly ignored: it requires the built normal id executable and UDP loopback. Run via Fleet dispatch: cd pkgs/id && cargo build -p id --bin id && ID_CLI_BIN=\"${CARGO_TARGET_DIR:-$PWD/target}/debug/id\" cargo test -p id-cli --lib pasted_invitation_normal_cli_receipt -- --ignored --nocapture. This is an on-demand witness, not coverage supplied by the generic unit workflow. Optional ID_CLI_RECEIPT_PATH retains its CLI-created private bearer-free receipt for artifact publication."
     },
     {
       "id": "id.rust.integration",
