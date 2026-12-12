@@ -164,6 +164,8 @@ def children_dir(path):
 
 
 NONREGULAR = []
+UNREADABLE = []
+BAD_MANIFEST = []
 
 
 def walk(path, reached, missing, top=False):
@@ -179,6 +181,9 @@ def walk(path, reached, missing, top=False):
     try:
         text, strings = mask(path.read_text(encoding="utf-8", errors="replace"))
     except OSError:
+        # Counted as reached above, so swallowing this would certify
+        # a file (and orphan its children) unread (#23825).
+        UNREADABLE.append(path)
         return
     text = drop_macro_definitions(text)
     # A bin target at src/bin/x.rs is a crate root: its modules sit beside it.
@@ -251,7 +256,13 @@ def crate_roots(crate):
         return []
     try:
         manifest = tomllib.loads((crate / "Cargo.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        # An unparseable manifest hides [lib]/[[bin]] paths and
+        # autobins; assuming conventional roots would certify a
+        # root set the crate may not have (#23825). Keep walking
+        # the conventional roots so other findings still surface,
+        # but the crate fails by name.
+        BAD_MANIFEST.append(crate / "Cargo.toml")
         manifest = {}
     package = manifest.get("package") if isinstance(manifest.get("package"), dict) else {}
     roots = []
@@ -310,6 +321,10 @@ for package in packages:
 
 for f in sorted({str(p) for p in NONREGULAR}):
     print(f"NONREGULAR {f}: not a regular file; refusing to read it")
+for f in sorted({str(p) for p in UNREADABLE}):
+    print(f"UNREADABLE {f}: source file could not be read; refusing to certify it reached")
+for f in sorted({str(p) for p in BAD_MANIFEST}):
+    print(f"BADMANIFEST {f}: Cargo.toml is unreadable or malformed; crate roots cannot be trusted")
 for crate in rootless:
     print(
         f"NOROOT {crate}: source files under src/ but no crate root found "
@@ -323,7 +338,7 @@ if problems:
         "Declare each in its parent module (lib.rs, mod.rs or the file named after its directory) "
         "in the change that adds it, or move test-only code under tests/."
     )
-if problems or rootless or NONREGULAR:
+if problems or rootless or NONREGULAR or UNREADABLE or BAD_MANIFEST:
     sys.exit(1)
 print(f"rust-module-reach: OK ({total_files} files in {total_crates} crates, all reached)")
 PYEOF

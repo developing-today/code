@@ -120,13 +120,19 @@ case "$current_file:$baseline_file" in
           metric = seg; sub(/",".*/, "", metric)
           stat = seg; sub(/^[^"]*","statistic":"/, "", stat); sub(/".*/, "", stat)
           u = seg; sub(/^.*"unit":"/, "", u); sub(/".*/, "", u)
-          v = seg; sub(/^.*"value":/, "", v); sub(/[^0-9.].*/, "", v)
+          # The full JSON number token, exponent included: truncating
+          # at the first non-[0-9.] read 1.5e3 as 1.5 and certified
+          # a regression as an improvement (#23827). Anything that is
+          # not one whole non-negative number token is malformed.
+          v = seg; sub(/^.*"value":/, "", v); sub(/^[[:space:]]+/, "", v)
+          if (match(v, /^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?/) && substr(v, RLENGTH + 1, 1) ~ /^[,}\]]?$/) v = substr(v, 1, RLENGTH)
+          else { sub(/[,}\]].*/, "", v) }
           key = w SUBSEP i SUBSEP c SUBSEP metric SUBSEP stat
           if (key in present) { if (!(key in bad)) bad[key] = "duplicate cell metric"; continue }
           present[key] = 1
           order[++n] = key
           unit[key] = u
-          if (v ~ /^[0-9]+([.][0-9]+)?$/) val[key] = v + 0
+          if (v ~ /^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$/) val[key] = v + 0
           else if (!(key in bad)) bad[key] = "non-numeric value \"" v "\""
         }
       }

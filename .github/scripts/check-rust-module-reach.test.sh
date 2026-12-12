@@ -325,4 +325,26 @@ bash "$SCRIPT" "$T" pkgs/demo >"$TMP/cycle.out" || { echo "FAIL: symlink cycle s
 grep -q "OK (1 files in 1 crates" "$TMP/cycle.out" || { echo "FAIL: symlink cycle inflated counts"; cat "$TMP/cycle.out"; exit 1; }
 echo "pass: symlinked-directory cycle not followed"
 
+# --- 14. Boundary (#23825): a malformed Cargo.toml and an unreadable
+# source file fail by name instead of being certified unread.
+T="$TMP/badmanifest"
+crate "$T" a
+put "$T/pkgs/demo/a/Cargo.toml" <<<'this is [not valid toml'
+put "$T/pkgs/demo/a/src/lib.rs" <<<'// root'
+set +e; bash "$SCRIPT" "$T" pkgs/demo >"$TMP/badmanifest.out" 2>&1; rc=$?; set -e
+[ "$rc" -eq 1 ] || { echo "FAIL: malformed Cargo.toml: expected exit 1, got $rc"; cat "$TMP/badmanifest.out"; exit 1; }
+grep -q "^BADMANIFEST .*Cargo.toml:" "$TMP/badmanifest.out" || { echo "FAIL: malformed Cargo.toml not named"; cat "$TMP/badmanifest.out"; exit 1; }
+echo "pass: malformed Cargo.toml refused by name"
+if [ "$(id -u)" -ne 0 ]; then
+  T="$TMP/unreadable"
+  crate "$T" a
+  put "$T/pkgs/demo/a/src/lib.rs" <<<'// root'
+  chmod 000 "$T/pkgs/demo/a/src/lib.rs"
+  set +e; bash "$SCRIPT" "$T" pkgs/demo >"$TMP/unreadable.out" 2>&1; rc=$?; set -e
+  chmod 644 "$T/pkgs/demo/a/src/lib.rs"
+  [ "$rc" -eq 1 ] || { echo "FAIL: unreadable lib.rs: expected exit 1, got $rc"; cat "$TMP/unreadable.out"; exit 1; }
+  grep -q "^UNREADABLE .*lib.rs:" "$TMP/unreadable.out" || { echo "FAIL: unreadable lib.rs not named"; cat "$TMP/unreadable.out"; exit 1; }
+  echo "pass: unreadable source file refused by name"
+fi
+
 echo "check-rust-module-reach: all contract tests passed"

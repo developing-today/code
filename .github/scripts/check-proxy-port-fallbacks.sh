@@ -144,9 +144,12 @@ done
 
 # The same hardcoded port in localhost or IPv6-loopback spelling drifts
 # just as silently; a longer port that merely starts with a guarded one
-# (187440) is a different port and must not match.
+# (187440) is a different port and must not match. Equivalent spellings
+# count too (#23826): DNS names are case-insensitive (LOCALHOST), the
+# trailing-dot FQDN form (localhost.) resolves the same, and resolvers
+# accept zero-padded 127 octets (127.000.0.1).
 literal_status=0
-grep -qE '(127\.0\.0\.1|localhost|\[::1\]):187(4[0-9]|5[01])([^0-9]|$)' "$config_file" || literal_status=$?
+grep -qiE '(127(\.0*[0-9]{1,3}){3}|localhost\.?|\[::1\]):187(4[0-9]|5[01])([^0-9]|$)' "$config_file" || literal_status=$?
 if [[ $literal_status -eq 0 ]]; then
   echo "::error::.opencode/opencode.jsonc hardcodes a literal proxy port — use {env:<VAR>:-<port>} so the copies cannot drift (#435)."
   failed=1
