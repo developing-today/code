@@ -151,6 +151,13 @@
                 <p id="location"></p>
                 <button id="locate" class="push">Locate</button>
               </div>
+              <div id="scout" class="row">
+                <button id="follow" aria-pressed="false">Follow</button>
+                <button id="copyHall">Copy hall link</button>
+              </div>
+              <label id="permalink" hidden><span role="status"></span>
+                <input readonly aria-label="Public hall link">
+              </label>
               <dl id="stats"></dl>
               <p id="state"></p>
               <div id="interact" class="row" hidden>
@@ -284,7 +291,7 @@
       <p>The mint square shows your reach. Mint dashes mark your course, lilac dots trace links and gold corners frame the inspected hall. Numbers mark clusters. Zoom in to see individual halls. Look for ! to send aid, + for supplies, ↑ for a gathering and a book for a shared program.</p>
       <h3>Meeting other crews</h3>
       <p>Open Guilds for shared supply goals. Membership is optional. Joining, switching or leaving starts a 12-day wait before the next change. Pledge once per day from anywhere. The guild keeps its levels if you leave.</p>
-      <p>Open Banner to make a crest or signal a request, offer, gathering or program to the realm. In Directory, filter by signal or guild and choose a hall. Plot trip, Prepare aid and Try plan all open previews. Confirm with Set course, Give or Install.</p>
+      <p>Follow a hall to keep it centered as it moves. Copy hall link lets friends find it directly. Open Banner to make a crest or signal a request, offer, gathering or program to the realm. In Directory, filter by signal or guild and choose a hall. Plot trip, Prepare aid and Try plan all open previews. Confirm with Set course, Give or Install.</p>
       <h3>Programming the crew</h3>
       <p>A starts at address 0 and B at 6. C joins at depth 3 and starts at 3. They read the day’s starting memory and spend shared stock in order. Even failed jobs advance. The second half of the loop (12–23) reads your linked hall’s memory in range, or your own again. Each worker acts for its home hall.</p>
       <p>Choose a preset or edit a program, then install. Red slots differ from your plan. Reserve two ore and a working P to repair them. With a local loop or distant link, S and C cannot change another hall.</p>

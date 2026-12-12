@@ -263,6 +263,32 @@ async function lantern(page) {
     await page.locator("#midway a[href='/try/realms/expedition.html']").click();
     await ready();
     assert.equal(await attr("stage"), "2");
+    // Continue a floor-36 save from the previous release. Each rank and
+    // lighting a star are separate decisions and each can be undone.
+    const legacy = checkpoint.split("|").slice(0,-7);
+    legacy[0] = "LT1";
+    const hall = legacy[1].split(",");
+    hall.splice(8,5,12,20,20,36,0);
+    legacy[1] = hall.join(",");
+    legacy.splice(3,10,60,10,0,35,45,59,39,0,0,18);
+    await page.click("#menu");
+    page.once("dialog", d => d.accept());
+    await page.setInputFiles("#file", {name:"camp.txt",mimeType:"text/plain",buffer:Buffer.from(legacy.join("|"))});
+    await page.locator("body[data-stage='10']").waitFor();
+    for (const key of ["garden","ward","forge","beacon"]) {
+      await page.click("#camp");
+      await page.click("[data-order=" + key + "]");
+    }
+    assert.equal(await attr("stars"),"1");
+    assert.equal(await attr("day"),"60");
+    await page.click("#undo");
+    assert.equal(await attr("stars"),"0");
+    await page.click("#camp");
+    assert.equal(await page.locator("#beaconProgress").evaluate(p => p.value),3);
+    await page.click("[data-order=beacon]");
+    await page.reload();
+    await ready();
+    assert.equal(await attr("stars"),"1");
     assert.deepEqual(errors, []);
     console.log("TRAIL MOBILE verified guest, art, discovery, undo, planning, gate, file transfer, reload and classic coach");
   } catch (error) {
@@ -339,6 +365,38 @@ async function exercise(page, mf) {
     await page.click("#banner");
     await page.locator("#crestNow[data-crest='19']").waitFor();
     await page.click("#heraldry [data-close]");
+    // In a second session a new neighbor joins within aid range.
+    const neighbor = await signIn(mf);
+    const api = origin + "/try/realms/api?world=3";
+    const second = await (await ok(mf.dispatchFetch(api,{
+      method:"POST", headers:{origin,cookie:neighbor.cookie,"content-type":"application/json"},
+      body:JSON.stringify({command:"join",version:0}),
+    }))).json();
+    assert.equal(second.me,2);
+    await page.click("#refresh");
+    await page.waitForFunction(() => document.querySelector("#site").options.length === 2);
+    await page.selectOption("#site","2");
+    await page.click("#copyHall");
+    const link = await page.inputValue("#permalink input");
+    assert.equal(link,home+"&hall=2");
+    await page.goto(link);
+    await ready();
+    assert.equal(await page.inputValue("#site"),"2");
+    assert.equal(await page.getAttribute("#follow","aria-pressed"),"true");
+    assert.equal(await page.inputValue("#x"),"4095");
+    await page.click("#visit");
+    assert.equal(await page.inputValue("#x"),String(second.sites[1].x));
+    assert.equal(await page.getAttribute("#follow","aria-pressed"),"false");
+    await page.click("#assist");
+    assert.equal(await page.inputValue("#link"),"2");
+    await page.click("#copyPlan");
+    assert.equal(await page.inputValue("#plan"),second.sites[1].plan);
+    // All three are previews until someone confirms the corresponding order.
+    await page.reload();
+    await ready();
+    assert.equal(await page.inputValue("#plan"),"FMVMBJMGFMPJ");
+    assert.equal(await page.inputValue("#link"),"0");
+    assert.equal(await page.inputValue("#x"),"4095");
     await page.selectOption("#world", "8");
     await ready();
     await page.waitForFunction(() => document.querySelector("#site").options.length === 512);

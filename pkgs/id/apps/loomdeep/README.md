@@ -52,7 +52,7 @@ The first hall starts the clock. A day lasts five minutes, a season an hour and 
 
 ### Work with neighbors
 
-- Open the directory to search a hall number, sort by distance or filter by guild and signal. Use it when halls overlap on the map. Select another hall to inspect its crew, preview a course or prepare a supply delivery. Copy a neighbor's plan to the editor, tap any of the 12 slots to change it, and install when ready. Editing a draft has no effect on the original hall.
+- Open the directory to search a hall number, sort by distance or filter by guild and signal. Use it when halls overlap on the map. Select **Follow** to keep a moving hall centered or **Copy hall link** to invite a friend to that view. The link opens a public inspector, with no account ID or automatic orders. Select another hall to inspect its crew, preview a course or prepare a supply delivery. Copy a neighbor's plan to the editor, tap any of the 12 slots to change it, and install when ready. Editing a draft has no effect on the original hall.
 - Pick a crest from eight colors and eight symbols. Raise a signal to ask for help, offer supplies, rally or share a program. It lasts 12 days. Clear it sooner if you like.
 - Choose any of eight guilds in your realm. Joining, leaving or changing guilds starts a 12-day wait before the next change. Once a day you can pledge four food and four ore. Pledges stay with the guild where they were made.
 - Every sixth pledge delivers up to eight food, eight ore and four health to **each current member**, wherever they are. Level one adds one food every six days. Level two also adds one ore every six days. Level three adds one health every twelve days. Later levels keep the deliveries coming.

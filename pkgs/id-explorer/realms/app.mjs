@@ -70,7 +70,51 @@ function draw() {
   $("#out").disabled = zoom === 1;
 }
 
+// A public hall link opens an inspector. Watching never changes travel
+// inputs and requires no persistent subscription or account identifier.
+const linkedHall = Number(new URL(location.href).searchParams.get("hall"));
+let following = 0;
+function follow(id) {
+  following = id;
+  $("#follow").textContent = id ? "Unfollow" : "Follow";
+  $("#follow").setAttribute("aria-pressed", String(!!id));
+  if (!id) return;
+  zoom = Math.max(4,zoom);
+  center = hall(id);
+  $("#hint").textContent = "Following hall #" + id + ". Tap the map to choose a destination instead.";
+  draw();
+}
+$("#follow").onclick = () => {
+  if (following) {
+    follow(0);
+    $("#hint").textContent = "Stopped following. Pick a destination or inspect another hall.";
+  } else {
+    follow(watching);
+    reveal(".atlas", "#map");
+  }
+};
+$("#copyHall").onclick = async () => {
+  const url = new URL("./?world=" + realm + "&hall=" + watching, location.href).href;
+  const field = $("#permalink input");
+  const message = $("#permalink span");
+  field.value = url;
+  $("#permalink").hidden = false;
+  message.textContent = "Public link to hall #" + watching;
+  try {
+    await navigator.clipboard.writeText(url);
+    if (field.value === url) message.textContent = "Hall link copied";
+  } catch {
+    if (field.value !== url) return;
+    message.textContent = "Select and copy the public hall link";
+    field.select();
+  }
+};
+
 function view(next, pos = cursor) {
+  if (following) {
+    follow(0);
+    $("#hint").textContent = "Pick a destination or inspect another hall.";
+  }
   zoom = Math.max(1, Math.min(16, next));
   center = zoom === 1 ? { x: 2048, y: 2048 } : pos;
   draw();
@@ -117,6 +161,15 @@ map.onkeydown = e => {
 
 function inspect() {
   const s = hall(watching);
+  if (following && following !== watching) {
+    follow(0);
+    $("#hint").textContent = "Pick a destination or follow the selected hall.";
+  }
+  if ($("#permalink").dataset.hall !== String(watching)) {
+    $("#permalink").dataset.hall = watching;
+    $("#permalink").hidden = true;
+    $("#permalink input").value = "";
+  }
   $("#site").hidden = $("#report").hidden = !s;
   $("#empty").hidden = !!s;
   if (!s) return;
@@ -577,6 +630,7 @@ function clock() {
 }
 
 function render(next, command) {
+  const first = !data;
   const external = mine && !command && data.version !== next.version;
   const changed = !data || data.me !== next.me || external;
   if (external) notify("Your orders changed elsewhere. Showing current orders. Check them before editing.", true);
@@ -584,6 +638,8 @@ function render(next, command) {
   data = { ...next, world: realm };
   mine = hall(data.me);
   if (changed || !hall(watching)) watching = mine?.id || data.sites[0]?.id;
+  const invited = first && hall(linkedHall);
+  if (invited) watching = invited.id;
   const season = ["Spring", "Summer", "Autumn", "Winter"][Math.floor(data.day % 48 / 12)];
   $("#season").textContent = `${season} · Y${1 + Math.floor(data.day / 48)}`;
   $("#day").textContent = `Day ${data.day}`;
@@ -626,7 +682,13 @@ function render(next, command) {
   }
   $(".atlas").hidden = $(".stack").hidden = false;
   $(".ledger").hidden = $(".layout").hidden = false;
-  draw();
+  if (invited) {
+    follow(invited.id);
+    reveal("#inspector","#site");
+  } else {
+    if (following) center = hall(following);
+    draw();
+  }
   clock();
   document.body.dataset.state = "ready";
 }

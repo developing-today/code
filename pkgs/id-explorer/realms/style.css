@@ -267,6 +267,10 @@ dialog p { color: #c3d3e6 }
 .identity { margin-bottom: 6px; font-size: 14px }
 #beacon { margin: 0 }
 .lit { color: var(--gold) }
+#scout { margin-block: 8px; flex-wrap: wrap }
+#scout button { flex: auto }
+#follow[aria-pressed=true] { color: var(--gold); border-color: currentColor }
+#permalink input { font-size: 15px }
 #interact { gap: 5px; flex-wrap: wrap }
 #interact button { flex: auto; padding-inline: 6px }
 .social { padding: 14px; overscroll-behavior: contain }
