@@ -138,8 +138,30 @@ def _cell(value: str) -> str:
     return value.replace("|", "\\|").replace("\n", " ").strip()
 
 
+def _str_list(value: object, name: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise RosterError(f"expected a list of strings for {name}")
+    return value
+
+
+def _rows(rows: object, fields: tuple[str, ...]) -> list[dict[str, object]]:
+    if not isinstance(rows, list):
+        raise RosterError("expected a list of app rows")
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            raise RosterError("expected app rows with a string id")
+        for field in fields:
+            _str_list(row.get(field), field)
+    return rows
+
+
 def render_roster(rows: list[dict[str, object]], revision: str) -> str:
     """Render one deterministic Markdown reference from the manifest rows."""
+    _rows(rows, ("hosts",))
+    if not isinstance(revision, str) or not all(
+        isinstance(row.get("source"), str) for row in rows
+    ):
+        raise RosterError("expected a string revision and row sources")
     lines = [
         "# Current packaged app roster",
         "",
@@ -176,8 +198,11 @@ def diff_rosters(expected: str, actual: str) -> str:
 
 def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> dict:
     """Intersect exact declarations. Neither interface names nor hosts imply each other."""
-    required_hosts = set(hosts)
-    required_interfaces = set(interfaces)
+    _rows(rows, ("hosts", "interfaces"))
+    if not isinstance(revision, str):
+        raise RosterError("expected a string revision")
+    required_hosts = set(_str_list(hosts, "hosts"))
+    required_interfaces = set(_str_list(interfaces, "interfaces"))
     matches = [
         {"id": row["id"], "hosts": row["hosts"], "interfaces": row["interfaces"]}
         for row in rows
@@ -223,6 +248,9 @@ def load_receipts(path: Path) -> dict:
 
 def execution_matrix(result: dict, index: dict) -> dict:
     """Keep host and interface evidence separate even when their names coincide."""
+    if not isinstance(result, dict) or not isinstance(index, dict):
+        raise RosterError("expected a result and receipt index mapping")
+    _rows(result.get("apps"), ("hosts", "interfaces"))
     apps = []
     for app in result["apps"]:
         surfaces = []

@@ -58,6 +58,20 @@ class SnapshotBagTest(unittest.TestCase):
             self.assertTrue(verify_payload(bag))
             self.assertEqual((bag / "data/snapshot").stat().st_size, 1024 * 1024 + 17)
 
+    def test_string_paths_work_and_malformed_paths_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "snapshot"
+            source.write_bytes(b"payload")
+            write_bag(str(source), str(root / "bag"))
+            self.assertTrue(verify_payload(root / "bag"))
+            for snapshot, destination in ((123, root / "x"), (source, 123),
+                                          (source, ""), ("", root / "x"),
+                                          (source, b"bytes")):
+                with self.assertRaises(ValueError):
+                    write_bag(snapshot, destination)
+            self.assertFalse((root / "x").exists())
+
     def test_directory_input_is_rejected_before_output_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

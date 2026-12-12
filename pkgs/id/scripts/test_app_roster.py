@@ -128,6 +128,20 @@ class AppRosterTests(unittest.TestCase):
         self.assertEqual(find_apps(rows, rev, [], []), find_apps(rows[::-1], rev, [], []))
         self.assertEqual(find_apps(rows, rev, ["unknown"], [])["manifest_sha256"], rev)
 
+    def test_string_requirements_are_not_character_sets(self):
+        rows = [{"id": "alpha", "hosts": ["web"], "interfaces": ["chat"], "source": "x"}]
+        for hosts, interfaces in (("web", []), ([], "chat"), ([1], []), (None, [])):
+            with self.assertRaises(RosterError):
+                find_apps(rows, "rev", hosts, interfaces)
+        for bad_rows in ({"id": "alpha"}, [{"id": "alpha", "hosts": "web", "interfaces": []}],
+                         [{"id": 1, "hosts": [], "interfaces": []}]):
+            with self.assertRaises(RosterError):
+                find_apps(bad_rows, "rev", [], [])
+        with self.assertRaises(RosterError):
+            render_roster([{"id": "a", "hosts": "web", "source": "x"}], "rev")
+        with self.assertRaises(RosterError):
+            execution_matrix({"apps": [{"id": "a", "hosts": "web", "interfaces": []}]}, {})
+
     def test_filters_fail_before_access_unless_valid_for_find(self):
         with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
             for args in [["--write", "--host", "a"], ["--check", "--interface", "web"],

@@ -96,3 +96,14 @@ class ReaderTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 client.save_pack(data, pin, True, dest)
             self.assertEqual(dest.read_bytes(), source.read_bytes())
+
+    def test_save_pack_refuses_malformed_arguments_before_work(self):
+        pin = cid(b"pin")
+        for data, pin_arg, full, output in (
+            ("hello", pin, False, self.out), (b"hello", pin, "false", self.out),
+            (b"hello", pin, 1, self.out), (b"hello", "badpin", False, self.out),
+            (b"hello", pin, False, 123), (b"hello", pin, False, ""),
+        ):
+            with self.assertRaises(ValueError):
+                client.save_pack(data, pin_arg, full, output)
+            self.assertFalse(self.out.exists())
