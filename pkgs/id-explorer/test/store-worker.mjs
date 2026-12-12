@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 const require = createRequire(import.meta.url);
-const { Miniflare } = createRequire(require.resolve("wrangler"))("miniflare");
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 
 const { outputFiles } = await build({
   stdin: {
@@ -20,14 +20,15 @@ const { outputFiles } = await build({
   },
   format:"esm", bundle:true, write:false, external:["cloudflare:*"],
 });
-const mf = new Miniflare({
+const options = {
   workers:[{
     name:"store",
     modules:[{type:"ESModule",path:"store-worker.mjs",contents:outputFiles[0].text}],
     compatibilityDate:"2026-10-01",
     durableObjects:{ STORE:{className:"Launchpad",useSQLite:true} },
   }],
-});
+};
+const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
 try {
   const origin = "https://id.test";
   const id = "u-"+"a".repeat(64);
