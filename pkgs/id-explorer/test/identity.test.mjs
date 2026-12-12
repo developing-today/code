@@ -43,3 +43,60 @@ test("Ed25519 proof, session, logout and independent publishers",async t=>{
   }
   assert.equal(ids.size,2);
 });
+
+test("linked IDs require both proofs, maintain direct edges and revoke switched sessions",async t=>{
+  // Oracle: model A--B--C gives A a choice of A or B, never C. A fresh
+  // login starts on its own ID and unlink invalidates both active directions.
+  const storage=catalogDb();
+  t.after(storage.close);
+  const accounts=new PublisherAccounts(storage);
+  const origin="https://id.test";
+  const post=async (command,cookie="")=>{
+    const body=JSON.stringify(command);
+    const r=await accounts.handle(new Request(origin+"/try/store/auth",{method:"POST",body,
+      headers:{"content-type":"application/json","content-length":String(Buffer.byteLength(body)),cookie,origin}}));
+    return {status:r.status,cookie:r.headers.get("set-cookie")?.split(";")[0],...await r.json()};
+  };
+  const key=async()=>{
+    const pair=await crypto.subtle.generateKey("Ed25519",false,["sign","verify"]);
+    const id=Buffer.from(await crypto.subtle.exportKey("raw",pair.publicKey)).toString("hex");
+    return {id,owner:"u-"+id,sign:async challenge=>Buffer.from(await crypto.subtle.sign("Ed25519",
+      pair.privateKey,Buffer.from(challenge))).toString("hex")};
+  };
+  const prove=async (k,cookie,params={})=>{
+    const {ticket,options}=await post({op:"key",...params},cookie);
+    return post({op:"finish",ticket,response:{id:k.id,signature:await k.sign(options.challenge)}},cookie);
+  };
+  const [a,b,c]=await Promise.all([key(),key(),key()]);
+  const ac=(await prove(a)).cookie, bc=(await prove(b)).cookie;
+  const actor=cookie=>accounts.actor(new Request(origin,{headers:{cookie}}));
+  assert.equal((await post({op:"google"})).status,403);
+  assert.equal((await post({op:"methods"})).google,false);
+  assert.equal((await post({op:"key",step:"second",owner:a.owner},ac)).status,409);
+  assert.equal((await prove(b,ac,{step:"verify",owner:a.owner})).status,409);
+  const link=async (first,second,cookie)=>{
+    const owner=first.owner;
+    const confirm=await prove(first,cookie,{step:"verify",owner});
+    const other=await prove(second,cookie,{step:"second",owner,approval:confirm.approval});
+    assert.equal(other.peer,second.owner);
+    const request={op:"connect",owner,peer:other.peer,approval:other.approval};
+    assert.equal((await post(request,(await prove(first)).cookie)).status,409);
+    assert.equal((await post(request,cookie)).status,200);
+    assert.equal((await post(request,cookie)).status,409);
+  };
+  await link(a,b,ac);
+  await link(b,c,bc);
+  assert.deepEqual((await post({op:"ids",owner:a.owner},ac)).peers,[b.owner]);
+  const choose=(cookie,from,to)=>post({op:"switch",owner:from.owner,peer:to.owner},cookie);
+  assert.equal((await choose(ac,a,b)).status,200);
+  assert.equal((await choose(bc,b,a)).status,200);
+  assert.equal((await actor(ac)).id,b.owner);
+  assert.equal((await choose(ac,b,c)).status,409);
+  assert.equal((await post({op:"key",owner:b.owner,step:"verify"},ac)).status,409);
+  const fresh=(await prove(a)).cookie;
+  assert.equal((await actor(fresh)).id,a.owner);
+  assert.equal((await post({op:"unlink",owner:a.owner,peer:b.owner},fresh)).status,200);
+  assert.ok((await actor(ac)).guest && (await actor(bc)).guest);
+  assert.equal((await choose(fresh,a,b)).status,409);
+  assert.deepEqual((await post({op:"ids",owner:b.owner},(await prove(b)).cookie)).peers,[c.owner]);
+});

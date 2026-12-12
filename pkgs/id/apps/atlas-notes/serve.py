@@ -4,11 +4,13 @@
 import argparse
 import collections
 import contextlib
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
@@ -78,6 +80,7 @@ class Notebook:
         self.atlas = None
         self.session_atlas = None
         self.receipts = collections.OrderedDict()
+        self.date_previews = {}
 
     def drop_projection(self):
         if self.session_atlas is not None:
@@ -100,6 +103,7 @@ class Notebook:
                 "op": "write", "token": session_token, "source": source, "text": text,
             })
             self.receipts.clear()
+            self.date_previews.clear()
             self.study.invalidate(source)
         else:
             if source is not None or text is not None:
@@ -127,6 +131,7 @@ class Notebook:
             # The demo authority's epoch counts live grants. A subsequent
             # regrant can restore the same scope, but never an old receipt.
             self.receipts.clear()
+            self.date_previews.clear()
             self.drop_projection()
         return result
 
@@ -273,6 +278,62 @@ class Notebook:
             raise Refused()
         return opened
 
+    def date_transfer(self, payload):
+        """Review one date and re-open its exact publication before making a copy."""
+        if not isinstance(payload, dict) or not isinstance(payload.get("session"), str):
+            raise ValueError("reader session required")
+        session = payload["session"]
+        op = payload.get("op")
+        now = datetime.now(UTC)
+        self.date_previews = {
+            key: item for key, item in self.date_previews.items() if item["expiry"] > now
+        }
+        if op == "preview":
+            if (set(payload) != {"op", "session", "token", "index", "date"}
+                    or not isinstance(payload["token"], str)
+                    or type(payload["index"]) is not int or payload["index"] < 0
+                    or not isinstance(payload["date"], str)):
+                raise ValueError("select a result and date")
+            chosen = payload["date"]
+            if date.fromisoformat(chosen).isoformat() != chosen:
+                raise ValueError("choose YYYY-MM-DD")
+            opened = self.open(payload["token"], payload["index"], session)
+            if not re.search(r"(?<![\w-])" + re.escape(chosen) + r"(?![\w-])", opened["text"]):
+                raise Refused()
+            record = citation.create(opened, {"type": "TextQuoteSelector", "exact": chosen})
+            # Bound memory like search receipts. A new review replaces this session's old one.
+            self.date_previews.pop(session, None)
+            if len(self.date_previews) >= 128:
+                del self.date_previews[next(iter(self.date_previews))]
+            expiry = (now + timedelta(minutes=5)).replace(microsecond=0)
+            key = secrets.token_hex(16)
+            self.date_previews[session] = {
+                "id": key, "token": payload["token"], "index": payload["index"],
+                "record": record, "expiry": expiry,
+            }
+            return {"id": key, "date": chosen, "expires_at": expiry.isoformat()}
+        if op not in ("cancel", "export") or set(payload) != {"op", "session", "id"}:
+            raise ValueError("unknown operation")
+        preview = self.date_previews.get(session)
+        if not preview or preview["id"] != payload["id"]:
+            raise Refused()
+        if op == "cancel":
+            del self.date_previews[session]
+            return {"kind": "cancelled"}
+        record = preview["record"]
+        opened = self.open(preview["token"], preview["index"], session)
+        if (citation.create(opened, record["selector"]) != record
+                or datetime.now(UTC) >= preview["expiry"]):
+            raise Refused()
+        # Retry produces the same portable file. Never include the receipt or citation.
+        return {
+            "version": 1,
+            "content_type": "application/vnd.id.calendar-date+json",
+            "action": "meeting.create-draft",
+            "selection": {"date": record["selector"]["exact"]},
+            "expires_at": preview["expiry"].isoformat(),
+        }
+
     def quote(self, payload):
         session = payload["session"]
         if "selector" in payload:
@@ -362,6 +423,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path not in {
             base + "/session", base + "/publish", base + "/grant", base + "/revoke",
             base + "/search", base + "/open", base + "/export", base + "/cite", base + "/resolve", base + "/study",
+            base + "/date",
         }:
             return self.reply(404, {})
         try:
@@ -381,6 +443,8 @@ class Handler(BaseHTTPRequestHandler):
                     "session": self.server.notebook.create_session(payload["account"]),
                     "local_notebook": self.server.notebook.local,
                 }
+            elif self.path.endswith("/date"):
+                result = self.server.notebook.date_transfer(payload)
             elif self.path.endswith("/study"):
                 notebook = self.server.notebook
                 if not notebook.study or not isinstance(payload, dict):

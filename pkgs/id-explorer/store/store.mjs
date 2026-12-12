@@ -1,7 +1,13 @@
 import { hasOverride, withTarget } from "../community/target.mjs";
+import { midway } from "../player/midway.mjs";
+import { portable } from "../player/saves.mjs";
+import { commandPad } from "../player/commands.mjs";
+import { boardGames, boardHints } from "../player/boards.mjs";
+import { classics } from "../player/club/classics.mjs";
 import { WebWasmApp } from "./runtime.mjs";
-import { accountDialog, signOut } from "./account.mjs";
+import { accountDialog, manageIDs, signOut } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
+import { revealCovers, showScreens } from "./showcase.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -49,7 +55,7 @@ const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "")
 let pins = new Map(), localSaves = new Set(), shelf = "saved", generation = 0;
 let memoryOnly = false;
 const rooms = new Map();
-let directoryState;
+let directoryState, publisher = "";
 function libraryState() {
   pins = new Map((data.library || []).map(row=>[row.id,row]));
   if (!memoryOnly) {
@@ -63,6 +69,7 @@ function updated(x) {
   return pin && (pin.version !== x.version || pin.digest !== x.sha256);
 }
 function onShelf(x) {
+  if (shelf === "following") return !x.hidden && data.following.includes(x.namespace);
   if (shelf === "published") return data.namespaces.includes(x.namespace);
   return shelf === "updates" ? updated(x) : saved.has(x.id);
 }
@@ -122,6 +129,7 @@ function artwork(item, small = false) {
     art.classList.add("tone"+tone);
   }
   art.setAttribute("aria-hidden","true");
+  if (small && isGame(item)) art.dataset.preview = item.id;
   if (item.image && !small && !item.hidden) {
     const image = el("img");
     image.alt = "";
@@ -182,7 +190,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold euchre-table farkle faultline fleet-five gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco velvet-twenty-one volt-vault yacht"],
+  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco velvet-twenty-one volt-vault yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -191,6 +199,7 @@ function category(x) {
   if (x.kind === "platform") return "Platforms";
   return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
 }
+const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
   ["sale-price","discount tax checkout savings price shopping"],
   ["trip-cost","drive road trip travel car gas gasoline miles fuel cost petrol mileage"],
@@ -208,12 +217,35 @@ const keywords = new Map([
   ["cloud-cobbler","platformer puzzle bridge"],
   ["lantern-karts","racing go kart go-karts gokarts"],
   ["drift-salvage","arcade space"], ["switchback","arcade road"],
+  ["lantern-lanes","bowling sports"], ["rune-caverns","dungeon crawler"],
+  ["tide-merge","sliding tiles"], ["burrow-bell","tunnel chase"],
+  ["volt-vault","platformer adventure"], ["comet-rally","circuit racing kart"],
+  ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
+  ["compass-flip","disc capture"], ["citadel-race","pawn race"],
+  ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
+  ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
+  ["light-trails","arcade multiplayer local 2 3 4 players"],
+  ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
+  ["pairs-parlor","memory matching cards"], ["pebble-sow","mancala"],
+  ["orchard-eights","crazy eights"], ["pyramid-sun","solitaire cards"],
+  ["crank-castle","co-op multiplayer platformer"],
   ["cal-personal","calendar"], ["cal-shared","calendar"],
 ]);
+// Only the reviewed built-in releases have known controls and downloads.
+// A publisher-supplied platform name never promises a hosted edition.
+function offlineFile(x) {
+  if (x.namespace !== "id") return "";
+  if (midway.has(x.id) || classics.has(x.id)) return "ID-Midway.html";
+  return ["ID-Everyday.html","ID-Tables.html"].includes(x.filename) ? x.filename : "";
+}
+
 function matches(x, query) {
   if (!query) return true;
   const extra = x.namespace === "id" ? keywords.get(x.id) : "";
+  const offline = offlineFile(x);
+  const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
     ...x.required,...x.optional,...x.platforms,...aliases(x)].join(" ").toLowerCase();
   return query.split(/\s+/).every(word=>index.includes(word));
 }
@@ -273,10 +305,11 @@ function renderDirectory() {
     const item = el("li");
     const row = button("",async ()=>{
       if (direct) directoryState = {
-        tab, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
+        tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
         scroll:list.scrollTop, selected:x.id
       };
       directory.close();
+      publisher = "";
       tab = "all";
       $("#search").value = $("#platform").value = "";
       browse(x.id);
@@ -286,11 +319,30 @@ function renderDirectory() {
     row.dataset.id = x.id;
     const label = el("span");
     label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
-    row.append(artwork(x,true),label,el("span",direct ? "Open" : "Details","directory-action"));
+    row.append(artwork(x,true),label,el("span",direct ? (isGame(x) ? "Play" : "Open") : "Details","directory-action"));
     item.append(row);
+    if (isGame(x) && direct && group === "Games") {
+      const info = el("a","Preview","directory-preview");
+      info.setAttribute("aria-label","Preview "+x.title);
+      info.href = roomLink("?id="+encodeURIComponent(x.id)+(community ? "&community=1" : ""),x.id);
+      info.onclick = event=>{
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        directory.close();
+        tab = "all";
+        $("#search").value = $("#platform").value = "";
+        browse(x.id);
+        $("#title").tabIndex = -1;
+        $("#title").focus({preventScroll:true});
+        $("#detail").scrollIntoView({block:"start"});
+      };
+      item.classList.add("game-entry");
+      item.append(info);
+    }
     return item;
   }));
   if (!rows.length) list.append(el("li","No matches. Try another category or a shorter search.","empty"));
+  revealCovers();
   list.scrollTop = 0;
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
@@ -330,6 +382,90 @@ directory.onclose = ()=>{
 $("#directory-search").oninput = $("#directory-category").onchange = renderDirectory;
 $("#directory-close").onclick = ()=>directory.close();
 
+function filterPublisher(namespace) {
+  publisher = namespace;
+  tab = "all";
+  $("#search").value = $("#platform").value = "";
+  browse();
+  const target = $(publisher ? "#clear-publisher" : "#search");
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"center"});
+}
+
+const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const canShare = () => accounts && !community && !hasOverride(new URL(location.href).searchParams);
+function shareTools(params,title,kind) {
+  // Build a fresh URL containing only the selected public destination.
+  // The live address can also contain search, account, and routing state.
+  const url = new URL("/try/store/",location.origin);
+  url.search = new URLSearchParams(params);
+  const box = el("div",null,"sharing");
+  const fallback = el("input");
+  fallback.hidden = fallback.readOnly = true;
+  fallback.value = url.href;
+  fallback.setAttribute("aria-label","Select and copy the link");
+  const copy = button(kind==="listing" ? "Copy link" : "Copy "+kind+" link",async ()=>{
+    try {
+      await navigator.clipboard.writeText(url.href);
+      copy.textContent = "Copied";
+    } catch {
+      fallback.hidden = false;
+      fallback.focus();
+      fallback.select();
+    }
+  },"share-"+kind);
+  if (navigator.share) {
+    box.append(button("Share",async ()=>{
+      try { await navigator.share({title,url:url.href}); }
+      catch (e) { if (e.name !== "AbortError") copy.click(); }
+    },"send-"+kind));
+  }
+  box.append(copy,fallback);
+  return box;
+}
+
+function discussion(room) {
+  const box = el("section",null,"discussion");
+  box.setAttribute("aria-label","Public discussion");
+  const player = (app,extra={})=>"/try/player/?"+new URLSearchParams({app,room,...extra});
+  const bar = el("div",null,"conversation");
+  const list = el("div",null,"topics");
+  list.hidden = true;
+  list.id = "topics";
+  list.setAttribute("aria-live","polite");
+  const preview = button("Recent topics",async ()=>{
+    list.hidden = !list.hidden;
+    preview.setAttribute("aria-expanded",String(!list.hidden));
+    if (list.hidden) return;
+    list.textContent = "Loading…";
+    try {
+      const res = await fetch("/try/graph/api?"+new URLSearchParams({room,topics:"1",limit:"3"}),{
+        credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-store",
+      });
+      if (!res.ok) throw new Error();
+      const {items} = await res.json();
+      list.replaceChildren();
+      for (const item of items) {
+        const headline = item.text?.trim().split("\n",1)[0] || "Open topic";
+        const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
+        post.dir = "auto";
+        const row = el("div");
+        row.append(post,el("small",short(item.actor)));
+        list.append(row);
+      }
+      if (!items.length) list.textContent = "No topics yet. Open Forum to start one.";
+    } catch {
+      list.textContent = "Topics unavailable. Open Forum or try again later.";
+    }
+  },"recent-topics");
+  preview.setAttribute("aria-controls","topics");
+  preview.setAttribute("aria-expanded","false");
+  bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
+    link("Forum ↗",player("phpbb")),preview);
+  box.append(bar,list);
+  return box;
+}
+
 function browse(prefer = app.snapshot()) {
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
@@ -341,10 +477,20 @@ function browse(prefer = app.snapshot()) {
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
   $("#sync-label").textContent = !signedIn ? "Guest saves stay on this device." :
+    shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
     shelf === "updates" ? "Saved releases whose version or package changed." :
     "New saves sync to this ID. App data stays on this device.";
+  const banner = $("#publisher");
+  banner.hidden = !publisher;
+  banner.replaceChildren();
+  if (publisher) {
+    banner.append(el("strong","Publisher"),el("span",publisher,"path"),
+      button("All publishers",()=>filterPublisher(""),"clear-publisher"));
+    if (canShare()) banner.append(shareTools({publisher},"Publisher · "+short(publisher),"publisher"));
+  }
   visible = data.listings.filter(x=>
+    (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && onShelf(x))) &&
     (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
@@ -367,6 +513,7 @@ function browse(prefer = app.snapshot()) {
     else if (x.featured) b.append(el("span","★","star"));
     return b;
   }));
+  revealCovers();
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
@@ -411,6 +558,67 @@ function facts(rows,cls="facts") {
   return dl;
 }
 const statRows = x=>[["Downloads",x.downloads],["Users",x.users],["Active now",x.active],["Peak active",x.peak],["Peak in one shard",x.shardPeak]];
+const otherHosts = {
+  "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
+  "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
+};
+
+function launchGuide(x) {
+  const panel = el("section",null,"launch-guide");
+  panel.setAttribute("aria-label","How to run");
+  const builtIn = x.namespace==="id";
+  const game = builtIn && midway.get(x.id);
+  const board = builtIn && boardGames.has(x.id);
+  const pad = builtIn && (game || commandPad(x.id));
+  const offline = offlineFile(x);
+  const presenter = builtIn && x.kind==="platform";
+  const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
+    presenter ? "Browser example" : "Runs in this browser";
+  panel.append(el("strong",edition,"edition"));
+  if (!builtIn) {
+    panel.append(el("p",x.launch ? "Continue to "+new URL(x.launch).host+" to run this release." :
+      "Download and run the package on a compatible device. Checking in only records a session."));
+    return panel;
+  }
+  if (presenter && x.degraded) panel.append(el("p",x.degraded));
+  const rows = [];
+  if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
+  if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
+    ? " · computer opponent available" : "")]);
+  if (board) rows.push(["First move",boardHints[x.id]]);
+  if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
+  if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
+  if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
+  if (pad?.keys.length) rows.push(["Controls","Touch buttons or keyboard"]);
+  if (game) rows.push(["Progress","Three local save slots · A, B and C"]);
+  else if (portable.has(x.id)) rows.push(["Progress","Save & move · this browser or a file"]);
+  else if (offline==="ID-Everyday.html") rows.push(["Progress","This browser or a JSON file"]);
+  else if (offline==="ID-Tables.html") rows.push(["Export","CSV or JSON file"]);
+  else if (x.id!=="garden" && x.launch?.startsWith("/try/player/") && !x.optional.includes("schedule.at") &&
+           !["launchpad","lending"].includes(x.id)) {
+    rows.push(["Progress","Save here checks whether this session can be restored."]);
+  }
+  if (offline) rows.push(["Offline","Open "+offline+" in a browser after downloading."]);
+  else if (x.filename?.endsWith(".wasm")) rows.push(["Download","A module for a compatible host. Use Launch to run it here."]);
+  if (rows.length) panel.append(facts(rows,"run-options"));
+  if (pad) {
+    const how = el("details");
+    how.append(el("summary",game ? "Keyboard and touch controls" : "Controls"));
+    if (!game) how.append(el("p",pad.hint));
+    if (game) {
+      const keys = el("ul",null,"game-bindings");
+      for (const [key,label] of game.keys) {
+        const row = el("li");
+        row.append(el("kbd",key.toUpperCase()),el("span",label));
+        keys.append(row);
+      }
+      how.append(keys);
+    }
+    panel.append(how);
+  }
+  return panel;
+}
+
 function show() {
   const x = selected(), root = $("#detail");
   for (const b of $("#cards").children) b.setAttribute("aria-current",String(b.dataset.id === x?.id));
@@ -418,7 +626,8 @@ function show() {
   if (!x) {
     let message = "No releases match these filters.";
     if (tab === "saved" && !data.listings.some(onShelf)) {
-      message = shelf === "published" ? "Choose Publish to share your first release." :
+      message = shelf === "following" ? "Choose Follow publisher on a listing to see their releases here." :
+        shelf === "published" ? "Choose Publish to share your first release." :
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
     root.append(el("p",message,"empty"));
@@ -426,6 +635,7 @@ function show() {
   }
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
+  if (publisher) url.searchParams.set("publisher",publisher);
   if (community) url.searchParams.set("community","1");
   if (!directory.open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
@@ -434,7 +644,7 @@ function show() {
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
-  for (const tag of [x.kind,...x.platforms,x.version]) meta.append(el("span",tag));
+  for (const tag of [x.namespace === "id" ? category(x) : x.kind,x.version]) meta.append(el("span",tag));
   body.append(meta,title,el("small",x.namespace+" / "+x.name,"path"),el("p",x.description,"desc"));
   const actions = el("div",null,"actions");
   const shard = el("input");
@@ -444,8 +654,16 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch && !x.hidden) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline calculators" : "↓ Download",
+  if (x.launch && !x.hidden) actions.append(button(isGame(x) ? "▶ Play" : x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
+  if (!x.hidden && offlineFile(x)==="ID-Midway.html") {
+    const collection = el("a","↓ Offline collection","game-download offline-file");
+    collection.href = "/try/midway.download";
+    collection.download = "ID-Midway.html";
+    actions.append(collection);
+  }
+  const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
+    x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
+  if (x.filename && !x.hidden) actions.append(button(fileLabel,
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
@@ -462,16 +680,45 @@ function show() {
     }
   }
   body.append(actions);
+  const guide = el("details",null,"game-guide");
+  if (isGame(x)) {
+    guide.hidden = true;
+    body.append(guide);
+  }
   if (x.namespace !== "id") {
     body.append(el("small","Publisher upload · Check the file before running it." +
-      (x.launch ? " Opens "+new URL(x.launch).host : data.actor.guest ? " Sign in to check in." : " Check in while using the downloaded app.")));
+      (data.actor.guest && !x.launch ? " Sign in to check in." : "")));
   }
   if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
-  if (accounts && (x.id === "irc" || x.id === "phpbb") && !hasOverride(new URL(location.href).searchParams)) {
+  if (!x.hidden && !publisher) {
+    const count = entries().filter(row=>row.namespace === x.namespace).length;
+    actions.append(button("View publisher · "+count,()=>filterPublisher(x.namespace),"view-publisher"));
+  }
+  if (!x.hidden && !data.actor.guest) {
+    const following = data.following.includes(x.namespace);
+    const follow = button(following ? "Unfollow publisher" : "Follow publisher",()=>curate({
+      op:"follow",owner:data.actor.id,id:x.id,namespace:x.namespace,following:!following,
+    }),"follow");
+    follow.setAttribute("aria-pressed",String(following));
+    actions.append(follow);
+  }
+  const named = x.id === "irc" || x.id === "phpbb";
+  const room = rooms.get(x.id);
+  const social = el("div",null,"social");
+  if (!x.hidden && canShare() && (room == null || validRoom.test(room))) {
+    social.append(shareTools(room == null ? {id:x.id} : {id:x.id,room},x.title,named ? "room" : "listing"));
+    if (!named) {
+      // Reuse the public room visible inside the bundled Roc player.
+      // Non-player listings have a stable room per listing, including uploads.
+      const channel = x.namespace === "id" && x.launch?.startsWith("/try/player/?app=") ? x.id : "app-"+x.id;
+      if (validRoom.test(channel)) social.append(discussion(channel));
+    }
+  }
+  if (canShare() && named) {
     const fallback = x.id === "irc" ? "chat" : "forum";
     const form = el("form",null,"room");
     const input = el("input");
@@ -494,17 +741,25 @@ function show() {
     };
     input.oninput = ()=>{
       $("#launch").disabled = true;
-      names.hidden = true;
+      names.hidden = social.hidden = true;
     };
     body.append(form);
-    const share = button("Copy room link",async ()=>{
-      await navigator.clipboard.writeText(location.href);
-      share.textContent = "Copied";
-    },"share-room");
-    names.append(share);
   }
-  body.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
-  body.append(el("h2","Compatibility"),facts([
+  if (!x.hidden) body.append(launchGuide(x));
+  body.append(social,names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
+  body.append(el("h2","Compatibility"));
+  const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
+  if (declared.length) {
+    const list = el("div",null,"tags runtimes");
+    for (const name of declared) {
+      const label = x.namespace==="id" && Object.hasOwn(otherHosts,name) ? otherHosts[name]+" · "+name : name;
+      list.append(el("span",label));
+    }
+    const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
+      x.kind==="platform" ? "Target of this browser example" : "Additional targets listed by the app. The web edition opens here.";
+    body.append(el("p",caption),list);
+  }
+  body.append(facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ]));
@@ -518,7 +773,7 @@ function show() {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
-  if (x.degraded) body.append(el("p",x.degraded));
+  if (x.degraded && !(x.namespace==="id" && x.kind==="platform")) body.append(el("p",x.degraded));
   body.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Mode",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
@@ -528,7 +783,9 @@ function show() {
   for (const page of x.pages) body.append(markdown(page));
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) body.append(curation(x));
-  root.append(artwork(x),body);
+  const poster = artwork(x);
+  root.append(poster,body);
+  if (isGame(x)) showScreens(x,poster,meta,guide);
 }
 
 async function refresh(id = app.snapshot()) {
@@ -591,6 +848,7 @@ function groups() {
 function publish(existing) {
   publishForm($("#form"),data,async command=>{
     const {id} = await putRelease(command,api);
+    publisher = "";
     tab = "all";
     $("#search").value = $("#platform").value = "";
     await refresh(id);
@@ -643,6 +901,7 @@ function leave() {
   directoryState = undefined;
   if (previous) {
     tab = previous.tab;
+    publisher = previous.publisher;
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -673,6 +932,11 @@ async function start() {
     };
   }
   $("#notice").textContent = "";
+  if (params.has("publisher")) {
+    const ns = params.get("publisher");
+    if (entries().some(x=>x.namespace === ns)) publisher = ns;
+    else $("#notice").textContent = "Publisher unavailable. Showing all releases.";
+  }
   const alias = params.get("alias")?.normalize("NFC");
   const byName = data.listings.find(x=>x.namespace === params.get("namespace") &&
     x.name === params.get("name")?.normalize("NFC"));
@@ -694,6 +958,8 @@ async function start() {
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
     $(".home").hidden = true;
+    $("#manage-ids").hidden = !!data.actor.guest;
+    $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
     $("#account").textContent = data.actor.guest ? "Sign in" : "Sign out";
     $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
@@ -713,6 +979,7 @@ async function start() {
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
   for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
+    publisher = "";
     tab = b.dataset.tab;
     if (tab === "saved") {
       shelf = "saved";
@@ -721,7 +988,7 @@ async function start() {
     browse();
   };
   window.addEventListener("keydown",e=>{
-    if ($("dialog[open]") || e.target.closest("input,select,textarea,button,a") || e.altKey || e.ctrlKey || e.metaKey) return;
+    if ($("dialog[open]") || e.target.closest("input,select,textarea,button,a,summary") || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "ArrowUp" || e.key === "ArrowDown") {
       e.preventDefault();
       choose(e.key === "ArrowUp" ? "prev" : "next");
@@ -730,7 +997,10 @@ async function start() {
   });
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
   browse(id);
-  if (accounts && data.actor.guest && params.get("signin")==="1") {
+  if (accounts && params.get("account")==="1") {
+    if (data.actor.guest) accountDialog();
+    else manageIDs(data.actor.id);
+  } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "");
@@ -745,8 +1015,10 @@ async function start() {
       if (request !== generation || $("dialog[open]")) return;
       if (snapshot.actor.id !== data.actor.id || snapshot.actor.admin !== data.actor.admin) return location.reload();
       const revisions = catalog => catalog.listings
-        .filter(item=>pins.has(item.id)).map(item=>[item.id,item.version,item.sha256]);
-      if (JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
+        .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
+        .map(item=>[item.id,item.version,item.sha256,item.hidden]);
+      if (JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+          JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         data = snapshot;
         libraryState();

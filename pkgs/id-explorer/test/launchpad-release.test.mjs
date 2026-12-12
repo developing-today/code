@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -33,6 +34,53 @@ test("oracle: Launchpad /version reports the complete source commit SHA", () => 
     publicWorker,
     /url\.pathname === "\/version"\) return Response\.json\(\{ version: env\.VERSION/,
   );
+});
+
+test("oracle: only a successful public publish triggers the census, in the very next step", () => {
+  const apps = workflow.split("\n  apps:\n")[1].split("\n  deploy:\n")[0];
+  const steps = apps.split("\n      - name: ");
+  const publish = steps.findIndex((step) => step.includes("deploy -c wrangler.launchpad.jsonc"));
+  assert.ok(publish > 0, "the apps job publishes Launchpad");
+  assert.match(steps[publish], /^        id: launchpad$/m);
+  assert.match(steps[publish], /^        if: env\.CLOUDFLARE_ACCOUNT_ID != ''$/m);
+  const verify = steps[publish + 1];
+  assert.match(verify, /^        if: steps\.launchpad\.outcome == 'success'$/m);
+  assert.match(verify, /^        working-directory: pkgs\/id-explorer$/m);
+  assert.match(verify, /node release-census\.mjs/);
+  assert.equal(workflow.match(/node release-census\.mjs/g)?.length, 1, "no later Explorer recheck");
+});
+
+test("oracle: the publish check tolerates propagation but preserves persistent drift and CLI failures", () => {
+  // Exercise the actual workflow shell with scripted return codes, no network or delays.
+  const step = workflow.split("\n      - name: ").find((part) => part.includes("node release-census.mjs"));
+  const script = step.split("\n        run: |\n")[1].split(/\n  [^ ]/)[0];
+  const harness = [
+    'codes=("$@")',
+    'sleep() { echo "wait $1"; }',
+    'node() {',
+    '  echo "$*"',
+    '  local status="${codes[0]}"',
+    '  codes=("${codes[@]:1}")',
+    '  return "$status"',
+    '}',
+    script,
+  ].join("\n");
+  const sha = "a".repeat(40);
+  const command = [
+    "release-census.mjs", "--candidate-sha", sha, "--roster", "src/packaged.json",
+    "--bundled-catalog", "built/try/player/catalog.json",
+    "--version-url", "https://id-launchpad.developing-today.workers.dev/version",
+    "--catalog-url", "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json",
+    "--fail-on-drift",
+  ].join(" ");
+  const trace = [command, "wait 2", command, "wait 5", command];
+  for (const codes of [[0], [3, 0], [1, 3, 0], [3, 3, 3], [1, 1, 1], [2], [3, 127]]) {
+    const result = spawnSync("bash", ["-c", harness, "--", ...codes.map(String)], {
+      encoding: "utf8", timeout: 3000, env: { PATH: process.env.PATH, GITHUB_SHA: sha },
+    });
+    assert.equal(result.status, codes.at(-1), `exit sequence ${codes}: ${result.stderr}`);
+    assert.deepEqual(result.stdout.trim().split("\n"), trace.slice(0, codes.length * 2 - 1));
+  }
 });
 
 test("oracle: a release census matches stable app IDs and exposes a stale revision", () => {

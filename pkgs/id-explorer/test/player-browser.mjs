@@ -7,6 +7,14 @@ import { chromium } from "playwright-core";
 import { portable } from "../player/saves.mjs";
 import { starterResponse } from "../src/starter.ts";
 
+import {classics} from "../player/club/classics.mjs";
+import {checkGarden} from "./garden-browser.mjs";
+import {checkMotion} from "./motion-browser.mjs";
+import {checkTap} from "./tap-browser.mjs";
+import {checkChecker} from "./checker-browser.mjs";
+import {checkParlor} from "./parlor-browser.mjs";
+import {checkRetro} from "./retro-browser.mjs";
+import {checkPair} from "./pair-browser.mjs";
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
@@ -16,14 +24,14 @@ const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
 const dir = root+"/try/player";
 const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
-const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)));
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)||classics.has(x.id)));
 assert.ok(expected.length);
 assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
 assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
   expected.map(x=>x.id+"-web.wasm").sort());
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base),req.url);
+    assert.ok(req.url.startsWith(base) || req.url===new URL("../community/target.mjs",base).href,req.url);
     const path = new URL(req.url).pathname;
     const file = root + (path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
@@ -68,6 +76,28 @@ async function exercise() {
   }
   for (const {id} of expected) {
     await open(id);
+    if(id==="cloud-cobbler") {
+      const sky=page.locator("#surface > svg.sky-scene");
+      assert.ok(await sky.locator("path").count()>6);
+      await page.tap("#graphics");
+      assert.equal(await sky.count(),0);
+      await page.tap("#graphics");
+      assert.equal(await sky.count(),1);
+    } else if(classics.has(id)){
+      if (await page.isVisible("#board-style")) {
+        const start=await records();
+        assert.equal(await page.locator(".tabletop").count(),1);
+        await page.tap("#board-style");
+        assert.deepEqual(await records(),start);
+      }
+      const art=page.locator("#surface > .atlas-art");
+      assert.equal(await art.count(),1,id+" illustrated board");
+      assert.ok(await art.evaluate(canvas=>new Set(new Uint32Array(canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.buffer)).size>5),id+" art has detail");
+      await page.tap("#graphics");
+      assert.equal(await art.count(),0,id+" original view");
+      await page.tap("#graphics");
+      assert.equal(await art.count(),1);
+    }
     assert.equal(await page.isVisible("#copies"),portable.has(id),id+" save controls");
     if (portable.has(id)) {
       await page.tap("#copies summary");
@@ -88,8 +118,11 @@ async function exercise() {
   await page.waitForSelector('body[data-state="library"]');
   assert.deepEqual(requests,[]);
   assert.deepEqual(errors,[]);
-  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
+  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size+classics.size+1);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.tap(".shelf-invites");
+  assert.equal(await page.locator(".shelf-card:visible").count(),52);
+  await page.tap(".shelf-invites");
   await page.tap(".shelf-four");
   assert.equal(await page.locator(".shelf-card:visible").count(),8);
   await page.tap(".shelf-four");
@@ -387,6 +420,26 @@ async function exercise() {
     assert.equal((await records()).plays,1);
   }
 
+  // Oracle: one local player name crosses styles, the offline copy makes no account requests.
+  await open("lantern-boxes");
+  await page.tap(".player-card summary");
+  await page.fill(".player-card input","Brook 27");
+  await page.tap(".player-card button");
+  await open("bridge");
+  assert.equal(await page.inputValue(".player-card input"),"Brook 27");
+  console.log("Checking garden");
+  await checkGarden(page,base);
+  console.log("Checking animation");
+  await checkMotion(page,base);
+  console.log("Checking board controls");
+  await checkChecker(page,base);
+  await checkTap(page,base);
+  console.log("Checking card and dice controls");
+  await checkParlor(page,base);
+  await checkRetro(page,base);
+  console.log("Checking player pairing");
+  await checkPair(page,base);
+
   // Oracle: a single static document plays without fetching any module,
   // supports all selections and restores a checkpoint on demand.
   const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
@@ -406,18 +459,25 @@ async function exercise() {
   await offline.goto(documentUrl);
   await offline.waitForSelector('body[data-state="ready"]');
   const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
-  assert.deepEqual(choices.slice().sort(),[...midway.keys()].sort());
+  assert.deepEqual(choices.slice().sort(),[...midway.keys(),...classics.keys()].sort());
   for (const choice of choices) {
     await offline.selectOption("#games",choice);
     await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');
-    assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
-    assert.equal(await offline.locator("canvas.midway-scene").count(),1,choice);
+    if(midway.has(choice)) assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
+    const scene=offline.locator("#surface .midway-scene");
+    assert.equal(await scene.count(),1,choice);
+    assert.ok(await scene.isVisible(),choice+" offline surface");
+    if(choice==="chess") {
+      await offline.tap('.sq[data-square="52"]');
+      await offline.tap('.sq[data-square="36"]');
+      assert.equal(JSON.parse(await offline.textContent("#records")).plies,2);
+    }
   }
   await offline.selectOption("#games","faultline");
   await offline.waitForSelector('body[data-midway="faultline"]');
   await offline.tap("#browse");
   await offline.waitForSelector("#game-dialog .shelf-card canvas");
-  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size);
+  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size+classics.size);
   await offline.tap("#game-dialog .shelf-return");
   await offline.tap('[data-key="d"]');
   await offline.tap("#save");
@@ -493,6 +553,109 @@ async function exercise() {
   assert.match(await page.textContent(".district-guide"),/24 of 24/);
   console.log("Verified twelve districts, 24 stars and a cold portable restore");
 
+  {
+    const tap=async (...indexes)=>{
+      for(const index of indexes) await page.tap('.tabletop [data-square="'+index+'"]');
+    };
+    await open("connect-four");
+    const box=await page.locator(".tabletop").boundingBox();
+    assert.ok(box.width>=240 && box.height>=190,JSON.stringify(box));
+    await tap(0,1,0,1,0,1,0);
+    assert.equal((await records()).winner,"X");
+    assert.equal(await page.locator(".sq.won").count(),4);
+    await open("connect-four");
+    await page.selectOption(".board-mode","tactical");
+    await tap(3);
+    await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).plays===2);
+    assert.equal(await page.inputValue(".board-mode"),"tactical");
+    const match=await records();
+    await page.tap("#save-local");
+    await page.waitForSelector("#load-local:enabled");
+    await open("connect-four");
+    await page.tap("#load-local");
+    await page.getByText("Progress restored.",{exact:true}).waitFor();
+    assert.deepEqual(await records(),match);
+    assert.equal(await page.inputValue(".board-mode"),"tactical");
+    await page.tap("#forget-local");
+    await tap(2);
+    await page.selectOption(".board-mode","shared");
+    await page.waitForTimeout(450);
+    assert.equal((await records()).plays,3);
+    console.log("Verified Connect Four win, tactical response and cancellation");
+    await open("reversi");
+    assert.deepEqual((await records()).choices,[19,26,37,44]);
+    await tap(19);
+    assert.equal((await records()).plays,1);
+    assert.ok(!(await records()).choices.includes(19));
+    await page.evaluate(()=>{
+      for(let i=0;i<59;i++){
+        const move=document.querySelector(".sq.choice:enabled");
+        if(!move) break;
+        move.click();
+      }
+    });
+    assert.ok((await records()).winner);
+    await open("go");
+    await tap(40);
+    assert.equal((await records()).board[40],"X");
+    for(let i=0;i<2;i++) await page.tap('#keys [data-key="pass"]');
+    assert.equal((await records()).winner,"X");
+    await open("mancala");
+    await tap(2);
+    const state=await records();
+    assert.equal(state.turn,"X");
+    assert.equal(state.pits[6],1);
+    assert.equal(state.pits.reduce((a,b)=>a+b),48);
+    console.log("Verified Reversi through the final move, Go scoring and Mancala bonus turn");
+    await open("chess");
+    assert.equal(await page.locator(".tabletop .figure").count(),32);
+    const first=await page.locator(".sq").nth(0).boundingBox();
+    const below=await page.locator(".sq").nth(8).boundingBox();
+    assert.ok(first.y+first.height<=below.y+1,"Phone squares overlap");
+    await tap(52);
+    assert.ok((await records()).choices.includes(36));
+    await tap(36);
+    assert.equal((await records()).plies,2);
+    await open("chess");
+    await page.getByRole("button",{name:"Two players",exact:true}).tap();
+    await tap(53,45,12,28,54,38,3,39);
+    assert.equal((await records()).phase,"checkmate");
+    assert.equal((await records()).plies,4);
+    await open("checkers");
+    await tap(40,33);
+    assert.equal((await records()).plies,2);
+    console.log("Verified chess computer reply and shared checkmate, checkers computer reply");
+  }
+  {
+    await open("obsidian");
+    const editor=page.locator('form[data-form-id="save_note"]');
+    const name=editor.locator('[name="name"]');
+    const body=editor.locator('[name="content"]');
+    const save=()=>editor.locator("button").first().tap();
+    const route="---\nseason: winter\n---\nPack for [[Trip]].\n✓";
+    await name.fill("List");
+    await body.fill(route);
+    await save();
+    await page.tap('[data-link="Trip"]');
+    assert.equal(await name.inputValue(),"Trip");
+    await body.fill("Buy train tickets");
+    await save();
+    await page.tap('[data-backlink="List"]');
+    assert.equal(await body.inputValue(),route);
+    await page.fill("#vault-search","tickets");
+    assert.ok(await page.isVisible('[data-note="Trip"]'));
+    assert.ok(!await page.isVisible('[data-note="List"]'));
+    await page.fill("#vault-search","");
+    const [file]=await Promise.all([page.waitForEvent("download"),page.tap("#vault-export")]);
+    assert.match(file.suggestedFilename(),/\.md$/i);
+    assert.equal(await readFile(await file.path(),"utf8"),route);
+    await page.tap("#vault-new");
+    assert.equal(await body.inputValue(),"");
+    await page.tap('[data-note="Trip"]');
+    assert.equal(await body.inputValue(),"Buy train tickets");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log("Verified linked notes, backlinks, full-text search and lossless Markdown export");
+  }
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {
     requests.length = 0;
@@ -559,6 +722,40 @@ async function exercise() {
   assert.deepEqual(await records(),saved);
   assert.equal(requests.length,1);
   console.log("Verified checklist recovery across tab reloads, corruption and file transfer");
+  await open("checklist");
+  await add.locator('[name="id"]').fill("one");
+  await add.locator('[name="text"]').fill("Call library");
+  await add.locator("button").tap();
+  await add.locator('[name="text"]').fill("Buy apples");
+  await add.locator("button").tap();
+  {
+    const task = page.locator('[data-task="one"]');
+    const op = name=>task.locator('[data-op="'+name+'"]').tap();
+    await op("toggle");
+    assert.equal(await task.locator('[role="checkbox"]').getAttribute("aria-checked"),"true");
+    assert.equal(await page.getAttribute("#task-progress","aria-valuenow"),"50");
+    await page.tap('[data-filter="open"]');
+    assert.equal(await task.isVisible(),false);
+    await page.tap('[data-filter="all"]');
+    await page.fill("#task-search","apple");
+    assert.equal(await task.isVisible(),false);
+    await page.fill("#task-search","");
+    await op("edit");
+    await task.locator('[name="text"]').fill("Renew book");
+    await op("save");
+    assert.match(await task.textContent(),/Renew book/);
+    await op("edit");
+    await op("down");
+    assert.equal((await records()).tasks.at(-1).id,"one");
+    if (!await task.locator('[data-op="delete"]').isVisible()) await op("edit");
+    page.once("dialog",dialog=>dialog.accept());
+    await op("delete");
+    assert.equal(await task.count(),0);
+    assert.equal(await page.getAttribute("#task-progress","aria-valuenow"),"0");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    console.log("Verified checklist progress, filtering, instant search, editing, reordering and deletion");
+  }
+
 
   // Check the actual guest records, not just the view or sent JSON.
   for (const [id,form,values,check] of [
@@ -618,6 +815,25 @@ async function exercise() {
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
     console.log("Verified touch",id);
   }
+  await open("cloud-cobbler");
+  {
+    const fly=async (...actions)=>{
+      for(const action of actions) await page.tap('#keys [data-key="'+action+'"]');
+    };
+    assert.ok(await page.locator("#surface svg").count());
+    await fly("stitch","east","east","east","next");
+    assert.equal((await records()).stage,2);
+    const original=(await records()).lane;
+    await fly("shift");
+    assert.notEqual((await records()).lane,original);
+    await fly("undo");
+    assert.equal((await records()).lane,original);
+    await fly("shift",...Array(6).fill("east"));
+    assert.equal((await records()).stars,6);
+    assert.equal((await records()).phase,"complete");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log("Verified illustrated skies, switching lanes, undo and six stars");
+  }
   // Wait alone at the boundary, then move by keyboard for the falling case.
   await open("cloud-cobbler");
   for (const key of ["stitch","wait","wait","wait","wait"])
@@ -640,7 +856,7 @@ async function exercise() {
   await page.selectOption("#seat","2");
   assert.match(await page.textContent("#records"),/"p2"/);
   await open("bricks");
-  await page.click("#pause");
+  assert.equal(await page.textContent("#pause"),"Start");
   const before = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);
   await page.click("#step");
   const after = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);

@@ -33,6 +33,9 @@ async function exercise(browser, width) {
   const storage = catalogDb();
   const read = async () => (await storeResponse(new Request(api), storage, actor, assets)).json();
   const errors = [];
+  let publicStore = false;
+  const topic = "content/raw-blake3-256."+"b".repeat(64);
+  const topicReads = [];
   const page = await browser.newPage({ viewport: { width, height: 860 } });
   page.setDefaultTimeout(10000);
   page.on("pageerror", err => errors.push(err.message));
@@ -44,12 +47,19 @@ async function exercise(browser, width) {
     const url = new URL(req.url());
     try {
       assert.equal(url.origin, origin);
+      if (publicStore && url.pathname === "/try/graph/api") {
+        assert.equal(req.method(),"GET");
+        topicReads.push(Object.fromEntries(url.searchParams));
+        await route.fulfill({json:{items:[{id:topic,actor:actor.id,text:"<b>Play?</b>\n\nDetails"}]}});
+        return;
+      }
       const request = new Request(url, {
         method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer(),
       });
       const response = url.pathname === "/try/store/api"
         ? await storeResponse(request, storage, actor, assets)
         : await starterResponse(request, assets);
+      if (publicStore && url.pathname === "/try/store/api") response.headers.set("X-Launchpad-Accounts","passkeys");
       const body = Buffer.from(await response.arrayBuffer());
       if (!response.ok) errors.push(url.pathname + " " + response.status + " " + body.toString());
       await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body });
@@ -164,8 +174,65 @@ async function exercise(browser, width) {
       if (x.namespace === "id" && packages.has(x.id) && (await readdir("../id/apps/"+x.id)).includes("game"))
         assert.ok(games.includes(x.id),"Missing from Games: "+x.id);
     }
+    assert.ok(games.includes("garden"));
+    assert.equal(await page.locator(".directory-preview").count(),games.length);
     await checkView("games");
-    await page.click("#directory-close");
+    // Oracle: Preview opens the listing and its sample, never a live
+    // session or a guest module. Each position comes from a separate
+    // render. The game rules and the display can be used independently.
+    const browserAppRequests = [];
+    page.on("request",req=>{
+      if (req.url().includes("/try/player/apps/")) browserAppRequests.push(req.url());
+    });
+    await page.getByRole("link",{name:"Preview Cloud Cobbler"}).click();
+    await page.locator('.game-reel[data-game="cloud-cobbler"] canvas').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("id"),"cloud-cobbler");
+    assert.equal(new URL(page.url()).searchParams.get("iroh_id"),"");
+    await page.locator(".game-guide summary").click();
+    assert.match(await page.locator(".game-guide p").innerText(),/stitch/i);
+    await page.getByRole("button",{name:"Next screenshot"}).click();
+    assert.match(await page.locator(".scene-current").innerText(),/2 \/ 3/);
+    await page.keyboard.press("ArrowLeft");
+    assert.match(await page.locator(".scene-current").innerText(),/1 \/ 3/);
+    await checkView("screenshots");
+    for (const id of games) {
+      const entry = catalog.find(x=>x.id===id);
+      assert.ok(entry.title && entry.description.length >= 20,id+" store copy");
+      assert.equal(entry.launch,"/try/player/?app="+id);
+      await page.locator('#cards button[data-id="'+id+'"]').click();
+      const reel = page.locator('.game-reel[data-game="'+id+'"]');
+      await reel.waitFor();
+      assert.equal(await page.innerText("#title"),entry.title);
+      assert.match(await page.innerText("#launch"),/Play/);
+      assert.equal(await page.locator(".game-download").count(),id==="garden" ? 0 : 1);
+      const samples = await reel.evaluate(node=>{
+        const next = node.querySelector('[aria-label="Next screenshot"]');
+        const sample = document.createElement("canvas");
+        sample.width = 80;
+        sample.height = 48;
+        const ctx = sample.getContext("2d",{willReadFrequently:true});
+        return Array.from({length:3},()=>{
+          const canvas = node.querySelector("canvas");
+          ctx.clearRect(0,0,80,48);
+          ctx.drawImage(canvas,0,0,80,48);
+          const pixels = new Uint32Array(ctx.getImageData(0,0,80,48).data.buffer);
+          const result = {
+            width:canvas.width,height:canvas.height,label:canvas.getAttribute("aria-label"),
+            colors:new Set(pixels).size,
+            digest:pixels.reduce((a,b)=>Math.imul(a^b,16777619),2166136261),
+          };
+          next.click();
+          return result;
+        });
+      });
+      assert.equal(new Set(samples.map(s=>s.label)).size,3,id+" needs three scenes");
+      assert.ok(samples.every(s=>s.width>=480 && s.height>=200),id+" full size preview");
+      assert.ok(samples.every(s=>s.colors>5),id+" blank screenshots");
+      assert.ok(new Set(samples.map(s=>s.digest)).size>1,id+" no visible progress");
+    }
+    assert.deepEqual(browserAppRequests,[]);
+    assert.equal(await page.locator("#player").isVisible(),false);
+    console.log("Verified three store scenes and launch metadata for",games.length,"games at",width);
     await page.goto(home+"?apps=1");
     await page.locator("#directory[open]").waitFor();
     assert.equal(await rows.count(),catalog.length);
@@ -181,6 +248,50 @@ async function exercise(browser, width) {
       await page.frameLocator("#session").locator(selector).waitFor();
       await command("leave","#stop");
     }
+
+    // Oracle: edition labels distinguish the browser route from other
+    // manifest targets and the artwork uses actual opening positions.
+    const guide = page.locator("#detail .launch-guide");
+    for (const [id,copy] of [
+      ["roc-ssh","Browser example"],
+      ["checklist","Save & move"],
+      ["garden","Online only"],
+      ["chess","Tap the board"],
+      ["cloud-cobbler","12 skies"],
+      ["shutter-nine","Three local save slots"],
+    ]) {
+      await page.goto(home+"?id="+id);
+      await guide.waitFor();
+      assert.ok((await guide.innerText()).includes(copy),id);
+      if (id==="garden") {
+        assert.doesNotMatch(await guide.innerText(),/Save here|Offline/);
+        assert.equal(await page.locator("#detail .offline-file").count(),0);
+      }
+      if (id==="roc-ssh") {
+        assert.match(await guide.innerText(),/No network listener/);
+        assert.equal(await page.locator(".runtimes").innerText(),"SSH");
+      }
+      if (["cloud-cobbler","chess","shutter-nine"].includes(id)) {
+        const scene = page.locator('#detail .game-reel[data-game="'+id+'"] canvas');
+        await scene.waitFor();
+        assert.match(await scene.getAttribute("aria-label"),/Opening position/);
+        assert.match(await guide.innerText(),/ID-Midway\.html/);
+        const offline = page.locator("#detail .offline-file");
+        assert.equal(await offline.count(),1);
+        assert.equal(await offline.getAttribute("href"),"/try/midway.download");
+        assert.equal(await offline.getAttribute("download"),"ID-Midway.html");
+      }
+      if (id==="chess") assert.match(await guide.innerText(),/computer opponent/);
+      if (id==="shutter-nine") {
+        assert.match(await page.locator("#download").innerText(),/WASM module/);
+        await guide.locator("summary").press("Enter");
+        await guide.locator("kbd").first().waitFor();
+        assert.ok((await guide.locator("kbd").count())>1);
+        assert.equal(await page.locator("#player").isVisible(),false);
+      }
+      await checkView("guide-"+id);
+    }
+    console.log("Verified browser targets, opening boards, controls and offline files",width);
 
     // Oracle: a built-in Roc app opens and computes its known initial split.
     await page.goto(home);
@@ -238,6 +349,9 @@ async function exercise(browser, width) {
     await field("markdown").fill("## Getting started\nDraw a line.");
     await command("publish", ".pub-form button[type=submit]");
     await page.locator("#title").filter({ hasText: name }).waitFor();
+    assert.match(await guide.innerText(),/Download only/);
+    assert.equal(await page.locator("#detail .offline-file").count(),0);
+    assert.deepEqual(await page.locator(".runtimes span").allTextContents(),["Web","Terminal"]);
     await checkView("published");
     const [download] = await Promise.all([
       page.waitForEvent("download"), page.click("#download"),
@@ -297,6 +411,61 @@ async function exercise(browser, width) {
     await page.click('[data-shelf="saved"]');
     await command("bookmark","#bookmark");
     assert.deepEqual((await read()).library,[]);
+    // Oracle: publisher pages filter by exact namespace, a follow survives
+    // reload while a private workspace never offers a public discussion.
+    await page.goto(home+"?id="+item.id);
+    await page.locator("#follow").waitFor();
+    assert.equal(await page.locator(".discussion").count(),0);
+    assert.equal(await page.locator(".sharing").count(),0);
+    await command("follow","#follow");
+    await page.locator('#follow[aria-pressed="true"]').waitFor();
+    await page.click("#view-publisher");
+    assert.equal(new URL(page.url()).searchParams.get("publisher"),group);
+    await page.reload();
+    await page.locator("#clear-publisher").waitFor();
+    assert.equal(await page.locator("#cards button").count(),1);
+    await page.click('[data-tab="saved"]');
+    await page.click('[data-shelf="following"]');
+    assert.equal(await page.locator("#cards button").count(),1);
+    await command("follow","#follow");
+    await page.getByText(/Choose Follow publisher/).waitFor();
+    assert.deepEqual((await read()).following,[]);
+
+    // Oracle: outgoing links include only opaque listing or publisher IDs
+    // and an explicitly chosen room. Reading a preview is opt-in and read-only.
+    publicStore = true;
+    await page.addInitScript(()=>{
+      Object.defineProperty(navigator,"share",{value:async payload=>{window.shared=payload;}});
+      Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.copied=text;}}});
+    });
+    await page.goto(home+"?alias=daily&extra=omit#draft");
+    await page.click("#send-listing");
+    assert.deepEqual(await page.evaluate(()=>window.shared),{title:item.title,url:home+"?id="+item.id});
+    await page.click("#share-listing");
+    assert.equal(await page.evaluate(()=>window.copied),home+"?id="+item.id);
+    assert.deepEqual(topicReads,[]);
+    await page.click("#recent-topics");
+    const post = page.locator("#topics a");
+    await post.waitFor();
+    assert.equal(await post.innerText(),"<b>Play?</b>");
+    assert.deepEqual(topicReads,[{room:"app-"+item.id,topics:"1",limit:"3"}]);
+    const target = new URL(await post.getAttribute("href"),home);
+    assert.deepEqual(Object.fromEntries(target.searchParams),{app:"phpbb",room:"app-"+item.id,thread:topic});
+    await checkView("discussion");
+    await page.click("#view-publisher");
+    await page.click("#share-publisher");
+    assert.equal(await page.evaluate(()=>window.copied),home+"?publisher="+group);
+    await page.goto(home+"?id=irc&room=weekend&unknown=omit#draft");
+    await page.click("#share-room");
+    assert.equal(await page.evaluate(()=>window.copied),home+"?id=irc&room=weekend");
+    await page.goto(home+"?id=chess");
+    const chat = page.locator(".conversation a").first();
+    await chat.waitFor();
+    assert.equal(new URL(await chat.getAttribute("href"),home).searchParams.get("room"),"chess");
+    await page.goto(home+"?id=chess&iroh_id=");
+    await page.locator("#title").waitFor();
+    assert.equal(await page.locator(".sharing,.discussion").count(),0);
+    assert.equal(topicReads.length,1);
     assert.deepEqual(errors, []);
     console.log("Verified Launchpad at width", width);
   } catch (error) {

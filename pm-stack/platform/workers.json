@@ -312,6 +312,18 @@
       "lastDeployedCommit": "0b66db7ff4d284a3729b26c3d2c9bd81c714eebb"
     },
     {
+      "name": "id-launchpad",
+      "title": "ID Launchpad",
+      "group": "id",
+      "path": "pkgs/id-explorer",
+      "does": "The separate public community Worker serving packaged apps with its own assets, graph storage, and Durable Object.",
+      "state": "in service",
+      "deploy": "actions",
+      "workflow": "id-explorer-deploy.yml",
+      "address": "https://id-launchpad.developing-today.workers.dev",
+      "next": "Read the active version from the Cloudflare census API; the automatic release passes the full source SHA to /version. Inventory inclusion does not establish the active version's source revision."
+    },
+    {
       "name": "lab-ops-hub",
       "title": "Lab ops hub",
       "group": "lab",

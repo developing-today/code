@@ -23,6 +23,7 @@ import {
 } from "./documents";
 import { loadWorldSnapshot, saveWorldSnapshot, type StoredWorldSnapshot } from "./world-snapshot-store";
 import {
+  forgetOfflineWorkingSet,
   loadOfflineWorkingSet,
   planOfflineWorkingSet,
   observationsFromSelectedResponse,
@@ -131,6 +132,7 @@ function initWorld(): void {
   const workingSetMaxObjects = element<HTMLInputElement>(root, "[data-world-working-set-max-objects]");
   const workingSetMaxBytes = element<HTMLInputElement>(root, "[data-world-working-set-max-bytes]");
   const workingSetPlanButton = element<HTMLButtonElement>(root, "[data-world-working-set-plan]");
+  const workingSetForgetButton = element<HTMLButtonElement>(root, "[data-world-working-set-forget]");
   const workingSetStatus = element<HTMLOutputElement>(root, "[data-world-working-set-status]");
   const workingSetResults = element<HTMLOListElement>(root, "[data-world-working-set-results]");
   const documentsList = element<HTMLElement>(root, "[data-world-documents]");
@@ -617,6 +619,27 @@ function initWorld(): void {
   };
 
   workingSetPlanButton?.addEventListener("click", planLiveWorkingSet);
+  workingSetForgetButton?.addEventListener("click", () => {
+    // Fence any in-flight save before touching storage. Forget itself sends
+    // nothing to the server and cannot modify the offline world snapshot.
+    pendingWorkingSetRequest = null;
+    pendingWorkingSetPersist = false;
+    workingSetRefetch = false;
+    if (workingSetPlanButton) workingSetPlanButton.disabled = !liveRecordsReady;
+    let forgotten = false;
+    try {
+      forgotten = forgetOfflineWorkingSet(localStorage, window.location.host, selectedWorld());
+    } catch {
+      // Some browser policies throw on accessing localStorage itself.
+    }
+    workingSetResults?.replaceChildren();
+    if (forgotten && workingSetIds) workingSetIds.value = "";
+    if (workingSetStatus) {
+      workingSetStatus.textContent = forgotten
+        ? "Saved working set forgotten on this device."
+        : "Could not remove and verify the saved working set on this device.";
+    }
+  });
 
   const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value);

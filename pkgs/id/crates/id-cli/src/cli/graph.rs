@@ -107,6 +107,30 @@ pub enum GraphCommand {
     },
     /// Read a structured JSON graph query from stdin.
     Query,
+    /// Sign a name with this device's Iroh identity, advancing its generation.
+    Bind {
+        /// Exact name or slash-separated path.
+        path: String,
+        /// Existing descriptor ID.
+        target: String,
+        /// Confirm all the local heads to replace (required for conflicts).
+        #[arg(long)]
+        replace: Vec<String>,
+    },
+    /// Resolve an exact name with explicitly ordered owner fallback.
+    Resolve {
+        /// Exact, case-sensitive path.
+        path: String,
+        /// Iroh owner ID. Repeat in fallback order.
+        #[arg(long, required = true)]
+        owner: Vec<String>,
+    },
+    /// List current signed heads in one owner's Willow area.
+    Names(AreaArgs),
+    /// Offer one pinned graph selection to an authenticated Iroh recipient.
+    Offer(OfferArgs),
+    /// Fetch a pinned selection and optionally repair missing content.
+    Fetch(FetchArgs),
     /// Preview an explicit selection, or export its verified pack.
     Share(ShareArgs),
     /// Request missing or damaged content for one reference pack.
@@ -131,12 +155,64 @@ pub enum GraphCommand {
 /// Select only requested IDs and dependencies. No implicit whole-store export.
 #[derive(Args, Debug)]
 pub struct ShareArgs {
+    /// Scope of the transfer.
+    #[command(flatten)]
+    pub selection: Selection,
+    /// Write a new pack instead of printing the preview.
+    #[arg(long)]
+    pub pack: Option<PathBuf>,
+    /// Include source bytes.
+    #[arg(long, requires = "pack")]
+    pub full: bool,
+    /// Satisfy this scoped request, limited to the selected file IDs.
+    #[arg(long, requires_all = ["full", "pack"])]
+    pub requested: Option<PathBuf>,
+}
+
+/// One owner and an optional prefix or exact path.
+#[derive(Args, Debug)]
+pub struct AreaArgs {
+    /// Iroh namespace owner.
+    #[arg(long, required = true)]
+    pub owner: String,
+    /// Exact signed name.
+    #[arg(long, conflicts_with = "prefix")]
+    pub name: Option<String>,
+    /// Component prefix such as apps/public.
+    #[arg(long)]
+    pub prefix: Option<String>,
+    /// Earliest signed Unix second (inclusive).
+    #[arg(long)]
+    pub since: Option<i64>,
+    /// End of signed time range (exclusive).
+    #[arg(long)]
+    pub before: Option<i64>,
+}
+
+/// Scope shared by file packs and peer offers.
+#[derive(Args, Debug)]
+pub struct Selection {
     /// Select one descriptor. Repeat for multiple roots.
-    #[arg(long, required_unless_present = "pattern", conflicts_with = "pattern")]
+    #[arg(long, required_unless_present_any = ["pattern","owner"], conflicts_with_all = ["pattern","owner"])]
     pub root: Vec<String>,
     /// Select the IDs returned by this MATCH.
     #[arg(long = "match")]
     pub pattern: Option<String>,
+    /// Select signed heads from this owner, with --name or --prefix.
+    #[arg(long, conflicts_with = "pattern")]
+    pub owner: Option<String>,
+    /// Select an exact signed name.
+    #[arg(long, requires = "owner", conflicts_with = "prefix")]
+    pub name: Option<String>,
+    /// Select heads under this component prefix.
+    #[arg(long, requires = "owner")]
+    pub prefix: Option<String>,
+    /// Earliest signed Unix second (inclusive).
+    #[arg(long, requires = "owner")]
+    pub since: Option<i64>,
+    /// End of signed time range (exclusive).
+    #[arg(long, requires = "owner")]
+    pub before: Option<i64>,
     /// Include all other descriptors of the same bytes.
     #[arg(long)]
     pub aliases: bool,
@@ -146,16 +222,60 @@ pub struct ShareArgs {
     /// Include assertions with this exact key. Repeatable.
     #[arg(long)]
     pub key: Vec<String>,
-    /// Write a new pack instead of printing the preview.
-    #[arg(long)]
-    pub pack: Option<PathBuf>,
-    /// Include source bytes.
-    #[arg(long, requires = "pack")]
-    pub full: bool,
     /// Stop if the reference inventory changed.
     #[arg(long)]
     pub expect_pin: Option<String>,
-    /// Satisfy this scoped request, limited to the selected file IDs.
-    #[arg(long, requires_all = ["full", "pack"])]
-    pub requested: Option<PathBuf>,
+}
+
+/// Peer transfer parameters.
+#[derive(Args, Debug)]
+pub struct Transfer {
+    /// Permit source bytes in addition to the reference inventory.
+    #[arg(long)]
+    pub content: bool,
+    /// Enable public N0 relay and discovery for remote devices.
+    #[arg(long)]
+    pub relay: bool,
+    /// Time budget for the exchange in seconds.
+    #[arg(long, default_value_t=120, value_parser=clap::value_parser!(u64).range(1..=3600))]
+    pub timeout: u64,
+}
+
+/// Sender policy is local and is never taken from the ticket.
+#[derive(Args, Debug)]
+pub struct OfferArgs {
+    /// Selection to offer.
+    #[command(flatten)]
+    pub selection: Selection,
+    /// Recipient Iroh ID. If combined with --group, require both.
+    #[arg(long, required_unless_present = "group")]
+    pub peer: Option<String>,
+    /// Restrict to a direct reader of this signed p2panda group.
+    #[arg(long, requires = "events")]
+    pub group: Option<String>,
+    /// Existing local signed event store directory for --group.
+    #[arg(long, requires = "group")]
+    pub events: Option<PathBuf>,
+    /// Write a new ticket here before waiting for the recipient.
+    #[arg(long)]
+    pub ticket: PathBuf,
+    /// Connection and content settings.
+    #[command(flatten)]
+    pub transfer: Transfer,
+}
+
+/// Import from a single trusted ticket and sender.
+#[derive(Args, Debug)]
+pub struct FetchArgs {
+    /// Ticket received from the sender.
+    pub ticket: PathBuf,
+    /// Expected Iroh ID of the sender.
+    #[arg(long)]
+    pub from: String,
+    /// Cap requested source bytes (default 64 MiB).
+    #[arg(long, default_value_t = 67108864)]
+    pub max_bytes: u64,
+    /// Connection and content settings.
+    #[command(flatten)]
+    pub transfer: Transfer,
 }
