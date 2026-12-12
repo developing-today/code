@@ -146,6 +146,13 @@ begin
 end $$;
 
 -- 5. not-claimed path: claim again, then fail as a different worker
+-- (the step-4 transient fail requeues with the standard backoff,
+-- migration-0023: not_before = now() + 900s at attempts <= 1; clear it
+-- on the synthetic row so the re-claim below is immediate -- fixed by
+-- lane 1552-N after the first harness run exposed the oversight)
+update agent.tasks set not_before = null
+ where dedupe_key = 'repo-health:v1:test:claimant-lock-timeout:24378';
+
 select (agent.claim_repo_task(
   'test-worker-24378', 'repo-health-code-shadow', 2700)).id as step5_claimed_id;
 
