@@ -83,3 +83,15 @@ class MatchSyntaxTests(unittest.TestCase):
             patterns._validate_pattern(empty)
         patterns._validate_pattern(
             Pattern("a", "e", "b", None, "out", [], [("a", "id")], 100))
+
+    def test_duplicate_filters_and_surrogates_refused(self):
+        # Oracle (#23506): contradictory filters on one field refused;
+        # unencodable text is the parser's ValueError.
+        parse("MATCH (a)-[e]->(b) WHERE a.x = 1 AND b.x = 2 RETURN a")
+        parse("MATCH (a)-[e]->(b) WHERE a.x = 1 AND a.x = 1 RETURN a")
+        for bad in ("MATCH (a)-[e]->(b) WHERE a.x = 1 AND a.x = 2 RETURN a",
+                    "MATCH (a)-[e]->(b) WHERE a.x = TRUE AND a.x = 1 RETURN a",
+                    "MATCH (a)-[e]->(b) WHERE a.x = '\ud800' RETURN a"):
+            with self.assertRaises(ValueError) as caught:
+                parse(bad)
+            self.assertNotIsInstance(caught.exception, UnicodeEncodeError)
