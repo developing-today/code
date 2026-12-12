@@ -1,6 +1,6 @@
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { WebWasmApp } from "./runtime.mjs";
-import { accountDialog, signOut } from "./account.mjs";
+import { accountDialog, manageIDs, signOut } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
 
 const $ = selector => document.querySelector(selector);
@@ -49,7 +49,7 @@ const key = () => "launchpad/" + data.actor.id + (community ? "/community" : "")
 let pins = new Map(), localSaves = new Set(), shelf = "saved", generation = 0;
 let memoryOnly = false;
 const rooms = new Map();
-let directoryState;
+let directoryState, publisher = "";
 function libraryState() {
   pins = new Map((data.library || []).map(row=>[row.id,row]));
   if (!memoryOnly) {
@@ -63,6 +63,7 @@ function updated(x) {
   return pin && (pin.version !== x.version || pin.digest !== x.sha256);
 }
 function onShelf(x) {
+  if (shelf === "following") return !x.hidden && data.following.includes(x.namespace);
   if (shelf === "published") return data.namespaces.includes(x.namespace);
   return shelf === "updates" ? updated(x) : saved.has(x.id);
 }
@@ -268,10 +269,11 @@ function renderDirectory() {
     const item = el("li");
     const row = button("",async ()=>{
       if (direct) directoryState = {
-        tab, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
+        tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
         scroll:list.scrollTop, selected:x.id
       };
       directory.close();
+      publisher = "";
       tab = "all";
       $("#search").value = $("#platform").value = "";
       browse(x.id);
@@ -325,6 +327,90 @@ directory.onclose = ()=>{
 $("#directory-search").oninput = $("#directory-category").onchange = renderDirectory;
 $("#directory-close").onclick = ()=>directory.close();
 
+function filterPublisher(namespace) {
+  publisher = namespace;
+  tab = "all";
+  $("#search").value = $("#platform").value = "";
+  browse();
+  const target = $(publisher ? "#clear-publisher" : "#search");
+  target.focus({preventScroll:true});
+  target.scrollIntoView({block:"center"});
+}
+
+const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const canShare = () => accounts && !community && !hasOverride(new URL(location.href).searchParams);
+function shareTools(params,title,kind) {
+  // Build a fresh URL containing only the selected public destination.
+  // The live address can also contain search, account, and routing state.
+  const url = new URL("/try/store/",location.origin);
+  url.search = new URLSearchParams(params);
+  const box = el("div",null,"sharing");
+  const fallback = el("input");
+  fallback.hidden = fallback.readOnly = true;
+  fallback.value = url.href;
+  fallback.setAttribute("aria-label","Select and copy the link");
+  const copy = button(kind==="listing" ? "Copy link" : "Copy "+kind+" link",async ()=>{
+    try {
+      await navigator.clipboard.writeText(url.href);
+      copy.textContent = "Copied";
+    } catch {
+      fallback.hidden = false;
+      fallback.focus();
+      fallback.select();
+    }
+  },"share-"+kind);
+  if (navigator.share) {
+    box.append(button("Share",async ()=>{
+      try { await navigator.share({title,url:url.href}); }
+      catch (e) { if (e.name !== "AbortError") copy.click(); }
+    },"send-"+kind));
+  }
+  box.append(copy,fallback);
+  return box;
+}
+
+function discussion(room) {
+  const box = el("section",null,"discussion");
+  box.setAttribute("aria-label","Public discussion");
+  const player = (app,extra={})=>"/try/player/?"+new URLSearchParams({app,room,...extra});
+  const bar = el("div",null,"conversation");
+  const list = el("div",null,"topics");
+  list.hidden = true;
+  list.id = "topics";
+  list.setAttribute("aria-live","polite");
+  const preview = button("Recent topics",async ()=>{
+    list.hidden = !list.hidden;
+    preview.setAttribute("aria-expanded",String(!list.hidden));
+    if (list.hidden) return;
+    list.textContent = "Loading…";
+    try {
+      const res = await fetch("/try/graph/api?"+new URLSearchParams({room,topics:"1",limit:"3"}),{
+        credentials:"omit",redirect:"error",referrerPolicy:"no-referrer",cache:"no-store",
+      });
+      if (!res.ok) throw new Error();
+      const {items} = await res.json();
+      list.replaceChildren();
+      for (const item of items) {
+        const headline = item.text?.trim().split("\n",1)[0] || "Open topic";
+        const post = link(headline.slice(0,140),player("phpbb",{thread:item.id}));
+        post.dir = "auto";
+        const row = el("div");
+        row.append(post,el("small",short(item.actor)));
+        list.append(row);
+      }
+      if (!items.length) list.textContent = "No topics yet. Open Forum to start one.";
+    } catch {
+      list.textContent = "Topics unavailable. Open Forum or try again later.";
+    }
+  },"recent-topics");
+  preview.setAttribute("aria-controls","topics");
+  preview.setAttribute("aria-expanded","false");
+  bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
+    link("Forum ↗",player("phpbb")),preview);
+  box.append(bar,list);
+  return box;
+}
+
 function browse(prefer = app.snapshot()) {
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
@@ -336,10 +422,20 @@ function browse(prefer = app.snapshot()) {
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
   $("#sync-label").textContent = !signedIn ? "Guest saves stay on this device." :
+    shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
     shelf === "updates" ? "Saved releases whose version or package changed." :
     "New saves sync to this ID. App data stays on this device.";
+  const banner = $("#publisher");
+  banner.hidden = !publisher;
+  banner.replaceChildren();
+  if (publisher) {
+    banner.append(el("strong","Publisher"),el("span",publisher,"path"),
+      button("All publishers",()=>filterPublisher(""),"clear-publisher"));
+    if (canShare()) banner.append(shareTools({publisher},"Publisher · "+short(publisher),"publisher"));
+  }
   visible = data.listings.filter(x=>
+    (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && onShelf(x))) &&
     (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
@@ -413,7 +509,8 @@ function show() {
   if (!x) {
     let message = "No releases match these filters.";
     if (tab === "saved" && !data.listings.some(onShelf)) {
-      message = shelf === "published" ? "Choose Publish to share your first release." :
+      message = shelf === "following" ? "Choose Follow publisher on a listing to see their releases here." :
+        shelf === "published" ? "Choose Publish to share your first release." :
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
     root.append(el("p",message,"empty"));
@@ -421,6 +518,7 @@ function show() {
   }
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
+  if (publisher) url.searchParams.set("publisher",publisher);
   if (community) url.searchParams.set("community","1");
   if (!directory.open) history.replaceState(null,"",roomLink(url.href,x.id));
   const title = el("h1",x.title);
@@ -466,7 +564,31 @@ function show() {
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
-  if (accounts && (x.id === "irc" || x.id === "phpbb") && !hasOverride(new URL(location.href).searchParams)) {
+  if (!x.hidden && !publisher) {
+    const count = entries().filter(row=>row.namespace === x.namespace).length;
+    actions.append(button("View publisher · "+count,()=>filterPublisher(x.namespace),"view-publisher"));
+  }
+  if (!x.hidden && !data.actor.guest) {
+    const following = data.following.includes(x.namespace);
+    const follow = button(following ? "Unfollow publisher" : "Follow publisher",()=>curate({
+      op:"follow",owner:data.actor.id,id:x.id,namespace:x.namespace,following:!following,
+    }),"follow");
+    follow.setAttribute("aria-pressed",String(following));
+    actions.append(follow);
+  }
+  const named = x.id === "irc" || x.id === "phpbb";
+  const room = rooms.get(x.id);
+  const social = el("div",null,"social");
+  if (!x.hidden && canShare() && (room == null || validRoom.test(room))) {
+    social.append(shareTools(room == null ? {id:x.id} : {id:x.id,room},x.title,named ? "room" : "listing"));
+    if (!named) {
+      // Reuse the public room visible inside the bundled Roc player.
+      // Non-player listings have a stable room per listing, including uploads.
+      const channel = x.namespace === "id" && x.launch?.startsWith("/try/player/?app=") ? x.id : "app-"+x.id;
+      if (validRoom.test(channel)) social.append(discussion(channel));
+    }
+  }
+  if (canShare() && named) {
     const fallback = x.id === "irc" ? "chat" : "forum";
     const form = el("form",null,"room");
     const input = el("input");
@@ -489,16 +611,11 @@ function show() {
     };
     input.oninput = ()=>{
       $("#launch").disabled = true;
-      names.hidden = true;
+      names.hidden = social.hidden = true;
     };
     body.append(form);
-    const share = button("Copy room link",async ()=>{
-      await navigator.clipboard.writeText(location.href);
-      share.textContent = "Copied";
-    },"share-room");
-    names.append(share);
   }
-  body.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
+  body.append(social,names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
   body.append(el("h2","Compatibility"),facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
@@ -586,6 +703,7 @@ function groups() {
 function publish(existing) {
   publishForm($("#form"),data,async command=>{
     const {id} = await putRelease(command,api);
+    publisher = "";
     tab = "all";
     $("#search").value = $("#platform").value = "";
     await refresh(id);
@@ -638,6 +756,7 @@ function leave() {
   directoryState = undefined;
   if (previous) {
     tab = previous.tab;
+    publisher = previous.publisher;
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -668,6 +787,11 @@ async function start() {
     };
   }
   $("#notice").textContent = "";
+  if (params.has("publisher")) {
+    const ns = params.get("publisher");
+    if (entries().some(x=>x.namespace === ns)) publisher = ns;
+    else $("#notice").textContent = "Publisher unavailable. Showing all releases.";
+  }
   const alias = params.get("alias")?.normalize("NFC");
   const byName = data.listings.find(x=>x.namespace === params.get("namespace") &&
     x.name === params.get("name")?.normalize("NFC"));
@@ -689,6 +813,8 @@ async function start() {
   $("#publish").onclick = ()=>data.actor.guest ? accountDialog() : publish();
   if (accounts) {
     $(".home").hidden = true;
+    $("#manage-ids").hidden = !!data.actor.guest;
+    $("#manage-ids").onclick = ()=>manageIDs(data.actor.id);
     $("#account").hidden = false;
     $("#account").textContent = data.actor.guest ? "Sign in" : "Sign out";
     $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
@@ -708,6 +834,7 @@ async function start() {
   $("#next").onclick = ()=>choose("next");
   $("#prev").onclick = ()=>choose("prev");
   for (const b of document.querySelectorAll("[data-tab]")) b.onclick = ()=>{
+    publisher = "";
     tab = b.dataset.tab;
     if (tab === "saved") {
       shelf = "saved";
@@ -725,7 +852,10 @@ async function start() {
   });
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
   browse(id);
-  if (accounts && data.actor.guest && params.get("signin")==="1") {
+  if (accounts && params.get("account")==="1") {
+    if (data.actor.guest) accountDialog();
+    else manageIDs(data.actor.id);
+  } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "");
@@ -740,8 +870,10 @@ async function start() {
       if (request !== generation || $("dialog[open]")) return;
       if (snapshot.actor.id !== data.actor.id || snapshot.actor.admin !== data.actor.admin) return location.reload();
       const revisions = catalog => catalog.listings
-        .filter(item=>pins.has(item.id)).map(item=>[item.id,item.version,item.sha256]);
-      if (JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
+        .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
+        .map(item=>[item.id,item.version,item.sha256,item.hidden]);
+      if (JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+          JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
         data = snapshot;
         libraryState();
