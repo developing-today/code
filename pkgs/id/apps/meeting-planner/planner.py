@@ -142,7 +142,7 @@ def selection_page(selection, resolution, draft, origin, ticket=None, saved=Fals
     fields = handoff_fields(selection["selection"]["date"], selection["expires_at"], ticket)
     portable_query = escape(urlencode(fields), quote=True)
     values = defaults()
-    download = f'<p><a href="{PORTABLE}?{portable_query}">Download date selection (JSON)</a></p>'
+    download = f'<p><a download="calendar-date-selection.json" href="{PORTABLE}?{portable_query}">Download date selection (JSON)</a></p>'
     cancel = f'<p><a href="{ROUTE}">{"Close draft" if saved else "Cancel draft"}</a></p>'
     if resolution.status == "portable":
         content = "<p>No installed handler accepts this date.</p>"
@@ -192,7 +192,7 @@ def handoff_review(selection, resolution, origin, ticket=None, saved=False):
         f'<p>Selected date: {date}</p><p>Expires: {expiry}</p>'
         '<p>Only the selected calendar date will prefill the draft.</p>'
         + recipients
-        + f'<p><a href="{PORTABLE}?{portable_query}">Download date selection (JSON)</a></p>'
+        + f'<p><a download="calendar-date-selection.json" href="{PORTABLE}?{portable_query}">Download date selection (JSON)</a></p>'
         + revoke + f'<p><a href="{ROUTE}">Decline handoff</a></p></section>'
     ), show_form=False)
 

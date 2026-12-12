@@ -32,6 +32,7 @@ test("no handler exports only a portable date from the visible review", async ({
     const ready = page.waitForEvent("download");
     await page.getByRole("link", { name: /Download date/ }).click();
     const file = await ready;
+    expect(file.suggestedFilename()).toBe("calendar-date-selection.json");
     expect(await readFile((await file.path())!, "utf8")).toEqual(cli("portable", "--selection-file", source));
   });
 });
