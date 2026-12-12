@@ -102,7 +102,22 @@ Game := {}.{
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
-        records : Model -> Str,
+        # Board indexes a touch host may highlight. Start squares can repeat for
+# pieces with several legal moves. After selection show only next landings.
+tap_choices : Model -> List(U64)
+tap_choices = |model|
+    if model.phase != "playing" or model.promo == 1 {
+        []
+    } else {
+        moves = legal_moves(model_pos(model), model.turn)
+        if model.selected == 1 {
+            List.map(List.keep_if(moves, |m| m.from == model.sel), |m| m.to)
+        } else {
+            List.map(moves, |m| m.from)
+        }
+    }
+
+records : Model -> Str,
         wants : Model -> Str,
         snapshot : Model -> Str,
         restore : Str -> Model,
@@ -1296,6 +1311,8 @@ result_summary = |model|
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
+        { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
+        { key: "check", value: RocJson.Bool(in_check(model.board, model.turn)) },
         { key: "white", value: RocJson.Number(count_side(model.board, "white").to_str()) },
         { key: "black", value: RocJson.Number(count_side(model.board, "black").to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
@@ -1844,3 +1861,6 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, white: { pid: 7, name: "a\"b" } })).white == { pid: 7, name: "ab" }
 
+
+# Oracle: legal opening squares from the known positions above.
+expect List.contains(tap_choices(picked), 36) and List.contains(tap_choices(picked), 44)

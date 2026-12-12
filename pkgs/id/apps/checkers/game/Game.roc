@@ -88,7 +88,19 @@ Game := {}.{
         update : Model, U64, Str -> Model,
         view : Model -> Str,
         layout : Model, U64, U64 -> Str,
-        records : Model -> Str,
+        # Board indexes a touch host may highlight. Start squares can repeat for
+# pieces with several legal moves. After selection show only next landings.
+tap_choices : Model -> List(U64)
+tap_choices = |model|
+    if model.phase != "playing" {
+        []
+    } else if model.selected == 1 {
+        List.map(current_options(model), first_landing)
+    } else {
+        List.map(legal_moves(model.board, model.turn), |m| m.from)
+    }
+
+records : Model -> Str,
         wants : Model -> Str,
         snapshot : Model -> Str,
         restore : Str -> Model,
@@ -1001,6 +1013,7 @@ result_summary = |model|
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
+        { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
         { key: "red", value: RocJson.Number(count_side(model.board, "red").to_str()) },
         { key: "black", value: RocJson.Number(count_side(model.board, "black").to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
@@ -1443,3 +1456,6 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, red: { pid: 7, name: "a\"b" } })).red == { pid: 7, name: "ab" }
 
+
+# Oracle: legal opening squares from the known positions above.
+expect tap_choices(picked) == [33]
