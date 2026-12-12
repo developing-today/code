@@ -337,6 +337,19 @@ code=$?
 assert_exit "code after a multiline string closes is processed" 1 "$code"
 assert_contains "test after string close named" "$out" "uncovered_after_string_close_gate"
 
+
+# --- argument contract (#23715): any argument is a usage error -------
+out="$("$scratch_guard" extra-arg 2>&1)"
+code=$?
+assert_exit "extra argument is a usage error" 2 "$code"
+assert_contains "usage error names the usage" "$out" "Usage: check-crash-gate-coverage.sh"
+out="$("$scratch_guard" "" 2>&1)"
+code=$?
+assert_exit "empty argument is a usage error" 2 "$code"
+out="$("$scratch_guard" /does-not-exist 2>&1)"
+code=$?
+assert_exit "root-like argument is a usage error" 2 "$code"
+
 if [ "$failures" -ne 0 ]; then
   echo "$failures check-crash-gate-coverage test(s) FAILED" >&2
   exit 1
