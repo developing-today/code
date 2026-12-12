@@ -175,14 +175,12 @@ fn envelope_binds_namespace_graph_predecessor_and_payload_profile() {
         Err(NamespaceBindingError::WrongPredecessor)
     ));
 
-    let other_profile = HashProfile::ALL
-        .iter()
-        .copied()
-        .find(|profile| *profile != HashProfile::RawBlake3_256)
-        .expect("another registered payload profile");
-    let payload = opened.envelope().payload.clone();
+    // Use a valid UTF-8 payload so the alternate profile can be signed;
+    // `open` must reject its profile before parsing it as a binding.
+    let payload = b"not an id.ns.binding record".to_vec();
     let mut other_profile_body = opened.envelope().body.clone();
-    other_profile_body.payload_id = PayloadId::of(other_profile, &payload).unwrap();
+    other_profile_body.payload_id =
+        PayloadId::of(HashProfile::AtlasChunkSha256Utf8, &payload).unwrap();
     let other_profile_envelope = Envelope::sign(other_profile_body, payload, &key).unwrap();
     assert!(matches!(
         open(other_profile_envelope, &dispatch),
