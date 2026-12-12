@@ -104,6 +104,23 @@
       "status": "mapped"
     },
     {
+      "id": "id.roc.flock.host-parity",
+      "paths": [
+        "pkgs/id/examples/flock-roc/core/Flight.roc",
+        "pkgs/id/examples/flock-roc/verify.test.mjs",
+        "pkgs/id/examples/flock-roc/verify.sh"
+      ],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/examples/flock-roc/verify.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify native and WebAssembly flock plans",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Compare the shared Roc policy on native stdio and browser WebAssembly hosts with identical logical ticks, checkpoint recovery and a committed 256-tick plan."
+    },
+    {
       "id": "id.roc.study.host-parity",
       "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.test.mjs"],
       "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh",
