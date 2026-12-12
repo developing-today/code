@@ -12,6 +12,13 @@ const results = document.querySelector("#results");
 const list = results.querySelector("ol");
 const opened = document.querySelector("#opened");
 
+const cite = document.querySelector("#cite");
+const citation = document.querySelector("#citation");
+const passage = document.querySelector("#passage");
+const info = document.querySelector("#passage-info");
+let selected;
+let quoteRequest;
+let sessionAttempt;
 let currentRequest;
 let activeToken;
 let session;
@@ -19,7 +26,17 @@ grant.disabled = true;
 revoke.disabled = true;
 
 async function openSession(account) {
+  const attempt = {};
+  sessionAttempt = attempt;
+  session = undefined;
+  activeToken = undefined;
+  list.replaceChildren();
+  results.hidden = true;
+  draft.value = "";
+  clearOpened();
   const result = await post("session", { account });
+  if (attempt !== sessionAttempt) throw new Error("session changed");
+
   session = result.session;
   const local = result.local_notebook === true;
   publish.hidden = local;
@@ -30,16 +47,13 @@ async function openSession(account) {
     grant.textContent = "Grant current Note A to Reader B";
     revoke.textContent = "Revoke Reader B grant";
   }
-  activeToken = undefined;
-  list.replaceChildren();
-  results.hidden = true;
-  clearOpened();
   publish.disabled = account !== "reader-a";
   grant.disabled = account !== "reader-a";
   revoke.disabled = account !== "reader-a";
 }
 
 reader.addEventListener("change", async () => {
+  currentRequest?.abort();
   status.textContent = "Opening ID session…";
   try {
     await openSession(reader.value);
@@ -112,7 +126,17 @@ publish.addEventListener("click", async () => {
   }
 });
 
+function clearQuote() {
+  quoteRequest?.abort();
+  passage.textContent = "";
+  info.textContent = "";
+}
+
 function clearOpened() {
+  clearQuote();
+  citation.value = "";
+  cite.reset();
+  selected = undefined;
   opened.hidden = true;
   for (const id of ["identity", "provenance", "text"]) {
     document.getElementById(id).textContent = "";
@@ -159,6 +183,7 @@ async function openHit(token, index) {
     document.querySelector("#identity").textContent = revisionLabel(revision.source);
     document.querySelector("#provenance").textContent = "Provenance: " + revision.provenance_id;
     document.querySelector("#text").textContent = revision.text;
+    selected = { token, index };
     opened.hidden = false;
     document.querySelector("#opened-title").focus();
     status.textContent = "Revision opened.";
@@ -171,6 +196,71 @@ async function openHit(token, index) {
     query.focus();
   }
 }
+
+async function requestQuote(action, data) {
+  clearQuote();
+  if (!session) return;
+  quoteRequest = new AbortController();
+  const { signal } = quoteRequest;
+  try {
+    const result = await post(action, { session, ...data }, signal);
+    if (signal.aborted) return;
+    if (result.kind !== "matched") {
+      status.textContent = {
+        ambiguous: "Ambiguous passage. Add text immediately before or after it.",
+        missing: "Passage missing. Check the exact text and context.",
+        unavailable: "Cited revision unavailable for this reader.",
+      }[result.kind];
+      return;
+    }
+    citation.value = JSON.stringify(result.citation);
+    info.textContent = revisionLabel(result.citation.source) + " · " + result.citation.provenance_id
+      + " · Unicode code points [" + result.start + ", " + result.end + ")";
+    passage.textContent = result.text;
+    status.textContent = "Passage opened. Citation ready to copy.";
+    info.focus();
+  } catch {
+    if (!signal.aborted) status.textContent = "Check the citation and current revision access.";
+  }
+}
+
+cite.addEventListener("input", () => {
+  clearQuote();
+  citation.value = "";
+});
+cite.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!selected) return;
+  const selector = { type: "TextQuoteSelector" };
+  for (const [key, value] of new FormData(cite)) {
+    if (value) selector[key] = value;
+  }
+  requestQuote("cite", { ...selected, selector });
+});
+
+citation.addEventListener("input", clearQuote);
+document.querySelector("#resolve").addEventListener("submit", (event) => {
+  event.preventDefault();
+  clearQuote();
+  try {
+    requestQuote("resolve", { citation: JSON.parse(citation.value) });
+  } catch {
+    status.textContent = "Paste a complete citation JSON object.";
+  }
+});
+document.querySelector("#copy").addEventListener("click", async () => {
+  if (!citation.value) {
+    status.textContent = "Create or paste a citation first.";
+    return;
+  }
+  citation.select();
+  try {
+    await navigator.clipboard.writeText(citation.value);
+    status.textContent = "Citation copied.";
+  } catch {
+    status.textContent = "Copy the selected citation using your device controls.";
+  }
+});
 
 function showHit(hit, index, token) {
   const item = document.createElement("li");
