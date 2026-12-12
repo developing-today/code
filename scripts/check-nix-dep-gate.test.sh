@@ -79,6 +79,20 @@ git -C "$tmp/repo" rm -q pkgs/id/flake.lock
 git -C "$tmp/repo" add -A
 git -C "$tmp/repo" commit -qm deleted-lock-companion
 check_gate 'deleted flake.lock companion is stale' 1
+# Comment-spelled hash and deleted hash (#24043): neither refreshes
+# the pin, so both stay stale even though a hash-bearing line appears
+# in the companion diff (added comment / removed pin respectively).
+git -C "$tmp/repo" reset -q --hard "$base_sha"
+printf 'module x // bump\n' >"$tmp/repo/pkgs/mcpx/go.mod"
+printf '{ vendorHash = "sha256-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa="; }\n# vendorHash = "sha256-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=" (TODO)\n' \
+  >"$tmp/repo/pkgs/mcpx/package.nix"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm comment-hash-companion
+check_gate 'comment-spelled hash companion is stale' 1
+printf '{ }\n' >"$tmp/repo/pkgs/mcpx/package.nix"
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm deleted-hash-companion
+check_gate 'deleted hash line companion is stale' 1
 git -C "$tmp/repo" reset -q --hard "$base_sha"
 mkdir -p "$tmp/clean"
 git -C "$tmp/clean" init -q
