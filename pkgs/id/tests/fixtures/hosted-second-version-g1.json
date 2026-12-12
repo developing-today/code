@@ -372,5 +372,15 @@
         "checkpoint_segment_seq": 0
       }
     ]
+  },
+  "bridge_equivalence": {
+    "oracle": "native EventStore and hosted BridgeStore ingest the same verified bytes with the same bounded waiting policy and fixed causal cut",
+    "now_ms": 1000000,
+    "waiting_limits": { "per_author": 1, "total": 16, "max_age_ms": 60000 },
+    "batch_order": ["B", "A", "B", "invalid_signature_A"],
+    "expected_outcomes": ["waiting", "accepted+released:b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18", "duplicate", "refused:malformed"],
+    "expected_applied": ["eb580de2dd2cd00b0c8f08653ddaacd6fed967e5a6cdcace542c1b23d50f835c", "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18"],
+    "expected_waiting": [],
+    "invalid_signature_A_hex": "87015820fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f6185840221e2e0f17b524e2dd2a913544ad35aae80406883ca69d694ae2ad90f9093493903fc3f881d964bed54ab8a75aa9d0f45d2f315a4312a5b0fc51f7418dc3930d0d5820af28878b29d0dda236c146c93cd4e0c1375143d70279cfa2bec5e9a00290757d00a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
   }
 }
