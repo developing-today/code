@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -544,6 +545,32 @@ class ReceiptTests(Fixture):
         ]
         self.assertEqual(len(receipts), 1)
 
+    def test_live_claim_is_not_stolen_after_its_recorded_time(self):
+        common = Path(
+            self.git(
+                "rev-parse", "--path-format=absolute", "--git-common-dir", cwd=self.root
+            )
+        )
+        relative = self.package.relative_to(self.root).as_posix()
+        digest = hashlib.sha256(f"{relative}/{self.receipt.name}".encode()).hexdigest()
+        claim = common / "agent-work" / "receipt-claims" / f"{digest}.claim"
+        claim.mkdir(parents=True)
+        (claim / "owner.json").write_text(
+            json.dumps(
+                {
+                    "at": "2000-01-01T00:00:00Z",
+                    "host": socket.gethostname(),
+                    "pid": os.getpid(),
+                    "receipt": str(self.receipt.resolve()),
+                    "state": "writing",
+                }
+            ),
+            encoding="utf-8",
+        )
+        error = self.resolve(ok=False)
+        self.assertIn("receipt claim in progress", error)
+        self.assertFalse(self.receipt.exists())
+
     def test_note_marker_examples_in_fenced_body_are_ignored(self):
         self.rewrite_note_body(
             "Example:\n\n```markdown\n"
@@ -664,6 +691,9 @@ class ReceiptTests(Fixture):
         broken = {
             "unknown disposition": good.replace(b'"acknowledged"', b'"maybe"'),
             "missing target": good.replace(b"#normalized-purpose", b"#gone"),
+            "invalid scanned ref": good.replace(
+                b'"ref": "origin/main"', b'"ref": "origin/../main"'
+            ),
             "extra key": good.replace(b'"at"', b'"extra": 1,\n  "at"'),
             "no block": good.replace(b"workflow-receipt", b"json"),
         }

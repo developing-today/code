@@ -15,6 +15,7 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -363,6 +364,18 @@ def read_note(path, ids):
     return note
 
 
+def validate_git_ref(ref, root):
+    checked = subprocess.run(
+        ["git", "check-ref-format", ref],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if checked.returncode:
+        fail(f"Scanned ref is not a valid Git ref: {ref}")
+
+
 def scanned_entries(values, root):
     """Parse repeatable REF=SHA arguments and validate Git refs and object IDs."""
     entries = []
@@ -378,15 +391,7 @@ def scanned_entries(values, root):
         seen.add(ref)
         if not re.fullmatch(r"[0-9a-f]{7,64}", sha):
             fail(f"--scanned SHA must be 7-64 lowercase hexadecimal characters: {sha}")
-        checked = subprocess.run(
-            ["git", "check-ref-format", ref],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if checked.returncode:
-            fail(f"--scanned ref is not a valid Git ref: {ref}")
+        validate_git_ref(ref, root)
         entries.append({"ref": ref, "sha": sha})
     return entries
 
@@ -436,22 +441,19 @@ def check_receipt(package, root, entry):
     single_line(entry["reason"], "Receipt reason")
     if entry["disposition"] == "deferred" and "Revisit when:" not in entry["reason"]:
         fail("A deferred receipt's reason must carry a 'Revisit when: <event>' trigger")
-    if (
-        not isinstance(entry["scanned"], list)
-        or not entry["scanned"]
-        or not all(
-            isinstance(x, dict)
-            and set(x) == {"ref", "sha"}
-            and single_line(x["ref"], "Scanned ref")
-            and re.fullmatch(r"[0-9a-f]{7,64}", str(x["sha"]))
-            for x in entry["scanned"]
-        )
-        or len(
-            {x["ref"] for x in entry["scanned"] if isinstance(x, dict) and "ref" in x}
-        )
-        != len(entry["scanned"])
-    ):
-        fail("Receipt scanned must list unique {ref, sha} entries")
+    if not isinstance(entry["scanned"], list) or not entry["scanned"]:
+        fail("Receipt scanned must list at least one {ref, sha} entry")
+    seen = set()
+    for scanned in entry["scanned"]:
+        if not isinstance(scanned, dict) or set(scanned) != {"ref", "sha"}:
+            fail("Receipt scanned entries must have exactly ref and sha")
+        ref = single_line(scanned["ref"], "Scanned ref")
+        if ref in seen:
+            fail(f"Receipt scanned may list each ref once: {ref}")
+        seen.add(ref)
+        validate_git_ref(ref, root)
+        if not re.fullmatch(r"[0-9a-f]{7,64}", str(scanned["sha"])):
+            fail("Receipt scanned SHA must be 7-64 lowercase hexadecimal characters")
     check_target(package, root, entry["target"])
 
 
@@ -488,6 +490,23 @@ def write_claim_owner(claim, data):
     temporary.replace(claim / "owner.json")
 
 
+def claim_writer_alive(owner):
+    """Fail closed unless the same-host writer is provably gone."""
+    if not isinstance(owner, dict) or owner.get("state") != "writing":
+        return True
+    host = owner.get("host")
+    pid = owner.get("pid")
+    if host != socket.gethostname() or not isinstance(pid, int) or pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def acquire_receipt_claim(package, root, config, receipt):
     live = live_dir(root, config, create=True)
     claim = receipt_claim_path(package, root, live, receipt)
@@ -504,17 +523,15 @@ def acquire_receipt_claim(package, root, config, receipt):
                 owner = None
             if isinstance(owner, dict) and owner.get("state") == "resolved":
                 fail("Note already has a receipt claim")
+            if claim_writer_alive(owner):
+                fail("Note already has a receipt claim in progress")
             if (
-                isinstance(owner, dict)
-                and owner.get("state") == "writing"
-                and isinstance(owner.get("receipt"), str)
+                isinstance(owner.get("receipt"), str)
                 and Path(owner["receipt"]).is_file()
             ):
                 owner["state"] = "resolved"
                 write_claim_owner(claim, owner)
                 fail("Note already has a receipt claim")
-            if age(claim) <= GUARD_STALE:
-                fail("Note already has a receipt claim in progress")
             stale = claim.with_name(
                 f"{claim.name}.stale-{int(time.time())}-{os.getpid()}"
             )
@@ -528,6 +545,8 @@ def acquire_receipt_claim(package, root, config, receipt):
                 claim,
                 {
                     "at": stamp(now()),
+                    "host": socket.gethostname(),
+                    "pid": os.getpid(),
                     "receipt": str(receipt.resolve()),
                     "state": "writing",
                 },
