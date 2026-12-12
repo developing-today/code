@@ -283,7 +283,9 @@ mod tests {
     fn store_with(entries: &[(&str, &[u8], &str, u8)]) -> NameCandidateStore {
         let mut store = NameCandidateStore::default();
         for (name, target, source, seed) in entries {
-            store.insert(candidate(name, target, source, *seed)).unwrap();
+            store
+                .insert(candidate(name, target, source, *seed))
+                .unwrap();
         }
         store
     }

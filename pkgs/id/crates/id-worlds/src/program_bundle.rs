@@ -1759,7 +1759,10 @@ mod tests {
         assert_eq!(pinned.manifest().profile, Some(GuestProfile::plaza_v1()));
         let decoded = ProgramBundle::decode(&pinned.to_bytes()).unwrap();
         assert_eq!(decoded.manifest().profile, Some(GuestProfile::plaza_v1()));
-        assert_eq!(decoded.record().verify().unwrap().profile, Some(GuestProfile::plaza_v1()));
+        assert_eq!(
+            decoded.record().verify().unwrap().profile,
+            Some(GuestProfile::plaza_v1())
+        );
 
         for foreign in [
             GuestProfile {
@@ -1771,8 +1774,8 @@ mod tests {
                 state_codec: PLAZA_STATE_CODEC.to_owned(),
             },
         ] {
-            let error = export_with_profile(PAYLOAD.to_vec(), spec("chess", 3), foreign, &key)
-                .unwrap_err();
+            let error =
+                export_with_profile(PAYLOAD.to_vec(), spec("chess", 3), foreign, &key).unwrap_err();
             assert_eq!(error.check(), "profile", "{error}");
         }
 

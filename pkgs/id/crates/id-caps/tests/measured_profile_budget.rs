@@ -28,9 +28,7 @@ fn hex_field<const N: usize>(object: &Value, name: &str) -> [u8; N] {
     let raw: String = field(object, name);
     assert_eq!(raw.len(), N * 2, "{name}");
     assert!(raw.bytes().all(|b| b.is_ascii_hexdigit()), "{name}");
-    std::array::from_fn(|i| {
-        u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16).expect("checked hex")
-    })
+    std::array::from_fn(|i| u8::from_str_radix(&raw[i * 2..i * 2 + 2], 16).expect("checked hex"))
 }
 
 fn replay(raw: &str) -> (SignedPlatformDeclaration, SignedPlatformPerformanceEvidence) {
