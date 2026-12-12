@@ -9,7 +9,7 @@ import unittest
 
 from unittest.mock import patch
 
-from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps
+from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -180,6 +180,35 @@ class AppRosterTests(unittest.TestCase):
             path.write_text(invalid)
             with self.assertRaises(RosterError):
                 load_receipts(path)
+
+
+    def test_path_arguments_accept_strings_and_refuse_malformed(self):
+        # Oracle (#23460): string paths work like Path paths; malformed
+        # path arguments raise RosterError, never AttributeError/TypeError.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        self.assertEqual(scan_apps(str(self.apps)), scan_apps(self.apps))
+        self.assertEqual(
+            scan_manifests([str(manifest)], str(self.apps)),
+            scan_manifests([manifest], self.apps),
+        )
+        receipts = Path(self.temporary.name) / "receipts.toml"
+        receipts.write_text("receipt = []\n", encoding="utf-8")
+        self.assertEqual(load_receipts(str(receipts)), {})
+        for call in (
+            lambda: scan_apps(123),
+            lambda: scan_apps(""),
+            lambda: scan_manifests(None, self.apps),
+            lambda: scan_manifests("alpha/app.toml", self.apps),
+            lambda: scan_manifests([123], self.apps),
+            lambda: scan_manifests([], 123),
+            lambda: load_receipts(123),
+            lambda: load_receipts(""),
+            lambda: tracked_manifest_paths(123),
+            lambda: diff_rosters(123, "text"),
+            lambda: diff_rosters("text", None),
+        ):
+            with self.assertRaises(RosterError):
+                call()
 
 
 if __name__ == "__main__":
