@@ -32,6 +32,16 @@ if [ "$#" -eq 1 ] && [ -z "$1" ]; then
   echo "::error::fleet lock guard: MANIFEST argument must not be empty" >&2
   exit 2
 fi
+# An option-like MANIFEST is a wrapper typo, not a path (#23800):
+# reporting it as "manifest not found" masks it as a lock failure.
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+  -*)
+    echo "::error::fleet lock guard: MANIFEST must be a path, got option-like argument: $1" >&2
+    exit 2
+    ;;
+  esac
+fi
 MANIFEST="${1:-$ROOT/pkgs/fleet/Cargo.toml}"
 
 if [ ! -f "$MANIFEST" ]; then
