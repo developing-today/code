@@ -65,6 +65,50 @@ pub enum FocusInput {
     Back,
 }
 
+/// State of the single synthetic public projection controlled by a companion.
+///
+/// This simulator deliberately has no account, voter, or private-session data.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CompanionProjection {
+    approved: bool,
+    accepted_actions: usize,
+}
+
+impl CompanionProjection {
+    /// Explicitly approve the one public projection.
+    pub fn approve(&mut self) {
+        self.approved = true;
+    }
+
+    /// Whether the shared display may accept a synthetic public action.
+    ///
+    /// Returns `true` only while the single public projection is approved.
+    pub fn action(&mut self) -> bool {
+        if !self.approved {
+            return false;
+        }
+        self.accepted_actions += 1;
+        true
+    }
+
+    /// Disconnect the companion and revoke its approval.
+    pub fn disconnect(&mut self) {
+        self.approved = false;
+    }
+
+    /// The only content made available to the shared display.
+    #[must_use]
+    pub fn shared_projection(&self) -> Option<&'static str> {
+        self.approved.then_some("Community garden schedule")
+    }
+
+    /// Number of accepted synthetic public actions during this simulation.
+    #[must_use]
+    pub const fn accepted_actions(&self) -> usize {
+        self.accepted_actions
+    }
+}
+
 /// State of the fixed synthetic public projection shown by the simulator.
 #[derive(Resource, Debug, Clone, PartialEq, Eq)]
 pub struct FocusTour {
