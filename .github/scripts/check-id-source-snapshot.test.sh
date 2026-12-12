@@ -85,4 +85,15 @@ run_check snapshot "$ROOT" "$TMP/missing.manifest"
 expect_fail "missing tracked file" "tracked file missing from worktree: $ROOT/pkgs/id/sub/b.txt"
 [ ! -e "$TMP/missing.manifest" ]
 
+# Argument contract + non-regular entries (#23725).
+run_check snapshot "$ROOT" "$TMP/x.manifest" extra
+expect_fail "snapshot extra argument" "usage:"
+run_check verify "$ROOT" "$TMP/absolute.manifest" "$TMP/source" extra
+expect_fail "verify extra argument" "usage:"
+printf 'alpha\n' >"$TMP/source/a.txt"
+mkfifo "$TMP/source/evil-fifo"
+run_check verify "$ROOT" "$TMP/absolute.manifest" "$TMP/source"
+expect_fail "FIFO in source copy" "evil-fifo"
+rm "$TMP/source/evil-fifo"
+
 echo "check-id-source-snapshot.test: all contract tests passed"

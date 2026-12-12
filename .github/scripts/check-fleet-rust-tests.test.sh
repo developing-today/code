@@ -91,6 +91,13 @@ make_fixture "$MUT"
 sed -i 's/^channel = ".*"/channel = "1.85.0"/' "$MUT/pkgs/fleet/rust-toolchain.toml"
 expect_fail "$MUT" "toolchain pin drifted from the workflow"
 
+# Argument contract (#23720): empty/extra/non-directory ROOT is usage.
+for args in '"" extra' '"$GOOD" extra' '""' '"/nonexistent-be792"'; do
+  set +e; eval "bash \"$CHECK\" $args" >/dev/null 2>&1; rc=$?; set -e
+  [ "$rc" -eq 2 ] || note_fail "bad arguments ($args) should exit 2, got $rc"
+done
+echo "ok: empty/extra/non-directory ROOT refused with exit 2"
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-rust-tests.test: $failures failure(s)"
   exit 1
