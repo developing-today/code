@@ -45,9 +45,25 @@ def regular_file(path, label):
     return path
 
 
+def _no_duplicate_keys(pairs):
+    # Duplicate JSON keys are silently last-win in plain json.load
+    # (#24243): a second "families" key could erase a landed family
+    # and the guard would certify a manifest it never checked.
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key in manifest: {key!r}")
+        obj[key] = value
+    return obj
+
+
 def manifest(path):
     with open(regular_file(path, "manifest")) as handle:
-        return json.load(handle)
+        try:
+            return json.load(handle, object_pairs_hook=_no_duplicate_keys)
+        except ValueError as exc:
+            print(f"FAIL: manifest is not valid strict JSON: {exc}", file=sys.stderr)
+            raise SystemExit(2) from exc
 
 
 def named_tests(m):

@@ -64,7 +64,14 @@ for f in "${SUITE}" "${STASH_SRC}" "${UNLOCK_SRC}" ".github/scripts/dbus-session
   }
 done
 
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/keyring-ci.XXXXXX")"
+# Guard the mktemp result before use (#24242): an empty result
+# would make the install targets below root paths
+# (/keyring-password-stash) and export an empty KEYRING_CI_STAGE.
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/keyring-ci.XXXXXX")" || STAGE=""
+if [ -z "${STAGE}" ] || [ ! -d "${STAGE}" ]; then
+  echo "run-keyring-auto-unlock-test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "${STAGE}"' EXIT
 install -m 0755 "${STASH_SRC}" "${STAGE}/keyring-password-stash"
 install -m 0755 "${UNLOCK_SRC}" "${STAGE}/keyring-auto-unlock"

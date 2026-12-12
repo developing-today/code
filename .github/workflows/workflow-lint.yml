@@ -64,6 +64,8 @@ jobs:
         run: bash .github/scripts/kv-nonprod-decision-release-secrets.test.sh
       - name: Contract tests for cf-versions/message-bridge/pm-service secret guards (#24225)
         run: bash .github/scripts/deploy-ready-gate-secrets.test.sh
+      - name: Contract tests for desktop-commander/mcpx auto-release secret guards (#24226)
+        run: bash .github/scripts/auto-release-secrets.test.sh
       - name: Contract tests for pm-dispatch retry safety (#8950)
         run: bash .github/scripts/pm-dispatch-queue-post.test.sh
       - name: Validate workflows and composite actions
