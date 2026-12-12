@@ -108,7 +108,7 @@ jobs:
       - name: Upload verified R2 bundles
         # This upload is independent of the plain-mirror publish, but depends
         # on both the reconstructed source root and a successful rclone install.
-        if: ${{ !cancelled() && steps.install-rclone.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' }}
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           RCLONE_CONFIG_R2BAK_TYPE: s3
