@@ -1,69 +1,143 @@
-// Basalt Borough is a local preview. Only the Roc guest can approve a move,
-// spend basalt or update the work queue.
+// The guest owns every ledger entry, route and win condition. Even a
+// multi-room tap expands to ordinary, individually checked Roc moves.
 export const boroughPad = {
   keys: [
     ["stair-01","Queue 0–1"], ["stair-12","Queue 1–2"], ["step","Step"],
-    ["left","← Left"], ["up","↑ Up"], ["down","↓ Down"], ["right","Right →"],
+    ["left","←"], ["up","↑"], ["down","↓"], ["right","→"],
+    ["harvest","Mine"], ["light","Light"], ["descend","Next district"], ["retry","Retry"],
   ],
-  hint: "Reach the deep chamber. Queue stairs with 1 or 2, then press Step or Space to build one per turn. Use arrows or WASD to move. Restart clears the board.",
+  hint: "Tap a room to walk there. Queue stairs with 1 or 2, then Step (Space) to build. Arrows or WASD move. H mines two blocks, L lights a beacon, N continues. Retry keeps earlier stars.",
 };
+const actions = new Map([["h","Harvest"],["harvest","Harvest"],["l","Light"],["light","Light"],
+  ["n","Descend"],["descend","Descend"],["retry","Retry"]]);
 
 export function boroughCommands(token, records) {
   if (typeof token !== "string") return [];
   if (token.trimStart().startsWith("{")) return [token];
   const key = token === " " ? token : token.trim().toLowerCase();
   const send = event => [JSON.stringify(event)];
+  if (actions.has(key)) return send({kind:actions.get(key)});
   if (["step"," ","enter"].includes(key)) return send({kind:"Step"});
   if (["1","2","stair-01","stair-12"].includes(key)) {
     const stair = key === "1" || key === "stair-01" ? "stair_01" : "stair_12";
     return send({kind:"OrderStair",stair,priority:1,ready:true});
   }
   const {depth=0,slot=0} = records?.worker ?? {};
-  const move = (depth,slot) => send({kind:"Move",depth,slot});
-  if (["left","arrowleft","a"].includes(key)) return move(depth,0);
-  if (["right","arrowright","d"].includes(key)) return move(depth,1);
-  if (["up","arrowup","w"].includes(key)) return move(Math.max(0,depth-1),slot);
-  if (["down","arrowdown","s"].includes(key)) return move(Math.min(2,depth+1),slot);
-  return [];
+  const last = (records?.width ?? 2)-1;
+  const move = (depth,slot) => JSON.stringify({kind:"Move",depth,slot});
+  if (["left","arrowleft","a"].includes(key)) return [move(depth,Math.max(0,slot-1))];
+  if (["right","arrowright","d"].includes(key)) return [move(depth,Math.min(last,slot+1))];
+  if (["up","arrowup","w"].includes(key)) return [move(Math.max(0,depth-1),slot)];
+  if (["down","arrowdown","s"].includes(key)) return [move(Math.min(2,depth+1),slot)];
+  const target = /^walk ([0-2]) ([0-7])$/.exec(key);
+  if (!target || Number(target[2])>last) return [];
+  const row = Number(target[1]), col = Number(target[2]);
+  const steps = [];
+  for (let y=depth;y!==row;) {
+    const step = Math.sign(row-y);
+    const stair = Math.min(y,y+step) === 0 ? records.stair_01 : records.stair_12;
+    // A blocked tap reports the barrier without spending any moves.
+    if (stair !== "built") return [];
+    y += step;
+    steps.push(move(y,slot));
+  }
+  for (let x=slot;x!==col;) {
+    x += Math.sign(col-x);
+    steps.push(move(row,x));
+  }
+  return steps;
 }
 
-function svg(tag, attrs, label) {
-  const node = document.createElementNS("http://www.w3.org/2000/svg",tag);
-  for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
-  if (label) node.textContent = label;
-  return node;
+function element(tag,cls,text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (text) el.textContent = text;
+  return el;
 }
 
-export function renderBorough(surface, records) {
-  const {worker,clock,basalt_available,stair_01,stair_12} = records;
-  const map = svg("svg",{viewBox:"0 0 310 172",width:"100%",role:"img",
-    "aria-label":"Worker at depth "+worker.depth+", room "+worker.slot+". Stairs 0–1 "+stair_01+", stairs 1–2 "+stair_12+"."});
-  const label = (x,y,text,color="#edf4ff") =>
-    svg("text",{x,y,fill:color,"text-anchor":"middle","font-size":14},text);
-  for (const [i,status] of [stair_01,stair_12].entries()) {
-    const y = i*64+22;
-    const color = status === "built" ? "#80f1c6" : status === "queued" ? "#ffcf82" : "#abbbd2";
-    for (const x of [64,246]) {
-      map.append(svg("line",{x1:x,x2:x,y1:y,y2:y+64,stroke:color,"stroke-width":3,
-        "stroke-dasharray":status === "built" ? "none" : "4 4"}));
-    }
-    map.append(label(155,y+5+32,"Stairs "+status,color));
+function guide(r) {
+  const {worker:w,stage,clear,moves,par,stars,stair_01:a,stair_12:b} = r;
+  const earned = moves<=par ? 2 : 1;
+  if (clear) return stage===12 ? "Expedition complete · "+(stars+earned)+" of 24 stars!" :
+    "Deep chamber reached! +"+earned+" ★ · Choose Next district to continue.";
+  if (r.outcome==="unaffordable") return "Out of basalt. Mine a blue seam for two more blocks.";
+  if (r.outcome==="isolated-room") return "No stairs yet. Queue the missing flight, then use Step.";
+  if (r.mines[w.depth]===w.slot) return "On a seam · Mine here for two blocks of basalt.";
+  if (r.targets[w.depth]===w.slot && r.basalt_available) return "Light this beacon for one block.";
+  if (stage===1) {
+    if (a==="queued" || b==="queued") return "Press Step to build the next flight for one basalt.";
+    if (a!=="built") return "Build a path to the gold gate. Start with Queue 0–1.";
+    if (b!=="built") return "Queue 1–2 and use Step again to reach the bottom floor.";
+    return "Both stairs are open. Tap the gold gate to walk there.";
   }
-  for (let depth=0;depth<3;depth++) {
-    const y = depth*64+22;
-    map.append(svg("line",{x1:122,x2:188,y1:y,y2:y,stroke:"#607790","stroke-width":3}));
-    for (let slot=0;slot<2;slot++) {
-      const x = slot ? 246 : 64;
-      const here = worker.depth === depth && worker.slot === slot;
-      const name = depth === 2 && slot === 1 ? "Deep chamber" : "Room "+depth+"."+slot;
-      map.append(svg("rect",{x:x-60,y:y-18,width:120,height:36,rx:9,
-        fill:here ? "#80f1c6" : "#1b293c",stroke:here ? "#80f1c6" : "#607790"}));
-      map.append(label(x,y+5,here ? "● You" : name,here ? "#0b111c" : "#edf4ff"));
+  if (r.lit<r.beacons) return "Mine blue seams (+2), light each amber beacon (−1) and build both stairs (−1 each).";
+  return "All beacons lit. Finish the stairs and reach the gold gate.";
+}
+
+export function renderBorough(surface,r,input) {
+  const {worker,stage,width,exit,beacons,mines,targets} = r;
+  const map = element("div","district");
+  const header = element("div","district-info");
+  header.append(element("strong","","District "+stage+"/12"),element("span","","★ "+r.stars),
+    element("span","",r.moves+" / "+r.par+" moves"));
+  const stock = element("div","district-info stock");
+  stock.append(element("span","",r.basalt_available+" basalt"),
+    element("span","",r.lit+"/"+beacons+" beacons"), element("span","","Turn "+r.clock));
+  const help = element("p","district-guide",guide(r));
+  help.setAttribute("role","status");
+  map.append(header,stock);
+  for (let d=0;d<3;d++) {
+    const row = element("div","corridor");
+    for (let x=0;x<width;x++) {
+      const here = worker.depth===d && worker.slot===x;
+      const kind = mines[d]===x ? "seam" : targets[d]===x ? "beacon" : d===2 && x===exit ? "gate" : "room";
+      const name = "Floor "+d+", room "+x+", "+kind+(here ? ", you are here" : "");
+      const cell = element("button","chamber "+kind);
+      cell.dataset.room = d+"-"+x;
+      cell.type = "button";
+      cell.setAttribute("aria-label",name);
+      cell.title = name;
+      if (here) cell.setAttribute("aria-current","location");
+      const symbol = {seam:"◆",beacon:"✦",gate:"⚑",room:"·"}[kind];
+      cell.append(element("span","marker",symbol));
+      if (here) cell.append(element("span","miner","●"));
+      cell.onclick = ()=>{
+        const cmd = "walk "+d+" "+x;
+        if (!here && !boroughCommands(cmd,r).length) {
+          help.textContent = "Build the connecting stairs first. Queue a flight, then press Step.";
+          return;
+        }
+        if (here) {
+          if (kind==="seam") input("harvest");
+          else if (kind==="beacon") input("light");
+          else return;
+        } else input(cmd);
+        surface.focus({preventScroll:true});
+      };
+      row.append(cell);
+    }
+    map.append(row);
+    if (d<2) {
+      const state = d===0 ? r.stair_01 : r.stair_12;
+      map.append(element("div","stair "+state,"↕ "+d+"–"+(d+1)+" · "+state));
     }
   }
-  const ledger = document.createElement("p");
-  ledger.setAttribute("role","status");
-  ledger.textContent = "Turn "+clock+" · "+basalt_available+" basalt left"+
-    (worker.depth===2 && worker.slot===1 ? " · Deep chamber reached!" : "");
-  surface.prepend(map,ledger);
+  if (stage>1) map.append(element("div","district-legend","◆ Seam     ✦ Beacon     ⚑ Gate     ● You"));
+  map.append(help);
+  surface.replaceChildren(map);
+}
+
+export function boroughTools(keys,r) {
+  const {worker:w} = r;
+  const available = {
+    "stair-01":r.stair_01==="closed", "stair-12":r.stair_12==="closed",
+    harvest:r.mines[w.depth]===w.slot, light:r.targets[w.depth]===w.slot && r.basalt_available>0,
+    descend:r.clear && r.stage<12,
+  };
+  for (const el of keys.querySelectorAll("button")) {
+    const key = el.dataset.key;
+    el.hidden = (key==="harvest" || key==="light") && r.stage===1 || key==="descend" && !available.descend;
+    if (Object.hasOwn(available,key)) el.disabled = !available[key];
+    el.classList.toggle("primary", Boolean(available[key]) && ["harvest","light","descend"].includes(key));
+  }
 }
