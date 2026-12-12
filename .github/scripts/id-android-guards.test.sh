@@ -252,6 +252,30 @@ fi
 rm -f "$MANIFEST"
 cp "$TMP/manifest.orig" "$MANIFEST"
 
+# --- string-view asserts fakable by stray literals (#24052) ---
+# Oracle: loading the wrong library while a raw string carries the
+# required loadLibrary spelling, and claiming "Connected" while a
+# stray literal carries "Not connected", both fail the check.
+NATIVE_BRIDGE="$TMP/pkgs/id/android/app/src/main/java/org/developingtoday/id/NativeBridge.kt"
+cp "$NATIVE_BRIDGE" "$TMP/NativeBridge.orig"
+sed -i 's#System.loadLibrary("id_android_remote")#System.loadLibrary("evil")#' "$NATIVE_BRIDGE"
+printf '\nval be842_fake = """System.loadLibrary("id_android_remote")"""\n' >>"$NATIVE_BRIDGE"
+if timeout 30 bash "$SHELL_CHECK" >/dev/null 2>&1; then
+  note_fail "raw-string loadLibrary fake passes the structural check"
+else
+  echo "ok: raw-string loadLibrary fake fails the structural check"
+fi
+cp "$TMP/NativeBridge.orig" "$NATIVE_BRIDGE"
+
+sed -i 's#= "Not connected"#= "Connected"#g' "$MAIN_ACTIVITY"
+printf '\nval be842_fake = "Not connected"\nval be842_raw = """status.text = "Not connected" """\n' >>"$MAIN_ACTIVITY"
+if timeout 30 bash "$SHELL_CHECK" >/dev/null 2>&1; then
+  note_fail "stray-literal Not connected fake passes the structural check"
+else
+  echo "ok: stray-literal Not connected fake fails the structural check"
+fi
+cp "$TMP/MainActivity.orig" "$MAIN_ACTIVITY"
+
 # --- FIFO host.log fails fast (#23985) ---
 mkdir -p "$TMP/tap-out-fifo"
 mkfifo "$TMP/tap-out-fifo/host.log"
