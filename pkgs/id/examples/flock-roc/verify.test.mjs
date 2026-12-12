@@ -78,4 +78,9 @@ for (const [tick, expectedRow] of [
     guest.update(1, "observe:" + tick + ":2:1:2:1:2:-2");
     assert.equal(guest.view(), expectedRow);
 }
+guest.restore("flight1:31:migrate");
+guest.update(1, "observe:31:1000000:1:1000000:499999500000:40000000:-40000000");
+assert.equal(guest.view(), adaptive);
+guest.restore("flight2|migrate|observe:31:1000001:1:1000001:500000500000:0:0");
+assert.equal(guest.view(), migration[0]);
 console.log("PASS: both compiled guests reject stale, future and malformed observations and resume feedback");

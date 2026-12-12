@@ -99,7 +99,7 @@ Flight := {}.{
 ## The host checks epoch before dispatch. Cap sums before multiplying.
 Observation : { tick : U64, n : U64, pairs : U64, vx : I64, vy : I64 }
 
-observe : Str -> Result(Observation, [Invalid])
+observe : Str -> [Ok(Observation), Err([Invalid])]
 observe = |text| {
     parts = Str.split_on(text, ":")
     head = List.get(parts, 0) ?? ""
@@ -114,10 +114,8 @@ observe = |text| {
         Err(Invalid)
     } else {
         bound = n.to_i64_wrap() * 40
-        valid = if n == 0 {
-            pairs == 0
-        } else if peak == 0 or occupied == 0 {
-            n == 0
+        valid = if peak == 0 or occupied == 0 {
+            n == 0 and pairs == 0
         } else {
             occupied + peak <= n + 1 and occupied * peak >= n and pairs >= peak * (peak - 1) / 2 and pairs <= n * (peak - 1) / 2
         }
