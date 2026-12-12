@@ -132,7 +132,7 @@ view = |m| {
     a_choice = if m.a.choice == 0 { "waiting" } else { "ready" }
     b_choice = if m.b.choice == 0 { "waiting" } else { "ready" }
     status = if m.outcome == 0 { "${section}: choose together; a trailing draft on straights earns heat" } else if m.outcome == 3 { "Photo finish: tie. Reset / rematch." } else { "${winner(m)} wins. Reset / rematch." }
-    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()} / 12\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\nTRACK  START ---------------- FINISH\n       Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 to boost 3 in turns.\nP1 a/s/d Coast/Draft/Boost   P2 j/k/l Coast/Draft/Boost\n${status}"
+    "SLIPSTREAM SLEDS  ROUND ${m.round.to_str()}\nP1  ${m.a.distance.to_str()} m   HEAT ${m.a.heat.to_str()}   ${a_choice}\nP2  ${m.b.distance.to_str()} m   HEAT ${m.b.heat.to_str()}   ${b_choice}\nTRACK  START ---------------- FINISH\n       Tied drafts tuck in; trailing drafts on straights earn heat. Spend 2 to boost 3 in turns.\nP1 a/s/d Coast/Draft/Boost   P2 j/k/l Coast/Draft/Boost\n${status}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -181,7 +181,7 @@ restore : Str -> Model
 restore = |text| {
     bytes = Str.to_utf8(text)
     n = List.len(bytes)
-    if n < 4 or n > 28 or n % 2 != 0 or byte_at(bytes, 0) != 83 or byte_at(bytes, 1) != 49 {
+    if n < 4 or n > 100 or n % 2 != 0 or byte_at(bytes, 0) != 83 or byte_at(bytes, 1) != 49 {
         init(0)
     } else {
         encoded_tape = List.drop_first(bytes, 4)
@@ -255,3 +255,11 @@ expect restore(snapshot(pending_sample)) == pending_sample
 expect restore("S111") == init(0)
 expect restore("invalid") == init(0)
 expect snapshot(init(0)) == "S100"
+
+# Both riders may tuck in on every straight; turn movement still ends the
+# slowest legal race at round 48. Every reachable journal must roundtrip.
+slow_race : U64 -> Model
+slow_race = |rounds| List.fold(List.repeat("", rounds), init(0), |m, _| update(update(m, 1, "p1 draft"), 2, "p2 draft"))
+expect restore(snapshot(slow_race(13))) == slow_race(13)
+expect slow_race(48).outcome == 3 and slow_race(48).round == 48
+expect restore(snapshot(slow_race(48))) == slow_race(48)
