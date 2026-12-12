@@ -4,6 +4,8 @@
 //! crate performs no filesystem or network access and never retains file
 //! contents in the returned manifest.
 
+pub mod filing;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalTextCompanion<'a> {
     pub relative_path: &'a str,
