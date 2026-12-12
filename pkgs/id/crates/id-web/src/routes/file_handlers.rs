@@ -1196,6 +1196,64 @@ pub(super) async fn send_file_handler(
     }
 }
 
+/// Build attachment parameters from a directory-free display name.
+///
+/// The quoted fallback is ASCII; the extended parameter preserves sanitized
+/// UTF-8. Neither parameter can carry controls, quotes, or path components.
+fn sanitize_download_basename(name: &str) -> String {
+    let basename = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let sanitized: String = basename
+        .chars()
+        .filter(|ch| !ch.is_control() && !matches!(ch, '\"' | '\''))
+        .collect();
+    let sanitized = sanitized.trim();
+    if sanitized.is_empty() || matches!(sanitized, "." | "..") {
+        "download".to_owned()
+    } else {
+        sanitized.to_owned()
+    }
+}
+
+/// Return whether `byte` is permitted unescaped in an RFC 5987 attr-char.
+fn is_rfc5987_attr_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#' | b'$' | b'&' | b'+' | b'-' | b'.' | b'^' | b'_' | b'`' | b'|' | b'~'
+        )
+}
+
+/// Percent-encode UTF-8 bytes using RFC 5987's attr-char allowlist.
+fn encode_rfc5987(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(value.len());
+    for &byte in value.as_bytes() {
+        if is_rfc5987_attr_char(byte) {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push('%');
+            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+            encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+    }
+    encoded
+}
+
+/// Build an attachment disposition with an ASCII fallback and optional UTF-8 name.
+fn download_disposition(name: &str) -> String {
+    let sanitized = sanitize_download_basename(name);
+    let fallback: String = sanitized
+        .chars()
+        .map(|ch| if ch.is_ascii() { ch } else { '_' })
+        .collect();
+    let mut disposition = format!("attachment; filename=\"{fallback}\"");
+    if !sanitized.is_ascii() {
+        disposition.push_str("; filename*=UTF-8''");
+        disposition.push_str(&encode_rfc5987(&sanitized));
+    }
+    disposition
+}
+
 /// Download the current editor content in the requested format.
 ///
 /// Supports two formats:
@@ -1220,15 +1278,13 @@ pub(super) async fn download_handler(Json(req): Json<DownloadRequest>) -> Respon
                 }
             };
             let content_type = get_content_type(&req.name);
-            let filename_encoded = urlencoding::encode(&req.name);
+            let disposition = download_disposition(&req.name);
 
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, content_type)
-                .header(
-                    header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{filename_encoded}\""),
-                )
+                .header(header::CONTENT_DISPOSITION, disposition)
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| {
                     (
@@ -1246,15 +1302,13 @@ pub(super) async fn download_handler(Json(req): Json<DownloadRequest>) -> Respon
             } else {
                 format!("{}.pm.json", req.name)
             };
-            let filename_encoded = urlencoding::encode(&json_name);
+            let disposition = download_disposition(&json_name);
 
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, "application/json")
-                .header(
-                    header::CONTENT_DISPOSITION,
-                    format!("attachment; filename=\"{filename_encoded}\""),
-                )
+                .header(header::CONTENT_DISPOSITION, disposition)
+                .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                 .body(Body::from(json_bytes))
                 .unwrap_or_else(|_| {
                     (
@@ -2005,5 +2059,96 @@ mod send_file_tests {
         );
 
         dest.router.shutdown().await.unwrap();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod download_header_tests {
+    use super::*;
+    use proptest::prelude::*;
+    use serde_json::json;
+
+    async fn download(name: &str, format: &str) -> Response {
+        download_handler(Json(DownloadRequest {
+            doc: json!({"type": "doc", "content": []}),
+            name: name.to_owned(),
+            format: format.to_owned(),
+        }))
+        .await
+    }
+
+    #[tokio::test]
+    async fn raw_and_json_downloads_emit_safe_ascii_and_utf8_filenames() {
+        let raw = download("../../secret\\\\report\"\r\n雪.txt", "raw").await;
+        assert_eq!(raw.status(), StatusCode::OK);
+        assert_eq!(
+            raw.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"report_.txt\"; filename*=UTF-8''report%E9%9B%AA.txt"
+        );
+        assert_eq!(raw.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+
+        let ascii = download("C:\\\\exports\\\\notes.txt", "raw").await;
+        assert_eq!(
+            ascii.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"notes.txt\""
+        );
+
+        let json = download("C:\\\\exports\\\\café*'().pm.json", "json").await;
+        assert_eq!(json.status(), StatusCode::OK);
+        assert_eq!(
+            json.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"caf_*().pm.json\"; filename*=UTF-8''caf%C3%A9%2A%28%29.pm.json"
+        );
+        assert_eq!(json.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+
+    #[tokio::test]
+    async fn empty_sanitized_name_uses_a_safe_ascii_fallback() {
+        let response = download("/\\\\\"\r\n", "raw").await;
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"download\""
+        );
+        assert_eq!(
+            response.headers()[header::X_CONTENT_TYPE_OPTIONS],
+            "nosniff"
+        );
+    }
+
+    // Oracle: arbitrary input must reduce to a non-empty display basename
+    // and produce an ASCII-only header with well-formed RFC 5987 escapes.
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn generated_names_keep_download_headers_safe(name in any::<String>()) {
+            let sanitized = sanitize_download_basename(&name);
+            prop_assert!(!sanitized.is_empty());
+            prop_assert!(!sanitized.chars().any(|ch| {
+                ch.is_control() || matches!(ch, '"' | '\'' | '/' | '\\')
+            }));
+
+            let disposition = download_disposition(&name);
+            prop_assert!(disposition.is_ascii());
+            prop_assert!(!disposition.contains('\r'));
+            prop_assert!(!disposition.contains('\n'));
+            if !sanitized.is_ascii() {
+                let encoded = encode_rfc5987(&sanitized);
+                let bytes = encoded.as_bytes();
+                let mut index = 0;
+                while index < bytes.len() {
+                    if bytes[index] == b'%' {
+                        prop_assert!(index + 2 < bytes.len());
+                        prop_assert!(bytes[index + 1].is_ascii_hexdigit());
+                        prop_assert!(bytes[index + 2].is_ascii_hexdigit());
+                        index += 3;
+                    } else {
+                        prop_assert!(is_rfc5987_attr_char(bytes[index]));
+                        index += 1;
+                    }
+                }
+            }
+        }
     }
 }
