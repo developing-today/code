@@ -17,27 +17,52 @@ Check **Journal** to see your streak, treasures and the requirements for each vi
 
 The game saves on this browser after each decision. The last 24 decisions are undoable until you reload. Use the menu to download a save and load it on another device. Solo saves stay separate from your shared hall and competitive game saves.
 
+### Build a camp
+
+Tap a building in the village to see the cost and outcome of a job. You can back out, send the crew, or add the job to a plan. Open **Camp** to change crew colors on this device.
+
+From cave 2 you can pick one traveling companion per cave without spending a day. Keep your current companion as long as you like.
+
+| Companion | Bonus | When to pick |
+| --- | --- | --- |
+| Flick, the moth | +2 food per Mine | Mining during a lean winter |
+| Mica, the mole | +2 ore per Dig | Building quickly when ore is scarce |
+| Pip, the salamander | 2 less damage per Dive | Taking the longer route on a tight deadline |
+
+At floor 36 each camp rank costs four spendable medals. Choose garden for more food from farming, forge for more ore from mining, or ward for more healing from repairs. Each rank adds one to that benefit. Split three ranks or specialize. Your journal keeps all medals ever earned.
+
+At three ranks, you can light a beacon. This turns the ranks into a permanent star, gives up to eight food, eight ore and four health, and opens all three choices again. Each of the first five stars adds one floor to future routes. The first also doubles the extra medal for meeting a request. Light more beacons for the supplies, a new camp build and your lifetime star count. Keep your current upgrades for as long as you want.
+
 ### How the solo trail works
 
-The [Roc program](trail/main.roc) assigns a short instruction sequence to each job. The same Loomdeep workers, stock, projects and seasons run the shift. The game computes each button's forecast by applying the actual order to an immutable model. The route seed, resources, progression and collection are saved in a compact LT1 checkpoint. The browser handles presentation, optional sound, planning, local saves and file transfer.
+The [Roc program](trail/main.roc) assigns a short instruction sequence to each job. The same Loomdeep workers, stock, projects and seasons run the shift. The game computes each button's forecast by applying the actual order to an immutable model. The route seed, resources, progression and collection are saved in a compact LT2 checkpoint. The game accepts earlier LT1 saves from the browser and files. The browser handles presentation, optional sound, planning, local saves and file transfer.
 
 With the starter toolchain on Fleet, run `roc test apps/loomdeep/trail/main.roc` and `bash apps/loomdeep/trail/build.sh` in `pkgs/id`. In `pkgs/id-explorer`, run `node test/trail.mjs` for playthrough and reload checks. After the starter build, the browser checks in `test/realms-browser.mjs` cover the solo adventure, classic board and shared world.
 
 ## Realms
 
-[Open the public map](https://id-launchpad.developing-today.workers.dev/try/realms/). Pick a world and share its link. Realms 1–16 each have 128 permanent halls. [Frontiers 17–20](https://id-launchpad.developing-today.workers.dev/try/realms/?world=17) each have 256, spread across 64 valleys. Anyone can watch. Sign in with a Launchpad passkey or your existing ID to claim a hall. Use the same ID when returning from a different device. Positions, programs, resources, orders in effect and seat numbers are public. The game feed omits account IDs.
+[Open the public map](https://id-launchpad.developing-today.workers.dev/try/realms/). Pick one of 64 realms and share its link. Anyone can watch. Sign in with a Launchpad passkey or your existing ID to claim one of 512 permanent halls in that realm. Use the same ID when returning from a different device. Positions, programs, resources, orders in effect and seat numbers are public. The game feed omits account IDs.
 
 The first hall starts the clock. A day lasts five minutes, a season an hour and a year four hours. You can leave at any time. If everyone leaves, the server processes the elapsed days in batches on the next visit. Keep the map open during catch-up. Orders resume when the clock reaches the present. There is no arena deadline or unanimous ready check.
 
 - Tap a play style to change the whole crew’s priorities. Start with **Build** or install **Works** for lasting infrastructure. Every floor and successful aid delivery advances the realm's shared milestone. Every 1,000 points begins another era. The chronicle keeps the latest 12 milestones. A collapse resets your plan, stores, course and link. Ownership, floors, projects and aid credit survive.
 - Use **Fit**, zoom and **Locate** to explore a 4096 by 4096 wrapping world. Pick a destination and press **Set course**. Travel moves up to 32 steps per axis after work. Springs and lodes add one food or ore per day. Refuges restore one health at season end.
-- **Find nearest hall** previews the closest neighbor and selects them for aid or linking. Distances account for both map seams. You still choose whether to issue an order.
+- **Find nearest hall** highlights the closest neighbor by distance, even across the map seams. It prepares the target for aid or a link. Review it before confirming.
 - Try **Give 5 food + 5 ore** once per game day. The other hall must have space and be within 128 steps on each axis. Aid and memory links are independent.
 - **Set link** maps addresses 12–23 to the selected hall while in range. Otherwise those addresses read your own code. All crews read the day's starting memory. One in-range link per recipient gets the write port, with priority rotating by seat each day. Only that sender's damage and writes arrive. Patch protects memory as in solo play.
 
+### Work with neighbors
+
+- Open the directory to search a hall number, sort by distance or filter by guild and signal. Use it when halls overlap on the map. Select **Follow** to keep a moving hall centered or **Copy hall link** to invite a friend to that view. The link opens a public inspector, with no account ID or automatic orders. Select another hall to inspect its crew, preview a course or prepare a supply delivery. Copy a neighbor's plan to the editor, tap any of the 12 slots to change it, and install when ready. Editing a draft has no effect on the original hall.
+- Pick a crest from eight colors and eight symbols. Raise a signal to ask for help, offer supplies, rally or share a program. It lasts 12 days. Clear it sooner if you like.
+- Choose any of eight guilds in your realm. Joining, leaving or changing guilds starts a 12-day wait before the next change. Once a day you can pledge four food and four ore. Pledges stay with the guild where they were made.
+- Every sixth pledge delivers up to eight food, eight ore and four health to **each current member**, wherever they are. Level one adds one food every six days. Level two also adds one ore every six days. Level three adds one health every twelve days. Later levels keep the deliveries coming.
+
 ### Running the shared host
 
-The [realm program](realm/main.roc) uses the same Roc instruction engine as the smaller game. Each world's Launchpad Durable Object owns a compact LR1 checkpoint, clock and seat roster in a single SQLite row. It calculates terrain from coordinates and follows direct links. It never allocates a 16-million-cell grid or accumulates a per-day event log. The browser polls for the current public view and sends versioned orders. An unchanged view can refresh without a body. Every request resolves the viewer and advances the clock before checking the view tag. Each pass covers up to 16,384 hall-days, or 64 days at 256 halls. During recovery the browser keeps the first map on screen with orders locked and asks for progress until the final map is ready. A changed viewer or missed reply forces a fresh map. Earlier worlds keep the 128-seat order version stride, map coordinates and LR1 format. No client runs the authoritative clock.
+The [realm program](realm/main.roc) uses the same Roc instruction engine as the smaller game. Each world's Launchpad Durable Object owns a compact LR2 checkpoint, clock and seat roster in a single SQLite row. It calculates terrain from coordinates and follows direct links. It never allocates a 16-million-cell grid or accumulates a per-day event log. The browser polls for the current public view and sends versioned orders. An unchanged poll can return 304. During catch-up a client holding the current viewer tag can receive a small progress response instead of each intermediate map. No client runs the authoritative clock.
+
+Existing LR1 worlds, including [frontiers 17–20](https://id-launchpad.developing-today.workers.dev/try/realms/?world=17), retain their halls and coordinates. The first successful update upgrades their checkpoint and seat versions together. A tab holding an old order may need a refresh. World slots are independent. Capacity describes saved owners, not a measured concurrent connection limit.
 
 Build with `bash apps/loomdeep/realm/build.sh` in the same toolchain as the other hosts. Run `roc test apps/loomdeep/realm/main.roc` and, from `pkgs/id-explorer`, `node test/realms.mjs`. After the starter build, `node test/realms-browser.mjs` exercises the Worker and browser using the same Chromium and Playwright setup as `test/public-browser.mjs`. Use Fleet for builds and tests.
 

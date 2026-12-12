@@ -101,6 +101,54 @@ The job links include the exact commands. Both ran Chromium, Firefox and WebKit.
   synthetic reader and notebook. Full Atlas search and authorization remain
   separate checks.
 
+## Check actions in the Chromium player
+
+The [standalone player run](https://github.com/dezren39/fleet/actions/runs/49039683062/job/150842869042)
+on 2026-12-12 opened 136 Roc guests. The 12 checks below cover
+interactions that previously lacked a `roc-web-wasm` receipt. Opening a guest
+alone earns no receipt. The test runs the local player on Linux through Playwright,
+using its own staged assets. It exercises 360 × 820 touch controls and switches
+to 1200 × 900 for Chess and Bricks.
+
+| Input | Observed result |
+|---|---|
+| Click five Tic Tac Toe cells and play two Connect Four moves with mouse and keyboard | X wins the first game. The second records X at cell 38 and two moves. |
+| Advance Cells and Chip8 once | Generation 1 and nine cycles with register V0 equal to 5, respectively |
+| Dig in Burrow, deposit ore in Colony and move right while firing in Orbit | Three cleared cells, one stored ore and ten points on the first tick |
+| Submit a caption and a post in the local Instagram and Twitter examples | The guest records contain `Garden` and `Good day` |
+| Start a one-second tea timer in Timers | One ring |
+| Select seat two in Chess and step the paused Bricks clock | The records identify `p2` and the displayed time increases by one |
+
+The [build job](https://github.com/developing-today-forks/fleet/actions/runs/49037571276/job/150836031823)
+built the guests at `b7bf7a3e77f0a4861232d009e41c809b2408d638`. A separate
+Realms refresh assertion failed in that job. The successful standalone run
+reused those artifacts at the same commit and ran the
+[player test](https://github.com/developing-today/code/blob/b7bf7a3e77f0a4861232d009e41c809b2408d638/pkgs/id-explorer/test/player-browser.mjs).
+To reproduce it from `pkgs/id-explorer` on Fleet, use `starter-tools.nix` with
+`browser=true`, install `playwright-core@1.63.0`, run `bash build-starter.sh`
+and set `CHROME_BIN` to the Chromium executable before running
+`node --experimental-transform-types test/player-browser.mjs`.
+
+The [Loomdeep rerun](https://github.com/dezren39/fleet/actions/runs/49038853798/job/150840185071)
+at `cb6de375b80a54a2415595a9168b1aa8d85d9ab5` passed the Realms refresh
+check. It also opened the classic player, clicked **First day**, verified **Day 1**
+and **Next day**, then followed the expedition link back to stage 2. The
+Loomdeep receipt covers the classic player action. The expedition and shared
+world use separate modules.
+
+Check each revision from the repository root. These commands require the
+declared web host. Direct web interfaces have separate entries.
+
+```sh
+python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
+  --at-revision b7bf7a3e77f0a4861232d009e41c809b2408d638 --host roc-web-wasm \
+  --app bricks --app burrow --app cells --app chess \
+  --app chip8 --app colony --app connect-four --app instagram \
+  --app orbit --app tic-tac-toe --app timers --app twitter
+python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
+  --at-revision cb6de375b80a54a2415595a9168b1aa8d85d9ab5 --host roc-web-wasm --app loomdeep
+```
+
 ## Move a save to a fresh browser profile
 
 The [portable guest run](https://github.com/dezren39/fleet/actions/runs/49033173633) exercised all 12 entries in the player's Save & move list at `4d99d50235608aa143e35426cf24c21121f0ac5c`. The test builds the actual Roc web modules. It serves each module through the isolated player route in two independent Chromium contexts with a 360 × 820 touch viewport. After the initial load, each context goes offline. Every request during editing or transfer fails the test.

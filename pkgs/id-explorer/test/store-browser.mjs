@@ -241,6 +241,12 @@ async function exercise(browser, width) {
     for (const [id,selector] of [
       ["sale-price","#sale-price .primary"],["trip-cost","#trip-cost .primary"],
       ["shift-hours","#shift-hours .primary"],["paint-plan","#paint-plan .primary"],
+      ["floor-pack","#floor-pack .primary"],
+      ["drive-time","#drive-time .primary"],
+      ["power-cost","#power-cost .primary"],
+      ["focus-blocks","#focus-blocks .primary"],
+      ["reading-pace","#reading-pace .primary"],
+      ["print-fit","#print-fit .primary"],
       ["table-workshop","#sample"],
     ]) {
       await page.locator("#directory[open]").waitFor();
