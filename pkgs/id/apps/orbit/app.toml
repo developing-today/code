@@ -19,3 +19,9 @@ line_mode = true
 wasm_bundle = "web/orbit-web.wasm"
 purity = "pure"
 permissions = []
+
+[platforms.transport]
+latency_class = "interactive"
+preferred_carriers = ["ws"]
+degraded_carriers = ["poll"]
+degraded_warning = "Polling delays the next visible tick in a shared session; use a WebSocket client for pushed updates."

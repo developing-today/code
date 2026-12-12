@@ -1,0 +1,78 @@
+# Portable ID graph collections
+
+A collection is a private directory for one reader. Add a document under two labels, attach a note explaining the relationship, then carry the links to a second device. Both labels point to the same BLAKE3 content ID. The receiving device chooses where to keep the bytes.
+
+This companion uses Python 3.11+, SQLite and two optional packages for this tool only. From `pkgs/id/scripts/graph`, use a virtual environment with `python3 -m pip install -r requirements.txt`. Use a new private directory per sharing scope. New collections and exported files are owner-only on POSIX. Existing directories keep their permissions. **Only include material approved for export together.** Reference packs include file names, source labels, sizes, hashes, links and annotation text. Avoid credentials or private paths in these fields. A recipient can keep and redistribute a copy. There is no encryption, sender authentication or remote revocation in the pack format.
+
+## Move a collection
+
+Run these examples in a new directory with `graph.py` and its sibling modules available. The commands use two local directories to stand in for devices.
+
+```sh
+printf '%s' '{"title":"Orchard","tags":["spring","fruit"]}' > note.json
+a=$(python3 graph.py --store laptop add note.json --format json --source 'peer-A:notes')
+b=$(python3 graph.py --store laptop add note.json --format json --label copy --source 'peer-B:archive')
+python3 graph.py --store laptop link "$b" copy-of "$a" --note 'Second copy for the library'
+python3 graph.py --store laptop pack refs.idpack
+python3 graph.py --store phone unpack refs.idpack
+python3 graph.py --store phone list
+python3 graph.py --store phone missing > wanted.json
+python3 graph.py --store laptop pack delta.idpack --requested wanted.json --full
+python3 graph.py --store phone --inline 0 unpack delta.idpack
+python3 graph.py --store phone get "$a" recovered.json
+```
+
+Transfer packs and requests with your approved file transport. With a configured ID peer, the pack is an ordinary file for `id put <node_id> refs.idpack` and `id get refs.idpack` on the receiving end. Review requests before fulfilling them. The sender includes **all** file descriptors and source hints for each requested hash in that collection. Hashes can disclose what someone has or wants.
+
+- For one transfer use `pack everything.idpack --full`. Without `--full`, the pack has zero source bytes. Use `--hash content/raw-blake3-256.<hex>` to select all file descriptors for one hash. Filtered packs omit links. Send an unfiltered reference pack first to carry annotations.
+- For an existing hash use `ref HASH LABEL --size BYTES --source LOCATOR`. Repeat `--source` for alternatives. Locators are inert. Supply an independently obtained file with `hydrate HASH PATH`. This fills every local reference after checking byte length and hash.
+- `list` shows current placement. `missing` reads and verifies each unique payload and requests absent or damaged bytes once. Reimporting a reference pack preserves already cached content. A full import stages bytes on disk and checks the complete stream before publishing database rows.
+- The default inline threshold is 4096 bytes. Larger files use a local bucket at `blobs/<digest>`. The threshold applies on write. Zero still permits an empty blob inline. Repacking the same collection on another device preserves IDs. An abandoned bucket file after interruption or a change to inline placement can consume space until removed. Keep the directory private and avoid concurrent maintenance.
+
+## Ask questions and export
+
+```sh
+python3 graph.py --store phone query 'SELECT ?copy ?original ?hash WHERE {
+  ?copy rel:copy-of ?original ; id:content ?hash . ?original id:content ?hash
+}'
+python3 graph.py --store phone query --json-fields 'SELECT ?name WHERE {
+  ?s id:content/id:document/field:title/id:text ?name
+}'
+python3 graph.py --store phone query --search orchard 'SELECT ?s ?score ?other WHERE {
+  ?s id:score ?score . OPTIONAL { ?s rel:copy-of ?other }
+} ORDER BY DESC(?score)'
+python3 graph.py --store phone triples > graph.nt
+```
+
+The in-memory Oxigraph view supports local [SPARQL 1.1](https://www.w3.org/TR/sparql11-query/) queries. Use trusted local queries only. SERVICE and Unicode escape sequences are conservatively refused, including inside strings. No update API is exposed. SELECT and ASK return SPARQL JSON. Graph output uses N-Triples. Prefixes are `id:` = `urn:id:`, `rel:` = `urn:id:relation:` and `field:` = `urn:id:field:`. Each link is both an edge and a separately addressable annotation with subject, predicate and object. An annotation can itself be a link endpoint.
+
+Use `--format json` when adding a document and `--json-fields` on queries or exports to reveal available values. Field names are UTF-8 percent encoded. Arrays have indexed child edges and numeric `id:index`. Scalars carry JSON spelling under `id:json` and strings also have `id:text`. This view does not infer typed references from strings. Missing payloads contribute metadata only. Refer to original bytes for exact numeric spelling. JSON field projection can reveal the entire source.
+
+For native records, add canonical signed CBOR with `--format record` and supply `--verifier /path/to/id-graph-export` to `triples` or `query`. The Rust executable from `id-core` also works alone with stdin and JSON stdout. It uses native signature and record validation. An envelope links to its content, logical graph, key, claimed signer, context and ordered assertions. The pair of envelope and zero-based assertion index preserves duplicates. Content IRIs, envelope IRIs and typed byte IRIs stay distinct. Filter by trusted keys, context and graph before relying on a claim. A valid signature alone does not grant authority. Local annotations are unsigned.
+
+## Names and search
+
+Pass a trusted local file to `resolve names.json OWNER chat`. Replace the example placeholders with a 64-character lowercase hex Iroh ID and full descriptor IDs from `list`.
+
+```json
+{
+  "<owner>": [
+    {"layer":"personal","bindings":{"chat":"<id-a>","quote-of-the-day":{"app":"daily","ids":["<id-a>","<id-b>"]}}},
+    {"layer":"defaults","bindings":{"featured-app":"<id-b>","checkers":"<id-c>"}}
+  ]
+}
+```
+
+Each owner has an independent, ordered list. Only an absent exact name falls through. An unavailable selected object stops resolution. The built-in daily handler cycles by UTC days since 1970-01-01. A policy is a local preference, no proof of remote ownership. Policies and programs never load from a pack.
+
+`search TEXT` uses local keyword matching. Add `--atlas-binary /path/to/atlas-search` to run the existing [Atlas Notes provider](../../apps/atlas-notes/provider.py) over a temporary index of this collection. Search indexes verified UTF-8 text, JSON (the original text field for Atlas Notes exports), annotation notes or relations, and labels for other objects. Equal text shares one transient session and expands back to every matching ID. Atlas Notes returns up to ten text hits.
+
+Both search and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without persisting search history or vectors.
+
+## Wire limits and verification
+
+Version 1 packs start with ASCII `id.graph-pack/v1` and LF, a four-byte big-endian header length, then compact UTF-8 JSON with sorted keys and no duplicate keys. The header contains `objects` keyed by BLAKE3 content ID of the encoded descriptor and a Boolean `full`. Full packs append exact payloads in sorted hash order once each. This detects corruption, including trailing bytes, but does not prevent deliberate replacement of an unsigned collection.
+
+Limits are 8 MiB of header, 1 GiB per payload and 4 GiB total payload per full transfer. JSON and native record projection allow 1 MiB per input, 100,000 base triples per view, 32 JSON levels and 10,000 values per document. Larger files still transfer within pack limits. Search allows 10,000 documents and 32 MiB of text.
+
+Remote verification commands are `python3 -m unittest discover -v` in this directory after installing requirements and `cargo test --locked -p id-core --bin id-graph-export` from `pkgs/id`. The tests use temporary collections, a real Atlas Notes SQLite projection with a stand-in service, and separate Rust signature and Python projection oracles.

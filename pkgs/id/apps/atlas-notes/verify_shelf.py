@@ -36,6 +36,24 @@ def main():
         after_restart = Shelf(path)
         assert after_restart.collections_for("citation:alpha") == ["reading", "research"]
         assert after_restart.tags_for("citation:alpha") == ["field-notes"]
+        shelf.save_citation("citation:other", {"source_id": "src-b", "revision_id": "rev-1"})
+        shelf.add_to_collection("citation:other", "reading")
+        assert after_restart.remove_from_collection("citation:alpha", "reading") is True
+        another_handle = Shelf(path)
+        assert another_handle.remove_from_collection("citation:alpha", "reading") is False
+        assert another_handle.collections_for("citation:other") == ["reading"]
+        assert another_handle.collections_for("citation:alpha") == ["research"]
+        assert another_handle.tags_for("citation:alpha") == ["field-notes"]
+        before_bad_detach = path.read_bytes()
+        for citation_id, collection_id in [("missing", "reading"), ("citation:alpha", "missing")]:
+            try:
+                another_handle.remove_from_collection(citation_id, collection_id)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("unknown citation or collection accepted")
+            assert path.read_bytes() == before_bad_detach
+        print("atlas shelf: single-membership detach and retry passed")
         after_restart.remove_collection("reading")
         restarted_again = Shelf(path)
         assert restarted_again.collections_for("citation:alpha") == ["research"]

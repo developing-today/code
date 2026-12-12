@@ -1464,6 +1464,44 @@ route = "/tic-tac-toe"
     }
 
     #[test]
+    fn orbit_manual_lockstep_advises_push_without_blocking_polling() {
+        use id_caps::transport_suitability::{
+            ClientTransport, DeliveryCarrier, LatencyClass, TransportWarningKind,
+            transport_preflight,
+        };
+
+        let manifest =
+            parse_app_manifest(include_str!("../../../apps/orbit/app.toml"), "orbit").unwrap();
+        let transport = manifest.platforms.unwrap().transport.unwrap();
+        assert_eq!(transport.latency_class, LatencyClass::Interactive);
+        assert_eq!(transport.target_tick_hz, None);
+        assert_eq!(transport.max_comfortable_rtt_ms, None);
+        assert_eq!(transport.min_carrier_tier, None);
+        let client = ClientTransport {
+            carrier: DeliveryCarrier::Poll,
+            poll_interval_ms: Some(1000),
+            rtt_ms: Some(200),
+            carrier_tier: Some(0),
+        };
+        let advisory = transport_preflight(&transport, &client);
+        assert!(!advisory.blocks());
+        assert!(advisory.warnings.iter().any(|warning| {
+            warning.kind == TransportWarningKind::DegradedCarrier
+                && warning.message.contains("next visible tick")
+        }));
+        assert_eq!(advisory.upgrade_hints, [DeliveryCarrier::WebSocket]);
+        let push = transport_preflight(
+            &transport,
+            &ClientTransport {
+                carrier: DeliveryCarrier::WebSocket,
+                ..client
+            },
+        );
+        assert!(push.warnings.is_empty());
+        assert!(push.upgrade_hints.is_empty());
+    }
+
+    #[test]
     fn invalid_platforms_transport_is_refused() {
         for (bad, replacement, expected) in [
             (
