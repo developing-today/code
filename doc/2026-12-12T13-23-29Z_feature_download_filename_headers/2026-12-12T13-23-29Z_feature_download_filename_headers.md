@@ -23,3 +23,11 @@ The oracle is the HTTP response produced by the actual `download_handler`: for r
 - Keep this slice inside ID Web rather than introducing a cross-package shared dependency; the remaining surfaces will be audited independently.
 - Use a sanitized basename for both header parameters, so a path supplied as a display name cannot reappear in either parameter.
 - Treat an empty sanitized basename as the stable fallback `download`.
+
+---
+
+## 2026-12-12T13-57-15Z Update: implementation and verification state
+
+The ID Web implementation is pushed on `oc-code-05/23716-download-security-impl` at `cc50d1f27b17`. Both editor download variants now use a directory-free sanitized name, an ASCII fallback, RFC 5987 attr-char percent encoding for UTF-8 names, and `X-Content-Type-Options: nosniff`. The handler tests cover raw/JSON responses, control characters, quotes, slash and backslash paths, Unicode, empty fallback, and a 128-case generated invariant.
+
+Verification is pending: the failing-first Fleet handle `fp_05821e1246a0c1fed46161a04158ff31` remains queued without a run ID on its frozen test-only branch at `2a05c7e9788a`. No test result is claimed, and no green follow-up has been dispatched.
