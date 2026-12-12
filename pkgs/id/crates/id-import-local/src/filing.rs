@@ -5,6 +5,7 @@
 //! access, or persists anything across a restart.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
 use crate::ManifestEntry;
 
@@ -144,6 +145,37 @@ impl LocalFilingBook {
         chosen.into_values().collect()
     }
 
+    /// Write deterministic version-1 JSON for the caller's explicit selection.
+    ///
+    /// Contains only relative paths, content digests and filing labels, not
+    /// file bytes. The caller chooses the sink and is responsible for both
+    /// authorization and any atomic publication of the bytes.
+    ///
+    /// # Errors
+    /// Returns the serialization or sink error without mutating the book.
+    pub fn write_selected_json(
+        &self,
+        selected: &[ManifestEntry],
+        sink: impl Write,
+    ) -> serde_json::Result<()> {
+        let entries: Vec<_> = self
+            .project_selected(selected)
+            .into_iter()
+            .map(|row| {
+                serde_json::json!({
+                    "path": row.relative_path,
+                    "blake3": crate::hex_digest(&row.blake3_digest),
+                    "title": row.label.title(),
+                    "tag": row.label.tag(),
+                })
+            })
+            .collect();
+        serde_json::to_writer(
+            sink,
+            &serde_json::json!({"format": "id.paperwork-filed-metadata.v1", "entries": entries}),
+        )
+    }
+
     #[must_use]
     pub fn label_for(&self, entry: &ManifestEntry) -> Option<&FilingLabel> {
         self.labels
@@ -230,5 +262,34 @@ mod tests {
         let after_undo = book.project_selected(&selected);
         assert_eq!(after_undo.len(), 1);
         assert_eq!(after_undo[0].relative_path, "a.txt");
+    }
+
+    #[test]
+    fn portable_json_is_versioned_sorted_and_contains_only_selected_metadata() {
+        let a = entry("a-café.txt", b"unexported companion contents");
+        let b = entry("b.txt", b"second companion contents");
+        let hidden = entry("private.txt", b"not selected");
+        let label = FilingLabel::new("Café \"receipts\"", "inbox").unwrap();
+        let mut book = LocalFilingBook::new([4; 16]);
+        for item in [&a, &b, &hidden] {
+            book.confirm(item, label.clone()).unwrap();
+        }
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        book.write_selected_json(&[b.clone(), a.clone(), b.clone()], &mut first)
+            .unwrap();
+        book.write_selected_json(&[a.clone(), b.clone()], &mut second)
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&first).unwrap(),
+            serde_json::json!({
+                "format": "id.paperwork-filed-metadata.v1",
+                "entries": [
+                    {"path": "a-café.txt", "blake3": crate::hex_digest(&a.blake3_digest), "title": "Café \"receipts\"", "tag": "inbox"},
+                    {"path": "b.txt", "blake3": crate::hex_digest(&b.blake3_digest), "title": "Café \"receipts\"", "tag": "inbox"},
+                ]
+            })
+        );
     }
 }
