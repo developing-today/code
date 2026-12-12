@@ -128,6 +128,23 @@
       "status": "mapped"
     },
     {
+      "id": "id.scripts.preservation-fixture",
+      "paths": [
+        "pkgs/id/scripts/preservation-fixture.py",
+        "pkgs/id/scripts/test-preservation-fixture.py",
+        "pkgs/id/preservation/fixtures/offline-recovery-v1/**"
+      ],
+      "invocation": "python3 -I pkgs/id/scripts/test-preservation-fixture.py -v; python3 -I pkgs/id/scripts/preservation-fixture.py verify pkgs/id/preservation/fixtures/offline-recovery-v1",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test offline preservation fixture manifest",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Offline-only fixture digest/file-set verifier; no host build or recovery claim."
+    },
+    {
       "id": "id.scripts.capability-catalogue",
       "paths": ["pkgs/id/scripts/test_capability_catalogue.py"],
       "invocation": "python3 -I pkgs/id/scripts/test_capability_catalogue.py -v",
