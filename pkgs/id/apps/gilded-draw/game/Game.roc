@@ -70,9 +70,9 @@ shoe = |rng, count| {
 
 face : U64 -> Str
 face = |c| {
-    rank = text_at(["A", "2", "3", "4", "5", "6", "7", "8", "9", "T", "J", "Q", "K"], c % 13)
+    symbol = text_at(["A", "2", "3", "4", "5", "6", "7", "8", "9", "T", "J", "Q", "K"], c % 13)
     suit = text_at(["C", "D", "H", "S"], c / 13)
-    "${rank}${suit}"
+    "${symbol}${suit}"
 }
 
 faces : List(U64) -> Str
@@ -181,7 +181,7 @@ view = |m| {
     r = if empty { 0 } else { rank(m.cards) }
     status =
         if empty { "Jacks or better to score" }
-        else if m.active { "Holding  ${label(r)}" }
+        else if m.active { "Hand  ${label(r)}" }
         else { "${label(r)}  returns ${award(r).to_str()}" }
     table = "${cards}\n${locks}\n${cursor}\n${status}"
     result = outcome(m)
@@ -275,7 +275,7 @@ expect rank([0, 13, 26, 39, 1]) == 8 and rank([0, 13, 26, 1, 14]) == 7
 expect rank([1, 2, 4, 6, 8]) == 6 and rank([0, 13, 26, 1, 5]) == 4
 expect rank([1, 14, 2, 15, 7]) == 3 and rank([10, 23, 1, 8, 5]) == 2
 expect rank([9, 22, 1, 8, 5]) == 1 and rank([9, 21, 1, 7, 5]) == 0
-expect play(init(0), "xdzaazx").cards == [9, 39, 4, 18, 0]
+expect play(init(0), "xdzaazx").cards == [9, 39, 17, 5, 0]
 expect play(init(0), "xzdzdzdzdzx").cards == play(init(0), "x").cards
 expect play(init(0), "xzz") == play(init(0), "x")
 

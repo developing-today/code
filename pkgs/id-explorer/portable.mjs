@@ -38,7 +38,17 @@ const { midway } = await import("../id/examples/roc-web-wasm/web/midway.mjs");
 const games = JSON.parse(await read("player/catalog.json","utf8")).filter(g=>midway.has(g.id));
 if (games.length !== midway.size) throw new Error("Incomplete Midway catalog");
 const modules = {};
-for (const {id} of games) modules[id] = await read("player/apps/"+id+"-web.wasm","base64");
+// Generate the gallery from real starting positions without loading every
+// game into a phone's memory. Use a fixed seed, never a user's saved state.
+const { WebWasmApp } = await import("../id/examples/roc-web-wasm/web/runtime.mjs");
+const openings = {};
+for (const {id} of games) {
+  const bytes = await read("player/apps/"+id+"-web.wasm");
+  modules[id] = bytes.toString("base64");
+  const guest = await WebWasmApp.instantiate(bytes,0n);
+  openings[id] = id==="loomdeep" ? guest.records() : guest.view();
+}
+await writeFile(join(dir,"player/club/openings.mjs"),"export default "+JSON.stringify(openings)+";\n");
 const arcade = await build({
   entryPoints:[join(dir,"player/player.mjs")], format:"iife", bundle:true, minify:true,
   write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},

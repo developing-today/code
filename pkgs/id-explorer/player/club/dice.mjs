@@ -1,0 +1,272 @@
+// Render only the Roc view. No local dice rolls or retained input state.
+function gradient(c, y, h, a, b) {
+  const g = c.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, a);
+  g.addColorStop(1, b);
+  return g;
+}
+
+function box(c, x, y, w, h, radius, fill) {
+  const r = Math.min(radius, w / 2, h / 2);
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.fillStyle = fill;
+  c.fill();
+}
+
+function dot(c, x, y, r, fill) {
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.fillStyle = fill;
+  c.fill();
+}
+
+function shape(c, fill, ...points) {
+  c.beginPath();
+  c.moveTo(points[0], points[1]);
+  for (let i = 2; i < points.length; i += 2) c.lineTo(points[i], points[i + 1]);
+  c.closePath();
+  c.fillStyle = fill;
+  c.fill();
+}
+
+function label(c, value, x, y, size, color = "#fff7d7") {
+  c.fillStyle = color;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.font = "bold " + size + "px ui-monospace, monospace";
+  c.fillText(String(value), x, y + 1);
+}
+
+// Recessed pips in an ivory or mint die. Zero denotes the opening
+// throw in Pig Picnic, before any face has been drawn.
+function die(c, x, y, side, face, mint = false) {
+  const s = side / 2;
+  box(c, x - s, y - s + 8, side, side, side * .19, "#13233377");
+  box(c, x - s, y - s + 5, side, side, side * .19, mint ? "#178573" : "#bea47d");
+  box(c, x - s, y - s, side, side, side * .19, gradient(c, y - s, side,
+    mint ? "#d8ffdd" : "#fffef3", mint ? "#55e2be" : "#ffe8bb"));
+  box(c, x - s * .72, y - s + 2, side * .72, 2, 1, "#ffffff99");
+  if (!face) {
+    label(c, "?", x, y, side * .6, "#b57553");
+    return;
+  }
+  const pip = (i, j) => {
+    const px = x + i * s * .53, py = y + j * s * .53;
+    dot(c, px, py + 1, side * .089, "#fffdf3");
+    dot(c, px, py, side * .089, face === 1 ? "#d83f49" : "#182640");
+    dot(c, px + 1, py - 1, side * .04, "#ffffff21");
+  };
+  if (face % 2) pip(0, 0);
+  if (face >= 2) { pip(1, -1); pip(-1, 1); }
+  if (face >= 4) { pip(1, 1); pip(-1, -1); }
+  if (face === 6) { pip(1, 0); pip(-1, 0); }
+}
+
+function shutters(c, lines) {
+  const dice = /Dice (\d) (\d|-) +Target (\d+)/.exec(lines[1]);
+  if (!dice) return;
+  const gold = "#ffda67";
+  box(c, 2, 2, 476, 284, 18, gradient(c, 0, 288, "#e59c59", "#763721"));
+  box(c, 8, 8, 464, 272, 13, "#452618");
+  box(c, 15, 15, 450, 258, 9, gradient(c, 15, 258, "#164747", "#147161"));
+  for (const x of [12, 468]) {
+    for (const y of [12, 276]) {
+      dot(c, x, y, 5, "#5d351e");
+      dot(c, x, y, 3, gold);
+      box(c, x - 2, y - 1, 4, 2, 1, "#7a451d");
+    }
+  }
+  box(c, 18, 39, 444, 9, 4, "#875333");
+  box(c, 18, 39, 444, 3, 1, gold);
+  let sum = 0;
+  for (let i = 0; i < 9; i++) {
+    const tile = lines[2].slice(3 * i, 3 * i + 3);
+    const focus = tile.includes("[");
+    const picked = lines[3][i * 3 + 1] === "+";
+    const shut = tile.includes("#");
+    const x = 48 + i * 48;
+    const h = shut ? 55 : 90;
+    if (picked) sum += i + 1;
+    if (focus) {
+      box(c, x - 23, 25, 46, h + 17, 9, gold);
+      shape(c, gold, x - 8, h + 55, x, h + 44, x + 8, h + 55);
+    }
+    box(c, x - 20, 38, 40, h, 6, "#39251f");
+    const finish = shut ? "#354152" : picked ? "#5ae6b9" : "#ffc473";
+    box(c, x - 20, 30, 40, h, 6, gradient(c, 30, h, finish, shut ? "#222b36" : picked ? "#1db594" : "#db8646"));
+    box(c, x - 17, 34, 34, 2, 1, "#ffffff59");
+    box(c, x - 14, 41, 28, 8, 3, "#754b32");
+    box(c, x - 13, 41, 26, 4, 2, "#ffdb83");
+    label(c, i + 1, x, shut ? 66 : 78, shut ? 20 : 30, shut ? "#a9b8bc" : "#442719");
+    if (shut) box(c, x - 14, 65, 28, 3, 1, "#d2e0dc");
+    else if (picked) label(c, "+", x, 104, 22, "#103f36");
+    else box(c, x - 10, 105, 20, 2, 1, "#ac6636");
+  }
+  box(c, 29, 153, 422, 2, 1, "#ffffff30");
+  for (const [x, title, value] of [[86, "TARGET", dice[3]], [394, "PICKED", sum]]) {
+    label(c, title, x, 190, 17);
+    label(c, value, x, 228, 36, gold);
+  }
+  const single = dice[2] === "-";
+  die(c, single ? 240 : 198, 211, 66, +dice[1]);
+  if (!single) die(c, 282, 211, 66, +dice[2]);
+}
+
+function pig(c, x, y, color, active) {
+  dot(c, x, y, 65, "#4b2335");
+  dot(c, x, y, 62, active ? "#ffe76d" : "#ffdfc9");
+  dot(c, x, y, 56, color);
+  for (const sign of [-1, 1]) {
+    const ear = x + sign * 33;
+    shape(c, "#ffaca0", ear - 17, y - 18, ear + sign * 10, y - 50, ear + 16, y - 20);
+    dot(c, ear, y - 27, 10, "#e47778");
+  }
+  dot(c, x, y + 4, 43, "#ffad9e");
+  dot(c, x, y - 7, 35, "#ffc6af");
+  for (const dir of [-1, 1]) {
+    dot(c, x + dir * 17, y - 8, 5, "#43243b");
+    dot(c, x + dir * 17 + 1, y - 10, 1.8, "#fffce6");
+    dot(c, x + dir * 29, y + 7, 6, "#fa8e87");
+  }
+  box(c, x - 22, y + 4, 44, 26, 13, "#d85870");
+  box(c, x - 22, y + 1, 44, 25, 12, "#ff8493");
+  for (const dir of [-1, 1]) dot(c, x + dir * 9, y + 13, 4, "#91344b");
+  shape(c, color, x - 24, y + 50, x - 14, y + 33, x + 22, y + 53, x + 17, y + 32);
+  dot(c, x, y + 43, 6, "#fff1a1");
+}
+
+function picnic(c, lines) {
+  const scores = /P1 (\d+) +P2 (\d+)/.exec(lines[1]);
+  const turn = /Player (\d) +Basket (\d+)/.exec(lines[2]);
+  const roll = /Die (\d) +Rolls (\d+)\/60/.exec(lines[3]);
+  if (!scores || !turn || !roll) return;
+  box(c, 0, 0, 480, 288, 14, "#f6dbb2");
+  for (let i = 0; i < 480; i += 38) {
+    box(c, i, 0, 19, 288, 0, "#d63d4b66");
+    if (i < 288) box(c, 0, i, 480, 19, 0, "#d63d4b66");
+  }
+  box(c, 11, 10, 458, 268, 18, "#fff2dc77");
+  box(c, 147, 12, 186, 33, 16, "#51293c");
+  label(c, "ROLL " + roll[2] + " / 60", 240, 28, 19);
+  for (const k of [1, 2]) {
+    const x = k === 1 ? 89 : 391;
+    const shade = k === 1 ? "#167572" : "#824582";
+    const active = k === +turn[1];
+    pig(c, x, 117, shade, active);
+    box(c, x - 62, 190, 124, 63, 17, "#492638");
+    box(c, x - 58, 194, 116, 55, 13, shade);
+    label(c, "P" + k, x - 32, 222, 21, active ? "#ffeb73" : "#fff3df");
+    label(c, scores[k], x + 19, 222, 34);
+    if (active) shape(c, "#50263c", x - 12, 28, x + 12, 28, x, 43);
+  }
+  die(c, 240, 103, 76, +roll[1]);
+  box(c, 169, 165, 142, 96, 22, "#673526");
+  box(c, 173, 169, 134, 88, 19, "#8e472b");
+  for (let x = 186; x < 300; x += 18) box(c, x, 175, 8, 76, 4, "#ab6239");
+  box(c, 165, 171, 150, 34, 12, "#552d31");
+  label(c, "P" + turn[1] + " BASKET", 240, 188, 18);
+  label(c, turn[2], 240, 231, 34, "#ffe778");
+}
+
+function mountains(c, lines) {
+  const faces = lines[1].match(/\d+/g)?.map(Number);
+  const steps = lines[3].match(/\d+/g)?.map(Number);
+  if (faces?.length !== 2 || steps?.length !== 6) return;
+  box(c, 0, 0, 480, 288, 12, gradient(c, 0, 235, "#24345c", "#bf7aa1"));
+  for (let i = 0; i < 36; i++) dot(c, 5 + i * 53 % 470, 8 + i * 31 % 98, 1 + i % 2 * .4, "#ffebbbce");
+  dot(c, 425, 52, 30, "#ffbf7b4d");
+  dot(c, 425, 52, 22, "#ffe394");
+  for (let i = 0; i < 7; i++) {
+    const x = i * 84, y = 76 + i * 31 % 57;
+    shape(c, "#525886", x - 84, 228, x, y, x + 110, 228);
+    shape(c, "#eda4a4", x - 16, y + 29, x, y, x + 23, y + 33, x - 2, y + 21);
+  }
+  box(c, 99, 6, 282, 72, 26, "#141e3ddd");
+  label(c, "A", 132, 41, 23);
+  label(c, "D", 348, 41, 23);
+  die(c, 182, 39, 49, faces[0]);
+  die(c, 298, 39, 49, faces[1]);
+  label(c, faces[0] === faces[1] ? "x2" : "/", 240, 40, 22, "#ffe27b");
+  for (let i = 0; i < 6; i++) {
+    const x = 48 + i * 77, y = 113 + [9, 0, 13, 5, 0, 18][i];
+    shape(c, "#274666", x - 72, 246, x, y, x + 80, 246);
+    shape(c, "#162f51", x, y, x + 80, 246, x + 10, 246);
+    shape(c, "#fff1dd", x - 18, y + 34, x, y, x + 22, y + 36, x + 3, y + 26, x - 5, y + 34, x - 9, y + 26);
+    box(c, x - 2, y - 29, 3, 29, 1, "#faf0d9");
+    shape(c, steps[i] === 3 ? "#ffdc66" : "#cd7293", x + 1, y - 30, x + 23, y - 24, x + 1, y - 16);
+  }
+  box(c, 0, 229, 480, 59, 0, "#142640");
+  for (let i = 0; i < 6; i++) {
+    const x = 48 + i * 77, match = faces.includes(i + 1);
+    const color = steps[i] === 3 ? "#ffdb5f" : match ? "#70eed7" : "#e5ecff";
+    box(c, x - 2, 151, 4, 69, 2, "#8191ab");
+    for (let step = 0; step < 3; step++) {
+      const y = 217 - step * 32;
+      dot(c, x, y, 13, "#0e182b");
+      dot(c, x, y, 10, step < steps[i] ? color : "#596a88");
+      if (step >= steps[i]) dot(c, x, y, 6, "#182642");
+    }
+    box(c, x - 24, 240, 48, 37, 11, color);
+    label(c, i + 1, x, 258, 23, "#132541");
+  }
+}
+
+function harbor(c, lines) {
+  const dice = lines[2].match(/[1-6]/g)?.map(Number);
+  const roles = lines[4].match(/[+-]/g);
+  if (dice?.length !== 5 || roles?.length !== 3) return;
+  box(c, 0, 0, 480, 288, 12, gradient(c, 0, 128, "#32619a", "#ffab78"));
+  dot(c, 111, 72, 38, "#ffbd7377");
+  dot(c, 111, 72, 30, "#ffe28d");
+  for (let i = 0; i < 3; i++) {
+    const x = 30 + 28 * i, y = 25 + (i * 11) % 17;
+    shape(c, "#203753", x - 9, y - 3, x, y, x + 10, y - 4, x, y + 3);
+  }
+  shape(c, "#34526b", 333, 117, 367, 84, 409, 87, 439, 72, 480, 78, 480, 146, 331, 146);
+  shape(c, "#ffedc4", 397, 91, 405, 43, 419, 43, 428, 91);
+  box(c, 402, 58, 20, 9, 1, "#bd3848");
+  box(c, 401, 31, 22, 13, 1, "#ffe179");
+  shape(c, "#a53548", 396, 31, 412, 21, 428, 31);
+  box(c, 0, 99, 480, 189, 0, gradient(c, 99, 108, "#248398", "#122d48"));
+  for (let i = 0; i < 54; i++) {
+    box(c, 5 + i * 47 % 449, 101 + i * 13 % 41, 4 + i % 7 * 3, 2, 1, "#91efe879");
+  }
+  box(c, 230, 11, 5, 94, 2, "#452c33");
+  shape(c, "#eb5e51", 235, 11, 269, 19, 235, 25);
+  shape(c, "#fff1c5", 225, 23, 225, 91, 170, 91);
+  shape(c, "#ffbd76", 240, 33, 300, 91, 240, 91);
+  shape(c, "#572e34", 150, 95, 323, 95, 296, 122, 177, 122);
+  shape(c, "#c15940", 150, 95, 323, 95, 309, 108, 163, 108);
+  for (const x of [187, 214, 241, 268, 295]) dot(c, x, 103, 4, "#ffe998");
+  for (let i = 0; i < 3; i++) {
+    const x = 87 + i * 153;
+    const ok = roles[i] === "+";
+    box(c, x - 72, 132, 144, 33, 12, ok ? "#78eec0" : "#132038");
+    label(c, roles[i] + [" SHIP 6", " CAPTAIN 5", " CREW 4"][i], x, 148, 17, ok ? "#123d43" : "#ffebbf");
+  }
+  for (let i = 0; i < 5; i++) {
+    const x = 60 + i * 90;
+    const focus = lines[2].slice(i * 5, i * 5 + 5).includes("[");
+    const hold = lines[3].slice(i * 5, i * 5 + 5).includes("H");
+    if (focus) box(c, x - 40, 174, 80, 108, 15, "#ffdd60");
+    box(c, x - 36, 178, 72, 100, 12, "#101d36");
+    die(c, x, 213, 56, dice[i], hold);
+    label(c, hold ? "HOLD" : "FREE", x, 262, 17, hold ? "#64efc8" : "#b1c2db");
+  }
+}
+
+export function draw(ctx, id, lines) {
+  if (id === "fleet-five") {
+    harbor(ctx, lines);
+    return [2, 4];
+  }
+  if (id === "shutter-nine") shutters(ctx, lines);
+  else if (id === "pig-picnic") picnic(ctx, lines);
+  else if (id === "summit-dice") mountains(ctx, lines);
+  return [1, 3];
+}

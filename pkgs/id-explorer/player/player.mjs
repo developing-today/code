@@ -6,6 +6,8 @@ import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs"
 import { formInput, toolbarForm } from "./forms.mjs";
 import { renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
+import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
+import { clubBoard } from "./club/view.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { renderSurface } from "./renderer.mjs";
 
@@ -21,10 +23,13 @@ const id = edition ? (midway.has(selected) ? selected : "switchback") :
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (appId!==id && midway.has(id)) url.searchParams.delete("seed");
   return url.href;
 }
 const surface = $("surface");
 const game = midway.get(id);
+const drawClub = game?.family ? clubBoard() : null;
+let browsing = false;
 const drawTiles = game && makeTiles(keys=>{
   if (!keys) return;
   update(()=>{
@@ -104,6 +109,7 @@ function controls(kind) {
     const b = document.createElement("button");
     b.dataset.key = key;
     b.textContent = pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key;
+    if (game?.family) b.dataset.bind=key.toUpperCase();
     b.title = key === " " ? "Space" : key;
     b.onclick = () => {
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
@@ -181,7 +187,7 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? "Resume" : "Pause";
-  const wanted = paused || document.hidden ? [] : intervals;
+  const wanted = paused || browsing || document.hidden ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -359,7 +365,8 @@ function paint(preserve = false) {
     surface.style.setProperty("--columns",String(columns));
     if (game) {
       const pre = surface.querySelector(".plain-pre");
-      const availableArt = id === "loomdeep" || drawTiles(pre,id,illustrated);
+      const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated)
+        : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
       $("graphics").hidden = !availableArt;
       if (!availableArt || !illustrated) highlightBoard(surface,id);
@@ -400,26 +407,48 @@ function gameShelf() {
     surface.focus({preventScroll:true});
   };
   const picker = $("games");
-  for (const [key,entry] of midway) picker.add(new Option(entry.name,key));
+  populatePicker(picker);
   picker.value = id;
-  picker.onchange = ()=>{
-    if (edition) location.hash = picker.value;
-    else location.assign(appLink(picker.value));
+  const dialog=$("game-dialog");
+  const choose = target=>{
+    if (target===id) return dialog.close();
+    if (edition) location.hash = target;
+    else location.assign(appLink(target));
+  };
+  picker.onchange = ()=>choose(picker.value);
+  dialog.onclose=()=>{
+    browsing=false;
+    syncClocks();
+    surface.focus({preventScroll:true});
+  };
+  $("browse").onclick=async()=>{
+    browsing=true;
+    syncClocks();
+    dialog.showModal();
+    if (!dialog.childElementCount) {
+      await gallery(dialog,{choose,current:id,close:()=>dialog.close(),download:!edition});
+    }
   };
   $("offline").hidden = Boolean(edition);
   $("midway").hidden = false;
   // A browser may deny storage in an embedded or file:// context. Keep
   // one in-memory checkpoint usable even in that case.
   const slot = "id-midway/v1/"+id;
-  let checkpoint;
-  try { checkpoint = localStorage.getItem(slot); } catch {}
+  let checkpoint, savedLink;
+  try {
+    checkpoint = localStorage.getItem(slot);
+    const info = JSON.parse(localStorage.getItem(slot+"/deal"));
+    if (info?.save===checkpoint && /^\d{1,16}$/.test(info?.seed)) savedLink=info.seed;
+  } catch {}
   const load = $("resume");
   load.disabled = !checkpoint || checkpoint.length > 2048;
   $("save").onclick = ()=>{
     checkpoint = app.snapshot();
+    if (!$("deal").hidden) savedLink=new URL($("deal-url").value).searchParams.get("seed");
     load.disabled = false;
     try {
       localStorage.setItem(slot,checkpoint);
+      if (savedLink) localStorage.setItem(slot+"/deal",JSON.stringify({save:checkpoint,seed:savedLink}));
       $("status").textContent = "Checkpoint saved in this browser.";
     } catch {
       $("status").textContent = "Checkpoint available until you leave this page.";
@@ -429,6 +458,18 @@ function gameShelf() {
   load.onclick = ()=>{
     update(()=>{
       app.restore(checkpoint);
+      if (!$("deal").hidden) {
+        if (savedLink) {
+          const link=new URL($("deal-url").value);
+          link.searchParams.set("seed",savedLink);
+          $("deal-url").value=link.href;
+          $("deal-copy").textContent="Copy link";
+        } else {
+          // A checkpoint saved without a matching seed must never share
+          // a different deal from the current session.
+          $("deal").hidden=true;
+        }
+      }
       paused = parseTickIntervals(app.wants()).length > 0;
       $("status").textContent = paused ? "Loaded · Resume when ready." : "Checkpoint loaded.";
     });
@@ -437,6 +478,15 @@ function gameShelf() {
 }
 
 async function start() {
+  if (id==="midway" && !edition) {
+    document.title="Midway · Game library";
+    document.body.classList.add("arcade-library");
+    const main=document.querySelector("main");
+    main.classList.add("game-gallery");
+    await gallery(main,{choose:key=>location.assign(appLink(key)),download:true});
+    document.body.dataset.state="library";
+    return;
+  }
   if (!knownId(id)) throw new Error("Choose an app in Launchpad.");
   if (edition) {
     catalog = edition.catalog;
@@ -452,7 +502,8 @@ async function start() {
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
   const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  const seed = BigInt(Date.now());
+  const challenge = game && !edition ? new URL(location.href).searchParams.get("seed") : null;
+  const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
   app = edition
     ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
     : await WebWasmApp.load("./apps/"+id+"-web.wasm",seed);
@@ -474,10 +525,44 @@ async function start() {
     document.body.dataset.midway = id;
     watchControllers(surface,id,input);
     gameShelf();
+    if (game.family) {
+      document.body.dataset.family=game.family;
+      $("keys").classList.add("club-keys");
+      $("keys").style.setProperty("--key-count",String(game.keys.length>5 ? Math.ceil(game.keys.length/2) : game.keys.length));
+    }
+    if (["cards","dice","casino"].includes(game.family) && !edition) {
+      // Share only the initial deal. Never forward saves, local state,
+      // room parameters, peer addresses or other query strings.
+      const replay=new URL(location.pathname,location.origin);
+      replay.searchParams.set("app",id);
+      replay.searchParams.set("seed",String(seed));
+      $("deal-url").value=replay.href;
+      $("deal").hidden=false;
+      $("deal-url").onclick=e=>e.target.select();
+      $("deal-copy").onclick=async()=>{
+        $("deal-url").select();
+        try {
+          await navigator.clipboard.writeText($("deal-url").value);
+          $("deal-copy").textContent="Copied";
+        } catch {
+          $("deal-url").focus();
+          $("deal-url").select();
+          $("deal-copy").textContent="Select link";
+        }
+      };
+      $("redeal").onclick=()=>{
+        const fresh=new URL(location.href);
+        fresh.searchParams.delete("seed");
+        location.assign(fresh.href);
+      };
+    }
   }
   const kind = paint();
   controls(kind);
-  $("status").textContent = ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
+  $("status").textContent = game?.family
+    ? [modeOf(id,game),game.caps.includes("time.tick") ? "Live" : "Turn-based",
+       game.family==="casino" ? "Fictional chips only" : "Local play",challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : ""].filter(Boolean).join(" · ")
+    : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
   document.body.dataset.state = "ready";
   if (!document.querySelector("[data-public-room][data-primary]")) surface.focus({preventScroll:true});
 }

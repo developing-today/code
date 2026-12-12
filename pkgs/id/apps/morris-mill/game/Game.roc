@@ -216,3 +216,10 @@ expect {
 }
 expect play("xsxwdxsxwdx").outcome == "A"
 expect restore("M1000000") == init(0)
+
+# Repeat the same pair of slides and their reversals six times.
+expect {
+    placed = play("xsxwdxssdxwxsaax")
+    tied = List.fold(List.repeat([20, 85, 28, 53], 6), placed, |m, cycle| List.fold(cycle, m, commit))
+    tied.outcome == "draw" and List.len(tied.moves) == 30 and restore(snapshot(tied)) == tied
+}

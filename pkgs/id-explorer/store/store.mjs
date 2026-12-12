@@ -147,6 +147,8 @@ function directoryAddress() {
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
+  $("#game-gallery").hidden=group!=="Games";
+  $("#game-gallery").href=withTarget("/try/player/?app=midway");
   $("#directory-reset").disabled = !group && !query;
   const rows = entries().filter(x=>(!group || category(x) === group) && matches(x,query))
     .sort((a,b)=>a.title.localeCompare(b.title));
