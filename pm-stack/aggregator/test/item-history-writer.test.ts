@@ -21,9 +21,9 @@ import { coverageSnapshot } from "../src/server-wiring.ts";
 import type { ProjectPoolItem } from "../src/model.ts";
 
 const REPO = "developing-today/code";
-const ANCHOR = "2026-10-05T00:00:00Z";
-const BOUNDARY = "2026-10-12T00:00:00Z"; // ANCHOR + 7 days
-const FETCHED = "2026-10-13T00:00:00Z";
+const ANCHOR = "2026-10-05T00:00:00.000Z";
+const BOUNDARY = "2026-10-12T00:00:00.000Z"; // ANCHOR + 7 days
+const FETCHED = "2026-10-13T00:00:00.000Z";
 
 function poolItem(number: number, partial: Partial<ProjectPoolItem> = {}): ProjectPoolItem {
   return {
@@ -68,22 +68,23 @@ describe("weeklyItemHistoryCutoff", () => {
 
   test("same week captures nothing", () => {
     const stored = snapshot(ANCHOR);
-    const next = nextCoverageSnapshot(stored, computeCoverage(null, [], new Date(FETCHED)));
+    const now = new Date("2026-10-08T00:00:00Z");
+    const next = nextCoverageSnapshot(stored, computeCoverage(null, [], now), now);
     expect(weeklyItemHistoryCutoff(stored, next)).toBeNull();
   });
 
   test("rotation captures the nominal week boundary, not now", () => {
     const stored = snapshot(ANCHOR);
     const now = new Date("2026-10-13T09:30:00Z");
-    const next = nextCoverageSnapshot(stored, computeCoverage(null, [], now));
+    const next = nextCoverageSnapshot(stored, computeCoverage(null, [], now), now);
     expect(next.anchorAt).toBe("2026-10-13T09:30:00.000Z");
     expect(weeklyItemHistoryCutoff(stored, next)).toBe(BOUNDARY);
   });
 
   test("rotation from a poisoned anchor falls back to the new anchor", () => {
     const stored = snapshot("2026-02-30T00:00:00Z");
-    const now = new Date("2026-10-13T09:30:00Z");
-    const next = nextCoverageSnapshot(stored, computeCoverage(null, [], now));
+    const now = new Date("2026-10-21T09:30:00Z");
+    const next = nextCoverageSnapshot(stored, computeCoverage(null, [], now), now);
     expect(weeklyItemHistoryCutoff(stored, next)).toBe(next.anchorAt);
   });
 });
