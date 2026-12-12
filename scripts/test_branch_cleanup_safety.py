@@ -6,7 +6,9 @@ Run: python3 -I -m unittest discover -s scripts -p 'test_branch_cleanup_safety.p
 """
 
 import json
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -164,6 +166,63 @@ class ConditionalDeleteTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.remote_sha(), updated_sha)
+
+    def test_workflow_aborts_at_open_pr_ceiling_without_deleting(self):
+        # Oracle: execute the workflow's actual shell body with a local origin
+        # and a capped mocked gh response; the candidate must survive, even
+        # though merged-PR evidence would otherwise make it eligible.
+        run_git("branch", "main", cwd=self.seed)
+        run_git("push", "origin", "main", cwd=self.seed)
+        (self.seed / "scripts").mkdir()
+        shutil.copy(SCRIPT, self.seed / "scripts" / SCRIPT.name)
+        fake_bin = self.root / "bin"
+        fake_bin.mkdir()
+        gh = fake_bin / "gh"
+        gh.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "if 'open' in sys.argv:\n"
+            "    if '--jq' in sys.argv:\n"
+            "        value = 'unrelated' if 'headRefName' in sys.argv[-1] else 'main'\n"
+            "        print('\\n'.join([value] * 1000))\n"
+            "    else:\n"
+            "        print(json.dumps([{'headRefName': 'unrelated', "
+            "'baseRefName': 'main'}] * 1000))\n"
+            "else:\n"
+            "    print('candidate\\t2000-01-01T00:00:00Z')\n",
+            encoding="utf-8",
+        )
+        gh.chmod(0o755)
+        workflow_text = WORKFLOW.read_text(encoding="utf-8")
+        body = workflow_text.split("        run: |\n", 1)[1]
+        shell = "\n".join(
+            line[10:] if line.startswith(" " * 10) else line
+            for line in body.splitlines()
+        )
+        env = dict(os.environ)
+        env.update(
+            PATH=str(fake_bin) + os.pathsep + env["PATH"],
+            DEFAULT_BRANCH="main",
+            EVENT_NAME="workflow_dispatch",
+            LIVE_VAR="",
+            DRY_RUN_INPUT="false",
+            INACTIVE_DAYS_INPUT="14",
+            GITHUB_STEP_SUMMARY=str(self.root / "summary.md"),
+        )
+
+        result = subprocess.run(
+            ["bash", "-c", shell],
+            cwd=self.seed,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ceiling", result.stderr)
+        self.assertNotIn("DELETED:", result.stdout)
+        self.assertEqual(self.remote_sha(), self.inspected_sha)
 
     def test_matching_remote_sha_can_be_deleted(self):
         # Oracle: an unchanged candidate is removable only when its remote
