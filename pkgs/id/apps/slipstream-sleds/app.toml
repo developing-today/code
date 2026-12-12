@@ -1,0 +1,21 @@
+[app]
+id = "slipstream-sleds"
+name = "Slipstream Sleds"
+version = "0.1.0"
+description = "A two-rider drafting race with simultaneous turns and contact-free overtakes."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/slipstream-sleds"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/slipstream-sleds-web.wasm"
+purity = "pure"
+permissions = []

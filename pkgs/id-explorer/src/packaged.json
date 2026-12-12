@@ -1524,6 +1524,21 @@
     "surface": "semantic"
   },
   {
+    "id": "slipstream-sleds",
+    "title": "Slipstream Sleds",
+    "version": "0.1.0",
+    "description": "A two-rider drafting race with simultaneous turns and contact-free overtakes.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen"
+  },
+  {
     "id": "space-invaders",
     "title": "Space Invaders",
     "version": "0.1.0",

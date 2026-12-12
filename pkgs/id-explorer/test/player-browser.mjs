@@ -249,6 +249,7 @@ async function exercise() {
     ["basalt-borough",["stair-01","step","down","stair-12","step","down","right"],
       r=>r.worker.depth===2 && r.worker.slot===1 && r.basalt_available===0 && r.clock===2],
     ["cells",["step"],r=>r.generation===1],
+    ["slipstream-sleds",["a","k"],r=>r.round===1 && r.distance_p1===1 && r.distance_p2===1],
     // A loose stitch expires on tick five. Restarting must clear the fallen state.
     ["cloud-cobbler",["stitch","wait","wait","wait","east"],r=>r.tick===5 && r.phase==="fallen"],
     ["cloud-cobbler",["east","reset","stitch","east","east","east"],r=>r.tick===4 && r.player_x===5 && r.phase==="complete"],
@@ -260,6 +261,10 @@ async function exercise() {
     await open(id);
     for (const key of keys) await page.tap('[data-key="'+key+'"]');
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
+    if (id === "slipstream-sleds") {
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" 360px viewport overflow");
+      assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.length===6 && nodes.every(n=>n.offsetHeight>=44)),id+" touch target size");
+    }
     console.log("Verified touch",id);
   }
   await open("jira");

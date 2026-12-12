@@ -70,6 +70,7 @@ const hints = {
   "light-trails":"WASD steers A. IJKL steers B.",
   "paddle-ball":"Use W/S for the left paddle and I/K for the right.",
   "trio-drop":"A/D move, W rotates, S descends and X drops.",
+  "slipstream-sleds":"Choose one action for each rider; the round resolves when both have chosen.",
 };
 const buttons = {
   "bricks":["a","d"], "paddle-ball":["w","s","i","k"],
@@ -78,6 +79,7 @@ const buttons = {
   "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
   "reversi":["23","32","45","54"], "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
+  "slipstream-sleds":["a","s","d","j","k","l"],
 
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
@@ -85,6 +87,7 @@ const touchLabels = {
   "bricks":["←","→"], "paddle-ball":["Left ↑","Left ↓","Right ↑","Right ↓"],
   "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →"],
   "trio-drop":["←","→","Rotate","↓","Drop"], "craps":["Pass","Don't pass","Roll"],
+  "slipstream-sleds":["P1 Coast","P1 Draft","P1 Boost","P2 Coast","P2 Draft","P2 Boost"],
 };
 const screenKeys = [...arrowNames,"Enter"," "];
 const controlLabels = {ArrowLeft:"←", ArrowUp:"↑", ArrowDown:"↓", ArrowRight:"→", " ":"Space"};
