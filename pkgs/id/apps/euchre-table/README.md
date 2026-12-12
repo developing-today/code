@@ -16,6 +16,8 @@ Four players share a 24-card deck. P1 partners with P3, and P2 partners with P4.
 | `b` | Let the computer choose one action for the current seat, even a human one |
 | `reset` | Return to the opening deal with one human and Normal opponents |
 
+The public browser player advances computer seats automatically and disables the `b` practice shortcut for ranked play. The development player and line host support single-step practice.
+
 Rank labels are 9, T (ten), J, Q, K and A. H and D are hearts and diamonds. C and S are clubs and spades. Brackets mark the selected card. In hotseat play the next person takes the device before pressing `x` to see their cards. The public table shows each play as a seat number and card, such as `1:9H`. The previous trick ends with the winning seat.
 
 ## Rules
@@ -28,7 +30,7 @@ Rank labels are 9, T (ten), J, Q, K and A. H and D are hearts and diamonds. C an
 
 ## Opponents and scores
 
-Easy selects the first legal card and bids by a fixed seat and upcard rule. Normal counts trump cards and plays high. Hard values bowers and outside aces, tries lone bids with strong hands, protects a winning partner and spends the cheapest winning card when following. All three use their own cards and the public table. You can use `b` repeatedly to watch a complete practice match.
+Easy selects the first legal card and bids by a fixed seat and upcard rule. Normal counts trump cards and plays high. Hard values bowers and outside aces, tries lone bids with strong hands, protects a winning partner and spends the cheapest winning card when following. All three use their own cards and the public table. In a practice host, use `b` repeatedly to watch a complete practice match.
 
 Records expose the score of each partnership under both partners' seat names. Outcome `p1` means P1 and P3 won, `p2` means P2 and P4 won. The shared score is the leading partnership's total. There are no draws.
 

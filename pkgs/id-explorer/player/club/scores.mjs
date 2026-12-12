@@ -325,7 +325,8 @@ export function mountScorebook({id,game,host,redraw,online}) {
     const nextLevel=levelOf(records);
     const result=records.app_result;
     const end=Boolean(result?.outcome && result.outcome!=="in_progress");
-    if (end!==finished || nextLevel!==level) {
+    const endChanged=end!==finished;
+    if (endChanged || nextLevel!==level) {
       level=nextLevel;
       finished=end;
       const changed=finished && recordBest(book,id,records);
@@ -338,7 +339,7 @@ export function mountScorebook({id,game,host,redraw,online}) {
         notice.textContent=(changed?"New personal best. ":"")+scores.map((s,i)=>"P"+(i+1)+" · "+s).join("   ")+(changed?" "+notice.textContent:"");
       }
     }
-    if (game.playhouse && (records.seat!==lastSeat || records.cpu!==lastCPU || level!==lastLevel || records.humans!==lastHumans || finished)) {
+    if (game.playhouse && (records.seat!==lastSeat || records.cpu!==lastCPU || level!==lastLevel || records.humans!==lastHumans || endChanged)) {
       lastSeat=records.seat;
       lastLevel=level;
       lastHumans=records.humans;
@@ -355,4 +356,3 @@ export function mountScorebook({id,game,host,redraw,online}) {
   resetOnline();
   return {style,sync};
 }
-

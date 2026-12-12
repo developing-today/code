@@ -174,8 +174,14 @@ function boards(scene,id,lines) {
     }
     if (target || source) {
       const focus=target?gold:t.light;
-      box(c,x-18,y-18,36,36,7,focus);
-      box(c,x-15,y-15,30,30,5,ink);
+      // Match Roc's (source) and [destination] even without color.
+      if (source) {
+        oval(c,x,y,18,18,focus);
+        oval(c,x,y,15,15,ink);
+      } else {
+        box(c,x-18,y-18,36,36,2,focus);
+        box(c,x-15,y-15,30,30,1,ink);
+      }
       if (target && owner<0) {
         if (drop) shape(c,gold,x-10,y-5,x+10,y-5,x,y+7);
         else star(c,x,y,12,gold);
@@ -359,7 +365,7 @@ function rally(scene,lines) {
         label(c,"!",x,y+1,17);
       } else if ("@AB".includes(tile)) {
         const pilot="@AB".indexOf(tile);
-        const color=pilot?seats[pilot]:gold;
+        const color=pilot?seats[pilot-1]:t.light;
         shape(c,color,x,y-15,x+18,y+12,x,y+7,x-18,y+12);
         for (const dx of [-11,11]) line(c,x+dx,y+10,x+dx,y+14,4,t.light);
         if (pilot) {
@@ -436,7 +442,7 @@ function coral(scene,lines) {
       }
       label(c,"D",39,y,18,ink);
     }
-    label(c,name,89,y,i?18:14,turn?gold:white,52);
+    label(c,turn?name+">":name,89,y,i?18:14,turn?gold:white,52);
     for (const [j,face] of hand.entries()) {
       card(scene,261+pitch*(j-(hand.length-1)/2),y,Math.min(38,pitch-2),43,face);
     }
@@ -490,7 +496,8 @@ function euchre(scene,lines) {
   line(c,24,163,456,163,2,t.rim);
   const hand=[...rack.matchAll(/(\[?)([9TJQKA][SHDC])/g)];
   if (!hand.length) {
-    for (const x of [212,240,268]) card(scene,x,222,48,68,"??");
+    card(scene,240,210,48,64,"??");
+    label(c,"Hand hidden",240,264,17,t.light);
   }
   for (const [i,[,mark,face]] of hand.entries()) {
     card(scene,240+(i-(hand.length-1)/2)*71,mark?217:227,58,78,face,!!mark);
@@ -572,7 +579,7 @@ function harbor(scene,lines) {
     label(c,"Sealed bids",240,264,17,t.light);
   }
   if (hand==="empty") label(c,"All cargo auctioned",240,180,22,t.light);
-  const step=Math.min(57,448/bids.length);
+  const step=Math.min(57,448/Math.max(1,bids.length));
   for (const [j,[,mark,rank]] of bids.entries()) {
     const x=240+(j-(bids.length-1)/2)*step, y=mark?205:221;
     box(c,x-step/2+2,y-35,step-4,70,6,mark?gold:white);

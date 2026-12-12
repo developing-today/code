@@ -482,17 +482,33 @@ expect {
     and play(solo, "bbb").count == 0 and play(solo, "bbb").odd + play(solo, "bbb").even == 1
 }
 
+# Oracle: each seat holds exactly one card in this last trick. JD beats
+# AH in hearts, JH beats JD and the fourth player must follow hearts.
+expect {
+    fresh = init(51)
+    endgame = {
+        ..fresh, humans: 4, stage: "play", maker: 3, trump: 0, odd: 2, even: 2,
+        p1: 9, pile: [24, 0, 0, 0, 0, 13, 0, 0, 0, 0, 12, 0, 0, 0, 0, 4, 0, 0, 0, 0],
+    }
+    left = play(endgame, "xxx")
+    right = play(left, "xx")
+    won = play(right, "xx")
+    left.taker == 2 and right.taker == 3 and right.count == 3
+    and won.outcome == "p1" and won.p1 == 10 and won.p2 == 0
+    and won.last == " 1:AH 2:JD 3:JH 4:9H > P3"
+}
+
 # Oracle: partnership scoring and game-ending awards.
 expect {
     start = init(0)
     made = { ..start, maker: 1, odd: 3, even: 2, taker: 1 }
     swept = { ..made, odd: 5, even: 0 }
     loner = { ..swept, sleeping: 3, p1: 9 }
-    set = { ..swept, maker: 2, sleeping: 4 }
+    failed = { ..swept, maker: 2, sleeping: 4 }
     lost = { ..made, even: 3, odd: 2, p2: 8, taker: 2 }
     settle(made).p1 == 1 and settle(made).dealer == 1 and settle(swept).p1 == 2
     and settle(loner).p1 == 13 and settle(loner).outcome == "p1"
-    and settle(set).p1 == 2 and settle(lost).outcome == "p2"
+    and settle(failed).p1 == 2 and settle(lost).outcome == "p2"
     and Str.contains(records(settle(lost)), "\"p4\":10")
 }
 expect {
@@ -509,6 +525,11 @@ expect {
     and card_bot({ ..hard, taker: 3 }) == 0 and commit(hard, 4) == hard
 }
 expect play(init(42), "uvuvuvuvvv?c") == init(42)
+expect {
+    passed = play(init(0), "uuuxzxzxzxz")
+    snapshot(passed) == "EU100000042019999" and restore("EU100000042019999") == passed
+    and passed.stage == "name" and rack(passed) == "Hand -" and !cpu(passed)
+}
 expect restore("EU10000002200?") == init(0) and restore("EU10000001201") == init(0)
 expect restore("EU100000112509") == init(0) and restore("wrong") == init(0)
 expect {
