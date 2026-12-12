@@ -172,7 +172,15 @@ a client restart within one process, without persisting a private key.
 The example is temporary. Each replica owns separate files. Signed
 revision references travel over loopback Iroh. A local fixture copies
 missing content blobs between directories and verifies each reference
-before showing the bytes. The printed byte count covers those copies only.
+before showing the bytes. The blob count covers those copies only.
+
+The separate dialer totals add the Iroh QUIC UDP payload counters just
+before closing each returned exchange. The notebook sums snapshots across
+a restart. Totals include handshake traffic, retransmissions and probes
+on those connections. They exclude failed dials, connection close, packet
+headers outside UDP payloads and the independent blob copies. A clean
+probe can transfer zero events while still sending and receiving bytes.
+
 The pending counts describe locally authored events awaiting each replica,
 not delivery of blob bytes or acceptance by a world.
 
