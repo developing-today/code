@@ -83,6 +83,16 @@ class CypherTests(unittest.TestCase):
             self.assertEqual(session.mock_calls, [])
         self.assertFalse(self.path.exists())
 
+    def test_malformed_collection_and_session_fail_closed(self):
+        # Oracle (BE757): malformed collection/session raise ValueError
+        # before filesystem or database activity, never AttributeError.
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                cypher_export.export(bad, self.path)
+            with self.assertRaises(ValueError):
+                cypher_export.import_bundle(bad, self.path)
+        self.assertFalse(self.path.exists())
+
     def test_bounded_private_output(self):
         with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
             cypher_export.export(self.graph, self.path)

@@ -69,6 +69,8 @@ def export(collection, path):
     if not isinstance(text, str) or not text or "\0" in text:
         raise ValueError("expected a non-empty bundle path")
     root = Path(text)
+    if not callable(getattr(collection, "objects", None)):
+        raise ValueError("expected a collection with objects")
     objects = collection.objects()
     inventory(objects)
     root.mkdir(mode=0o700)

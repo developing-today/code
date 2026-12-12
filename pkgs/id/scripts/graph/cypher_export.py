@@ -54,6 +54,8 @@ def _bundle_path(path):
 def export(collection, path):
     """Create a new private bundle. User data never appears in query text."""
     root = _bundle_path(path)
+    if not callable(getattr(collection, "objects", None)):
+        raise ValueError("expected a collection with objects")
     objects = collection.objects()
     inventory(objects)
     root.mkdir(mode=0o700)
@@ -109,6 +111,9 @@ def import_bundle(session, path):
     Schema creation is separate. The data phases share one transaction.
     Use a single writer in a fresh database or an existing ID-only projection.
     """
+    if not callable(getattr(session, "run", None)) \
+            or not callable(getattr(session, "execute_write", None)):
+        raise ValueError("expected a session with run/execute_write")
     rows = read_rows(path)
     session.run(SCHEMA).consume()
 
