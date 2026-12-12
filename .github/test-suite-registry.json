@@ -1443,7 +1443,7 @@
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "update-nixpkgs-inputs-contract / Run drain-wrapper credential fallback tests (#5222) + Run github-backup freshness/r2/rehost argument contract tests (#17724)",
         "state": "active",
-        "dispatchable": false
+        "dispatchable": true
       },
       "status": "mapped",
       "related_issues": [5222, 17724, 18026],
