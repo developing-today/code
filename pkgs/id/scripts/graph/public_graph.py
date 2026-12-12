@@ -103,7 +103,11 @@ def fetch(endpoint, params):
         raise ValueError("expected a trusted HTTPS graph API URL without credentials or query")
     if not isinstance(params, dict) or len(params) > MAX_PARAMS or not all(
             isinstance(key, str) and len(key) <= MAX_PARAM_KEY
-            and key.strip() and _encodable(key)
+            # Exact spelling (#23714): padded/internal-space/control
+            # keys are silently ignored server-side, never sent.
+            and key and all(not char.isspace() and char.isprintable()
+                            for char in key)
+            and _encodable(key)
             and ((isinstance(value, str) and len(value) <= MAX_PARAM_VALUE
                   and _encodable(value))
                  or (type(value) is int and -MAX_PARAM_INT <= value <= MAX_PARAM_INT))

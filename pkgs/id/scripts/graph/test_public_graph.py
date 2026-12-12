@@ -156,6 +156,16 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(client.fetch(client.PUBLIC, params), b"ok")
             opener.return_value.open.assert_called_once()
 
+    def test_fetch_refuses_misshapen_param_keys_before_network(self):
+        # Oracle (#23714): padded, internal-space and control/NUL param
+        # keys fail closed before any network work, never sent as
+        # silently-ignored lookalike keys.
+        with patch("public_graph.build_opener") as opener:
+            for key in (" room", "room ", "ro om", "ro\x00om", "room\x01"):
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    client.fetch(client.PUBLIC, {key: "chat"})
+            opener.assert_not_called()
+
     def test_surrogates_and_malformed_argv_refused(self):
         # Oracle: unencodable text fails closed with ValueError before
         # network/file work; malformed argv is a usage error, never a
