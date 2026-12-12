@@ -117,5 +117,58 @@ class ProcessBoundaryTests(unittest.TestCase):
         self.assertNotIn("\nRESULT", out)
 
 
+class CleanupWaitTests(unittest.TestCase):
+    """stop/quit must bound the post-kill wait and never mask/hang."""
+
+    def fake_proc(self, wait_side_effect):
+        import subprocess as sp
+        calls = []
+
+        class Proc:
+            pid = 4242
+            def poll(self):
+                return None
+            def terminate(self):
+                calls.append("terminate")
+            def kill(self):
+                calls.append("kill")
+            def wait(self, timeout=None):
+                calls.append(("wait", timeout))
+                effect = wait_side_effect.pop(0)
+                if isinstance(effect, BaseException):
+                    raise effect
+                return effect
+        return Proc(), calls
+
+    def test_host_stop_bounds_post_kill_wait(self):
+        import subprocess as sp
+        host = object.__new__(bg.Host)
+        host.proc, calls = self.fake_proc(
+            [sp.TimeoutExpired("serve", 15), sp.TimeoutExpired("serve", 5)])
+        host.stop()  # must return, not hang or raise
+        self.assertEqual(calls, ["terminate", ("wait", 15), "kill",
+                                 ("wait", 5)])
+
+    def test_player_quit_bounds_wait_and_closes_transcript(self):
+        import subprocess as sp
+        player = object.__new__(bg.Player)
+        player.name = "ann"
+        player.proc, calls = self.fake_proc(
+            [sp.TimeoutExpired("join", 20), sp.TimeoutExpired("join", 5)])
+        closed = []
+        player.transcript = type("T", (), {
+            "close": lambda self: closed.append(True)})()
+        player.send = lambda line: calls.append(("send", line))
+        player.quit()
+        self.assertEqual(closed, [True])
+        self.assertIn(("wait", 5), calls)
+
+    def test_choose_validates_side_before_board(self):
+        with self.assertRaisesRegex(ValueError, "side must be"):
+            bg.ck_choose("bad-board", "green")
+        with self.assertRaisesRegex(ValueError, "side must be"):
+            bg.ck_choose(START, None)
+
+
 if __name__ == "__main__":
     unittest.main()

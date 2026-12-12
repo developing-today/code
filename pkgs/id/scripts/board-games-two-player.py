@@ -242,12 +242,32 @@ class Host:
 
     def stop(self) -> None:
         if self.proc.poll() is None:
-            self.proc.terminate()
+            try:
+                self.proc.terminate()
+            except OSError:
+                pass
             try:
                 self.proc.wait(timeout=15)
             except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
+                _reap(self.proc, "serve")
+            except OSError:
+                pass
+
+
+def _reap(proc, what: str) -> None:
+    """Kill `proc` and wait boundedly. Cleanup runs in finally paths:
+    it must neither hang forever on an unkillable process (no RESULT
+    line would ever print) nor raise over the original failure."""
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        log(f"  {what} did not exit within 5s of kill; continuing")
+    except OSError:
+        pass
 
 
 class Player:
@@ -383,14 +403,19 @@ class Player:
         )
 
     def quit(self) -> None:
-        if self.proc.poll() is None:
+        try:
+            if self.proc.poll() is None:
+                try:
+                    self.send("/quit")
+                    self.proc.wait(timeout=20)
+                except (Failure, subprocess.TimeoutExpired,
+                        BrokenPipeError, OSError):
+                    _reap(self.proc, f"{self.name} join")
+        finally:
             try:
-                self.send("/quit")
-                self.proc.wait(timeout=20)
-            except (Failure, subprocess.TimeoutExpired, BrokenPipeError):
-                self.proc.kill()
-                self.proc.wait()
-        self.transcript.close()
+                self.transcript.close()
+            except OSError:
+                pass
 
 
 # --- cursor paths ---------------------------------------------------------------
@@ -544,6 +569,10 @@ def ck_apply(board: str, move: tuple[int, list[int]]) -> str:
 
 def ck_choose(board: str, side: str) -> tuple[int, list[int]]:
     """Red plays to win quickly; black feeds pieces, so games end fast."""
+    # Validate side before deriving `other` from it or touching the
+    # board, like the other ck_* helpers validate their arguments.
+    if side not in ("red", "black"):
+        raise ValueError(f"side must be 'red' or 'black', got {side!r}")
     other = "black" if side == "red" else "red"
 
     def score(move):
