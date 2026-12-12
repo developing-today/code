@@ -2,6 +2,9 @@ import lib.Line
 import lib.RocJson
 import lib.Ui
 
+title = "Lending Desk"
+app_id = "lending"
+
 Equipment : { code : Str, name : Str }
 Borrower : { code : Str, name : Str }
 Loan : { equipment_code : Str, borrower_code : Str }
@@ -70,35 +73,199 @@ active_loan_count = |model, equipment_code| List.len(active_for(model, equipment
 equipment_exists : Model, Str -> Bool
 equipment_exists = |model, code| List.len(List.keep_if(model.equipment, |item| item.code == code)) > 0
 
+borrower_exists : Model, Str -> Bool
+borrower_exists = |model, code| List.len(List.keep_if(model.borrowers, |borrower| borrower.code == code)) > 0
+
+equipment_name : Model, Str -> Str
+equipment_name = |model, code| {
+    matches = List.keep_if(model.equipment, |item| item.code == code)
+    match List.get(matches, 0) {
+        Ok(item) => item.name
+        Err(_) => "Unknown equipment"
+    }
+}
+
+borrower_name : Model, Str -> Str
+borrower_name = |model, code| {
+    matches = List.keep_if(model.borrowers, |borrower| borrower.code == code)
+    match List.get(matches, 0) {
+        Ok(borrower) => borrower.name
+        Err(_) => "Unknown borrower"
+    }
+}
+
 available : Model, Str -> Bool
 available = |model, equipment_code| equipment_exists(model, equipment_code) and active_loan_count(model, equipment_code) == 0
 
 checkout_item : Model, Str, Str -> Model
-checkout_item = |model, _equipment_code, _borrower_code| model
+checkout_item = |model, equipment_code, borrower_code| {
+    if !equipment_exists(model, equipment_code) {
+        { ..model, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.False, message: "ERR unknown equipment code" }
+    } else if !borrower_exists(model, borrower_code) {
+        { ..model, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.False, message: "ERR unknown borrower code" }
+    } else if !available(model, equipment_code) {
+        { ..model, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.False, message: "ERR ${equipment_code} is already on loan" }
+    } else {
+        loan = { equipment_code, borrower_code }
+        { ..model, loans: List.append(model.loans, loan), equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.True, message: "CHECKED OUT ${equipment_code} (${equipment_name(model, equipment_code)}) to ${borrower_code} (${borrower_name(model, borrower_code)})" }
+    }
+}
 
 return_item : Model, Str, Str -> Model
-return_item = |model, _equipment_code, _borrower_code| model
+return_item = |model, equipment_code, borrower_code| {
+    if !equipment_exists(model, equipment_code) {
+        { ..model, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.False, message: "ERR unknown equipment code" }
+    } else if !borrower_exists(model, borrower_code) {
+        { ..model, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.False, message: "ERR unknown borrower code" }
+    } else {
+        loans = active_for(model, equipment_code)
+        match List.get(loans, 0) {
+            Err(_) => { ..model, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.False, message: "ERR ${equipment_code} is already available" }
+            Ok(loan) => if loan.borrower_code != borrower_code {
+                { ..model, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.False, message: "ERR borrower code does not match the active sample loan" }
+            } else {
+                remaining = List.keep_if(model.loans, |existing| existing.equipment_code != equipment_code)
+                { ..model, loans: remaining, equipment_input: equipment_code, borrower_input: borrower_code, ok: Bool.True, message: "RETURNED ${equipment_code} (${equipment_name(model, equipment_code)})" }
+            }
+        }
+    }
+}
 
 update : Model, U64, Str -> Model
-update = |model, _pid, _raw| model
+update = |model, _pid, raw| {
+    if List.len(Str.to_utf8(raw)) > 160 {
+        { ..model, ok: Bool.False, message: "ERR command too long" }
+    } else {
+        match RocJson.decode(raw) {
+            Ok(doc) => apply_form_event(model, doc)
+            Err(_) => update_line(model, raw)
+        }
+    }
+}
+
+apply_form_event : Model, RocJson -> Model
+apply_form_event = |model, doc| {
+    action = json_str_or(doc, "action_id", "")
+    kind = json_str_or(doc, "kind", "")
+    values = json_value_or(doc, "values")
+    equipment_code = json_str_or(values, "equipment", "")
+    borrower_code = json_str_or(values, "borrower", "")
+    if action == "checkout" or kind == "checkout" {
+        checkout_item(model, equipment_code, borrower_code)
+    } else if action == "return" or kind == "return" {
+        return_item(model, equipment_code, borrower_code)
+    } else if action == "reset" or kind == "reset" {
+        init(0)
+    } else if action == "list" or kind == "list" {
+        { ..model, ok: Bool.True, message: "Availability refreshed." }
+    } else {
+        model
+    }
+}
 
 update_line : Model, Str -> Model
-update_line = |model, _raw| model
+update_line = |model, raw| {
+    text = Str.trim(Line.sanitize(raw))
+    words = List.keep_if(Str.split_on(text, " "), |word| word != "")
+    command = word_at(words, 0)
+    equipment_code = word_at(words, 1)
+    borrower_code = word_at(words, 2)
+    if command == "checkout" and List.len(words) == 3 {
+        checkout_item(model, equipment_code, borrower_code)
+    } else if command == "return" and List.len(words) == 3 {
+        return_item(model, equipment_code, borrower_code)
+    } else if command == "list" and List.len(words) == 1 {
+        { ..model, ok: Bool.True, message: "Availability list refreshed." }
+    } else if command == "example" and List.len(words) == 1 {
+        checkout_item(model, "DRILL-01", "BORROWER-ALICE")
+    } else if command == "reset" and List.len(words) == 1 {
+        init(0)
+    } else if command == "" {
+        model
+    } else {
+        { ..model, ok: Bool.False, message: "ERR usage: checkout <equipment-code> <borrower-code> | return <equipment-code> <borrower-code> | list | reset" }
+    }
+}
+
+word_at : List(Str), U64 -> Str
+word_at = |words, index| List.get(words, index) ?? ""
+
+json_str_or : RocJson, Str, Str -> Str
+json_str_or = |doc, key, fallback| match RocJson.get(doc, key) {
+    Ok(value) => match RocJson.as_string(value) {
+        Ok(text) => text
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_value_or : RocJson, Str -> RocJson
+json_value_or = |doc, key| match RocJson.get(doc, key) {
+    Ok(value) => value
+    Err(_) => RocJson.Null
+}
 
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |_model, _width, _height| "{}"
+layout = |model, _width, _height| {
+    equipment_rows = List.map(model.equipment, |item| Ui.text(availability_line(model, item)))
+    lending_form = Ui.form("lending", [
+        Ui.field("text", "Equipment code", "equipment", model.equipment_input),
+        Ui.field("text", "Borrower code", "borrower", model.borrower_input),
+        Ui.button("checkout", "Check out"),
+        Ui.button("return", "Return"),
+    ])
+    body = List.concat([
+        Ui.heading(1.U8, title),
+        Ui.text("Sample borrower codes: BORROWER-ALICE and BORROWER-BOB."),
+        Ui.text("Codes identify synthetic examples; they do not grant authority."),
+    ], List.concat(equipment_rows, [lending_form, Ui.text(model.message)]))
+    Ui.render_json(Ui.doc(title, Ui.document([Ui.page(title, body)]), [
+        Ui.action("list", "list", "Refresh availability"),
+        Ui.action("reset", "reset", "Reset sample loans"),
+    ]))
+}
 
 stdio_view : Model -> Str
-stdio_view = |_model| ""
+stdio_view = |model| {
+    rows = List.map(model.equipment, |item| availability_line(model, item))
+    Line.format_lines(List.concat([title], List.append(rows, [model.message])))
+}
+
+availability_line : Model, Equipment -> Str
+availability_line = |model, item| {
+    loans = active_for(model, item.code)
+    match List.get(loans, 0) {
+        Ok(loan) => "${item.code} · ${item.name} · on loan to ${loan.borrower_code}"
+        Err(_) => "${item.code} · ${item.name} · available"
+    }
+}
 
 wants : Model -> Str
 wants = |_model| "{}"
 
 records : Model -> Str
-records = |_model| match RocJson.encode(RocJson.Object([])) {
+records = |model| match RocJson.encode(RocJson.Object([
+    { key: "app_id", value: RocJson.String(app_id) },
+    { key: "message", value: RocJson.String(model.message) },
+    { key: "ok", value: RocJson.Bool(model.ok) },
+    { key: "active_loan_count", value: RocJson.Number(U64.to_str(List.len(model.loans))) },
+    { key: "equipment", value: RocJson.Array(List.map(model.equipment, |item| {
+        loan = active_for(model, item.code)
+        borrower = match List.get(loan, 0) {
+            Ok(active) => RocJson.String(active.borrower_code)
+            Err(_) => RocJson.Null
+        }
+        RocJson.Object([
+            { key: "code", value: RocJson.String(item.code) },
+            { key: "name", value: RocJson.String(item.name) },
+            { key: "available", value: RocJson.Bool(List.is_empty(loan)) },
+            { key: "borrower_code", value: borrower },
+        ])
+    })) },
+])) {
     Ok(text) => text
     Err(_) => "{}"
 }
@@ -109,17 +276,48 @@ snapshot = |_model| ""
 restore : Str -> Model
 restore = |_text| init(0)
 
+form_event : Str, Str, Str -> Str
+form_event = |action, equipment_code, borrower_code| match RocJson.encode(RocJson.Object([
+    { key: "action_id", value: RocJson.String(action) },
+    { key: "kind", value: RocJson.String(action) },
+    { key: "values", value: RocJson.Object([
+        { key: "equipment", value: RocJson.String(equipment_code) },
+        { key: "borrower", value: RocJson.String(borrower_code) },
+    ]) },
+])) {
+    Ok(json) => json
+    Err(_) => "{}"
+}
+
 ## Oracle: one equipment code has at most one active loan; returning that
 ## exact loan from the second presenter makes the same equipment available.
 expect {
     initial = init(0)
-    checked_out = checkout_item(initial, "DRILL-01", "BORROWER-ALICE")
-    retried = checkout_item(checked_out, "DRILL-01", "BORROWER-ALICE")
-    returned = return_item(retried, "DRILL-01", "BORROWER-ALICE")
+    checked_out = update_line(initial, "checkout DRILL-01 BORROWER-ALICE")
+    retried = update(checked_out, 1, form_event("checkout", "DRILL-01", "BORROWER-ALICE"))
+    returned = update(retried, 1, form_event("return", "DRILL-01", "BORROWER-ALICE"))
     active_loan_count(checked_out, "DRILL-01") == 1
     and active_loan_count(retried, "DRILL-01") == 1
     and active_loan_count(returned, "DRILL-01") == 0
     and available(initial, "DRILL-01")
     and !available(checked_out, "DRILL-01")
     and available(returned, "DRILL-01")
+    and Str.contains(records(checked_out), "\"available\":false")
+    and Str.contains(view(checked_out), "on loan to BORROWER-ALICE")
+    and Str.contains(stdio_view(returned), "DRILL-01 · Cordless drill · available")
+}
+
+## Oracle: unknown typed codes and mismatched returns cannot change availability.
+expect {
+    initial = init(0)
+    unknown_item = checkout_item(initial, "DRILL-99", "BORROWER-ALICE")
+    unknown_borrower = checkout_item(initial, "DRILL-01", "BORROWER-UNKNOWN")
+    checked_out = checkout_item(initial, "DRILL-01", "BORROWER-ALICE")
+    wrong_return = return_item(checked_out, "DRILL-01", "BORROWER-BOB")
+    !unknown_item.ok
+    and available(unknown_item, "DRILL-01")
+    and !unknown_borrower.ok
+    and available(unknown_borrower, "DRILL-01")
+    and !wrong_return.ok
+    and !available(wrong_return, "DRILL-01")
 }
