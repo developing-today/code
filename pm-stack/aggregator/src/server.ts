@@ -2118,7 +2118,7 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     );
   }
 
-  return notFoundResponse(path);
+  return notFoundResponse(path, prov());
 }
 
 /**
@@ -2140,7 +2140,13 @@ async function fetchHandler(req: Request, remoteAddress?: string): Promise<Respo
     res = await dashboardResponseWithinDeadline(req, () => handler(req, remoteAddress));
   } catch (err) {
     console.error(`aggregator: handler failed for ${req.method} ${req.url}:`, err);
-    res = errorBoundaryResponse(new URL(req.url).pathname, err);
+    let boundaryProv: ReturnType<typeof source.provenance> | undefined;
+    try {
+      boundaryProv = source.provenance();
+    } catch {
+      boundaryProv = undefined;
+    }
+    res = errorBoundaryResponse(new URL(req.url).pathname, err, boundaryProv);
   }
   if (req.method === "GET") {
     const route = manifestRouteFor(new URL(req.url).pathname);

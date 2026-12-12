@@ -7,36 +7,63 @@
 // (Bun.serve turns that into an unstyled connection-level failure
 // with no render-health record).
 //
-// Bodies follow the server's existing fragment style: the bare
-// <h1> + muted-paragraph shape the #1186 program 404 already renders.
+// #23528: page responses render through layout() (stylesheet/nav)
+// like every other page — the #23455/#23518 treatment for the
+// program/service/item 404s. Callers pass provenance when they have
+// it; without it (or if layout rendering itself fails) the bare
+// fragment is the fallback, so the error boundary never throws.
 // This module is deliberately free of server state so it is
 // unit-testable without booting a server (the path-segment.ts
 // precedent).
 
-import { esc } from "./render.ts";
+import { esc } from "./esc.ts";
+import type { Provenance } from "./model.ts";
+import { layout } from "./render-core.ts";
 
 export function isApiPath(path: string): boolean {
   return path.startsWith("/api/");
 }
 
+function pageResponse(
+  title: string,
+  fragment: string,
+  status: number,
+  provenance?: Provenance,
+): Response {
+  let body = fragment;
+  if (provenance) {
+    try {
+      body = layout(title, fragment, provenance, "/");
+    } catch {
+      body = fragment;
+    }
+  }
+  return new Response(body, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+}
+
 /** The consistent not-found response: styled HTML 404 for page
  *  routes, JSON 404 for /api routes. */
-export function notFoundResponse(path: string): Response {
+export function notFoundResponse(path: string, provenance?: Provenance): Response {
   if (isApiPath(path)) {
     return new Response(JSON.stringify({ error: "not found", path }, null, 2), {
       status: 404,
       headers: { "content-type": "application/json; charset=utf-8" },
     });
   }
-  return new Response(`<h1>Not found</h1><p class="muted">no page at <code>${esc(path)}</code></p>`, {
-    status: 404,
-    headers: { "content-type": "text/html; charset=utf-8" },
-  });
+  return pageResponse(
+    "Not found",
+    `<h1>Not found</h1><p class="muted">no page at <code>${esc(path)}</code></p>`,
+    404,
+    provenance,
+  );
 }
 
 /** The top-level error boundary's response for a handler throw:
  *  JSON 500 for /api routes, a styled 500 page for page routes. */
-export function errorBoundaryResponse(path: string, err: unknown): Response {
+export function errorBoundaryResponse(path: string, err: unknown, provenance?: Provenance): Response {
   if (isApiPath(path)) {
     const message = err instanceof Error ? err.message : String(err);
     return new Response(JSON.stringify({ error: `internal error: ${message}` }, null, 2), {
@@ -44,8 +71,10 @@ export function errorBoundaryResponse(path: string, err: unknown): Response {
       headers: { "content-type": "application/json; charset=utf-8" },
     });
   }
-  return new Response(
+  return pageResponse(
+    "Something went wrong",
     `<h1>Something went wrong</h1><p class="muted">this page failed to render — the failure is recorded, and other pages are unaffected. <a href="/health">health</a></p>`,
-    { status: 500, headers: { "content-type": "text/html; charset=utf-8" } },
+    500,
+    provenance,
   );
 }
