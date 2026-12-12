@@ -297,6 +297,9 @@ test.describe("Offline service worker", () => {
         await registration.update();
         await changed;
       });
+      // Controller handoff can precede completion of activate's waitUntil
+      // work (Chromium). All cache assertions still run after activation.
+      await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated");
       const after = await cacheNames(page);
       expect(after).toContain(shellCacheName(to));
       expect(after).not.toContain(shellCacheName(from));
