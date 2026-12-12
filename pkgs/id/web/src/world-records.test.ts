@@ -208,6 +208,11 @@ describe("world page records fetch (#1458)", () => {
     expect(Object.hasOwn(renderedString, "__proto__")).toBe(true);
     expect(renderedString["__proto__"]).toBe("string-value");
     expect(Object.getPrototypeOf(renderedString)).toBe(Object.prototype);
+
+    // Do not leak the prototype-key fixture into later cases that share
+    // this joined page and its snapshot-backed records object.
+    q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    socket.deliver({ type: "records", records: {}, next_after: null });
   });
 
   it("rejects malformed snapshots without partial state changes and accepts the next valid snapshot", () => {
