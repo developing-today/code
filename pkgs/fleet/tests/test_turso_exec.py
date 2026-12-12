@@ -101,12 +101,39 @@ class TursoExecD1RouteTest(unittest.TestCase):
                     ),
                 ) as request,
                 patch("subprocess.run") as subprocess_run,
+                contextlib.redirect_stderr(io.StringIO()),
             ):
-                with self.assertRaises(ValueError):
-                    TURSO_EXEC.main()
+                result = TURSO_EXEC.main()
 
+            self.assertEqual(result, 1)
             request.assert_not_called()
             subprocess_run.assert_not_called()
+
+    def test_other_database_keeps_the_existing_turso_platform_route(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sql_file = self.make_sql_file(directory)
+            calls = []
+
+            def fake_req(method, url, token, body=None, **kwargs):
+                calls.append((method, url, token, body, kwargs))
+                if "api.turso.tech/" in url:
+                    return 200, json.dumps({"jwt": "legacy-database-token"})
+                return 200, self.pipeline_reply()
+
+            env = {"HOME": directory}
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(sys, "argv", ["turso-exec.py", "other-db", str(sql_file)]),
+                patch.object(TURSO_EXEC, "req", side_effect=fake_req),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                TURSO_EXEC.main()
+
+            self.assertIn("https://api.turso.tech/v1/organizations/dezren39/databases/other-db/auth/tokens", calls[0][1])
+            self.assertEqual(
+                calls[1][1],
+                "https://other-db-dezren39.aws-us-east-1.turso.io/v2/pipeline",
+            )
 
     def test_unaccounted_argument_fails_before_file_or_network_io(self):
         with tempfile.TemporaryDirectory() as directory:
