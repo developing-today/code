@@ -67,6 +67,23 @@
     "surface": "semantic"
   },
   {
+    "id": "bellhop-peak",
+    "title": "Bellhop Peak",
+    "version": "0.1.0",
+    "description": "Climb a tower in timed jumps. Aim before takeoff, brake in the air and land at the next checkpoint.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "bill-split",
     "title": "Bill Split",
     "version": "0.1.0",
@@ -559,6 +576,21 @@
     "surface": "semantic"
   },
   {
+    "id": "emberhold",
+    "title": "Emberhold",
+    "version": "0.1.0",
+    "description": "Dig ore, assign farmers, forge defenses and grow enough food to keep a mountain settlement alive.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "farkle",
     "title": "Farkle",
     "version": "0.1.0",
@@ -569,6 +601,21 @@
       "Web",
       "roc-world",
       "roc-web-wasm"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "faultline",
+    "title": "Faultline",
+    "version": "0.1.0",
+    "description": "Dig through shifting seams and bring three stranded miners back to the lift before the air runs out.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
     ],
     "surface": "text"
   },
@@ -1409,6 +1456,23 @@
     "surface": "semantic"
   },
   {
+    "id": "switchback",
+    "title": "Switchback",
+    "version": "0.1.0",
+    "description": "Race a ribbon of road over the void. Line up jumps, collect stars and choose when to shift gears.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "telnet-viewer",
     "title": "Telnet Viewer",
     "version": "0.1.0",
@@ -1469,6 +1533,23 @@
       "roc-gemini",
       "roc-telnet",
       "roc-ssh"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "tide-lines",
+    "title": "Tide Lines",
+    "version": "0.1.0",
+    "description": "Drift a row or anchor a stone to line up a winning chain. Take turns on one screen or reserve seats.",
+    "service": false,
+    "permissions": [
+      "players"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
     ],
     "surface": "text"
   },

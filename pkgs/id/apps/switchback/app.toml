@@ -1,0 +1,21 @@
+[app]
+id = "switchback"
+name = "Switchback"
+version = "0.1.0"
+description = "Race a ribbon of road over the void. Line up jumps, collect stars and choose when to shift gears."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/switchback"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/switchback-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]
