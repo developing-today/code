@@ -38,11 +38,11 @@ WebGPU standardizes modern explicit GPU compute and render pipelines across Vulk
 
 ## 3. Comparative Summary
 
-| Approach | Zoom Sharpness | Small-Text Clarity (1x DPI) | CPU Path Cost | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| CPU Raster + Atlas (Skia/tiny-skia) | Re-rasterize per scale | Excellent (hinted) | High on complex scenes | Headless tests, low-spec fallback |
-| MSDF Glyph/Icon Atlas | Crisp corners at any zoom | Good on HiDPI, softer on 1x | Very low (quads) | Infinite-canvas labels and vector icons |
-| Compute-Shader 2D (Vello / WebGPU) | Analytic at any zoom | High (analytic AA) | Very low (scene encoding) | Rich vector canvases, native + WebGPU UI |
+| Approach                            | Zoom Sharpness            | Small-Text Clarity (1x DPI) | CPU Path Cost             | Best Fit in ID                           |
+| ----------------------------------- | ------------------------- | --------------------------- | ------------------------- | ---------------------------------------- |
+| CPU Raster + Atlas (Skia/tiny-skia) | Re-rasterize per scale    | Excellent (hinted)          | High on complex scenes    | Headless tests, low-spec fallback        |
+| MSDF Glyph/Icon Atlas               | Crisp corners at any zoom | Good on HiDPI, softer on 1x | Very low (quads)          | Infinite-canvas labels and vector icons  |
+| Compute-Shader 2D (Vello / WebGPU)  | Analytic at any zoom      | High (analytic AA)          | Very low (scene encoding) | Rich vector canvases, native + WebGPU UI |
 
 ## 4. Design Takeaways for ID
 

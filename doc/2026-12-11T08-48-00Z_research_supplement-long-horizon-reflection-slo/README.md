@@ -41,13 +41,13 @@ The **Google SRE Book** (source S1) and **SRE Workbook** (source S2) codified ho
 
 ## 4. Extracted ideas — mapping to ID
 
-| Precedent mechanism | Track H §3 horizon | Verdict for ID |
-| --- | --- | --- |
-| SRE Error Budget freeze policy | 3-month & 1-year horizons | **Steal** mechanical feature-vs-reliability gate tied to §1/§3 SLOs |
-| Multi-window multi-burn-rate SLO alerts | 1-year community hub ops | **Steal** low-noise alerting for Shapes 3 & 4 hubs |
-| Quarterly evacuation/graduation Game Days | 2-year ecosystem maturity | **Steal** recurring live drills of §2.4 Shape 4 -> 3 -> 1 evacuation |
-| OpenTelemetry standard signals | All 4 horizons | **Adopt** standard metric/trace names for cross-host benchmark comparability |
-| Immutable ADR supersession ledger | 2-year & 5-year durability | **Steal** explicit `Accepted`/`Superseded` links across `doc/` records |
+| Precedent mechanism                       | Track H §3 horizon         | Verdict for ID                                                               |
+| ----------------------------------------- | -------------------------- | ---------------------------------------------------------------------------- |
+| SRE Error Budget freeze policy            | 3-month & 1-year horizons  | **Steal** mechanical feature-vs-reliability gate tied to §1/§3 SLOs          |
+| Multi-window multi-burn-rate SLO alerts   | 1-year community hub ops   | **Steal** low-noise alerting for Shapes 3 & 4 hubs                           |
+| Quarterly evacuation/graduation Game Days | 2-year ecosystem maturity  | **Steal** recurring live drills of §2.4 Shape 4 -> 3 -> 1 evacuation         |
+| OpenTelemetry standard signals            | All 4 horizons             | **Adopt** standard metric/trace names for cross-host benchmark comparability |
+| Immutable ADR supersession ledger         | 2-year & 5-year durability | **Steal** explicit `Accepted`/`Superseded` links across `doc/` records       |
 
 ## 5. Annotations on the frozen Track H record
 

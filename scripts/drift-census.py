@@ -498,9 +498,7 @@ def collect_cloudflare(
             if running != pin and running != "unreadable"
             else None
         )
-        rows.append(
-            evaluate("cloudflare", worker, pin, running, lag, window_s, [], [])
-        )
+        rows.append(evaluate("cloudflare", worker, pin, running, lag, window_s, [], []))
     return rows
 
 

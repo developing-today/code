@@ -154,7 +154,11 @@ describe("the edge's run: GitHub through REST", () => {
     const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
     let binary = "";
     for (const byte of der) binary += String.fromCharCode(byte);
-    const pem = ["-----BEGIN PRIVATE KEY-----", ...(btoa(binary).match(/.{1,64}/g) ?? []), "-----END PRIVATE KEY-----"].join("\n");
+    const pem = [
+      "-----BEGIN PRIVATE KEY-----",
+      ...(btoa(binary).match(/.{1,64}/g) ?? []),
+      "-----END PRIVATE KEY-----",
+    ].join("\n");
     const calls: { url: string; method: string; authorization?: string }[] = [];
     const fetchMock = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -162,12 +166,18 @@ describe("the edge's run: GitHub through REST", () => {
       const headers = new Headers(init?.headers);
       calls.push({ url, method, authorization: headers.get("authorization") ?? undefined });
       if (url.includes("/access_tokens")) {
-        return new Response(JSON.stringify({ token: "installation-token", expires_at: new Date(Date.now() + 3600_000).toISOString() }), {
-          status: 201,
-          headers: { "content-type": "application/json" },
-        });
+        return new Response(
+          JSON.stringify({ token: "installation-token", expires_at: new Date(Date.now() + 3600_000).toISOString() }),
+          {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          },
+        );
       }
-      return new Response(JSON.stringify([{ number: 1 }]), { status: 200, headers: { "content-type": "application/json" } });
+      return new Response(JSON.stringify([{ number: 1 }]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
     }) as typeof fetch;
     const run = edgeRun(
       directConfig(edgeConfig),
@@ -189,7 +199,8 @@ describe("the edge's run: GitHub through REST", () => {
     expect(mintRequests[0].url).toBe("https://api.github.com/app/installations/9000002/access_tokens");
     const jwt = mintRequests[0].authorization?.replace(/^Bearer /, "").split(".");
     expect(jwt).toHaveLength(3);
-    const decodeUrl = (part: string) => Uint8Array.from(atob(part.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    const decodeUrl = (part: string) =>
+      Uint8Array.from(atob(part.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
     expect(
       await crypto.subtle.verify(
         "RSASSA-PKCS1-v1_5",

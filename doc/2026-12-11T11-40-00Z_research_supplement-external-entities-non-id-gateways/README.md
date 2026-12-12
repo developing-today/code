@@ -32,16 +32,16 @@ External agents interacting over plain HTTP cannot rely on stateful in-memory OC
 
 ## 5. Gateway comparison matrix
 
-| Non-ID Client Class | Primary Standard(s) | Auth / Capability Binding | Concurrency & Retry Primitive | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **CLI / Automation Agent** | RFC 9110 + RFC 9421 + RFC 9457 | Per-request HTTP Message Signature over attenuated cap token | `ETag` + `If-Match` / `If-None-Match` | S1, S2, S3 |
-| **Fediverse Server** | W3C ActivityPub + RFC 9421 | Actor key signature + bridge-scoped write capability | Activity `id` deduplication in Inbox | S2, S4 |
-| **Plain Web Browser / Pod Tool** | Solid Protocol + RFC 9110 | Scoped capability session + content negotiation | Conditional `PUT`/`PATCH` + `ETag` | S1, S5 |
+| Non-ID Client Class              | Primary Standard(s)            | Auth / Capability Binding                                    | Concurrency & Retry Primitive         | Source     |
+| :------------------------------- | :----------------------------- | :----------------------------------------------------------- | :------------------------------------ | :--------- |
+| **CLI / Automation Agent**       | RFC 9110 + RFC 9421 + RFC 9457 | Per-request HTTP Message Signature over attenuated cap token | `ETag` + `If-Match` / `If-None-Match` | S1, S2, S3 |
+| **Fediverse Server**             | W3C ActivityPub + RFC 9421     | Actor key signature + bridge-scoped write capability         | Activity `id` deduplication in Inbox  | S2, S4     |
+| **Plain Web Browser / Pod Tool** | Solid Protocol + RFC 9110      | Scoped capability session + content negotiation              | Conditional `PUT`/`PATCH` + `ETag`    | S1, S5     |
 
 ## 6. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** IETF RFC 9110 — *HTTP Semantics*: <https://datatracker.ietf.org/doc/html/rfc9110>
-- **S2:** IETF RFC 9421 — *HTTP Message Signatures*: <https://datatracker.ietf.org/doc/html/rfc9421>
-- **S3:** IETF RFC 9457 — *Problem Details for HTTP APIs*: <https://datatracker.ietf.org/doc/html/rfc9457>
-- **S4:** W3C Recommendation — *ActivityPub*: <https://www.w3.org/TR/activitypub/>
-- **S5:** Solid Project — *Solid Protocol Specification*: <https://solidproject.org/TR/protocol>
+- **S1:** IETF RFC 9110 — _HTTP Semantics_: <https://datatracker.ietf.org/doc/html/rfc9110>
+- **S2:** IETF RFC 9421 — _HTTP Message Signatures_: <https://datatracker.ietf.org/doc/html/rfc9421>
+- **S3:** IETF RFC 9457 — _Problem Details for HTTP APIs_: <https://datatracker.ietf.org/doc/html/rfc9457>
+- **S4:** W3C Recommendation — _ActivityPub_: <https://www.w3.org/TR/activitypub/>
+- **S5:** Solid Project — _Solid Protocol Specification_: <https://solidproject.org/TR/protocol>

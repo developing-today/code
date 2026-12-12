@@ -18,6 +18,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -281,6 +282,24 @@ class ReadyTests(Fixture):
         self.assertEqual(output["held"], [])
         self.assertEqual(output["ready"], ["C001", "C003", "C004"])
 
+    def test_running_hint_keeps_its_file_sharing_peer_out_of_wave_1(self):
+        self.set_concept("C002", type="hint", status="running")
+        self.depend(edge("C004", "shares-files-with", "C002"))
+        output = self.ready()
+        self.assertEqual(
+            output["excluded"],
+            {
+                "C002": [
+                    "status running",
+                    "type hint: waits for a note or a human answer",
+                ]
+            },
+        )
+        self.assertEqual(output["running"], ["C002"])
+        # C004 shares files with the running hint: never wave-1 ready.
+        self.assertEqual(output["ready"], ["C001", "C003"])
+        self.assertEqual(output["waves"], [["C001", "C003"], ["C004"]])
+
     def test_open_leases_exclude_their_concept_until_they_expire(self):
         owner = "worker-{} 2026-10-22T10:00:00Z 2026-10-22T10:20:00Z S2 research"
         self.lock(f"C001@{self.package.name}", owner.format("a"))
@@ -328,12 +347,8 @@ class ReadyTests(Fixture):
         self.assertEqual(
             output["excluded"],
             {
-                "C001": [
-                    "lease C001.lock held by worker-a until 2026-10-22T10:20:00Z"
-                ],
-                "C002": [
-                    "lease C002.lock held by worker-b until 2026-10-22T10:20:00Z"
-                ],
+                "C001": ["lease C001.lock held by worker-a until 2026-10-22T10:20:00Z"],
+                "C002": ["lease C002.lock held by worker-b until 2026-10-22T10:20:00Z"],
             },
         )
         self.assertEqual(output["ready"], ["C003", "C004"])
@@ -343,6 +358,19 @@ class ReadyTests(Fixture):
         output = self.ready()
         self.assertEqual(list(output["excluded"]), ["C004"])
         self.assertIn("held by a new holder", output["excluded"]["C004"][0])
+
+    def test_torn_owner_with_a_fresh_write_counts_as_open(self):
+        path = self.lock(f"C001@{self.package.name}")
+        # A renewal caught mid-rewrite: the owner file is torn, but freshly written.
+        (path / "owner").write_text(
+            "worker-a 2026-10-22T10:00:00Z", encoding="utf-8"
+        )
+        # Renewal rewrites the owner in place, so the lock directory stays old.
+        old = time.time() - 3600
+        os.utime(path, (old, old))
+        output = self.ready(now="2026-10-22T10:19:59Z")
+        self.assertEqual(list(output["excluded"]), ["C001"])
+        self.assertIn("held by a new holder", output["excluded"]["C001"][0])
 
 
 class ReceiptTests(Fixture):

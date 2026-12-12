@@ -14,28 +14,49 @@ import { openTenantDb } from "../src/tenant-store/sqlite.ts";
 const NOW = "2026-12-11T12:00:00.000Z";
 const event = { cron: "fixture", scheduledTime: Date.parse(NOW) };
 function central(jurisdiction: string | null): D1DatabaseLike {
-  return { prepare(query) {
-    expect(query).toContain("binding.status = 'active'");
-    return { bind(...params) {
-      expect(params).toEqual(["authoritative-binding"]);
-      return this;
-    }, async all<T>() {
-      return { success: true, results: (jurisdiction ? [{ jurisdiction }] : []) as T[] };
-    } };
-  } };
+  return {
+    prepare(query) {
+      expect(query).toContain("binding.status = 'active'");
+      return {
+        bind(...params) {
+          expect(params).toEqual(["authoritative-binding"]);
+          return this;
+        },
+        async all<T>() {
+          return { success: true, results: (jurisdiction ? [{ jurisdiction }] : []) as T[] };
+        },
+      };
+    },
+  };
 }
 function configuration(calls: string[]) {
   return {
     bindingId: "authoritative-binding",
-    async tokens() { calls.push("token"); return "fixture-token"; },
+    async tokens() {
+      calls.push("token");
+      return "fixture-token";
+    },
     async fetchFn() {
       calls.push("fetch");
-      return Response.json({ data: { node: { title: "Fixture", number: 1,
-        url: "https://github.com/orgs/example/projects/1", fields: { nodes: [] }, views: { nodes: [] },
-        items: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } });
+      return Response.json({
+        data: {
+          node: {
+            title: "Fixture",
+            number: 1,
+            url: "https://github.com/orgs/example/projects/1",
+            fields: { nodes: [] },
+            views: { nodes: [] },
+            items: { totalCount: 0, pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] },
+          },
+        },
+      });
     },
     ingestDoFor: () => new IngestDO(new MemoryIngestStorage()),
-    boardDoFor: () => ({ async snapshotLanded() { calls.push("notified"); } }),
+    boardDoFor: () => ({
+      async snapshotLanded() {
+        calls.push("notified");
+      },
+    }),
     now: () => NOW,
   };
 }
@@ -46,8 +67,13 @@ function sqliteD1(sql: ReturnType<typeof openTenantDb>["sql"]): D1AtomicDatabase
     prepare(query) {
       const entry = { query, params: [] as readonly AsyncSqlValue[] };
       const statement: D1PreparedStatementLike = {
-        bind(...params) { entry.params = params; return statement; },
-        async all<T>() { return { success: true, results: sql.all<T>(entry.query, entry.params) }; },
+        bind(...params) {
+          entry.params = params;
+          return statement;
+        },
+        async all<T>() {
+          return { success: true, results: sql.all<T>(entry.query, entry.params) };
+        },
       };
       entries.set(statement, entry);
       return statement;
@@ -71,14 +97,36 @@ for (const jurisdiction of ["us", "eu", "fedramp"]) {
   test(`explicit hosted configuration selects only central ${jurisdiction} registry`, async () => {
     const calls: string[] = [];
     const selected: D1AtomicDatabaseLike = {
-      prepare() { calls.push("registry"); return { bind() { return this; }, async all<T>() { return { success: true, results: [] as T[] }; } }; },
-      async batch() { throw new Error("empty registry must not write"); },
+      prepare() {
+        calls.push("registry");
+        return {
+          bind() {
+            return this;
+          },
+          async all<T>() {
+            return { success: true, results: [] as T[] };
+          },
+        };
+      },
+      async batch() {
+        throw new Error("empty registry must not write");
+      },
     };
-    const poison: D1AtomicDatabaseLike = { prepare() { throw new Error("wrong jurisdiction"); }, async batch() { throw new Error("wrong jurisdiction"); } };
-    const report = await run({ TENANCY_DB: central(jurisdiction), HOSTED_COLLECTOR_CONFIG: configuration(calls),
+    const poison: D1AtomicDatabaseLike = {
+      prepare() {
+        throw new Error("wrong jurisdiction");
+      },
+      async batch() {
+        throw new Error("wrong jurisdiction");
+      },
+    };
+    const report = await run({
+      TENANCY_DB: central(jurisdiction),
+      HOSTED_COLLECTOR_CONFIG: configuration(calls),
       PM_TENANT_US_D1: jurisdiction === "us" ? selected : poison,
       PM_TENANT_EU_D1: jurisdiction === "eu" ? selected : poison,
-      PM_TENANT_FEDRAMP_D1: jurisdiction === "fedramp" ? selected : poison });
+      PM_TENANT_FEDRAMP_D1: jurisdiction === "fedramp" ? selected : poison,
+    });
     expect(report.landedBoardIds).toEqual([]);
     expect(calls).toEqual(["registry"]);
   });
@@ -86,7 +134,12 @@ for (const jurisdiction of ["us", "eu", "fedramp"]) {
 
 test("invalid hosted configurations fail before external collector activity", async () => {
   const calls: string[] = [];
-  const poison = { prepare() { calls.push("registry"); throw new Error("must not read"); } };
+  const poison = {
+    prepare() {
+      calls.push("registry");
+      throw new Error("must not read");
+    },
+  };
   const config = configuration(calls);
   for (const env of [
     { HOSTED_COLLECTOR_CONFIG: { ...config, bindingId: " " } },
@@ -99,7 +152,8 @@ test("invalid hosted configurations fail before external collector activity", as
     { TENANCY_DB: central("us"), HOSTED_COLLECTOR_CONFIG: config },
     { TENANCY_DB: central("us"), HOSTED_COLLECTOR_CONFIG: config, PM_TENANT_US_D1: poison },
     { HOSTED_COLLECTOR: {}, HOSTED_COLLECTOR_CONFIG: config },
-  ]) await expect(run(env)).rejects.toThrow();
+  ])
+    await expect(run(env)).rejects.toThrow();
   expect(calls).toEqual([]);
 });
 
@@ -108,20 +162,32 @@ test("scheduled D1 composition lands the selected registry atomically before not
   const calls: string[] = [];
   try {
     applyMigrations(handle.sql, await tenantStoreMigrations(), () => NOW);
-    handle.sql.run(`INSERT INTO pm_boards (board_id, org, number, node_id, url, role, sibling_order, title, recorded_at)
-      VALUES ('fixture', 'example', 1, 'PVT_fixture', 'https://github.com/orgs/example/projects/1', 'project', 0, 'Fixture', ?)`, [NOW]);
+    handle.sql.run(
+      `INSERT INTO pm_boards (board_id, org, number, node_id, url, role, sibling_order, title, recorded_at)
+      VALUES ('fixture', 'example', 1, 'PVT_fixture', 'https://github.com/orgs/example/projects/1', 'project', 0, 'Fixture', ?)`,
+      [NOW],
+    );
     const ingest = new IngestDO(new MemoryIngestStorage());
     let entered!: () => void;
     let release!: () => void;
-    const pendingBatch = new Promise<void>((resolve) => { entered = resolve; });
-    const commitGate = new Promise<void>((resolve) => { release = resolve; });
+    const pendingBatch = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const commitGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const statements = new Map<D1PreparedStatementLike, { query: string; params: readonly AsyncSqlValue[] }>();
     const binding: D1AtomicDatabaseLike = {
       prepare(query) {
         const entry = { query, params: [] as readonly AsyncSqlValue[] };
         const statement: D1PreparedStatementLike = {
-          bind(...params) { entry.params = params; return statement; },
-          async all<T>() { return { success: true, results: handle.sql.all<T>(query, entry.params) }; },
+          bind(...params) {
+            entry.params = params;
+            return statement;
+          },
+          async all<T>() {
+            return { success: true, results: handle.sql.all<T>(query, entry.params) };
+          },
         };
         statements.set(statement, entry);
         return statement;
@@ -130,17 +196,22 @@ test("scheduled D1 composition lands the selected registry atomically before not
         expect(calls).toEqual(["token", "fetch"]);
         entered();
         await commitGate;
-        const results = handle.sql.transaction(() => prepared.map((statement) => {
-          const entry = statements.get(statement)!;
-          handle.sql.run(entry.query, entry.params);
-          return { success: true };
-        }));
+        const results = handle.sql.transaction(() =>
+          prepared.map((statement) => {
+            const entry = statements.get(statement)!;
+            handle.sql.run(entry.query, entry.params);
+            return { success: true };
+          }),
+        );
         calls.push("committed");
         return results;
       },
     };
-    const running = run({ TENANCY_DB: central("eu"), PM_TENANT_EU_D1: binding,
-      HOSTED_COLLECTOR_CONFIG: { ...configuration(calls), ingestDoFor: () => ingest } });
+    const running = run({
+      TENANCY_DB: central("eu"),
+      PM_TENANT_EU_D1: binding,
+      HOSTED_COLLECTOR_CONFIG: { ...configuration(calls), ingestDoFor: () => ingest },
+    });
     await pendingBatch;
     expect((await ingest.state()).lastSnapshotId).toBeNull();
     expect(calls).toEqual(["token", "fetch"]);
@@ -152,7 +223,9 @@ test("scheduled D1 composition lands the selected registry atomically before not
     expect(report.failedBoardIds).toEqual([]);
     expect(handle.sql.all("SELECT board_id FROM pm_snapshots")).toEqual([{ board_id: "fixture" }]);
     expect(calls).toEqual(["token", "fetch", "committed", "notified"]);
-  } finally { handle.db.close(); }
+  } finally {
+    handle.db.close();
+  }
 });
 
 test("scheduled hosted composition captures configured events in the active jurisdiction D1", async () => {
@@ -162,8 +235,13 @@ test("scheduled hosted composition captures configured events in the active juri
     prepare(query) {
       const entry = { query, params: [] as readonly AsyncSqlValue[] };
       const statement: D1PreparedStatementLike = {
-        bind(...params) { entry.params = params; return statement; },
-        async all<T>() { return { success: true, results: [] as T[] }; },
+        bind(...params) {
+          entry.params = params;
+          return statement;
+        },
+        async all<T>() {
+          return { success: true, results: [] as T[] };
+        },
       };
       statementRows.push(entry);
       return statement;
@@ -177,8 +255,12 @@ test("scheduled hosted composition captures configured events in the active juri
     },
   };
   const poison: D1AtomicDatabaseLike = {
-    prepare() { throw new Error("wrong jurisdiction store"); },
-    async batch() { throw new Error("wrong jurisdiction store"); },
+    prepare() {
+      throw new Error("wrong jurisdiction store");
+    },
+    async batch() {
+      throw new Error("wrong jurisdiction store");
+    },
   };
   const config = {
     ...configuration(calls),
@@ -247,7 +329,10 @@ test("scheduled capture serves its selected-tenant snapshot with freshness while
     expect(calls).toEqual(["events-fetch:https://aggregator.test/api/events.json"]);
 
     const selectedRows = selectedHandle.sql.all<{
-      snapshot_id: string; generated_at: string; source: string; events_json: string;
+      snapshot_id: string;
+      generated_at: string;
+      source: string;
+      events_json: string;
     }>("SELECT snapshot_id, generated_at, source, events_json FROM pm_events_snapshots");
     expect(selectedRows).toHaveLength(1);
     expect(otherHandle.sql.all("SELECT snapshot_id FROM pm_events_snapshots")).toEqual([]);
@@ -269,9 +354,11 @@ test("scheduled capture serves its selected-tenant snapshot with freshness while
 
 test("configured events capture refuses a collector without the selected tenant D1 store", async () => {
   const calls: string[] = [];
-  await expect(run({
-    HOSTED_COLLECTOR: {},
-    PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json",
-  })).rejects.toThrow("hosted events capture requires the jurisdiction-selected D1 composition");
+  await expect(
+    run({
+      HOSTED_COLLECTOR: {},
+      PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json",
+    }),
+  ).rejects.toThrow("hosted events capture requires the jurisdiction-selected D1 composition");
   expect(calls).toEqual([]);
 });

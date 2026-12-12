@@ -73,7 +73,7 @@ The modules fall into families:
 
 `world_limits` holds `RuntimeLimits` and the `SandboxLimits` / `NativeLimits` vocabulary. Serve-side defaults that reach these types are literal: `--world-fuel` defaults to 10000000 units, `--world-memory-mib` to 16, and `--world-message-kib` to 1024 (see [serve and publications](../reference/cli-serve.md)).
 
-On the guest side, the Roc client library for the same catalog is `RocCap`, one of the six modules the shared platform package exposes (`Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`). `RocCap` keeps a session with request ids `r0`, `r1`, and so on, and provides `issue`, `attach`, `requests`, and `route`, plus request builders: `chat_request` (`chat.say`), `now_request` (`time.now`), `players_request` (`players.list`), `world_request` (`world.info`), `history_request` (`chat.history`), `records_request` (`records.read`), `schedule_at_request`, and `schedule_cancel_request`. The wire form is defined in [Guest apps and shells as consumers](guests-and-shells.md).
+On the guest side, the Roc client library for the same catalog is `RocCap`, one of the nine modules the shared platform package exposes (`Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`). `RocCap` keeps a session with request ids `r0`, `r1`, and so on, and provides `issue`, `attach`, `requests`, and `route`, plus request builders: `chat_request` (`chat.say`), `now_request` (`time.now`), `players_request` (`players.list`), `world_request` (`world.info`), `history_request` (`chat.history`), `records_request` (`records.read`), `schedule_at_request`, and `schedule_cancel_request`. The wire form is defined in [Guest apps and shells as consumers](guests-and-shells.md).
 
 ### Features and dependents
 

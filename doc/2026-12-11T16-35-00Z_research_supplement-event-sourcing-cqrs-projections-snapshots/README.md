@@ -27,7 +27,7 @@ Event Sourcing records every state transition as an immutable, append-only fact 
 Production event stores such as EventStoreDB and Marten treat projections as resumable stream consumers backed by explicit checkpoints (see [EventStoreDB Documentation](https://developers.eventstore.com/) and [Marten Event Store Documentation](https://martendb.io/events/)).
 
 - **Atomic checkpointing**: Storing the last processed stream sequence/offset in the same local transaction as the projection's materialized rows makes crash recovery strictly idempotent (exactly-once fold semantics).
-- **Upcasting over history mutation**: Because historical events are immutable, schema evolution is handled by pure *upcaster* functions that transform older event versions (`v1`) into the current in-memory representation (`v2`) during fold, preserving cryptographic hashes of the original log.
+- **Upcasting over history mutation**: Because historical events are immutable, schema evolution is handled by pure _upcaster_ functions that transform older event versions (`v1`) into the current in-memory representation (`v2`) during fold, preserving cryptographic hashes of the original log.
 
 ### 2.3 Versioned Snapshots and Blue-Green Rebuilds (H30)
 
@@ -37,11 +37,11 @@ Replaying millions of events from offset zero on cold start is prohibitive. Snap
 
 ## 3. Comparative Summary
 
-| Pattern | Consistency Guarantee | Schema Evolution Strategy | Failure Recovery | Role in ID |
-| --- | --- | --- | --- | --- |
-| Inline Synchronous Fold | Read-your-writes | Upcasters in fold loop | Atomic DB tx with journal | Small local directory / metadata tables |
-| Async Checkpointed Projection | Eventual (tracked by frontier) | Versioned shadow rebuild | Resume from last checkpoint | Full-text search, heavy graph views |
-| Versioned Snapshot Cache | Exact at `(version, seq)` | Bump `projection_version` | Drop and replay from log | Fast workspace cold start |
+| Pattern                       | Consistency Guarantee          | Schema Evolution Strategy | Failure Recovery            | Role in ID                              |
+| ----------------------------- | ------------------------------ | ------------------------- | --------------------------- | --------------------------------------- |
+| Inline Synchronous Fold       | Read-your-writes               | Upcasters in fold loop    | Atomic DB tx with journal   | Small local directory / metadata tables |
+| Async Checkpointed Projection | Eventual (tracked by frontier) | Versioned shadow rebuild  | Resume from last checkpoint | Full-text search, heavy graph views     |
+| Versioned Snapshot Cache      | Exact at `(version, seq)`      | Bump `projection_version` | Drop and replay from log    | Fast workspace cold start               |
 
 ## 4. Design Takeaways for ID
 

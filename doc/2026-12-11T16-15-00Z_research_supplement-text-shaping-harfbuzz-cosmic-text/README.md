@@ -38,12 +38,12 @@ Correct multilingual wrapping and cursor movement require two Unicode Standard A
 
 ## 3. Comparative Summary
 
-| Layer / Crate | Scope | Implementation | Strengths | Primary Trade-Off |
-| --- | --- | --- | --- | --- |
-| HarfBuzz | Glyph shaping (`GSUB`/`GPOS`) | C++ (or `rustybuzz` port) | Complete OpenType + complex scripts | Does not handle line wrapping or font fallback |
-| `cosmic-text` | End-to-end shaping + layout + raster | Pure Rust | Batteries-included buffer and font fallback | Tighter coupling between buffer and layout cache |
-| `parley` | Rich-text layout engine | Pure Rust | Renderer-agnostic, inline boxes, rich styles | Requires pairing with separate rasterizer/renderer |
-| UAX #9 & #14 | BiDi + line-break specifications | Standard algorithms | Correct multilingual selection and wrapping | Adds split-highlight and visual-vs-logical caret complexity |
+| Layer / Crate | Scope                                | Implementation            | Strengths                                    | Primary Trade-Off                                           |
+| ------------- | ------------------------------------ | ------------------------- | -------------------------------------------- | ----------------------------------------------------------- |
+| HarfBuzz      | Glyph shaping (`GSUB`/`GPOS`)        | C++ (or `rustybuzz` port) | Complete OpenType + complex scripts          | Does not handle line wrapping or font fallback              |
+| `cosmic-text` | End-to-end shaping + layout + raster | Pure Rust                 | Batteries-included buffer and font fallback  | Tighter coupling between buffer and layout cache            |
+| `parley`      | Rich-text layout engine              | Pure Rust                 | Renderer-agnostic, inline boxes, rich styles | Requires pairing with separate rasterizer/renderer          |
+| UAX #9 & #14  | BiDi + line-break specifications     | Standard algorithms       | Correct multilingual selection and wrapping  | Adds split-highlight and visual-vs-logical caret complexity |
 
 ## 4. Design Takeaways for ID
 

@@ -470,6 +470,37 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertIn("'summary' must be a string", result.stderr)
         self.assertEqual(self.snapshot(), before)
 
+    def test_outline_concept_type_is_preserved(self):
+        outline = self.outline()
+        outline["concepts"][0]["type"] = "hint"
+        outline["concepts"][1]["type"] = "constraint"
+        package = self.init(outline=outline)
+        state = self.state(package)
+        self.assertEqual(state["concepts"][0]["type"], "hint")
+        self.assertEqual(state["concepts"][1]["type"], "constraint")
+        self.check(package)
+
+    def test_outline_concept_type_must_be_a_known_type(self):
+        outline = self.outline()
+        outline["concepts"][0]["type"] = "mystery"
+        before = self.snapshot()
+        result = self.init(outline=outline, ok=False)
+        self.assertIn("outline.json", result.stderr)
+        self.assertIn(
+            "'type' must be one of topic, hint, constraint, directive",
+            result.stderr,
+        )
+        self.assertEqual(self.snapshot(), before)
+
+    def test_outline_concept_type_must_be_a_string(self):
+        outline = self.outline()
+        outline["concepts"][0]["type"] = 42
+        before = self.snapshot()
+        result = self.init(outline=outline, ok=False)
+        self.assertIn("outline.json", result.stderr)
+        self.assertIn("'type' must be one of", result.stderr)
+        self.assertEqual(self.snapshot(), before)
+
     def test_existing_package_collision_never_overwrites_completed_intake(self):
         self.init()
         before = self.snapshot()

@@ -55,13 +55,13 @@ Track B §6 proposes that apps declare semantic needs (`durability`, `query_patt
 
 ## 5. Extracted ideas — mapping to ID
 
-| Precedent mechanism | Track B counterpart | Verdict for ID |
-| --- | --- | --- |
-| Falcor `$ref` / `$atom` / `$expires` | §3 (`IDEA-0445` / `#7612`) | **Adapt** with bounded range caps and zero-leak unauthorized-path elision |
-| JetStream pull consumers & `MaxAckPending` | §1.2 streaming store port | **Steal** credit/pull backpressure as a mandatory streaming-port invariant |
-| SQLite WAL bounded read transactions | §1.2 local-first hub store | **Steal** explicit read-tx timeouts + periodic `TRUNCATE` checkpoint policy |
-| Parquet + Iceberg field-ID schema evolution | §1.2 cold analytic archive | **Steal** numeric field IDs and background small-file compaction targets |
-| Fail-closed `StorageClass` binding | §6 `id.storage-needs/v1` | **Adapt** fail-closed operator binding with pre-flight shortfall reporting |
+| Precedent mechanism                         | Track B counterpart        | Verdict for ID                                                              |
+| ------------------------------------------- | -------------------------- | --------------------------------------------------------------------------- |
+| Falcor `$ref` / `$atom` / `$expires`        | §3 (`IDEA-0445` / `#7612`) | **Adapt** with bounded range caps and zero-leak unauthorized-path elision   |
+| JetStream pull consumers & `MaxAckPending`  | §1.2 streaming store port  | **Steal** credit/pull backpressure as a mandatory streaming-port invariant  |
+| SQLite WAL bounded read transactions        | §1.2 local-first hub store | **Steal** explicit read-tx timeouts + periodic `TRUNCATE` checkpoint policy |
+| Parquet + Iceberg field-ID schema evolution | §1.2 cold analytic archive | **Steal** numeric field IDs and background small-file compaction targets    |
+| Fail-closed `StorageClass` binding          | §6 `id.storage-needs/v1`   | **Adapt** fail-closed operator binding with pre-flight shortfall reporting  |
 
 ## 6. Annotations on the frozen Track B record
 
