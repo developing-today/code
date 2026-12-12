@@ -93,4 +93,29 @@ expect_pass "list with CRLF line endings"
 grep -q "3 checks" "$TMP/out"
 echo "pass: CRLF list counts 3 distinct checks"
 
+# 7. Argument contract (#23721): extra/empty/non-regular list-file and a
+# non-regular ID_FLAKE_CHECKS_FILE are usage errors (exit 2), never a
+# silent default or a FIFO hang.
+run_guard_args() { RC=0; ID_FLAKE_CHECKS_FILE="$FIXTURE" bash "$GUARD" "$@" >"$TMP/out" 2>&1 || RC=$?; }
+run_guard_args "$TMP/control.txt" extra; [ "$RC" -eq 2 ] || { echo "FAIL: extra arg exit $RC" >&2; exit 1; }
+run_guard_args ""; [ "$RC" -eq 2 ] || { echo "FAIL: empty arg exit $RC" >&2; exit 1; }
+run_guard_args "$TMP"; [ "$RC" -eq 2 ] || { echo "FAIL: directory list exit $RC" >&2; exit 1; }
+mkfifo "$TMP/list.fifo"
+run_guard_args "$TMP/list.fifo"; [ "$RC" -eq 2 ] || { echo "FAIL: FIFO list exit $RC" >&2; exit 1; }
+RC=0; ID_FLAKE_CHECKS_FILE="$TMP/list.fifo" bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 2 ] || { echo "FAIL: FIFO fixture exit $RC" >&2; exit 1; }
+echo "pass: bad arguments refused with exit 2"
+
+# 8. Vacuous pass (#23747): empty flake set + empty list, and
+# only-excluded flake set + empty list, must fail — never certify a
+# zero-check PR gate.
+: >"$TMP/empty.txt"
+RC=0; ID_FLAKE_CHECKS_FILE="$TMP/empty.txt" bash "$GUARD" "$TMP/empty.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -ne 0 ] || { echo "FAIL: empty/empty passed vacuously" >&2; exit 1; }
+grep -q "empty PR gate" "$TMP/out"
+printf 'default\ntest\n' >"$TMP/only-excluded.txt"
+RC=0; ID_FLAKE_CHECKS_FILE="$TMP/only-excluded.txt" bash "$GUARD" "$TMP/empty.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -ne 0 ] || { echo "FAIL: only-excluded/empty passed vacuously" >&2; exit 1; }
+echo "pass: vacuous empty gate refused"
+
 echo "check-id-pr-checks.test.sh: all contract tests passed"

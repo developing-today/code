@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 15,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -159,6 +159,30 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.scripts.board-games-two-player",
+      "paths": ["pkgs/id/scripts/test_board_games_two_player.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_board_games_two_player.py -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); run on demand via Fleet. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
+    },
+    {
+      "id": "id.scripts.parity-generators",
+      "paths": ["pkgs/id/scripts/test_parity_generators.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_parity_generators.py -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); run on demand via Fleet. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
+    },
+    {
+      "id": "id.scripts.variant-features",
+      "paths": ["pkgs/id/scripts/variant-features-test.sh"],
+      "invocation": "bash pkgs/id/scripts/variant-features-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); run on demand via Fleet."
     },
     {
       "id": "id.scripts.preservation-fixture",
@@ -4729,6 +4753,7 @@
         "pkgs/id/crates/id-core/tests/legacy_hash_vectors.rs",
         "pkgs/id/crates/id-core/tests/location_ref.rs",
         "pkgs/id/crates/id-core/tests/namespace_definition.rs",
+        "pkgs/id/crates/id-core/tests/namespace_binding.rs",
         "pkgs/id/crates/id-core/tests/numeric_order_prop.rs",
         "pkgs/id/crates/id-core/tests/numeric_value_prop.rs",
         "pkgs/id/crates/id-core/tests/signed_envelope_identity.rs",

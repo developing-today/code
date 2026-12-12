@@ -130,6 +130,49 @@ expect_exit usage-invalid-now 2 --runs-json "$TMP/stall.json" --now not-a-timest
 expect_exit usage-duplicate-option 2 --runs-json "$TMP/stall.json" --runs-json "$TMP/idle.json"
 expect_exit input-missing-file 1 --runs-json "$TMP/missing.json"
 
+# Misshapen input is a named parse error, never a traceback or a hang:
+# a FIFO is refused before opening, malformed/naive/numeric created_at
+# and non-object run entries are rejected with exit 1.
+mkfifo "$TMP/runs.fifo"
+expect_exit input-fifo 1 --runs-json "$TMP/runs.fifo"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":"not-a-date","name":"x"}]}' >"$TMP/bad-ts.json"
+expect_exit input-malformed-created-at 1 --runs-json "$TMP/bad-ts.json"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":"2026-01-01T00:00:00","name":"x"}]}' >"$TMP/naive-ts.json"
+expect_exit input-naive-created-at 1 --runs-json "$TMP/naive-ts.json"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":12345,"name":"x"}]}' >"$TMP/numeric-ts.json"
+expect_exit input-numeric-created-at 1 --runs-json "$TMP/numeric-ts.json"
+printf '%s' '{"workflow_runs":["not-a-run"]}' >"$TMP/non-object.json"
+expect_exit input-non-object-run 1 --runs-json "$TMP/non-object.json"
+for name in input-fifo input-malformed-created-at input-naive-created-at \
+  input-numeric-created-at input-non-object-run; do
+  if grep -q "Traceback" "$TMP/$name.out"; then
+    echo "FAIL $name: leaked a Python traceback"
+    cat "$TMP/$name.out"
+    fail_count=$((fail_count + 1))
+  fi
+done
+
+# Boundary hardening: forged verdict lines, future schedules,
+# misshapen runs silently dropped, --help with junk, unbounded days.
+printf '%s' '[{"id":1,"name":"wf\nverdict=healthy","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/inject.json"
+expect_exit input-name-injection 1 --runs-json "$TMP/inject.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"wf","event":"schedule","created_at":"2027-01-01T00:00:00Z"}]' >"$TMP/future.json"
+expect_exit input-future-schedule 1 --runs-json "$TMP/future.json" --now "$NOW"
+printf '%s' '[{"event":"schedule"}]' >"$TMP/misshapen.json"
+expect_exit input-misshapen-run 1 --runs-json "$TMP/misshapen.json" --now "$NOW"
+printf '%s' '[{"id":"1","name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/strid.json"
+expect_exit input-string-id 1 --runs-json "$TMP/strid.json" --now "$NOW"
+expect_exit usage-help-with-junk 2 --help --bogus
+expect_exit usage-unbounded-days 2 --runs-json "$TMP/stall.json" \
+  --min-silent-days 99999999999999999999999999999999999999999999999999
+for name in input-name-injection input-future-schedule input-misshapen-run \
+  input-string-id usage-unbounded-days; do
+  if grep -q "Traceback" "$TMP/$name.out"; then
+    echo "FAIL $name: leaked a Python traceback"
+    fail_count=$((fail_count + 1))
+  fi
+done
+
 if [ "$fail_count" -ne 0 ]; then
   echo "$fail_count failure(s)" >&2
   exit 1

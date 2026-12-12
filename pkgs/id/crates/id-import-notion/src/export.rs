@@ -1513,16 +1513,18 @@ mod tests {
             malformed.clone(),
         )]));
         assert!(
-            indexed.err().unwrap().to_string().contains("after a closing quote")
+            indexed
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("after a closing quote")
         );
 
         // Non-CSV attachments are not parsed during indexing. The public CSV
         // accessor must still reject malformed bytes when called explicitly.
-        let archive = ExportArchive::from_files(BTreeMap::from([(
-            "Table.rows".to_owned(),
-            malformed,
-        )]))
-        .unwrap();
+        let archive =
+            ExportArchive::from_files(BTreeMap::from([("Table.rows".to_owned(), malformed)]))
+                .unwrap();
         let error = archive.csv("Table.rows").unwrap_err();
         assert!(error.to_string().contains("after a closing quote"));
     }
@@ -1544,11 +1546,9 @@ mod tests {
 
         // Non-CSV attachments are not parsed during indexing. The public CSV
         // accessor must still reject malformed bytes when called explicitly.
-        let archive = ExportArchive::from_files(BTreeMap::from([(
-            "Table.rows".to_owned(),
-            malformed,
-        )]))
-        .unwrap();
+        let archive =
+            ExportArchive::from_files(BTreeMap::from([("Table.rows".to_owned(), malformed)]))
+                .unwrap();
         let error = archive.csv("Table.rows").unwrap_err();
         assert!(error.to_string().contains("quote inside an unquoted field"));
     }

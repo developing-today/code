@@ -34,8 +34,14 @@ struct ExampleOverlay {
 
 fn catalogue() -> (MessageCatalog, CommunityOverlay) {
     let metadata: Catalogue = serde_json::from_str(META).expect("packaged catalogue metadata");
-    let app = MANIFEST.split("[program]").next().expect("packaged app header");
-    assert!(app.lines().any(|line| line == format!("id = {:?}", metadata.app_id)));
+    let app = MANIFEST
+        .split("[program]")
+        .next()
+        .expect("packaged app header");
+    assert!(
+        app.lines()
+            .any(|line| line == format!("id = {:?}", metadata.app_id))
+    );
     assert!(
         app.lines()
             .any(|line| line == format!("version = {:?}", metadata.app_release))
@@ -66,10 +72,15 @@ fn catalogue() -> (MessageCatalog, CommunityOverlay) {
 #[test]
 fn checklist_package_formats_the_selected_locale_and_preserves_fallbacks() {
     let (catalog, example) = catalogue();
-    let overlay = catalog.validate_overlay(example.clone()).expect("Arabic example");
+    let overlay = catalog
+        .validate_overlay(example.clone())
+        .expect("Arabic example");
     let args = MessageArguments::from([
         ("count".to_owned(), MessageArgument::Number(2)),
-        ("name".to_owned(), MessageArgument::Text("Long #1 / café".to_owned())),
+        (
+            "name".to_owned(),
+            MessageArgument::Text("Long #1 / café".to_owned()),
+        ),
     ]);
     let count = catalog
         .resolve("ar", Some(&overlay), "checklist-item-count", &args)
@@ -91,11 +102,20 @@ fn checklist_package_formats_the_selected_locale_and_preserves_fallbacks() {
     assert!(title.text.contains("Long #1 / café"));
 
     for (locale, overlay, expected) in [
-        ("ar", Some(&overlay), ResolutionStatus::MissingMessageFallback),
+        (
+            "ar",
+            Some(&overlay),
+            ResolutionStatus::MissingMessageFallback,
+        ),
         ("fr-CA", None, ResolutionStatus::UnsupportedLocaleFallback),
     ] {
         let empty = catalog
-            .resolve(locale, overlay, "checklist-empty-state", &MessageArguments::new())
+            .resolve(
+                locale,
+                overlay,
+                "checklist-empty-state",
+                &MessageArguments::new(),
+            )
             .expect("explicit packaged fallback");
         assert_eq!(empty.text, "No items yet");
         assert_eq!(empty.status, expected);

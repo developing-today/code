@@ -29,6 +29,28 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CALLER_DIR="$PWD"
 cd "$REPO_ROOT"
 
+# Explicit FILE args must be named regular files: empty or option-like
+# arguments are usage errors, and an existing non-regular file (FIFO,
+# directory) is refused before anything opens it. A missing file keeps
+# the existing cannot-read diagnostic path below.
+for f in "$@"; do
+  case "$f" in
+  "" | -*)
+    echo "check-workflows: unexpected argument '$f'" >&2
+    echo "usage: check-workflows.sh [FILE...]" >&2
+    exit 2
+    ;;
+  esac
+  case "$f" in
+  /*) resolved="$f" ;;
+  *) resolved="$CALLER_DIR/$f" ;;
+  esac
+  if { [ -e "$resolved" ] || [ -L "$resolved" ]; } && [ ! -f "$resolved" ]; then
+    echo "check-workflows: $f is not a regular file" >&2
+    exit 2
+  fi
+done
+
 ACTIONLINT="${ACTIONLINT_BIN:-actionlint}"
 if ! command -v "$ACTIONLINT" >/dev/null 2>&1; then
   echo "check-workflows: actionlint not found (set ACTIONLINT_BIN or put it on PATH)" >&2
@@ -178,12 +200,32 @@ if [ "$#" -gt 0 ]; then
     if [ "$(classify "$f")" = action ]; then ACTIONS+=("$f"); else WORKFLOWS+=("$f"); fi
   done
 else
+  # Discovery must not pass vacuously: missing roots or an empty
+  # discovered set mean the gate scanned nothing, and a discovered
+  # non-regular file (FIFO, directory) must be refused before the
+  # linter opens it, exactly like an explicit argument.
+  for root in .github/workflows .github/actions; do
+    if [ ! -d "$root" ]; then
+      echo "check-workflows: discovery root is missing or not a directory: $root" >&2
+      exit 1
+    fi
+  done
   while IFS= read -r f; do WORKFLOWS+=("$f"); done < <(
     find .github/workflows -maxdepth 1 \( -name '*.yml' -o -name '*.yaml' \) | sort
   )
   while IFS= read -r f; do ACTIONS+=("$f"); done < <(
     find .github/actions -name 'action.yml' -o -name 'action.yaml' | sort
   )
+  if [ "${#WORKFLOWS[@]}" -eq 0 ] && [ "${#ACTIONS[@]}" -eq 0 ]; then
+    echo "check-workflows: no workflow or action files discovered — refusing to pass vacuously" >&2
+    exit 1
+  fi
+  for f in "${WORKFLOWS[@]}" "${ACTIONS[@]}"; do
+    if [ ! -f "$f" ]; then
+      echo "check-workflows: discovered file is not a regular file: $f" >&2
+      exit 1
+    fi
+  done
 fi
 
 status=0

@@ -46,7 +46,9 @@
 # per line); it is not a general JSON parser.
 set -euo pipefail
 
-threshold="${BENCH_REGRESSION_THRESHOLD_PCT:-20}"
+# An explicitly empty threshold is broken config, not the default
+# (#23749): ${VAR:-20} would silently substitute 20.
+threshold="${BENCH_REGRESSION_THRESHOLD_PCT-20}"
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
   echo "usage: id-bench-compare.sh <bench-output-file> [baseline-file]" >&2
@@ -57,6 +59,19 @@ if ! [[ $threshold =~ ^[0-9]+([.][0-9]+)?$ ]]; then
   echo "id-bench-compare.sh: error: BENCH_REGRESSION_THRESHOLD_PCT must be a non-negative number, got '$threshold'" >&2
   exit 2
 fi
+# An unbounded threshold flags nothing (#23749): broken config must
+# be loud, per the header contract. 10000% (100x) is already far
+# beyond any plausible regression gate.
+if ! awk -v t="$threshold" 'BEGIN { exit !(t <= 10000) }'; then
+  echo "id-bench-compare.sh: error: BENCH_REGRESSION_THRESHOLD_PCT must be at most 10000, got '$threshold'" >&2
+  exit 2
+fi
+for arg in "$@"; do
+  if [ -z "$arg" ] || [ "${arg#-}" != "$arg" ]; then
+    echo "usage: id-bench-compare.sh <bench-output-file> [baseline-file]" >&2
+    exit 2
+  fi
+done
 
 current_file="$1"
 baseline_file="${2:-pkgs/id/benches/baseline.txt}"
@@ -189,6 +204,8 @@ case "$current_file:$baseline_file" in
         printf "⚠️ **%d cell(s) regressed more than %s%%:** ", regressions, threshold
         for (k = 1; k <= reg_n; k++) printf "%s%s", reg_list[k], (k < reg_n ? ", " : "")
         print ""
+      } else if (base_n == 0 && n == 0) {
+        print "⚠️ No benchmark cells were compared — both inputs held no parseable cells, so there is no regression verdict."
       } else {
         printf "✅ No matrix cell regressed more than %s%% against the committed baselines.\n", threshold
       }
@@ -314,6 +331,8 @@ awk -v threshold="$threshold" '
       printf "⚠️ **%d benchmark(s) regressed more than %s%%:** ", regressions, threshold
       for (i = 1; i <= reg_n; i++) printf "%s%s", reg_list[i], (i < reg_n ? ", " : "")
       print ""
+    } else if (base_n == 0 && n == 0) {
+      print "⚠️ No benchmarks were compared — both inputs held no parseable bench rows, so there is no regression verdict."
     } else {
       printf "✅ No benchmark regressed more than %s%% against the committed baselines.\n", threshold
     }

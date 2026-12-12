@@ -5,6 +5,7 @@
 //! access, or persists anything across a restart.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 
 use crate::ManifestEntry;
 
@@ -49,6 +50,14 @@ impl FilingLabel {
 struct LabeledEntry {
     revision: u64,
     label: FilingLabel,
+}
+
+/// One caller-selected, currently filed revision, without source bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FiledMetadata<'a> {
+    pub relative_path: &'a str,
+    pub blake3_digest: [u8; 32],
+    pub label: &'a FilingLabel,
 }
 
 #[derive(Debug)]
@@ -109,6 +118,64 @@ impl LocalFilingBook {
         true
     }
 
+    /// Project only explicitly selected, currently filed revisions.
+    ///
+    /// Output is sorted by path and digest. Repeated selections, unfiled
+    /// revisions, and labels undone before this call do not create rows.
+    /// The caller is responsible for selecting authorized entries before
+    /// using this local projection; this does not write or share anything.
+    #[must_use]
+    pub fn project_selected<'a>(&'a self, selected: &[ManifestEntry]) -> Vec<FiledMetadata<'a>> {
+        let mut chosen = BTreeMap::new();
+        for entry in selected {
+            if let Some((key, row)) = self
+                .labels
+                .get_key_value(&(entry.relative_path.clone(), entry.blake3_digest))
+            {
+                chosen.insert(
+                    key,
+                    FiledMetadata {
+                        relative_path: &key.0,
+                        blake3_digest: key.1,
+                        label: &row.label,
+                    },
+                );
+            }
+        }
+        chosen.into_values().collect()
+    }
+
+    /// Write deterministic version-1 JSON for the caller's explicit selection.
+    ///
+    /// Contains only relative paths, content digests and filing labels, not
+    /// file bytes. The caller chooses the sink and is responsible for both
+    /// authorization and any atomic publication of the bytes.
+    ///
+    /// # Errors
+    /// Returns the serialization or sink error without mutating the book.
+    pub fn write_selected_json(
+        &self,
+        selected: &[ManifestEntry],
+        sink: impl Write,
+    ) -> serde_json::Result<()> {
+        let entries: Vec<_> = self
+            .project_selected(selected)
+            .into_iter()
+            .map(|row| {
+                serde_json::json!({
+                    "path": row.relative_path,
+                    "blake3": crate::hex_digest(&row.blake3_digest),
+                    "title": row.label.title(),
+                    "tag": row.label.tag(),
+                })
+            })
+            .collect();
+        serde_json::to_writer(
+            sink,
+            &serde_json::json!({"format": "id.paperwork-filed-metadata.v1", "entries": entries}),
+        )
+    }
+
     #[must_use]
     pub fn label_for(&self, entry: &ManifestEntry) -> Option<&FilingLabel> {
         self.labels
@@ -163,5 +230,66 @@ mod tests {
         second.confirm(&selected, label.clone()).unwrap();
         assert!(!second.undo(&receipt));
         assert_eq!(second.label_for(&selected), Some(&label));
+    }
+
+    #[test]
+    fn projection_contains_only_explicit_current_revisions_once() {
+        let a = entry("a.txt", b"first");
+        let old_a = entry("a.txt", b"old");
+        let b = entry("b.txt", b"second");
+        let private = entry("private.txt", b"not selected");
+        let label = FilingLabel::new("Filed", "work").unwrap();
+        let mut book = LocalFilingBook::new([3; 16]);
+        book.confirm(&private, label.clone()).unwrap();
+        book.confirm(&a, label.clone()).unwrap();
+        let receipt = book.confirm(&b, label.clone()).unwrap();
+
+        let selected = [b.clone(), old_a, a.clone(), a.clone()];
+        let rows = book.project_selected(&selected);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[0].relative_path, rows[0].blake3_digest),
+            ("a.txt", a.blake3_digest)
+        );
+        assert_eq!(
+            (rows[1].relative_path, rows[1].blake3_digest),
+            ("b.txt", b.blake3_digest)
+        );
+        assert_eq!(rows[0].label, &label);
+        assert!(book.project_selected(&[]).is_empty());
+
+        assert!(book.undo(&receipt));
+        let after_undo = book.project_selected(&selected);
+        assert_eq!(after_undo.len(), 1);
+        assert_eq!(after_undo[0].relative_path, "a.txt");
+    }
+
+    #[test]
+    fn portable_json_is_versioned_sorted_and_contains_only_selected_metadata() {
+        let a = entry("a-café.txt", b"unexported companion contents");
+        let b = entry("b.txt", b"second companion contents");
+        let hidden = entry("private.txt", b"not selected");
+        let label = FilingLabel::new("Café \"receipts\"", "inbox").unwrap();
+        let mut book = LocalFilingBook::new([4; 16]);
+        for item in [&a, &b, &hidden] {
+            book.confirm(item, label.clone()).unwrap();
+        }
+        let mut first = Vec::new();
+        let mut second = Vec::new();
+        book.write_selected_json(&[b.clone(), a.clone(), b.clone()], &mut first)
+            .unwrap();
+        book.write_selected_json(&[a.clone(), b.clone()], &mut second)
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&first).unwrap(),
+            serde_json::json!({
+                "format": "id.paperwork-filed-metadata.v1",
+                "entries": [
+                    {"path": "a-café.txt", "blake3": crate::hex_digest(&a.blake3_digest), "title": "Café \"receipts\"", "tag": "inbox"},
+                    {"path": "b.txt", "blake3": crate::hex_digest(&b.blake3_digest), "title": "Café \"receipts\"", "tag": "inbox"},
+                ]
+            })
+        );
     }
 }

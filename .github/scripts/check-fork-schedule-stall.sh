@@ -65,6 +65,13 @@ require_option_value() {
   fi
 }
 
+# --help is only meaningful as the sole argument.
+for arg in "$@"; do
+  if { [ "$arg" = "--help" ] || [ "$arg" = "-h" ]; } && [ "$#" -ne 1 ]; then
+    usage_error "--help must be the only argument"
+  fi
+done
+
 while [ "$#" -gt 0 ]; do
   case "$1" in
   --runs-json)
@@ -99,13 +106,17 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$RUNS_JSON" ] || usage_error "--runs-json is required"
-[ -r "$RUNS_JSON" ] || {
-  echo "check-fork-schedule-stall: cannot read $RUNS_JSON" >&2
+[ -f "$RUNS_JSON" ] && [ -r "$RUNS_JSON" ] || {
+  echo "check-fork-schedule-stall: cannot read $RUNS_JSON (not a regular file)" >&2
   exit 1
 }
 case "$MIN_SILENT_DAYS" in
 '' | *[!0-9]*) usage_error "--min-silent-days must be a non-negative integer" ;;
 esac
+# Bound the width before Python sees it: an unbounded digit string
+# trips Python's int-conversion limit as a raw traceback.
+[ "${#MIN_SILENT_DAYS}" -le 6 ] ||
+  usage_error "--min-silent-days must be at most 999999"
 
 exec python3 - "$RUNS_JSON" "$NOW" "$MIN_SILENT_DAYS" <<'PYEOF'
 import json, sys
@@ -137,6 +148,38 @@ if not isinstance(runs, list):
     print("check-fork-schedule-stall: expected an object with .workflow_runs or a bare array",
           file=sys.stderr)
     sys.exit(1)
+
+def _bad(msg):
+    print(f"check-fork-schedule-stall: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+def _clean_text(v):
+    return isinstance(v, str) and bool(v) and all(ord(c) >= 0x20 and ord(c) != 0x7f for c in v)
+
+for entry in runs:
+    if not isinstance(entry, dict):
+        _bad("every workflow run must be an object")
+    # Each run needs id, name, event, created_at (header contract).
+    # Silently dropping a misshapen run would certify no-schedule-data
+    # over data that was actually malformed; name/event/conclusion are
+    # printed into key=value lines, so control characters there would
+    # forge output lines (e.g. a fake verdict=).
+    if not isinstance(entry.get("id"), int) or isinstance(entry.get("id"), bool):
+        _bad(f"workflow run id must be an integer: {entry.get('id')!r}")
+    if not _clean_text(entry.get("name")):
+        _bad(f"workflow run name must be non-empty text without control characters: {entry.get('name')!r}")
+    if not _clean_text(entry.get("event")):
+        _bad(f"workflow run event must be non-empty text without control characters: {entry.get('event')!r}")
+    if entry.get("conclusion") is not None and not _clean_text(entry.get("conclusion")):
+        _bad(f"workflow run conclusion must be text without control characters: {entry.get('conclusion')!r}")
+    if entry.get("created_at") is None:
+        _bad("every workflow run needs a created_at timestamp")
+    try:
+        created = parse_ts(entry["created_at"])
+    except Exception as exc:
+        _bad(f"invalid created_at {entry['created_at']!r}: {exc}")
+    if created > now:
+        _bad(f"created_at is in the future: {entry['created_at']!r}")
 
 sched = [r for r in runs if isinstance(r, dict) and r.get("event") == "schedule"
          and r.get("created_at")]

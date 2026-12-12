@@ -14,6 +14,17 @@ from local_vectors import DIM, MODEL, VECTOR, generate
 
 def verify(command):
     """Compare real helper output with Atlas Gate A, then rank a cache hit."""
+    # Boundary (#23469): the documented contract is exactly
+    # HELPER MODEL_DIR ORT_LIB. Validate up front, before fixture or
+    # helper work, so a string command is never char-split downstream
+    # and wrong-arity/empty arguments fail with a clear usage error.
+    if (isinstance(command, (str, bytes))
+            or not isinstance(command, (list, tuple)) or len(command) != 3
+            or any(not isinstance(arg, str) or not arg or "\0" in arg
+                   or len(arg.encode("utf-8", "surrogatepass")) > 4096
+                   or any(0xD800 <= ord(char) <= 0xDFFF for char in arg)
+                   for arg in command)):
+        raise ValueError("expected command as [helper, model_dir, ort_lib] non-empty strings")
     fixture = Path(__file__).resolve().parents[3] / "atlas-search/fixtures/embed-probes.json"
     probes = json.loads(fixture.read_bytes())
     provenance = probes["provenance"]

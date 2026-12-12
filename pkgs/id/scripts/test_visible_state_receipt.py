@@ -68,10 +68,49 @@ class ReceiptTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "duplicate receipt key"):
                 MODULE.loads(encoded)
 
+    def test_validate_refuses_surrogate_host_and_process_id(self):
+        for mutate in (
+            lambda d: d.update(host="\ud800host"),
+            lambda d: d["cells"][0]["processes"][0].update(id="\ud800"),
+        ):
+            data = fixture()
+            mutate(data)
+            with self.assertRaises(ValueError):
+                MODULE.validate(data)
+
+    def test_loads_refuses_surrogates_and_deep_nesting(self):
+        for bad in (b'{"x":"\\ud800"}', b"[" * 10000 + b"]" * 10000):
+            with self.assertRaises(ValueError):
+                MODULE.loads(bad)
+
     def test_loads_accepts_a_valid_receipt(self):
         encoded = json.dumps(fixture()).encode()
         self.assertEqual(MODULE.validate(MODULE.loads(encoded)), (12, 60))
 
+    def test_loads_refuses_malformed_input(self):
+        # Oracle (#23513): loads itself enforces type, size cap, and
+        # strict JSON constants with ValueError.
+        for bad in (123, None, b'{"x": NaN}', b'{"x": Infinity}',
+                    b'{"x": "' + b"a" * MODULE.MAX_BYTES + b'"}'):
+            with self.assertRaises(ValueError):
+                MODULE.loads(bad)
+
+
+    def test_validate_refuses_overlong_labels_and_huge_counts(self):
+        # Boundary: bounded host/id labels, safe-integer counts, and
+        # invalid UTF-8 bytes fail with plain ValueError.
+        with self.assertRaises(ValueError) as caught:
+            MODULE.loads(b"\xff")
+        self.assertIs(type(caught.exception), ValueError)
+        for mutate in (
+                lambda d: d.update(host="x" * 257),
+                lambda d: d["cells"][0].update(history_steps=2**53),
+                lambda d: d["cells"][0]["processes"][0]["samples"][0]
+                .update(view_fuel=10**30)):
+            data = fixture()
+            mutate(data)
+            with self.assertRaises(ValueError):
+                MODULE.validate(data)
 
 if __name__ == "__main__":
     unittest.main()

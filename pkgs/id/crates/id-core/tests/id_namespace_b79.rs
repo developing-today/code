@@ -33,7 +33,10 @@ fn namespace_registry_declares_and_selects_matching_uri() {
     assert_eq!(decl.encoding(), &Encoding::Text);
 
     reg.declare(decl.clone()).unwrap();
-    assert!(matches!(reg.declare(decl), Err(DeclarationError::Duplicate(_))));
+    assert!(matches!(
+        reg.declare(decl),
+        Err(DeclarationError::Duplicate(_))
+    ));
     assert!(reg.get("docs").is_some());
 
     let uri = IdUri::parse("id://example.test/docs/guide/intro?v=1").unwrap();

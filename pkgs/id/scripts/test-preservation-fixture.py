@@ -9,6 +9,7 @@ missing bytes, never treated as present from its content identifier.
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -55,7 +56,7 @@ def fixture_document(root: Path) -> dict[str, object]:
     return {
         "schema": "id-preservation-fixture/v1",
         "fixture_id": "test-fixture",
-        "application": {"id": "test-app", "name": "Test app", "version": "1", "entrypoint": "source/main"},
+        "application": {"id": "test-app", "name": "Test app", "version": "1", "entrypoint": "save/state.json"},
         "runtime": {"host_abi": "test-abi", "interpreter": "test-host", "interpreter_version": "1", "availability": "identifier-only", "fallback_instructions": "Use the source-build fallback."},
         "toolchain": {"test-tool": {"version": "1.0"}},
         "components": [
@@ -128,6 +129,85 @@ class PreservationFixtureTest(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertTrue(any("digest mismatch: synthetic-save" in error for error in report["errors"]), report["errors"])
 
+    def test_string_path_accepted_and_non_path_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            (root / "manifest.json").write_text(json.dumps(document))
+            self.assertTrue(verify_fixture(str(root))["ok"])
+        report = verify_fixture(123)
+        self.assertFalse(report["ok"])
+        self.assertIn("fixture path must be a filesystem path", report["errors"])
+
+    def test_duplicate_manifest_keys_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            text = json.dumps(document)
+            (root / "manifest.json").write_text(
+                '{"schema": "wrong", ' + text[1:]
+            )
+            report = verify_fixture(root)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("duplicate manifest key: schema" in error for error in report["errors"]),
+            report["errors"],
+        )
+
+    def test_oversized_manifest_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            document["padding"] = "x" * (MODULE.MAX_MANIFEST_BYTES + 1)
+            (root / "manifest.json").write_text(json.dumps(document))
+            report = verify_fixture(root)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("exceeds" in error for error in report["errors"]), report["errors"]
+        )
+
+    def test_empty_and_nul_fixture_paths_fail_closed(self) -> None:
+        # Oracle: an empty path must never resolve to the caller's cwd and
+        # verify a manifest the caller did not name; a NUL must be reported,
+        # not leaked as ValueError from resolve().
+        for bad in ("", "a\x00b"):
+            report = verify_fixture(bad)
+            self.assertFalse(report["ok"])
+            self.assertTrue(
+                any("non-empty" in error for error in report["errors"]),
+                report["errors"],
+            )
+
+    def test_fifo_manifest_and_misshapen_fixture_paths_fail_closed(self):
+        # Boundary (#23669): a FIFO manifest must be reported, never
+        # block on open; surrogate/overlong fixture paths must return
+        # an ok=False report, never leak UnicodeEncodeError/OSError.
+        for bad in ("bad\ud800", "x" * 300):
+            report = verify_fixture(bad)
+            self.assertFalse(report["ok"], bad)
+        if hasattr(os, "mkfifo"):
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                os.mkfifo(root / "manifest.json")
+                report = verify_fixture(root)
+                self.assertFalse(report["ok"])
+                self.assertTrue(
+                    any("not a regular file" in e for e in report["errors"]),
+                    report["errors"],
+                )
+
+
+    def test_deeply_nested_manifest_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "manifest.json").write_text("[" * 200_000 + "]" * 200_000)
+            report = verify_fixture(root)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("cannot read manifest" in error for error in report["errors"]),
+            report["errors"],
+        )
+
     def test_cli_rejects_unaccounted_arguments_before_reading_fixture(self) -> None:
         result = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "verify", "/missing", "extra"],
@@ -138,6 +218,45 @@ class PreservationFixtureTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("usage:", result.stderr)
         self.assertNotIn("cannot read manifest", result.stderr)
+
+
+    def test_entrypoint_fifo_symlink_and_unknown_fields_fail_closed(self):
+        # Oracle (#23569): a fixture whose entrypoint is not verified
+        # bundled bytes, or that hides content in a FIFO/symlink, or
+        # carries unknown fields / non-bool required, must not verify.
+        import copy, os
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            (root / "manifest.json").write_text(json.dumps(document))
+            self.assertTrue(verify_fixture(root)["ok"])
+            os.mkfifo(root / "sneaky.fifo")
+            report = verify_fixture(root)
+            self.assertFalse(report["ok"])
+            self.assertIn("sneaky.fifo", report["unmanifested_files"])
+            (root / "sneaky.fifo").unlink()
+            for mutate in (
+                lambda d: d["application"].update(entrypoint="nope/missing.bin"),
+                lambda d: d.update(surprise=1),
+                lambda d: d["components"][0].update(required="yes-please"),
+                lambda d: d["components"][0]["files"][0].update(surprise=1),
+            ):
+                bad = copy.deepcopy(document)
+                mutate(bad)
+                (root / "manifest.json").write_text(json.dumps(bad))
+                self.assertFalse(verify_fixture(root)["ok"], bad)
+            (root / "manifest.json").write_text(json.dumps(document))
+            outside = Path(temp).parent / "outside-manifest.json"
+            outside.write_text(json.dumps(document))
+            (root / "manifest.json").unlink()
+            (root / "manifest.json").symlink_to(outside)
+            try:
+                report = verify_fixture(root)
+                self.assertFalse(report["ok"])
+                self.assertTrue(any("outside" in e for e in report["errors"]))
+            finally:
+                outside.unlink(missing_ok=True)
+        self.assertEqual(MODULE.main(["verify", 123]), 2)
 
 
 if __name__ == "__main__":

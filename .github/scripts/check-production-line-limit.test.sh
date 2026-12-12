@@ -179,8 +179,9 @@ echo "pass: commented test declarations terminate the item"
 mkdir -p "$TMP/tests/pkgs/id/tests" "$TMP/tests/pkgs/id/src/encryption"
 gen "$TMP/tests/pkgs/id/tests/cli_integration.rs" 4000
 gen "$TMP/tests/pkgs/id/src/encryption/tests.rs" 4000
+gen "$TMP/tests/pkgs/id/src/small.rs" 10
 bash "$SCRIPT" "$TMP/tests" >"$TMP/tests.out"
-grep -q "checked 0 production" "$TMP/tests.out"
+grep -q "checked 1 production" "$TMP/tests.out"
 echo "pass: test files are not counted"
 
 # Build output is out of scope (#6960): an over-limit generated file
@@ -214,6 +215,7 @@ gen_ts() { # gen_ts <path> <lines>
   mkdir -p "$(dirname "$1")"
   for i in $(seq 1 "$2"); do echo "export const v$i = $i;"; done >"$1"
 }
+gen "$TMP/ts/pkgs/id/src/small.rs" 10
 gen_ts "$TMP/ts/pm-stack/demo/src/small.ts" 100
 gen_ts "$TMP/ts/pm-stack/demo/src/views/huge.ts" 2501
 if bash "$SCRIPT" "$TMP/ts" >"$TMP/ts.out" 2>&1; then
@@ -221,12 +223,13 @@ if bash "$SCRIPT" "$TMP/ts" >"$TMP/ts.out" 2>&1; then
   exit 1
 fi
 grep -q "OVER LIMIT pm-stack/demo/src/views/huge.ts: 2501 production lines" "$TMP/ts.out"
-grep -q "checked 0 production .rs files and 2 production .ts files" "$TMP/ts.out"
+grep -q "checked 1 production .rs files and 2 production .ts files" "$TMP/ts.out"
 echo "pass: an over-limit pm-stack TypeScript file fails and is named"
 
 # Out-of-scope TypeScript is not counted: tests, declarations,
 # test directories, dependencies, build output, and files outside a
 # src/ directory. Oracle: only the one in-scope file is checked.
+gen "$TMP/tsskip/pkgs/id/src/small.rs" 10
 gen_ts "$TMP/tsskip/pm-stack/demo/src/ok.ts" 10
 gen_ts "$TMP/tsskip/pm-stack/demo/src/big.test.ts" 3000
 gen_ts "$TMP/tsskip/pm-stack/demo/src/big.d.ts" 3000
@@ -237,7 +240,7 @@ gen_ts "$TMP/tsskip/pm-stack/demo/dist/src/big.ts" 3000
 gen_ts "$TMP/tsskip/pm-stack/demo/scripts/big.ts" 3000
 bash "$SCRIPT" "$TMP/tsskip" >"$TMP/tsskip.out"
 grep -q "production-line-guard: OK" "$TMP/tsskip.out"
-grep -q "checked 0 production .rs files and 1 production .ts files" "$TMP/tsskip.out"
+grep -q "checked 1 production .rs files and 1 production .ts files" "$TMP/tsskip.out"
 echo "pass: TypeScript tests, declarations, dependencies and build output are not counted"
 
 # Every grandfather key in the guard must name a file that exists
@@ -255,5 +258,40 @@ while IFS= read -r key; do
 done < <(grep -oE '^[[:space:]]*\["[^"]+"\]' "$SCRIPT" | sed -E 's/.*\["([^"]+)"\].*/\1/')
 [ "$stale_keys" -eq 0 ]
 echo "pass: every grandfather entry names an existing file"
+
+# Boundary contract (#23696): a bogus or empty tree must not pass
+# vacuously, and the command line is exactly the one optional ROOT.
+mkdir -p "$TMP/empty/pkgs"
+for args in "$TMP/does-not-exist" "$TMP/empty" "$TMP/ok extra-arg" "--help"; do
+  # shellcheck disable=SC2086 # deliberate word-splitting of the arg list
+  if bash "$SCRIPT" $args >"$TMP/boundary.out" 2>&1; then
+    echo "FAIL: guard accepted boundary args: [$args]" >&2
+    cat "$TMP/boundary.out" >&2
+    exit 1
+  fi
+done
+if bash "$SCRIPT" "" >"$TMP/boundary.out" 2>&1; then
+  echo "FAIL: guard accepted an empty ROOT" >&2
+  exit 1
+fi
+echo "pass: bogus/empty roots and malformed command lines fail closed"
+
+# Non-regular sources (#23752): a symlinked over-limit .rs and a FIFO
+# .ts must fail closed, not be silently skipped by the -type f scans.
+gen "$TMP/link/pkgs/id/src/small.rs" 10
+gen "$TMP/link-target.rs" 3000
+ln -s "$TMP/link-target.rs" "$TMP/link/pkgs/id/src/big.rs"
+if bash "$SCRIPT" "$TMP/link" >"$TMP/link.out" 2>&1; then
+  echo "FAIL: guard accepted a symlinked over-limit .rs" >&2; exit 1
+fi
+grep -q "non-regular production source file" "$TMP/link.out"
+gen "$TMP/fifo/pkgs/id/src/small.rs" 10
+mkdir -p "$TMP/fifo/pm-stack/demo/src"
+mkfifo "$TMP/fifo/pm-stack/demo/src/big.ts"
+if timeout 10 bash "$SCRIPT" "$TMP/fifo" >"$TMP/fifo.out" 2>&1; then
+  echo "FAIL: guard accepted a FIFO .ts" >&2; exit 1
+fi
+grep -q "non-regular production source file" "$TMP/fifo.out"
+echo "pass: symlinked/FIFO production sources fail closed"
 
 echo "check-production-line-limit.test.sh: all contract tests passed"

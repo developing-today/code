@@ -226,4 +226,66 @@ if grep -qE "invalid YAML|unexpected top-level key ''" "$TMP/out"; then
 fi
 echo "pass: missing action file reports a cannot-read diagnostic"
 
+# 14. Empty and option-like FILE args are usage errors (exit 2), never
+# resolved as paths and handed to actionlint; an existing non-regular
+# file (FIFO action metadata) is refused before anything opens it.
+run_check ""
+if [ "$RC" -ne 2 ]; then
+  echo "FAIL: empty FILE argument should be a usage error (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: empty FILE argument is a usage error"
+run_check --help
+if [ "$RC" -ne 2 ]; then
+  echo "FAIL: --help should be a usage error (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: option-like FILE argument is a usage error"
+mkdir -p "$TMP/fifo-action"
+mkfifo "$TMP/fifo-action/action.yml"
+RC=0
+timeout 10 bash "$CHECK" "$TMP/fifo-action/action.yml" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -ne 2 ] || ! grep -q "not a regular file" "$TMP/out"; then
+  echo "FAIL: FIFO action file should be refused as non-regular (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: FIFO action file refused before opening"
+
+# Boundary hardening: discovery mode must not pass vacuously when the
+# roots are missing/empty, and discovered FIFOs are refused before the
+# linter opens them (stub actionlint: the refusal is the script's own).
+mkdir -p "$TMP/tree/.github/scripts"
+cp "$CHECK" "$TMP/tree/.github/scripts/check-workflows.sh"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/stub-actionlint"
+chmod +x "$TMP/stub-actionlint"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/tree/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] || ! grep -q "discovery root is missing" "$TMP/out"; then
+  echo "FAIL: missing discovery roots should fail named, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: missing discovery roots fail instead of vacuous OK"
+mkdir -p "$TMP/tree/.github/workflows" "$TMP/tree/.github/actions"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/tree/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] || ! grep -q "refusing to pass vacuously" "$TMP/out"; then
+  echo "FAIL: empty discovery set should fail named, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: empty discovery set fails instead of vacuous OK"
+mkfifo "$TMP/tree/.github/workflows/x.yml"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/tree/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -eq 0 ] || ! grep -q "not a regular file" "$TMP/out"; then
+  echo "FAIL: discovered FIFO workflow should be refused, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: discovered FIFO workflow refused before linting"
+
 echo "check-workflows.test: all contract tests passed"

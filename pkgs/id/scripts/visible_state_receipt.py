@@ -20,7 +20,7 @@ def obj(value, keys, message):
 
 
 def uint(value):
-    return type(value) is int and value >= 0
+    return type(value) is int and 0 <= value <= 2**53 - 1
 
 
 def digest(value):
@@ -36,16 +36,49 @@ def _object(pairs):
     return result
 
 
+def _constant(name):
+    raise ValueError(f"invalid receipt constant: {name}")
+
+
+def _text(value):
+    # Boundary: host/process ids were also unbounded in length.
+    return (isinstance(value, str) and bool(value.strip()) and len(value) <= 256
+            and not any(0xD800 <= ord(ch) <= 0xDFFF for ch in value))
+
+
+def _refuse_surrogates(value):
+    if isinstance(value, str):
+        require(not any(0xD800 <= ord(ch) <= 0xDFFF for ch in value),
+                "receipt text contains a lone surrogate")
+    elif isinstance(value, list):
+        for item in value:
+            _refuse_surrogates(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _refuse_surrogates(key)
+            _refuse_surrogates(item)
+
+
 def loads(encoded):
     """Parse receipt JSON, refusing ambiguous duplicate keys at any level."""
-    return json.loads(encoded, object_pairs_hook=_object)
+    require(isinstance(encoded, (str, bytes, bytearray)), "expected receipt JSON")
+    require(len(encoded) <= MAX_BYTES, "receipt is too large")
+    try:
+        parsed = json.loads(encoded, object_pairs_hook=_object,
+                            parse_constant=_constant)
+        _refuse_surrogates(parsed)
+    except RecursionError:
+        raise ValueError("receipt JSON is nested too deeply") from None
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        raise ValueError("receipt is not valid UTF-8 JSON") from None
+    return parsed
 
 
 def validate(receipt):
     obj(receipt, ("version", "guest_sha256", "host", "cells"), "invalid receipt fields")
     require(type(receipt["version"]) is int and receipt["version"] == 1, "unsupported version")
     require(digest(receipt["guest_sha256"]), "guest digest must name the pinned artifact")
-    require(isinstance(receipt["host"], str) and bool(receipt["host"].strip()), "host is missing")
+    require(_text(receipt["host"]), "host is missing")
     cells = receipt["cells"]
     require(isinstance(cells, list) and len(cells) == 4, "expected four experiment cells")
 
@@ -64,7 +97,7 @@ def validate(receipt):
         for run in runs:
             obj(run, ("id", "guest_sha256", "samples"), "invalid process fields")
             identity = run["id"]
-            require(isinstance(identity, str) and bool(identity.strip()), "process identifier is missing")
+            require(_text(identity), "process identifier is missing")
             require(identity not in processes, "process identifier reused")
             processes.add(identity)
             require(run["guest_sha256"] == receipt["guest_sha256"], "guest changed between processes")

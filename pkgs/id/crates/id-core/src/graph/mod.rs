@@ -28,6 +28,7 @@ pub mod live_sub_wire;
 pub mod moderation_label;
 pub mod navigation;
 pub mod navigation_wire;
+pub mod namespace_binding;
 pub mod query;
 pub mod reach;
 pub mod record;

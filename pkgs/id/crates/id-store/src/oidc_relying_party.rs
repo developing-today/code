@@ -29,10 +29,10 @@
 
 use std::fmt;
 
-use anyhow::{anyhow, bail, Context as _, Result};
+use anyhow::{Context as _, Result, anyhow, bail};
 use id_core::login_binding::AuthenticatedAccount;
 use id_core::oidc_login::{
-    token_request_body, validate_id_token, AuthorizationRequest, IdTokenPolicy, Jwks, Pkce,
+    AuthorizationRequest, IdTokenPolicy, Jwks, Pkce, token_request_body, validate_id_token,
 };
 use serde_json::Value as Json;
 

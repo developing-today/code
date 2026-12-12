@@ -149,5 +149,30 @@ class ProjectorSelection(unittest.TestCase):
                 self.assertEqual(output, "rc=2\n")
 
 
+class BoundaryCases(unittest.TestCase):
+    def run_script(self, *args, **kwargs):
+        return subprocess.run(
+            ["python3", str(ROOT / ".github/scripts/pmo-contract-conformance.py"), *args],
+            capture_output=True, text=True, timeout=10, **kwargs,
+        )
+
+    def test_vacuous_fifo_and_bad_rc_refuse(self):
+        # #23756: empty manifest, FIFO input, non-integer rc.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.json"
+            manifest.write_text(json.dumps({"harness_tests": [], "families": []}))
+            listing = root / "list.txt"
+            listing.write_text("x: test\n")
+            fifo = root / "fifo"
+            os.mkfifo(fifo)
+            self.assertEqual(self.run_script("check-list", str(manifest), str(listing)).returncode, 1)
+            self.assertEqual(self.run_script("check-list", str(fifo), str(listing)).returncode, 2)
+            self.assertEqual(self.run_script("summary", str(manifest), str(listing), "0", "0").returncode, 1)
+            bad = self.run_script("summary", str(manifest), str(listing), "notanint", "0")
+            self.assertEqual(bad.returncode, 2)
+            self.assertNotIn("Traceback", bad.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,14 +60,14 @@ check_shard() {
 
 # Sorted targets are a,b,c,d,e,f,g,h,nested; the reference partition is
 # index modulo four. Shard zero also retains the existing bins/doc calls.
-check_shard 0 'cargo nextest run --all-features --test a --test e --test nested -E not test(serve_tests)' 3
+check_shard 0 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' 3
 grep -Fqx 'cargo nextest run --all-features --bins -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --bins invocation'
 grep -Fqx 'cargo test --all-features --doc' "${CARGO_LOG}" ||
   fail 'shard 0 lost its --doc invocation'
-check_shard 1 'cargo nextest run --all-features --test b --test f -E not test(serve_tests)' 1
-check_shard 2 'cargo nextest run --all-features --test c --test g -E not test(serve_tests)' 1
-check_shard 3 'cargo nextest run --all-features --test d --test h -E not test(serve_tests)' 1
+check_shard 1 'cargo nextest run --all-features --test=b --test=f -E not test(serve_tests)' 1
+check_shard 2 'cargo nextest run --all-features --test=c --test=g -E not test(serve_tests)' 1
+check_shard 3 'cargo nextest run --all-features --test=d --test=h -E not test(serve_tests)' 1
 
 # Decimal arguments with leading zeroes remain decimal, not Bash octal.
 : >"${CARGO_LOG}"
@@ -75,7 +75,7 @@ bash ./test-shard-sandbox.sh 00 04 >"${tmp}/out" 2>"${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'leading-zero decimal invocation failed'
 }
-grep -Fqx 'cargo nextest run --all-features --test a --test e --test nested -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=a --test=e --test=nested -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'leading-zero decimal invocation selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
 [[ ${cargo_calls} -eq 3 ]] ||
@@ -88,7 +88,7 @@ bash ./test-shard-sandbox.sh 0 0009223372036854775807 >"${tmp}/out" 2>"${tmp}/er
   cat "${tmp}/err" >&2
   fail 'maximum signed integer count was rejected'
 }
-grep -Fqx 'cargo nextest run --all-features --test a -E not test(serve_tests)' "${CARGO_LOG}" ||
+grep -Fqx 'cargo nextest run --all-features --test=a -E not test(serve_tests)' "${CARGO_LOG}" ||
   fail 'maximum signed integer count selected the wrong targets'
 cargo_calls="$(wc -l <"${CARGO_LOG}")"
 [[ ${cargo_calls} -eq 3 ]] ||
@@ -155,5 +155,33 @@ grep -Fq 'no test targets selected for shard 1/4' "${tmp}/err" || {
   cat "${tmp}/err" >&2
   fail 'empty valid shard did not explain the selection failure'
 }
+
+# An empty target set (no tests/*.rs at all, e.g. invoked from the
+# wrong CWD) must also refuse before cargo: sorting an empty array
+# through printf used to manufacture one empty-string target and
+# invoke cargo with a bogus empty --test argument.
+rm -rf tests
+mkdir -p tests
+: >"${CARGO_LOG}"
+if bash ./test-shard-sandbox.sh 0 1 >"${tmp}/out" 2>"${tmp}/err"; then
+  fail 'empty target set unexpectedly succeeded'
+fi
+[[ ! -s ${CARGO_LOG} ]] ||
+  fail "empty target set reached cargo: $(cat "${CARGO_LOG}")"
+grep -Fq 'no test targets found' "${tmp}/err" || {
+  cat "${tmp}/err" >&2
+  fail 'empty target set did not explain the failure'
+}
+
+# A dash-prefixed target file must reach cargo as a target name
+# (--test=-dash), not be parsed as a flag (--test -dash).
+: >tests/-dash.rs
+: >"${CARGO_LOG}"
+bash ./test-shard-sandbox.sh 0 1 >"${tmp}/out" 2>"${tmp}/err" || {
+  cat "${tmp}/err" >&2
+  fail 'dash-prefixed target invocation failed'
+}
+grep -Fqx 'cargo nextest run --all-features --test=-dash -E not test(serve_tests)' "${CARGO_LOG}" ||
+  fail "dash-prefixed target not passed as --test=-dash (log: $(cat "${CARGO_LOG}"))"
 
 echo 'test-shard-sandbox tests passed'

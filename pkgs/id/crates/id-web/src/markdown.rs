@@ -3426,6 +3426,42 @@ mod tests {
     }
 
     #[test]
+    fn test_newline_destination_protection_list_container_indent() {
+        // #23682: indented code is relative to the enclosing list
+        // item's content column. A list paragraph continuation at
+        // raw indent 4 (relative indent 2) is a genuine link whose
+        // newline destination must be protected end to end.
+        let doc = markdown_to_prosemirror("- item\n\n    [x](<a\n    b>)\n");
+        assert!(
+            doc.to_string().contains(r#""href":"a\n    b""#),
+            "list paragraph link lost its href: {doc}"
+        );
+        // Genuine destinations at relative indent 0-3 in ordered
+        // and nested items are protected too.
+        for genuine in [
+            "1. item\n\n     [x](<a\n     b>)\n",
+            "- a\n  - b\n\n      [x](<a\n      b>)\n",
+        ] {
+            let (protected, token) = protect_newline_destinations(genuine);
+            assert!(token.is_some(), "genuine list destination unprotected: {genuine:?}");
+            assert!(protected.contains("idweb-newline"), "{genuine:?} -> {protected:?}");
+        }
+        // Actual indented code inside a list (relative indent 4),
+        // nested-list code, marker-padding code, and top-level
+        // code after the list has ended stay literal.
+        for literal in [
+            "- item\n\n      [x](<a\n      b>)\n",
+            "- a\n  - b\n\n        [x](<a\n        b>)\n",
+            "-     [x](<a\nb>)\n",
+            "- item\n\npara\n\n    [x](<a\nb>)\n",
+        ] {
+            let (protected, token) = protect_newline_destinations(literal);
+            assert_eq!(protected, literal, "list code rewritten: {literal:?}");
+            assert!(token.is_none(), "list code tokenised: {literal:?}");
+        }
+    }
+
+    #[test]
     fn test_newline_destination_protection_unmatched_backtick() {
         // #7557 oracle: CommonMark treats an unmatched backtick run as
         // literal text, so destinations after one — later in the same

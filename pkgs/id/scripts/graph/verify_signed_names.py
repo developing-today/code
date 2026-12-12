@@ -1,6 +1,7 @@
 """Usage: verify_signed_names.py SIGNER VERIFIER. Uses two public test seeds only."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +16,34 @@ KEYS = [
 
 
 def verify(root, signer, verifier):
+    if not isinstance(root, (str, os.PathLike)):
+        raise ValueError("expected a root directory path")
+    root = Path(os.fspath(root)) if isinstance(os.fspath(root), str) else None
+    if root is None or not str(root) or "\0" in str(root):
+        raise ValueError("expected a non-empty root directory path")
+    try:
+        root_bytes = str(root).encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a non-empty root directory path") from None
+    # Boundary (BE779): cap path lengths at 4096 bytes (as in
+    # verify_local_model) and require an existing root directory, so
+    # overlong/missing/file roots refuse with ValueError instead of
+    # leaking OSError from the first write or subprocess call.
+    if len(root_bytes) > 4096 or not root.is_dir():
+        raise ValueError("expected an existing root directory path")
+    for label, value in (("signer", signer), ("verifier", verifier)):
+        if not isinstance(value, (str, os.PathLike)) \
+                or not isinstance(os.fspath(value), str) \
+                or not os.fspath(value) or "\0" in os.fspath(value):
+            raise ValueError(f"expected a non-empty {label} path")
+        try:
+            value_bytes = os.fspath(value).encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(f"expected a non-empty {label} path") from None
+        if len(value_bytes) > 4096:
+            raise ValueError(f"expected a non-empty {label} path")
+    signer, verifier = os.fspath(signer), os.fspath(verifier)
+
     def cli(device, *args, refused=False):
         process = subprocess.run(
             [sys.executable, str(Path(__file__).with_name("graph.py")), "--store",

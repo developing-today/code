@@ -43,4 +43,31 @@ if output=$(bash "$release" --bogus id-tui-shell linux-x86_64 2>&1); then
 fi
 grep -Fq 'unknown argument --bogus' <<<"$output"
 
+# OUTDIR that exists as a file refuses before any gate subprocess (#23766).
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+printf 'occupied\n' >"$tmp/outfile"
+if output=$(bash "$release" id-tui-shell linux-x86_64 "$tmp/outfile" 2>&1); then
+  echo "file OUTDIR unexpectedly succeeded" >&2
+  exit 1
+fi
+grep -Fq 'OUTDIR exists and is not a directory' <<<"$output"
+if grep -Fq -- '--- gate' <<<"$output"; then
+  echo "file OUTDIR reached the gate subprocess" >&2
+  exit 1
+fi
+mkfifo "$tmp/outfifo"
+if output=$(bash "$release" id-tui-shell linux-x86_64 "$tmp/outfifo" 2>&1); then
+  echo "FIFO OUTDIR unexpectedly succeeded" >&2
+  exit 1
+fi
+grep -Fq 'OUTDIR exists and is not a directory' <<<"$output"
+
+# Traversal GRADLE_VERSION refuses before use in paths/URL (#23766).
+if output=$(GRADLE_VERSION='../../etc' bash "$release" --plan id-android-shell android 2>&1); then
+  echo "traversal GRADLE_VERSION unexpectedly succeeded" >&2
+  exit 1
+fi
+grep -Fq 'GRADLE_VERSION must be a dotted numeric version' <<<"$output"
+
 echo "id-shell-release plan oracle passed"

@@ -42,7 +42,19 @@ if [ "$#" -gt 1 ]; then
   exit 2
 fi
 
+# An explicitly empty or option-like REPO_ROOT is likewise a usage
+# error, not a request for the default root (#23735).
+if [ "$#" -eq 1 ] && { [ -z "$1" ] || [ "${1#-}" != "$1" ]; }; then
+  echo "usage: check-controlled-pool-tests.sh [REPO_ROOT]" >&2
+  echo "check-controlled-pool-tests: usage error: REPO_ROOT must be a non-empty directory path, got: $1" >&2
+  exit 2
+fi
+
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+if [ ! -d "$ROOT" ]; then
+  echo "check-controlled-pool-tests: usage error: REPO_ROOT is not a directory: $ROOT" >&2
+  exit 2
+fi
 PROC="$ROOT/doc/agents/controlled-pool-tests.md"
 TMPL="$ROOT/doc/agents/controlled-pool-test-template.md"
 CLAIM="$ROOT/pkgs/fleet/crates/fleet-queue/src/turso_queue/claim.rs"

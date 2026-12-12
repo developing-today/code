@@ -99,6 +99,21 @@ else
   echo "ok: extra argument fails as a usage error"
 fi
 
+# Argument contract (#23735): empty, option-like, and non-directory
+# REPO_ROOT are usage errors (exit 2), never a silent default to
+# the script's own tree.
+for bad_root in "" "--help" "$GOOD/doc/agents/controlled-pool-tests.md" "$TMP/no-such-dir"; do
+  set +e
+  out=$(bash "$CHECK" "$bad_root" 2>&1)
+  code=$?
+  set -e
+  if [ "$code" -ne 2 ] || ! printf '%s' "$out" | grep -q "usage error"; then
+    note_fail "REPO_ROOT '$bad_root' should exit 2 with a usage error (got $code)"
+  else
+    echo "ok: REPO_ROOT '$bad_root' fails as a usage error"
+  fi
+done
+
 if [ "$failures" -ne 0 ]; then
   echo "check-controlled-pool-tests tests: FAIL — $failures failure(s)"
   exit 1

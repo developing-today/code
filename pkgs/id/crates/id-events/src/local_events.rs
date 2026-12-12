@@ -447,7 +447,10 @@ impl LocalEvents {
     /// Signs a local event into its fixed `id/events` carrier and admits it before the store
     /// commit. The stable operation ID is the signed event ID, so a retry resolves through the
     /// durable ledger instead of executing the commit step a second time.
-    fn admit_local_event(&self, event: &Event, body: Option<&[u8]>) -> Result<Hash> {
+    /// The signed carrier envelope [`LocalEvents::admit_local_event`] wraps
+    /// `event` in, built without admitting anything: the same body, payload
+    /// and signature the admission path produces for this event.
+    fn envelope_for(&self, event: &Event) -> Result<Envelope> {
         let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &event.bytes)?;
         let payload_length = u64::try_from(event.bytes.len())?;
         let envelope_body = Body {
@@ -463,7 +466,11 @@ impl LocalEvents {
             payload_length,
         };
         let carrier_key = ed25519_dalek::SigningKey::from_bytes(self.key.as_bytes());
-        let envelope = Envelope::sign(envelope_body, event.bytes.clone(), &carrier_key)?;
+        Ok(Envelope::sign(envelope_body, event.bytes.clone(), &carrier_key)?)
+    }
+
+    fn admit_local_event(&self, event: &Event, body: Option<&[u8]>) -> Result<Hash> {
+        let envelope = self.envelope_for(event)?;
         let operation_id = OperationId::new(format!("local-event-{}", event.id.to_hex()))?;
 
         let mut rejection = None;
@@ -713,6 +720,90 @@ impl LocalEvents {
             document,
             claims,
         })
+    }
+
+    /// The bytes one [`LocalEvents::publish`] of `content` would add to the
+    /// store's directory, projected before anything is written: the signed
+    /// carrier envelope of the document event and of each tag-claim event
+    /// the publish would record, exactly as the admission path encodes
+    /// them, plus the content bytes the document names. Callers enforcing
+    /// a storage budget refuse a publish whose projected post-save size
+    /// would cross the budget instead of discovering the overrun after
+    /// the write (#23571). The projection builds and signs the very
+    /// events the publish would record, against the current chain, and
+    /// mutates nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails exactly where the publish itself would fail before recording
+    /// anything: a refused media type or tag, a duplicated tag, or a
+    /// store read that cannot be completed.
+    pub fn publish_projected_bytes(
+        &self,
+        media_type: &str,
+        content: &[u8],
+        tags: &[(String, Option<String>)],
+    ) -> Result<u64> {
+        let document = DocumentRef::for_bytes(media_type, content)?;
+        let mut seen = HashSet::with_capacity(tags.len());
+        for (name, value) in tags {
+            check_tag(name, value.as_deref())?;
+            if !seen.insert((name, value)) {
+                bail!("a publish names the same tag twice");
+            }
+        }
+        let after = self.bounded_after(&[])?;
+        let author = self.author();
+        let chain = self
+            .read_store(|store| store.chain(&author))?
+            .unwrap_or_default();
+        let mut seq = chain.next_seq;
+        let mut backlink = chain.head;
+        let mut total = u64::try_from(content.len())?;
+        let document_event = self.build_event_at(
+            after.clone(),
+            seq,
+            backlink,
+            DOCUMENT_KIND,
+            None,
+            None,
+            Some(document),
+            None,
+            None,
+            None,
+            None,
+        )?;
+        total = total.saturating_add(u64::try_from(
+            self.envelope_for(&document_event)?.canonical_bytes()?.len(),
+        )?);
+        seq += 1;
+        backlink = Some(document_event.id);
+        for (name, value) in tags {
+            let op = TagOp::Set {
+                subject: document_event.id,
+                name: name.clone(),
+                value: value.clone(),
+            };
+            let claim_event = self.build_event_at(
+                after.clone(),
+                seq,
+                backlink,
+                SET_KIND,
+                None,
+                Some(op),
+                None,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            total = total.saturating_add(u64::try_from(
+                self.envelope_for(&claim_event)?.canonical_bytes()?.len(),
+            )?);
+            seq += 1;
+            backlink = Some(claim_event.id);
+        }
+        Ok(total)
     }
 
     /// Sends `message` as a `chat.message.v1` event in the channel `group`, and returns
@@ -1465,11 +1556,67 @@ impl LocalEvents {
         anchor: Option<ChatAnchor>,
         required: &[Hash],
     ) -> Result<Hash> {
+        let event = self.build_event(
+            kind, group, tag, document, removes, note, chat, anchor, required,
+        )?;
+        self.admit_local_event(&event, None)
+    }
+
+    /// Builds and signs the event [`LocalEvents::record`] would admit,
+    /// without admitting it: the chain state and the `after` frontier are
+    /// read exactly as the record path reads them.
+    #[allow(clippy::too_many_arguments)]
+    fn build_event(
+        &self,
+        kind: &str,
+        group: Option<Hash>,
+        tag: Option<TagOp>,
+        document: Option<DocumentRef>,
+        removes: Option<Hash>,
+        note: Option<NoteOp>,
+        chat: Option<ChatMessage>,
+        anchor: Option<ChatAnchor>,
+        required: &[Hash],
+    ) -> Result<Event> {
         let author = self.author();
         let after = self.bounded_after(required)?;
         let chain = self
             .read_store(|store| store.chain(&author))?
             .unwrap_or_default();
+        self.build_event_at(
+            after,
+            chain.next_seq,
+            chain.head,
+            kind,
+            group,
+            tag,
+            document,
+            removes,
+            note,
+            chat,
+            anchor,
+        )
+    }
+
+    /// Signs one event at an explicit chain position, with an explicit
+    /// `after` frontier: the shared construction behind
+    /// [`LocalEvents::build_event`] and the publish projection, so a
+    /// projected event is byte-identical to the recorded one.
+    #[allow(clippy::too_many_arguments)]
+    fn build_event_at(
+        &self,
+        after: Vec<Hash>,
+        seq: p2panda_core::SeqNum,
+        backlink: Option<Hash>,
+        kind: &str,
+        group: Option<Hash>,
+        tag: Option<TagOp>,
+        document: Option<DocumentRef>,
+        removes: Option<Hash>,
+        note: Option<NoteOp>,
+        chat: Option<ChatMessage>,
+        anchor: Option<ChatAnchor>,
+    ) -> Result<Event> {
         let ext = ChainExt {
             kind: kind.to_owned(),
             group,
@@ -1485,8 +1632,7 @@ impl LocalEvents {
             anchor,
             thread: None,
         };
-        let event = sign(&self.key, chain.next_seq, chain.head, None, ext)?;
-        self.admit_local_event(&event, None)
+        Ok(sign(&self.key, seq, backlink, None, ext)?)
     }
 }
 

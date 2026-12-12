@@ -43,6 +43,7 @@ import re
 import ssl
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -55,6 +56,10 @@ REV_RE = re.compile(r"^[0-9a-f]{40}$")
 
 class HydraGateError(Exception):
     """The Hydra cache gate could not produce a trustworthy revision."""
+
+
+class FlakeLockError(Exception):
+    """flake.lock is missing, unreadable, or not parseable JSON."""
 
 
 def https_context():
@@ -92,17 +97,20 @@ def parse_latest_finished_eval_id(data):
     if not isinstance(data, dict):
         raise HydraGateError("latest-finished payload is not a JSON object")
     status = data.get("buildstatus")
-    if status is not None and status != 0:
+    if status is not None and (type(status) is not int or status != 0):
         raise HydraGateError(
-            f"latest finished 'tested' build did not succeed (buildstatus={status})"
+            f"latest finished 'tested' build did not succeed (buildstatus={status!r})"
         )
     evals = data.get("jobsetevals")
     if not isinstance(evals, list) or not evals:
         raise HydraGateError("latest-finished payload has no jobsetevals")
     eval_id = evals[0]
-    if isinstance(eval_id, str) and eval_id.isdigit():
+    # ASCII digits only: str.isdigit() also matches e.g. "²" (which int()
+    # then rejects raw) and non-ASCII decimal digits (which int() would
+    # silently accept as a different-looking eval id).
+    if isinstance(eval_id, str) and eval_id.isascii() and eval_id.isdigit():
         eval_id = int(eval_id)
-    if not isinstance(eval_id, int) or isinstance(eval_id, bool):
+    if type(eval_id) is not int or eval_id <= 0:
         raise HydraGateError(f"unexpected jobsetevals[0]: {eval_id!r}")
     return eval_id
 
@@ -150,11 +158,16 @@ def fetch_locked_for_rev(rev):
     """Fetch github:NixOS/nixpkgs@<rev> with nix and return the locked
     attrs (rev, narHash, lastModified, ...) a flake.lock entry needs.
     Returns None if the fetch fails or the result does not check out."""
-    result = subprocess.run(
-        ["nix", "flake", "metadata", f"github:NixOS/nixpkgs/{rev}", "--json"],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        result = subprocess.run(
+            ["nix", "flake", "metadata", f"github:NixOS/nixpkgs/{rev}", "--json"],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        # No nix binary (or not executable): the fetch failed, which is
+        # exactly what returning None already means to the caller.
+        return None
     if result.returncode != 0:
         return None
     try:
@@ -166,15 +179,24 @@ def fetch_locked_for_rev(rev):
     # `nix flake metadata` annotates its result with __final; flake.lock
     # locked entries do not carry it.
     locked = {k: v for k, v in locked.items() if k != "__final"}
-    if locked.get("rev") != rev or not locked.get("narHash"):
+    if locked.get("rev") != rev or not isinstance(locked.get("narHash"), str) \
+            or not locked["narHash"]:
         return None
     return locked
 
 
 def load_flake_lock(repo_dir):
-    """Load and parse flake.lock."""
-    with open(repo_dir / "flake.lock") as f:
-        return json.load(f)
+    """Load and parse flake.lock.
+
+    A missing, unreadable, non-UTF-8, or truncated/conflicted lock is
+    a FlakeLockError, never a raw OSError/UnicodeDecodeError/
+    JSONDecodeError traceback: this repair tool is re-run against
+    exactly those lock states (see the shape discipline below)."""
+    try:
+        with open(repo_dir / "flake.lock", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError, RecursionError) as e:
+        raise FlakeLockError(f"cannot read {repo_dir / 'flake.lock'}: {e}") from e
 
 
 # --- flake.lock shape discipline (#6847) -----------------------------------
@@ -334,10 +356,16 @@ def discover_inputs(lock_data, ref):
 
 def update_input(input_name, repo_dir):
     """Run nix flake update for a single input. Returns True on success."""
-    result = subprocess.run(
-        ["nix", "flake", "update", input_name, "--refresh"],
-        cwd=str(repo_dir),
-    )
+    try:
+        result = subprocess.run(
+            ["nix", "flake", "update", input_name, "--refresh"],
+            cwd=str(repo_dir),
+        )
+    except OSError:
+        # No nix binary: this input failed to update (reported as
+        # "failed", non-zero exit), not a mid-run traceback after
+        # earlier inputs may already have been updated.
+        return False
     return result.returncode == 0
 
 
@@ -347,13 +375,32 @@ def pin_input(input_name, repo_dir, locked):
     input's ref — and therefore discovery — is preserved). The dump
     format matches nix's own flake.lock formatting byte for byte.
     Returns True on success."""
+    if not isinstance(locked, dict) or not isinstance(locked.get("rev"), str):
+        return False
     lock_data = load_flake_lock(repo_dir)
     node = get_input_node(lock_data, input_name)
     if node is None:
         return False
     node["locked"] = dict(locked)
-    with open(repo_dir / "flake.lock", "w") as f:
-        f.write(json.dumps(lock_data, indent=2) + "\n")
+    # Serialize BEFORE touching flake.lock and replace atomically:
+    # opening "w" first truncated the lock, so a dump failure (e.g.
+    # RecursionError on a deeply nested hand-edited lock) destroyed
+    # it. A failed pin now leaves the original lock byte-identical.
+    try:
+        payload = json.dumps(lock_data, indent=2) + "\n"
+    except (ValueError, RecursionError):
+        return False
+    fd, tmp_name = tempfile.mkstemp(dir=repo_dir, prefix=".flake.lock.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp_name, repo_dir / "flake.lock")
+    except OSError:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        return False
     return get_locked_rev(load_flake_lock(repo_dir), input_name) == locked["rev"]
 
 
@@ -457,7 +504,7 @@ def print_combined_summary(all_ref_data):
     print(sep)
 
 
-def main():
+def _main():
     script_dir = Path(__file__).resolve().parent
     repo_dir = script_dir.parent
 
@@ -643,6 +690,14 @@ def main():
     # nixpkgs inputs (label "all"): nothing to update is not a success
     # for a tool whose only job is updating those inputs.
     if any(rd["not_found"] for rd in all_ref_data):
+        sys.exit(1)
+
+
+def main():
+    try:
+        _main()
+    except FlakeLockError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
 
 

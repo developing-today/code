@@ -178,19 +178,27 @@ mod tests {
             (OLD.id, OLD, CorrectionError::ReusedId),
             (
                 OLD.id,
-                DetectorAssertion { artifact_revision: "artifact-rev-8", ..NEW },
+                DetectorAssertion {
+                    artifact_revision: "artifact-rev-8",
+                    ..NEW
+                },
                 CorrectionError::DifferentRevision,
             ),
             (
                 OLD.id,
-                DetectorAssertion { detected: LicenseDetection::NotRun, ..NEW },
+                DetectorAssertion {
+                    detected: LicenseDetection::NotRun,
+                    ..NEW
+                },
                 CorrectionError::DetectionNotRun,
             ),
         ] {
-            let error = DetectorCorrection { supersedes, assertion }
-                .corrected_evidence(&OLD, Some("MIT"));
+            let error = DetectorCorrection {
+                supersedes,
+                assertion,
+            }
+            .corrected_evidence(&OLD, Some("MIT"));
             assert_eq!(error, Err(expected));
         }
     }
-
 }

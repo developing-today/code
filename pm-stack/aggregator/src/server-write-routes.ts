@@ -66,8 +66,26 @@ import {
   conflictRulingsStore,
   source,
 } from "./server-wiring.ts";
-import { json, html } from "./server-respond.ts";
+import { json } from "./server-respond.ts";
+import { styledPageResponse } from "./error-boundary.ts";
 import { applyViewAction, invalidateConflictRulingViews } from "./server-contexts.ts";
+
+/** #23535/#23550: registered pages (200 and unavailable-503 alike)
+ *  render through the page layout, with a bare-fragment fallback if
+ *  provenance itself is unavailable. */
+function styledPage(title: string, fragment: string, status: number, active: string): Response {
+  let provenance: ReturnType<typeof source.provenance> | undefined;
+  try {
+    provenance = source.provenance();
+  } catch {
+    provenance = undefined;
+  }
+  return styledPageResponse(title, fragment, status, provenance, active);
+}
+
+function unavailablePage(title: string, fragment: string, active: string): Response {
+  return styledPage(title, fragment, 503, active);
+}
 
 export async function handleReportsRead(req: Request, path: string): Promise<Response> {
   try {
@@ -86,7 +104,8 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
         })),
       });
     }
-    return html(
+    return styledPage(
+      "Report review",
       renderReportReview(
         reportBlockReviews(records, current),
         records.length,
@@ -94,10 +113,16 @@ export async function handleReportsRead(req: Request, path: string): Promise<Res
         current,
         new Set(snapshots.map((snapshot) => snapshot.record.period.id)),
       ),
+      200,
+      "/reports",
     );
   } catch {
     if (path === "/api/reports.json") return json({ error: "report records unavailable" }, 503);
-    return html(`<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`, 503);
+    return unavailablePage(
+      "Report review unavailable",
+      `<h1>Report review unavailable</h1><p>Could not read retained report records.</p>`,
+      "/reports",
+    );
   }
 }
 
@@ -119,17 +144,21 @@ export async function handleSpacesTimelineRead(
     return json({ spaces: buildProjectSpaces(projectPool, projectPoolAvailable) });
   }
   if (path === "/spaces") {
-    return html(renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)));
+    return styledPage("Project spaces", renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)), 200, "/spaces");
   }
   try {
     const records = await readReportRecords(reportRecordsLocation);
     const current = selectCurrentReportRecords(records);
     const view = buildTimelineView(current, new Date().toISOString());
     if (path === "/api/timeline.json") return json(view);
-    return html(renderTimeline(view));
+    return styledPage("Reports timeline", renderTimeline(view), 200, "/timeline");
   } catch {
     if (path === "/api/timeline.json") return json({ error: "report records unavailable" }, 503);
-    return html(`<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`, 503);
+    return unavailablePage(
+      "Reports timeline unavailable",
+      `<h1>Reports timeline unavailable</h1><p>Could not read retained report records.</p>`,
+      "/timeline",
+    );
   }
 }
 

@@ -1,3 +1,4 @@
+import { midway, gameKey } from "./midway.mjs";
 import {
   encodeKeyEvent,
   parseTickIntervals,
@@ -20,7 +21,7 @@ const CATEGORIES = [
 ];
 
 const APP_CATALOG = [
-  // Games (13)
+  // Games
   {
     id: "chess",
     name: "Chess",
@@ -59,6 +60,11 @@ const APP_CATALOG = [
     controls: "Click any square or press digits 0–8.",
     caps: ["layout.self"],
   },
+  ...Array.from(midway, ([id,g]) => ({
+    id, name:g.name, category:"games", wasm:"./apps/"+id+"-web.wasm",
+    subtitle:g.hint, controls:g.keys.map(([k,v])=>k.toUpperCase()+" "+v).join(" · "),
+    seats:g.seats, caps:["layout.self",...g.caps],
+  })),
   { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
   { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
   { id: "cells", name: "Cells", category: "games", wasm: "./apps/cells-web.wasm", subtitle: "Cellular automata playground.", controls: "Space steps generation; arrows move cursor.", caps: ["layout.self", "time.tick"] },
@@ -177,12 +183,14 @@ let activeAppMeta = APP_CATALOG[0];
 let activeSessionId = null;
 let activeParticipant = 1;
 const joinedSeatsBySession = new Map();
+let clockSignature = "";
 let tickTimers = [];
 let ticksPaused = false;
 let tickSpeed = 1;
 let tickIntervalMs = 1000;
 
 function clearTimers() {
+  clockSignature = "";
   for (const id of tickTimers) clearInterval(id);
   tickTimers = [];
 }
@@ -297,6 +305,7 @@ function syncTickTimers() {
   clearTimers();
   if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
   const intervals = parseTickIntervals(sessionPool.getWants(activeSessionId));
+  clockSignature = intervals.join(",");
   if (intervals.length === 0) {
     tickControlsEl.hidden = true;
     return;
@@ -364,6 +373,11 @@ function render() {
 
   const wants = sessionPool.getWants(activeSessionId);
   wantsEl.textContent = JSON.stringify(wants, null, 2);
+  // Some games subscribe only once the player presses start. Never
+  // restart the clock on every steering input.
+  if (midway.has(activeAppMeta.id) && parseTickIntervals(wants).join(",") !== clockSignature) {
+    syncTickTimers();
+  }
   renderSessionPoolBar();
   renderSecondarySlots();
 }
@@ -428,7 +442,17 @@ lineControls.addEventListener("submit", (event) => {
   }
 });
 
+const originalKeys = Array.from(keypadEl.childNodes);
 async function selectApp(appMeta) {
+  const game = midway.get(appMeta.id);
+  keypadEl.replaceChildren(...(game ? game.keys.map(([key,label])=>{
+    const btn = document.createElement("button");
+    btn.className = "btn btn-sm";
+    btn.type = "button";
+    btn.dataset.key = key;
+    btn.textContent = label;
+    return btn;
+  }) : originalKeys));
   lineControls.hidden = true;
   keypadEl.hidden = Boolean(appMeta.exampleLine);
   clearTimers();
@@ -528,7 +552,7 @@ btnBackground.addEventListener("click", () => {
 
 screenHost.addEventListener("keydown", (event) => {
   if (activeAppMeta.exampleLine) return;
-  const encoded = encodeKeyEvent(event);
+  const encoded = midway.has(activeAppMeta.id) ? gameKey(event.key) : encodeKeyEvent(event);
   if (encoded === null) return;
   event.preventDefault();
   dispatchInput(encoded);

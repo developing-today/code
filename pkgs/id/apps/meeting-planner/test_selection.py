@@ -1,9 +1,18 @@
 import json
 from datetime import UTC, datetime
+from http.server import ThreadingHTTPServer
 from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import urlopen
 import unittest
 from unittest.mock import patch
 
+from planner import Handler as PlannerHttpHandler, PORTABLE, selection_page
 from selection import (
     ACTION,
     CONTENT_TYPE,
@@ -115,11 +124,100 @@ class SelectionTests(unittest.TestCase):
                 planner.assert_not_called()
                 self.assertEqual(value, original)
 
+    def test_terminal_portable_export_contains_only_the_date_envelope(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T08:00:00-04:00"
+        result = self.run_portable(value)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        value["expires_at"] = "2099-03-08T12:00:00+00:00"
+        self.assertEqual(json.loads(result.stdout), value)
+        self.assertEqual(DateSelection.parse(json.loads(result.stdout)).selected_date.isoformat(),
+                         "2026-03-08")
+
+    def test_terminal_portable_refuses_expired_or_nonminimal_input(self):
+        extra = fixture()
+        extra["expires_at"] = "2099-03-08T12:00:00Z"
+        extra["selection"]["note_body"] = "not part of the portable format"
+        expired = fixture()
+        expired["expires_at"] = "2000-01-01T00:00:00Z"
+        for value in (expired, extra):
+            with self.subTest(value=value):
+                result = self.run_portable(value)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+
+    def run_portable(self, value):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            original = json.dumps(value, indent=2)
+            path.write_text(original, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("planner.py")),
+                 "portable", "--selection-file", str(path)],
+                capture_output=True, text=True, check=False, timeout=10,
+            )
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            return result
+
     def test_expiry_requires_timezone(self):
         value = fixture()
         value["expires_at"] = "2026-03-08T18:00:00"
         with self.assertRaisesRegex(ValueError, "time zone"):
             DateSelection.parse(value, now=NOW)
+
+
+class PortableDownloadTests(unittest.TestCase):
+    def request(self, **parameters):
+        with ThreadingHTTPServer(("127.0.0.1", 0), PlannerHttpHandler) as server:
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+            thread.start()
+            try:
+                url = f"http://127.0.0.1:{server.server_port}{PORTABLE}?{urlencode(parameters)}"
+                try:
+                    response = urlopen(url, timeout=5)
+                except HTTPError as error:
+                    response = error
+                with response:
+                    return response.code, response.headers, response.read()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+    def test_download_matches_terminal_export_without_opening_a_draft(self):
+        with patch("planner.create_meeting_draft") as draft:
+            code, headers, body = self.request(
+                date="2026-03-08", expires_at="2099-03-08T08:00:00-04:00")
+            draft.assert_not_called()
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get_content_type(), "application/json")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Content-Disposition"],
+                         'attachment; filename="calendar-date-selection.json"')
+        value = fixture()
+        value["expires_at"] = "2099-03-08T08:00:00-04:00"
+        terminal = SelectionTests().run_portable(value)
+        self.assertEqual(terminal.returncode, 0, terminal.stderr)
+        self.assertEqual(body.decode("utf-8"), terminal.stdout)
+
+    def test_download_refuses_expired_and_unexpected_source_fields(self):
+        for fields in (
+            {"date": "2026-03-08", "expires_at": "2000-01-01T00:00:00Z"},
+            {"date": "2026-03-08", "expires_at": "2099-03-08T12:00:00Z", "note_body": "extra"},
+        ):
+            with self.subTest(fields=fields), patch("planner.create_meeting_draft") as draft:
+                code, headers, _ = self.request(**fields)
+                self.assertEqual(code, 400)
+                self.assertEqual(headers["Cache-Control"], "no-store")
+                self.assertIsNone(headers["Content-Disposition"])
+                draft.assert_not_called()
+
+    def test_missing_handler_page_offers_a_download(self):
+        value = fixture()
+        resolution, draft = create_meeting_draft(value, [], now=NOW)
+        rendered = selection_page(value, resolution, draft, "UTC").decode("utf-8")
+        self.assertIn(f'href="{PORTABLE}?date=2026-03-08&amp;expires_at=', rendered)
+        self.assertIn("Download date selection (JSON)", rendered)
 
 
 if __name__ == "__main__":

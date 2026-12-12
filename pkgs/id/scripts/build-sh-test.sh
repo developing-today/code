@@ -167,6 +167,23 @@ grep -q 'Usage: build.sh \[variant\] \[profile\]' extra.err ||
 grep -q 'unaccounted argument' extra.err ||
   fail "extra argument did not report unaccounted argument"
 
+# Empty variant/profile arguments must be refused, not silently
+# defaulted to web/debug (a caller expanding an unset variable would
+# otherwise build the wrong variant). Cargo must not run.
+before="$(wc -l <"$tmp/cargo.log")"
+if bash ./build.sh "" debug >emptyvariant.out 2>emptyvariant.err; then
+  fail "empty variant argument was accepted (silently defaulted)"
+fi
+grep -q "variant must be" emptyvariant.err ||
+  fail "empty variant did not report the variant error"
+if bash ./build.sh lib "" >emptyprofile.out 2>emptyprofile.err; then
+  fail "empty profile argument was accepted (silently defaulted)"
+fi
+grep -q "profile must be" emptyprofile.err ||
+  fail "empty profile did not report the profile error"
+after="$(wc -l <"$tmp/cargo.log")"
+[ "$before" = "$after" ] || fail "empty variant/profile invoked cargo"
+
 # ── Own argument contract (#10567) ────────────────────────────────────
 # This script takes no arguments either: a copy invoked with an extra
 # argument must be rejected (exit 1, usage + unaccounted-argument on

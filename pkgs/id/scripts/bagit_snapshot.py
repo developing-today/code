@@ -16,6 +16,12 @@ def _path(value: object, name: str) -> Path:
     text = os.fspath(value)
     if not isinstance(text, str) or not text or "\x00" in text:
         raise ValueError(f"expected a non-empty {name} path")
+    try:
+        encoded = text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"expected a non-empty {name} path") from None
+    if len(encoded) > 4096:
+        raise ValueError(f"expected a non-empty {name} path")
     return Path(text)
 
 
@@ -28,7 +34,10 @@ def write_bag(snapshot: Path, destination: Path) -> None:
 
     with snapshot.open("rb") as source:
         # Exclusive mkdir reserves the destination even for simultaneous exports.
-        destination.mkdir(mode=0o700)
+        try:
+            destination.mkdir(mode=0o700)
+        except OSError:
+            raise ValueError("expected a new destination directory") from None
         try:
             (destination / "data").mkdir()
             digests = (hashlib.sha256(), hashlib.sha512())

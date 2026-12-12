@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -94,8 +94,12 @@ use id_store::admission::Annotation;
 
 struct BadNsPrep(HookId);
 impl PrepareHook for BadNsPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "owned" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "owned"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Annotate(vec![Annotation::new("other", "k", b"v".to_vec()).unwrap()])
     }
@@ -114,9 +118,19 @@ fn world_journal_rejects_foreign_annotation_namespace_before_append() {
     );
     pipeline.register_prepare(Arc::new(BadNsPrep(HookId::new("wjbns").unwrap())));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(2)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(2)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-bns-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-bns-1"), &env, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-1").unwrap();
     assert_eq!(entries.len(), initial.len());

@@ -48,15 +48,48 @@ fi
 python3 -I - "$source_file" "$variant" "$minus_defaults" <<'PY'
 import sys, tomllib
 path, variant, minus = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
-with open(path, "rb") as f:
-    data = tomllib.load(f)
-variants = data.get("variant", {})
-if variant not in variants:
-    print(f"Error: unknown variant '{variant}'; known: {sorted(variants)}", file=sys.stderr)
+import re
+
+FEATURE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
+
+
+def refuse(message):
+    print(f"Error: {message}", file=sys.stderr)
     sys.exit(1)
-features = list(variants[variant].get("features", []))
+
+
+def feature_list(value, field):
+    # A bare string is iterable: without this check `features = "serve"`
+    # silently prints "s,e,r,v,e" and the caller builds the wrong set.
+    if not isinstance(value, list) or not value:
+        refuse(f"{field} must be a non-empty list of feature names")
+    for item in value:
+        if not isinstance(item, str) or FEATURE.fullmatch(item) is None:
+            refuse(f"{field} contains an invalid feature name: {item!r}")
+    if len(set(value)) != len(value):
+        refuse(f"{field} contains duplicate feature names")
+    return list(value)
+
+
+try:
+    with open(path, "rb") as f:
+        data = tomllib.load(f)
+except (OSError, tomllib.TOMLDecodeError) as error:
+    refuse(f"cannot parse profile source {path}: {error}")
+variants = data.get("variant", {})
+if not isinstance(variants, dict):
+    refuse("variant must be a table in the profile source")
+if variant not in variants:
+    refuse(f"unknown variant '{variant}'; known: {sorted(variants)}")
+profile = variants[variant]
+if not isinstance(profile, dict):
+    refuse(f"variant '{variant}' must be a table in the profile source")
+features = feature_list(profile.get("features"), f"variant '{variant}' features")
 if minus:
-    default = list(data.get("root", {}).get("default", []))
+    root = data.get("root", {})
+    if not isinstance(root, dict):
+        refuse("root must be a table in the profile source")
+    default = feature_list(root.get("default"), "root default")
     features = [f for f in features if f not in default]
 print(",".join(features))
 PY

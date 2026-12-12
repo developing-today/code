@@ -18,6 +18,10 @@
 # Usage: check-fleet-rust-tests.sh [ROOT]   (default: repo root)
 set -euo pipefail
 
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; }; then
+  echo "usage: check-fleet-rust-tests.sh [ROOT]" >&2
+  exit 2
+fi
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 WF="$ROOT/.github/workflows/fleet-rust-tests.yml"
 POLICY="$ROOT/.github/ci-policy.md"
@@ -65,8 +69,14 @@ if ! grep -qF 'basic: fleet Rust workspace tests' "$WF"; then
 fi
 
 # 2. The locked workspace test command, with the pinned toolchain.
+channel_count="$(grep -cE '^channel = "[^"]*"' "$TOOLCHAIN" || true)"
 channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' "$TOOLCHAIN" | head -1)"
-if [ -z "$channel" ]; then
+if [ "$channel_count" -gt 1 ]; then
+  # Duplicate pins contradict each other; picking the first silently
+  # certifies a toolchain the file does not unambiguously name (#23767).
+  err "rust-toolchain.toml declares $channel_count channel lines; exactly one pin is allowed"
+  channel=""
+elif [ -z "$channel" ]; then
   err "could not read the toolchain channel from pkgs/fleet/rust-toolchain.toml"
 else
   if ! grep -qF "rustup toolchain install ${channel}" "$WF"; then
@@ -82,13 +92,31 @@ python3 - "$REGISTRY" <<'PYEOF' || err "registry row fleet.rust is not mapped to
 import json
 import sys
 
-with open(sys.argv[1]) as fh:
-    registry = json.load(fh)
-rows = [s for s in registry["suites"] if s["id"] == "fleet.rust"]
+# Misshapen registry = named failure, never a traceback (#23767).
+try:
+    with open(sys.argv[1]) as fh:
+        registry = json.load(fh)
+except Exception as exc:
+    print(f"registry is not readable JSON: {exc}", file=sys.stderr)
+    sys.exit(1)
+if not isinstance(registry, dict) or not isinstance(registry.get("suites"), list):
+    print("registry suites must be a list", file=sys.stderr)
+    sys.exit(1)
+rows = []
+for suite in registry["suites"]:
+    if not isinstance(suite, dict):
+        print("registry suite rows must be objects", file=sys.stderr)
+        sys.exit(1)
+    if suite.get("id") == "fleet.rust":
+        rows.append(suite)
 if len(rows) != 1:
     sys.exit(1)
 row = rows[0]
-venue = row.get("venue") or {}
+venue = row.get("venue")
+if venue is not None and not isinstance(venue, dict):
+    print("registry fleet.rust venue must be an object or null", file=sys.stderr)
+    sys.exit(1)
+venue = venue or {}
 if row.get("status") != "mapped" or venue.get("workflow") != ".github/workflows/fleet-rust-tests.yml":
     sys.exit(1)
 PYEOF

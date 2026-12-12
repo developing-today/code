@@ -27,10 +27,18 @@
 # Usage: check-root-status-files.sh [ROOT]   (default: repo root)
 set -euo pipefail
 
-[[ $# -le 1 ]] || {
+usage_error() {
   echo "Usage: check-root-status-files.sh [ROOT]" >&2
   exit 2
 }
+
+[[ $# -le 1 ]] || usage_error
+# An explicitly empty or option-like ROOT is unaccounted for, not a
+# request for the default root: silently substituting the repo root
+# would certify a tree the caller never named (#23670).
+if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+  usage_error
+fi
 
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
@@ -39,23 +47,48 @@ if [ ! -d "$ROOT" ]; then
   exit 1
 fi
 
+# Capture the listing with find's exit status checked: inside a
+# process substitution a failed find (unreadable root) is invisible
+# and the guard would pass having checked zero files (#23670).
+listing="$(mktemp)"
+trap 'rm -f "$listing"' EXIT
+# Every entry type counts (#23801): restricting the scan to regular
+# files/symlinks let the banned names evade the guard as a directory
+# or FIFO.
+if ! find "$ROOT" -mindepth 1 -maxdepth 1 -print0 |
+  sort -z >"$listing"; then
+  echo "::error::root status guard: cannot list root: $ROOT"
+  exit 1
+fi
+
 fail=0
 checked=0
+checked_files=0
 while IFS= read -r -d '' file; do
   base="$(basename "$file")"
   lower="${base,,}"
   checked=$((checked + 1))
+  if [ -f "$file" ] || [ -L "$file" ]; then
+    checked_files=$((checked_files + 1))
+  fi
   case "$lower" in
   *complete* | *summary*)
     echo "::error::ROOT STATUS FILE $base: root files named *COMPLETE* / *SUMMARY* are one-shot status documents that go stale on landing (#12136). Record the status in the issue tracker or under doc/ instead."
     fail=1
     ;;
   esac
-done < <(find "$ROOT" -maxdepth 1 \( -type f -o -type l \) -print0 | sort -z)
+done <"$listing"
 
-echo "root-status-guard: checked $checked root files"
+echo "root-status-guard: checked $checked root entries"
 if [ "$fail" -ne 0 ]; then
   echo "root-status-guard: FAILED - root status file(s) listed above"
+  exit 1
+fi
+# Vacuous-pass guard (#23747): an existing but empty ROOT is a
+# mistyped tree, not a clean repo root. A root holding only
+# directories/FIFOs is likewise not a tree this guard can certify.
+if [ "$checked_files" -eq 0 ]; then
+  echo "::error::root status guard: no root files checked under $ROOT — refusing to certify an empty tree"
   exit 1
 fi
 echo "root-status-guard: OK"

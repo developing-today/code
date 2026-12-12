@@ -25,10 +25,28 @@
 # audited separately (Phase 3 of #6185).
 #
 # Usage: check-suite-registry.sh [REPO_ROOT]
-# Exit: 0 = registry and tree agree; 1 = violations (named on stdout).
+# Exit: 0 = registry and tree agree; 1 = violations (named on stdout);
+#       2 = usage error.
+#
+# A misshapen registry is a violation, never a vacuous pass (#23701):
+# an empty registry, a scope with no in-scope boundary, an in-scope
+# boundary root that does not exist, or wrong-typed rows must fail
+# naming the offender instead of certifying a tree the check never
+# scanned (or leaking a Python traceback). The registry, venue
+# workflows and flake.nix must be regular files — a FIFO there hangs
+# the read forever instead of refusing.
 set -euo pipefail
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ -z "$1" ]; }; then
+  echo "usage: check-suite-registry.sh [REPO_ROOT]" >&2
+  echo "check-suite-registry: usage error: expected at most one non-empty REPO_ROOT argument" >&2
+  exit 2
+fi
+if [ "$#" -eq 1 ]; then
+  ROOT="$1"
+else
+  ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+fi
 
 exec python3 - "$ROOT" <<'PYEOF'
 import fnmatch, json, re, sys
@@ -36,10 +54,154 @@ from pathlib import Path
 
 root = Path(sys.argv[1])
 reg_path = root / ".github/test-suite-registry.json"
+if not root.is_dir():
+    print(f"FAIL registry: repo root {root} is not a directory")
+    sys.exit(1)
+if not reg_path.is_file():
+    print(f"FAIL registry: {reg_path} is not a regular file")
+    sys.exit(1)
 try:
     reg = json.loads(reg_path.read_text())
 except Exception as e:
     print(f"FAIL registry: cannot read {reg_path}: {e}")
+    sys.exit(1)
+
+# ---- registry shape validation (#23701) -----------------------------
+# Everything below indexes into reg assuming this shape; validate it
+# up front so a misshapen registry is a named FAIL, not a traceback
+# and not a vacuous OK over zero suites / zero boundary roots.
+shape_errors = []
+
+def nonempty_str(v):
+    return isinstance(v, str) and bool(v.strip())
+
+def rel_path_ok(v):
+    return nonempty_str(v) and not v.startswith("/") \
+        and ".." not in v.split("/")
+
+def check_str_fields(row, fields, where):
+    for f in fields:
+        if f in row and row[f] is not None and not isinstance(row[f], str):
+            shape_errors.append(f"{where}: {f} must be a string")
+
+if not isinstance(reg, dict):
+    shape_errors.append("top level must be an object")
+    reg = {}
+
+suites = reg.get("suites")
+if not isinstance(suites, list) or not suites:
+    shape_errors.append("suites must be a non-empty list")
+    suites = []
+seen_ids = set()
+for i, s in enumerate(suites):
+    where = f"suites[{i}]"
+    if not isinstance(s, dict):
+        shape_errors.append(f"{where} must be an object")
+        continue
+    if not nonempty_str(s.get("id")):
+        shape_errors.append(f"{where}: id must be a non-empty string")
+    elif s["id"] in seen_ids:
+        shape_errors.append(f"{where}: duplicate suite id {s['id']}")
+    else:
+        seen_ids.add(s["id"])
+        where = f"suite {s['id']}"
+    paths = s.get("paths")
+    if not isinstance(paths, list) or not paths \
+            or not all(rel_path_ok(p) for p in paths):
+        shape_errors.append(
+            f"{where}: paths must be a non-empty list of relative paths")
+    check_str_fields(s, ["invocation", "status", "waiver"], where)
+    # A typo'd status must not exempt the suite from the venue check
+    # below, which runs only for "mapped" (#23791): the value set is
+    # closed, and a missing status is the same silent exemption.
+    if s.get("status") not in ("mapped", "uncovered", "uncovered-in-fact"):
+        shape_errors.append(
+            f"{where}: status must be mapped, uncovered or "
+            f"uncovered-in-fact, got {s.get('status')!r}")
+    if "waiver" in s and s["waiver"] is not None \
+            and not nonempty_str(s["waiver"]):
+        shape_errors.append(f"{where}: waiver must be a non-empty reason")
+    venue = s.get("venue")
+    if venue is not None:
+        if not isinstance(venue, dict):
+            shape_errors.append(f"{where}: venue must be an object or null")
+        else:
+            check_str_fields(venue, ["workflow", "job_step", "state"], where)
+            wf = venue.get("workflow")
+            if wf is not None and not rel_path_ok(wf):
+                shape_errors.append(
+                    f"{where}: venue.workflow must be a relative path")
+
+excluded = reg.get("excluded_suites", [])
+if not isinstance(excluded, list):
+    shape_errors.append("excluded_suites must be a list")
+    excluded = []
+for i, e in enumerate(excluded):
+    if not isinstance(e, dict) or not rel_path_ok(e.get("path")):
+        shape_errors.append(
+            f"excluded_suites[{i}]: path must be a relative path string")
+    elif not nonempty_str(e.get("reason")):
+        # An exclusion without a reason is a silent exemption (#23791).
+        shape_errors.append(
+            f"excluded_suites[{i}]: reason must be a non-empty string")
+
+waivers = reg.get("waivers", [])
+if not isinstance(waivers, list):
+    shape_errors.append("waivers must be a list")
+    waivers = []
+for i, w in enumerate(waivers):
+    if not isinstance(w, dict):
+        shape_errors.append(f"waivers[{i}] must be an object")
+        continue
+    check_str_fields(w, ["suite", "path", "reason"], f"waivers[{i}]")
+    if not nonempty_str(w.get("suite")) and not nonempty_str(w.get("path")):
+        shape_errors.append(
+            f"waivers[{i}]: must name a suite or a path")
+    if not nonempty_str(w.get("reason")):
+        # A waiver without a reason is a silent exemption (#23791).
+        shape_errors.append(
+            f"waivers[{i}]: reason must be a non-empty string")
+
+scope = reg.get("scope")
+boundaries = scope.get("boundaries") if isinstance(scope, dict) else None
+if not isinstance(boundaries, list) or not boundaries:
+    shape_errors.append("scope.boundaries must be a non-empty list")
+    boundaries = []
+in_scope = 0
+for i, b in enumerate(boundaries):
+    where = f"scope.boundaries[{i}]"
+    if not isinstance(b, dict):
+        shape_errors.append(f"{where} must be an object")
+        continue
+    decision = b.get("decision")
+    if decision not in ("in_scope", "out_of_scope", "not_a_suite"):
+        shape_errors.append(
+            f"{where}: decision must be in_scope, out_of_scope or not_a_suite")
+        continue
+    if decision == "not_a_suite":
+        continue
+    if not rel_path_ok(b.get("path")):
+        shape_errors.append(f"{where}: path must be a relative path string")
+        continue
+    if decision == "in_scope":
+        in_scope += 1
+        static = []
+        for part in b["path"].split("/"):
+            if any(c in part for c in "*?["):
+                break
+            static.append(part)
+        base = root.joinpath(*static) if static else root
+        if not base.is_dir():
+            shape_errors.append(
+                f"{where}: in-scope boundary {b['path']} root "
+                f"{'/'.join(static) or '.'} is not a directory")
+if boundaries and in_scope == 0:
+    shape_errors.append("scope.boundaries must name at least one in_scope boundary")
+
+if shape_errors:
+    print(f"check-suite-registry: {len(shape_errors)} violation(s):")
+    for e in shape_errors:
+        print(f"  FAIL registry: {e}")
     sys.exit(1)
 
 failures = []
@@ -59,36 +221,40 @@ def glob_match(pattern, path):
 def any_match(patterns, path):
     return any(glob_match(p, path) for p in patterns)
 
-suites = reg.get("suites", [])
-waivers = reg.get("waivers", []) or []
 waived_ids = {w.get("suite") for w in waivers if isinstance(w, dict) and w.get("suite")}
 waived_paths = [w["path"] for w in waivers if isinstance(w, dict) and w.get("path")]
 
 def is_waived(suite):
-    return suite.get("id") in waived_ids or bool(str(suite.get("waiver", "")).strip())
+    return suite.get("id") in waived_ids or bool((suite.get("waiver") or "").strip())
 
 # ---- (c) dangling registry rows -------------------------------------
+def glob_any(p):
+    try:
+        return bool(list(root.glob(p)))
+    except Exception:
+        return False
+
 for s in suites:
     for p in s.get("paths", []):
-        if not list(root.glob(p)):
+        if not glob_any(p):
             failures.append(f"dangling: suite {s['id']} path {p} matches nothing on disk")
     v = s.get("venue") or {}
     wf = v.get("workflow")
-    if wf and not (root / wf).exists():
-        failures.append(f"dangling: suite {s['id']} venue workflow {wf} no longer exists")
-for e in reg.get("excluded_suites", []):
-    if not list(root.glob(e["path"])):
+    if wf and not (root / wf).is_file():
+        failures.append(f"dangling: suite {s['id']} venue workflow {wf} is not a regular file")
+for e in excluded:
+    if not glob_any(e["path"]):
         failures.append(f"dangling: excluded suite path {e['path']} matches nothing on disk")
 
 # ---- (b) venue naming ------------------------------------------------
 def anchors(s):
     out = {s["id"]}
-    inv = s.get("invocation", "")
+    inv = s.get("invocation") or ""
     for tok in re.findall(r"[\w./-]+\.(?:sh|py|mjs|ts|js|go|rs|nix)\b", inv):
         out.add(Path(tok).name)
         out.add(tok)
     v = s.get("venue") or {}
-    for tok in re.split(r"[^A-Za-z0-9_-]+", v.get("job_step", "")):
+    for tok in re.split(r"[^A-Za-z0-9_-]+", v.get("job_step") or ""):
         if len(tok) >= 5:
             out.add(tok)
     for p in s.get("paths", []):
@@ -104,7 +270,12 @@ def anchors(s):
     return out
 
 flake_file = root / "flake.nix"
-flake_text = flake_file.read_text(errors="replace") if flake_file.exists() else ""
+flake_text = ""
+if flake_file.exists() or flake_file.is_symlink():
+    if flake_file.is_file():
+        flake_text = flake_file.read_text(errors="replace")
+    else:
+        failures.append("venue: flake.nix is not a regular file")
 for s in suites:
     if s.get("status") != "mapped" or is_waived(s):
         continue
@@ -114,22 +285,21 @@ for s in suites:
         failures.append(f"venue: suite {s['id']} is mapped but names no venue workflow")
         continue
     wf_path = root / wf
-    if not wf_path.exists():
+    if not wf_path.is_file():
         continue  # already reported as dangling
     text = wf_path.read_text(errors="replace")
-    if "flake check" in s.get("invocation", ""):
+    if "flake check" in (s.get("invocation") or ""):
         text += "\n" + flake_text
     if not any(a in text for a in anchors(s)):
         failures.append(f"venue: suite {s['id']} is no longer named by its venue {wf}")
 
 # ---- (a) unwired on-disk suites inside the stated boundary ----------
-boundaries = (reg.get("scope") or {}).get("boundaries", [])
 in_roots = [b["path"].replace("/**", "") for b in boundaries
             if b.get("path") and b.get("decision") == "in_scope"]
 out_pats = [b["path"] for b in boundaries
             if b.get("path") and b.get("decision") == "out_of_scope"]
 suite_pats = [p for s in suites for p in s.get("paths", [])]
-excl_pats = [e["path"] for e in reg.get("excluded_suites", [])]
+excl_pats = [e["path"] for e in excluded]
 
 TEST_RES = [
     re.compile(r"(^|/)tests?/.*\.rs$"),          # rust integration suites
@@ -147,7 +317,8 @@ SKIP_DIRS = {"fixtures", "testdata", "test_data", "__fixtures__", "common", "sup
 unwired = []
 for r in in_roots:
     base = root / r
-    if not base.exists():
+    if not base.is_dir():
+        failures.append(f"boundary: in-scope root {r} is not a directory")
         continue
     for f in sorted(base.rglob("*")):
         if not f.is_file():

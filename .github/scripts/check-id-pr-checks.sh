@@ -38,6 +38,14 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -f "$1" ]; }; }; then
+  echo "usage: check-id-pr-checks.sh [list-file]" >&2
+  exit 2
+fi
+if [[ -n ${ID_FLAKE_CHECKS_FILE:-} && ! -f $ID_FLAKE_CHECKS_FILE ]]; then
+  echo "check-id-pr-checks: ID_FLAKE_CHECKS_FILE '$ID_FLAKE_CHECKS_FILE' is not a regular file" >&2
+  exit 2
+fi
 list_file="${1:-$repo_root/.github/scripts/id-pr-checks.txt}"
 
 excluded=(
@@ -84,6 +92,17 @@ unlisted="$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$listed"))"
 stale="$(comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$listed"))"
 
 failed=0
+# Vacuous-pass guard (#23747): zero expected or zero listed checks
+# means the enumeration or the list collapsed — certifying that as a
+# match would green a PR gate with no checks in it.
+if [[ -z $expected ]]; then
+  failed=1
+  echo "::error::pkgs/id flake enumeration yielded no non-excluded checks — refusing to certify an empty PR gate."
+fi
+if [[ -z $listed ]]; then
+  failed=1
+  echo "::error::${list_file#"$repo_root"/} lists no checks — refusing to certify an empty PR gate."
+fi
 if [[ -n $duplicates ]]; then
   failed=1
   while IFS= read -r name; do

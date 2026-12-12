@@ -34,7 +34,12 @@ root="${2:-}"
 manifest="${3:-}"
 src="${4:-}"
 
-if [ -z "$cmd" ] || [ -z "$root" ] || [ -z "$manifest" ]; then
+case "$cmd" in
+snapshot) [ "$#" -eq 3 ] || { echo "usage: $0 snapshot <repo-root> <manifest-file>" >&2; exit 2; } ;;
+verify) [ "$#" -eq 4 ] || { echo "usage: $0 verify <repo-root> <manifest-file> <flake-source-dir>" >&2; exit 2; } ;;
+*) echo "usage: $0 snapshot|verify <repo-root> <manifest-file> [flake-source-dir]" >&2; exit 2 ;;
+esac
+if [ -z "$root" ] || [ -z "$manifest" ]; then
   echo "usage: $0 snapshot|verify <repo-root> <manifest-file> [flake-source-dir]" >&2
   exit 2
 fi
@@ -65,6 +70,16 @@ digest_tree() {
   local tree="$1"
   (
     cd "$tree"
+    # Non-regular entries (FIFO/socket/device) are divergence too: name
+    # them instead of silently skipping them in the manifest compare.
+    if ! find . ! -type d ! -type l ! -type f -print | grep -q .; then
+      :
+    else
+      find . ! -type d ! -type l ! -type f -print | LC_ALL=C sort | while IFS= read -r p; do
+        echo "source snapshot guard: non-regular entry in $tree: ${p#./}" >&2
+      done
+      return 1
+    fi
     find . -type l -o -type f | LC_ALL=C sort | while IFS= read -r p; do
       rel="${p#./}"
       if [ -L "$p" ]; then
@@ -82,6 +97,14 @@ digest_tree() {
 
 case "$cmd" in
 snapshot)
+  # A manifest target that exists but is not a regular file (directory,
+  # FIFO, dangling symlink) must refuse up front (#23764): mv would drop
+  # the tmp manifest INTO a directory and report success with no manifest
+  # at the named path.
+  if { [ -e "$manifest" ] || [ -L "$manifest" ]; } && [ ! -f "$manifest" ]; then
+    echo "source snapshot guard: manifest target '$manifest' exists and is not a regular file" >&2
+    exit 2
+  fi
   # The flake source copy contains the git-tracked files of pkgs/id;
   # manifest exactly that set so ignored build residue in a dirty local
   # tree cannot false-positive. In CI the checkout is clean, so this is
@@ -103,6 +126,11 @@ snapshot)
           fi
           if [ -L "$rel" ]; then
             printf 'LINK %s  %s\n' "$(readlink "$rel")" "$rel"
+          elif [ ! -f "$rel" ]; then
+            # Tracked path replaced by a FIFO/socket/device in the
+            # worktree: sha256sum would hang forever (#23764).
+            echo "source snapshot guard: tracked file is not a regular file: $id_tree/$rel" >&2
+            exit 1
           else
             if ! sha256sum -- "$rel"; then
               echo "source snapshot guard: failed to digest tracked file $id_tree/$rel" >&2
