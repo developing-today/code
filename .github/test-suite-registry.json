@@ -5715,6 +5715,20 @@
       "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
     },
     {
+      "id": "id-explorer.unit-price-packaged-browser",
+      "paths": ["pkgs/id-explorer/test/unit-price-browser.mjs"],
+      "invocation": "cd pkgs/id-explorer && npm install --no-save --no-audit --no-fund playwright-core@1.63.0 && nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN=\"$(command -v chromium)\" node test/unit-price-browser.mjs'",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24400],
+      "notes": "After build-starter.sh, opens the exact packaged stable id=unit-price at 360px and checks the documented 3.75/12 versus 6.50/24 visible comparison."
+    },
+    {
       "id": "id.peer-explorer.view",
       "paths": ["pkgs/id/peer-explorer/view.test.ts"],
       "invocation": "cd pkgs/id-explorer && node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts",
