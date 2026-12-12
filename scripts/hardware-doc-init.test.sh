@@ -67,6 +67,20 @@ check "re-run exits 0" 0 $?
 (cd "$tmp/happy/main" && bash "$script" --bogus) >"$tmp/arg.out" 2>&1
 check "unexpected argument exits 2" 2 $?
 
+# Redirected git env (#24071): GIT_DIR/GIT_COMMON_DIR pointing at an
+# unrelated repo must not move the clone/link targets off cwd layout.
+make_layout "$tmp/redirected"
+git init -q "$tmp/elsewhere"
+(cd "$tmp/redirected/main" && REPO_ARCHIVE_ROOT="$tmp/no-archive" GIT_DIR="$tmp/elsewhere/.git" GIT_WORK_TREE="$tmp/elsewhere" GIT_COMMON_DIR="$tmp/elsewhere/.git" bash "$script") >"$tmp/redirected.out" 2>&1
+check "redirected GIT_DIR ignored, exits 0" 0 $?
+if [[ -L $tmp/redirected/main/doc/hardware ]]; then
+  echo "ok: link created in cwd layout despite redirected env"
+else
+  echo "FAIL: link missing in cwd layout under redirected env" >&2
+  cat "$tmp/redirected.out" >&2
+  failures=$((failures + 1))
+fi
+
 if ((failures > 0)); then
   echo "hardware-doc-init.test: $failures failure(s)" >&2
   exit 1
