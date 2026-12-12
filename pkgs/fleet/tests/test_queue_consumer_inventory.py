@@ -15,6 +15,16 @@ REPORT = (
 
 
 class QueueConsumerInventoryTest(unittest.TestCase):
+    def test_live_lane_share_readback_is_recorded_without_claiming_attribution(self):
+        # Oracle: the captured native CLI output has seven daily rows; their
+        # totals reconcile to 761, but all rows are excluded because the
+        # execution ledger is absent or the task is cancelled/failed.
+        self.assertIn("## D1 lane-share live readback (2026-12-12)", REPORT)
+        self.assertIn("`fleet queue lane-share --from 2026-12-05 --through 2026-12-11`", REPORT)
+        self.assertIn("761 terminal rows", REPORT)
+        self.assertIn("673 unrecorded, 76 cancelled, and 12 failed", REPORT)
+        self.assertIn("`monitor-digest.py` is not present in this checkout", REPORT)
+
     def test_native_broker_route_matches_the_d1_gateway_constant(self):
         source = (
             ROOT / "pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs"
