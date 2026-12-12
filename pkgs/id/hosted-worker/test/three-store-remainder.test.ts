@@ -115,13 +115,13 @@ test("resume watermark: a stored watermark never implies a server receipt", asyn
   // The peer's session advances its resume watermark over both events —
   // SyncCoord durably stores the assertion without consulting the store.
   coord.own("peer-a", "session-1", []);
-  const claimed = [{ author: author.authorHex, next_seq: 2, head: note2.id }];
+  const claimed = [{ author: note1.authorHex, next_seq: 2, head: note2.id }];
   coord.advance("peer-a", "session-1", claimed);
   assert.deepEqual(coord.get("peer-a")?.watermark, claimed);
 
   // The watermark alone is not a receipt: the store — the only place a
   // receipt can exist — has never seen either event.
-  assert.deepEqual(store.chainOf(author.authorHex), { next_seq: 0, head: null, frozen: false });
+  assert.deepEqual(store.chainOf(note1.authorHex), { next_seq: 0, head: null, frozen: false });
   assert.deepEqual(store.canonical(), { chains: {}, applied: {}, waiting: [], proofs: [] });
 
   // Ingestion is what creates the receipt, and it lands in the store,
@@ -132,12 +132,12 @@ test("resume watermark: a stored watermark never implies a server receipt", asyn
     outcomes.map((o) => o.kind),
     ["accepted", "accepted"],
   );
-  assert.deepEqual(store.chainOf(author.authorHex), { next_seq: 2, head: note2.id, frozen: false });
+  assert.deepEqual(store.chainOf(note1.authorHex), { next_seq: 2, head: note2.id, frozen: false });
 
   // A fresh session cannot move the resume point by assertion: it
   // resumes from the durable watermark, whatever it claims at own().
   coord.end("peer-a", "session-1");
-  const resumed = coord.own("peer-a", "session-2", [{ author: author.authorHex, next_seq: 0, head: null }]);
+  const resumed = coord.own("peer-a", "session-2", [{ author: note1.authorHex, next_seq: 0, head: null }]);
   assert.deepEqual(resumed.watermark, claimed, "own() resumes from the durable watermark, not the asserted one");
 });
 
