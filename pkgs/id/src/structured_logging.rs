@@ -118,7 +118,7 @@ where
             (root_id.to_string(), span_id.to_string())
         });
 
-        let value: serde_json::Value =
+        let mut value: serde_json::Value =
             serde_json::from_str(line.trim_end()).map_err(|_| std::fmt::Error)?;
         if let Some(object) = value.as_object_mut() {
             match ids {
