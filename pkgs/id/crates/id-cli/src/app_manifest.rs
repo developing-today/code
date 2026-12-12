@@ -222,7 +222,72 @@ pub enum AssetMediaRefusal {
     DecodedBytes,
 }
 
+/// Independently measured geometry; an absent field is unknown, not zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ObservedAssetGeometry {
+    pub tile_width: Option<u32>,
+    pub tile_height: Option<u32>,
+    pub frame_width: Option<u32>,
+    pub frame_height: Option<u32>,
+    pub grid_cols: Option<u32>,
+    pub grid_rows: Option<u32>,
+}
+
+/// First missing or incompatible observed field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetGeometryRefusal {
+    TileWidth,
+    TileHeight,
+    FrameWidth,
+    FrameHeight,
+    GridColumns,
+    GridRows,
+}
+
 impl AssetSlot {
+    /// Compare separately measured geometry to declared slot limits.
+    /// Does not decode media or infer dimensions from a file header.
+    ///
+    /// # Errors
+    /// Returns the first field whose measurement is zero, missing when required,
+    /// or outside the declared exact value or inclusive interval.
+    pub fn check_media_geometry(
+        &self,
+        measured: ObservedAssetGeometry,
+    ) -> Result<(), AssetGeometryRefusal> {
+        use AssetGeometryRefusal::{
+            FrameHeight, FrameWidth, GridColumns, GridRows, TileHeight, TileWidth,
+        };
+        for (constraint, value, refusal) in [
+            (&self.tile_width, measured.tile_width, TileWidth),
+            (&self.tile_height, measured.tile_height, TileHeight),
+            (&self.frame_width, measured.frame_width, FrameWidth),
+            (&self.frame_height, measured.frame_height, FrameHeight),
+        ] {
+            let fits = match (constraint, value) {
+                (_, Some(0)) => false,
+                (None, _) => true,
+                (Some(AssetDimension::Exact(exact)), Some(value)) => value == *exact,
+                (Some(AssetDimension::Range([min, max])), Some(value)) => {
+                    *min > 0 && (*min..=*max).contains(&value)
+                }
+                (Some(_), None) => false,
+            };
+            if !fits {
+                return Err(refusal);
+            }
+        }
+        for (required, value, refusal) in [
+            (self.grid_cols, measured.grid_cols, GridColumns),
+            (self.grid_rows, measured.grid_rows, GridRows),
+        ] {
+            if value == Some(0) || required.is_some_and(|count| value != Some(count)) {
+                return Err(refusal);
+            }
+        }
+        Ok(())
+    }
+
     /// Compare independently identified MIME and measured sizes to this slot.
     ///
     /// This is a post-measurement check, not validation of untrusted media
@@ -1272,6 +1337,49 @@ route = "/tic-tac-toe"
             slot.check_media_budget("image/webp", 1, 4_194_305),
             Err(AssetMediaRefusal::DecodedBytes)
         );
+    }
+
+    #[test]
+    fn observed_asset_geometry_requires_declared_measurements() {
+        let source = format!("{}frame_width = 80\nframe_height = [16, 32]\n", asset_manifest());
+        let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        let assets = parsed.assets.unwrap();
+        let slot = &assets.slots[0];
+        let lower = ObservedAssetGeometry {
+            tile_width: Some(16),
+            tile_height: Some(32),
+            frame_width: Some(80),
+            frame_height: Some(16),
+            grid_cols: Some(6),
+            grid_rows: Some(2),
+        };
+        assert_eq!(slot.check_media_geometry(lower), Ok(()));
+        let upper = ObservedAssetGeometry {
+            tile_width: Some(64),
+            frame_height: Some(32),
+            ..lower
+        };
+        assert_eq!(slot.check_media_geometry(upper), Ok(()));
+        for (measured, refusal) in [
+            (
+                ObservedAssetGeometry { tile_width: Some(65), ..upper },
+                AssetGeometryRefusal::TileWidth,
+            ),
+            (
+                ObservedAssetGeometry { frame_width: None, ..upper },
+                AssetGeometryRefusal::FrameWidth,
+            ),
+            (
+                ObservedAssetGeometry { frame_height: Some(0), ..upper },
+                AssetGeometryRefusal::FrameHeight,
+            ),
+            (
+                ObservedAssetGeometry { grid_rows: Some(1), ..upper },
+                AssetGeometryRefusal::GridRows,
+            ),
+        ] {
+            assert_eq!(slot.check_media_geometry(measured), Err(refusal));
+        }
     }
 
     #[test]

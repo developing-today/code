@@ -108,6 +108,9 @@ jobs:
       - name: Test BagIt snapshot manifests
         run: python3 pkgs/id/scripts/test_bagit_snapshot.py -v
 
+      - name: Test offline preservation fixture manifest
+        run: python3 -I pkgs/id/scripts/test-preservation-fixture.py -v && python3 -I pkgs/id/scripts/preservation-fixture.py verify pkgs/id/preservation/fixtures/offline-recovery-v1
+
       - name: Test capability catalogue validation
         run: python3 -I pkgs/id/scripts/test_capability_catalogue.py -v
 

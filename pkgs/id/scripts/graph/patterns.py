@@ -81,8 +81,44 @@ def candidates(pattern, reverse):
     return sql, params
 
 
+def _validate_pattern(pattern):
+    """Re-check parse()'s invariants for directly constructed Patterns (#23344).
+
+    Pattern is a public dataclass; without this, limit=0/negative never
+    trips the ``len(rows) == pattern.limit`` stop (unbounded match),
+    limit>1000 exceeds the documented bound, and an unknown direction
+    silently widens to either-orientation matching.
+    """
+    if isinstance(pattern.limit, bool) or not isinstance(pattern.limit, int) \
+            or not 1 <= pattern.limit <= 1000:
+        raise ValueError("expected LIMIT between 1 and 1000")
+    if pattern.direction not in ("out", "in", "either", "undirected"):
+        raise ValueError(f"unknown MATCH direction: {pattern.direction!r}")
+    variables = [pattern.left, pattern.edge, pattern.right]
+    if len(set(variables)) != 3 or not all(
+            isinstance(v, str) and v.strip() and len(v.encode()) <= 128
+            for v in variables):
+        raise ValueError("expected three distinct variables")
+    if len(pattern.filters) > 16:
+        raise ValueError("at most 16 filters")
+    if len(pattern.returns) > 32:
+        raise ValueError("at most 32 return fields")
+    bound = set(variables)
+    for var, _field, _value in pattern.filters:
+        if var not in bound:
+            raise ValueError("unbound variable in filter")
+    seen = set()
+    for var, field in pattern.returns:
+        if var not in bound:
+            raise ValueError("unbound variable in return")
+        if f"{var}.{field}" in seen:
+            raise ValueError("duplicate return field")
+        seen.add(f"{var}.{field}")
+
+
 def match(collection, pattern):
     """Bind rows in each permitted orientation. Keep parallel IDs distinct."""
+    _validate_pattern(pattern)
     reader = _Reader(collection)
     get = lru_cache(maxsize=256)(reader.get)
 
