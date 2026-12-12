@@ -313,17 +313,22 @@ function atlas() {
   return el;
 }
 
-async function request(plot,moves,day) {
+// Validators belong to an accepted response, never just the current URL.
+// A slow GET must not attach its tag to a newer write or a different plot.
+const tags=new WeakMap();
+async function request(plot,moves,day,previous) {
   const ctrl=new AbortController();
   const timer=setTimeout(()=>ctrl.abort(),12000);
   try {
     const isWorld=plot===undefined;
+    const tag=tags.get(previous);
     const res=await fetch(API+(isWorld||moves?"":"?plot="+plot),{
       method:moves?"POST":"GET",cache:"no-store",redirect:"error",
       credentials:moves?"same-origin":"omit",signal:ctrl.signal,
-      headers:moves?{"content-type":"application/json"}:{},
+      headers:moves?{"content-type":"application/json"}:tag?{"If-None-Match":tag}:{},
       body:moves?JSON.stringify({plot,moves,day}):undefined,
     });
+    if(tag && res.status===304) return previous;
     if(!res.ok) {
       const error=Error("Garden not reachable");
       error.status=res.status;
@@ -331,8 +336,63 @@ async function request(plot,moves,day) {
       throw error;
     }
     const data=await res.json();
+    const etag=res.headers.get("etag");
+    if(!moves && etag && data && typeof data==="object") tags.set(data,etag);
     return isWorld ? data : checked(data,plot);
   } finally { clearTimeout(timer); }
+}
+
+// Each 8 × 8 patch has one silhouette. The server's UTC day, not the
+// visitor's clock, turns the page. Shared progress is entirely derived
+// from today's harvest mask. No per-player log or second score counter.
+const trails=[
+  ["Heart",     ["........",".##..##.","#..##..#","#......#",".#....#.","..#..#..","...##...","........"]],
+  ["Kite",      ["...#....","..#.#...",".#...#..","..#.#...","...#....","....#...","...#....","....##.."]],
+  ["Crown",     ["........","...##...","#..##..#",".##..##.",".#....#.",".######.","........","........"]],
+  ["Crescent",  ["...###..","..#.#...",".#.#....",".#.#....",".#..#...","..#..##.","...###..","........"]],
+  ["Sailboat",  ["....#...","...##...","..#.#...",".####...","....#...","########",".#....#.","..####.."]],
+  ["Swan",      ["....##..","...#..#.","...#..##","#...#...","##...#..","#.#..#..",".####...","........"]],
+  ["Tulip",     ["........",".#.#.#..",".#####..","..###...","...#..#.",".#.#.#..","..###...","...#...."]],
+  ["Gem",       ["........","..####..",".#....#.","########",".#....#.","..#..#..","...##...","........"]],
+  ["Pine",      ["...#....","..#.#...",".#...#..","..#.#...",".#...#..","#######.","...#....","...#...."]],
+  ["Mushroom",  ["..###...",".#...#..","#.#.#.#.","#######.","..#.#...","..#.#...","..###...","........"]],
+  ["Ribbon",    ["........","##....##","#.#..#.#","#..##..#","###..###","..#..#..",".#....#.","........"]],
+  ["Shell",     ["........","..####..",".#....#.","#..##..#","#.#..#.#",".#.##.#.","..####..","........"]],
+  ["Lantern",   ["...##...","..####..",".#....#.",".#....#.",".#....#.","..####..","...##...","........"]],
+  ["Butterfly", ["........","##....##","#.#..#.#",".#.##.#.","..####..",".#.##.#.",".##..##.","........"]],
+  ["Leaf",      [".....##.","...##.#.","..#..##.",".#..#.#.",".#.#.#..",".##.#...","####....","........"]],
+  ["Sunrise",   ["........","...#....",".#...#..","...#....","..#.#...",".#...#..","#######.","........"]]
+];
+const dayNumber=day=>Math.floor(Date.parse(day+"T00:00:00Z")/86400000);
+export function meetupPlot(day) {
+  // Odd step visits all 1,024 plots before repeating.
+  return (dayNumber(day)*397+71)&1023;
+}
+export function beeTrails(plot,day) {
+  const rotation=(dayNumber(day)+plot*7)&15;
+  return trails.map((_,index)=>{
+    const [name,rows]=trails[(index+rotation)&15];
+    const left=index%4*8, top=(index>>2)*8;
+    const cells=new Set();
+    rows.forEach((line,y)=>{
+      for(let x=0;x<8;x++) if(line[x]==="#") cells.add((top+y)*SIDE+left+x);
+    });
+    return {name,left,top,cells};
+  });
+}
+export function trailCount(trail,snapshot) {
+  let n=0;
+  for(const i of trail.cells) if(snapshot.harvested[i]==="1") n++;
+  return n;
+}
+
+// Prefer a single brush for a whole pass. Guidance moves the cursor and
+// suggests a tool. Only a deliberate tap, stroke or keypress makes a move.
+export function trailStep(trail,values,seed) {
+  for(const [limit,tool] of [[0,seed],[4,5],[8,6]]) {
+    for(const cell of trail.cells) if(values[cell]<=limit) return {cell,tool};
+  }
+  return null;
 }
 
 function coords(id) { return (id%SIDE+1)+", "+(Math.floor(id/SIDE)+1); }
@@ -352,6 +412,7 @@ export async function mountGarden(host) {
   const returnUrl=new URL(url);
   returnUrl.searchParams.set("app","midway");
   returnUrl.searchParams.delete("plot");
+  returnUrl.searchParams.delete("trail");
   back.href=returnUrl.href;
   host.classList.add("bc");
   document.title="Bloom Commons · Midway";
@@ -360,13 +421,16 @@ export async function mountGarden(host) {
   header.append(back,title);
   host.replaceChildren(header);
   // Never silently reroute an explicit peer or private destination.
-  if([...url.searchParams.keys()].some(key=>key!=="app" && key!=="plot")) {
+  if([...url.searchParams.keys()].some(key=>!["app","plot","trail"].includes(key))) {
     host.append(item("p","","This garden lives on the public Launchpad. Open it without a peer destination to join."));
     document.body.dataset.state="unavailable";
     return;
   }
   let plot=Number(url.searchParams.get("plot"));
   if(!natural(plot) || plot>=SIZE) plot=0;
+  const requested=url.searchParams.get("trail");
+  let trail=/^(?:[0-9]|1[0-5])$/.test(requested)?Number(requested):null;
+  let patches=[], patchDay="", seed=1, celebration=0;
   let snapshot=null, world=null, activeMap=false, mapCursor=plot, current=0, zoom=1;
   let left=0, top=0, currentTool=1, actionTime=0, frame=0, pointer=null;
   let viewing=new Uint8Array(SIZE), pending=[], sending=false;
@@ -394,6 +458,7 @@ export async function mountGarden(host) {
   function choose(kind) {
     if(activeMap) toggleMap();
     currentTool=kind;
+    if(kind<=4) seed=kind;
     for(const b of toolsBar.children) b.setAttribute("aria-pressed",String(Number(b.dataset.tool)===kind));
     instructions.textContent=help[kind-1];
     readCursor();
@@ -444,6 +509,7 @@ export async function mountGarden(host) {
     const dest=new URL(location.pathname,location.origin);
     dest.searchParams.set("app","garden");
     dest.searchParams.set("plot",plot);
+    if(trail!==null) dest.searchParams.set("trail",trail);
     try {
       await navigator.clipboard.writeText(dest.href);
       link.textContent="Copied";
@@ -467,10 +533,33 @@ export async function mountGarden(host) {
   meter.setAttribute("aria-label","World flowers in bloom");
   const objective=item("section","bc-goal");
   objective.append(summary,meter);
+  const quest=item("section","bc-trail");
+  quest.id="garden-trail";
+  quest.setAttribute("aria-labelledby","garden-trail-title");
+  const emblem=canvas("",32,32);
+  emblem.setAttribute("aria-hidden","true");
+  const caption=item("div","bc-caption");
+  const heading=item("strong","","Bee trails");
+  heading.id="garden-trail-title";
+  const fraction=item("span");
+  fraction.id="garden-trail-count";
+  const hint=item("p");
+  hint.setAttribute("aria-live","polite");
+  caption.append(heading,fraction,hint);
+  const actions=item("div","bc-actions");
+  const start=button("garden-start","Start here",()=>selectTrail(nextTrail(-1)));
+  const meet=button("garden-meet","Daily meetup",()=>openPlot(meetupPlot(snapshot.day),0));
+  const guideBee=button("garden-guide","Guide me",()=>focusTrail(true));
+  const next=button("garden-next","Next trail",()=>selectTrail(nextTrail(trail)));
+  const free=button("garden-free","Free play",()=>selectTrail(null));
+  actions.append(start,meet,guideBee,next,free);
+  quest.append(emblem,caption,actions);
   const how=item("details");
   const guide=item("p","","Each public plot has 32 × 32 tiles. Tap or drag a flower to plant permanent buds. Use Water to bloom them, then Nectar to gather from sparkling flowers. Anyone can gather once per flower each day, shared by all. Nectar returns at midnight UTC.");
   guide.id="garden-how";
   how.append(item("summary","","How to play"),guide,
+    item("p","","Choose Daily meetup to find today's community plot. Start here keeps your current plot. Follow the gold marks, planting first, watering buds and collecting nectar. Guide me selects a tool and tile. Tap or press Space to use it."),
+    item("p","","Each plot has 16 trails. Marks turn mint when someone gathers the nectar. Copy link brings a friend to the same patch. Each midnight UTC brings new patterns and fresh nectar. Free play lets you tend any tile."),
     item("p","","Tap the small plot map to move your view, or open World to visit another plot. Gold means flowers, green means buds. The world map can lag by about 30 seconds."),
     item("p","","Keyboard controls use arrows to move, Home and End to jump, 1–6 for tools, Space or Enter to act and + or − to zoom. M toggles the world map."),
     item("p","","Changes are public. Wait for the saved signal before leaving. A move can be superseded if another gardener reaches a flower first."));
@@ -486,8 +575,82 @@ export async function mountGarden(host) {
   const sceneFrame=item("div","bc-scene");
   sceneFrame.append(board);
   work.append(topBar,sceneFrame,cursor);
-  side.append(toolsBar,instructions,status,failures,locator,manual,objective,how);
+  side.append(toolsBar,instructions,status,failures,quest,locator,manual,objective,how);
   host.append(poster,work,side);
+
+  function nextTrail(index) {
+    for(let offset=1;offset<=16;offset++) {
+      const id=(index+offset)%16;
+      if(trailCount(patches[id],snapshot)<patches[id].cells.size) return id;
+    }
+    return (index+1)%16;
+  }
+  function setDestination() {
+    url.searchParams.set("plot",plot);
+    if(trail===null) url.searchParams.delete("trail");
+    else url.searchParams.set("trail",trail);
+    history.replaceState(null,"",url);
+    manual.hidden=true;
+    link.textContent="Copy link";
+    link.setAttribute("aria-label",trail===null?"Copy link to this plot":"Copy link to this bee trail");
+  }
+  function selectTrail(id) {
+    if(pending.length || !snapshot) return;
+    if(activeMap) toggleMap();
+    pointer=null; celebration=0; actionTime=0;
+    trail=id;
+    setDestination();
+    if(id!==null) focusTrail(false);
+    else instructions.textContent=help[currentTool-1];
+    controls(); paintSoon();
+  }
+  function focusTrail(focus) {
+    if(activeMap) toggleMap();
+    const patch=patches[trail];
+    if(!patch) return;
+    const step=trailStep(patch,viewing,seed);
+    current=step?.cell ?? patch.cells.values().next().value;
+    if(step) choose(step.tool);
+    zoom=1; left=patch.left; top=patch.top;
+    actionTime=0;
+    controls(); paintSoon();
+    if(focus) board.focus();
+  }
+  function showTrail() {
+    const patch=patches[trail];
+    const ctx=emblem.getContext("2d");
+    ctx.clearRect(0,0,32,32);
+    start.hidden=meet.hidden=Boolean(patch);
+    guideBee.hidden=next.hidden=free.hidden=!patch;
+    for(const button of [start,meet,next,free]) button.disabled=!snapshot || Boolean(pending.length);
+    const total=snapshot?patches.filter(p=>trailCount(p,snapshot)===p.cells.size).length:0;
+    if(!patch) {
+      ctx.save(); ctx.scale(2,2); sprite(ctx,1,2,bee,4); ctx.restore();
+      heading.textContent="Bee trails";
+      fraction.textContent=total+" / 16";
+      hint.textContent=total===16?"All trails complete! New patterns at midnight UTC.":"Finish a flower pattern together. New trails daily.";
+      quest.dataset.state="idle";
+      return;
+    }
+    const collected=trailCount(patch,snapshot);
+    const complete=collected===patch.cells.size;
+    const step=trailStep(patch,viewing,seed);
+    const key=plot+"/"+snapshot.day+"/"+trail;
+    if(complete && quest.dataset.state==="active" && quest.dataset.key===key && !reduced.matches)
+      celebration=performance.now();
+    quest.dataset.key=key;
+    quest.dataset.state=complete?"complete":"active";
+    heading.textContent=patch.name+" · "+(trail+1);
+    fraction.textContent=collected+" / "+patch.cells.size;
+    hint.textContent=complete?"Trail complete! "+total+" of 16 finished here.":
+      !step?"Saving the last flowers…":step.tool<=4?"Plant on the gold marks. Any flower works.":
+      step.tool===5?"Water the marked buds.":"Collect nectar on the gold marks.";
+    guideBee.disabled=!step;
+    for(const i of patch.cells) {
+      const x=i%8*4,y=(Math.floor(i/SIDE)%8)*4;
+      box(ctx,x,y,3,3,snapshot.harvested[i]==="1"?"#82f6c5":"#ffda76");
+    }
+  }
 
   function readCursor() {
     if(activeMap) {
@@ -515,11 +678,18 @@ export async function mountGarden(host) {
     failures.hidden=!problem;
     retry.disabled=sending;
     discard.hidden=!queue || sending;
+    showTrail();
     readCursor();
   }
   function project() {
     if(!snapshot) return;
     viewing=projection(snapshot,pending);
+    if(snapshot.day!==patchDay) {
+      patches=beeTrails(plot,snapshot.day);
+      patchDay=snapshot.day;
+      celebration=0;
+      if(trail!==null) focusTrail(false);
+    }
     let planted=0,bloomed=0;
     for(const cell of viewing) {
       if(cell) planted++;
@@ -535,6 +705,10 @@ export async function mountGarden(host) {
     for(let i=0;i<SIZE;i++) {
       const n=viewing[i];
       box(overview,i%SIDE*4,Math.floor(i/SIDE)*4,4,4,n>4?petals[(n-1)%4][1]:n?"#9ed660":"#25624c");
+    }
+    const patch=patches[trail];
+    if(patch) for(const i of patch.cells) {
+      box(overview,i%SIDE*4,Math.floor(i/SIDE)*4,4,4,snapshot.harvested[i]==="1"?"#82f6c5":"#ffe078");
     }
     overview.strokeStyle="#fff6bc"; overview.lineWidth=2;
     overview.strokeRect(left*4+1,top*4+1,tiles[zoom]*4-2,tiles[zoom]*4-2);
@@ -561,18 +735,18 @@ export async function mountGarden(host) {
     if(activeMap) updateMap();
     instructions.textContent=activeMap?"Choose a plot or type its number below.":help[currentTool-1];
   }
-  function openPlot(id) {
+  function openPlot(id,desired=null) {
     if(pending.length || !natural(id) || id>=SIZE) return;
     if(activeMap) toggleMap();
-    if(plot===id) return;
+    if(plot===id) { selectTrail(desired); return; }
     session++;
     plot=id; current=0; snapshot=null; viewing.fill(0);
+    trail=desired; patches=[]; patchDay=""; actionTime=celebration=0;
     stats.textContent=""; manual.hidden=true;
     readingError=writingError=""; pointer=null;
     number.value=plot+1;
     document.body.dataset.state="loading";
-    url.searchParams.set("plot",plot);
-    history.replaceState(null,"",url);
+    setDestination();
     controls(); center(); refresh();
   }
 
@@ -586,6 +760,7 @@ export async function mountGarden(host) {
     const pitch=board.width/size;
     const id=activeMap?mapCursor:current;
     const col=activeMap?0:left, row=activeMap?0:top;
+    const patch=patches[trail];
     pad.imageSmoothingEnabled=false;
     if(!activeMap && !snapshot) {
       gardenPreview(board);
@@ -607,6 +782,20 @@ export async function mountGarden(host) {
       } else {
         const shift=(plot+row+r+3*(col+c))%8;
         pad.drawImage(sprites,viewing[pos]*24,shift*24,24,24,x,y,pitch,pitch);
+        if(patch) {
+          if(!patch.cells.has(pos)) box(pad,x,y,pitch,pitch,"#0a192a80");
+          else {
+            const done=snapshot.harvested[pos]==="1";
+            const w=Math.max(1,Math.floor(pitch/16));
+            pad.lineWidth=w;
+            pad.strokeStyle=done?"#82f6c5":"#ffdb76";
+            pad.strokeRect(x+w,y+w,pitch-2*w,pitch-2*w);
+            if(done) {
+              box(pad,x+3*w,y+4*w,w,2*w,"#82f6c5");
+              for(let j=0;j<3;j++) box(pad,x+(4+j)*w,y+(6-j)*w,w,w,"#82f6c5");
+            }
+          }
+        }
       }
     }
     const x=(id%SIDE-col)*pitch, y=(Math.floor(id/SIDE)-row)*pitch;
@@ -615,6 +804,16 @@ export async function mountGarden(host) {
     pad.strokeRect(x+weight,y+weight,pitch-2*weight,pitch-2*weight);
     pad.strokeStyle="#fff1a3";
     pad.strokeRect(x+weight/2,y+weight/2,pitch-weight,pitch-weight);
+    const flight=(now-celebration)/1450;
+    if(!activeMap && celebration && flight>=0 && flight<1 && !reduced.matches) {
+      pad.save();
+      pad.scale(board.width/192,board.height/192);
+      pad.translate(Math.round(-14+218*flight),Math.round(90+26*Math.sin(flight*9)));
+      sprite(pad,0,0,bee,4);
+      for(let j=1;j<=4;j++) sparkle(pad,-8*j,4+Math.round(Math.sin(12*flight-j)*6));
+      pad.restore();
+      paintSoon();
+    }
     const t=(now-actionTime)/380;
     if(!activeMap && actionTime && t>=0 && t<1 && !reduced.matches) {
       pad.save();
@@ -657,7 +856,8 @@ export async function mountGarden(host) {
     if(loadingMap || document.hidden || Date.now()-lastMap<30000) return;
     loadingMap=true;
     try {
-      const data=await request();
+      const data=await request(undefined,undefined,undefined,world);
+      if(data===world) { mapError=false; return; }
       if(!natural(data.bloomed) || !natural(data.nectar) ||
         !Array.isArray(data.plots) || data.plots.length!==SIZE ||
         !data.plots.every(row=>Array.isArray(row) && row.length===3 && row.every(natural))) throw Error("Incomplete map");
@@ -679,10 +879,12 @@ export async function mountGarden(host) {
     if(!document.hidden && host.isConnected && !pending.length) {
       reads.add(opened);
       try {
-        const result=await request(plot);
+        const result=await request(plot,undefined,undefined,snapshot);
         if(session!==opened) return;
         readingError="";
-        if(freshPlot(result,snapshot)) {
+        // A stroke may have begun during this read. Its harvest actions
+        // still belong to the day on which the player made them.
+        if(result!==snapshot && !pending.length && freshPlot(result,snapshot)) {
           snapshot=result;
           document.body.dataset.state="ready";
           project(); mapStats();
@@ -741,6 +943,11 @@ export async function mountGarden(host) {
   function act() {
     if(activeMap) { openPlot(mapCursor); return; }
     if(!snapshot || pending.length>=4*BATCH) return;
+    if(trail!==null && !patches[trail].cells.has(current)) {
+      instructions.textContent="Follow the gold marks, or choose Free play to tend other tiles.";
+      readCursor(); paintSoon();
+      return;
+    }
     const old=viewing[current];
     if(gardenMove(old,currentTool)===old) {
       instructions.textContent=!old ? "Choose a flower first to plant this tile." :
@@ -844,6 +1051,7 @@ export async function mountGarden(host) {
     else clearTimeout(readTimer);
   });
   window.addEventListener("online",()=>{ refresh(); schedule(); });
+  if(trail!==null) setDestination();
   choose(1); controls(); resize(); drawMini();
   await refresh();
 }

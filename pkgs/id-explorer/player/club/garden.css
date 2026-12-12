@@ -57,6 +57,23 @@ main.bc {
 .bc-sync {font-size:.86rem;color:#7ff5c8;min-height:1.5em}
 .bc-sync.bc-warning {color:#ffd788}
 .bc-errors {display:flex;gap:5px}
+.bc-trail {
+  display:grid;grid-template-columns:44px minmax(0,1fr);
+  align-items:center;gap:9px 12px;padding:11px;
+  background:linear-gradient(135deg,#283441,#1b2a38);
+  border:1px solid #71624a;border-radius:12px;
+}
+.bc-trail[data-state=complete] {background:#153e39;border-color:#60c79d}
+.bc-trail canvas {width:44px;height:44px;image-rendering:pixelated}
+.bc-caption {display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 7px}
+.bc-caption strong {color:#ffe09d;margin-right:auto;font-size:.94rem}
+.bc-caption span {color:#a6ffdc;font:bold .84rem ui-monospace,monospace}
+.bc-caption p {flex-basis:100%;font-size:.83rem;margin:0;color:#d5e5ef}
+.bc-actions {grid-column:1/-1;display:flex;gap:5px}
+.bc-actions button {flex:1;padding:6px 3px;font-size:.83rem}
+.bc-actions :is(#garden-guide,#garden-meet):enabled,
+.bc-trail[data-state=complete] #garden-next {color:#122a2b;background:#ffdd8a;border-color:#ffedbf}
+.bc-trail[data-state=complete] #garden-next {background:#a6ffdc}
 .bc-locator {display:grid;grid-template-columns:5.6rem minmax(0,1fr);align-items:center;gap:12px}
 #garden-overview {display:block;width:100%;image-rendering:pixelated;cursor:pointer;outline:1px solid #406a63;border-radius:3px}
 .bc-stats {font-size:.83rem;color:#c3d9e7;margin:0 0 8px;font-variant-numeric:tabular-nums}
