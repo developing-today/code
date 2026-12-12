@@ -1113,17 +1113,24 @@ mod tests {
         .await
         .unwrap();
         let wasm = include_bytes!("../../../examples/territory/territory.wasm").to_vec();
-        let module_hash = blake3::hash(&wasm).to_hex().to_string();
+        let module_hash = crate::world_session::module_hash(&wasm);
         service
             .install_wasm(Some("test-admin"), wasm, 7, &module_hash)
             .await
             .unwrap();
-        let (_, participant) = service
+        service
+            .world()
+            .update_caps(vec!["players".to_owned()], vec![])
+            .await
+            .unwrap();
+        let (participant, _) = service
             .world()
             .issue("ann", crate::world::WorldScopes::GUEST)
             .await
             .unwrap();
         service.world().presence(participant.id, true).await;
+        // A request/response command fences the queued presence delivery.
+        service.world().caps_report().await.unwrap();
         let online_before = service.world().records().1;
         assert_eq!(
             online_before["seats"][0]["online"],
