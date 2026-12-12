@@ -22,6 +22,9 @@
 //!   served on `ADDR` instead of starting their own host process.
 //! - `id-bevy-presenter focus-tour` opens a synthetic public-only
 //!   projection with D-pad/arrow focus, select/back and a text fallback.
+//! - `id-bevy-presenter companion-script SCRIPT` runs the deterministic
+//!   companion oracle (`A` approve, `X` action, `D` disconnect) and prints
+//!   whether the one public projection is visible and actions are accepted.
 
 use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
@@ -37,8 +40,8 @@ use id_bevy_presenter::host::ArenaHost;
 use id_bevy_presenter::remote::{serve, spawn_host};
 use id_bevy_presenter::world_host::DEFAULT_CAPACITY;
 use id_bevy_presenter::{
-    EmbeddedHost, FocusTourWindowPlugin, HostSettings, PresenterPlugin, RemoteWorld, connect_tcp,
-    join, listen, parse_script, present_hosted, run_script,
+    CompanionProjection, EmbeddedHost, FocusTourWindowPlugin, HostSettings, PresenterPlugin,
+    RemoteWorld, connect_tcp, join, listen, parse_script, present_hosted, run_script,
 };
 
 /// The headless host's tick interval.
@@ -254,6 +257,46 @@ fn run_focus_tour() -> ExitCode {
     }
 }
 
+fn run_companion_script(args: &[String]) -> ExitCode {
+    let Some(script) = args.get(1).filter(|_| args.len() == 2) else {
+        eprintln!(
+            "usage: id-bevy-presenter companion-script SCRIPT (A=approve, X=action, D=disconnect)"
+        );
+        return ExitCode::from(2);
+    };
+    let mut projection = CompanionProjection::default();
+    let mut transitions = Vec::new();
+    for step in script.chars() {
+        let action_accepted = match step {
+            'A' => {
+                projection.approve();
+                None
+            }
+            'X' => Some(projection.action()),
+            'D' => {
+                projection.disconnect();
+                None
+            }
+            other => {
+                eprintln!(
+                    "id-bevy-presenter companion-script: {other:?} is not a step (use A, X, or D)"
+                );
+                return ExitCode::from(2);
+            }
+        };
+        transitions.push(serde_json::json!({
+            "step": step.to_string(),
+            "shared_projection": projection.shared_projection(),
+            "action_accepted": action_accepted,
+        }));
+    }
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&transitions).unwrap_or_default()
+    );
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -261,6 +304,7 @@ fn main() -> ExitCode {
         Some("script") => run_scripted(&args),
         Some("world") => run_world(&args),
         Some("focus-tour") => run_focus_tour(),
+        Some("companion-script") => run_companion_script(&args),
         _ => run_window(&args),
     }
 }
