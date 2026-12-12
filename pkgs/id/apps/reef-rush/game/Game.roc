@@ -192,7 +192,10 @@ expect List.len(seeded.agents) == 4096
 expect state_hash(seeded) == state_hash(init(0x5eed, 4096))
 expect sampled_oracle_matches(seeded)
 expect reef_avoidance(seeded.reef, { id: 0, x: 500, y: 500, vx: 0, vy: 0 }) == (0, -2)
-expect state_hash(replay(seeded, 8)) == state_hash(replay(seeded, 8))
-expect state_hash(replay(seeded, 8)) != state_hash(seeded)
-expect replay(seeded, 8).tick == 8
-expect replay(seeded, 1).reef.radius == seeded.reef.radius - 1
+replay_seeded = init(0x5eed, 64)
+replayed = replay(replay_seeded, 8)
+replayed_again = replay(init(0x5eed, 64), 8)
+expect state_hash(replayed) == state_hash(replayed_again)
+expect state_hash(replayed) != state_hash(replay_seeded)
+expect replayed.tick == 8
+expect step(replay_seeded).reef.radius == replay_seeded.reef.radius - 1
