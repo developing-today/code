@@ -215,4 +215,20 @@ expect_invalid "ZWSP schedule" "schedule contains non-ASCII or control character
 run_resolver "$(printf '0 1 * * *\x7f')" ""
 expect_invalid "DEL schedule" "schedule contains non-ASCII or control characters"
 
+# Non-ASCII/control task input (#24053): rejected atomically like the
+# schedule, never echoed raw (newline/CR/ANSI log forging).
+run_resolver "0 1 * * *" $'bolt\n::error::forged'
+expect_invalid "newline tasks" "task input contains non-ASCII or control characters"
+if grep -Fq '::error::forged' "$TMP/err"; then
+  echo "FAIL: newline tasks error echoes the forged line" >&2; exit 1
+fi
+run_resolver "0 1 * * *" "$(printf 'x\rforged')"
+expect_invalid "CR tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\x1b[31mred')"
+expect_invalid "ANSI tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\xc2\xa0')"
+expect_invalid "NBSP-only tasks" "task input contains non-ASCII or control characters"
+run_resolver "0 1 * * *" "$(printf '\xef\xbb\xbfbolt')"
+expect_invalid "BOM tasks" "task input contains non-ASCII or control characters"
+
 echo "resolve-pm-scheduled-tasks.test.sh: all contract tests passed"
