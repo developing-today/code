@@ -561,7 +561,7 @@ export async function mountGarden(host) {
     item("p","","Choose Daily meetup to find today's community plot. Start here keeps your current plot. Follow the gold marks, planting first, watering buds and collecting nectar. Guide me selects a tool and tile. Tap or press Space to use it."),
     item("p","","Each plot has 16 trails. Marks turn mint when someone gathers the nectar. Copy link brings a friend to the same patch. Each midnight UTC brings new patterns and fresh nectar. Free play lets you tend any tile."),
     item("p","","Tap the small plot map to move your view, or open World to visit another plot. Gold means flowers, green means buds. The world map can lag by about 30 seconds."),
-    item("p","","Keyboard controls use arrows to move, Home and End to jump, 1–6 for tools, Space or Enter to act and + or − to zoom. M toggles the world map."),
+    item("p","","Keyboard controls use arrows to move, Home and End to jump, 1–6 for tools, Space or Enter to act and + or − to zoom. G finds the next trail tile. M toggles the world map."),
     item("p","","Changes are public. Wait for the saved signal before leaving. A move can be superseded if another gardener reaches a flower first."));
   const retry=button("garden-retry","Retry",()=>{ if(!snapshot || !pending.length) refresh(); else schedule(); });
   const discard=button("garden-discard","Discard unsent",()=>{
@@ -656,7 +656,12 @@ export async function mountGarden(host) {
     if(activeMap) {
       const row=world?.plots[mapCursor];
       cursor.textContent="Plot "+(mapCursor+1)+(row ? " · "+count(row[1])+" in bloom · "+count(row[2])+" nectar":"");
-    } else cursor.textContent=snapshot ? coords(current)+" · "+describe(viewing[current])+" · "+tools[currentTool-1] : "Opening plot…";
+    } else {
+      const patch=patches[trail];
+      const mark=!patch?"":!patch.cells.has(current)?" · Outside trail":
+        snapshot.harvested[current]==="1"?" · Trail ✓":" · Trail target";
+      cursor.textContent=snapshot ? coords(current)+" · "+describe(viewing[current])+mark+" · "+tools[currentTool-1] : "Opening plot…";
+    }
   }
   function controls() {
     position.textContent=activeMap?"World":"Plot "+(plot+1);
@@ -1025,6 +1030,9 @@ export async function mountGarden(host) {
       case " ": case "Enter": e.preventDefault(); if(!e.repeat) act(); return;
       case "+": case "=": e.preventDefault(); scale(-1); return;
       case "-": e.preventDefault(); scale(1); return;
+      case "g": case "G":
+        if(!activeMap && patches[trail] && !e.repeat) { e.preventDefault(); focusTrail(false); }
+        return;
       case "m": case "M": e.preventDefault(); if(!e.repeat) toggleMap(); return;
       default:
         if(/^[1-6]$/.test(e.key)) { e.preventDefault(); choose(Number(e.key)); }
