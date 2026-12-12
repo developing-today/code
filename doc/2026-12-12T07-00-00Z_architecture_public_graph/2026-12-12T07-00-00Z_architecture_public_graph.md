@@ -2,7 +2,7 @@
 
 The public examples need a common place to read and deliberately publish chat,
 forum replies and Connections collections. Reuse Launchpad's account checks
-and graph-pack v1. Keep the local Roc state, offline edition, Explorer and
+and graph-pack v1 and v2 (typed properties and symmetric links). Keep the local Roc state, offline edition, Explorer and
 explicit peer destinations independent. A shared panel belongs to the host.
 No app or iframe implicitly posts its inputs or copies a private graph.
 
