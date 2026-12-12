@@ -44,6 +44,41 @@ fi
 # empty first value and the retry stops being idempotent.
 if ! printf '%s' "$PAYLOAD" | python3 -c '
 import json, sys
+# Explicit bounds (#23934): size, nesting depth, and node count are
+# capped by name here, not left to parser recursion limits. The byte
+# cap sits above the single-env-string exec limit, so no legitimate
+# task packet (a flat repo/title/prompt/issue object) is affected;
+# the depth/node caps are reachable within that limit and are what
+# a hostile payload actually trips. The walk is iterative.
+MAX_BYTES = 1048576
+MAX_DEPTH = 100
+MAX_NODES = 10000
+raw = sys.stdin.buffer.read(MAX_BYTES + 1)
+if len(raw) > MAX_BYTES:
+    sys.exit(1)
+# String-aware depth pre-scan, so over-deep nesting is refused by
+# the named cap before the recursive JSON parser ever sees it.
+depth = 0
+in_string = False
+escaped = False
+for byte in raw:
+    ch = chr(byte)
+    if in_string:
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == chr(34):
+            in_string = False
+        continue
+    if ch == chr(34):
+        in_string = True
+    elif ch in "{[":
+        depth += 1
+        if depth > MAX_DEPTH:
+            sys.exit(1)
+    elif ch in "}]":
+        depth -= 1
 def no_dupes(pairs):
     obj = {}
     for k, v in pairs:
@@ -52,13 +87,26 @@ def no_dupes(pairs):
         obj[k] = v
     return obj
 try:
-    payload = json.load(sys.stdin, object_pairs_hook=no_dupes,
-                        parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+    payload = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes,
+                         parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
 except Exception:
     sys.exit(1)
-sys.exit(0 if isinstance(payload, dict) else 1)
+if not isinstance(payload, dict):
+    sys.exit(1)
+nodes = 0
+stack = [(payload, 1)]
+while stack:
+    value, depth = stack.pop()
+    nodes += 1
+    if nodes > MAX_NODES or depth > MAX_DEPTH:
+        sys.exit(1)
+    if isinstance(value, dict):
+        stack.extend((v, depth + 1) for v in value.values())
+    elif isinstance(value, list):
+        stack.extend((v, depth + 1) for v in value)
+sys.exit(0)
 '; then
-  malformed "PAYLOAD must be a JSON object with no duplicate keys"
+  malformed "PAYLOAD must be a JSON object with no duplicate keys, at most 1 MiB, nesting depth at most 100, at most 10000 nodes"
 fi
 case "${RETRYABLE:-false}" in
 true | false) ;;
