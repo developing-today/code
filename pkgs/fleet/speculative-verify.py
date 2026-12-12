@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """speculative-verify.py: advisory pre-warmed checks for a claimed task (#21057).
 
+Command-line contract: long options must be spelled in full. Abbreviated
+options are rejected before checks run or files and locks are created.
+
 A prototype of the speculative verification stage designed in code#21057.
 Once a lane has a worktree at a known HEAD, it can start the task's
 deterministic, read-only checks in parallel with the agent's own work.
