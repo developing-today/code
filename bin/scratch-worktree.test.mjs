@@ -1,11 +1,12 @@
 // Tests for per-run scratch worktrees (#11348).
 // Run: node --test bin/scratch-worktree.test.mjs
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { add, remove, runId, parseArgs, validatePrefix, blockingChanges, ScratchError } from './scratch-worktree.mjs';
 
@@ -31,6 +32,25 @@ const fixture = () => {
   sh(['push', '-q', origin, 'main'], seed);
   sh(['clone', '-q', origin, repo], dir);
   return { dir, seed, repo, root: path.join(dir, 'fleet') };
+};
+
+const waitForFile = async (file) => {
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(file) && Date.now() < deadline) await delay(5);
+  assert.ok(fs.existsSync(file), `timed out waiting for ${file}`);
+};
+
+const startCli = (args, env) => {
+  const child = spawn(process.execPath, [script, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { stdout += chunk; });
+  child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr += chunk; });
+  const result = new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', (status) => resolve({ status, stdout, stderr }));
+  });
+  return { child, result };
 };
 
 const refused = (code, fragment) => (err) =>
@@ -74,6 +94,97 @@ test('add starts from the freshly fetched base', () => {
   sh(['push', '-q', path.join(dir, 'origin.git'), 'main'], seed);
   const created = add({ repo, prefix: 'creator', root });
   assert.equal(created.head, sh(['rev-parse', 'HEAD'], seed));
+});
+
+// Oracle: both returned worktree heads must equal the advanced bare-remote main SHA.
+// The wrapper deterministically makes the old shared-ref fetch fail its expected-old check.
+test('concurrent adds use isolated refs when a remote base moves during fetch', async () => {
+  const { dir, seed, repo, root } = fixture();
+  const expected = sh(['rev-parse', 'refs/remotes/origin/main'], repo);
+  const shimDir = path.join(dir, 'shim');
+  const raceDir = path.join(dir, 'race');
+  fs.mkdirSync(shimDir);
+  fs.mkdirSync(raceDir);
+  const shim = path.join(shimDir, 'git');
+  fs.writeFileSync(shim, `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+const realGit = process.env.SCRATCH_REAL_GIT;
+const cwd = process.cwd();
+const runGit = (argv) => spawnSync(realGit, argv, { cwd, encoding: 'utf8' });
+const finish = (result) => {
+  if (result.stdout) process.stdout.write(result.stdout);
+  if (result.stderr) process.stderr.write(result.stderr);
+  process.exit(result.status ?? 1);
+};
+if (args[0] !== 'fetch') finish(runGit(args));
+const role = process.env.SCRATCH_FETCH_ROLE;
+const raceDir = process.env.SCRATCH_RACE_DIR;
+const marker = (name) => path.join(raceDir, name);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const waitFor = async (name) => {
+  const deadline = Date.now() + 5000;
+  while (!fs.existsSync(marker(name)) && Date.now() < deadline) await sleep(5);
+  if (!fs.existsSync(marker(name))) {
+    process.stderr.write('timed out waiting for ' + name + '\\n');
+    process.exit(2);
+  }
+};
+(async () => {
+  const lsRemote = runGit(['ls-remote', 'origin', 'refs/heads/main']);
+  if (lsRemote.status !== 0) finish(lsRemote);
+  const snapshot = lsRemote.stdout.split('\\t')[0];
+  fs.writeFileSync(marker(role + '-arrived'), snapshot);
+  const privateRefspec = args.some((arg) => arg.startsWith('+refs/heads/') && arg.includes(':refs/scratch-worktree/'));
+  if (role === 'first') await waitFor('second-arrived');
+  if (privateRefspec) finish(runGit(args));
+  if (role === 'second') {
+    const remote = runGit(['remote', 'get-url', 'origin']);
+    if (remote.status !== 0) finish(remote);
+    const fetched = runGit(['fetch', '-q', remote.stdout.trim(), '+refs/heads/main:refs/scratch-test/second']);
+    if (fetched.status !== 0) finish(fetched);
+    const updated = runGit(['update-ref', 'refs/remotes/origin/main', snapshot, process.env.SCRATCH_EXPECTED_BASE]);
+    if (updated.status !== 0) finish(updated);
+    runGit(['update-ref', '-d', 'refs/scratch-test/second']);
+    fs.writeFileSync(marker('second-updated'), 'done');
+    process.exit(0);
+  }
+  await waitFor('second-updated');
+  finish(runGit(['update-ref', 'refs/remotes/origin/main', snapshot, process.env.SCRATCH_EXPECTED_BASE]));
+})().catch((error) => {
+  process.stderr.write(String(error) + '\\n');
+  process.exit(1);
+});
+`);
+  fs.chmodSync(shim, 0o755);
+
+  const envFor = (role) => ({
+    ...process.env,
+    PATH: `${shimDir}${path.delimiter}${process.env.PATH}`,
+    SCRATCH_REAL_GIT: spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim(),
+    SCRATCH_RACE_DIR: raceDir,
+    SCRATCH_EXPECTED_BASE: expected,
+    SCRATCH_FETCH_ROLE: role,
+  });
+  const args = ['add', '--repo', repo, '--prefix', 'concurrent', '--root', root];
+  const first = startCli(args, envFor('first'));
+  await waitForFile(path.join(raceDir, 'first-arrived'));
+
+  fs.writeFileSync(path.join(seed, 'README'), 'advanced main\\n');
+  sh(['add', 'README'], seed);
+  sh(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'advance main'], seed);
+  sh(['push', '-q', path.join(dir, 'origin.git'), 'main'], seed);
+  const advanced = sh(['rev-parse', 'HEAD'], seed);
+
+  const second = startCli(args, envFor('second'));
+  const [firstResult, secondResult] = await Promise.all([first.result, second.result]);
+  assert.equal(firstResult.status, 0, `${firstResult.stderr}; second=${secondResult.status}: ${secondResult.stderr}`);
+  assert.equal(secondResult.status, 0, secondResult.stderr);
+  const created = [JSON.parse(firstResult.stdout), JSON.parse(secondResult.stdout)];
+  assert.notEqual(created[0].path, created[1].path);
+  assert.deepEqual(created.map(({ head }) => head), [advanced, advanced]);
 });
 
 test('a base without a remote prefix is refused rather than silently stale (#12172)', () => {

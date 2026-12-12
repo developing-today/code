@@ -93,34 +93,57 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
     root !== undefined
       ? expandTilde(root, process.env, 'scratch-worktree --root')
       : homePath(process.env, 'scratch-worktree (default --root)', 'git', 'fleet');
-  const target = scratchPath(scratchRoot, prefix, runId(now, random));
+  const id = runId(now, random);
+  const target = scratchPath(scratchRoot, prefix, id);
   if (fs.existsSync(target)) {
     throw new ScratchError(3, `refusing to adopt existing scratch path ${target}`);
   }
-  if (fetch) {
-    // Only a remote-qualified base can be fetched. A bare branch name such
-    // as `main` would otherwise skip the fetch and branch from a stale local
-    // ref while the output still looks fresh (#12172), so it is refused
-    // unless the caller opts out of fetching with --no-fetch.
-    const slash = base.indexOf('/');
-    if (slash <= 0) {
-      throw new ScratchError(
-        2,
-        `--base ${base} has no remote prefix, so it cannot be fetched; pass origin/${base.replace(/^\/+/, '')} (or --no-fetch to use the local ref)`,
-      );
+  let baseSha;
+  let fetchedRef;
+  let fetchCompleted = false;
+  try {
+    if (fetch) {
+      // Only a remote-qualified base can be fetched. A bare branch name such
+      // as `main` would otherwise skip the fetch and branch from a stale local
+      // ref while the output still looks fresh (#12172), so it is refused
+      // unless the caller opts out of fetching with --no-fetch.
+      const slash = base.indexOf('/');
+      if (slash <= 0) {
+        throw new ScratchError(
+          2,
+          `--base ${base} has no remote prefix, so it cannot be fetched; pass origin/${base.replace(/^\/+/, '')} (or --no-fetch to use the local ref)`,
+        );
+      }
+      // Never update the shared remote-tracking ref here: concurrent adds can
+      // observe different remote tips and race Git's expected-old-value check.
+      // Keep each run's ref until its worktree is created from the verified SHA.
+      fetchedRef = `refs/scratch-worktree/${id}`;
+      const remote = base.slice(0, slash);
+      const branch = base.slice(slash + 1).replace(/^refs\/heads\//, '');
+      git(['fetch', '-q', '--refmap=', remote, `+refs/heads/${branch}:${fetchedRef}`], repo);
+      fetchCompleted = true;
+      baseSha = git(['rev-parse', '--verify', `${fetchedRef}^{commit}`], repo);
+    } else {
+      baseSha = git(['rev-parse', '--verify', `${base}^{commit}`], repo);
     }
-    git(['fetch', '-q', base.slice(0, slash), base.slice(slash + 1)], repo);
+    fs.mkdirSync(scratchRoot, { recursive: true });
+    git(['worktree', 'add', '--detach', '-q', target, baseSha], repo);
+    const head = git(['rev-parse', 'HEAD'], target);
+    if (head !== baseSha) {
+      throw new ScratchError(4, `worktree ${target} is at ${head}, expected ${base} ${baseSha}`);
+    }
+    const token = randomBytes(16).toString('hex');
+    fs.writeFileSync(ownerFile(target), `${token}\n`, { mode: 0o600 });
+    return { path: target, token, base, head };
+  } finally {
+    if (fetchedRef) {
+      try {
+        git(['update-ref', '-d', fetchedRef], repo);
+      } catch (error) {
+        if (fetchCompleted) throw error;
+      }
+    }
   }
-  const baseSha = git(['rev-parse', '--verify', `${base}^{commit}`], repo);
-  fs.mkdirSync(scratchRoot, { recursive: true });
-  git(['worktree', 'add', '--detach', '-q', target, baseSha], repo);
-  const head = git(['rev-parse', 'HEAD'], target);
-  if (head !== baseSha) {
-    throw new ScratchError(4, `worktree ${target} is at ${head}, expected ${base} ${baseSha}`);
-  }
-  const token = randomBytes(16).toString('hex');
-  fs.writeFileSync(ownerFile(target), `${token}\n`, { mode: 0o600 });
-  return { path: target, token, base, head };
 };
 
 // The fleet session marker: written by the fleet into the worktree a
