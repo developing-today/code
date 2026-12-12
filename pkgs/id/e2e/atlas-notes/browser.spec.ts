@@ -49,14 +49,14 @@ async function inspectFirst(page: Page) {
 type RevocationService = { child: ChildProcess; url: string; port: number };
 
 async function startRevocationService(
-  statePath: string, port = 0, script = process.env.ATLAS_NOTES_SERVICE_SCRIPT,
+  statePath: string, port = 0, script = process.env.ATLAS_NOTES_SERVICE_SCRIPT, authored = false,
 ): Promise<RevocationService> {
   const atlas = process.env.ATLAS_NOTES_SESSION_ATLAS;
   const access = process.env.ID_ATLAS_NOTES_ACCESS;
   const contract = process.env.ID_ATLAS_NOTES_CONTRACT;
   if (!script || !access || !contract) throw new Error("Atlas Notes revocation host paths are missing");
   const child = spawn("python3", [
-    "-I", script, "--port", String(port), "--access-binary", access, "--state", statePath,
+    "-I", script, "--port", String(port), "--access-binary", access, authored ? "--notebook" : "--state", statePath,
     ...(atlas ? ["--session-atlas-binary", atlas] : []),
   ], {
     env: { ...process.env, ID_ATLAS_NOTES_CONTRACT: contract },
@@ -372,6 +372,83 @@ test("identical Unicode text keeps each permitted publication in both hosts", as
     await expect(page.getByRole("status")).toContainText("Reader B session active");
     await search(page, "orchard");
     await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("author across both hosts, replace a shared revision and reopen the local notebook", async ({ page }) => {
+  test.skip(!process.env.ATLAS_NOTES_SESSION_ATLAS, "Run verify_hosts.sh with Atlas FTS");
+  const work = mkdtempSync(join(tmpdir(), "id-authored-notes-"));
+  const snapshot = join(work, "notebook.json");
+  const start = () => startRevocationService(snapshot, 0, undefined, true);
+  let service = await start();
+  const terminal = (input: string) => {
+    const result = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000, input: input + "\nquit\n",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  const ready = async () => {
+    await page.goto(new URL("/atlas-notes", service.url).href);
+    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+  };
+  const switchToReader = async () => {
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await expect(page.getByRole("button", { name: "Publish revision" })).toBeHidden();
+  };
+  try {
+    await ready();
+    await page.getByLabel("New revision").fill("Lantern café — 東京");
+    await page.getByRole("button", { name: "Publish revision" }).click();
+    await expect(page.getByRole("status")).toContainText("Published note-a@r1");
+    const owner = terminal("publish b Lantern owner only\nsearch lantern\nopen 1\nopen 2");
+    expect(owner).toContain("Created note-b@r1");
+    expect(owner).toContain("Lantern café — 東京");
+    expect(owner).toContain("Lantern owner only");
+    await page.getByRole("button", { name: "Grant current Note A to Reader B" }).click();
+    await expect(page.getByRole("status")).toContainText("Granted Reader B access to note-a@r1");
+    await switchToReader();
+    await search(page, "lantern");
+    await expect(page.locator("summary")).toHaveText(["note-a · r1"]);
+    await inspectFirst(page);
+    await page.getByRole("button", { name: "Open exact revision" }).click();
+    await expect(page.locator("#text")).toHaveText("Lantern café — 東京");
+    expect(terminal("publish a Lantern changed")).toContain("Created note-a@r2");
+    const stale = page.waitForResponse(response => response.url().endsWith("/open"));
+    await page.getByRole("button", { name: "Open exact revision" }).click();
+    expect((await stale).status()).toBe(409);
+    await search(page, "lantern");
+    await expect(page.getByRole("status")).toHaveText("No matching notes.");
+    expect(terminal("grant")).toContain("Granted Reader B access to note-a@r2");
+    await search(page, "lantern");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
+
+    await stopRevocationService(service);
+    service = await start();
+    await ready();
+    await search(page, "lantern");
+    await expect(page.locator("summary")).toHaveCount(2);
+    const reopened = terminal("reader b\nsearch lantern\nopen 1\nexport 1 reopened.json");
+    expect(reopened).toContain("Lantern changed");
+    expect(reopened).not.toContain("note-b @");
+    expect(JSON.parse(readFileSync(join(work, "reopened.json"), "utf8"))).toEqual({
+      format: "id.atlas-note.v1", source: { source_id: "note-a", revision_id: "r2" },
+      provenance_id: "pub-local-note-a-r2", text: "Lantern changed",
+    });
+    await page.getByRole("button", { name: "Revoke Reader B grant" }).click();
+    await expect(page.getByRole("status")).toContainText("Revoked Reader B's note-a@r2");
+    expect(terminal("reader b\nsearch lantern")).toContain("No matches.");
+    await stopRevocationService(service);
+    service = await start();
+    await ready();
+    await switchToReader();
+    await search(page, "lantern");
+    await expect(page.getByRole("status")).toHaveText("No matching notes.");
+    console.log("PASS two authored notes, replacement, regrant, reopen and persisted revocation");
   } finally {
     await stopRevocationService(service);
     rmSync(work, { recursive: true, force: true });

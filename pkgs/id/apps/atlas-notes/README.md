@@ -20,6 +20,23 @@ In the browser, keep the Reader A ID session selected and choose **Create Reader
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
 
+## Write and reopen a local notebook
+
+Opt in with a new filename in an existing private directory. The application keeps both current notes and their ID grant state in that one local JSON file. Start with non-sensitive example text. Anyone with access to this loopback service can select either demo account, including the owner. The file is plaintext and the app retains only the latest revision in each slot.
+
+    id-atlas-notes --notebook "$HOME/my-practice-notes.json" --port 18690
+
+The same option works with <code>--session-atlas-binary /path/to/atlas-search</code>. In the browser, choose **Note A**, enter text and press **Publish revision**. Write **Note B** the same way. Alternatively run <code>id-atlas-notes text --port 18690</code> and enter these commands.
+
+    publish a Orchard café visit
+    publish b Orchard packing list
+    grant
+    reader b
+    search orchard
+    open 1
+
+Each note holds up to 1,024 UTF-8 bytes. Reader A can grant Reader B the current revision of Note A. Note B stays with Reader A. Publishing a replacement advances its revision, invalidates earlier receipts and leaves the new revision unshared until Reader A grants it. When writing Note B, the grant on Note A stays in place. Restart with the same filename to recover the current revisions and grants. A sibling lock file prevents concurrent writers. Keep sample grants in their separate <code>--state</code> file.
+
 ## Search the sample notes with live ID grants and Atlas
 
 Start the same service with the ID access helper installed and the Atlas executable selected.
@@ -48,7 +65,7 @@ The default launches the local ID session/grant helper when it is installed besi
 
 `notebook.json` supplies the two local sample note revisions and their publication IDs. Reader A's session publishes them into the app's visible corpus; Reader B's scope is derived from the exact object grant. Browser and terminal submit a session token, search text, an opaque receipt and a result index. The service resolves current policy before each search and open, and binds each receipt to its session. The helper stores a validated `GrantSetSnapshot` atomically at `--state PATH`; by default, the service uses `$XDG_STATE_HOME/atlas-notes/grants.json` or `~/.local/state/atlas-notes/grants.json`. Restart the service with the same state path to retain grant revocations. A policy file supplied with `--policy PATH` can still narrow the synthetic fixture reader's revision and edge lists.
 
-The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. Production authentication and personal notebook input remain outside this slice and are tracked in [#21887](https://github.com/developing-today/code/issues/21887).
+The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. The [local authoring scenario](https://github.com/developing-today/code/issues/21887) uses these demo sessions. Production sign-in remains outside its scope.
 
 ## Verification
 
