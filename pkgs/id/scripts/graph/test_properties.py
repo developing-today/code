@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 from collection import Collection, MAGIC, MAGIC_V2, cid, encode, inventory, validate
 import exchange
-from match_syntax import parse
+from match_syntax import Pattern, parse
 from patterns import candidates, match, show
 from projection import project, query, searchable
 
@@ -186,6 +186,21 @@ class PropertyGraph(unittest.TestCase):
                     expected.extend((u, edge, v) for u, v in pairs if not focus or u == focus)
                 actual = [(row["a.id"], row["e.id"], row["b.id"]) for row in match(self.c, p)]
                 self.assertCountEqual(actual, expected)
+
+
+    def test_match_refuses_unbounded_direct_pattern(self):
+        # Oracle: Pattern is public, so match() itself enforces the bounds
+        # parse() advertises; a direct pattern cannot unbound or widen it.
+        self.c.link(self.a, "knows", self.b)
+        base = dict(left="a", edge="e", right="b", relation="knows",
+                    direction="out", filters=[], returns=[("e", "id")], limit=100)
+        self.assertEqual(len(match(self.c, Pattern(**base))), 1)
+        for change in ({"limit": 0}, {"limit": -1}, {"limit": 1001},
+                       {"limit": True}, {"direction": "sideways"},
+                       {"edge": "a"}, {"filters": [("a", "id", "x")] * 17},
+                       {"returns": [("e", "id")] * 33}):
+            with self.assertRaises(ValueError, msg=str(change)):
+                match(self.c, Pattern(**{**base, **change}))
 
     def test_cli(self):
         # Oracle: no store creation for invalid syntax, then a full CLI read.
