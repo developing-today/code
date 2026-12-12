@@ -175,12 +175,14 @@ impl RecoverySeed {
     /// 32-byte identifier is `identity_id_raw` (#5888 §3.2). The 32-byte
     /// HKDF output is the RFC 8032 private seed, passed unchanged.
     pub fn signing_key(&self, identity_id_raw: &[u8; 32], slot: RecoverySlot) -> SigningKey {
+        // hkdf-audit: legacy=constructor paired with the slot-specific structured info below
         let hkdf = Hkdf::<Sha256>::new(Some(&identity_id_raw[..]), &self.0[..]);
         let mut info = Vec::with_capacity(RECOVERY_KEY_INFO.len() + 1);
         info.extend_from_slice(RECOVERY_KEY_INFO);
         info.push(slot.index());
         let mut sk_seed = Zeroizing::new([0u8; 32]);
         // 32 bytes is one SHA-256 block; HKDF refuses only above 255 blocks.
+        // hkdf-audit: info=RECOVERY_KEY_INFO plus the recovery slot index
         if hkdf.expand(&info, &mut sk_seed[..]).is_err() {
             unreachable!("HKDF-SHA256 always expands to 32 bytes");
         }
@@ -385,6 +387,7 @@ mod tests {
             "0082-0C20-A1G7-104G-M2RC"
         );
 
+        // hkdf-audit: legacy=RFC 5869 extract-only test oracle pins salt and IKM ordering
         let (prk, _) = Hkdf::<Sha256>::extract(Some(&identity[..]), &seed.as_bytes()[..]);
         assert_eq!(
             hex(prk.as_slice()),
