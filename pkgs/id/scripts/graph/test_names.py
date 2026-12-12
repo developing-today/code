@@ -84,3 +84,34 @@ class NamespaceTests(unittest.TestCase):
                 ({ALICE: [layer("apps", chat=FIRST)]}, "chat", {"junk", FIRST})):
             with self.assertRaises(ValueError):
                 resolve(policy, ALICE, name, visible)
+
+
+class NamespaceBoundTests(unittest.TestCase):
+    """Oracle (#23585): outer containers capped before iterating."""
+
+    def test_owners_capped_at_1024(self):
+        policy = {f"{i:064x}": [] for i in range(1023)}
+        policy[ALICE] = [layer("apps", chat=FIRST)]
+        self.assertEqual(resolve(policy, ALICE, "chat", {FIRST}), FIRST)
+        policy[f"{1024:064x}"] = []
+        self.assertEqual(len(policy), 1025)
+        with self.assertRaises(ValueError):
+            resolve(policy, ALICE, "chat", {FIRST})
+
+    def test_bindings_per_layer_capped_at_4096(self):
+        bindings = {f"name-{i}": FIRST for i in range(4096)}
+        policy = {ALICE: [{"layer": "apps", "bindings": bindings}]}
+        self.assertEqual(resolve(policy, ALICE, "name-0", {FIRST}), FIRST)
+        bindings["name-4096"] = FIRST
+        with self.assertRaises(ValueError):
+            resolve(policy, ALICE, "name-0", {FIRST})
+
+    def test_visible_capped_at_10000(self):
+        policy = {ALICE: [layer("apps", chat=FIRST)]}
+        visible = {"content/raw-blake3-256." + f"{i:064x}" for i in range(10000)}
+        visible.add(FIRST)
+        self.assertEqual(len(visible), 10001)
+        with self.assertRaises(ValueError):
+            resolve(policy, ALICE, "chat", visible)
+        visible.discard(FIRST)
+        self.assertIsNone(resolve(policy, ALICE, "chat", visible))
