@@ -1,7 +1,9 @@
 import json
 from datetime import UTC, datetime
 from http.server import ThreadingHTTPServer
+from html import unescape
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -12,7 +14,7 @@ from urllib.request import urlopen
 import unittest
 from unittest.mock import patch
 
-from planner import Handler as PlannerHttpHandler, MAX_SELECTION_FILE_BYTES, PORTABLE, selection_page
+from planner import Handler as PlannerHttpHandler, MAX_SELECTION_FILE_BYTES, PORTABLE, REVIEW, selection_page
 from selection import (
     ACTION,
     CONTENT_TYPE,
@@ -193,12 +195,14 @@ class SelectionTests(unittest.TestCase):
 
 
 class PortableDownloadTests(unittest.TestCase):
-    def request(self, **parameters):
+    def request(self, route=PORTABLE, **parameters):
         with ThreadingHTTPServer(("127.0.0.1", 0), PlannerHttpHandler) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
             thread.start()
             try:
-                url = f"http://127.0.0.1:{server.server_port}{PORTABLE}?{urlencode(parameters)}"
+                url = f"http://127.0.0.1:{server.server_port}{route}"
+                if parameters:
+                    url += f"?{urlencode(parameters)}"
                 try:
                     response = urlopen(url, timeout=5)
                 except HTTPError as error:
@@ -236,6 +240,33 @@ class PortableDownloadTests(unittest.TestCase):
                 self.assertEqual(headers["Cache-Control"], "no-store")
                 self.assertIsNone(headers["Content-Disposition"])
                 draft.assert_not_called()
+
+    def test_review_names_destination_and_expiry_before_opening_local_draft(self):
+        with patch("planner.create_meeting_draft") as draft:
+            code, headers, body = self.request(
+                REVIEW, date="2026-03-08", expires_at="2099-03-08T08:00:00-04:00")
+            draft.assert_not_called()
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Referrer-Policy"], "no-referrer")
+        html = body.decode()
+        self.assertIn("Selected date: 2026-03-08", html)
+        self.assertIn("Expires: 2099-03-08T12:00:00+00:00", html)
+        self.assertIn("Destination: meeting-planner", html)
+        self.assertIn("Decline handoff", html)
+        link = re.search(r'href="([^"]+)">Open local draft</a>', html)
+        self.assertIsNotNone(link)
+        code, headers, body = self.request(unescape(link.group(1)))
+        self.assertEqual(code, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertIn(b"Local meeting draft", body)
+
+    def test_review_refuses_expired_envelope_without_a_draft_link(self):
+        code, headers, body = self.request(
+            REVIEW, date="2026-03-08", expires_at="2000-01-01T00:00:00Z")
+        self.assertEqual(code, 400)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertNotIn(b"Open local draft", body)
 
     def test_missing_handler_page_offers_a_download(self):
         value = fixture()
