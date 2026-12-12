@@ -34,6 +34,31 @@ pub enum WearableTap {
     CheckOnPhone([u8; 16]),
 }
 
+/// Size of one version-1 companion tap message: version byte, then opaque key.
+pub const WEARABLE_TAP_V1_BYTES: usize = 17;
+
+/// Encode an eligible tap for the paired phone. No-action has no payload.
+/// This message conveys neither the checklist target nor phone authority.
+#[must_use]
+pub fn encode_wearable_tap_v1(tap: WearableTap) -> Option<[u8; WEARABLE_TAP_V1_BYTES]> {
+    let WearableTap::CheckOnPhone(key) = tap else {
+        return None;
+    };
+    let mut out = [1; WEARABLE_TAP_V1_BYTES];
+    out[1..].copy_from_slice(&key);
+    Some(out)
+}
+
+/// Decode one complete local companion message without allocation.
+/// The receiver still has to check pairing, the current pin and authorization.
+#[must_use]
+pub fn decode_wearable_tap_v1(payload: &[u8]) -> Option<WearableTap> {
+    let (&1, key) = payload.split_first()? else {
+        return None;
+    };
+    Some(WearableTap::CheckOnPhone(key.try_into().ok()?))
+}
+
 #[must_use]
 pub fn wearable_checklist(
     pin: Option<WearablePin>,
@@ -78,8 +103,8 @@ pub fn check_wearable_tap_on_phone<T: ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::{
-        WearableContext, WearableFace, WearablePin, WearableTap, check_wearable_tap_on_phone,
-        wearable_checklist,
+        WEARABLE_TAP_V1_BYTES, WearableContext, WearableFace, WearablePin, WearableTap,
+        check_wearable_tap_on_phone, decode_wearable_tap_v1, encode_wearable_tap_v1, wearable_checklist,
     };
 
     const PIN: WearablePin = WearablePin {
@@ -177,5 +202,33 @@ mod tests {
                 (WearableFace::Unavailable, WearableTap::None),
             );
         }
+    }
+
+    #[test]
+    fn companion_payload_is_fixed_size_and_never_authorizes_a_tap() {
+        let tap = wearable_checklist(Some(PIN), LIVE).1;
+        let bytes = encode_wearable_tap_v1(tap).unwrap();
+        assert_eq!(WEARABLE_TAP_V1_BYTES, 17);
+        assert_eq!(bytes[0], 1);
+        assert_eq!(bytes[1..], PIN.lookup_key);
+        assert_eq!(encode_wearable_tap_v1(WearableTap::None), None);
+        for shorter in 0..bytes.len() {
+            assert_eq!(decode_wearable_tap_v1(&bytes[..shorter]), None);
+        }
+        let mut bad = bytes.to_vec();
+        bad.push(0);
+        assert_eq!(decode_wearable_tap_v1(&bad), None);
+        bad.pop();
+        bad[0] = 2;
+        assert_eq!(decode_wearable_tap_v1(&bad), None);
+
+        let received = decode_wearable_tap_v1(&bytes).unwrap();
+        assert_eq!(received, tap);
+        let current = Some((PIN, "synthetic private checklist target"));
+        assert_eq!(check_wearable_tap_on_phone(received, current, LIVE, |_| false), None);
+        assert_eq!(
+            check_wearable_tap_on_phone(received, current, LIVE, |_| true),
+            Some("synthetic private checklist target"),
+        );
     }
 }
