@@ -4952,7 +4952,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        let anonymous_denial = wait_for_message(&mut anonymous, "error").await;
+        let anonymous_denial = next_collab_message(&mut anonymous).await;
         assert!(
             matches!(anonymous_denial, CollabMessage::Error { ref error } if error == "note unavailable")
         );
@@ -4960,7 +4960,7 @@ mod tests {
 
         let (mut stranger, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         authenticate_wire_client(&mut stranger, &stranger_token).await;
-        let stranger_denial = wait_for_message(&mut stranger, "error").await;
+        let stranger_denial = next_collab_message(&mut stranger).await;
         assert!(matches!(
             stranger_denial,
             CollabMessage::Error { ref error } if error == "note unavailable"
@@ -4985,7 +4985,7 @@ mod tests {
             .unwrap();
         authenticate_wire_client(&mut unknown, &stranger_token).await;
         assert!(matches!(
-            wait_for_message(&mut unknown, "error").await,
+            next_collab_message(&mut unknown).await,
             CollabMessage::Error { ref error } if error == "note unavailable"
         ));
         drop(unknown);
