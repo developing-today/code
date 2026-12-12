@@ -350,12 +350,23 @@ export const richSchema = new Schema({
           {
             tag: "span[data-html-inline]",
             getAttrs(dom) {
-              return { html: (dom as HTMLElement).dataset.htmlInline ?? "" };
+              const element = dom as HTMLElement;
+              return {
+                html: element.dataset.htmlInline ?? "",
+                markdownMarksKnown: element.dataset.markdownMarksKnown === "true",
+              };
             },
           },
         ],
         toDOM(node) {
-          return ["span", { "data-html-inline": node.attrs.html as string }, node.attrs.html as string];
+          return [
+            "span",
+            {
+              "data-html-inline": node.attrs.html as string,
+              "data-markdown-marks-known": String(node.attrs.markdownMarksKnown),
+            },
+            node.attrs.html as string,
+          ];
         },
       },
       // #1369: YAML front matter block (`---` delimiter only; TOML

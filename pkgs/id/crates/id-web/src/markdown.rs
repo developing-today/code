@@ -7958,6 +7958,9 @@ Some text
             "<span>*a*</span>*b*",
             "<span><i>*a*</i></span>*b*",
             "*a*<span>*b*</span><i>unmarked</i>",
+            "*a <span>b* c</span>",
+            "<span>a *b</span> c*",
+            "*a <span><i>b* c</i></span>",
         ] {
             let saved = prosemirror_to_markdown(&markdown_to_prosemirror(source)).unwrap();
             assert_eq!(
@@ -7968,6 +7971,25 @@ Some text
             let second = prosemirror_to_markdown(&markdown_to_prosemirror(&saved)).unwrap();
             assert_eq!(saved, second, "serialization fixpoint for {source:?}");
         }
+    }
+
+    #[test]
+    fn test_legacy_html_opening_is_not_adopted_without_its_closing_boundary() {
+        // Oracle: exact legacy-PM golden spelling for the reported regression.
+        let mut doc = markdown_to_prosemirror("*a*<span style=\"font-style: normal\">*b*</span>");
+        for node in doc["content"][0]["content"].as_array_mut().unwrap() {
+            if node["type"] == "html_inline" {
+                node["attrs"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("markdownMarksKnown");
+                node.as_object_mut().unwrap().remove("marks");
+            }
+        }
+        assert_eq!(
+            prosemirror_to_markdown(&doc).unwrap(),
+            "*a*<span style=\"font-style: normal\">*b*</span>\n"
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
  */
 
 import { redo, undo } from "prosemirror-history";
+import { DOMParser as ProseMirrorDOMParser, DOMSerializer } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -105,6 +106,20 @@ describe("inline HTML mark provenance", () => {
     expect(marked.toJSON().marks).toEqual([{ type: "em" }]);
     expect(marked.mark([]).toJSON().marks).toBeUndefined();
     expect(marked.mark([]).toJSON().attrs.markdownMarksKnown).toBe(true);
+  });
+
+  it("preserves known-empty provenance through clipboard DOM", () => {
+    // Oracle: schema DOMSerializer/DOMParser round trip keeps native membership.
+    const atom = richSchema.nodes.html_inline.create({
+      html: "<span>", markdownMarksKnown: true,
+    });
+    const host = document.createElement("div");
+    host.append(DOMSerializer.fromSchema(richSchema).serializeNode(atom));
+    const parsed = ProseMirrorDOMParser.fromSchema(richSchema).parse(host);
+    const restored = parsed.firstChild?.firstChild;
+    expect(restored?.type.name).toBe("html_inline");
+    expect(restored?.attrs.markdownMarksKnown).toBe(true);
+    expect(restored?.marks).toEqual([]);
   });
 
   it("retains the legacy default for pre-provenance documents", () => {
