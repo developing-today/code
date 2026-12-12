@@ -34,9 +34,13 @@ export function linkStarter(request: Request, response: Response): Response {
   if (request.method !== "GET" || response.status !== 200 ||
       !["/", "/default-home"].includes(new URL(request.url).pathname) ||
       !response.headers.get("content-type")?.startsWith("text/html")) return response;
-  return new HTMLRewriter().on("#apps-launcher, #mobile-page-nav, #zero-js-nav", {
-    element(nav) {
-      nav.prepend('<a href="/try/">Try ID apps</a>', { html: true });
-    },
-  }).transform(response);
+  const rewriter = new HTMLRewriter();
+  for (const id of ["apps-launcher", "mobile-page-nav", "zero-js-nav"]) {
+    rewriter.on("nav#" + id, {
+      element(nav) {
+        nav.prepend('<a href="/try/">Try ID apps</a>', { html: true });
+      },
+    });
+  }
+  return rewriter.transform(response);
 }
