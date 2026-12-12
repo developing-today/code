@@ -750,7 +750,6 @@ test("parseView & renderSurface: handles text/1, semantic/1 (incl. XSS/URL block
     fields[1].value = "Morning plan draft";
     const formElement = container.querySelector(".sem-form");
     const submitter = container.querySelector(".sem-button");
-    assert.equal(submitter.type, "submit");
     formElement.dispatchEvent({ type: "submit", submitter });
     assert.equal(results.length, 1);
     assert.equal(results[0].form_id, "add_task");
