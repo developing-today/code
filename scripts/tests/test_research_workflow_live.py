@@ -188,6 +188,14 @@ class Fixture(unittest.TestCase):
             (path / "owner").write_text(owner + "\n", encoding="utf-8")
         return path
 
+    def lock_scoped(self, scope, name, owner=None):
+        """Write a lock under agent-work/<scope>/locks/, the documented layout."""
+        path = self.locks().parent / scope / "locks" / f"{name}.lock"
+        path.mkdir(parents=True)
+        if owner is not None:
+            (path / "owner").write_text(owner + "\n", encoding="utf-8")
+        return path
+
     def snapshot(self):
         """Every file under the scratch directory, by path, with its bytes."""
         return {
@@ -301,6 +309,34 @@ class ReadyTests(Fixture):
         output = self.ready(now="2026-10-22T10:20:00Z")
         self.assertEqual(output["excluded"], {})
         self.assertEqual(output["ready"], ALL)
+
+    def test_scoped_stage_and_package_leases_exclude_their_concept(self):
+        owner = "worker-{} 2026-10-22T10:00:00Z 2026-10-22T10:20:00Z S2 research"
+        self.lock_scoped(f"{self.package.name}-S2", "C001", owner.format("a"))
+        self.lock_scoped(self.package.name, "C002", owner.format("b"))
+        # Another package's own directory never excludes this package's concept.
+        self.lock_scoped(
+            "2026-10-19T00-00-00Z_research_other", "C003", owner.format("c")
+        )
+        # An @package suffix still wins over the directory it was filed under.
+        self.lock_scoped(
+            f"{self.package.name}-S2",
+            "C004@2026-10-19T00-00-00Z_research_other",
+            owner.format("d"),
+        )
+        output = self.ready(now="2026-10-22T10:19:59Z")
+        self.assertEqual(
+            output["excluded"],
+            {
+                "C001": [
+                    "lease C001.lock held by worker-a until 2026-10-22T10:20:00Z"
+                ],
+                "C002": [
+                    "lease C002.lock held by worker-b until 2026-10-22T10:20:00Z"
+                ],
+            },
+        )
+        self.assertEqual(output["ready"], ["C003", "C004"])
 
     def test_a_lock_still_being_written_counts_as_open(self):
         self.lock(f"C004@{self.package.name}")
