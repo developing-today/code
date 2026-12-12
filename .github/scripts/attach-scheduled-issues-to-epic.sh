@@ -79,8 +79,11 @@ repo="developing-today/code"
 }
 # A whitespace-only or padded token is malformed, not present
 # (#23861): it would exit 0 with nothing to attach, or fail later
-# inside gh with an opaque auth error. Never echo the value.
-if [[ $GH_TOKEN =~ [[:space:][:cntrl:]] ]]; then
+# inside gh with an opaque auth error. Never echo the value. The
+# printable-ASCII shape (release-gate.sh, #23932) also rejects
+# NBSP/BOM/ZWSP padding, which [[:space:][:cntrl:]] let through to
+# the GraphQL call (#24049).
+if [[ ! $GH_TOKEN =~ ^[!-~]+$ ]]; then
   echo "::error::GH_TOKEN is malformed (contains whitespace/control characters)" >&2
   exit 1
 fi
