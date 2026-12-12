@@ -77,3 +77,6 @@ details pre {overflow:auto; max-height:180px; font-size:.8rem}
   #surface .sem-split {display:flex;flex-direction:column}
   #surface .sem-split>* {width:100%!important;min-width:0}
 }
+#keys.keypad {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;max-width:32rem}
+#keys.keypad [data-key=sample] {grid-column:span 2}
+main:has(.keypad) #surface .screen-grid {font-size:min(2.2vw,16px);line-height:1.05}

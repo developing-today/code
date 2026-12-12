@@ -9,6 +9,10 @@ const reset = ["reset","Reset"];
 
 export function commandPad(id) {
   switch (id) {
+    case "chip8": return {
+      keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
+      hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Use load followed by ROM hex to try another program.",
+    };
     case "cells": return {
       keys:[["step","Step"],["clear","Clear"],reset],
       hint:"Space or Enter advances a generation. C clears the grid and R restores the glider.",
@@ -69,6 +73,17 @@ export function commands(id, token, records) {
   if (typeof token !== "string") return [];
   if (token.trimStart().startsWith("{")) return [token];
   const key = token === " " ? token : token.trim().toLowerCase();
+  if (id === "chip8") {
+    // Clear, draw a square at (4,14), then advance one column per four instructions.
+    if (key === "sample") return ["load 00E06004610EA212D01400E07001D014120AF09090F0",event("Step",{count:5})];
+    if (key === "frame" || key === " ") return [event("Step",{count:4})];
+    if (key === "enter") return ["step"];
+    if (/^[0-9a-f]$/.test(key)) {
+      const code = parseInt(key,16);
+      return [event("KeyDown",{key:code}),"step",event("KeyUp",{key:code})];
+    }
+    return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
+  }
   if (id === "cells") {
     if (["step"," ","enter","s"].includes(key)) return ["step"];
     if (key === "clear" || key === "c") return ["clear"];

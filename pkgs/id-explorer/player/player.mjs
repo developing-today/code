@@ -52,7 +52,7 @@ const buttons = {
   "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
   "reversi":["23","32","45","54"], "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
-  "chip8":[..."0123456789abcdef"," "],
+
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
@@ -87,7 +87,7 @@ function controls(kind) {
   const note = Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
-  $("hint").textContent = pad?.hint || note;
+  if (id !== "chip8") $("hint").textContent = pad?.hint || note;
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
   $("controls").hidden = false;
 }
@@ -223,6 +223,14 @@ function action(name) {
   input(name);
 }
 function navigate(href) {
+  if (id === "phpbb" && href.startsWith("/phpbb/board/")) {
+    const board = href.slice("/phpbb/board/".length);
+    for (const row of surface.querySelectorAll("tr")) {
+      if (row.querySelector("td")) row.hidden = row.cells[1]?.textContent !== board;
+    }
+    surface.querySelector("table")?.scrollIntoView({block:"nearest"});
+    return;
+  }
   if (id === "obsidian") return;
   input(href);
 }
@@ -244,6 +252,10 @@ function paint(preserve = false) {
   if (id === "instagram") {
     const upload = surface.querySelector('[data-action="upload_media"]');
     if (upload) upload.textContent = "Write a local caption";
+  }
+  if (id === "chip8") {
+    const state = app.records();
+    $("hint").textContent = (state.error || "Cycle "+state.cycles+" · PC 0x"+state.pc.toString(16))+" · "+pad.hint;
   }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
@@ -277,6 +289,10 @@ async function start() {
   const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   app = await WebWasmApp.load("./apps/"+id+"-web.wasm",BigInt(Date.now()));
+  if (id === "chip8") {
+    for (const event of commands(id,"sample")) app.update(player,event);
+    $("keys").className = "keypad";
+  }
   if (id === "launchpad") {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
   }

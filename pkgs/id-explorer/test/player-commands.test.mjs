@@ -5,7 +5,7 @@ import { commandPad, commands } from "../player/commands.mjs";
 const decode = (...args) => commands(...args).map(raw=>JSON.parse(raw));
 
 test("oracle: all pad buttons deliver commands, raw guest JSON and unrelated games pass through", () => {
-  for (const id of ["cells","burrow","colony","orbit"]) {
+  for (const id of ["chip8","cells","burrow","colony","orbit"]) {
     const {keys,hint} = commandPad(id);
     assert.ok(hint);
     assert.equal(new Set(keys.map(([key])=>key)).size,keys.length);

@@ -27,7 +27,7 @@ const assets = {
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
 try {
-  const page = await browser.newPage({viewport:{width:360,height:820}});
+  const page = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
   page.setDefaultTimeout(8000);
   const requests = [], errors = [];
   page.on("pageerror",err=>errors.push(err.message));
@@ -92,6 +92,41 @@ try {
   await add.locator("button").click();
   assert.match(await page.textContent("#surface"),/Return library books/);
 
+  // Check the actual guest records, not just the view or sent JSON.
+  for (const [id,form,values,check] of [
+    ["irc","send_chat",{text:"Local hello"},r=>r.messages.at(-1)?.text==="Local hello"],
+    ["phpbb","create_topic",{title:"Weekend",body:"Let's meet"},r=>r.topics.at(-1)?.body==="Let's meet" && r.topics.at(-1).title==="Weekend"],
+    ["instagram","add_caption",{caption:"Garden"},r=>r.media.at(-1)?.caption==="Garden"],
+    ["twitter","compose_post",{body:"Good day"},r=>r.posts.at(-1)?.body==="Good day"],
+    ["obsidian","save_note",{name:"Plan",content:"Shopping"},r=>r.active_note==="Plan"],
+    ["sheets","set_cell",{cell:"A2",expr:"40"},r=>r.last_reply==="SET_OK A2=40"],
+  ]) {
+    await open(id);
+    const entry = page.locator('form[data-form-id="'+form+'"]');
+    for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
+    await entry.locator("button").first().tap();
+    assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    console.log("Verified form",id);
+  }
+  for (const [id,keys,check] of [
+    ["cells",["step"],r=>r.generation===1],
+    ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
+    ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
+    ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
+    ["chip8",["frame"],r=>r.cycles===9 && r.v[0]===5],
+  ]) {
+    await open(id);
+    for (const key of keys) await page.tap('[data-key="'+key+'"]');
+    assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
+    console.log("Verified touch",id);
+  }
+  await open("jira");
+  await page.tap('[data-action="create_issue"]');
+  await command("create Plan trip");
+  assert.equal((await records()).issues.at(-1).title,"Plan trip");
+  await open("notes-wall");
+  await command("add Lunch");
+  assert.equal((await records()).count,1);
   await open("timers");
   await command("start tea 1s");
   await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).rang===1);
