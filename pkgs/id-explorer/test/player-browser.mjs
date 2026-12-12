@@ -493,6 +493,67 @@ async function exercise() {
   assert.match(await page.textContent(".district-guide"),/24 of 24/);
   console.log("Verified twelve districts, 24 stars and a cold portable restore");
 
+  {
+    const tap=async (...indexes)=>{
+      for(const index of indexes) await page.tap('.tabletop [data-square="'+index+'"]');
+    };
+    await open("connect-four");
+    const box=await page.locator(".tabletop").boundingBox();
+    assert.ok(box.width>=240 && box.height>=190,JSON.stringify(box));
+    await tap(0,1,0,1,0,1,0);
+    assert.equal((await records()).winner,"X");
+    assert.equal(await page.locator(".sq.won").count(),4);
+    await open("connect-four");
+    await page.selectOption(".board-mode","tactical");
+    await tap(3);
+    await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).plays===2);
+    assert.equal(await page.inputValue(".board-mode"),"tactical");
+    await tap(2);
+    await page.selectOption(".board-mode","shared");
+    await page.waitForTimeout(450);
+    assert.equal((await records()).plays,3);
+    console.log("Verified Connect Four win, tactical response and cancellation");
+    await open("reversi");
+    assert.deepEqual((await records()).choices,[19,26,37,44]);
+    await tap(19);
+    assert.equal((await records()).plays,1);
+    assert.ok(!(await records()).choices.includes(19));
+    await page.evaluate(()=>{
+      for(let i=0;i<59;i++){
+        const move=document.querySelector(".sq.choice:enabled");
+        if(!move) break;
+        move.click();
+      }
+    });
+    assert.ok((await records()).winner);
+    await open("go");
+    await tap(40);
+    assert.equal((await records()).board[40],"X");
+    for(let i=0;i<2;i++) await page.tap('#keys [data-key="pass"]');
+    assert.equal((await records()).winner,"X");
+    await open("mancala");
+    await tap(2);
+    const state=await records();
+    assert.equal(state.turn,"X");
+    assert.equal(state.pits[6],1);
+    assert.equal(state.pits.reduce((a,b)=>a+b),48);
+    console.log("Verified Reversi through the final move, Go scoring and Mancala bonus turn");
+    await open("chess");
+    assert.equal(await page.locator(".tabletop .figure").count(),32);
+    await tap(52);
+    assert.ok((await records()).choices.includes(36));
+    await tap(36);
+    assert.equal((await records()).plies,2);
+    await open("chess");
+    await page.getByRole("button",{name:"Two players",exact:true}).tap();
+    await tap(53,45,12,28,54,38,3,39);
+    assert.equal((await records()).phase,"checkmate");
+    assert.equal((await records()).plies,4);
+    await open("checkers");
+    await tap(40,33);
+    assert.equal((await records()).plies,2);
+    console.log("Verified chess computer reply and shared checkmate, checkers computer reply");
+  }
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {
     requests.length = 0;
@@ -559,6 +620,40 @@ async function exercise() {
   assert.deepEqual(await records(),saved);
   assert.equal(requests.length,1);
   console.log("Verified checklist recovery across tab reloads, corruption and file transfer");
+  await open("checklist");
+  await add.locator('[name="id"]').fill("one");
+  await add.locator('[name="text"]').fill("Call library");
+  await add.locator("button").tap();
+  await add.locator('[name="text"]').fill("Buy apples");
+  await add.locator("button").tap();
+  {
+    const task = page.locator('[data-task="one"]');
+    const op = name=>task.locator('[data-op="'+name+'"]').tap();
+    await op("toggle");
+    assert.equal(await task.locator('[role="checkbox"]').getAttribute("aria-checked"),"true");
+    assert.equal(await page.getAttribute("#task-progress","aria-valuenow"),"50");
+    await page.tap('[data-filter="open"]');
+    assert.equal(await task.isVisible(),false);
+    await page.tap('[data-filter="all"]');
+    await page.fill("#task-search","apple");
+    assert.equal(await task.isVisible(),false);
+    await page.fill("#task-search","");
+    await op("edit");
+    await task.locator('[name="text"]').fill("Renew book");
+    await op("save");
+    assert.match(await task.textContent(),/Renew book/);
+    await op("edit");
+    await op("down");
+    assert.equal((await records()).tasks.at(-1).id,"one");
+    if (!await task.locator('[data-op="delete"]').isVisible()) await op("edit");
+    page.once("dialog",dialog=>dialog.accept());
+    await op("delete");
+    assert.equal(await task.count(),0);
+    assert.equal(await page.getAttribute("#task-progress","aria-valuenow"),"0");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    console.log("Verified checklist progress, filtering, instant search, editing, reordering and deletion");
+  }
+
 
   // Check the actual guest records, not just the view or sent JSON.
   for (const [id,form,values,check] of [
@@ -617,6 +712,25 @@ async function exercise() {
     for (const key of keys) await page.tap('[data-key="'+key+'"]');
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
     console.log("Verified touch",id);
+  }
+  await open("cloud-cobbler");
+  {
+    const fly=async (...actions)=>{
+      for(const action of actions) await page.tap('#keys [data-key="'+action+'"]');
+    };
+    assert.ok(await page.locator("#surface svg").count());
+    await fly("stitch","east","east","east","next");
+    assert.equal((await records()).stage,2);
+    const original=(await records()).lane;
+    await fly("shift");
+    assert.notEqual((await records()).lane,original);
+    await fly("undo");
+    assert.equal((await records()).lane,original);
+    await fly("shift",...Array(6).fill("east"));
+    assert.equal((await records()).stars,6);
+    assert.equal((await records()).phase,"complete");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    console.log("Verified illustrated skies, switching lanes, undo and six stars");
   }
   // Wait alone at the boundary, then move by keyboard for the falling case.
   await open("cloud-cobbler");

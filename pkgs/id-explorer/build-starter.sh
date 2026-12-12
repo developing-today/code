@@ -38,7 +38,8 @@ cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs
 mkdir -p "$dest/player/club"
 cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console,playhouse,scores}.mjs "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
+cp player/{saves,checkpoints,hold,boards,board-bot,checklist,cloud}.mjs "$dest/player/"
+cp player/{boards,checklist}.css "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
 import { everyday } from "./src/everyday.mjs";

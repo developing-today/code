@@ -4,6 +4,9 @@ import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
+import { renderChecklist } from "./checklist.mjs";
+import { renderCloud } from "./cloud.mjs";
+import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
@@ -45,7 +48,7 @@ const drawTiles = game && makeTiles(keys=>{
 let illustrated = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer;
+let app, catalog, meta, scorebook, cpuTimer, table;
 let player = 1;
 let paused = false;
 let cancelHold = () => {};
@@ -91,7 +94,7 @@ const buttons = {
   "light-trails":["w","a","s","d","i","j","k","l"],
   "trio-drop":["a","d","w","s","x"], "craps":["pass","dont","roll"],
   "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
-  "reversi":["23","32","45","54"], "farkle":["roll","bank"], "go":["pass"],
+  "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
 
 };
@@ -127,7 +130,7 @@ function controls(kind) {
     };
     return b;
   }));
-  const note = Object.hasOwn(hints,id) ? hints[id] :
+  const note = table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
   if (id !== "chip8") $("hint").textContent = pad?.hint || note;
@@ -165,7 +168,7 @@ function update(fn) {
   try { fn(); paint(); } catch (error) { fail(error); }
 }
 function input(text) {
-  if (typeof text !== "string") return;
+  if (typeof text !== "string" || table?.busy()) return;
   update(()=>{
     join();
     if (game) {
@@ -177,7 +180,18 @@ function input(text) {
       if (key && !(game.playhouse && key==="b")) app.update(player,key);
     } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
-    } else app.update(player,text);
+    } else {
+      app.update(player,text);
+      if (id==="chess" || id==="checkers") {
+        // Follow the guest through a local hand-off, including forced jumps.
+        const state=JSON.parse(app.snapshot());
+        const next=state[state.turn+"_pid"];
+        if(state.phase==="playing" && next && seated.has(next)) {
+          player=next;
+          $("seat").value=String(next);
+        }
+      }
+    }
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
@@ -368,6 +382,18 @@ function socialControls() {
 }
 function paint(preserve = false) {
   settle();
+  if (id==="checklist" && renderChecklist(surface,app,input,preserve)) {
+    surface.dataset.kind="semantic";
+    $("records").textContent=app.recordsRaw();
+    return "semantic";
+  }
+  if (table) {
+    table.draw();
+    const kind = id==="chess" || id==="checkers" ? "screen" : "text";
+    surface.dataset.kind=kind;
+    $("records").textContent=app.recordsRaw();
+    return kind;
+  }
   const view = id === "layout" || id === "default-view" ? app.layout(innerWidth,innerHeight) : app.view();
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
@@ -376,6 +402,7 @@ function paint(preserve = false) {
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
+  if (id==="cloud-cobbler") renderCloud(surface,app.records());
   if (scorebook) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
@@ -660,7 +687,7 @@ async function start() {
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
-  const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
+  const notes = unsupported.length ? "Local session cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const challenge = game && !edition ? new URL(location.href).searchParams.get("seed") : null;
   const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
@@ -675,6 +702,16 @@ async function start() {
   }
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
+  if (boardGames.has(id)) {
+    document.body.dataset.table=id;
+    table=createTable({
+      id,surface,current:()=>app,instantiate,send:input,player:()=>player,repaint:()=>paint(true),
+      selectPlayer(number) {
+        $("seat").value=String(number);
+        $("seat").onchange();
+      },
+    });
+  }
   if (!game) {
     if (!portable.has(id)) localProgress(instantiate);
     else installSaves(meta,{
@@ -697,7 +734,10 @@ async function start() {
   }
   $("restart").disabled = false;
   $("restart").onclick = ()=>{
-    if (id !== "basalt-borough" || confirm("Restart from district one? Your saved copy will stay available.")) location.reload();
+    if (id==="basalt-borough" || id==="cloud-cobbler") {
+      if (!confirm("Restart the campaign from the beginning? Your saved copy will stay available.")) return;
+    }
+    location.reload();
   };
   if (wantsPlayers(app.wants())) {
     $("seats").hidden = false;
@@ -754,7 +794,7 @@ async function start() {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
-  if (game || id === "basalt-borough") {
+  if (game || table || id === "basalt-borough" || id === "cloud-cobbler") {
     const focus = $("focus-game");
     focus.hidden = false;
     focus.onclick = ()=>{
@@ -790,7 +830,7 @@ $("pause").onclick = () => { cancelHold(); paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
-  if (game && !gameKey(e.key)) return;
+  if (e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();
@@ -808,5 +848,5 @@ window.addEventListener("resize",()=>{
 document.addEventListener("visibilitychange",()=>{
   if (document.body.dataset.state === "ready") syncClocks();
 });
-window.addEventListener("pagehide",e=>{ if (!e.persisted) clearTimers(); });
+window.addEventListener("pagehide",e=>{ if (!e.persisted) { table?.cancel(); clearTimers(); } });
 start().catch(fail);

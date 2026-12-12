@@ -91,7 +91,7 @@ function button(cls,text,click) {
 
 // Opening boards are data baked into the release. Rendering these small
 // thumbnails needs no second instance of a game or extra requests for WASM.
-function thumbnail(id,game,opening) {
+export function thumbnail(id,game,opening,density=1) {
   const holder=elem("div","shelf-cover");
   holder.setAttribute("aria-hidden","true");
   if (!opening) return holder;
@@ -106,13 +106,13 @@ function thumbnail(id,game,opening) {
   if (source) {
     // No game events, interactive elements or listeners in the cover.
     const image=elem("canvas");
-    image.width=240;
-    image.height=144;
+    image.width=240*density;
+    image.height=144*density;
     const ctx=image.getContext("2d");
     if (ctx) {
       const scale=Math.min(image.width/source.width,image.height/source.height);
       const w=Math.round(source.width*scale), h=Math.round(source.height*scale);
-      ctx.drawImage(source,Math.floor((240-w)/2),Math.floor((144-h)/2),w,h);
+      ctx.drawImage(source,Math.floor((image.width-w)/2),Math.floor((image.height-h)/2),w,h);
       holder.append(image);
     }
   }

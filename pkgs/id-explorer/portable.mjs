@@ -55,7 +55,9 @@ await writeFile(join(dir,"tables.download"),workshop);
 // Use the staged player and its exact compiled game set. No third-party
 // catalog entries, identity code, live rooms or external URLs travel with it.
 const { midway } = await import("../id/examples/roc-web-wasm/web/midway.mjs");
-const games = JSON.parse(await read("player/catalog.json","utf8")).filter(g=>midway.has(g.id));
+const { boardGames } = await import("./player/boards.mjs");
+const catalog = JSON.parse(await read("player/catalog.json","utf8"));
+const games = catalog.filter(g=>midway.has(g.id));
 if (games.length !== midway.size) throw new Error("Incomplete Midway catalog");
 const modules = {};
 // Generate the gallery from real starting positions without loading every
@@ -67,6 +69,10 @@ for (const {id} of games) {
   modules[id] = bytes.toString("base64");
   const guest = await WebWasmApp.instantiate(bytes,0n);
   openings[id] = id==="loomdeep" ? guest.records() : guest.view();
+}
+for (const {id} of catalog.filter(g=>boardGames.has(g.id))) {
+  const guest = await WebWasmApp.instantiate(await read("player/apps/"+id+"-web.wasm"),0n);
+  openings[id] = guest.records();
 }
 await writeFile(join(dir,"player/club/openings.mjs"),"export default "+JSON.stringify(openings)+";\n");
 const arcade = await build({

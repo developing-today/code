@@ -21,8 +21,9 @@ export function commandPad(id) {
       hint:"Space or Enter advances a generation. C clears the grid and R restores the glider.",
     };
     case "cloud-cobbler": return {
-      keys:[["stitch","Stitch"],["east","East →"],["wait","Wait"],reset],
-      hint:"Stitch a bridge across ~ and move @ east to the perch P. Space stitches, → moves east, W waits and R resets.",
+      keys:[["stitch","Stitch"],["east","East →"],["shift","Switch lane"],["wait","Wait"],
+        ["undo","Undo"],["reset","Retry"],["next","Next sky"]],
+      hint:"Reach the flag in 12 skies. Stitch gaps (S), walk east (→), or switch lanes (↑). Wait (W) for lightning to clear. Undo (U), retry (R), continue (N).",
     };
     case "burrow": return {
       keys:[...moves("Dig"),...moves("Walk"),reset],
@@ -93,6 +94,9 @@ export function commands(id, token, records) {
     return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
   }
   if (id === "cloud-cobbler") {
+    if (["shift","arrowup","arrowdown","a"].includes(key)) return ["shift"];
+    if (["undo","u"].includes(key)) return ["undo"];
+    if (["next","n","enter"].includes(key)) return ["next"];
     if (["stitch","s"," "].includes(key)) return ["stitch"];
     if (["east","moveeast","arrowright","d"].includes(key)) return ["east"];
     if (key === "wait" || key === "w") return ["wait"];

@@ -40,7 +40,7 @@ export async function chooseMove(id, scratch, snapshot, difficulty, cancelled = 
   const candidates = four ? [...columns] : [];
   if (!four) {
     for (let i=0;i<64;i++) {
-      if (root.board[i] === "-") candidates.push(String(i >> 3) + String(i % 8));
+      if (root.board[i] === "-" && (!Array.isArray(root.choices) || root.choices.includes(i))) candidates.push(String(i >> 3) + String(i % 8));
     }
   }
   if (difficulty === "easy") {
