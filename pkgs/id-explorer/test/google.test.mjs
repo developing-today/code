@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+import {PublisherAccounts} from "../src/identity.mjs";
+import {catalogDb} from "./catalog-db.mjs";
 import {validClientId,verifyGoogle} from "../src/google.mjs";
 import {renderGoogle} from "../store/google.mjs";
 
@@ -31,6 +33,36 @@ test("Google sign-in requires a web client ID and a signed, current nonce for th
     const signature = await crypto.subtle.sign(algorithm,pair.privateKey,Buffer.from(input));
     return input+"."+Buffer.from(signature).toString("base64url");
   }
+  // Exercise the actual account exchange, including repeated sign-in from
+  // a separate browser. The same email must never join distinct subjects.
+  const storage=catalogDb();
+  t.after(storage.close);
+  const accounts=new PublisherAccounts(storage,clientId);
+  const origin="https://id.test";
+  const post=command=>{
+    const body=JSON.stringify(command);
+    return accounts.handle(new Request(origin+"/try/store/auth",{method:"POST",body,
+      headers:{origin,"content-type":"application/json","content-length":String(Buffer.byteLength(body))}}));
+  };
+  assert.equal((await (await post({op:"methods"})).json()).google,true);
+  const login=async (sub,email)=>{
+    const {options,ticket}=await (await post({op:"google"})).json();
+    assert.equal(options.clientId,clientId);
+    const id=await token({nonce:options.nonce,sub,email});
+    const finish={op:"finish",ticket,response:{id}};
+    const result=await post(finish);
+    assert.equal(result.status,200);
+    const publisher=(await result.json()).id;
+    assert.match(publisher,/^u-[a-f0-9]{64}$/);
+    const cookie=result.headers.get("set-cookie").split(";")[0];
+    assert.equal((await accounts.actor(new Request(origin,{headers:{cookie}}))).id,publisher);
+    assert.equal((await post(finish)).status,401);
+    return publisher;
+  };
+  const publisher=await login("subject-A","person@example.com");
+  assert.equal(await login("subject-A","changed@example.com"),publisher);
+  assert.notEqual(await login("subject-B","person@example.com"),publisher);
+
   const verify = credential=>verifyGoogle(credential,clientId,nonce);
   const good = await token();
   assert.equal(await verify(good),"subject-A");

@@ -92,6 +92,10 @@ function panel(title) {
   const add = (tag,text)=>{
     const el = document.createElement(tag);
     el.textContent = text;
+    if (tag==="code") {
+      el.style.display = "block";
+      el.style.overflowWrap = "anywhere";
+    }
     box.append(el);
     return el;
   };

@@ -38,6 +38,7 @@ const options = {
     modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
+    bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
     d1Databases: {GRAPH:"demo-test"},
@@ -99,6 +100,10 @@ async function exercise(page, mf) {
     const signIn = new URL(await loginLink.getAttribute("href"),origin);
     assert.equal(signIn.pathname,"/try/store/");
     await page.goto(signIn.href);
+    // The client library loads only on demand. A configured Worker must
+    // advertise the Google option without changing passkey sign-in.
+    await page.locator("#google").waitFor();
+    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
