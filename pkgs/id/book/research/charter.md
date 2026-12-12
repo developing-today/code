@@ -1,6 +1,6 @@
 # ID research and platform design
 
-Use the [Current ID issue map](current-issue-map.md) for the latest published issue census and blocker changes.
+Start with the [ordered pickup list](ordered-pickup.md) and [five-year roadmap](five-year-roadmap.md) for current work. The [issue map](current-issue-map.md) records earlier ranks and blocker changes.
 
 **Research baseline, November 23, 2026.** Source observations use the commit linked in the chapter or in its evidence. Design proposals and illustrative fixtures describe expected behavior. Issue states, ownership and deployment evidence have their own observation dates. The reference book was delivered by [PR #13358](https://github.com/developing-today/code/pull/13358) for [#13332](https://github.com/developing-today/code/issues/13332). The [combined Pages run](https://github.com/developing-today/code/actions/runs/45191802593) publishes to the [ID section of the shared site](https://developing-today.github.io/code/id/).
 
