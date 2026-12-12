@@ -987,6 +987,26 @@
     "surface": "semantic"
   },
   {
+    "id": "notes-wall",
+    "title": "Notes wall",
+    "version": "0.1.0",
+    "description": "App development tutorial: one pure Roc package served on web, terminal, HTTP and Gemini, plus one declared specialization.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "notion",
     "title": "Notion Workspace",
     "version": "0.1.0",

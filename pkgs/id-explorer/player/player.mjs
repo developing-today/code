@@ -1,6 +1,8 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { formInput, toolbarForm } from "./forms.mjs";
+import { commandPad, commands } from "./commands.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -13,6 +15,7 @@ function appLink(appId) {
   return url.href;
 }
 const surface = $("surface");
+const pad = commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta;
 let player = 1;
@@ -29,7 +32,7 @@ const examples = {
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
   "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
   "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
-  "irc":"/join lobby", "launchpad":"next", "light-trails":"players 3",
+  "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join lobby", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
   "backgammon":"Move with 24/18, bar/22 or 3/off.",
@@ -69,14 +72,14 @@ function encode(key) {
   return encodeKeyEvent({key});
 }
 function controls(kind) {
-  const keys = Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
+  const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   $("keys").replaceChildren(...keys.map((key,i)=>{
     const b = document.createElement("button");
     b.dataset.key = key;
-    b.textContent = touchLabels[id]?.[i] || controlLabels[key] || key;
+    b.textContent = pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key;
     b.title = key === " " ? "Space" : key;
     b.onclick = () => {
-      input(screenKeys.includes(key) ? encode(key) : key);
+      input(!pad && screenKeys.includes(key) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
     return b;
@@ -84,7 +87,7 @@ function controls(kind) {
   const note = Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
-  $("hint").textContent = note;
+  $("hint").textContent = pad?.hint || note;
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
   $("controls").hidden = false;
 }
@@ -109,7 +112,9 @@ function input(text) {
   if (typeof text !== "string") return;
   update(()=>{
     join();
-    app.update(player,text);
+    if (pad) {
+      for (const event of commands(id,text,app.records())) app.update(player,event);
+    } else app.update(player,text);
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
@@ -181,8 +186,45 @@ function settle() {
   }
 }
 
-function submit({form_id,action_id,values,kind,presentation_token}) {
-  input(JSON.stringify({form_id,action_id,values,kind,presentation_token}));
+function submit(payload) {
+  input(formInput(id,payload));
+}
+
+// Some document actions name a form or a view, not a raw text command.
+// Never let a toolbar label become a chat message or replace the open note.
+function action(name) {
+  const form = toolbarForm(id,name);
+  if (form) {
+    const target = surface.querySelector('form[data-form-id="'+form+'"]');
+    if (target) target.requestSubmit();
+    return;
+  }
+  if (id === "obsidian" && name === "toggle_graph") {
+    const graph = [...surface.querySelectorAll(".sem-panel")].find(p=>p.textContent.includes("Backlinks & Graph"));
+    if (graph) {
+      graph.tabIndex = -1;
+      graph.focus();
+      graph.scrollIntoView({block:"nearest"});
+    }
+    return;
+  }
+  if (id === "irc" && name === "list_channels") return input("/list");
+  if (id === "instagram" && name === "upload_media") {
+    surface.querySelector('[name="caption"]')?.focus();
+    return;
+  }
+  if ((id === "notion" && ["page","row"].includes(name)) || (id === "jira" && name === "create_issue")) {
+    const entry = $("command");
+    entry.value = id === "jira" ? "create " : name+" ";
+    entry.focus();
+    $("hint").textContent = name === "row" ? "Enter row <title> <status> <points>." : "Add a title and press Send.";
+    return;
+  }
+  input(name);
+}
+function navigate(href) {
+  if (id === "obsidian") return;
+  input(href);
 }
 function paint(preserve = false) {
   settle();
@@ -190,10 +232,19 @@ function paint(preserve = false) {
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
   const kind = renderSurface(surface,parsed,{
-    onInput:input,onAction:input,onNavigate:input,onFormResult:submit,onFormSubmit:submit,
+    onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
+  if (id === "sheets" && !preserve) {
+    const expr = surface.querySelector('[name="expr"]');
+    // The original A1 example sums A1:A3, which includes itself.
+    if (expr && expr.value === "=sum(A1:A3)") expr.value = "40";
+  }
+  if (id === "instagram") {
+    const upload = surface.querySelector('[data-action="upload_media"]');
+    if (upload) upload.textContent = "Write a local caption";
+  }
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
@@ -246,14 +297,19 @@ $("seat").onchange = () => update(()=>{player = Number($("seat").value);join();}
 $("leave").onclick = () => update(()=>{if (seated.delete(player)) presence("left");});
 $("line").onsubmit = e=>{
   e.preventDefault();
-  input($("command").value);
+  const text = $("command").value;
+  if (id === "jira" && /^create\s+\S/i.test(text)) {
+    const issues = app.records().issues;
+    const next = issues.reduce((n,issue)=>Math.max(n,Number(issue.id)||0),0)+1;
+    input(JSON.stringify({kind:"Create",id:next,title:text.replace(/^create\s+/i,"")}));
+  } else input(text);
   $("command").select();
 };
 $("pause").onclick = () => { paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
-  const text = encode(e.key);
+  const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();
   input(text);

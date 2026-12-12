@@ -62,3 +62,18 @@ details pre {overflow:auto; max-height:180px; font-size:.8rem}
   .ttt-grid {grid-template-columns:repeat(3,64px)}
   .ttt-cell {height:64px; width:64px}
 }
+/* A field and its action must both fit narrow launch dialogs. */
+#surface :is(.sem-panel,.sem-section,.sem-card,.sem-form,.sem-page,.sem-document,.sem-field) {min-width:0;max-width:100%}
+#surface .sem-field-input {width:100%}
+#surface table {display:block;max-width:100%;overflow:auto}
+#surface :is(th,td) {padding:.35rem .5rem;text-align:left}
+#surface .sem-doc-actions {border-top:1px solid var(--border);padding-top:.65rem}
+@media(max-width:600px) {
+  #surface .sem-form {display:grid;grid-template-columns:minmax(0,1fr)}
+  #surface :is(input,textarea,select),#command {font-size:16px}
+  #surface button,#keys button,#line button {min-height:44px}
+  #surface .sem-panel {padding:.5rem}
+  #surface .sem-doc-actions button {flex:1 1 auto}
+  #surface .sem-split {display:flex;flex-direction:column}
+  #surface .sem-split>* {width:100%!important;min-width:0}
+}
