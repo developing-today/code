@@ -74,7 +74,9 @@ class StoreOnce(argparse.Action):
                 f"{option_string or self.dest} may be specified only once"
             )
         seen.add(self.dest)
-        setattr(namespace, self.dest, values)
+        # argparse passes [] (not const) to a custom nargs=0 action,
+        # unlike store_true; a boolean flag must store its const.
+        setattr(namespace, self.dest, self.const if self.nargs == 0 else values)
 
 
 class FetchError(Exception):
