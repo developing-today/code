@@ -113,6 +113,44 @@ if ! [[ $RETRY_BASE_SECONDS =~ ^[0-9]{1,4}$ ]]; then
   exit 2
 fi
 RETRY_BASE_SECONDS="$((10#$RETRY_BASE_SECONDS))"
+# WORKERS_JSON must name the tracked registry inside this checkout
+# (#24042): a symlinked path (or a symlinked parent component) is
+# followed by the write, so the record lands outside the repo while
+# `git diff` on the symlink blob stays quiet and the script exits 0
+# claiming the deploy is already recorded. Absolute and `..` paths
+# write outside the checkout the same way, before `git add` can
+# refuse them. Refuse all of these before any git or file operation.
+case "$WORKERS_JSON" in
+/* | .. | ../* | */.. | */../*)
+  echo "record-worker-deploy: WORKERS_JSON must be a repo-relative path without '..': $WORKERS_JSON" >&2
+  usage
+  exit 2
+  ;;
+esac
+workers_json_prefix=""
+workers_json_rest="$WORKERS_JSON"
+while [ -n "$workers_json_rest" ]; do
+  case "$workers_json_rest" in
+  */*)
+    workers_json_part="${workers_json_rest%%/*}"
+    workers_json_rest="${workers_json_rest#*/}"
+    ;;
+  *)
+    workers_json_part="$workers_json_rest"
+    workers_json_rest=""
+    ;;
+  esac
+  if [ -n "$workers_json_prefix" ]; then
+    workers_json_prefix="$workers_json_prefix/$workers_json_part"
+  else
+    workers_json_prefix="$workers_json_part"
+  fi
+  if [ -L "$workers_json_prefix" ]; then
+    echo "record-worker-deploy: WORKERS_JSON must not traverse a symlink: $workers_json_prefix" >&2
+    usage
+    exit 2
+  fi
+done
 if [ ! -f "$WORKERS_JSON" ] || [ ! -r "$WORKERS_JSON" ]; then
   echo "record-worker-deploy: WORKERS_JSON is not a readable regular file: $WORKERS_JSON" >&2
   usage
