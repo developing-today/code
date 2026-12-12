@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `ee2ef2473bdb383c27104595469c6c81e5e851b8f7d4566b7012b00fab010072` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `463cdd071291bd1ccf09448442f3a8e50f701524c3ee6c99a4282d3e7801343b` (sorted paths and manifest contents).
 
-Tracked app manifests: **94**.
+Tracked app manifests: **95**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -11,6 +11,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `asteroids` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `atlas-notes` | `serve.py` | none declared |
 | `backgammon` | `program/` | roc-world, roc-web-wasm |
+| `basalt-borough` | `web/` | roc-web-wasm |
 | `battleship` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `bellhop-peak` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `bill-split` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

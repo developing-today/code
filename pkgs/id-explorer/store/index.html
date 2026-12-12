@@ -61,6 +61,14 @@
             >
               All apps
             </button>
+            <button
+              id="games"
+              aria-haspopup="dialog"
+              aria-controls="directory"
+              disabled
+            >
+              Games
+            </button>
             <span id="count"></span
             ><span
               ><button id="prev" aria-label="Previous listing">↑</button>
@@ -85,6 +93,7 @@
         type="search"
         id="directory-search"
         aria-label="Find apps"
+        maxlength="160"
         placeholder="Find chat, forum, notes…"
         autocomplete="off"
       />
@@ -93,6 +102,7 @@
           <option value="">All categories</option>
         </select>
         <small id="directory-count" role="status"></small>
+        <button id="directory-reset">Reset</button>
       </div>
       <ul id="directory-list" aria-label="Available releases"></ul>
     </dialog>

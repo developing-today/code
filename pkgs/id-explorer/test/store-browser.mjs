@@ -1,7 +1,7 @@
 // Run on Fleet after build-starter.sh using the same Chromium and
 // Playwright as test/browser.mjs. No production writes or live users.
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, readdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 import { storeResponse } from "../src/store.mjs";
@@ -116,6 +116,38 @@ async function exercise(browser, width) {
     await page.click("#all-apps");
     await page.keyboard.press("Escape");
     await page.locator("#directory").waitFor({state:"hidden"});
+
+    // Oracle: a shared directory URL restores search and category without
+    // launching, and survives edits without losing an empty destination.
+    await page.goto(home+"?category=games&q=cloud&iroh_id=");
+    await page.locator('#directory-list button[data-id="cloud-cobbler"]').waitFor();
+    assert.equal(await page.inputValue("#directory-category"),"Games");
+    assert.equal(await page.inputValue("#directory-search"),"cloud");
+    assert.equal(await page.locator("#player").isVisible(),false);
+    await page.fill("#directory-search","drift salvage");
+    await page.waitForURL(url=>url.searchParams.get("q")==="drift salvage");
+    assert.equal(new URL(page.url()).searchParams.get("iroh_id"),"");
+    await page.reload();
+    await page.locator('#directory-list button[data-id="drift-salvage"]').waitFor();
+    await page.click("#directory-reset");
+    assert.equal(await rows.count(),catalog.length);
+    await page.click("#directory-close");
+    await page.waitForURL(url=>!["q","category","apps"].some(key=>url.searchParams.has(key)));
+    assert.equal(new URL(page.url()).searchParams.get("iroh_id"),"");
+    await page.click("#games");
+    // Oracle: every listed package with its own game directory belongs
+    // in Games, including newly staged guests omitted by a stale ID list.
+    const games = await rows.evaluateAll(nodes=>nodes.map(node=>node.dataset.id));
+    const packages = new Set(await readdir("../id/apps"));
+    for (const x of catalog) {
+      if (x.namespace === "id" && packages.has(x.id) && (await readdir("../id/apps/"+x.id)).includes("game"))
+        assert.ok(games.includes(x.id),"Missing from Games: "+x.id);
+    }
+    await checkView("games");
+    await page.click("#directory-close");
+    await page.goto(home+"?apps=1");
+    await page.locator("#directory[open]").waitFor();
+    assert.equal(await rows.count(),catalog.length);
 
     // Oracle: a built-in Roc app opens and computes its known initial split.
     await page.goto(home);

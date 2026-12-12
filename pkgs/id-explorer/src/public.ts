@@ -70,6 +70,7 @@ export default {
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
           rooms: { chat: "chat", forum: "forum", collections: "connections" },
+          roomQueries: ["topics", "thread", "before", "after", "limit"],
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           publication: "launchpad-session",
         },

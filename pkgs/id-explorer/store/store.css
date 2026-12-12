@@ -625,12 +625,19 @@ dialog::backdrop {
 }
 #directory-search,
 #directory-category,
+#directory-reset,
 #directory-close {
   min-height: 44px;
   font-size: 16px;
 }
 #directory-search {
   width: 100%;
+}
+#directory-reset {
+  padding-inline: 10px;
+}
+#directory-category {
+  flex: 1;
 }
 #directory-count {
   flex-shrink: 0;
@@ -678,6 +685,9 @@ dialog::backdrop {
   color: var(--accent);
 }
 @media (max-width: 740px) {
+  #search {
+    font-size: 16px;
+  }
   #directory[open] {
     margin: auto 0 0;
     max-width: 100%;

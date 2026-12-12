@@ -243,7 +243,15 @@ async function exercise() {
     console.log("Verified form",id);
   }
   for (const [id,keys,check] of [
+    // Oracle: both stair builds consume the initial two blocks and enable
+    // reaching the isolated chamber, crossing an unbuilt stair is refused.
+    ["basalt-borough",["down"],r=>r.outcome==="isolated-room" && r.worker.depth===0],
+    ["basalt-borough",["stair-01","step","down","stair-12","step","down","right"],
+      r=>r.worker.depth===2 && r.worker.slot===1 && r.basalt_available===0 && r.clock===2],
     ["cells",["step"],r=>r.generation===1],
+    // A loose stitch expires on tick five. Restarting must clear the fallen state.
+    ["cloud-cobbler",["stitch","wait","wait","wait","east"],r=>r.tick===5 && r.phase==="fallen"],
+    ["cloud-cobbler",["east","reset","stitch","east","east","east"],r=>r.tick===4 && r.player_x===5 && r.phase==="complete"],
     ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
     ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
     ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
@@ -254,22 +262,13 @@ async function exercise() {
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
     console.log("Verified touch",id);
   }
-  // Oracle: the guest records a completed crossing at tick 4. After
-  // resetting and waiting out a fresh stitch, the same move must fall.
+  // Wait alone at the boundary, then move by keyboard for the falling case.
   await open("cloud-cobbler");
-  const cobbler = async (...keys)=>{
-    for (const key of keys) await page.tap('#keys [data-key="'+key+'"]');
-    return records();
-  };
-  const crossed = await cobbler("stitch","east","east","east");
-  assert.equal(crossed.phase,"complete");
-  assert.equal(crossed.tick,4);
-  const expired = await cobbler("reset","stitch","wait","wait","wait","wait");
-  assert.equal(expired.tick,5);
-  assert.equal(expired.outcome,"stitch-expired");
+  for (const key of ["stitch","wait","wait","wait","wait"])
+    await page.tap('#keys [data-key="'+key+'"]');
+  assert.equal((await records()).outcome,"stitch-expired");
   await page.press("#surface","ArrowRight");
   assert.equal((await records()).phase,"fallen");
-  console.log("Verified Cloud Cobbler crossing and expiry at width 360");
   await open("jira");
   await page.tap('[data-action="create_issue"]');
   await command("create Plan trip");

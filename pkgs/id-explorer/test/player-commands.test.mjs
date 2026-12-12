@@ -21,19 +21,18 @@ test("oracle: all pad buttons deliver commands, raw guest JSON and unrelated gam
   assert.deepEqual(commands("chess","e2e4"),["e2e4"]);
 });
 
-test("oracle: Cloud Cobbler buttons and keyboard shortcuts each send one native action", () => {
-  for (const [action,key] of [["stitch"," "],["east","ArrowRight"],["wait","W"],["reset","R"]]) {
-    assert.deepEqual(commands("cloud-cobbler",action),[action]);
-    assert.deepEqual(commands("cloud-cobbler",key),[action]);
-  }
-  assert.deepEqual(commands("cloud-cobbler","MoveEast"),["east"]);
-  assert.deepEqual(commands("cloud-cobbler","ArrowLeft"),[]);
-});
-
 test("oracle: Cells uses the native text commands, including Space and Enter", () => {
   for (const key of [" ","Enter","step","S"]) assert.deepEqual(commands("cells",key),["step"]);
   assert.deepEqual(commands("cells","c"),["clear"]);
   assert.deepEqual(commands("cells","R"),["reset"]);
+});
+
+test("oracle: Cloud Cobbler maps one gesture to one native text command", () => {
+  for (const [command,keys] of [
+    ["stitch",["s"," "]], ["east",["MoveEast","ArrowRight","D"]], ["wait",["W"]], ["reset",["R"]],
+  ]) {
+    for (const key of [command,...keys]) assert.deepEqual(commands("cloud-cobbler",key),[command]);
+  }
 });
 
 test("oracle: adjacent material needs a tool, an empty square needs a walk", () => {

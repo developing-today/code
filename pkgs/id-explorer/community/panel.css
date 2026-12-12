@@ -117,3 +117,20 @@ li h3 {
   margin: 0.45rem 0;
   font-size: 1.1rem;
 }
+.context:empty { display:none }
+.context { margin:.7rem 0 0; font-size:1rem }
+.actions, .actions a { margin:.25rem 0 0 }
+.actions a, .tools a { display:inline-flex; align-items:center; min-height:44px }
+.actions a { margin-left:auto }
+.actions { gap:.35rem }
+.tools [aria-pressed=true] { border-color:#80f1c6; color:#80f1c6 }
+li:focus { outline:2px solid #80f1c6; outline-offset:-2px }
+@media (max-width:480px) {
+  :host { margin:.5rem auto; padding:0 }
+  details { padding:0 .65rem }
+  .tools, .stamp { gap:.25rem .5rem }
+  button { padding:.4rem .55rem }
+  .stamp { font-size:.8rem }
+  .stamp small { overflow-wrap:anywhere }
+  .actions { font-size:.9rem }
+}
