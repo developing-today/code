@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Loomdeep Realms](2026-12-12T21-08-00Z_design_loomdeep_realms/2026-12-12T21-08-00Z_design_loomdeep_realms.md) — persistent multiplayer expeditions on a sparse map with independent player orders.
+
 - [Loomdeep](2026-12-12T19-54-05Z_design_loomdeep/2026-12-12T19-54-05Z_design_loomdeep.md) — programmable settlements, shared memory and deterministic play on three Roc hosts.
 
 - [World journal format and rollback compatibility (#23876)](2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility/2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility.md) — refuse incompatible headers before entry decoding; rollback across a journal-version boundary requires preserving the journal and restoring a compatible binary or pre-upgrade backup; lane oc-code-06.
