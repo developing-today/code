@@ -1,0 +1,260 @@
+{
+  "batches": [
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today-forks/openchamber:issue:13879:slice-6",
+      "number": 6,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-forks-openchamber-slice-6.json",
+      "repo": "developing-today-forks/openchamber"
+    },
+    {
+      "count": 221,
+      "dedupe_key": "repo-health:v1:slice:developing-today-forks/openchamber:issue:13879:slice-7",
+      "number": 7,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-forks-openchamber-slice-7.json",
+      "repo": "developing-today-forks/openchamber"
+    },
+    {
+      "count": 171,
+      "dedupe_key": "repo-health:v1:slice:developing-today-forks/opencode:issue:13879:slice-6",
+      "number": 6,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-forks-opencode-slice-6.json",
+      "repo": "developing-today-forks/opencode"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-15",
+      "number": 15,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-15.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-16",
+      "number": 16,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-16.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-17",
+      "number": 17,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-17.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-18",
+      "number": 18,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-18.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-19",
+      "number": 19,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-19.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-20",
+      "number": 20,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-20.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-21",
+      "number": 21,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-21.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-22",
+      "number": 22,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-22.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-23",
+      "number": 23,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-23.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-24",
+      "number": 24,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-24.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-25",
+      "number": 25,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-25.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-26",
+      "number": 26,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-26.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-27",
+      "number": 27,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-27.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-28",
+      "number": 28,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-28.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-29",
+      "number": 29,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-29.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-30",
+      "number": 30,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-30.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-31",
+      "number": 31,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-31.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-32",
+      "number": 32,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-32.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-33",
+      "number": 33,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-33.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-34",
+      "number": 34,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-34.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-35",
+      "number": 35,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-35.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-36",
+      "number": 36,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-36.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-37",
+      "number": 37,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-37.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-38",
+      "number": 38,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-38.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-39",
+      "number": 39,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-39.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-40",
+      "number": 40,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-40.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-41",
+      "number": 41,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-41.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-42",
+      "number": 42,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-42.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-43",
+      "number": 43,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-43.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-44",
+      "number": 44,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-44.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 250,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-45",
+      "number": 45,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-45.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 155,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-46",
+      "number": 46,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/developing-today-code-slice-46.json",
+      "repo": "developing-today/code"
+    },
+    {
+      "count": 26,
+      "dedupe_key": "repo-health:v1:slice:developing-today/code:issue:13879:slice-47",
+      "number": 2,
+      "packet": "doc/2026-12-11T23-46-00Z_report_audit7-lane4-reconciliation/supplements/new-frontier-packets/dezren39-fleet-slice-2.json",
+      "repo": "dezren39/fleet"
+    }
+  ],
+  "checked_at": "2026-12-11T23:58:12Z",
+  "main_sha": "be4985d6dd928891828083b64a484d5b963d2523",
+  "packet_count": 36,
+  "total_pr_ids": 8573
+}
