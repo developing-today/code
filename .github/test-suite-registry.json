@@ -577,6 +577,25 @@
       "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
     },
     {
+      "id": "id.roc.slipstream-sleds",
+      "paths": [
+        "pkgs/id/apps/slipstream-sleds/game/Game.roc",
+        "pkgs/id/apps/slipstream-sleds/program/main.roc",
+        "pkgs/id/apps/slipstream-sleds/web/main.roc",
+        "pkgs/id/apps/slipstream-sleds/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/slipstream-sleds/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "game / Slipstream Sleds game tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23599],
+      "notes": "Inline Roc expects name the simultaneous-input oracle, straight drafting, turn boost overtake, finish tie/reset, replay and bounded snapshot behavior. The game job also builds program, web and stdio hosts."
+    },
+    {
       "id": "id.roc.examples",
       "paths": [
         "pkgs/id/examples/lounge/**",

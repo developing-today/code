@@ -149,6 +149,18 @@ jobs:
       - name: Game tests (incl. the playthrough smoke expects)
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/space-invaders/program/main.roc
 
+      - name: Slipstream Sleds game tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/slipstream-sleds/program/main.roc
+
+      - name: Build Slipstream Sleds world host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/program/build.sh
+
+      - name: Build Slipstream Sleds WebAssembly host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/web/build.sh
+
+      - name: Build Slipstream Sleds stdio host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/slipstream-sleds/stdio/build.sh
+
       - name: Playability smoke — drive the built module
         run: bash pkgs/id/apps/space-invaders/smoke/smoke.sh pkgs/id/apps/space-invaders/program/space-invaders.wasm
 
