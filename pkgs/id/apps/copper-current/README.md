@@ -5,9 +5,9 @@ begins on SOUTH polarity; switch to NORTH before the second manual step. A
 switch after the fork is too late and keeps the train on the main route.
 
 Press P to switch polarity, then Space or Enter to advance one rail segment.
-U undoes the previous action and R resets. In the browser, click the labeled
-Switch polarity and Step ahead rows. The controls and polarity are written out
-as text, so no color cue is needed.
+U undoes the previous action and R resets. In the browser, tap the labeled
+Switch polarity and Step ahead buttons. The controls and polarity are written
+out as text, so no color cue is needed.
 
 The game advances only on an explicit step input. Its `CC1:` save records the
 bounded position, polarity and route result. The same pure Roc package drives

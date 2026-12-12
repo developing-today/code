@@ -492,6 +492,21 @@
     "surface": "semantic"
   },
   {
+    "id": "copper-current",
+    "title": "Copper Current",
+    "version": "0.1.0",
+    "description": "A deterministic polarity-switching magnetic-rail puzzle with manual stepping.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen"
+  },
+  {
     "id": "core-graph",
     "title": "Core Graph",
     "version": "0.1.0",

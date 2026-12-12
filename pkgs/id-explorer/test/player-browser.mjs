@@ -15,7 +15,7 @@ const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
 const dir = root+"/try/player";
 const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
-const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)));
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id) || x.id === "copper-current"));
 assert.ok(expected.length);
 assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
 assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
@@ -87,6 +87,17 @@ async function exercise() {
     assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     console.log("Midway touch OK",id);
   }
+  await open("copper-current");
+  await page.tap('#surface .sem-button[data-action="switch"]');
+  await page.tap('#surface .sem-button[data-action="step"]');
+  await page.tap('#surface .sem-button[data-action="step"]');
+  const copperResult = await records();
+  assert.equal(copperResult.route,"bonus");
+  assert.equal(copperResult.bonus,true);
+  assert.equal(copperResult.app_result.app_id,"copper-current");
+  assert.ok(await page.locator('#surface .sem-button').evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),"Copper Current touch targets are at least 44px tall");
+  assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"Copper Current has no horizontal scrolling");
+  console.log("Copper Current 360px touch OK");
   await open("tide-lines");
   await page.tap('#keys [data-key=p]');
   await page.selectOption("#seat","2");

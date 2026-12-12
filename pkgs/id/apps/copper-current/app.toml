@@ -14,7 +14,7 @@ route = "/copper-current"
 
 [platforms]
 supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
-default_surface = "text"
+default_surface = "screen"
 line_mode = true
 wasm_bundle = "web/copper-current-web.wasm"
 purity = "pure"

@@ -50,7 +50,7 @@ update = |model, _pid, raw_event| {
         undo(model)
     } else if event == "switch" or event == "SWITCH" or event == "p" or event == "P" or event == "tap:switch" {
         switch_polarity(model)
-    } else if event == "step" or event == "STEP" or event == "enter" or event == "space" or event == "tap:step" {
+    } else if event == "step" or event == "STEP" or event == "enter" or event == "space" or event == "x" or event == "\r" or event == " " or event == "tap:step" {
         advance_rail(model)
     } else {
         model
@@ -169,7 +169,50 @@ view = |model| {
 }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| view(model)
+layout = |model, _width, _height| encode_or_crash(
+    RocJson.Object([
+        { key: "kind", value: RocJson.String("semantic") },
+        { key: "version", value: RocJson.Number("1") },
+        { key: "title", value: RocJson.String("Copper Current") },
+        {
+            key: "root",
+            value: RocJson.Object([
+                { key: "kind", value: RocJson.String("page") },
+                { key: "attrs", value: RocJson.Object([{ key: "title", value: RocJson.String("Copper Current") }]) },
+                {
+                    key: "children",
+                    value: RocJson.Array([
+                        RocJson.Object([
+                            { key: "kind", value: RocJson.String("heading") },
+                            { key: "attrs", value: RocJson.Object([{ key: "level", value: RocJson.Number("2") }]) },
+                            { key: "text", value: RocJson.String(if model.polarity == 1 "NORTH polarity (+)" else "SOUTH polarity (-)") },
+                        ]),
+                        RocJson.Object([
+                            { key: "kind", value: RocJson.String("paragraph") },
+                            { key: "text", value: RocJson.String(if model.phase == "finished" and model.bonus == 1 "Arrived on the bonus route." else if model.phase == "finished" "Arrived on the main route; the fork was missed." else "Manual step ${model.position.to_str()} of 4 — ${model.route} route.") },
+                        ]),
+                        semantic_button("switch", "Switch polarity"),
+                        semantic_button("step", "Step ahead"),
+                        semantic_button("undo", "Undo"),
+                        semantic_button("reset", "Reset"),
+                        RocJson.Object([
+                            { key: "kind", value: RocJson.String("paragraph") },
+                            { key: "text", value: RocJson.String("Switch to NORTH before step 2 for the bonus route.") },
+                        ]),
+                    ]),
+                },
+            ]),
+        },
+    ])
+)
+
+semantic_button = |action, label| RocJson.Object([
+    { key: "kind", value: RocJson.String("button") },
+    { key: "attrs", value: RocJson.Object([
+        { key: "action", value: RocJson.String(action) },
+        { key: "label", value: RocJson.String(label) },
+    ]) },
+])
 
 wants : Model -> Str
 wants = |_model| "{}"

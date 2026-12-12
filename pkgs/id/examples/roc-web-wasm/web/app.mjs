@@ -65,7 +65,7 @@ const APP_CATALOG = [
     subtitle:g.hint, controls:g.keys.map(([k,v])=>k.toUpperCase()+" "+v).join(" · "),
     seats:g.seats, caps:["layout.self",...g.caps],
   })),
-  { id: "copper-current", name: "Copper Current", category: "games", wasm: "./apps/copper-current-web.wasm", subtitle: "Manually stepped magnetic rail puzzle; switch polarity before the fork to reach the bonus route.", controls: "P switches polarity; Space/Enter steps. Click the labeled Switch polarity or Step ahead row. U undoes; R resets.", caps: ["layout.self"] },
+  { id: "copper-current", name: "Copper Current", category: "games", wasm: "./apps/copper-current-web.wasm", subtitle: "Manually stepped magnetic rail puzzle; switch polarity before the fork to reach the bonus route.", controls: "Tap Switch polarity and Step ahead, or use P/Space. U undoes; R resets.", caps: ["layout.self"] },
   { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
   { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
   { id: "cells", name: "Cells", category: "games", wasm: "./apps/cells-web.wasm", subtitle: "Cellular automata playground.", controls: "Space steps generation; arrows move cursor.", caps: ["layout.self", "time.tick"] },
