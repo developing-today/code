@@ -122,9 +122,23 @@ trait Store {
     fn update(&mut self);
     fn query(&mut self, group: usize) -> Vec<(usize, u32)>;
     fn export(&mut self) -> Vec<Row>;
+    fn export_dense(&mut self, slots: usize) -> Vec<Option<Row>>;
 }
 
-fn advance(host: &mut dyn Store, frame: &Frame, tick: usize) -> [u128; 4] {
+/// Write one host row into its stable destination slot, rejecting invalid layouts.
+fn write_dense_row(indexed: &mut [Option<Row>], row: Row) {
+    let slot = row.0.slot;
+    assert!(slot < indexed.len(), "exported slot is outside the dense range");
+    assert!(indexed[slot].replace(row).is_none(), "duplicate exported slot");
+}
+
+/// Require a full fixed population before accepting a dense export.
+fn finish_dense_export(indexed: Vec<Option<Row>>) -> Vec<Option<Row>> {
+    assert!(indexed.iter().all(Option::is_some), "dense export omitted a live slot");
+    indexed
+}
+
+fn advance(host: &mut dyn Store, frame: &Frame, tick: usize) -> [u128; 5] {
     let start = Instant::now();
     host.apply(&frame.ops);
     let a = Instant::now();
@@ -133,16 +147,23 @@ fn advance(host: &mut dyn Store, frame: &Frame, tick: usize) -> [u128; 4] {
     let mut hits = host.query(frame.group);
     hits.sort_unstable();
     let c = Instant::now();
-    let mut state = host.export();
-    state.sort_unstable_by_key(|r| r.0.slot);
+    let mut sorted = host.export();
+    sorted.sort_unstable_by_key(|r| r.0.slot);
     let d = Instant::now();
+    let dense = host.export_dense(frame.state.len());
+    let e = Instant::now();
     assert!(hits == frame.hits, "membership mismatch on tick {tick}");
-    assert!(state == frame.state, "state mismatch on tick {tick}");
+    assert!(sorted == frame.state, "sorted state mismatch on tick {tick}");
+    assert!(
+        dense.iter().copied().flatten().eq(frame.state.iter().copied()),
+        "dense state mismatch on tick {tick}"
+    );
     [
         (a - start).as_nanos(),
         (b - a).as_nanos(),
         (c - b).as_nanos(),
         (d - c).as_nanos(),
+        (e - d).as_nanos(),
     ]
 }
 
@@ -215,6 +236,35 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_dense_export_orders_slots_and_preserves_all_fields() {
+        let expected = vec![(Body::seed(0, 2), true), (Body::seed(1, 1), false)];
+        let shuffled = vec![expected[1], expected[0]];
+        let mut slots = vec![None; 2];
+        for row in shuffled {
+            write_dense_row(&mut slots, row);
+        }
+        assert_eq!(
+            finish_dense_export(slots),
+            expected.iter().copied().map(Some).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate exported slot")]
+    fn test_dense_export_rejects_duplicate_slots() {
+        let row = (Body::seed(0, 0), true);
+        let mut slots = vec![None; 2];
+        write_dense_row(&mut slots, row);
+        write_dense_row(&mut slots, row);
+    }
+
+    #[test]
+    #[should_panic(expected = "dense export omitted a live slot")]
+    fn test_dense_export_rejects_missing_slots() {
+        finish_dense_export(vec![Some((Body::seed(0, 0), true)), None]);
+    }
 
     #[test]
     fn test_slot_reuse_and_repeated_group() {
