@@ -253,6 +253,17 @@ probe() {
 }
 
 drive() {
+  # Every artifact drive writes under $out is opened by redirect,
+  # printf >>, or Python write_text: a pre-planted FIFO hangs the
+  # step forever (the shell opens the redirect before `timeout`
+  # execs) and a symlink redirects the write outside $out. Refuse
+  # non-regular artifacts up front, before any adb call (#24024).
+  local artifact
+  for artifact in ui-dump.raw ui-dump.xml probes.md evidence.md \
+    field-missing.png connect-failed.png before.png after.png \
+    after-probes.png logcat.txt app-log.txt; do
+    require_regular "$out/$artifact" "$artifact"
+  done
   require_regular "$host_env" "host.env"
   [[ -f $host_env && -s $host_env ]] || {
     echo "id-android-tap-demo: run start-host first" >&2
