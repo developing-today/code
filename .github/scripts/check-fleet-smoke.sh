@@ -39,7 +39,19 @@ if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
   usage_error
 fi
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Symlink anchor (#24080): resolve the script file before anchoring
+# the default ROOT, or a symlinked invocation certifies the decoy
+# tree beside the symlink. An explicit ROOT is unchanged.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path || ! -f $script_path ]]; then
+    echo "check-fleet-smoke: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 WF="$ROOT/.github/workflows/fleet-smoke.yml"
 POLICY="$ROOT/.github/ci-policy.md"
 REGISTRY="$ROOT/.github/test-suite-registry.json"
