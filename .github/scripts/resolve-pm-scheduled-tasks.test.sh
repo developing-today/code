@@ -241,7 +241,7 @@ run_job=$(awk '
   in_run { print }
 ' "$workflow")
 for permission in '      id-token: write' '      contents: read' '      issues: write'; do
-  if ! printf '%s\n' "$run_job" | grep -Fqx "$permission"; then
+  if ! grep -Fx "$permission" <<<"$run_job" >/dev/null; then
     echo "FAIL: pm-scheduled run job is missing permission: $permission" >&2
     exit 1
   fi
