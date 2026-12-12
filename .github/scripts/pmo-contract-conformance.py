@@ -37,8 +37,16 @@ import sys
 RESULT = re.compile(r"^test (\S+) \.\.\. (ok|FAILED|ignored)\s*$")
 
 
+def regular_file(path, label):
+    # FIFO/directory inputs hang or traceback (#23756); refuse promptly.
+    if not Path(path).is_file():
+        print(f"FAIL: {label} is not a regular file: {path}", file=sys.stderr)
+        raise SystemExit(2)
+    return path
+
+
 def manifest(path):
-    with open(path) as handle:
+    with open(regular_file(path, "manifest")) as handle:
         return json.load(handle)
 
 
@@ -52,7 +60,10 @@ def named_tests(m):
 
 def check_list(manifest_path, list_path):
     m = manifest(manifest_path)
-    with open(list_path) as handle:
+    if not named_tests(m):
+        print("FAIL: manifest names no tests; refusing a vacuous pass")
+        return 1
+    with open(regular_file(list_path, "list file")) as handle:
         listed = {
             line[: -len(": test")]
             for line in handle.read().splitlines()
@@ -114,8 +125,11 @@ def run_projector(manifest_path):
 
 def summary(manifest_path, log_path, rust_rc, projector_rc):
     m = manifest(manifest_path)
+    if not m.get("families") and not m.get("harness_tests"):
+        print("FAIL: manifest names no families or harness tests; refusing a vacuous pass")
+        return 1
     results = {}
-    with open(log_path, errors="replace") as handle:
+    with open(regular_file(log_path, "rust log"), errors="replace") as handle:
         log = handle.read()
     for line in log.splitlines():
         match = RESULT.match(line.strip())
@@ -189,7 +203,13 @@ def main(argv):
     if len(argv) == 2 and argv[0] == "run-projector":
         return run_projector(argv[1])
     if len(argv) == 5 and argv[0] == "summary":
-        return summary(argv[1], argv[2], int(argv[3]), int(argv[4]))
+        rcs = []
+        for value in argv[3:]:
+            if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 255:
+                print(f"FAIL: exit code must be an integer in 0..255: {value}", file=sys.stderr)
+                return 2
+            rcs.append(int(value))
+        return summary(argv[1], argv[2], rcs[0], rcs[1])
     print(__doc__, file=sys.stderr)
     return 2
 

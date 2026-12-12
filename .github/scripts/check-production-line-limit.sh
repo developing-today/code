@@ -226,6 +226,42 @@ production_lines() {
 fail=0
 checked=0
 
+# A symlinked/FIFO/other non-regular *.rs or *.ts is not counted by the
+# -type f scans below, so without this check an over-limit file could
+# bypass the guard entirely by being a symlink (#23752). Refuse to
+# certify a tree containing one in scope.
+for base in pkgs apps; do
+  [ -d "$ROOT/$base" ] || continue
+  while IFS= read -r -d "" file; do
+    rel="${file#"$ROOT"/}"
+    case "/$rel" in
+    */tests/*) continue ;;
+    esac
+    case "$(basename "$file")" in
+    tests.rs) continue ;;
+    esac
+    echo "::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: $rel"
+    fail=1
+  done < <(find "$ROOT/$base" -type d -name target -prune -o -name "*.rs" ! -type f ! -type d -print0 | sort -z)
+done
+if [ -d "$ROOT/pm-stack" ]; then
+  while IFS= read -r -d "" file; do
+    rel="${file#"$ROOT"/}"
+    case "/$rel" in
+    */src/*) ;;
+    *) continue ;;
+    esac
+    case "/$rel" in
+    */test/* | */tests/* | */__tests__/*) continue ;;
+    esac
+    case "$(basename "$file")" in
+    *.test.ts | *.d.ts) continue ;;
+    esac
+    echo "::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: $rel"
+    fail=1
+  done < <(find "$ROOT/pm-stack" -type d \( -name node_modules -o -name dist -o -name target \) -prune -o -name "*.ts" ! -type f ! -type d -print0 | sort -z)
+fi
+
 # check_count <rel> <production-lines>: report one file against the
 # limit and the grandfather list.
 check_count() {

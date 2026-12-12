@@ -27,6 +27,10 @@ while (($#)); do
   esac
   [[ -z ${seen[$key]+set} ]] || usage
   seen[$key]=1
+  # An option-like value means the flag's value is missing (#23754):
+  # consuming it would turn a malformed invocation into the deliberate
+  # foreign-repo skip (exit 0, lineage silently lost).
+  [[ $value != -* ]] || usage
   case "$key" in
   --repo) repo="$value" ;;
   --bolt) bolt="$value" ;;
@@ -36,7 +40,10 @@ while (($#)); do
 done
 [[ -n $repo ]] || usage
 for issue in "$bolt" "$palette" "$suggestions"; do
-  [[ -z $issue || $issue =~ ^[1-9][0-9]*$ ]] || usage
+  [[ -z $issue || $issue =~ ^[1-9][0-9]{0,9}$ ]] || usage
+  if [[ -n $issue ]] && ((issue > 2147483647)); then
+    usage
+  fi
 done
 
 if [[ $repo != "developing-today/code" ]]; then

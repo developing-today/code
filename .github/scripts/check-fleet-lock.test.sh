@@ -69,6 +69,19 @@ else
   echo "ok: a missing manifest fails"
 fi
 
+# Boundary (#23685): extra/empty arguments refuse instead of silently
+# certifying the first or default manifest.
+if bash "$CHECK" "$MANIFEST" EXTRA >/dev/null 2>&1; then
+  note_fail "an extra argument should fail"
+else
+  echo "ok: an extra argument fails"
+fi
+if bash "$CHECK" "" >/dev/null 2>&1; then
+  note_fail "an empty MANIFEST argument should fail"
+else
+  echo "ok: an empty MANIFEST argument fails"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-lock.test: $failures failure(s)"
   exit 1

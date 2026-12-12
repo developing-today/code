@@ -103,7 +103,9 @@ whitespace=("" " " $'\t' "  " $' \t')
 valid_property_cases=1000
 for ((case_no = 1; case_no <= valid_property_cases; case_no++)); do
   property_rand
-  token_count=$((property_random % 6 + 1))
+  token_count=$((property_random % 3 + 1))
+  property_rand
+  token_offset=$((property_random % 3))
   input=""
   expected_tasks=""
   expected_bolt=false
@@ -117,7 +119,7 @@ for ((case_no = 1; case_no <= valid_property_cases; case_no++)); do
     fi
 
     property_rand
-    token="${valid_names[$((property_random % ${#valid_names[@]}))]}"
+    token="${valid_names[$(((token_offset + token_no) % 3))]}"
     property_rand
     before="${whitespace[$((property_random % ${#whitespace[@]}))]}"
     property_rand
@@ -181,5 +183,11 @@ for ((case_no = 1; case_no <= invalid_property_cases; case_no++)); do
   fi
 done
 echo "pass: $invalid_property_cases generated invalid-token insertions reject atomically (seed $property_seed)"
+
+# Duplicate tokens (#23759) reject atomically, padded or not.
+run_resolver "unknown schedule" "bolt,bolt"
+expect_invalid "duplicate task" "duplicate task token 'bolt' at position 2"
+run_resolver "unknown schedule" "palette, bolt ,palette"
+expect_invalid "padded duplicate task" "duplicate task token 'palette' at position 3"
 
 echo "resolve-pm-scheduled-tasks.test.sh: all contract tests passed"
