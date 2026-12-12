@@ -248,8 +248,25 @@ layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| view(model)
 
 records : Model -> Str
-records = |model|
-    "{\"worker\":{\"depth\":${model.worker.depth.to_str()},\"slot\":${model.worker.slot.to_str()}},\"outcome\":\"${model.outcome}\"}"
+records = |model| {
+    # The map and ledger are projections of the simulation, including queued
+    # stairs. The host never needs to replay actions to guess their state.
+    link_01 = stair_status(model, "stair_01")
+    link_12 = stair_status(model, "stair_12")
+    "{\"worker\":{\"depth\":${model.worker.depth.to_str()},\"slot\":${model.worker.slot.to_str()}},\"outcome\":\"${model.outcome}\",\"clock\":${model.clock.to_str()},\"basalt_available\":${model.basalt_available.to_str()},\"basalt_spent\":${model.basalt_spent.to_str()},\"stair_01\":\"${link_01}\",\"stair_12\":\"${link_12}\"}"
+}
+
+stair_status : Model, Str -> Str
+stair_status = |model, stair|
+    if stair_is_built(model, stair) {
+        "built"
+    } else if List.any(model.work_orders, |order| order.stair == stair and order.ready and !order.completed) {
+        "queued"
+    } else if List.any(model.work_orders, |order| order.stair == stair and !order.completed) {
+        "waiting"
+    } else {
+        "closed"
+    }
 
 wants : Model -> Str
 wants = |_model| "{}"

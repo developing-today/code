@@ -1,4 +1,4 @@
-//! Native-redb oracle for the shared persistence helpers, not full ingest.
+//! Native-redb oracle for shared persistence helpers and selected ingest histories.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::{Arc, Mutex};
@@ -1125,4 +1125,114 @@ fn tenant_and_native_keep_a_late_signed_view_body_after_reopen() {
     assert_eq!(retained(&tenant, &signed.id).as_deref(), Some(body.as_slice()));
     retry(&mut native, &signed, &body);
     retry(&mut tenant, &signed, &body);
+}
+
+/// Oracle: redb executes the two possible histories behind a lost reply.
+/// A committed parent already released its child. An aborted one must
+/// release it exactly once on retry, with the later first receipt.
+#[test]
+fn test_tenant_retry_after_ambiguous_parent_commit_matches_native_history() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Debug)]
+    struct Interrupt {
+        fault: LostCommit,
+        armed: Arc<AtomicBool>,
+    }
+
+    impl PipelineTransport for Interrupt {
+        fn pipeline(&self, body: &[u8]) -> Result<Vec<u8>, TursoError> {
+            if self.armed.load(Ordering::SeqCst) {
+                self.fault.pipeline(body)
+            } else {
+                self.fault.endpoint.pipeline(body)
+            }
+        }
+    }
+
+    fn retry<B: EventStoreStorage>(
+        store: &mut EventStore<B>,
+        parent: &Event,
+        child: &Event,
+        applied: bool,
+    ) {
+        store.check_invariants_backend().unwrap();
+        assert_eq!(store.event_applied(&child.id).unwrap(), applied);
+        assert_eq!(store.first_receipt(&parent.id).unwrap(), applied.then_some(200));
+        let outcome = store.ingest(&parent.bytes, 300).unwrap();
+        if applied {
+            assert!(matches!(outcome, Ingest::Duplicate { id, .. } if id == parent.id));
+        } else {
+            assert!(matches!(
+                outcome,
+                Ingest::Accepted { id, released } if id == parent.id && released == [child.id]
+            ));
+        }
+        for item in [parent, child] {
+            assert!(store.event_applied(&item.id).unwrap());
+            assert_eq!(store.event_by_id(&item.id).unwrap().unwrap().bytes, item.bytes);
+            assert!(matches!(
+                store.ingest(&item.bytes, 400).unwrap(),
+                Ingest::Duplicate { id, .. } if id == item.id
+            ));
+        }
+        let expected = if applied { 200 } else { 300 };
+        assert_eq!(store.first_receipt(&parent.id).unwrap(), Some(expected));
+        assert_eq!(store.first_receipt(&child.id).unwrap(), Some(100));
+        store.check_invariants_backend().unwrap();
+    }
+
+    let parent = event("parent", None);
+    let child = sign(
+        &SigningKey::from_bytes(&[73; 32]),
+        1,
+        Some(parent.id),
+        None,
+        parent.header.extensions.clone(),
+    )
+    .unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    for applied in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = SqliteEndpoint::new();
+        let armed = Arc::new(AtomicBool::new(false));
+        let transport = Interrupt {
+            fault: LostCommit {
+                endpoint: endpoint.clone(),
+                applied,
+                rollback_fails: true,
+            },
+            armed: Arc::clone(&armed),
+        };
+        {
+            let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+            let mut tenant = TenantEventStore::open_tenant(transport, limits(), 0).unwrap();
+            for result in [
+                native.ingest(&child.bytes, 100),
+                tenant.ingest(&child.bytes, 100),
+            ] {
+                assert!(matches!(result, Ok(Ingest::Waiting { id }) if id == child.id));
+            }
+            if applied {
+                assert!(matches!(
+                    native.ingest(&parent.bytes, 200).unwrap(),
+                    Ingest::Accepted { released, .. } if released == [child.id]
+                ));
+            }
+            armed.store(true, Ordering::SeqCst);
+            assert!(matches!(
+                tenant.ingest(&parent.bytes, 200),
+                Err(StoreError::Tenant(TursoError::Transport(message)))
+                    if message == "lost COMMIT response"
+            ));
+            assert!(matches!(
+                tenant.ingest(&parent.bytes, 250),
+                Err(StoreError::Unusable)
+            ));
+        }
+        let mut native = EventStore::open(dir.path(), limits(), 275).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(endpoint, limits(), 275).unwrap();
+        retry(&mut native, &parent, &child, applied);
+        retry(&mut tenant, &parent, &child, applied);
+    }
 }
