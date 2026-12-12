@@ -25,3 +25,17 @@ The model oracle is the single-loan invariant: each equipment code has at most o
 ## Remaining issue criteria
 
 Restart persistence and retries across restarts, offline concurrency conflicts, private-field-safe CSV, a public availability-only card, QR/NFC input, physical hardware evidence, and the reusable platform change remain unchecked on #22588.
+
+---
+
+## 2026-12-12T03-36-14Z Update: first typed-ID slice implemented
+
+The app now has a pure in-memory catalog with three synthetic equipment codes and two synthetic borrower codes. A shared core handles checkout and return; the semantic web form and terminal commands call those same transitions. A repeated checkout is rejected without adding a second loan, unknown codes are rejected, and a return from the other presenter restores availability. The UI and records expose availability and sample borrower codes only; codes are identifiers, not credentials. Restart persistence, offline concurrency and real borrower data were not added.
+
+The focused Roc oracle was first run before the transition implementation: Fleet run [48920103787](https://github.com/dezren39/fleet/actions/runs/48920103787) compiled without errors and failed only at the intended single-loan assertion. After implementation and the current-main merge commit `4cdfe97f302d`, Fleet run [48924630019](https://github.com/dezren39/fleet/actions/runs/48924630019) reported all 78 Roc expectations passing and built `lending.wasm`, `lending-web.wasm` and `lending-stdio` with zero errors and zero warnings. The Fleet command step succeeded; the workflow was canceled during its post-command cache cleanup after that step had completed.
+
+The app is registered in the generated manifest roster at 77 entries. The ID book's current app counts and source-app measurement were updated to match.
+
+## Remaining issue criteria
+
+This slice does not complete #22588. Retry behavior across restart, offline concurrency conflicts, private-field-safe CSV, an availability-only public card, QR/NFC input, physical hardware evidence, and the reusable platform change remain unchecked for later slices.
