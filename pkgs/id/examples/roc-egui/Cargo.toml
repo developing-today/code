@@ -26,7 +26,7 @@ desktop = ["dep:eframe"]
 anyhow = "1"
 eframe = { optional = true, version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 serde_json = "1"
-wasmi = "=0.46.0"
+wasmi = { version = "=0.46.0", default-features = false, features = ["std", "simd"] }
 
 [profile.dev]
 debug = 0
