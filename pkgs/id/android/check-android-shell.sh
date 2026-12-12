@@ -186,13 +186,13 @@ def read_code(path, blank_strings=True):
     )
 
 
-def command_line_string_args(text):
-    # The string-literal arguments of the first commandLine(...) call
-    # in code, or None. Comments and strings are skipped while
-    # locating the call, so a stray "cargo"/"ndk" literal — or a raw
-    # string carrying fake commandLine text — cannot satisfy the
-    # Gradle cargo-ndk assertion (#24025). Non-string arguments are
-    # recorded as None so positions stay honest.
+def call_string_args(text, name):
+    # The string-literal arguments of the first name(...) call in
+    # code, or None. Comments and strings are skipped while locating
+    # the call, so a stray literal — or a raw string carrying fake
+    # call text — cannot satisfy the assertion (#24025, #24052).
+    # Non-string arguments are recorded as None so positions stay
+    # honest.
     i, n = 0, len(text)
     while i < n:
         two = text[i : i + 2]
@@ -216,10 +216,10 @@ def command_line_string_args(text):
             while j < n and text[j] not in '"\n':
                 j += 2 if text[j] == "\\" else 1
             i = min(j + 1, n)
-        elif text.startswith("commandLine", i) and not (
-            i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")
+        elif text.startswith(name, i) and not (
+            i > 0 and (text[i - 1].isalnum() or text[i - 1] in "_.$")
         ):
-            j = i + len("commandLine")
+            j = i + len(name)
             while j < n and text[j] in " \t\r\n":
                 j += 1
             if j < n and text[j] == "(":
@@ -228,6 +228,59 @@ def command_line_string_args(text):
         else:
             i += 1
     return None
+
+
+def command_line_string_args(text):
+    return call_string_args(text, "commandLine")
+
+
+def assigned_text_literals(text):
+    # String literals assigned to a `text` property in real code
+    # (`status.text = "Not connected"`, `text = "Not connected"`).
+    # Comments and strings are skipped while locating the assignment,
+    # so a stray "Not connected" literal — or a raw string carrying
+    # fake assignment text — cannot satisfy the assertion (#24052).
+    values, i, n = [], 0, len(text)
+    while i < n:
+        two = text[i : i + 2]
+        if two == "//":
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif two == "/*":
+            depth, i = 1, i + 2
+            while i < n and depth:
+                if text[i : i + 2] == "/*":
+                    depth, i = depth + 1, i + 2
+                elif text[i : i + 2] == "*/":
+                    depth, i = depth - 1, i + 2
+                else:
+                    i += 1
+        elif text[i : i + 3] == '\"\"\"':
+            end = text.find('"""', i + 3)
+            i = n if end < 0 else end + 3
+        elif text[i] == '"':
+            i = _string_end(text, i, True)
+        elif text.startswith("text", i) and not (
+            i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_")
+        ) and not (i + 4 < n and (text[i + 4].isalnum() or text[i + 4] == "_")):
+            j = i + 4
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] == "=" and text[j : j + 2] != "==":
+                j += 1
+                while j < n and text[j] in " \t\r\n":
+                    j += 1
+                if j < n and text[j] == '"' and text[j : j + 3] != '\"\"\"':
+                    end = _string_end(text, j, True)
+                    inner = text[j + 1 : max(j + 1, end - 1)]
+                    if "${" not in inner and "$" not in inner:
+                        values.append(inner.replace('\\"', '"').replace("\\\\", "\\"))
+                    i = end
+                    continue
+            i += 4
+        else:
+            i += 1
+    return values
 
 
 def _parse_call_args(text, open_paren):
@@ -350,18 +403,20 @@ for outcome in ("ReaderUnavailable", "Denied", "Canceled", "Offline", "Unsupport
 handler = source.split("private fun handleNdefIntent", 1)[1].split("@Suppress(\"\")", 1)[0]
 for forbidden in ("startActivity(", "ACTION_VIEW", "nativeStart(", "writeToTag", "enableEnrollment", "grantUriPermission("):
   assert forbidden not in handler, f"NDEF handler must not trigger side effect: {forbidden}"
-source_strings = read_code(
-    root / "app/src/main/java/org/developingtoday/id/MainActivity.kt",
-    blank_strings=False,
-)
-assert "Not connected" in source_strings, "shell must not imply a live relay"
+# Parsed assignment/call, not string-view substring: a stray
+# "Not connected" literal or a raw string carrying fake
+# loadLibrary text must not satisfy these (#24052, cf. #24025).
+assert "Not connected" in assigned_text_literals(
+    read_regular(root / "app/src/main/java/org/developingtoday/id/MainActivity.kt")
+), "shell must not imply a live relay"
 bridge = read_code(root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt")
-bridge_strings = read_code(
-    root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt",
-    blank_strings=False,
+load_args = call_string_args(
+    read_regular(root / "app/src/main/java/org/developingtoday/id/NativeBridge.kt"),
+    "System.loadLibrary",
 )
-assert "System.loadLibrary(" in bridge
-assert "System.loadLibrary(\"id_android_remote\")" in bridge_strings
+assert load_args == ["id_android_remote"], (
+    f"NativeBridge must load id_android_remote via System.loadLibrary, got {load_args}"
+)
 assert "external fun nativeStart" in bridge and "external fun nativeSnapshot" in bridge
 assert "external fun nativeTouch" in bridge, "shell must expose the touch relay"
 assert "setOnTouchListener" in source and "nativeTouch" in source, "surface touches must be relayed"
