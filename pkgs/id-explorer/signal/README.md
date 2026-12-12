@@ -17,7 +17,7 @@ Each seed builds a deterministic spanning tree, avoiding four-way hubs that cann
 From `pkgs/id-explorer` on a Fleet runner with Chromium and the existing browser dependencies, run the following commands.
 
 ```sh
-node --test signal/test.mjs
+node --test test/signal.test.mjs
 CHROME_BIN=$(command -v chromium) node --experimental-transform-types signal/browser.mjs
 ```
 

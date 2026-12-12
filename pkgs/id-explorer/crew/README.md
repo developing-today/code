@@ -18,7 +18,7 @@ The app has no background sync. Use a browser you trust. An invitation stores th
 Serve only `index.html`, `style.css`, `app.mjs` and `model.mjs`. On Fleet, from `pkgs/id-explorer` with the browser tools and Playwright installed, run
 
 ```sh
-node --test crew/test.mjs
+node --test test/crew.test.mjs
 CHROME_BIN=$(command -v chromium) node --experimental-transform-types crew/browser.mjs
 ```
 

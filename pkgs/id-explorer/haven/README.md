@@ -27,7 +27,7 @@ Choose **Shared dock** on public Launchpad. Sign in with your Launchpad account 
 Run through Fleet from `pkgs/id-explorer` in the existing Chromium shell with dependencies installed.
 
 ```sh
-node --experimental-transform-types --test test/*.test.mjs crew/test.mjs signal/test.mjs
+node --experimental-transform-types --test test/*.test.mjs
 bash test/haven-browser.sh
 ```
 
