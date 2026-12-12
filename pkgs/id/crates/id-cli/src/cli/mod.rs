@@ -51,6 +51,7 @@
 //!   doc          Documents: publish a file, fetch its bytes; list events, frontier, history
 //!   claim        Tag claims on any subject (set, clear, list, search)
 //!   compact      Reclaim live-class event bytes with one retention pass
+//!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
@@ -122,6 +123,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 pub mod claim;
 pub mod doc;
 pub mod gallery;
+pub mod graph;
 pub mod groups;
 pub mod host;
 pub mod hosted;
@@ -781,6 +783,9 @@ pub struct ServeArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Evaluate graph proposals, query local descriptors and share verified packs.
+    Graph(Box<graph::GraphArgs>),
+
     /// Start a server that accepts put/get requests from peers.
     ///
     /// This is the only command that hosts a world or serves stored
