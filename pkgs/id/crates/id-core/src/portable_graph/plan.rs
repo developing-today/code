@@ -2,7 +2,7 @@
 //! authority to mutate a collection are deliberately absent from this API.
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{
@@ -10,40 +10,62 @@ use super::{
 };
 
 /// A host may accept a batch only in an authorized collection.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
-    operations: Vec<Operation>,
+    /// Ordered writes. A `$0` reference names the first result.
+    pub operations: Vec<Operation>,
 }
 
-#[derive(Debug, Deserialize)]
+/// An app proposal, serializable with the same wire format accepted by `id graph`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Operation {
+pub enum Operation {
+    /// Supply UTF-8 content for the host to store.
     Document {
+        /// Display name.
         label: String,
+        /// Exact source bytes encoded as UTF-8.
         text: String,
+        /// Portable file format.
         format: String,
     },
+    /// Describe existing bytes without supplying them.
     Ref {
+        /// Raw BLAKE3 content ID.
         hash: String,
+        /// Expected number of bytes.
         size: u64,
+        /// Display name.
         label: String,
+        /// Inert source labels.
         #[serde(default)]
         sources: Vec<String>,
+        /// Portable file format.
         format: String,
     },
+    /// Connect two descriptors, including other links.
     Link {
+        /// Source descriptor or prior result.
         from: String,
+        /// Relationship type.
         relation: String,
+        /// Target descriptor or prior result.
         to: String,
+        /// Optional annotation, empty when absent.
         #[serde(default)]
         note: String,
+        /// Canonicalize both orientations to one ID.
         #[serde(default)]
         undirected: bool,
     },
+    /// Make an independently addressable assertion about a descriptor.
     Property {
+        /// Descriptor or prior result being described.
         subject: String,
+        /// Assertion name.
         key: String,
+        /// String, safe integer or boolean.
         value: Value,
     },
 }
@@ -62,6 +84,16 @@ fn resolve<'a>(name: &'a str, results: &'a [String]) -> Result<&'a str> {
 }
 
 impl Plan {
+    /// Evaluate this plan against a caller-owned snapshot without effects.
+    /// Every descriptor dependency must resolve before any result is returned.
+    pub fn preview(&self, mut objects: Objects) -> Result<(Objects, Vec<String>)> {
+        inventory(&objects)?;
+        let (writes, ids) = self.build()?;
+        objects.extend(writes);
+        inventory(&objects)?;
+        Ok((objects, ids))
+    }
+
     /// Documents supplied by the app, never paths to read on its behalf.
     /// Call build before staging these bytes to validate the complete plan.
     pub fn documents(&self) -> impl Iterator<Item = &[u8]> {
@@ -155,14 +187,11 @@ pub fn evaluate(input: &Value) -> Result<Value> {
         "bad evaluation input"
     );
     let Evaluation {
-        mut objects,
+        objects,
         operations,
         query,
     } = Evaluation::deserialize(input)?;
-    inventory(&objects)?;
-    let (writes, ids) = Plan { operations }.build()?;
-    objects.extend(writes);
-    inventory(&objects)?;
+    let (objects, ids) = Plan { operations }.preview(objects)?;
     let rows = query
         .as_ref()
         .map(|request| query::query(&objects, request))
@@ -179,6 +208,33 @@ pub fn evaluate(input: &Value) -> Result<Value> {
 mod tests {
     use super::*;
     use crate::portable_graph::cid;
+
+    #[test]
+    fn typed_plan_matches_wire_evaluation() -> Result<()> {
+        // Oracle: typed app, JSON app and descriptor constructors agree on IDs.
+        let plan = Plan {
+            operations: vec![
+                Operation::Document {
+                    label: "note".into(),
+                    text: "hello".into(),
+                    format: "text".into(),
+                },
+                Operation::Property {
+                    subject: "$0".into(),
+                    key: "public".into(),
+                    value: json!(false),
+                },
+            ],
+        };
+        let (objects, ids) = plan.preview(Objects::new())?;
+        let file_id = validate(&file(&cid(b"hello"), 5, "note", &[], "text")?)?;
+        let flag_id = validate(&property(&file_id, "public", json!(false))?)?;
+        assert_eq!(ids, [file_id, flag_id]);
+        let wire = serde_json::to_value(&plan)?;
+        assert_eq!(evaluate(&wire)?, json!({"objects":objects,"ids":ids}));
+        assert_eq!(plan.preview(objects.clone())?, (objects, ids));
+        Ok(())
+    }
 
     #[test]
     fn test_replay_and_backward_references() {

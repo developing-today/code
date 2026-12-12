@@ -60,6 +60,26 @@ Use `bind` to map variables to known IDs. The native store can use primary-key a
 | Local app or script | JSON on stdin to `id graph eval`, `apply` or `query`. [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
 | Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
 
+### Rust app example
+
+Use the typed plan directly when the app and host share a Rust process. The app can preview an authorized snapshot and return its plan to the host. An app running elsewhere can serialize the same plan with Serde.
+
+```rust
+use id_core::portable_graph::{Objects, plan::{Operation, Plan}};
+
+let proposal = Plan {
+    operations: vec![Operation::Document {
+        label: "Notebook".into(),
+        text: "The orchard ledger".into(),
+        format: "text".into(),
+    }],
+};
+let (objects, ids) = proposal.preview(Objects::new())?;
+assert!(objects.contains_key(&ids[0]));
+```
+
+For persistence, call `store.apply(&proposal)?` on an authorized mutable `id::graph::GraphStore`. The store validates the plan against its own current contents. Previewing a plan creates no permission to write.
+
 ### Share and repair from the native CLI
 
 Review the preview above, then set `pin` to its reference pin. Send the reference pack to the other device. Keep the receiving device's original request file for checking the reply.
@@ -74,7 +94,7 @@ id graph --store phone --inline 0 unpack reply.idpack --requested request.json
 
 Use `share --root ID` repeatedly for explicit roots, `--aliases` for same-hash file descriptors and `--properties` for all nested annotations. For one-step transfers use `--pack PATH --full` and omit `--requested`. `add`, `ref`, `link`, `property`, `hydrate` and `get` use the same argument order as the companion. Transfer a pack using the existing ID file transport or another channel you trust.
 
-The companion below also supports arbitrary property projections, Atlas ranking, SPARQL, Neo4j and TigerGraph exports, signed names and S3 publication. Those options remain separate from the native CLI. On Fleet, run `python3 scripts/graph/verify_native.py target/debug/id` from `pkgs/id` with the companion dependencies to compare the two implementations.
+The companion below also supports arbitrary property projections, Atlas ranking, SPARQL, Neo4j and TigerGraph exports, signed names and S3 publication. Those options remain separate from the native CLI. On Fleet, run `python3 scripts/graph/verify_native.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` with the companion dependencies to compare the two implementations. Add `--core-graph apps/core-graph/stdio/core-graph-stdio` to exercise a compiled Roc app through both native paths.
 
 ## Move a collection
 

@@ -28,7 +28,7 @@ def check(condition, message):
         raise AssertionError(message)
 
 
-def verify(binary, root):
+def verify(binary, root, core_graph=None):
     def invoke(*args, data=None, fail=False):
         result = subprocess.run([binary, *map(str, args)], cwd=root, input=data,
                                 capture_output=True, timeout=30)
@@ -130,6 +130,26 @@ def verify(binary, root):
     check(native("link", a, "related", b, "--undirected") == shared, "symmetric ID mismatch")
     print("Verified byte-identical native/Python packs, scoped requests in both directions and placements")
     verify_atlas(binary, root)
+    if core_graph:
+        # Oracle: a real Roc stdio session proposes exactly one parent link.
+        # Its endpoints and ID must agree in pure and committed native queries.
+        session = f"object {a} Child\nobject {b} Parent\nparent {a} {b}\ngraph-plan\nquit\n"
+        output = subprocess.check_output([core_graph], input=session.encode(), cwd=root, timeout=30)
+        lines = [line for line in output.splitlines() if line.startswith(b'{"operations":')]
+        check(len(lines) == 1, f"expected one Core Graph proposal, got {output!r}")
+        plan = json.loads(lines[0])
+        check(len(plan["operations"]) == 1, "unexpected app writes")
+        query = {"match": [{"from": "a", "edge": "e", "relation": "parent", "to": "b"}],
+                 "return": ["a", "e", "b"]}
+        preview_input = json.dumps({**snapshot, **plan, "query": query}).encode()
+        pure = json.loads(invoke("graph", "eval", data=preview_input))
+        committed = json.loads(native("apply", data=lines[0]))
+        check(committed["ids"] == pure["ids"], "host changed the proposed link ID")
+        expected = [{"a": a, "b": b, "e": committed["ids"][0]}]
+        check(pure["rows"] == expected, "incorrect pure projection of app proposal")
+        rows = native("match", "MATCH (a)-[e:parent]->(b) RETURN a,e,b")
+        check(json.loads(rows) == expected, "incorrect committed parent relation")
+        print("Verified Core Graph stdio proposal through pure and stored native queries")
 
 
 def invoke_py(cwd, args):
@@ -187,6 +207,8 @@ def verify_atlas(binary, root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("binary", type=Path)
+    parser.add_argument("--core-graph", type=Path, help="also verify the built Roc stdio app")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        verify(args.binary.resolve(strict=True), Path(directory))
+        app = args.core_graph.resolve(strict=True) if args.core_graph else None
+        verify(args.binary.resolve(strict=True), Path(directory), app)
