@@ -3326,6 +3326,7 @@
         ".github/scripts/fleet-sync-probe.test.sh",
         ".github/scripts/check-workflows.test.sh",
         ".github/scripts/pm-console-edge-cf-release-secrets.test.sh",
+        ".github/scripts/pm-console-edge-deploy-secrets.test.sh",
         ".github/scripts/check-workflows.sh",
         ".github/scripts/pm-dispatch-queue-post.test.sh",
         ".github/scripts/check-ci-policy-agreement.test.sh",
