@@ -4619,12 +4619,12 @@
       "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "Plugin tests (bun)",
+        "job_step": "bun test plugin/core",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Shared daemon client tests remain active after the v1 OpenCode adapter retirement; the V2 adapter imports this packaged core directly."
+      "notes": "Shared daemon client tests run in the mcpx test workflow's dedicated bun test plugin/core step; the V2 adapter imports this packaged core directly."
     },
     {
       "id": "mcpx.worker",
