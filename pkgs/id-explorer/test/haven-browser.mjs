@@ -1,0 +1,229 @@
+// Run after build-starter.sh in the Fleet browser environment. This process
+// has its own workerd, temporary SQLite and R2 storage, and virtual passkey.
+import assert from "node:assert/strict";
+if (process.argv.length!==2) throw new Error("Usage: node test/haven-browser.mjs");
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { outputFiles } = await build({
+  entryPoints: ["src/public.ts"], format: "esm", bundle: true,
+  write: false, external: ["cloudflare:*", "node:*"],
+});
+const origin = "https://id.test";
+const home = origin + "/try/haven/";
+const types = {
+  html: "text/html", js: "text/javascript", mjs: "text/javascript",
+  css: "text/css", wasm: "application/wasm", json: "application/json",
+};
+async function assets(req) {
+  let path = new URL(req.url).pathname;
+  if (path.endsWith("/")) path += "index.html";
+  if (!path.startsWith("/try/")) return new Response(null, {status: 404});
+  const type = types[path.split(".").pop()] ?? "application/octet-stream";
+  try {
+    return new Response(await readFile((process.env.HAVEN_STAGE || "built") + path), {headers: {"content-type": type}});
+  } catch (error) {
+    if (error.code === "ENOENT") return new Response(null, {status: 404});
+    throw error;
+  }
+}
+const options = {
+  host: "127.0.0.1", port: 0, https: true, cf: {},
+  workers: [{
+    name: "launchpad",
+    modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
+    compatibilityDate: "2026-10-01",
+    compatibilityFlags: ["nodejs_compat"],
+
+    durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
+    serviceBindings: {STARTER: assets},
+    d1Databases: {GRAPH:"demo-test"},
+    r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},
+  }],
+};
+
+// Oracle: the published first route, exact contract totals, then an edit
+// after a reload. The game runs against the staged Roc module.
+const shots=process.env.STORE_SCREENSHOTS;
+async function picture(p,label) {
+  if (shots) await p.screenshot({path:shots+"/"+label+".png",fullPage:true});
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),label+" overflows");
+}
+async function voyage(page,width) {
+  await page.goto(home);
+  await page.locator("body[data-ready]").waitFor();
+  await picture(page,"home-"+width);
+  const move=async (command,n=1)=>{
+    for (let i=0;i<n;i++) await page.tap('[data-command="'+command+'"]');
+  };
+  await move("pet 2");
+  await move("buy 0",4);
+  assert.equal(await page.innerText("#pack"),"Cargo 4/4");
+  await move("fly 1");
+  await page.reload();
+  await page.locator("#station").filter({hasText:"Ember"}).waitFor();
+  assert.equal(await page.innerText("#pack"),"Cargo 4/4");
+  await move("sell 0",4);
+  assert.equal(await page.innerText("#wallet b"),"48 cr");
+  await move("buy 1",4);
+  await move("fly 2");
+  await move("sell 1",4);
+  assert.equal(await page.innerText("#wallet b"),"76 cr");
+  assert.match(await page.innerText("#pack"),/0\/5/);
+  await picture(page,"halo-"+width);
+  await move("buy 2",3);
+  await move("fly 0");
+  await move("sell 2",3);
+  await page.locator("#next").waitFor();
+  assert.match(await page.innerText("#coach"),/3500 points/);
+  assert.equal(await page.innerText("#wallet b"),"97 cr");
+  await page.click("#fly summary");
+  const [dl]=await Promise.all([page.waitForEvent("download"),page.click("#download")]);
+  await page.click("#next");
+  assert.match(await page.innerText("#voyage"),/Voyage 2/);
+  await page.setInputFiles("#file",{name:"bad.json",mimeType:"application/json",buffer:Buffer.from("{}")});
+  await page.locator("#storage").filter({hasText:"unchanged"}).waitFor();
+  assert.match(await page.innerText("#voyage"),/Voyage 2/);
+  page.once("dialog",d=>d.accept());
+  await page.setInputFiles("#file",await dl.path());
+  await page.locator("#next").waitFor();
+  await page.click("#next");
+  await move("buy 0");
+  page.once("dialog",d=>d.accept());
+  await page.click("#reset");
+  assert.match(await page.innerText("#pack"),/0\/4/);
+  console.log("Verified first voyage, pet, cargo, recovery, replay and reset",width);
+}
+async function register(page) {
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", transport: "internal",
+      hasResidentKey: true, hasUserVerification: true, isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await page.goto(home+"?dock=7");
+  await page.click("#login-dock");
+  await page.click("#register");
+  await page.locator("#join").waitFor();
+  await page.selectOption("#pet","1");
+  await page.click("#join");
+  await page.locator("#gather0").waitFor();
+}
+async function change(page,id) {
+  const [response]=await Promise.all([
+    page.waitForResponse(r=>r.url().includes("/try/haven/api") && r.request().method()==="POST"),
+    page.click("#"+id),
+  ]);
+  const data=await response.json();
+  assert.equal(response.status(),200,JSON.stringify(data));
+  await page.locator("#status").filter({hasText:"Dock updated."}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector("#community").inert);
+  return data;
+}
+async function refresh(page) {
+  const [response]=await Promise.all([page.waitForResponse(r=>r.url().includes("/try/haven/api")),page.click("#refresh")]);
+  const data=await response.json();
+  await page.waitForFunction(()=>!document.querySelector("#status").textContent);
+  return data;
+}
+async function together(a,b,reader) {
+  // Oracle: joining creates one berth per signed-in account. Barter
+  // conserves units across accounts, escrow and the shared beacon.
+  await register(a);
+  await change(a,"post");
+  await register(b);
+  const after=await change(b,"trade1");
+  assert.deepEqual(after.me.stock,[2,0,1]);
+  const mine=await refresh(a);
+  assert.deepEqual(mine.me.stock,[0,2,1]);
+  assert.equal(mine.me.offer,null);
+  await a.click("#visit2");
+  await change(a,"wave");
+  await a.selectOption("#gift-good","1");
+  await change(a,"gift");
+  assert.deepEqual((await refresh(b)).me.stock,[2,1,1]);
+  await a.click("#home");
+  await change(a,"donate1");
+  await change(a,"donate2");
+  await a.selectOption("#decor","1");
+  await change(a,"decorate");
+  await refresh(b);
+  await change(b,"donate0");
+  await change(b,"donate0");
+  await change(b,"donate1");
+  const lit=await change(b,"donate2");
+  assert.equal(lit.lit,1);
+  assert.deepEqual(lit.progress,[0,0,0]);
+  assert.equal(lit.members[0].decor,1);
+  assert.equal((await change(b,"gather2")).me.energy,5);
+  await picture(b,"dock-desktop");
+  await a.reload();
+  await a.locator("#community h2").filter({hasText:"Beacon 2"}).waitFor();
+  await picture(a,"dock-phone");
+  assert.match(await a.getAttribute("#chat","href"),/room=haven-7/);
+  assert.match(await a.getAttribute("#planner","href"),/dock=7/);
+  await a.selectOption("#number","11");
+  await a.locator("#join").waitFor();
+  assert.equal(await a.locator("#visit1").count(),0);
+  await reader.goto(home+"?dock=7");
+  await reader.locator("#login-dock").waitFor();
+  const publicView=await refresh(reader);
+  assert.equal(publicView.me,null);
+  assert.equal(publicView.members.length,2);
+  assert.doesNotMatch(JSON.stringify(publicView),/owner|u-[a-f0-9]{64}|stock|energy/);
+  await reader.click("#visit2");
+  await reader.locator("figcaption strong").filter({hasText:"#2"}).waitFor();
+  b.once("dialog",d=>d.accept());
+  await change(b,"leave");
+  assert.equal((await refresh(reader)).members.length,1);
+  console.log("Verified two public identities, visitor reads, trades, gifts, home, beacon, isolation and departure");
+}
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+let browser;
+try {
+  // Real HTTPS requests preserve File bodies and Set-Cookie processing.
+  // Trust the local Miniflare certificate only in this disposable context.
+  const {port} = await mf.ready;
+
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN,
+    args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
+  });
+
+  const pages=[],errors=[];
+  for(const width of [360,1200,390]){
+    const p=await browser.newPage({ignoreHTTPSErrors:true,serviceWorkers:"block",hasTouch:true,viewport:{width,height:850}});
+    p.setDefaultTimeout(15000);
+    p.on("pageerror",e=>errors.push(e.message));
+    pages.push(p);
+  }
+  const guest=await mf.dispatchFetch(home+"api?dock=7",{method:"POST",headers:{origin,"content-type":"application/json"},body:"{}"});
+  assert.equal(guest.status,401);
+  for(const name of ["crew","signal","haven"]) {
+    const res=await mf.dispatchFetch(origin+"/try/"+name+"/");
+    assert.equal(res.status,200);
+    assert.doesNotMatch(await res.text(),/community\/panel/);
+  }
+  try {
+    await voyage(pages[0],360);
+    await voyage(pages[1],1200);
+    await together(...pages);
+    assert.deepEqual(errors,[]);
+  } catch(error) {
+    console.error(errors);
+    for (const p of pages) console.error((await p.locator("body").innerText()).slice(0,900));
+    throw error;
+  }
+} finally {
+  await browser?.close();
+  await mf.dispose();
+}
