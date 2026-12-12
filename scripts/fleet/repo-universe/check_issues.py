@@ -510,7 +510,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: cannot load inputs: {exc}; no report or state written",
               file=sys.stderr)
         return 2
-    state_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # State dir under a regular file / unwritable (#24105): named
+        # exit-2 error, never a traceback.
+        print(
+            f"error: cannot create state dir: {exc}; "
+            "no report or state written",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.fixture:
         fetch = lambda repo: fetch_issues_fixture(repo, fixture)  # noqa: E731
@@ -531,8 +541,21 @@ def main(argv: list[str] | None = None) -> int:
     while report_path.exists():
         suffix += 1
         report_path = state_dir / f"report-{date}-{suffix}.md"
-    report_path.write_text("\n".join(lines) + "\n")
-    state_path.write_text(json.dumps(new_state, indent=1, sort_keys=True) + "\n")
+    try:
+        report_path.write_text("\n".join(lines) + "\n")
+        state_path.write_text(
+            json.dumps(new_state, indent=1, sort_keys=True) + "\n"
+        )
+    except OSError as exc:
+        # Unwritable/full state dir (#24105): named error, not a
+        # traceback. The report may already be written when the
+        # state write fails, so say state may be stale.
+        print(
+            f"error: cannot write report/state: {exc}; "
+            "report may exist but state was not updated",
+            file=sys.stderr,
+        )
+        return 2
     print(f"report: {report_path}")
     print(f"state: {state_path}")
     return 1 if had_error else 0
