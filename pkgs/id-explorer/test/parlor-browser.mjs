@@ -38,8 +38,30 @@ export async function checkParlor(page,base) {
     await tap(48,177);
     const lead=await records();
     assert.deepEqual([lead.played_cards.length,lead.dummy_visible,lead.play_turn],[1,true,"n"]);
+    // East sees dummy but does not control it.
+    await tap(66,243);
+    assert.deepEqual(await records(),lead);
     await tap(429,28);
     assert.equal((await faces()).length,14);
+    await tap(57,28);
+    // Declaring North must play from South. Non-playable faces have
+    // no binding and cannot produce even a rejected command.
+    await tap(66,177);
+    assert.doesNotMatch(await page.textContent("#surface"),/ERROR:/);
+    const dummy=await scene.evaluate(el=>el.midwayFigures.filter(p=>p.kind==="card" && p.y>210));
+    assert.equal(dummy.length,13);
+    const follow=dummy.filter(p=>p.value.at(-1)===lead.trick_cards[0].at(-1));
+    const other=dummy.find(p=>!follow.includes(p));
+    if(follow.length && other) {
+      await tap(other.x,other.y);
+      assert.doesNotMatch(await page.textContent("#surface"),/ERROR:/);
+    }
+    const allowed=follow[0] || dummy[0];
+    await tap(allowed.x,allowed.y);
+    const reply=await records();
+    assert.deepEqual(reply.trick_players,["e","s"]);
+    assert.deepEqual(reply.hand_counts,[13,12,12,13]);
+    assert.equal(reply.trick_cards[1],allowed.value);
 
     // Oracle: tentative pass selections never change the guest. The hand
     // disappears on handoff, including the motion metadata.

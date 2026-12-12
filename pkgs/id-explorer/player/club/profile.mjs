@@ -89,7 +89,7 @@ export function identity(host,id) {
   return {name:()=>entry.name,
     finished(result){
       if(!active || !result || result.app_id!==id || !result.outcome ||
-        /^(in_progress|playing|active|running|ready|digging|working|gen_\d+|pending|ongoing)$/.test(result.outcome))return;
+        /^(in_progress|playing|active|running|ready|crossing|digging|working|gen_\d+|pending|ongoing)$/.test(result.outcome))return;
       if(typeof result.summary!=="string" || previous?.summary===result.summary)return;
       previous={summary:result.summary.slice(0,180)};
       write(profileKey+"/"+id,previous);

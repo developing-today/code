@@ -17,6 +17,21 @@ try {
   await mkdir(dir+"/club",{recursive:true});
   await copyFile("player/club/peers.mjs",dir+"/club/peers.mjs");
   execFileSync(process.execPath,["stage-iroh.mjs",stage+"/try"],{stdio:"inherit"});
+  // Only instrument this disposable test worker. Do not log invite codes,
+  // peer identifiers, frame contents or relay query parameters.
+  const worker = dir+"/club/iroh-worker.mjs";
+  const source = await readFile(worker,"utf8");
+  await writeFile(worker,[
+    'import { initLogging } from "./iroh-web.mjs";',
+    'initLogging("warn");',
+    'self.addEventListener("securitypolicyviolation",e=>console.error("Worker policy",e.violatedDirective,e.blockedURI.split("?")[0]));',
+    'self.addEventListener("unhandledrejection",e=>console.error("Worker promise",String(e.reason).slice(0,250)));',
+    'console.log("Iroh worker ready");',
+    'const fetchResource=self.fetch.bind(self);',
+    'self.fetch=async (...args)=>{const u=new URL(args[0]?.url??args[0],location.href);try{const res=await fetchResource(...args);console.log("Worker response",u.host,u.pathname,res.status);return res;}catch(e){console.error("Worker fetch",u.host,u.pathname,e.message);throw e}};',
+    'self.WebSocket=class extends WebSocket {constructor(...args){super(...args);const host=new URL(args[0]).host;console.log("Worker relay",host);for(const kind of ["open","error","close"])this.addEventListener(kind,e=>console.log("Worker socket",host,e.type,e.code))}};',
+    source.replace('run(data).catch(() => finish(problem));','run(data).catch(e => { console.error("Worker error", e.code, e.message); finish(problem); });'),
+  ].join("\n"));
   await writeFile(dir+"/index.html",'<script type="module" src="./fixture.mjs"></script>');
   await writeFile(dir+"/fixture.mjs",[
     'import { peerLink } from "./club/peers.mjs";',
@@ -25,7 +40,9 @@ try {
   const requests = [];
   server = createServer(async (req,res) => {
     const path = new URL(req.url,"http://localhost").pathname;
+    if (path==="/favicon.ico") return res.writeHead(204).end();
     if (!/^\/try\/player\/(?:(?:club\/)?[a-z-]+\.(?:mjs|wasm))?$/.test(path)) return res.writeHead(404).end();
+    console.log("Serving",path);
     requests.push(path);
     try {
       const result = await starterResponse(new Request("http://localhost"+path),{
@@ -44,7 +61,8 @@ try {
   const guest = await browser.newPage();
   for (const page of [host,guest]) {
     page.on("pageerror",err => console.error(err.message));
-    page.on("console",msg => { if (msg.type()==="error") console.error(msg.text().slice(0,400)); });
+    page.on("console",msg => console.log("Peer log",msg.text().slice(0,420)));
+    page.on("requestfailed",req=>console.error("Failed request",new URL(req.url()).pathname,req.failure()?.errorText));
     page.setDefaultTimeout(52000);
     await page.goto(address);
     await page.waitForFunction(() => !!window.peerLink);

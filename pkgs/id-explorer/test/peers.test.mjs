@@ -76,7 +76,7 @@ test("oracle: only the opt-in worker may open relay WebSockets", async () => {
     return response.headers.get("Content-Security-Policy").split("; ");
   };
   const rules = await headers("/try/player/club/iroh-worker.mjs");
-  assert.ok(rules.includes("connect-src 'self' "+relayHosts.map(host=>"wss://"+host).join(" ")));
+  assert.ok(rules.includes("connect-src 'self' "+relayHosts.map(host=>"https://"+host+"/ping wss://"+host+"/relay").join(" ")));
   for (const path of ["/try/","/try/store/","/try/player/","/try/player/?app=cairn","/try/player/club/peers.mjs"]) {
     const directives = await headers(path);
     assert.ok(directives.includes("connect-src 'self'"));

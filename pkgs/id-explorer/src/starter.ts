@@ -34,10 +34,11 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "script-src 'self' 'wasm-unsafe-eval'",
       "style-src 'self'",
       // Keep all game pages same-origin. Only an explicitly launched
-      // multiplayer worker needs the four n0 relay WebSocket destinations.
+      // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
       ...(url.pathname === "/try/player/" ? ["worker-src 'self'"] : []),
       url.pathname === "/try/player/club/iroh-worker.mjs"
-        ? "connect-src 'self' " + relayHosts.map((name: string) => "wss://" + name).join(" ")
+        ? "connect-src 'self' " + relayHosts.map((name: string) =>
+          "https://" + name + "/ping wss://" + name + "/relay").join(" ")
         : "connect-src 'self'",
       store ? "img-src 'self' https:" : "img-src 'self'",
       "form-action 'none'",

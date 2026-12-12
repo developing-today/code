@@ -261,6 +261,34 @@ function bridgeOwner(state) {
   return state.played_players.slice(-4)[last.indexOf(best)];
 }
 
+function finalTable(c,id,state) {
+  let result;
+  if(id==="bridge") {
+    // No vulnerability or rubber points are modeled by the guest. Report
+    // the contract margin from public tricks and leave those scores manual.
+    if(!state.hand_complete) {
+      text(c,"All four players passed",240,174,21);
+      text(c,"Restart to deal another hand",240,235,17,gold);
+      return;
+    }
+    const declarer=seats.indexOf(state.declarer),target=6+Number(state.contract[0]);
+    const taken=state.tricks_taken[declarer]+state.tricks_taken[(declarer+2)%4];
+    const margin=taken-target;
+    const status=margin===0?"Made exactly":margin>0?"Made +"+margin:"Down "+(-margin);
+    text(c,directions(state.declarer)+" declared   •   "+taken+" / "+target+" tricks   •   "+status,240,135,17,gold);
+    result=state.tricks_taken;
+  } else result=state.scores;
+  const names=id==="spades"?["N + S","E + W"]:seatNames;
+  const pitch=448/names.length;
+  names.forEach((name,i)=>{
+    const x=16+i*pitch;
+    box(c,x+3,158,pitch-6,73,8,"#0a183ab8");
+    text(c,name,x+pitch/2,176,16,cream);
+    text(c,result[i],x+pitch/2,208,26,gold);
+  });
+  text(c,id==="bridge"?"Tricks won   •   Record match points separately":"Match points   •   Restart to play again",240,254,16);
+}
+
 function trickTable(c,id,view,state,bind) {
   const bridge=id==="bridge", hearts=id==="hearts";
   felt(c,...(bridge?["#245966","#133049"]:hearts?["#783749","#361d38"]:["#33507b","#12243d"]));
@@ -303,6 +331,7 @@ function trickTable(c,id,view,state,bind) {
   if(phase==="over") {
     text(c,bridge?(state.hand_complete?"Hand complete":"Passed out"):"Winner  "+state.app_result.outcome.toUpperCase(),
       240,104,21,mint);
+    return finalTable(c,id,state);
   } else if(pass) {
     text(c,"Choose three cards",156,88,18);
     text(c,info.passing.slice(13),156,116,16,gold);
