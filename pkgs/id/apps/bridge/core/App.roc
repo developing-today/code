@@ -20,6 +20,16 @@ Model : {
     doubled : U64,
     consecutive_passes : U64,
     auction_closed : Bool,
+    declarer : U64,
+    play_turn : U64,
+    trick_leader : U64,
+    trick_cards : List(U64),
+    trick_players : List(U64),
+    played_cards : List(U64),
+    played_players : List(U64),
+    tricks_taken : List(U64),
+    dummy_visible : Bool,
+    play_calls : List(Str),
     last_msg : Str,
 }
 
@@ -63,6 +73,16 @@ init = |seed| deal({
     doubled: 0,
     consecutive_passes: 0,
     auction_closed: Bool.False,
+    declarer: 4,
+    play_turn: 0,
+    trick_leader: 0,
+    trick_cards: [],
+    trick_players: [],
+    played_cards: [],
+    played_players: [],
+    tricks_taken: [0, 0, 0, 0],
+    dummy_visible: Bool.False,
+    play_calls: [],
     last_msg: "",
 })
 
@@ -88,6 +108,16 @@ deal = |m| {
         doubled: 0,
         consecutive_passes: 0,
         auction_closed: Bool.False,
+        declarer: 4,
+        play_turn: 0,
+        trick_leader: 0,
+        trick_cards: [],
+        trick_players: [],
+        played_cards: [],
+        played_players: [],
+        tricks_taken: [0, 0, 0, 0],
+        dummy_visible: Bool.False,
+        play_calls: [],
         last_msg: "DEALT hand ${U64.to_str(hand_no)}; dealer ${seat_name((hand_no + 3) % 4)}; 13 cards per seat; commitment ${commit}",
     }
 }
@@ -131,7 +161,8 @@ update = |m, _pid, raw| {
             else { deal({ ..m, seed: value % 1000000007, hand_no: 0 }) }
         }
         "bid" => handle_bid(m, List.first(cmd.args) ?? "")
-        "help" => { ..m, last_msg: "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | new <seed> | help" }
+        "play" => handle_play(m, List.first(cmd.args) ?? "")
+        "help" => { ..m, last_msg: "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | play <card> | new <seed> | help" }
         "quit" => { ..m, last_msg: "BYE bridge" }
         _ => { ..m, last_msg: "ERROR: unknown_command" }
     }
@@ -204,7 +235,7 @@ handle_bid = |m, raw_call| {
             if m.highest_contract == 0 {
                 { ..next, last_msg: "AUCTION CLOSED: PASSED OUT" }
             } else {
-                { ..next, last_msg: "AUCTION CLOSED: CONTRACT ${call_text(m.highest_contract)}${if m.doubled == 1 { " X" } else if m.doubled == 2 { " XX" } else { "" }}" }
+                start_play(next)
             }
         } else {
             { ..next, last_msg: "BID ${seat_name(seat)} Pass NEXT ${seat_name(next.auction_turn)}" }
@@ -255,6 +286,92 @@ handle_bid = |m, raw_call| {
     }
 }
 
+start_play : Model -> Model
+start_play = |m| {
+    declarer = first_declarer(m.auction_calls, 0, (m.hand_no + 3) % 4, m.highest_contract, m.highest_bidder % 2)
+    leader = (declarer + 1) % 4
+    { ..m, declarer, play_turn: leader, trick_leader: leader, last_msg: "AUCTION CLOSED: CONTRACT ${call_text(m.highest_contract)}${if m.doubled == 1 { " X" } else if m.doubled == 2 { " XX" } else { "" }}; declarer ${seat_name(declarer)}; opening lead ${seat_name(leader)}" }
+}
+
+first_declarer : List(Str), U64, U64, U64, U64 -> U64
+first_declarer = |calls, i, dealer, contract, partnership| {
+    if i >= List.len(calls) {
+        4
+    } else {
+        rank = call_rank(List.get(calls, i) ?? "")
+        seat = (dealer + i) % 4
+        same_strain = rank > 0 and rank <= 35 and (rank - 1) % 5 == (contract - 1) % 5
+        if same_strain and seat % 2 == partnership {
+            seat
+        } else {
+            first_declarer(calls, i + 1, dealer, contract, partnership)
+        }
+    }
+}
+
+handle_play : Model, Str -> Model
+handle_play = |m, raw_card| {
+    seat = seat_index(m.viewer)
+    table_seat = m.play_turn
+    dummy_seat = (m.declarer + 2) % 4
+    controlled_seat = if m.dummy_visible and table_seat == dummy_seat { m.declarer } else { table_seat }
+    hand_owner = if m.dummy_visible and table_seat == dummy_seat { dummy_seat } else { table_seat }
+    card = parse_card(raw_card)
+    hand = List.get(m.hands, hand_owner) ?? []
+    lead_suit = if List.len(m.trick_cards) == 0 { 99 } else { (List.get(m.trick_cards, 0) ?? 0) / 13 }
+    has_suit = List.any(hand, |c| c / 13 == lead_suit)
+    if !m.auction_closed or m.highest_contract == 0 {
+        { ..m, last_msg: "ERROR: no_contract" }
+    } else if seat >= 4 {
+        { ..m, last_msg: "ERROR: spectator_cannot_play" }
+    } else if seat != controlled_seat {
+        { ..m, last_msg: "ERROR: not_your_turn ${seat_name(controlled_seat)}" }
+    } else if card >= 52 {
+        { ..m, last_msg: "ERROR: invalid_card" }
+    } else if !List.any(hand, |c| c == card) {
+        { ..m, last_msg: "ERROR: card_not_in_hand" }
+    } else if List.len(m.trick_cards) > 0 and has_suit and card / 13 != lead_suit {
+        { ..m, last_msg: "ERROR: must_follow_suit" }
+    } else {
+        next_hand = List.keep_if(hand, |c| c != card)
+        hands = replace_at(m.hands, hand_owner, next_hand)
+        cards = List.append(m.trick_cards, card)
+        players = List.append(m.trick_players, table_seat)
+        all_cards = List.append(m.played_cards, card)
+        all_players = List.append(m.played_players, table_seat)
+        calls = List.append(m.play_calls, "play ${seat_name(seat)} ${card_name(card)}")
+        next = { ..m, hands, trick_cards: cards, trick_players: players, played_cards: all_cards, played_players: all_players, play_calls: calls, dummy_visible: Bool.True }
+        if List.len(cards) == 4 {
+            winner = trick_winner(cards, players, List.get(cards, 0) ?? 0, m.highest_contract)
+            counts = increment_at(m.tricks_taken, winner)
+            { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "TRICK WON ${seat_name(winner)}; NEXT ${seat_name(winner)}" }
+        } else {
+            following = (table_seat + 1) % 4
+            { ..next, play_turn: following, last_msg: "PLAY ${seat_name(table_seat)} ${card_name(card)}; NEXT ${seat_name(following)}" }
+        }
+    }
+}
+
+replace_at : List(List(U64)), U64, List(U64) -> List(List(U64))
+replace_at = |items, index, value| List.map(seq(List.len(items)), |i| if i == index { value } else { List.get(items, i) ?? [] })
+
+increment_at : List(U64), U64 -> List(U64)
+increment_at = |items, index| List.map(seq(List.len(items)), |i| (List.get(items, i) ?? 0) + if i == index { 1 } else { 0 })
+
+trick_winner : List(U64), List(U64), U64, U64 -> U64
+trick_winner = |cards, players, first_card, contract| {
+    lead_suit = first_card / 13
+    trump_suit = (contract - 1) % 5
+    best = List.fold(seq(List.len(cards)), { index: 0, strength: 0 }, |acc, i| {
+        card = List.get(cards, i) ?? 0
+        suit = card / 13
+        rank = card % 13
+        strength = if trump_suit < 4 and suit == trump_suit { 100 + rank } else if suit == lead_suit { rank + 1 } else { 0 }
+        if strength > acc.strength { { index: i, strength } } else { acc }
+    })
+    List.get(players, best.index) ?? 0
+}
+
 view : Model -> Str
 view = |m| Str.join_with(projection(m), "\n")
 
@@ -267,15 +384,29 @@ projection = |m| {
     [
         "Bridge hand ${U64.to_str(m.hand_no)}",
         "viewer ${m.viewer}",
-        "north: ${if own == 0 { cards_text(List.get(m.hands, 0) ?? []) } else { "13 cards" }}",
-        "east: ${if own == 1 { cards_text(List.get(m.hands, 1) ?? []) } else { "13 cards" }}",
-        "south: ${if own == 2 { cards_text(List.get(m.hands, 2) ?? []) } else { "13 cards" }}",
-        "west: ${if own == 3 { cards_text(List.get(m.hands, 3) ?? []) } else { "13 cards" }}",
+        "north: ${visible_hand(m, 0, own)}",
+        "east: ${visible_hand(m, 1, own)}",
+        "south: ${visible_hand(m, 2, own)}",
+        "west: ${visible_hand(m, 3, own)}",
         "auction: ${auction_text(m)}",
         "auction turn: ${seat_name(m.auction_turn)}",
+        "declarer: ${if m.declarer < 4 { seat_name(m.declarer) } else { "-" }}",
+        "play turn: ${if m.auction_closed and m.highest_contract > 0 { seat_name(m.play_turn) } else { "-" }}",
+        "trick: ${cards_text(m.trick_cards)}",
+        "dummy visible: ${if m.dummy_visible { "yes" } else { "no" }}",
         "deck commitment ${m.commitment}",
         m.last_msg,
     ]
+}
+
+visible_hand : Model, U64, U64 -> Str
+visible_hand = |m, seat, own| {
+    hand = List.get(m.hands, seat) ?? []
+    if own == seat or (m.dummy_visible and m.declarer < 4 and seat == (m.declarer + 2) % 4) {
+        cards_text(hand)
+    } else {
+        "${U64.to_str(List.len(hand))} cards"
+    }
 }
 
 auction_text : Model -> Str
@@ -288,12 +419,20 @@ records : Model -> Str
 records = |m| encode_json_safe(RocJson.Object([
     { key: "game", value: RocJson.String("bridge") },
     { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
-    { key: "hand_counts", value: RocJson.Array([RocJson.Number("13"), RocJson.Number("13"), RocJson.Number("13"), RocJson.Number("13")]) },
+    { key: "hand_counts", value: RocJson.Array(List.map(m.hands, |hand| RocJson.Number(U64.to_str(List.len(hand))))) },
     { key: "deck_commitment", value: RocJson.String(m.commitment) },
     { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
     { key: "contract", value: RocJson.String(if m.highest_contract == 0 { "" } else { call_text(m.highest_contract) }) },
     { key: "doubled", value: RocJson.Number(U64.to_str(m.doubled)) },
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
+    { key: "declarer", value: RocJson.String(if m.declarer < 4 { seat_name(m.declarer) } else { "" }) },
+    { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 { seat_name(m.play_turn) } else { "" }) },
+    { key: "trick_cards", value: RocJson.Array(List.map(m.trick_cards, |card| RocJson.String(card_name(card)))) },
+    { key: "trick_players", value: RocJson.Array(List.map(m.trick_players, |seat| RocJson.String(seat_name(seat)))) },
+    { key: "played_cards", value: RocJson.Array(List.map(m.played_cards, |card| RocJson.String(card_name(card)))) },
+    { key: "played_players", value: RocJson.Array(List.map(m.played_players, |seat| RocJson.String(seat_name(seat)))) },
+    { key: "tricks_taken", value: RocJson.Array(List.map(m.tricks_taken, |count| RocJson.Number(U64.to_str(count)))) },
+    { key: "dummy_visible", value: RocJson.Bool(m.dummy_visible) },
 ]))
 
 wants : Model -> Str
@@ -301,10 +440,11 @@ wants = |_m| "{}"
 
 snapshot : Model -> Str
 snapshot = |m| encode_json_safe(RocJson.Object([
-    { key: "v", value: RocJson.String("BRIDGE1") },
+    { key: "v", value: RocJson.String("BRIDGE2") },
     { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
     { key: "viewer", value: RocJson.String(m.viewer) },
     { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+    { key: "play_calls", value: RocJson.Array(List.map(m.play_calls, |call| RocJson.String(call))) },
 ]))
 
 restore : Str -> Model
@@ -318,7 +458,8 @@ restore = |raw| {
             Ok(obj) => {
                 seed = json_u64_or(obj, "seed", 0)
                 viewer = json_str_or(obj, "viewer", "n")
-                if json_str_or(obj, "v", "") != "BRIDGE1" or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
+                version = json_str_or(obj, "v", "")
+                if (version != "BRIDGE1" and version != "BRIDGE2") or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
                     init(0)
                 } else {
                     replayed = List.fold(json_array(obj, "auction_calls"), { model: init(seed), valid: Bool.True }, |acc, value| {
@@ -327,7 +468,13 @@ restore = |raw| {
                         next = update(acting, 0, "bid ${call}")
                         { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
                     })
-                    if replayed.valid { { ..replayed.model, viewer: viewer } } else { init(0) }
+                    played = List.fold(json_array(obj, "play_calls"), { model: replayed.model, valid: replayed.valid }, |acc, value| {
+                        command = Line.parse_line(json_as_str(value))
+                        acting = { ..acc.model, viewer: List.get(command.args, 0) ?? "" }
+                        next = update(acting, 0, "play ${List.get(command.args, 1) ?? ""}")
+                        { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
+                    })
+                    if played.valid { { ..played.model, viewer: viewer } } else { init(0) }
                 }
             }
         }
@@ -342,6 +489,30 @@ card_name = |card| {
     ranks = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"]
     suits = ["C", "D", "H", "S"]
     "${List.get(ranks, card % 13) ?? "?"}${List.get(suits, card / 13) ?? "?"}"
+}
+
+parse_card : Str -> U64
+parse_card = |text| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len < 2 or len > 3 {
+        99
+    } else {
+        suit_byte = List.get(bytes, len - 1) ?? 0
+        suit = if suit_byte == 67 { 0 } else if suit_byte == 68 { 1 } else if suit_byte == 72 { 2 } else if suit_byte == 83 { 3 } else { 99 }
+        rank = if len == 3 and List.get(bytes, 0) == Ok(49) and List.get(bytes, 1) == Ok(48) { 8 } else { rank_from_byte(List.get(bytes, 0) ?? 0) }
+        if rank < 13 and suit < 4 { suit * 13 + rank } else { 99 }
+    }
+}
+
+rank_from_byte : U8 -> U64
+rank_from_byte = |b| {
+    if b >= 50 and b <= 57 { (b - 50).to_u64() }
+    else if b == 74 { 9 }
+    else if b == 81 { 10 }
+    else if b == 75 { 11 }
+    else if b == 65 { 12 }
+    else { 99 }
 }
 
 seat_index : Str -> U64
@@ -640,6 +811,86 @@ expect {
     and List.len(restored.auction_calls) == List.len(closed.auction_calls)
     and restored.viewer == closed.viewer
     and snapshot(restored) == snapshot(closed)
+}
+
+## Opening-lead oracle: after a contract closes, only the opening leader can
+## play a card; the dummy's hand becomes public at that moment, never before.
+expect {
+    n = update(init(41), 0, "bid 1C")
+    e = update({ ..n, viewer: "e" }, 0, "bid pass")
+    s = update({ ..e, viewer: "s" }, 0, "bid pass")
+    closed = update({ ..s, viewer: "w" }, 0, "bid pass")
+    dummy_before = projection({ ..closed, viewer: "e" })
+    opening_leader = { ..closed, viewer: "e" }
+    card = List.first(List.get(opening_leader.hands, 1) ?? []) ?? 0
+    played = update(opening_leader, 0, "play ${card_name(card)}")
+    dummy_hand = List.get(played.hands, 2) ?? []
+    dummy_card = List.first(List.keep_if(dummy_hand, |c| c / 13 == card / 13)) ?? (List.first(dummy_hand) ?? 0)
+    dummy_play = update({ ..played, viewer: "n" }, 0, "play ${card_name(dummy_card)}")
+    restored = restore(snapshot(dummy_play))
+    wrong_turn = update({ ..closed, viewer: "n" }, 0, "play ${card_name(List.first(List.get(closed.hands, 0) ?? []) ?? 0)}")
+    Str.contains(closed.last_msg, "CONTRACT 1C")
+    and !Str.contains(Str.join_with(dummy_before, "\n"), cards_text(List.get(closed.hands, 2) ?? []))
+    and Str.contains(played.last_msg, "PLAY e")
+    and Str.contains(Str.join_with(projection(played), "\n"), cards_text(List.get(played.hands, 2) ?? []))
+    and Str.contains(dummy_play.last_msg, "PLAY s")
+    and List.len(List.get(dummy_play.hands, 2) ?? []) == 12
+    and restored.played_cards == dummy_play.played_cards
+    and restored.trick_cards == dummy_play.trick_cards
+    and restored.dummy_visible
+    and snapshot(restored) == snapshot(dummy_play)
+    and Str.contains(records(played), "dummy_visible")
+    and Str.contains(wrong_turn.last_msg, "ERROR: not_your_turn e")
+}
+
+## Trick winner follows Bridge strain rules: a trump beats the led suit, and
+## no-trump contracts compare only cards in the led suit.
+expect {
+    trick_winner([12, 13, 25, 0], [0, 1, 2, 3], 12, 2) == 2
+    and trick_winner([2, 12, 13, 0], [0, 1, 2, 3], 2, 5) == 1
+}
+
+## A complete trick visits dummy, West, then declarer; its winner leads next.
+expect {
+    n = update(init(43), 0, "bid 1C")
+    e = update({ ..n, viewer: "e" }, 0, "bid pass")
+    s = update({ ..e, viewer: "s" }, 0, "bid pass")
+    closed = update({ ..s, viewer: "w" }, 0, "bid pass")
+    east_card = List.first(List.get(closed.hands, 1) ?? []) ?? 0
+    opened = update({ ..closed, viewer: "e" }, 0, "play ${card_name(east_card)}")
+    suit = east_card / 13
+    dummy_hand = List.get(opened.hands, 2) ?? []
+    dummy_card = List.first(List.keep_if(dummy_hand, |c| c / 13 == suit)) ?? (List.first(dummy_hand) ?? 0)
+    dummy_play = update({ ..opened, viewer: "n" }, 0, "play ${card_name(dummy_card)}")
+    west_hand = List.get(dummy_play.hands, 3) ?? []
+    west_card = List.first(List.keep_if(west_hand, |c| c / 13 == suit)) ?? (List.first(west_hand) ?? 0)
+    west_play = update({ ..dummy_play, viewer: "w" }, 0, "play ${card_name(west_card)}")
+    north_hand = List.get(west_play.hands, 0) ?? []
+    north_card = List.first(List.keep_if(north_hand, |c| c / 13 == suit)) ?? (List.first(north_hand) ?? 0)
+    completed = update({ ..west_play, viewer: "n" }, 0, "play ${card_name(north_card)}")
+    List.len(completed.trick_cards) == 0
+    and List.len(completed.played_cards) == 4
+    and List.fold(completed.tricks_taken, 0, |sum, count| sum + count) == 1
+    and completed.play_turn == completed.trick_leader
+}
+
+## The follow-suit oracle uses a lead in a suit held by South: an off-suit
+## card is refused while South still has a card in the led suit.
+expect {
+    n = update(init(41), 0, "bid 1C")
+    e = update({ ..n, viewer: "e" }, 0, "bid pass")
+    s = update({ ..e, viewer: "s" }, 0, "bid pass")
+    closed = update({ ..s, viewer: "w" }, 0, "bid pass")
+    east_hand = List.get(closed.hands, 1) ?? []
+    south_hand = List.get(closed.hands, 2) ?? []
+    candidate = List.first(List.keep_if(east_hand, |c| List.any(south_hand, |other| other / 13 == c / 13))) ?? 99
+    lead = update({ ..closed, viewer: "e" }, 0, "play ${card_name(candidate)}")
+    off_suit = List.first(List.keep_if(south_hand, |c| c / 13 != candidate / 13)) ?? 99
+    rejected = update({ ..lead, viewer: "n" }, 0, "play ${card_name(off_suit)}")
+    candidate < 52
+    and off_suit < 52
+    and Str.contains(rejected.last_msg, "ERROR: must_follow_suit")
+    and rejected.trick_cards == lead.trick_cards
 }
 
 ## Four opening passes are the passed-out auction; no contract is invented.
