@@ -9,7 +9,7 @@ kind = "local-service"
 source = "serve.py"
 
 [interfaces.cli]
-commands = ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]
+commands = ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "date", "save-date", "cancel-date", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]
 
 [interfaces.web]
 mode = "direct"
