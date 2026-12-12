@@ -262,6 +262,10 @@ expect late_switch.polarity == 1 # The late switch changes polarity but not the 
 
 expect update(init(0), 1, click_event("2", "0")).polarity == 1
 expect update(init(0), 1, click_event("2", "1")).position == 1
+expect update(init(0), 1, click_event("30", "0")).polarity == 0
+expect update(init(0), 1, "time.tick") == init(0)
+mobile_layout = layout(init(0), 360, 640)
+expect Str.contains(mobile_layout, "Switch polarity") and Str.contains(mobile_layout, "Step ahead")
 expect update(update(init(0), 1, "switch"), 1, "undo") == init(0)
 expect update(expect_solution, 1, "reset") == init(0)
 expect restore(snapshot(expect_solution)).route == "bonus"
