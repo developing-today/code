@@ -369,6 +369,38 @@ class TestFleetBootstrap(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
+    def test_symlinked_wrappers_exec_real_bootstrap_not_decoy(self):
+        # #24010: dirname anchoring exec'd bootstrap.sh beside a
+        # symlink. Decoy must never run; real help must print.
+        decoy = self.tmp / "decoy"
+        decoy.mkdir()
+        (decoy / "bootstrap.sh").write_text(
+            "#!/usr/bin/env bash\necho DECOY-BOOTSTRAP-RAN\nexit 99\n"
+        )
+        for wrapper in (BOOTSTRAP_LINUX, BOOTSTRAP_CODESPACE, BOOTSTRAP_LAPTOP):
+            with self.subTest(wrapper=wrapper.name):
+                link = decoy / wrapper.name
+                link.symlink_to(wrapper)
+                res = self.run_script(link, ["--help"])
+                self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+                self.assertIn("fleet agent next", res.stdout)
+                self.assertNotIn("DECOY-BOOTSTRAP-RAN", res.stdout + res.stderr)
+        # bootstrap.sh itself: --seat muse must delegate to the real
+        # scripts/muse/bootstrap.sh, not a decoy ../muse/bootstrap.sh.
+        fleet_dir = self.tmp / "decoy-tree" / "fleet"
+        muse_dir = self.tmp / "decoy-tree" / "muse"
+        fleet_dir.mkdir(parents=True)
+        muse_dir.mkdir(parents=True)
+        (muse_dir / "bootstrap.sh").write_text(
+            "#!/usr/bin/env bash\necho DECOY-MUSE-BOOTSTRAP-RAN\nexit 99\n"
+        )
+        link = fleet_dir / "bootstrap.sh"
+        link.symlink_to(BOOTSTRAP)
+        res = self.run_script(link, ["--seat", "muse", "--help"])
+        self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+        self.assertIn("Phases", res.stdout)
+        self.assertNotIn("DECOY-MUSE-BOOTSTRAP-RAN", res.stdout + res.stderr)
+
     def test_muse_seat_delegates_to_muse_bootstrap_help(self):
         self.assertTrue(MUSE_BOOTSTRAP.is_file())
         res = self.run_script(BOOTSTRAP, ["--seat", "muse", "--help"])
