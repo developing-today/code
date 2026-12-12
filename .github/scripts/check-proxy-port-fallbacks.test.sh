@@ -76,6 +76,17 @@ printf '{ "provider": {} }\n' >"$TMP/.opencode/opencode.jsonc"
 rm "$TMP/home/common/default.nix"
 expect_fail "a missing home/common/default.nix fails"
 
+# Symlink anchor (#23967): invoking a symlinked copy must guard the
+# script's own tree ($TMP, restored clean), not the decoy tree.
+printf '{ }\n' >"$TMP/home/common/default.nix"
+mkdir -p "$TMP/decoy/.github/scripts"
+ln -s "$CHECK" "$TMP/decoy/.github/scripts/check-proxy-port-fallbacks.sh"
+if bash "$TMP/decoy/.github/scripts/check-proxy-port-fallbacks.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation guards the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should guard the script tree"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-proxy-port-fallbacks.test: $failures failure(s)"
   exit 1

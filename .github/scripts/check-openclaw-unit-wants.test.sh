@@ -295,6 +295,18 @@ expect_usage_error "an extra argument is a usage error" "$control" extra
 expect_usage_error "a non-directory repo-root is a usage error" "$control/home/common/default.nix"
 expect_usage_error "a missing repo-root is a usage error" "$TMP_ROOT/no-such-tree"
 
+# Symlink anchor (#23967): invoking a symlinked copy with no repo-root
+# must check the script's own fixture tree, not the decoy tree.
+symlink_tree="$(fixture symlink-real)"
+mkdir -p "$symlink_tree/.github/scripts" "$TMP_ROOT/decoy/.github/scripts"
+cp "$GUARD" "$symlink_tree/.github/scripts/check-openclaw-unit-wants.sh"
+ln -s "$symlink_tree/.github/scripts/check-openclaw-unit-wants.sh" "$TMP_ROOT/decoy/.github/scripts/check-openclaw-unit-wants.sh"
+if bash "$TMP_ROOT/decoy/.github/scripts/check-openclaw-unit-wants.sh" >/dev/null 2>&1; then
+  pass "symlinked invocation checks the script tree, not the decoy tree"
+else
+  fail "symlinked invocation should check the script tree"
+fi
+
 echo
 if [[ $failures -ne 0 ]]; then
   echo "$failures case(s) failed"

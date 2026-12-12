@@ -163,4 +163,13 @@ expect_usage_error "extra argument" "$TMP/tree" extra
 expect_usage_error "non-directory REPO_ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like REPO_ROOT" --root
 
+# Symlink anchor (#23967): invoking a symlinked copy with no REPO_ROOT
+# must check the script's own tree, not the decoy tree.
+make_tree "$TMP/real"
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$GUARD" "$TMP/real/.github/scripts/check-fleet-search-parity.sh"
+ln -s "$TMP/real/.github/scripts/check-fleet-search-parity.sh" "$TMP/decoy/.github/scripts/check-fleet-search-parity.sh"
+bash "$TMP/decoy/.github/scripts/check-fleet-search-parity.sh" >/dev/null
+echo "pass: symlinked invocation checks the script tree, not the decoy tree"
+
 echo "check-fleet-search-parity: all contract tests pass (#5920)"

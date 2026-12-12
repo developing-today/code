@@ -95,7 +95,19 @@ if [[ $# -eq 1 && -z $1 ]]; then
   usage
   exit 2
 fi
-repo_root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  repo_root="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    echo "check-openclaw-unit-wants: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 repo_root="${repo_root%/}"
 if [[ ! -d $repo_root ]]; then
   printf '%s: repo-root is not a directory: %s\n' "$(basename "$0")" "$repo_root" >&2

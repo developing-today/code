@@ -55,4 +55,13 @@ fi
 if bash "$dir/id-pr-checks-matrix.sh" "$tmp/does-not-exist" >/dev/null 2>&1; then
   echo "FAIL: missing list file should refuse" >&2; exit 1
 fi
+# Symlink anchor (#23967): invoking a symlinked copy with no list-file
+# must emit the script tree's list, not the decoy tree's.
+mkdir -p "$tmp/real" "$tmp/decoy"
+cp "$dir/id-pr-checks-matrix.sh" "$tmp/real/"
+printf 'alpha\nbeta\n' >"$tmp/real/id-pr-checks.txt"
+printf 'gamma\n' >"$tmp/decoy/id-pr-checks.txt"
+ln -s "$tmp/real/id-pr-checks-matrix.sh" "$tmp/decoy/id-pr-checks-matrix.sh"
+[[ "$(bash "$tmp/decoy/id-pr-checks-matrix.sh")" == '["alpha","beta"]' ]]
+echo 'id-pr-checks-matrix symlinked invocation reads the script tree'
 echo 'id-pr-checks-matrix option/FIFO cases passed'
