@@ -31,6 +31,20 @@ The [GraphSub fixture](https://github.com/developing-today/code/blob/56d5ca547c1
 
 A reconnecting presenter should distinguish that reset from an ordinary update. Replace the visible result and its cached explanations with the fresh snapshot before showing new deltas. Do not treat the prior view as proof of continued access. Whether hosted clients follow the same sequence after a network drop still needs transport-level evidence; a local feed fixture does not prove reconnect behavior over HTTPS or WebSocket.
 
+## Display paths belong to a workspace
+
+Two registries can both call a namespace `docs` and select different handlers.
+Keep the captured resolution context (including registry identity and
+generation) when displaying an in-flight result. A rebind changes subsequent
+resolution in that workspace, not the other workspace or the captured context.
+
+A link intended to travel should name a typed logical target and, when the
+exact revision matters, pin that version. Do not export a display path and
+expect the recipient's workspace to resolve it the same way. The local
+registry fixture checks independent contexts through a rebind; it is not
+evidence that every host can open a portable link or that a saved context
+preserves read authority.
+
 ## An offline contract for graph apps
 
 **Proposed.** The host keeps private records of snapshot issuer, grant, epoch, manifest digest, verified chunks, available content and the last applied scoped update. The existing snapshot protocol supplies the transfer identity. One authorized working set can contain a complete note and an unavailable video. The host presents item-level readiness only for disclosed objects. An issuer's completeness declaration is evidentiary and bounded by that issuer's view. Local verification establishes agreement with its manifest. Neither observation proves that every peer agrees.
