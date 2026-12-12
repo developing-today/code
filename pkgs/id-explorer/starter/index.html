@@ -15,8 +15,7 @@
     <main>
       <h1>Everyday apps</h1>
       <p class="intro">
-        Start with an example or use your own numbers. Calculations stay in this
-        browser.
+        Try an example, then pin a result to compare your options. Your numbers stay in this browser.
       </p>
       <nav aria-label="Everyday apps">
         <a href="#bill-split" aria-current="page">
@@ -54,120 +53,47 @@
           </svg>
           Savings Goal
         </a>
-        <a href="./peers/">
+        <a href="#sale-price">
           <svg viewBox="0 0 48 48" aria-hidden="true">
-            <path d="M10 33L24 9l14 24z" />
-            <g fill="#ccc4ff">
-              <circle cx="24" cy="10" r="7" />
-              <circle cx="10" cy="34" r="7" />
-              <circle cx="38" cy="34" r="7" />
-            </g>
+            <path fill="#ffad9e" d="M24 3l6 5 8-1 2 8 5 6-4 7-1 8-8 1-8 7-7-7-8-1-1-8-5-7 5-6 2-8 8 1z"/>
+            <path d="M16 30l16-15"/><circle cx="17" cy="17" r="3"/><circle cx="31" cy="29" r="3"/>
           </svg>
-          Compare copies ↗
+          Sale Price
         </a>
+        <a href="#trip-cost">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#b5c6fe" d="M5 24l5-2 5-12h18l6 12 4 2v11H5z"/>
+            <path d="M10 22h28M23 10v12M6 27h6m25 0h5"/>
+            <g fill="#fffef9"><circle cx="14" cy="35" r="5"/><circle cx="34" cy="35" r="5"/></g>
+          </svg>
+          Trip Cost
+        </a>
+        <a href="#shift-hours">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle cx="24" cy="25" r="18" fill="#95d8c6"/>
+            <path d="M24 13v12l9 4M17 3q-9-2-13 10m27-10q9-2 13 10M12 39l-3 4m27-4 3 4"/>
+          </svg>
+          Shift Hours
+        </a>
+        <a href="#paint-plan">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <rect x="5" y="6" width="31" height="14" rx="3" fill="#e7bcf3"/>
+            <path d="M36 13h6v11l-20 4v5"/><rect x="18" y="30" width="8" height="14" rx="2" fill="#ffce98"/>
+            <path d="M11 6v14"/>
+          </svg>
+          Paint Plan
+        </a>
+      </nav>
+      <nav class="utilities" aria-label="More tools">
+        <a href="./tables/">Table Workshop ↗</a>
+        <a href="./peers/">Compare copies ↗</a>
       </nav>
       <noscript
         >Enable JavaScript to use these apps. You can still
         <a href="/files">browse files</a>.</noscript
       >
       <section class="desk" aria-label="Calculator">
-        <div>
-          <form id="bill-split">
-            <h2>Split a bill</h2>
-            <label
-              >Bill before tip ($)<input
-                name="bill"
-                inputmode="decimal"
-                type="number"
-                min="0"
-                max="999999.99"
-                step="0.01"
-                required
-                value="42.50"
-            /></label>
-            <div class="pair">
-              <label
-                >People<input
-                  name="people"
-                  inputmode="numeric"
-                  type="number"
-                  min="1"
-                  max="100"
-                  required
-                  value="3"
-              /></label>
-              <label
-                >Tip (%)<input
-                  name="tip"
-                  inputmode="numeric"
-                  type="number"
-                  min="0"
-                  max="100"
-                  required
-                  value="18"
-              /></label>
-            </div>
-            <button class="primary">Split bill</button>
-          </form>
-          <form id="recipe-scaler" hidden>
-            <h2>Resize a recipe</h2>
-            <div class="pair">
-              <label
-                >Original servings<input
-                  name="base"
-                  inputmode="numeric"
-                  type="number"
-                  min="1"
-                  max="1000"
-                  required
-                  value="4"
-              /></label>
-              <label
-                >New servings<input
-                  name="target"
-                  inputmode="numeric"
-                  type="number"
-                  min="1"
-                  max="1000"
-                  required
-                  value="6"
-              /></label>
-            </div>
-            <div id="ingredients"></div>
-            <button type="button" id="add">+ Ingredient</button>
-            <button class="primary">Scale recipe</button>
-          </form>
-          <form id="unit-price" hidden>
-            <h2>Compare two packages</h2>
-            <p>Use the same unit for both sizes, such as ounces, grams or rolls.</p>
-            <div class="pair">
-              <label>Price A ($)<input name="priceA" inputmode="decimal" type="number"
-                min="0" max="999999.99" step="0.01" required value="3.75" /></label>
-              <label>Size A<input name="sizeA" inputmode="decimal" type="number"
-                min="0.001" max="999999.999" step="0.001" required value="12" /></label>
-            </div>
-            <div class="pair">
-              <label>Price B ($)<input name="priceB" inputmode="decimal" type="number"
-                min="0" max="999999.99" step="0.01" required value="6.50" /></label>
-              <label>Size B<input name="sizeB" inputmode="decimal" type="number"
-                min="0.001" max="999999.999" step="0.001" required value="24" /></label>
-            </div>
-            <button class="primary">Compare prices</button>
-            <p>Prices display to four decimals. Close matches use the full amounts to choose a winner.</p>
-          </form>
-          <form id="savings-goal" hidden>
-            <h2>Plan weekly savings</h2>
-            <label>Goal ($)<input name="goal" inputmode="decimal" type="number"
-              min="0.01" max="999999.99" step="0.01" required value="500" /></label>
-            <div class="pair">
-              <label>Already saved ($)<input name="saved" inputmode="decimal" type="number"
-                min="0" max="999999.99" step="0.01" required value="125" /></label>
-              <label>Weeks left<input name="weeks" inputmode="numeric" type="number"
-                min="1" max="5200" required value="8" /></label>
-            </div>
-            <button class="primary">Plan deposits</button>
-            <p>Assumes no interest or fees. This calculator never moves money.</p>
-          </form>
+        <div id="forms">
           <template id="ingredient">
             <div class="row">
               <label
@@ -193,8 +119,18 @@
         <aside>
           <h2 id="result-title">Your split</h2>
           <div role="status" id="result">Loading the example…</div>
-          <button id="copy" disabled>Copy result</button>
+          <div class="tools">
+            <button id="pin" disabled>Pin result</button>
+            <button id="copy" disabled>Copy result</button>
+          </div>
+          <p id="pin-note" role="status"></p>
         </aside>
+      </section>
+      <section id="comparison" aria-labelledby="compare-title" hidden>
+        <h2 id="compare-title">Compare options</h2>
+        <p>Change a value, calculate again and pin the next result. Keep up to eight options per calculator in this tab. Download the comparison before leaving.</p>
+        <div id="options"></div>
+        <button id="export-options">Download comparison (CSV)</button>
       </section>
       <section aria-labelledby="keep">
         <h2 id="keep">Keep your work</h2>
@@ -217,9 +153,12 @@
         <h2 id="explore">Explore more of ID</h2>
         <p>
           <a href="./everyday.download" download="ID-Everyday.html"
-            >Download all four calculators for offline use</a
+            >Download all eight calculators for offline use</a
           >. Open the HTML file in a browser or share it with a friend. It
           contains the examples only.
+        </p>
+        <p>
+          <a href="./tables/">Open Table Workshop →</a> Explore a comparison CSV or clean up your own spreadsheet before exporting it.
         </p>
         <p>
           <a href="./graph/">Open Connections →</a> Link files and notes, then

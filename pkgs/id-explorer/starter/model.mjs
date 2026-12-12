@@ -1,3 +1,5 @@
+import { definition } from "./tools.mjs";
+
 // Portable, versioned *inputs*. A file cannot select a module URL, supply
 // commands or inject rendered results. Recompute everything with Roc.
 const utf8 = new TextEncoder();
@@ -14,21 +16,31 @@ function decimal(value, min, max, digits = 0) {
 export function validate(data) {
   if (data?.version !== 1) throw new Error("Choose a file downloaded from Everyday apps.");
   const { app } = data;
-  if (app === "bill-split") {
-    return { version: 1, app, bill: decimal(data.bill, 0, 999999.99, 2),
-      people: decimal(data.people, 1, 100), tip: decimal(data.tip, 0, 100) };
+  const tool = definition(app);
+  if (!tool) throw new Error("Choose a supported calculator.");
+  const clean = {version:1, app};
+  for (const field of tool.fields) {
+    const value = data[field.name];
+    if (field.type === "time") {
+      if (typeof value !== "string" || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) {
+        throw new Error("Enter start and end times in hours and minutes.");
+      }
+      clean[field.name] = value;
+    } else {
+      try { clean[field.name] = decimal(value, field.min, field.max, field.digits); }
+      catch (error) { throw new Error(field.label + " — " + error.message); }
+    }
   }
-  if (app === "unit-price") {
-    return { version: 1, app,
-      priceA: decimal(data.priceA, 0, 999999.99, 2), sizeA: decimal(data.sizeA, 0.001, 999999.999, 3),
-      priceB: decimal(data.priceB, 0, 999999.99, 2), sizeB: decimal(data.sizeB, 0.001, 999999.999, 3) };
+  if (app === "shift-hours") {
+    // Refuse impossible shifts before replacing a form from a save.
+    const minutes = t=>60*Number(t.slice(0,2))+Number(t.slice(3));
+    const duration = (minutes(clean.end)-minutes(clean.start)+1440)%1440;
+    if (!duration) throw new Error("Choose different start and end times.");
+    if (Number(clean.unpaid) >= duration) throw new Error("The unpaid break must be shorter than the shift.");
   }
-  if (app === "savings-goal") {
-    return { version: 1, app, goal: decimal(data.goal, 0.01, 999999.99, 2),
-      saved: decimal(data.saved, 0, 999999.99, 2), weeks: decimal(data.weeks, 1, 5200) };
-  }
-  if (app !== "recipe-scaler" || !Array.isArray(data.items) || data.items.length < 1 || data.items.length > 32) {
-    throw new Error("Choose an Everyday apps file with valid inputs.");
+  if (app !== "recipe-scaler") return clean;
+  if (!Array.isArray(data.items) || data.items.length < 1 || data.items.length > 32) {
+    throw new Error("Include between 1 and 32 ingredients.");
   }
   const seen = new Set();
   const items = data.items.map(item => {
@@ -41,7 +53,7 @@ export function validate(data) {
     seen.add(label);
     return { amount: decimal(item.amount, 0.001, 999999.999, 3), label };
   });
-  return { version: 1, app, base: decimal(data.base, 1, 1000), target: decimal(data.target, 1, 1000), items };
+  return {...clean,items};
 }
 
 export function parseFile(text) {
@@ -55,16 +67,10 @@ export function parseFile(text) {
 
 export function calculate(module, input) {
   const data = validate(input);
-  let commands;
-  switch (data.app) {
-    case "bill-split": commands = [["split", data.bill, data.people, data.tip]]; break;
-    case "unit-price": commands = [["compare", data.priceA, data.sizeA, data.priceB, data.sizeB]]; break;
-    case "savings-goal": commands = [["plan", data.goal, data.saved, data.weeks]]; break;
-    case "recipe-scaler":
-      commands = data.items.map(({ amount, label }) => ["scale", data.base, data.target, amount, label]);
-      break;
-    default: throw new Error("Choose a supported calculator.");
-  }
+  const {verb,fields} = definition(data.app);
+  const args = [verb, ...fields.map(field=>data[field.name])];
+  const commands = data.app === "recipe-scaler"
+    ? data.items.map(({amount,label})=>[...args,amount,label]) : [args];
   let records;
   for (const fields of commands) {
     module.update(1, fields.join(" "));

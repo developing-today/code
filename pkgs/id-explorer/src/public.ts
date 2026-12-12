@@ -143,7 +143,7 @@ export default {
             );
           },
         });
-      if (room !== "store")
+      if (room !== "store" && room !== "tables")
         rewrite.on("body", {
           element(el) {
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
