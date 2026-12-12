@@ -3,12 +3,17 @@
 // viewport; comparing the README's packages shows the lower per-unit price.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
 if (process.argv.length !== 2) throw new Error("usage: node test/unit-price-browser.mjs");
-const candidateSha = process.env.ID_CANDIDATE_SHA;
-assert.match(candidateSha || "", /^[0-9a-f]{40}$/, "ID_CANDIDATE_SHA must be the target checkout SHA");
+// Resolve the target checkout, never the hosting Fleet workflow's GITHUB_SHA.
+const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+assert.match(candidateSha, /^[0-9a-f]{40}$/, "candidate must be the target checkout SHA");
+if (process.env.ID_CANDIDATE_SHA) {
+  assert.equal(process.env.ID_CANDIDATE_SHA, candidateSha, "candidate SHA must match the target checkout");
+}
 const appId = "unit-price";
 const base = "https://id.test/try/player/";
 const catalog = JSON.parse(await readFile("built/try/player/catalog.json", "utf8"));
