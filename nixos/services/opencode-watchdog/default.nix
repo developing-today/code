@@ -49,6 +49,12 @@
 # makes the watchdog healthy regardless of the unit's state, so the
 # watchdog can never race a handover.
 #
+# Runtime provider-switchboard guard (code#23590): whenever the port
+# responds, compare GET /api/provider with the tracked config's
+# disabled_providers. A disabled provider in the live list fails this same
+# timer service; the alert is visible in its journal and failed-unit status.
+# The check runs only after the port accepts connections, so normal startup
+# grace is not turned into a provider-probe failure.
 # Test hooks (used by the module's verification, harmless in
 # production): OPENCODE_WATCHDOG_UNIT / OPENCODE_WATCHDOG_PORT /
 # OPENCODE_WATCHDOG_GRACE_SECONDS / OPENCODE_WATCHDOG_STATE_DIR
@@ -61,6 +67,8 @@
 }:
 let
   cfg = config.services.opencode-watchdog;
+  home = "/home/${cfg.user}";
+  repo = "${home}/git/code";
   registrationFile = "\${XDG_STATE_HOME:-\$HOME/.local/state}/opencode/service-${cfg.channel}.json";
   watchdog = pkgs.writeShellApplication {
     name = "opencode-watchdog";
@@ -68,6 +76,7 @@ let
       pkgs.systemd
       pkgs.curl
       pkgs.jq
+      pkgs.nodejs_24
     ];
     text = ''
       unit="''${OPENCODE_WATCHDOG_UNIT:-opencode.service}"
@@ -122,6 +131,12 @@ let
 
       if systemctl --user is-active --quiet "$unit" || serving; then
         rm -f "$stamp"
+        if serving; then
+          export OPENCODE_SERVER_PASSWORD="$(jq -r '.password // empty' "$registration" 2>/dev/null || true)"
+          node "${repo}/bin/check-opencode-provider-switchboard.mjs" \
+            --config "${repo}/.opencode/opencode.jsonc" \
+            --url "http://127.0.0.1:$port/api/provider"
+        fi
         exit 0
       fi
 
@@ -154,7 +169,7 @@ let
 in
 {
   options.services.opencode-watchdog = {
-    enable = lib.mkEnableOption "the OpenCode dark-port watchdog (per-minute assertion that opencode.service is active or something serves its port, with alert + restart after a grace window, code#7780)";
+    enable = lib.mkEnableOption "the OpenCode watchdog (dark-port recovery, build identity, and live disabled-provider drift assertion, code#7780/#8255/#23590)";
 
     user = lib.mkOption {
       type = lib.types.str;
@@ -196,7 +211,7 @@ in
   config = lib.mkIf cfg.enable {
     home-manager.users.${cfg.user} = {
       systemd.user.services.opencode-watchdog = {
-        Unit.Description = "OpenCode watchdog — opencode.service active or port ${toString cfg.port} serving, else alert + restart after ${toString cfg.graceSeconds}s dark (code#7780); alert if a wrong build holds the port (code#8255)";
+        Unit.Description = "OpenCode watchdog — dark-port recovery (code#7780), build identity (code#8255), and live disabled-provider drift guard (code#23590)";
         Service = {
           Type = "oneshot";
           TimeoutStartSec = 60;
