@@ -131,6 +131,30 @@ class ReaderTests(unittest.TestCase):
                     client.fetch(endpoint, params)
             opener.assert_not_called()
 
+    def test_surrogates_and_malformed_argv_refused(self):
+        # Oracle: unencodable text fails closed with ValueError before
+        # network/file work; malformed argv is a usage error, never a
+        # TypeError leak from argparse internals.
+        with patch("public_graph.build_opener") as opener:
+            for endpoint, params in (
+                (client.PUBLIC, {"id": "\ud800"}),
+                (client.PUBLIC, {"\ud800": "chat"}),
+                (client.PUBLIC, {"  ": "chat"}),
+                ("https://\ud800.example/api", {}),
+            ):
+                with self.assertRaises(ValueError):
+                    client.fetch(endpoint, params)
+            opener.assert_not_called()
+        item = dict(self.item, text="hell\ud800")
+        with self.assertRaises(ValueError):
+            client.check_item(item)
+        with self.assertRaises(ValueError):
+            client.save_pack(b"hello", cid(b"pin"), False, "out\ud800.pack")
+        for argv in ([123], [b"room", b"chat"], "room chat", 123):
+            with self.assertRaises(SystemExit):
+                with redirect_stderr(io.StringIO()):
+                    client.arguments(argv)
+
     def test_save_pack_refuses_malformed_arguments_before_work(self):
         pin = cid(b"pin")
         for data, pin_arg, full, output in (
