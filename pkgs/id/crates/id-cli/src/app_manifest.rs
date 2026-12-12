@@ -1489,11 +1489,11 @@ route = "/tic-tac-toe"
             warning.kind == TransportWarningKind::DegradedCarrier
                 && warning.message.contains("next visible tick")
         }));
-        assert_eq!(advisory.upgrade_hints, [DeliveryCarrier::Ws]);
+        assert_eq!(advisory.upgrade_hints, [DeliveryCarrier::WebSocket]);
         let push = transport_preflight(
             &transport,
             &ClientTransport {
-                carrier: DeliveryCarrier::Ws,
+                carrier: DeliveryCarrier::WebSocket,
                 ..client
             },
         );
