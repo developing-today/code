@@ -129,12 +129,12 @@ export function classifyRequest(request: RoutableRequest, origin: string): Route
   return "passthrough";
 }
 
-/** Only a plain, final, storable HTML 200 is kept for offline reading. */
 function forbidsStorage(response: Response): boolean {
   const cacheControl = response.headers.get("cache-control") ?? "";
   return /(^|[\s,])no-store($|[\s,])/i.test(cacheControl);
 }
 
+/** Only a plain, final, storable HTML 200 is kept for offline reading. */
 export function isCacheablePageResponse(response: Response): boolean {
   if (response.status !== 200 || response.redirected) return false;
   if (response.type !== "basic" && response.type !== "default") return false;
