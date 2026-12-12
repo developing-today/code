@@ -345,7 +345,7 @@ test-bevy-presenter:
     cargo nextest run -p id-bevy-presenter
 
 # Run independently built Rust example suites that are outside the default
-# members, including the standalone guests and the Rapier replay slice (#22773).
+# members, including the standalone guests and FLOCK1 solver fixtures (#22773).
 [group('test')]
 test-rust-examples:
     cargo test --manifest-path examples/rust-world/Cargo.toml

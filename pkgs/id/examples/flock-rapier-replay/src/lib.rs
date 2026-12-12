@@ -415,7 +415,7 @@ fn parse_flock1(text: &str) -> Result<Vec<PolicyRow>, String> {
 }
 
 fn impulse_tape(rows: &[PolicyRow], seed: u64) -> Vec<ImpulseAction> {
-    let scale = 16 + (seed % 5) as i32;
+    let scale = POLICY_IMPULSE_SCALE + (seed % 5) as i32;
     let mut actions = Vec::new();
     for row in rows {
         if row.wind_x != 0 || row.wind_y != 0 {

@@ -7,11 +7,17 @@
 
 use serde::Serialize;
 
+#[cfg(test)]
 const MAX_NORMALIZED_RESTING_PENETRATION: f32 = 0.1;
+#[cfg(test)]
 const MIN_CONTACT_STARTS: usize = 4;
+#[cfg(test)]
 const MAX_CONTACT_EVENTS: usize = 128;
+#[cfg(test)]
 const MIN_WAKE_EVENTS: usize = 1;
+#[cfg(test)]
 const MIN_PEAK_SPEED: f32 = 20.0;
+#[cfg(test)]
 const MAX_PEAK_SPEED: f32 = 10_000.0;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -113,6 +119,7 @@ pub fn compare() -> Result<ComparisonReport, String> {
     })
 }
 
+#[cfg(test)]
 fn assert_solver_bounds(name: &str, report: &SolverReport) {
     assert!(
         report.finite_state,
