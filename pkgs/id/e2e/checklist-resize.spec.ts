@@ -98,15 +98,15 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
     element.setSelectionRange(13, 13);
   });
   await first.setViewportSize({ width: 390, height: 844 });
-  await expect(first.getByRole("status")).toContainText("vp=44x");
+  await expect(first.getByRole("status", { name: "checklist" })).toContainText("vp=44x");
   await expect(edit).toHaveValue("Reconcile the");
   await expect(edit).toBeFocused();
   await first.setViewportSize({ width: 1180, height: 820 });
-  await expect(first.getByRole("status")).toContainText("vp=120x");
+  await expect(first.getByRole("status", { name: "checklist" })).toContainText("vp=120x");
   await expect(edit).toHaveValue("Reconcile the");
   await expect(edit).toBeFocused();
   await first.setViewportSize({ width: 390, height: 844 });
-  await expect(first.getByRole("status")).toContainText("vp=44x");
+  await expect(first.getByRole("status", { name: "checklist" })).toContainText("vp=44x");
   await expect(edit).toHaveValue("Reconcile the");
   await expect(edit).toBeFocused();
   await expect(first.getByText("Selected: task-1")).toBeVisible();
