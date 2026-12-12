@@ -11,6 +11,7 @@ from pathlib import Path
 import secrets
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ import tomllib
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))
 import basic_html
-from provider import running_atlas
+from provider import SessionAtlas, running_atlas
 
 
 class Refused(Exception):
@@ -64,7 +65,12 @@ class Notebook:
         self.fixture_reader = self.book["reader"]
         self.initial_reader = self.reader()
         self.atlas = None
+        self.session_atlas = None
         self.receipts = collections.OrderedDict()
+
+    def drop_projection(self):
+        if self.session_atlas is not None:
+            self.session_atlas.close()
 
     def create_session(self, account):
         if self.authority is None:
@@ -76,6 +82,7 @@ class Notebook:
     def publish(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture notes are already available")
+        self.drop_projection()
         result = self.authority.call({"op": "publish", "token": session_token})
         self.published = True
         return result
@@ -83,11 +90,13 @@ class Notebook:
     def grant(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture app has no live grants")
+        self.drop_projection()
         return self.authority.call({"op": "grant", "token": session_token})
 
     def revoke(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture app has no live grants")
+        self.drop_projection()
         return self.authority.call({"op": "revoke", "token": session_token})
 
     def reader(self, session_token=None):
@@ -143,6 +152,8 @@ class Notebook:
         return json.loads(process.stdout)
 
     def search(self, query, session_token=None):
+        if self.authority is not None and session_token is None:
+            raise Refused()
         reader = self.reader(session_token)
         generation = self.book["generation"]
         documents = self.documents(reader)
@@ -152,20 +163,26 @@ class Notebook:
             "limit": 10,
             "query": query,
         }
-        if self.atlas is not None:
+        ranking = None
+        if self.session_atlas is not None or self.atlas is not None:
             try:
-                # The service's FTS statistics and pagination come from one physical
-                # visible snapshot. A changed policy requires a fresh projection.
-                if reader != self.initial_reader:
-                    raise ValueError("projection changed")
-                ranking = self.atlas.search(query)
+                if self.session_atlas is not None:
+                    ranking = self.session_atlas.search(query, reader, generation, documents)
+                else:
+                    if reader != self.initial_reader:
+                        raise ValueError("projection changed")
+                    ranking = self.atlas.search(query)
                 visible = {doc["provenance_id"]: doc for doc in documents}
                 if len(set(ranking)) != len(ranking) or any(
                     s not in visible for s in ranking
                 ):
                     raise ValueError("unknown result identity")
                 documents = [visible[s] for s in ranking]
-            except (OSError, ValueError, KeyError, TypeError):
+            except (
+                OSError, ValueError, KeyError, TypeError, RuntimeError,
+                subprocess.SubprocessError, sqlite3.Error,
+            ):
+                self.drop_projection()
                 return {
                     "response": {
                         "status": {
@@ -183,7 +200,7 @@ class Notebook:
         response = self.core(
             {"op": "search", "documents": documents, "request": request}
         )
-        if self.atlas is not None:
+        if ranking is not None:
             positions = {s: i for i, s in enumerate(ranking)}
             response["hits"].sort(key=lambda hit: positions[hit["provenance_id"]])
         if self.reader(session_token) != reader:
@@ -386,6 +403,10 @@ def main():
         help="Path to atlas-search (default: locate it on PATH)",
     )
     modes.add_argument(
+        "--session-atlas-binary", type=Path,
+        help="Use real Atlas FTS over the current ID session's permitted sample notes",
+    )
+    modes.add_argument(
         "--fixture",
         action="store_true",
         help="Use the Rust exact reference without an Atlas service",
@@ -397,6 +418,8 @@ def main():
             "launch with id-atlas-notes or set ID_ATLAS_NOTES_CONTRACT to its path"
         )
     access_binary = None if args.fixture or args.atlas_binary else args.access_binary
+    if args.session_atlas_binary and (not access_binary or args.policy is not None):
+        parser.error("--session-atlas-binary requires ID sessions and excludes --policy")
     if args.state is not None and access_binary is None:
         parser.error("--state requires the real ID session/grant authority")
     atlas = (
@@ -420,7 +443,10 @@ def main():
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
         if notebook.authority:
             stack.callback(notebook.authority.close)
-        if atlas and notebook.authority is None:
+        if args.session_atlas_binary:
+            notebook.session_atlas = SessionAtlas(args.session_atlas_binary, Path(temp))
+            stack.callback(notebook.session_atlas.close)
+        elif atlas and notebook.authority is None:
             notebook.atlas = stack.enter_context(
                 running_atlas(
                     atlas, Path(temp), notebook.documents(notebook.initial_reader)
@@ -431,7 +457,9 @@ def main():
             server.notebook = notebook
             server.route = manifest["interfaces"]["web"]["route"]
             backend = (
-                "ID sessions and grant-derived reader scope"
+                "ID sessions with isolated Atlas HTTP/FTS"
+                if notebook.session_atlas
+                else "ID sessions and grant-derived reader scope"
                 if notebook.authority
                 else "real Atlas HTTP/FTS" if notebook.atlas else "ID local exact fixture"
             )

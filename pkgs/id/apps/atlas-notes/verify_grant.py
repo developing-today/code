@@ -5,6 +5,7 @@ Command line: verify_grant.py --binary PATH --access-binary PATH --receipt PATH.
 """
 
 import argparse
+import contextlib
 import http.client
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -32,13 +34,28 @@ def request(port, action, body):
         conn.close()
 
 
-def verify(binary, access_binary):
+def verify(binary, access_binary, session_atlas=None):
     environment = {**os.environ, "ID_ATLAS_NOTES_ACCESS": str(access_binary)}
     state_directory = tempfile.TemporaryDirectory(prefix="atlas-notes-grant-")
+    runtime = Path(state_directory.name)
+    environment["TMPDIR"] = str(runtime)
+
+    def projection(*expected):
+        databases = list(runtime.rglob("notebook.db"))
+        if not expected:
+            assert databases == []
+            return
+        path, = databases
+        with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            assert list(db.execute("SELECT id FROM sessions ORDER BY id")) == [(x,) for x in expected]
+            assert db.execute("SELECT count(*) FROM chunks_fts").fetchone()[0] == len(expected)
+        return path
+
     with subprocess.Popen(
         [
             str(binary), "--port", "0", "--access-binary", str(access_binary),
-            "--state", str(Path(state_directory.name) / "grants.json"),
+            "--state", str(runtime / "grants.json"),
+            *(["--session-atlas-binary", str(session_atlas)] if session_atlas else []),
         ],
         stdout=subprocess.PIPE,
         text=True,
@@ -58,6 +75,7 @@ def verify(binary, access_binary):
                 port, "search", {"query": "orchard", "session": reader_session["session"]}
             )
             assert status == 200 and ungranted["response"]["hits"] == []
+            projection()
             status, granted = request(port, "grant", {"session": owner_session["session"]})
             assert status == 200 and granted["granted"] == "note-a@r2" and not granted["already_active"]
             status, published = request(port, "publish", {"session": owner_session["session"]})
@@ -72,6 +90,14 @@ def verify(binary, access_binary):
                 {"source_id": "note-b", "revision_id": "r1"},
             ]
 
+            if session_atlas:
+                before = projection("pub-a2", "pub-b1")
+                status, winter = request(
+                    port, "search", {"query": "pruning", "session": owner_session["session"]}
+                )
+                assert status == 200 and [h["provenance_id"] for h in winter["response"]["hits"]] == ["pub-b1"]
+                assert projection("pub-a2", "pub-b1") == before
+
             status, reader = request(
                 port, "search", {"query": "orchard", "session": reader_session["session"]}
             )
@@ -79,6 +105,9 @@ def verify(binary, access_binary):
             assert [hit["source"] for hit in reader["response"]["hits"]] == [
                 {"source_id": "note-a", "revision_id": "r2"}
             ]
+            if session_atlas:
+                projection("pub-a2")
+                assert not before.exists()
             status, opened = request(
                 port,
                 "open",
@@ -93,6 +122,21 @@ def verify(binary, access_binary):
                 {"token": owner["token"], "index": 1, "session": reader_session["session"]},
             )
             assert denied == 409, "Reader B must not open Reader A's unshared search receipt"
+            if session_atlas:
+                assert request(port, "revoke", {"session": owner_session["session"]})[0] == 200
+                projection()
+                stale = {"token": reader["token"], "index": 0, "session": reader_session["session"]}
+                for action in ("open", "export"):
+                    assert request(port, action, stale)[0] == 409
+                search = {"query": "orchard", "session": reader_session["session"]}
+                status, empty = request(port, "search", search)
+                assert status == 200 and empty["response"]["hits"] == [] and empty["token"]
+                projection()
+                assert request(port, "grant", {"session": owner_session["session"]})[0] == 200
+                status, again = request(port, "search", search)
+                assert status == 200 and len(again["response"]["hits"]) == 1
+                projection("pub-a2")
+                print("PASS real Atlas FTS projection reuse, reader rotation, revoke, and regrant")
             print("PASS ID sessions, owner publication, grant-scoped search/open, and unshared denial")
         finally:
             app.terminate()
@@ -253,11 +297,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--access-binary", required=True, type=Path)
+    parser.add_argument("--session-atlas-binary", type=Path)
     parser.add_argument("--receipt", required=True, type=Path)
     args = parser.parse_args()
     if not args.binary.is_file() or not args.access_binary.is_file():
         parser.error("--binary and --access-binary must name executable files")
     verify(args.binary.resolve(), args.access_binary.resolve())
+    if args.session_atlas_binary:
+        verify(args.binary.resolve(), args.access_binary.resolve(), args.session_atlas_binary.resolve())
     verify_terminal_revocation(
         args.binary.resolve(), args.access_binary.resolve(), args.receipt.resolve()
     )

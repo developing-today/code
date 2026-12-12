@@ -20,6 +20,16 @@ In the browser, keep the Reader A ID session selected and choose **Create Reader
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
 
+## Search the sample notes with live ID grants and Atlas
+
+Start the same service with the ID access helper installed and the Atlas executable selected.
+
+```sh
+id-atlas-notes --port 18690 --session-atlas-binary /path/to/atlas-search
+```
+
+Use either host as above. The serial server keeps at most one temporary SQLite FTS database and one Atlas process. It indexes only published, current revisions allowed by ID for this reader. Repeated searches of the same visible content and scope reuse the index. A reader change replaces it at the next search. Publishing, granting or revoking discards it immediately. Empty scopes need no database. The Rust contract checks ranked candidates and rechecks access on open and export. Provider failure returns unavailable with no receipt. The next search can rebuild the index. This local example still uses sample notes and demo accounts.
+
 ## Export one revision
 
 After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.

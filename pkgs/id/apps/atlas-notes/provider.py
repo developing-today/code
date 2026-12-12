@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 import subprocess
+import tempfile
 import time
 
 SCHEMA = """
@@ -160,3 +161,35 @@ def running_atlas(binary, directory, documents):
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
+
+
+class SessionAtlas:
+    """One physical reader projection, owned by the serial HTTPServer."""
+
+    def __init__(self, binary, directory):
+        self.binary = binary
+        self.directory = directory
+        self.stack = contextlib.ExitStack()
+        self.key = None
+        self.client = None
+
+    def close(self):
+        self.key = self.client = None
+        self.stack.close()
+
+    def search(self, query, reader, generation, documents):
+        # Include exact visible content and permissions, even for an unchanged epoch.
+        key = json.dumps([reader, generation, documents], sort_keys=True)
+        if self.key != key:
+            self.close()
+            if not documents:
+                return []
+            with contextlib.ExitStack() as pending:
+                work = pending.enter_context(tempfile.TemporaryDirectory(dir=self.directory))
+                client = pending.enter_context(
+                    running_atlas(self.binary, Path(work), documents)
+                )
+                self.stack = pending.pop_all()
+                self.client = client
+                self.key = key
+        return self.client.search(query)
