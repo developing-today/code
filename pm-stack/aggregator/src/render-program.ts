@@ -607,7 +607,7 @@ function graphNodeActionsHtml(nodeRef: RefKey, context?: EpicGraphActionContext)
   const tier = drewItem ? "needs-drew" : "needs-orchestrator";
   const objectRef = tierItemObjectRef(item);
   const actions = context?.actionsByObject?.get(objectRef);
-  const state = cardState(actions);
+  const state = cardState(actions, Date.now(), item);
   const disabledReason =
     item.source === "watchdog" || context?.orchestrationState === "live"
       ? undefined
