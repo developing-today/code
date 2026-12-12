@@ -8,6 +8,7 @@ collection removes only its memberships, and merging tags preserves the union.
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import multiprocessing
 import tempfile
 from unittest.mock import patch
 from pathlib import Path
@@ -51,11 +52,54 @@ def verify_tag_merge(path):
     print("atlas shelf: atomic tag union and reopen passed")
 
 
+def edit_shelf_in_child(path, collection, tag, barrier):
+    shelf = Shelf(path)
+    barrier.wait(timeout=15)
+    shelf.add_to_collection("fixture", collection)
+    barrier.wait(timeout=15)
+    shelf.add_tag("fixture", tag)
+
+
+def verify_concurrent_processes(path):
+    shelf = Shelf(path)
+    for name in ("first", "second"):
+        shelf.create_collection(name, name)
+    shelf.save_citation("fixture", {"source_id": "synthetic", "revision_id": "r1"})
+
+    context = multiprocessing.get_context("spawn")
+    barrier = context.Barrier(2)
+    children = [
+        context.Process(target=edit_shelf_in_child, args=(path, name, f"tag-{name}", barrier))
+        for name in ("first", "second")
+    ]
+    started = []
+    try:
+        for child in children:
+            child.start()
+            started.append(child)
+        for child in children:
+            child.join(timeout=20)
+            assert child.exitcode == 0, f"shelf writer exit code: {child.exitcode}"
+    finally:
+        for child in started:
+            if child.is_alive():
+                child.terminate()
+                child.join(timeout=5)
+            child.close()
+
+    reopened = Shelf(path)
+    assert reopened.collections_for("fixture") == ["first", "second"]
+    assert reopened.tags_for("fixture") == ["tag-first", "tag-second"]
+    assert reopened.citation("fixture") == {"source_id": "synthetic", "revision_id": "r1"}
+    print("atlas shelf: independent process writes survived reopen")
+
+
 def main():
     if len(sys.argv) != 1:
         raise SystemExit("usage: verify_shelf.py")
     with tempfile.TemporaryDirectory(prefix="atlas-notes-shelf-") as directory:
         verify_tag_merge(Path(directory) / "tag-merge.json")
+        verify_concurrent_processes(Path(directory) / "concurrent-processes.json")
         path = Path(directory) / "shelf.json"
         shelf = Shelf(path)
         shelf.create_collection("reading", "Reading")

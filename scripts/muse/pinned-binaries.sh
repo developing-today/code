@@ -3,7 +3,8 @@
 # pinned-source table (scripts/muse/pinned-binaries.tsv, #18344 U5).
 #
 #   scripts/muse/pinned-binaries.sh [--table <path>] [--bin-dir <dir>]
-#                                    (--validate | --report | --stage)
+#                                    (--validate | --report [--stage-dir <dir>] |
+#                                     --stage --stage-dir <new-dir>)
 #
 # --validate checks the table's shape only: one exact first header row, unique
 # binary names, and for every pinned row a semver version, an https
@@ -13,28 +14,32 @@
 #
 # --report prints one census-readable line per binary:
 #   binary=<name> pin=<version|unpinned> running=<version|none>
-#   status=<match|drift|missing|unpinned>
-# Running versions come from executing the installed binary with the
-# row's version_args and taking the first X.Y.Z token of its output.
+#   status=<match|drift|missing|unpinned> pending=<version|none>
+#   pending_status=<not-checked|pin-match|mismatch|missing|unreadable|unpinned>
+# Running/pending versions come from executing the installed/staged
+# binary with the row's version_args and taking the first X.Y.Z token.
 # The report NEVER downloads, swaps, or restarts anything: it is the
-# read-only pin-vs-running leg the drift census (#14134 / #18344)
-# reads for the binaries the fleet keeper does not cover. Binaries
-# are looked up in --bin-dir when given, else on PATH.
+# read-only pin/running/pending leg the drift census (#14134 / #18344)
+# reads for the binaries the fleet keeper does not cover. Pass --stage-dir
+# to inspect a stage created by --stage; without it pending is not checked.
+# A pending pin-match reports the staged binary's version, not its artifact
+# checksum or provenance. Binaries are looked up in --bin-dir when given,
+# else on PATH.
 #
-# --stage --stage-dir <dir> downloads each pinned artifact, verifies its
-# SHA-256, and extracts binaries into a new directory. It never touches
-# installed binaries; the destination is published only after every
-# artifact succeeds and must not already exist.
+# --stage --stage-dir <new-dir> downloads each pinned artifact, verifies its
+# SHA-256 and reported version, and extracts binaries into a new directory.
+# It never touches installed binaries; the destination is published only
+# after every artifact succeeds and must not already exist.
 #
 # Command line: the options above, each at most once, in either
 # --opt value or --opt=value form; exactly one of --validate/--report/--stage;
-# --stage requires --stage-dir, which is forbidden otherwise; no positionals.
-# Checked before any subprocess
+# --stage requires --stage-dir; --report may use it to read an existing stage;
+# --validate forbids it; no positionals. Checked before any subprocess
 # (doc/agents/operator-script-argument-contract.md, #3352).
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Usage: pinned-binaries.sh [--table <path>] [--bin-dir <dir>] (--validate | --report | --stage --stage-dir <new-dir>)'
+  printf '%s\n' 'Usage: pinned-binaries.sh [--table <path>] [--bin-dir <dir>] (--validate | --report [--stage-dir <dir>] | --stage --stage-dir <new-dir>)'
 }
 die_usage() {
   echo "pinned-binaries: $1" >&2
@@ -111,10 +116,24 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$MODE" ] || die_usage "exactly one of --validate/--report/--stage is required"
 [ "$MODE" = stage ] && [ -z "$STAGE_DIR" ] && die_usage "--stage requires --stage-dir"
-[ "$MODE" != stage ] && [ -n "$STAGE_DIR" ] && die_usage "--stage-dir requires --stage"
+[ "$MODE" = validate ] && [ -n "$STAGE_DIR" ] && die_usage "--stage-dir is not used by --validate"
+if [ "$MODE" = report ] && [ -n "$STAGE_DIR" ] && [ ! -d "$STAGE_DIR" ]; then
+  echo "pinned-binaries: report stage directory not found: $STAGE_DIR" >&2
+  exit 1
+fi
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TABLE="${TABLE:-$SCRIPT_DIR/pinned-binaries.tsv}"
+if [ -z "$TABLE" ]; then
+  # Resolve the script file itself first (#24011): dirname of the
+  # invocation path anchors to a symlink's tree, so a symlinked
+  # invocation would read a decoy pin table beside the link.
+  # Explicit --table is unchanged. Fail closed if unresolvable.
+  _self="$(readlink -f -- "${BASH_SOURCE[0]}")" || _self=""
+  if [ -z "$_self" ] || [ ! -f "$_self" ]; then
+    echo "pinned-binaries: cannot resolve script path ${BASH_SOURCE[0]}" >&2
+    exit 1
+  fi
+  TABLE="$(dirname "$_self")/pinned-binaries.tsv"
+fi
 [ -f "$TABLE" ] || {
   echo "pinned-binaries: table not found: $TABLE" >&2
   exit 1
@@ -270,11 +289,14 @@ running_version() {
 }
 
 report() {
-  local binary version url sha256 format vargs extra running status pin
+  local binary version url sha256 format vargs extra running status pin pending pending_status staged_version
   while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
+    pending="none"
+    pending_status="not-checked"
     if [ "$version" = "-" ]; then
       pin="unpinned"
       status="unpinned"
+      pending_status="unpinned"
       running="$(running_version "$binary" "$vargs" || true)"
       [ -n "$running" ] || running="none"
     else
@@ -288,8 +310,26 @@ report() {
       else
         status="drift"
       fi
+      if [ -n "$STAGE_DIR" ]; then
+        if [ ! -x "$STAGE_DIR/$binary" ]; then
+          pending_status="missing"
+        else
+          staged_version="$(version_from_path "$STAGE_DIR/$binary" "$vargs" || true)"
+          if [ -z "$staged_version" ]; then
+            pending_status="unreadable"
+          else
+            pending="$staged_version"
+            if [ "$staged_version" = "$version" ]; then
+              pending_status="pin-match"
+            else
+              pending_status="mismatch"
+            fi
+          fi
+        fi
+      fi
     fi
-    printf 'binary=%s pin=%s running=%s status=%s\n' "$binary" "$pin" "$running" "$status"
+    printf 'binary=%s pin=%s running=%s status=%s pending=%s pending_status=%s\n' \
+      "$binary" "$pin" "$running" "$status" "$pending" "$pending_status"
   done < <(rows)
 }
 
@@ -302,11 +342,22 @@ stage() {
   }
   parent=$(dirname "$STAGE_DIR")
   mkdir -p "$parent"
-  STAGING_DIR=$(mktemp -d "$parent/.pinned-binaries-stage.XXXXXX")
+  # || STAGING_DIR="" keeps the guard reachable under set -e. An empty
+  # result must fail by name (#24180): derived paths would otherwise
+  # anchor at the filesystem root (/.pinned-binaries-download.*, /<bin>).
+  STAGING_DIR=$(mktemp -d "$parent/.pinned-binaries-stage.XXXXXX") || STAGING_DIR=""
+  if [ -z "$STAGING_DIR" ] || [ ! -d "$STAGING_DIR" ]; then
+    echo "pinned-binaries: mktemp -d failed creating the staging directory under $parent; refusing to stage through an empty path" >&2
+    return 1
+  fi
   trap 'rm -rf "${STAGING_DIR:-}"' EXIT
   while IFS=$'\t' read -r binary version url sha256 format vargs extra; do
     [ "$version" != "-" ] || continue
-    archive=$(mktemp "$STAGING_DIR/.pinned-binaries-download.XXXXXX")
+    archive=$(mktemp "$STAGING_DIR/.pinned-binaries-download.XXXXXX") || archive=""
+    if [ -z "$archive" ] || [ ! -f "$archive" ]; then
+      echo "pinned-binaries: mktemp failed creating the download temp file for $binary; refusing to download through an empty path" >&2
+      return 1
+    fi
     if ! curl --fail --silent --show-error --location --retry 4 --retry-delay 2 \
       -o "$archive" "$url"; then
       rm -f "$archive"

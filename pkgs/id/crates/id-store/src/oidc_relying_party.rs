@@ -80,7 +80,9 @@ impl OidcConfig {
     ///
     /// An empty field, or an endpoint, redirect URI or issuer that is
     /// not `https` (plain `http` is accepted only for a loopback host,
-    /// as RFC 8252 allows for native clients and tests).
+    /// as RFC 8252 allows for native clients and tests), or a fragment
+    /// in the authorization endpoint or the redirect URI (OAuth
+    /// redirect URIs must not contain one).
     pub fn validate(&self) -> Result<()> {
         if self.policy.client_id.is_empty() {
             bail!("OIDC client id is empty");
@@ -96,6 +98,9 @@ impl OidcConfig {
         }
         if self.authorization_endpoint.contains('#') {
             bail!("OIDC authorization endpoint must not contain a fragment");
+        }
+        if self.redirect_uri.contains('#') {
+            bail!("OIDC redirect URI must not contain a fragment");
         }
         Ok(())
     }
@@ -258,6 +263,27 @@ mod tests {
         let mut no_client = config();
         no_client.policy.client_id = String::new();
         assert!(no_client.validate().is_err());
+    }
+
+    #[test]
+    fn redirect_uri_must_not_carry_a_fragment() {
+        // #23865: the fragment rejection that already guards the
+        // authorization endpoint covers the redirect URI too — OAuth
+        // redirect URIs must not contain a fragment, and the value is
+        // registered and matched verbatim, never stripped.
+        let mut fragment = config();
+        fragment.redirect_uri =
+            "https://id.example/login/oidc/callback#section".to_owned();
+        let refused = fragment.validate().unwrap_err();
+        assert!(refused.to_string().contains("redirect URI"));
+        assert!(refused.to_string().contains("fragment"));
+
+        assert!(config().validate().is_ok());
+        let mut loopback = config();
+        loopback.redirect_uri = "http://127.0.0.1:8123/callback".to_owned();
+        assert!(loopback.validate().is_ok());
+        loopback.redirect_uri = "http://localhost/callback".to_owned();
+        assert!(loopback.validate().is_ok());
     }
 
     #[test]

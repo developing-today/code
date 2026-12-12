@@ -360,6 +360,7 @@ pub(crate) enum WorldCommand {
         /// Authenticated account for attribution of guest fuel during delivery.
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
+        attempt: Option<FormSubmissionAttempt>,
         reply: oneshot::Sender<Result<FormSubmissionStatus>>,
     },
     /// Admin: change the granted capability set.

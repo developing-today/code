@@ -252,14 +252,20 @@ if timeout 10 curl -sI https://cache.nixos.org/ 2>/dev/null | head -1 | grep -q 
   # boot load that was ~22s of the 97s run on 2026-11-04; parallel wall
   # time is the MAX of the three, and the averaged value is unchanged).
   NET_LAT=$(
-    LAT_TMP=$(mktemp -d)
-    for i in 1 2 3; do
-      (curl -s -o /dev/null -w "%{time_total}\n" --max-time 10 https://cache.nixos.org/ 2>/dev/null || echo "0") >"$LAT_TMP/$i" &
-    done
-    wait
-    cat "$LAT_TMP/1" "$LAT_TMP/2" "$LAT_TMP/3" 2>/dev/null | awk '$1>0{sum+=$1;n++} END{if(n>0)printf "%.3f", sum/n; else print "null"}'
-    rm -f "$LAT_TMP/1" "$LAT_TMP/2" "$LAT_TMP/3"
-    rmdir "$LAT_TMP" 2>/dev/null
+    LAT_TMP=$(mktemp -d) || LAT_TMP=""
+    if [ -z "$LAT_TMP" ]; then
+      # Empty LAT_TMP would write/remove /1 /2 /3 at the filesystem
+      # root; degrade to null latency instead (#24218).
+      echo "null"
+    else
+      for i in 1 2 3; do
+        (curl -s -o /dev/null -w "%{time_total}\n" --max-time 10 https://cache.nixos.org/ 2>/dev/null || echo "0") >"$LAT_TMP/$i" &
+      done
+      wait
+      cat "$LAT_TMP/1" "$LAT_TMP/2" "$LAT_TMP/3" 2>/dev/null | awk '$1>0{sum+=$1;n++} END{if(n>0)printf "%.3f", sum/n; else print "null"}'
+      rm -f "$LAT_TMP/1" "$LAT_TMP/2" "$LAT_TMP/3"
+      rmdir "$LAT_TMP" 2>/dev/null
+    fi
   )
 fi
 
@@ -361,22 +367,27 @@ if [ -x "$SS_DIR/install-sysstat-units.sh" ]; then
     # a counted failure — counting it kept FAILURES>=1 (and the boot
     # marker unwritten, so init-ensure re-spawned the full init on
     # every prelude) until the mirror happened to answer.
-    SS_TMP=$(mktemp)
-    timeout 600 "$SS_DIR/install-sysstat-units.sh" >>"$SS_TMP" 2>&1
-    SS_EXIT=$?
-    cat "$SS_TMP" >>"$LOG"
-    if [ "$SS_EXIT" -ne 0 ]; then
-      if grep -q "Could not get lock\|Unable to lock directory" "$SS_TMP"; then
-        echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init: sysstat restore DEFERRED (apt lock held by another process — not counted as a failure; detached retry queued)" >>"$LOG"
-        setsid nohup bash -c 'for i in 1 2 3 4 5 6; do sleep 300; if systemctl is-active --quiet sysstat-collector.service && systemctl is-active --quiet pidstat-collector.service; then exit 0; fi; /home/hatch/hatch-personal/scripts/sysstat/install-sysstat-units.sh >> /home/hatch/logs/init.log 2>&1 && exit 0; done' </dev/null >/dev/null 2>&1 &
-      elif [ "$SS_EXIT" -eq 124 ] || grep -q "Failed to fetch\|Some index files failed to download" "$SS_TMP"; then
-        echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init: sysstat restore DEFERRED (apt fetch stalled or failed — mirror/network weather, exit $SS_EXIT; not counted as a failure; detached retry queued)" >>"$LOG"
-        setsid nohup bash -c 'for i in 1 2 3 4 5 6; do sleep 300; if systemctl is-active --quiet sysstat-collector.service && systemctl is-active --quiet pidstat-collector.service; then exit 0; fi; /home/hatch/hatch-personal/scripts/sysstat/install-sysstat-units.sh >> /home/hatch/logs/init.log 2>&1 && exit 0; done' </dev/null >/dev/null 2>&1 &
-      else
-        FAILURES=$((FAILURES + 1))
+    SS_TMP=$(mktemp) || SS_TMP=""
+    if [ -z "$SS_TMP" ]; then
+      echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init: sysstat restore FAILED (mktemp could not create log temp file)" >>"$LOG"
+      FAILURES=$((FAILURES + 1))
+    else
+      timeout 600 "$SS_DIR/install-sysstat-units.sh" >>"$SS_TMP" 2>&1
+      SS_EXIT=$?
+      cat "$SS_TMP" >>"$LOG"
+      if [ "$SS_EXIT" -ne 0 ]; then
+        if grep -q "Could not get lock\|Unable to lock directory" "$SS_TMP"; then
+          echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init: sysstat restore DEFERRED (apt lock held by another process — not counted as a failure; detached retry queued)" >>"$LOG"
+          setsid nohup bash -c 'for i in 1 2 3 4 5 6; do sleep 300; if systemctl is-active --quiet sysstat-collector.service && systemctl is-active --quiet pidstat-collector.service; then exit 0; fi; /home/hatch/hatch-personal/scripts/sysstat/install-sysstat-units.sh >> /home/hatch/logs/init.log 2>&1 && exit 0; done' </dev/null >/dev/null 2>&1 &
+        elif [ "$SS_EXIT" -eq 124 ] || grep -q "Failed to fetch\|Some index files failed to download" "$SS_TMP"; then
+          echo "[$(date '+%Y-%m-%d %H:%M:%S %Z')] init: sysstat restore DEFERRED (apt fetch stalled or failed — mirror/network weather, exit $SS_EXIT; not counted as a failure; detached retry queued)" >>"$LOG"
+          setsid nohup bash -c 'for i in 1 2 3 4 5 6; do sleep 300; if systemctl is-active --quiet sysstat-collector.service && systemctl is-active --quiet pidstat-collector.service; then exit 0; fi; /home/hatch/hatch-personal/scripts/sysstat/install-sysstat-units.sh >> /home/hatch/logs/init.log 2>&1 && exit 0; done' </dev/null >/dev/null 2>&1 &
+        else
+          FAILURES=$((FAILURES + 1))
+        fi
       fi
+      rm -f "$SS_TMP"
     fi
-    rm -f "$SS_TMP"
   fi
 fi
 

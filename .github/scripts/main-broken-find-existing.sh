@@ -40,6 +40,23 @@ case "$RUN_ID" in
   exit 2
   ;;
 esac
+# Canonicalize RUN_ID (#23987): a zero-padded id ("043392267205", e.g.
+# a hand-typed workflow_dispatch input) passes the digits check but
+# its /actions/runs/<id> needle never appears in a body carrying the
+# canonical URL, so the helper would certify "no existing issue" and
+# the watcher would file a duplicate. Strip leading zeros; an
+# all-zero or absurdly long id is a usage error, never a needle.
+RUN_ID="${RUN_ID#"${RUN_ID%%[!0]*}"}"
+if [ -z "$RUN_ID" ] || [ "${#RUN_ID}" -gt 20 ]; then
+  echo "main-broken-find-existing: usage error: RUN_ID must be a positive run id of at most 20 digits" >&2
+  exit 2
+fi
+# BID is minted as 12 hex chars; bound it so an unbounded token
+# cannot become an unbounded regex needle (#23987).
+if [ "${#BID}" -gt 128 ]; then
+  echo "main-broken-find-existing: usage error: BID is too long (${#BID} chars, max 128)" >&2
+  exit 2
+fi
 case "$BID" in
 *[!A-Za-z0-9_-]*)
   echo "main-broken-find-existing: usage error: BID must be a single token, got: $BID" >&2
@@ -66,12 +83,18 @@ issues=$(gh issue list --repo "$GH_REPO" --state all --label main-broken \
   --limit 200 --json number,state,body)
 # A misshapen list must never read as "no existing issue" (#23828):
 # an entry whose state is not OPEN/CLOSED would silently never match
-# and the watcher would file a duplicate.
+# and the watcher would file a duplicate. Likewise a float/negative
+# .number would print a non-issue append target, duplicate numbers
+# make the match ambiguous, and body:false is not an empty body
+# (#23987).
 if ! printf '%s' "$issues" | jq -e \
-  'type == "array" and all(.[]; type == "object"
-     and (.number | type == "number")
+  'type == "array"
+     and (([.[].number] | unique | length) == length)
+     and all(.[]; type == "object"
+     and (.number | type == "number" and . == floor and . > 0
+          and . <= 9007199254740991)
      and (.state == "OPEN" or .state == "CLOSED")
-     and ((.body // "") | type == "string"))' >/dev/null; then
+     and (.body == null or (.body | type == "string")))' >/dev/null; then
   echo "main-broken-find-existing: issue list is misshapen; refusing to certify no existing issue" >&2
   exit 2
 fi
@@ -100,6 +123,8 @@ printf '%s' "$issues" | jq -r --arg bid "$BID" --arg run "/actions/runs/$RUN_ID"
     elif .state == "OPEN" and ((.body // "") | run_contains($run)) then 1
     elif .state == "CLOSED" and ((.body // "") | run_contains($run)) then 2
     else empty end;
+  # Equal ranks tie-break by smallest issue number (earliest filed),
+  # never by gh list order (#23987).
   [ .[] | {number, state, r: rank} ]
-  | sort_by(.r) | .[0] // empty
+  | sort_by([.r, .number]) | .[0] // empty
   | "\(.number)\t\(.state | ascii_downcase)"'

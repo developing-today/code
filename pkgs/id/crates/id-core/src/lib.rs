@@ -36,6 +36,7 @@ pub mod cap_area;
 pub mod connectivity;
 pub mod content_id;
 pub mod custody;
+pub mod deprecation_notice;
 pub mod discovery;
 pub mod discovery_search;
 pub mod durable_write;

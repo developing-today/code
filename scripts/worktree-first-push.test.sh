@@ -11,6 +11,14 @@
 # Oracle: a local bare remote. No network, no GitHub.
 set -euo pipefail
 
+# Caller-set git redirection variables would retarget every fixture
+# git call below at the caller's repository instead of the hermetic
+# temp fixture (#24162, the #23879 pattern). Explicit redirected-env
+# cases set GIT_DIR inline for the subprocess under test, so this
+# top-level unset does not affect them.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -19,7 +27,7 @@ git init -q "$tmp/seed"
 cd "$tmp/seed"
 git config user.email "worktree-first-push-test@example.invalid"
 git config user.name "worktree-first-push test"
-echo hi > file.txt
+echo hi >file.txt
 git add file.txt
 git commit -qm "seed commit"
 git init -q --bare -b main "$tmp/remote.git"

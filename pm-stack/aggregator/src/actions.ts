@@ -769,6 +769,11 @@ export class ActionsStore {
     return [...this.actions].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  async byClientToken(clientToken: string): Promise<DashAction | null> {
+    await this.load();
+    return this.actions.find((action) => action.clientToken === clientToken) ?? null;
+  }
+
   async forObject(objectRef: string): Promise<DashAction[]> {
     return (await this.all()).filter((a) => a.objectRef === objectRef);
   }

@@ -59,6 +59,12 @@ refresh has failed. A live process whose
 `bws` cannot run is _not_ serving, and health says so: not-loaded is a
 distinct, diagnosable state, not a 404. Clients key on this gate.
 
+One qualification since #23333: a broker that restarts with a complete
+last-good cache (below) restores the snapshot's `last_refresh` with the
+set, so it is serving the restored set while its first refresh runs. A
+watermark without the matching cache cannot establish serving — that
+case cold-starts exactly as above.
+
 ## Cache semantics: age and source
 
 A cache hit answers 200 immediately with `source: "cache"`, the value's
@@ -133,6 +139,29 @@ run, exit 2, with an error naming the variable, the value, and the minimum
 — because one interval costs a full vault refresh, and 0 would spin that
 loop with no sleep at all (measured at roughly 110 full refreshes per
 second).
+
+## The last-good cache and socket self-heal (#23333)
+
+The broker persists its last-good set to
+`~/.config/secrets-broker/cache/last-good-cache.json`
+(`SECRETS_BROKER_CACHE_FILE`; an override must be an absolute path): an
+owner-only, atomically written snapshot of the secret set, its projects
+and its `last_refresh`, ChaCha20-Poly1305 **sealed** under a key derived
+from the broker token — values are never written in the clear. A
+pre-sealing version-1 plaintext snapshot is still read once, for
+migration, and rewritten sealed on the next persist. The snapshot is
+re-persisted after a successful refresh, a read-through install and a
+put. At startup the broker restores it before the first refresh, so a
+restart serves the last-good set immediately instead of sitting at the
+503 gate until `bws` answers; a failed restore is logged and skipped,
+never fatal.
+
+The same durability fix watches the Unix socket this process bound: a
+seat supervisor that restarts the broker can unlink the socket file
+while the process still holds the listening socket, after which every
+socket health check fails against a healthy broker. A watchdog checks
+every 20 seconds and re-binds the file if it has disappeared; if a live
+broker owns the path by then, the watchdog stands down.
 
 ## The client chain: broker-first resolution
 

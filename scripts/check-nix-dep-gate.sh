@@ -94,7 +94,15 @@ pkgs/id | flake.nix | flake.lock | re-lock pkgs/id/flake.lock against the new in
 EOF
 }
 
-default_repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::check-nix-dep-gate: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+default_repo="$(cd "$(dirname "$script_path")/.." && pwd)"
 base="origin/main"
 head="HEAD"
 repo="$default_repo"
@@ -241,13 +249,19 @@ fi
 # GIT_DIR/GIT_WORK_TREE in the caller's environment would redirect
 # git away from the named --repo tree (#23878); strip redirection
 # variables, and --no-renames so a renamed-away input still lists its
-# old path instead of only the rename destination.
-changed="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
+# old path instead of only the rename destination. --name-status, not
+# --name-only: a companion file DELETED in the diff is not a hash
+# refresh (#23920) — its removed hash line would otherwise match the
+# hash-bearing-line grep below, and a deleted .lock companion would
+# count on "any change".
+changed_status="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
   -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
-  git -C "$repo" diff --no-renames --name-only "$base" "$head" -- 2>/dev/null)" || {
+  -u GIT_COMMON_DIR \
+  git -C "$repo" diff --no-renames --name-status "$base" "$head" -- 2>/dev/null)" || {
   echo "::error::Cannot compute diff $base..$head in $repo; failing closed (exit 2)." >&2
   exit 2
 }
+changed="$(printf '%s\n' "$changed_status" | cut -f2-)"
 
 violations=0
 checked=0
@@ -269,6 +283,11 @@ while IFS='|' read -r dir inputs companions hint; do
   for companion in $companions; do
     companion="$(echo "$companion" | tr -d '[:space:]')"
     [[ -z $companion ]] && continue
+    if printf '%s\n' "$changed_status" | grep -qxF "$(printf 'D\t%s' "$dir/$companion")"; then
+      # Deleted companion (#23920): removing the derivation/lockfile
+      # is the opposite of refreshing its pin — never a refresh.
+      continue
+    fi
     if printf '%s\n' "$changed" | grep -qxF "$dir/$companion"; then
       # A comment-only touch of the companion does not refresh the
       # pinned hash (#23878): the companion diff must change a
@@ -280,9 +299,16 @@ while IFS='|' read -r dir inputs companions hint; do
       fi
       companion_diff="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
         -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+        -u GIT_COMMON_DIR \
         git -C "$repo" diff --no-renames "$base" "$head" -- "$dir/$companion" 2>/dev/null)" || companion_diff=""
+      # Only an ADDED, non-comment hash-bearing line is a refresh
+      # (#24043): a removed hash line is a deleted pin, and a hash
+      # spelled in a comment leaves the real pin untouched — both
+      # certified as refreshes when '^[+-]' lines were grepped raw.
       if printf '%s\n' "$companion_diff" |
-        grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' |
+        grep -E '^\+' | grep -vE '^\+\+\+' |
+        sed -E 's/^\+[[:space:]]*//; s/[[:space:]]#.*$//; s#(^|[[:space:]])//.*$#\1#' |
+        grep -vE '^(#|//)' |
         grep -qE '[A-Za-z]*[Hh]ash[[:space:]]*[:=]|integrity[[:space:]]*[:=]|sha256-[A-Za-z0-9+/=]{20,}'; then
         companion_hit="$dir/$companion"
         break

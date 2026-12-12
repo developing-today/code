@@ -6,7 +6,7 @@ Two crates carry the world system as a library: `id-worlds` owns the runtime —
 
 ## id-worlds
 
-Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 185 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (494). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
+Purpose (from its `Cargo.toml`): "Worlds layer of the id crate: the world runtime, sessions, sandbox and cross-world authority (pkgs/id crate split step 5, #4408)". At 238 `.rs` files it is the second-largest crate in the workspace by file count, after `id-core` (584). It depends on `id-caps`, `id-core`, `id-directory`, `id-events`, `id-groups`, `id-store`, and `id-sync`.
 
 ### Public modules
 
@@ -52,7 +52,7 @@ The `lib.rs` doc header is stale in the same pattern as the facade's: it describ
 
 ### Public modules
 
-`abuse_terms`, `account_quota`, `admission_lock`, `agent_delegation`, `agent_majority`, `agent_quota_ledger`, `app_level`, `cap_agreement`, `cap_baseline`, `cap_class`, `cap_diff`, `cap_expr`, `cap_notice`, `cap_state`, `ceiling_audit`, `composition_purity`, `conformance_kit`, `creation_cap`, `declaration`, `governance`, `http_fetch_url`, `http_request`, `library_attach`, `library_gate`, `library_manifest`, `library_resolution`, `mcp_attach`, `mcp_bridge`, `mcp_gateway`, `mcp_policy`, `owner_review`, `parcel`, `platform_declaration`, `portal`, `preflight`, `query_cap`, `query_ceiling`, `role_config`, `shared_review`, `specialization`, `storage_needs`, `surface_host`, `task_delegation`, `transport_suitability`, `used_caps`, `work_surfaces`, `world_agents`, `world_caps`, `world_facts`, `world_limits`, `world_manifest`, `world_powers`, `world_scopes`, `ws_connect`.
+`abuse_terms`, `account_quota`, `admission_lock`, `agent_delegation`, `agent_majority`, `agent_quota_ledger`, `app_level`, `cap_agreement`, `cap_baseline`, `cap_class`, `cap_diff`, `cap_disclosure`, `cap_expr`, `cap_notice`, `cap_state`, `ceiling_audit`, `composition_purity`, `conformance_kit`, `constitution`, `creation_cap`, `declaration`, `governance`, `http_fetch_url`, `http_request`, `library_attach`, `library_gate`, `library_manifest`, `library_resolution`, `mcp_attach`, `mcp_bridge`, `mcp_gateway`, `mcp_policy`, `owner_review`, `parcel`, `platform_declaration`, `platform_performance`, `platform_performance_fixture`, `portal`, `preflight`, `query_cap`, `query_ceiling`, `query_policy`, `roc_cap_req`, `role_config`, `shared_review`, `specialization`, `storage_binding`, `storage_needs`, `surface_host`, `task_delegation`, `transport_suitability`, `used_caps`, `work_surfaces`, `world_agents`, `world_caps`, `world_facts`, `world_limits`, `world_manifest`, `world_powers`, `world_scopes`, `ws_connect`.
 
 The modules fall into families:
 

@@ -13,12 +13,34 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from meeting import calendar, local_text, plan
 from selection import (
     ACTION, CONTENT_TYPE, SELECTION_VERSION, DateSelection,
-    MEETING_PLANNER_HANDLER, create_meeting_draft,
+    MEETING_PLANNER_HANDLER, create_meeting_draft, resolve_handler,
 )
 
 
 ROUTE = "/meeting-planner"
 PORTABLE = ROUTE + "/selection.json"
+REVIEW = ROUTE + "/handoff"
+DRAFT = ROUTE + "/draft"
+SELECTION_ROUTES = (PORTABLE, REVIEW, DRAFT)
+MAX_SELECTION_FILE_BYTES = 4096
+
+
+def unique_json_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Date selection cannot contain duplicate JSON fields.")
+        result[key] = value
+    return result
+
+
+def read_selection_file(path):
+    """Read one UTF-8 date envelope, including at most 4 KiB of JSON and spacing."""
+    with Path(path).open("rb") as stream:
+        raw = stream.read(MAX_SELECTION_FILE_BYTES + 1)
+    if len(raw) > MAX_SELECTION_FILE_BYTES:
+        raise ValueError(f"Date selection file exceeds {MAX_SELECTION_FILE_BYTES} bytes")
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_fields)
 
 
 def defaults():
@@ -123,10 +145,33 @@ def selection_page(selection, resolution, draft, origin):
     return page(defaults(), "<section>" + content + download + cancel + "</section>")
 
 
+def handoff_review(selection, resolution, origin):
+    date = selection.selected_date.isoformat()
+    expiry = selection.expires_at.astimezone(UTC).isoformat()
+    portable_query = escape(urlencode({"date": date, "expires_at": expiry}), quote=True)
+    candidates = (resolution.recipient,) if resolution.recipient else resolution.candidates
+    choices = []
+    for candidate in candidates:
+        draft_query = escape(urlencode({
+            "date": date, "expires_at": expiry, "origin": origin, "recipient": candidate.id,
+        }), quote=True)
+        choices.append(f'<li>Destination: {escape(candidate.id)}. '
+                       f'<a href="{DRAFT}?{draft_query}">Open local draft</a></li>')
+    recipients = "<ul>" + "".join(choices) + "</ul>" if choices else "<p>No installed handler.</p>"
+    return page(defaults(), (
+        '<section><h2>Review date handoff</h2>'
+        f'<p>Selected date: {date}</p><p>Expires: {expiry}</p>'
+        '<p>Only the selected calendar date will prefill the draft.</p>'
+        + recipients
+        + f'<p><a href="{PORTABLE}?{portable_query}">Download date selection (JSON)</a></p>'
+        + f'<p><a href="{ROUTE}">Decline handoff</a></p></section>'
+    ))
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         request = urlsplit(self.path)
-        if request.path not in (ROUTE, ROUTE + "/event.ics", ROUTE + "/draft", PORTABLE):
+        if request.path not in (ROUTE, ROUTE + "/event.ics", *SELECTION_ROUTES):
             self.send_error(404)
             return
         values = defaults()
@@ -135,13 +180,13 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(request.query, keep_blank_values=True, max_num_fields=8)
             if request.path == PORTABLE:
                 allowed = {"date", "expires_at"}
-            elif request.path == ROUTE + "/draft":
+            elif request.path in (REVIEW, DRAFT):
                 allowed = {"date", "expires_at", "recipient", "origin"}
             else:
                 allowed = {*values, "offset"}
             if any(len(items) != 1 or key not in allowed for key, items in query.items()):
                 raise ValueError("Unrecognized or repeated meeting parameter.")
-            if request.path in (ROUTE + "/draft", PORTABLE):
+            if request.path in SELECTION_ROUTES:
                 if "date" not in query or "expires_at" not in query:
                     raise ValueError("Choose a date selection first.")
                 selection = {
@@ -154,6 +199,11 @@ class Handler(BaseHTTPRequestHandler):
                 if request.path == PORTABLE:
                     body = portable_json(selection).encode("utf-8")
                     mime, attachment = "application/json; charset=utf-8", "calendar-date-selection.json"
+                elif request.path == REVIEW:
+                    parsed = DateSelection.parse(selection)
+                    resolution = resolve_handler(parsed, [MEETING_PLANNER_HANDLER],
+                                                 query.get("recipient", [None])[0])
+                    body = handoff_review(parsed, resolution, query.get("origin", ["UTC"])[0])
                 else:
                     origin = query.get("origin", ["UTC"])[0]
                     resolution, draft = create_meeting_draft(
@@ -175,8 +225,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        if request.path == PORTABLE:
+        if request.path in SELECTION_ROUTES:
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.end_headers()
@@ -197,11 +248,14 @@ def main():
         if name == "calendar":
             command.add_argument("--offset", default="0", help="minutes from requested start as listed by plan")
     draft = modes.add_parser("draft", help="open a versioned date selection as a local draft")
-    draft.add_argument("--selection-file", required=True, help="JSON selection envelope")
+    draft.add_argument("--selection-file", required=True, help="UTF-8 JSON selection envelope, at most 4096 bytes")
     draft.add_argument("--recipient", help="explicit installed handler id when more than one matches")
     draft.add_argument("--from-zone", dest="origin", default="UTC", help="local zone used for the selected date")
     portable = modes.add_parser("portable", help="write a validated date selection to standard output")
-    portable.add_argument("--selection-file", required=True, help="JSON selection envelope")
+    portable.add_argument("--selection-file", required=True, help="UTF-8 JSON selection envelope, at most 4096 bytes")
+    review = modes.add_parser("review", help="preview a date handoff without starting a draft")
+    review.add_argument("--selection-file", required=True, help="UTF-8 JSON selection envelope, at most 4096 bytes")
+    review.add_argument("--recipient", help="explicit installed handler id")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
     args = parser.parse_args()
@@ -214,14 +268,30 @@ def main():
         return
     if args.mode == "portable":
         try:
-            output = portable_json(json.loads(Path(args.selection_file).read_text(encoding="utf-8")))
+            output = portable_json(read_selection_file(args.selection_file))
         except (OSError, ValueError) as error:
             parser.exit(2, f"{error}\n")
         sys.stdout.write(output)
         return
+    if args.mode == "review":
+        try:
+            selection = DateSelection.parse(read_selection_file(args.selection_file))
+            decision = resolve_handler(selection, [MEETING_PLANNER_HANDLER], args.recipient)
+        except (OSError, ValueError) as error:
+            parser.exit(2, f"{error}\n")
+        print(f"Selected date: {selection.selected_date.isoformat()}")
+        print(f"Expires: {selection.expires_at.astimezone(UTC).isoformat()}")
+        if decision.recipient is not None:
+            print(f"Destination: {decision.recipient.id}")
+        elif decision.candidates:
+            print("Choose one destination: " + ", ".join(item.id for item in decision.candidates))
+        else:
+            print("No installed handler; use the portable subcommand.")
+        print("Only the selected date is used to prefill a draft. No draft was opened.")
+        return
     if args.mode == "draft":
         try:
-            selection = json.loads(Path(args.selection_file).read_text())
+            selection = read_selection_file(args.selection_file)
             resolution, draft = create_meeting_draft(
                 selection, [MEETING_PLANNER_HANDLER], recipient=args.recipient, origin=args.origin)
         except (OSError, ValueError) as error:

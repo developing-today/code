@@ -70,6 +70,6 @@ jobs:
       - name: Install validator runtime dependency
         run: python -m pip install -r pkgs/lab-ops-hub/container/requirements.txt
 
-      - name: Run the #955 hardening suite
+      - name: "Run the #955 hardening suite"
         working-directory: pkgs/cf-container-hello
         run: npm test

@@ -1,4 +1,4 @@
-//! Native-redb oracle for the shared persistence helpers, not full ingest.
+//! Native-redb oracle for shared persistence helpers and selected ingest histories.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::{Arc, Mutex};
@@ -1062,4 +1062,177 @@ fn tenant_and_native_release_nested_waiting_chain_across_two_reopens() {
     let mut tenant = TenantEventStore::open_tenant(transport, limits(), 300).unwrap();
     verify_reopen(&mut native, &chain);
     verify_reopen(&mut tenant, &chain);
+}
+
+
+/// Both row backends must retain the same verified body even if a stored
+/// signed header arrives before its payload.
+#[test]
+fn tenant_and_native_keep_a_late_signed_view_body_after_reopen() {
+    fn retained<B: EventStoreStorage>(store: &EventStore<B>, id: &Hash) -> Option<Vec<u8>> {
+        store.db.with_read(|rows| rows.get("writer_set_bodies", id.as_bytes())).unwrap()
+    }
+
+    fn header_first<B: EventStoreStorage>(store: &mut EventStore<B>, signed: &Event) {
+        assert!(matches!(
+            store.ingest(&signed.bytes, 10).unwrap(),
+            Ingest::Accepted { id, .. } if id == signed.id
+        ));
+        assert!(store.event_applied(&signed.id).unwrap());
+        assert_eq!(retained(store, &signed.id), None);
+    }
+
+    fn retry<B: EventStoreStorage>(store: &mut EventStore<B>, signed: &Event, body: &[u8]) {
+        let replay = store.ingest_with_body(&signed.bytes, Some(body), 50).unwrap();
+        assert!(matches!(replay, Ingest::Duplicate { id, .. } if id == signed.id));
+        assert_eq!(retained(store, &signed.id).as_deref(), Some(body));
+        assert_eq!(store.event_by_id(&signed.id).unwrap().unwrap().bytes, signed.bytes);
+    }
+
+    let descriptor = crate::idset::ViewDescriptor {
+        view_id: Hash::digest(b"fixture view"),
+        owner: *SigningKey::from_bytes(&[73; 32]).verifying_key().as_bytes(),
+        set_ref: crate::idset::SetRef {
+            set_id: Hash::digest(b"fixture set"),
+            seq: 0,
+            head_hash: Hash::digest(b"fixture set head"),
+        },
+        config_hash: Hash::digest(b"fixture config"),
+        frontier: vec![],
+    };
+    let body = crate::idset::encode_view_body(&descriptor).unwrap();
+    let key = SigningKey::from_bytes(&[73; 32]);
+    let kind = event(crate::idset::VIEW_KIND, None).header.extensions;
+    let signed = sign(&key, 0, None, Some(&body), kind).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    let transport = SqliteEndpoint::new();
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+        header_first(&mut native, &signed);
+        header_first(&mut tenant, &signed);
+    }
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 20).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 20).unwrap();
+        retry(&mut native, &signed, &body);
+        retry(&mut tenant, &signed, &body);
+    }
+    let mut native = EventStore::open(dir.path(), limits(), 40).unwrap();
+    let mut tenant = TenantEventStore::open_tenant(transport, limits(), 40).unwrap();
+    assert_eq!(retained(&native, &signed.id).as_deref(), Some(body.as_slice()));
+    assert_eq!(retained(&tenant, &signed.id).as_deref(), Some(body.as_slice()));
+    retry(&mut native, &signed, &body);
+    retry(&mut tenant, &signed, &body);
+}
+
+/// Oracle: redb executes the two possible histories behind a lost reply.
+/// A committed parent already released its child. An aborted one must
+/// release it exactly once on retry, with the later first receipt.
+#[test]
+fn test_tenant_retry_after_ambiguous_parent_commit_matches_native_history() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Debug)]
+    struct Interrupt {
+        fault: LostCommit,
+        armed: Arc<AtomicBool>,
+    }
+
+    impl PipelineTransport for Interrupt {
+        fn pipeline(&self, body: &[u8]) -> Result<Vec<u8>, TursoError> {
+            if self.armed.load(Ordering::SeqCst) {
+                self.fault.pipeline(body)
+            } else {
+                self.fault.endpoint.pipeline(body)
+            }
+        }
+    }
+
+    fn retry<B: EventStoreStorage>(
+        store: &mut EventStore<B>,
+        parent: &Event,
+        child: &Event,
+        applied: bool,
+    ) {
+        store.check_invariants_backend().unwrap();
+        assert_eq!(store.event_applied(&child.id).unwrap(), applied);
+        assert_eq!(store.first_receipt(&parent.id).unwrap(), applied.then_some(200));
+        let outcome = store.ingest(&parent.bytes, 300).unwrap();
+        if applied {
+            assert!(matches!(outcome, Ingest::Duplicate { id, .. } if id == parent.id));
+        } else {
+            assert!(matches!(
+                outcome,
+                Ingest::Accepted { id, released } if id == parent.id && released == [child.id]
+            ));
+        }
+        for item in [parent, child] {
+            assert!(store.event_applied(&item.id).unwrap());
+            assert_eq!(store.event_by_id(&item.id).unwrap().unwrap().bytes, item.bytes);
+            assert!(matches!(
+                store.ingest(&item.bytes, 400).unwrap(),
+                Ingest::Duplicate { id, .. } if id == item.id
+            ));
+        }
+        let expected = if applied { 200 } else { 300 };
+        assert_eq!(store.first_receipt(&parent.id).unwrap(), Some(expected));
+        assert_eq!(store.first_receipt(&child.id).unwrap(), Some(100));
+        store.check_invariants_backend().unwrap();
+    }
+
+    let parent = event("parent", None);
+    let child = sign(
+        &SigningKey::from_bytes(&[73; 32]),
+        1,
+        Some(parent.id),
+        None,
+        parent.header.extensions.clone(),
+    )
+    .unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    for applied in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = SqliteEndpoint::new();
+        let armed = Arc::new(AtomicBool::new(false));
+        let transport = Interrupt {
+            fault: LostCommit {
+                endpoint: endpoint.clone(),
+                applied,
+                rollback_fails: true,
+            },
+            armed: Arc::clone(&armed),
+        };
+        {
+            let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+            let mut tenant = TenantEventStore::open_tenant(transport, limits(), 0).unwrap();
+            for result in [
+                native.ingest(&child.bytes, 100),
+                tenant.ingest(&child.bytes, 100),
+            ] {
+                assert!(matches!(result, Ok(Ingest::Waiting { id }) if id == child.id));
+            }
+            if applied {
+                assert!(matches!(
+                    native.ingest(&parent.bytes, 200).unwrap(),
+                    Ingest::Accepted { released, .. } if released == [child.id]
+                ));
+            }
+            armed.store(true, Ordering::SeqCst);
+            assert!(matches!(
+                tenant.ingest(&parent.bytes, 200),
+                Err(StoreError::Tenant(TursoError::Transport(message)))
+                    if message == "lost COMMIT response"
+            ));
+            assert!(matches!(
+                tenant.ingest(&parent.bytes, 250),
+                Err(StoreError::Unusable)
+            ));
+        }
+        let mut native = EventStore::open(dir.path(), limits(), 275).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(endpoint, limits(), 275).unwrap();
+        retry(&mut native, &parent, &child, applied);
+        retry(&mut tenant, &parent, &child, applied);
+    }
 }

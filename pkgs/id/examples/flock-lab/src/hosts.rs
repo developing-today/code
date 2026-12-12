@@ -86,6 +86,31 @@ impl Host {
         }
     }
 
+    /// Fill a prepared world in stable ID order before it becomes visible.
+    #[cfg(feature = "live")]
+    pub(super) fn load(&mut self, state: &State) {
+        assert_eq!(state.len(), self.count);
+        match &mut self.store {
+            Storage::Bevy(w) => {
+                for (id, mut p, mut v) in
+                    w.query::<(&Id, &mut Position, &mut Velocity)>().iter_mut(w)
+                {
+                    (*p, *v) = state[id.0];
+                }
+            }
+            Storage::Hecs(w) => {
+                for (id, p, v) in w.query_mut::<(&Id, &mut Position, &mut Velocity)>() {
+                    (*p, *v) = state[id.0];
+                }
+            }
+            Storage::Packed(pos, vel, _) => {
+                for ((p, v), &row) in pos.iter_mut().zip(vel).zip(state) {
+                    (*p, *v) = row;
+                }
+            }
+        }
+    }
+
     pub fn snapshot(&mut self) -> State {
         let mut state = vec![Default::default(); self.count];
         self.visit(|id, p, v| state[id] = (p, v));

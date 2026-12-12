@@ -411,6 +411,7 @@ mod tests {
                             "form": {
                                 "version": 1,
                                 "form_id": "session-form",
+                                "revision": 4,
                                 "title": "Profile",
                                 "fields": [{"kind":"text","id":"name","label":"Name","required":true,"max_length":32}],
                                 "actions": [
@@ -451,6 +452,7 @@ mod tests {
                     "kind": "form",
                     "version": 1,
                     "form_id": "session-form",
+                    "revision": 4,
                     "presentation_token": token,
                     "title": "Profile",
                     "fields": [{"kind":"text","id":"name","label":"Name","required":true,"max_length":32}],
@@ -465,7 +467,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_joined_form_result_frame_uses_session_auth_and_reaches_program() {
+    async fn lost_form_result_ack_retry_returns_one_recorded_response() {
         let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
         core.ledger.set_granted(BTreeSet::from([
             "form.present".to_owned(),
@@ -518,14 +520,55 @@ mod tests {
             "type": "form_result",
             "form_id": "session-form",
             "presentation_token": presentation_token,
+            "attempt_id": "attempt-0001",
+            "revision": 4,
             "action": "submit",
             "values": {"name": "Ada"},
         }))
         .await;
-        let ack = next_reply(&mut peer).await;
-        assert_eq!(ack["type"], "form_result_status");
-        assert_eq!(ack["ok"], true);
+        // The shell transport receives this status but the presenter loses it
+        // before it can settle the local attempt.
+        let _lost_ack = next_reply(&mut peer).await;
+        assert_eq!(results.lock().unwrap().len(), 1);
+        assert_eq!(results.lock().unwrap()[0]["attempt_id"], "attempt-0001");
+        assert_eq!(results.lock().unwrap()[0]["revision"], 4);
         assert_eq!(results.lock().unwrap()[0]["values"]["name"], "Ada");
+
+        // Simulate a lost acknowledgement: the presenter reloads and sends
+        // exactly the persisted attempt again. The host returns success from
+        // its durable receipt without delivering another form.result event.
+        peer.say(serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "attempt-0001",
+            "revision": 4,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }))
+        .await;
+        let retry = next_reply(&mut peer).await;
+        assert_eq!(retry["type"], "form_result_status");
+        assert_eq!(retry["ok"], true);
+        assert_eq!(retry["attempt_id"], "attempt-0001");
+        assert_eq!(retry["revision"], 4);
+        assert_eq!(results.lock().unwrap().len(), 1);
+
+        peer.say(serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "attempt-0001",
+            "revision": 5,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }))
+        .await;
+        let conflict = next_reply(&mut peer).await;
+        assert_eq!(conflict["type"], "form_result_status");
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["reason"], "attempt_id_conflict");
+        assert_eq!(results.lock().unwrap().len(), 1);
         peer.close().await;
     }
 

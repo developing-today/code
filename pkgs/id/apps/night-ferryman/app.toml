@@ -1,0 +1,21 @@
+[app]
+id = "night-ferryman"
+name = "Night Ferryman"
+version = "0.1.0"
+description = "Carry five people to high ground across moving currents. Time each landing and leave room for the return journey."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/night-ferryman"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/night-ferryman-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

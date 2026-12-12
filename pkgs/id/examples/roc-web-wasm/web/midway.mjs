@@ -2,7 +2,94 @@
 // responsible for the clock, physics, scores, and all move validation.
 const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
+const clubGame = (family,mode,name,hint,keys,caps=[]) =>
+  ({...game(name,hint,keys,caps),family,mode});
 export const midway = new Map([
+  ["morris-mill", clubGame("boards","Hotseat","Morris Mill",
+    "Take turns placing three stones each. Then select your stone and slide one step along a track. Three in a row wins.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Play"],["z","Cancel"]])],
+  ["pebble-sow", clubGame("boards","Hotseat","Pebble Sow",
+    "Select a pool in your row and sow its pebbles. Land in your bank to play again, or finish in an empty pool on your side to take the pebbles opposite.",
+    [["a","Left"],["d","Right"],["x","Sow"]])],
+  ["lantern-boxes", clubGame("boards","Hotseat","Lantern Boxes",
+    "Cycle through open edges and light one at a time. Close the fourth side of a square to claim it and play again. One edge can earn two lanterns.",
+    [["a","Prev"],["d","Next"],["x","Light"]])],
+  ["crown-crossing", clubGame("boards","Hotseat","Crown Crossing",
+    "Move the cursor to your pawn. Walk straight into an empty square or capture one step diagonally forward. Reach the far rank or block every rival pawn to win.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Walk"],["z","Take L"],["f","Take R"]])],
+  ["orchard-eights", clubGame("cards","Solo","Orchard Eights",
+    "Match the centre card by rank or active suit. Choose the next suit before playing a wild eight. Draw or pass only when blocked.",
+    [["a","Left"],["d","Right"],["w","Suit"],["x","Play"],["z","Draw"]])],
+  ["pyramid-sun", clubGame("cards","Solo","Pyramid Sun",
+    "Take free cards totalling 13. A king clears alone. Use the visible sun card as a partner or rotate the reserve. Finish in twelve turns.",
+    [["a","Left"],["d","Right"],["x","Pick"],["z","Use sun"],["w","Rotate"]])],
+  ["pairs-parlor", clubGame("cards","Hotseat","Pairs Parlor",
+    "Reveal two cards. Matching pairs score and earn another turn. After a miss, both players can study the cards before pressing Flip to hand over.",
+    [["a","Left"],["d","Right"],["w","Up"],["s","Down"],["x","Flip"]])],
+  ["crest-tricks", clubGame("cards","Solo","Crest Tricks",
+    "Play one card per trick. Follow suit whenever possible. Hearts are trump and aces are high. The winner leads next.",
+    [["a","Left"],["d","Right"],["x","Play"]])],
+  ["shutter-nine", clubGame("dice","Solo","Shutter Nine",
+    "Move along the shutters and pick open numbers that add up to the roll. Shut the set to roll again. Closing 7, 8 and 9 switches to one die.",
+    [["a","Left"],["d","Right"],["x","Pick"],["z","Shut"]])],
+  ["pig-picnic", clubGame("dice","Hotseat","Pig Picnic",
+    "Roll to grow your basket or pack it to score and pass the die. A one costs the basket and ends your turn. Reach 30 to pack automatically and win.",
+    [["x","Roll"],["z","Pack"]])],
+  ["summit-dice", clubGame("dice","Solo","Summit Dice",
+    "Choose the left or right die to climb its trail. Doubles climb twice. Spend a rope to use both dice on a split roll. Finished trails waste steps.",
+    [["a","Left"],["d","Right"],["x","Rope"]])],
+  ["fleet-five", clubGame("dice","Solo","Fleet Five",
+    "Hold dice to collect a ship (6), captain (5) and crew (4). The other two dice are cargo. Bank a complete ship early or take up to three rolls per voyage.",
+    [["a","Left"],["d","Right"],["x","Hold"],["z","Roll"],["b","Bank"]])],
+  ["velvet-twenty-one", clubGame("casino","Solo","Velvet Twenty-One",
+    "Start with 10 fictional chips. X deals for two chips, then hits. Z stands and D doubles on two cards. Finish ahead after five hands.",
+    [["x","Play"],["z","Stand"],["d","Double"]])],
+  ["moon-wheel", clubGame("casino","Solo","Moon Wheel",
+    "A/D cycles bet types. W/S selects a dozen, number, split or street. X spins for one fictional chip. Finish above six chips.",
+    [["a","Prev"],["d","Next"],["w","Pick +"],["s","Pick -"],["x","Spin"]])],
+  ["twin-banco", clubGame("casino","Solo","Twin Banco",
+    "Choose Player, Bank or Tie, then X deals for one fictional chip. Bank wins on six push Bank bets. Finish above six chips.",
+    [["a","Player"],["d","Bank"],["w","Tie"],["s","Stake"],["x","Deal"]])],
+  ["gilded-draw", clubGame("casino","Solo","Gilded Draw",
+    "X deals for one fictional chip. A/D moves, Z locks or frees the selected card, then X replaces the rest. Finish above five chips.",
+    [["a","Left"],["d","Right"],["z","Hold"],["x","Play"]])],
+  ["honey-run", clubGame("arcade","Solo","Honey Run",
+    "Fly to different flowers to grow your pollen chain. Avoid wasps and spent blooms, then meet the hive on the top rail to bank 10 honey before dusk.",
+    [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Hover"]], ["time.tick"])],
+  ["pinwheel-pier", clubGame("arcade","Solo","Pinwheel Pier",
+    "Nudge both marbles into pins for points. Pulse the flippers as the marbles reach the drain to earn two points each. Reach 16 before you run out of rounds.",
+    [["a","Left"],["s","Brake"],["d","Right"],["x","Flip"]], ["time.tick"])],
+  ["rain-diver", clubGame("arcade","Solo","Rain Diver",
+    "Collect updrafts and dive before the rising water seals the exit. A gust crosses three rows through solid grates. Keep one gust in reserve to land.",
+    [["a","Left"],["d","Right"],["s","Dive"],["w","Drift"],["x","Gust"]], ["time.tick"])],
+  ["paper-comet", clubGame("console","Solo","Paper Comet",
+    "Each move flies one column. Glide down one, dive down two or fold up one. A thermal lifts you two rows and a perch restores one fold. Reach each flag.",
+    [["w","Fold"],["d","Glide"],["s","Dive"]])],
+  ["crank-castle", clubGame("console","Simultaneous","Crank Castle",
+    "A and D wind for Amber, J and L for Blue. Queue X or M to catch your color's ring after the floor moves. Catch both to climb, and clear five floors before beat 45 ends.",
+    [["a","A Left"],["d","A Right"],["x","A Hook"],["j","B Left"],["l","B Right"],["m","B Hook"]], ["time.tick"])],
+  ["glimmer-otter", clubGame("console","Solo","Glimmer Otter",
+    "Move with WASD. Water costs air and arrows sweep you one more tile. Brace with X before moving to resist a current for one extra air. Surface on land and bring all three pearls to H.",
+    [["w","North"],["a","West"],["s","South"],["d","East"],["x","Brace"]])],
+  ["night-ferryman", game("Night Ferryman",
+    "Board one passenger per beat at P. Row against the current, then press X to land everyone at H. Rescue five before the river floods.",
+    [...arrows,["x","Ferry"],["z","Anchor"]], ["time.tick"])],
+  ["dockyard-dash", game("Dockyard Dash",
+    "W or I launches both tugs. Steer around pilings, pull the tow clear and cross the dock with your barge. A uses WASD and X, B uses IJKL and M.",
+    [["a","A ←"],["w","A go"],["s","A haul"],["d","A →"],["x","A burst"],
+     ["j","B ←"],["i","B go"],["k","B haul"],["l","B →"],["m","B burst"]], ["time.tick"])],
+  ["glass-orchard", game("Glass Orchard",
+    "Take turns drafting pairs. X takes the neighbor to the right, Z the one below. On diagonals use X for down-right or Z for down-left. Reserve both seats before play for paired moves.",
+    [...arrows,["x","Right"],["z","Down"],["p","Reserve seat"]], ["players"],["A · Amber","B · Blue"])],
+  ["delta-works", game("Delta Works",
+    "Fill both rings before water reaches the village tower. X digs brown ground or banks dark channels. S marks the dam. Move the cursor freely.",
+    [...arrows,["x","Work"],["z","Wait"]])],
+  ["tidal-abbey", game("Tidal Abbey",
+    "Look for a switch, collect the pearl and ring the bell in each room. Return to a checkpoint with Z. Escape before the tide rises.",
+    [...arrows,["x","Ring"],["z","Recall"]])],
+  ["cistern-keep", game("Cistern Keep",
+    "Keep all four districts supplied through 12 nights. Open or close gates with X, then press Z to end the day. Keep reserves for the last four dry nights.",
+    [...arrows,["x","Gate"],["z","Night"]])],
   ["switchback", game("Switchback",
     "W starts the run. Steer with A/D and stay in low gear for bends. Press X on JUMP to clear the next gap.",
     [["a","←"],["w","Go / fast"],["s","Slow"],["d","→"],["x","Jump"]], ["time.tick"])],
@@ -19,8 +106,13 @@ export const midway = new Map([
   ["faultline", game("Faultline",
     "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. Wait to let a rock pass.",
     [...arrows,["x","Wait"]])],
+  ["loomdeep", game("Loomdeep",
+    "Step one day or run to winter’s end. Edit the highlighted instruction with ↑/↓, or send 12 letters. To duel, join as P1 then P2 before starting. Both players order each advance.",
+    [["x","Day"],["z","+12"],["r","Run"],["c","Stop"],["t","Mode"],
+     ["a","←"],["d","→"],["w","Op +"],["s","Op −"],["p","Join"],
+     ["b","Build"],["f","Keep"],["h","Raid"],["g","Works"]], ["players","time.tick"],["Moss","Iris"])],
   ["emberhold", game("Emberhold",
-    "Survive 24 days. Shift workers with X. Mine east for ore, forge bars and build a wall before day 12. Stock coal for winter.",
+    "Survive 24 days. Shift workers with X. Mine east for ore, forge bars and build a wall before day 12. Stock coal for winter. A gold gem marks ore, C coal and + food. Watch for steam at !.",
     [...arrows,["x","Shift crew"],["f","Forge"],["b","Wall"],["h","Hothouse"],["p","Wait"]])],
   ["prism-quay", game("Prism Quay",
     "Route the beam from > to O in four harbors. Move the brackets to a mirror and flip it. Try flip, up, up, flip.",
@@ -68,7 +160,7 @@ export function watchControllers(surface, id, send) {
   function poll() {
     let pads;
     try { pads = navigator.getGamepads(); } catch { return; }
-    const state = gamepadEdges(pads,held,id === "lantern-karts");
+    const state = gamepadEdges(pads,held,id === "lantern-karts" || id === "dockyard-dash" || midway.get(id)?.mode === "Simultaneous");
     held = state.held;
     for (const key of state.events) send(key);
     frame = requestAnimationFrame(poll);
@@ -80,21 +172,26 @@ export function watchControllers(surface, id, send) {
 // Decorate the guest's text without reconstructing game state. Keep the
 // exact characters, including blanks, for screen readers and selection.
 const ranges = new Map([
-  ["faultline",[1,9]], ["switchback",[1,10]], ["emberhold",[2,8]],
+  ["night-ferryman",[1,9]], ["dockyard-dash",[2,17]], ["glass-orchard",[3,7]],
+  ["delta-works",[2,10]], ["tidal-abbey",[2,8]], ["cistern-keep",[2,5]],
+  ["loomdeep",[2,7]], ["faultline",[1,9]], ["switchback",[1,10]], ["emberhold",[2,8]],
   ["lantern-karts",[2,10]], ["drift-salvage",[1,11]], ["bellhop-peak",[2,14]],
   ["tide-lines",[3,7]], ["cairn",[2,6]], ["prism-quay",[1,7]],
 ]);
 export function highlightBoard(surface, id) {
   const pre = surface.querySelector(".plain-pre");
-  if (!pre || !ranges.has(id)) return;
-  const [start,end] = ranges.get(id);
+  if (!pre || !midway.has(id)) return;
+  const [start,end] = ranges.get(id) ?? [-1,-1];
   const duo = id === "tide-lines" || id === "cairn";
   const colors = new Map();
   for (const [tone, chars] of [
     ["ground",".:|="], ["water","~<>"], ["rock","#O!+"],
     ["reward","*MTH"], ["player","@[]^"],
     ...(duo ? [["player","X"],["secondary","O"]] : []),
-    ...(id === "lantern-karts" ? [["player","A"],["secondary","B"]] : []),
+    ...(["lantern-karts","glass-orchard","dockyard-dash"].includes(id) ? [["player","Aa"],["secondary","Bb"]] : []),
+    ...(id === "night-ferryman" ? [["reward","P"]] : []),
+    ...(id === "tidal-abbey" ? [["reward","B>"],["secondary","o"]] : []),
+    ...(id === "delta-works" ? [["reward","OV"],["water","S"]] : []),
     ...(id === "emberhold" ? [["reward","+OC"]] : []),
     ...(id === "prism-quay" ? [["reward","+"],["secondary","/\\O"]] : []),
   ]) for (const c of chars) colors.set(c,tone);

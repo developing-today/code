@@ -187,4 +187,18 @@ fi
 grep -q 'refusing to certify a partial scan' "$out" || { cat "$out" >&2; exit 1; }
 echo "pass: failed find refused, not a partial-scan pass"
 
+# Symlink anchor (#23949): invoking a symlinked copy with no seam env
+# must scan the script's own package tree (one small file), not the
+# decoy tree (empty scan).
+mkdir -p "$tmp/real/scripts" "$tmp/decoy/scripts"
+cp "$script" "$tmp/real/scripts/prod-lines-check.sh"
+printf 'pub fn f() {}\n' >"$tmp/real/lib.rs"
+ln -s "$tmp/real/scripts/prod-lines-check.sh" "$tmp/decoy/scripts/prod-lines-check.sh"
+if ! bash "$tmp/decoy/scripts/prod-lines-check.sh" >"$out" 2>&1; then
+  cat "$out" >&2
+  echo "symlinked invocation must scan the script tree" >&2
+  exit 1
+fi
+echo "pass: symlinked invocation scans the script tree, not the decoy tree"
+
 echo "prod-lines-check tests passed"

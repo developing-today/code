@@ -141,6 +141,39 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   assert.deepEqual([edge.object.from, edge.object.relation, edge.object.to], [reply.id, "reply", parent.id]);
   assert.deepEqual((await get({ node: parent.id, direction: "out" })).items, []);
 
+  // Oracle: room events form a forest. A thread page has exactly its
+  // immediate children, even when the parent has fallen off the timeline.
+  const add = async (text,replyTo)=>publish({room:"chat",text,replyTo,nonce:crypto.randomUUID()});
+  const nested=await add("Grandchild",reply.id);
+  const other=await add("Another topic");
+  const last=await add("Later reply",parent.id);
+  const topics=await get({room:"chat",topics:1});
+  assert.deepEqual(topics.items.map(x=>[x.id,x.hasReplies]),[[other.id,false],[parent.id,true]]);
+  const branch=await get({room:"chat",thread:parent.id,limit:1});
+  assert.equal(branch.parent.id,parent.id);
+  assert.deepEqual(branch.items.map(x=>x.id),[last.id]);
+  const earlier=await get({room:"chat",thread:parent.id,limit:1,before:branch.next});
+  assert.equal(earlier.next,null);
+  assert.deepEqual(earlier.items.map(x=>[x.id,x.hasReplies]),[[reply.id,true]]);
+  const sub=await get({room:"chat",thread:reply.id});
+  assert.equal(sub.parent.replyTo,parent.id);
+  assert.equal(sub.parent.text,undefined);
+  assert.deepEqual(sub.items.map(x=>x.id),[nested.id]);
+  const fresh=await get({room:"chat",after:latest.seq,limit:2});
+  assert.deepEqual(fresh.items.map(x=>x.id),[nested.id,other.id]);
+  assert.equal(fresh.next,fresh.items[1].seq);
+  const next=await get({room:"chat",after:fresh.next,limit:2});
+  assert.deepEqual(next.items.map(x=>x.id),[last.id]);
+  assert.equal(next.next,null);
+  assert.equal((await get({room:"chat",thread:parent.id,after:latest.seq})).items[0].id,last.id);
+  for (const [params,code] of [
+    [{room:"forum",thread:parent.id},404], [{room:"chat",thread:edge.id},404],
+    [{room:"chat",thread:parent.id,topics:1},400], [{room:"chat",thread:"abc"},400],
+    [{room:"chat",topics:0},400], [{room:"chat",after:1,before:2},400],
+    [{room:"chat",after:0},400], [{node:parent.id,topics:1},400],
+  ]) assert.equal((await mf.dispatchFetch(api+"?"+new URLSearchParams(params))).status,code);
+  assert.equal((await mf.dispatchFetch(api+"?room=chat&room=forum")).status,400);
+
   // Oracle: metadata and full packs share one ID. A corrupt transfer
   // cannot hydrate references. The successful retry round-trips byte for byte.
   const payload = Uint8Array.from({ length: 8193 }, (_, i) => i % 256);

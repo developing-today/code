@@ -33,7 +33,10 @@ def _object(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"duplicate receipt key: {key}")
+            # Boundary (#23973): never interpolate the raw key -- a
+            # newline-bearing key forges a verdict line and a
+            # surrogate key breaks encoding of the diagnostic.
+            raise ValueError("duplicate receipt key")
         result[key] = value
     return result
 
@@ -147,8 +150,11 @@ def read_receipt(path):
         raise ValueError("receipt path must be a regular file") from None
     if not stat.S_ISREG(mode):
         raise ValueError("receipt path must be a regular file")
-    with Path(text).open("rb") as stream:
-        return stream.read(MAX_BYTES + 1)
+    try:
+        with Path(text).open("rb") as stream:
+            return stream.read(MAX_BYTES + 1)
+    except OSError:
+        raise ValueError("receipt path must be a readable regular file") from None
 
 
 def main():

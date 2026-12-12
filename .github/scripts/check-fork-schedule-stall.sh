@@ -53,7 +53,7 @@ SEEN_NOW=0
 SEEN_MIN_SILENT_DAYS=0
 
 usage_error() {
-  echo "check-fork-schedule-stall: $1" >&2
+  printf 'check-fork-schedule-stall: %q\n' "$1" >&2
   echo "usage: check-fork-schedule-stall.sh --runs-json FILE [--now ISO8601] [--min-silent-days N]" >&2
   exit 2
 }
@@ -107,7 +107,7 @@ done
 
 [ -n "$RUNS_JSON" ] || usage_error "--runs-json is required"
 [ -f "$RUNS_JSON" ] && [ -r "$RUNS_JSON" ] || {
-  echo "check-fork-schedule-stall: cannot read $RUNS_JSON (not a regular file)" >&2
+  printf 'check-fork-schedule-stall: cannot read %q (not a regular file)\n' "$RUNS_JSON" >&2
   exit 1
 }
 case "$MIN_SILENT_DAYS" in
@@ -133,14 +133,25 @@ def parse_ts(s):
 try:
     now = parse_ts(now_arg) if now_arg else datetime.now(timezone.utc)
 except Exception as exc:
-    print(f"check-fork-schedule-stall: invalid --now value: {exc}", file=sys.stderr)
+    print(f"check-fork-schedule-stall: invalid --now value: {exc!r}", file=sys.stderr)
     sys.exit(2)
+
+def _no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.load, so a run saying
+    # "event":"workflow_dispatch","event":"schedule" would certify
+    # health the document does not unambiguously state (#23979).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in runs JSON")
+        obj[key] = value
+    return obj
 
 try:
     with open(path, encoding="utf-8") as fh:
-        doc = json.load(fh)
+        doc = json.load(fh, object_pairs_hook=_no_duplicate_keys)
 except Exception as exc:
-    print(f"check-fork-schedule-stall: cannot parse {path}: {exc}", file=sys.stderr)
+    print(f"check-fork-schedule-stall: cannot parse {path!r}: {exc!r}", file=sys.stderr)
     sys.exit(1)
 
 runs = doc.get("workflow_runs", doc) if isinstance(doc, dict) else doc

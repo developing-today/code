@@ -47,6 +47,11 @@ export class Catalog {
     this.rows(`CREATE TABLE IF NOT EXISTS counters (
       id TEXT PRIMARY KEY, featured INTEGER, downloads INTEGER NOT NULL DEFAULT 0,
       peak INTEGER NOT NULL DEFAULT 0, shardPeak INTEGER NOT NULL DEFAULT 0)`);
+    // Version pins are private to a publisher. Store no package bytes,
+    // player state, room addresses or guest history in a bookmark.
+    this.rows(`CREATE TABLE IF NOT EXISTS library (
+      actor TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
+      digest TEXT, PRIMARY KEY(actor, id))`);
     // Keep one record per distinct user and title for lifetime counts.
     // A leave clears only the current lease. Refreshes never append events.
     this.rows(`CREATE TABLE IF NOT EXISTS visits (
@@ -105,6 +110,9 @@ export class Catalog {
       actor: actor.guest ? { id: actor.id, guest: true, admin: false } : { id: actor.id, admin: actor.admin === true }, namespaces,
       groups: Array.from(groups, ([namespace, members]) => ({ namespace, members })),
       aliases: Object.fromEntries(aliases), listings,
+      library: actor.guest ? [] : this.rows(
+        "SELECT id,version,digest FROM library WHERE actor=? ORDER BY id", actor.id
+      ).filter(row=>available.has(row.id) && !hidden.has(row.id)),
     };
   }
 
@@ -177,6 +185,24 @@ export class Catalog {
     checkActor(actor);
     requireValue(!actor.guest, "Sign in to change the catalog.", 403);
     const { op, id, namespace, member, featured, shard } = command ?? {};
+    if (op === "bookmark") {
+      requireValue(typeof command.saved === "boolean", "Choose whether to save this release.");
+      requireValue(command.owner === actor.id, "Your account changed. Reload the store.", 409);
+      const listing = this.lookup(id);
+      requireValue(!this.one("SELECT id FROM hidden_releases WHERE id=?",id), "Listing unavailable.",404);
+      if (!command.saved) {
+        this.rows("DELETE FROM library WHERE actor=? AND id=?", actor.id, id);
+        return {id, saved:false};
+      }
+      const version = listing.version ?? "";
+      const digest = this.seeds.has(id) ? null : this.one("SELECT sha256 FROM releases WHERE id=?",id).sha256;
+      requireValue(version === command.version && digest === command.digest,
+        "The release changed. Refresh to review the current version.", 409);
+      this.rows(`INSERT INTO library(actor,id,version,digest) VALUES (?,?,?,?)
+        ON CONFLICT(actor,id) DO UPDATE SET version=excluded.version,digest=excluded.digest`,
+        actor.id, id, version, digest);
+      return {id, saved:true, version, digest};
+    }
     if (op === "publish") return this.publish(actor, command);
     if (["grant", "revoke", "feature", "alias", "hide"].includes(op)) {
       requireValue(actor.admin === true, "Administrator required.", 403);
@@ -219,6 +245,8 @@ export class Catalog {
       return { id };
     }
     requireValue(op === "ping" || op === "leave", "Unknown catalog command.");
+    if (command.owner !== undefined)
+      requireValue(command.owner === actor.id, "Your account changed. End this session to refresh.", 409);
     const listing = this.lookup(id);
     requireValue(!this.one("SELECT id FROM hidden_releases WHERE id=?",id), "Listing unavailable.",404);
     requireValue(Number.isSafeInteger(shard) && shard >= 1 && shard <= listing.shards, "Invalid shard.");

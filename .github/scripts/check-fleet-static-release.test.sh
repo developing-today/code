@@ -74,7 +74,6 @@ cp "$SCRIPT_DIR/doc/fleet-schedule-registry.md" "$FIX/doc/"
 rm "$FIX/scripts/muse/fleet-binary-keeper.sh"
 expect_leg_failure "keeper missing" "required file missing: scripts/muse/fleet-binary-keeper.sh"
 
-
 # Argument contract: empty/extra/non-directory/option-like ROOT is a
 # usage error (exit 2), never a silent default or an ignored argument.
 expect_usage_error() { # expect_usage_error <label> [args...]
@@ -147,6 +146,17 @@ if bash "$CHECK" "$FIX" >/dev/null 2>&1; then
   echo "ok: restored contents-only grant passes"
 else
   note_fail "restored contents-only grant should pass"
+fi
+
+# Symlink anchor (#23967): invoking a symlinked copy with no ROOT must
+# check the script's own fixture tree, not the decoy tree.
+mkdir -p "$FIX/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$CHECK" "$FIX/.github/scripts/check-fleet-static-release.sh"
+ln -s "$FIX/.github/scripts/check-fleet-static-release.sh" "$TMP/decoy/.github/scripts/check-fleet-static-release.sh"
+if bash "$TMP/decoy/.github/scripts/check-fleet-static-release.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
 fi
 
 if [ "$failures" -ne 0 ]; then

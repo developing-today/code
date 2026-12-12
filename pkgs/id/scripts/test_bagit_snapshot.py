@@ -1,9 +1,11 @@
 """Independent manifest checks for the ID snapshot BagIt wrapper (#22177)."""
 
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from bagit_snapshot import write_bag
 
@@ -116,6 +118,43 @@ class SnapshotBagTest(unittest.TestCase):
             root = Path(directory)
             with self.assertRaises(ValueError):
                 write_bag(root, root / "bag")
+            self.assertFalse((root / "bag").exists())
+
+
+    def test_newline_fifo_and_unreadable_snapshot_fail_closed(self):
+        # Boundary (#23964): newline paths cannot forge a CLI verdict
+        # line, FIFO inputs (direct or via symlink) are refused
+        # without blocking, and open/write OSErrors surface as the
+        # module ValueError with no partial bag left behind.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "snapshot"
+            source.write_bytes(b"payload")
+            for snapshot, destination in (
+                (root / "missing\nbagit_snapshot.py: forged ok", root / "bag"),
+                (source, root / "bag\rforged"),
+            ):
+                with self.assertRaises(ValueError) as caught:
+                    write_bag(snapshot, destination)
+                self.assertNotIn("\n", str(caught.exception))
+                self.assertNotIn("\r", str(caught.exception))
+            self.assertFalse((root / "bag").exists())
+            if hasattr(os, "mkfifo"):
+                fifo = root / "fifo"
+                os.mkfifo(fifo)
+                link = root / "fifo-link"
+                link.symlink_to(fifo)
+                for snapshot in (fifo, link):
+                    with self.assertRaisesRegex(ValueError, "expected a snapshot file"):
+                        write_bag(snapshot, root / "bag")
+                self.assertFalse((root / "bag").exists())
+            with patch.object(Path, "open", side_effect=PermissionError("denied")):
+                with self.assertRaisesRegex(ValueError, "expected a readable snapshot file"):
+                    write_bag(source, root / "bag")
+            self.assertFalse((root / "bag").exists())
+            with patch.object(Path, "write_bytes", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(ValueError, "expected a writable destination"):
+                    write_bag(source, root / "bag")
             self.assertFalse((root / "bag").exists())
 
 

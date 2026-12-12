@@ -58,8 +58,17 @@ def _run(command, data):
         raise ValueError("native policy signing or verification failed") from error
 
 
+def _require_collection(collection, methods):
+    if not all(callable(getattr(collection, m, None)) for m in methods):
+        raise ValueError("expected a collection with " + "/".join(methods))
+
+
 def sign(collection, key, owner, expires, signer, key_file):
     """The Rust signer checks the key and signs the verified descriptor address."""
+    _require_collection(
+        collection, ("objects", "read", "stage", "check_sizes", "publish", "insert"))
+    if not hasattr(collection, "bucket") or not hasattr(collection, "db"):
+        raise ValueError("expected a collection with bucket/db")
     _owner(owner)
     _expiry(expires, time.time())
     signer, key_file = _path(signer, "signer"), _path(key_file, "key file")
@@ -110,6 +119,7 @@ def _binding(record, content, owner, now):
 
 def lookup(collection, owner, pin, name, verifier):
     """Never search for a replacement pin or fall back to another owner."""
+    _require_collection(collection, ("objects", "read"))
     _owner(owner)
     verifier = _path(verifier, "verifier")
     objects = collection.objects()

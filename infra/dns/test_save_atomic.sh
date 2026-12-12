@@ -25,6 +25,7 @@ cat >"$work/bin/sops" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 mode="$1"; file="$2"
+if [ -n "${STUB_SOPS_LOG:-}" ]; then printf '%s %s\n' "$mode" "$file" >>"$STUB_SOPS_LOG"; fi
 case "$mode" in
   -d) cat "$file" ;;
   -e)
@@ -75,6 +76,33 @@ check "succeeding sops -e exits 0" test $? -eq 0
 check "new ciphertext installed" cmp -s "$work/dns/terraform.tfstate.enc" "$work/dns/terraform.tfstate"
 check "lock cleaned up on success" test ! -e "$work/dns/.lock"
 
+# Scenario 4: mktemp exits 0 printing nothing (empty shim). save.sh must
+# fail closed with a named mktemp error before sops -e runs, leaving the
+# .enc byte-identical and the lock cleaned up (#24214).
+printf '{"lineage":"L1","serial":3}\n' >"$work/dns/terraform.tfstate"
+enc_before="$(sha256sum "$work/dns/terraform.tfstate.enc" | cut -d' ' -f1)"
+mkdir -p "$work/emptybin"
+printf '#!/bin/sh\nexit 0\n' >"$work/emptybin/mktemp"
+chmod +x "$work/emptybin/mktemp"
+: >"$work/sops.log"
+PATH="$work/emptybin:$PATH" STUB_SOPS_LOG="$work/sops.log" "$work/dns/save.sh" >"$work/empty.log" 2>&1
+check "empty mktemp exits non-zero" test $? -ne 0
+check "empty mktemp error names mktemp" grep -q 'mktemp failed to create temporary encrypted state file' "$work/empty.log"
+check "empty mktemp leaves .enc byte-identical" test "$(sha256sum "$work/dns/terraform.tfstate.enc" | cut -d' ' -f1)" = "$enc_before"
+check "empty mktemp never invokes sops -e" test -z "$(grep '^-e ' "$work/sops.log" || true)"
+check "lock cleaned up on empty mktemp" test ! -e "$work/dns/.lock"
+
+# Scenario 5: same empty shim against talos save-secrets.sh (#24214).
+mkdir -p "$work/talos/secrets"
+cp "$here/../talos/01b.us/save-secrets.sh" "$work/talos/save-secrets.sh"
+printf 'secret-value\n' >"$work/talos/secrets/key"
+printf 'previous-ciphertext\n' >"$work/talos/secrets.enc"
+enc_before="$(sha256sum "$work/talos/secrets.enc" | cut -d' ' -f1)"
+(cd "$work/talos" && PATH="$work/emptybin:$PATH" bash save-secrets.sh) >"$work/talos-empty.log" 2>&1
+check "talos empty mktemp exits non-zero" test $? -ne 0
+check "talos empty mktemp error names mktemp" grep -q 'save-secrets: mktemp failed to create temporary files' "$work/talos-empty.log"
+check "talos empty mktemp leaves secrets.enc byte-identical" test "$(sha256sum "$work/talos/secrets.enc" | cut -d' ' -f1)" = "$enc_before"
+
 if [ "$fail" -ne 0 ]; then
   echo "--- fast.log ---" >&2
   cat "$work/fast.log" >&2
@@ -82,6 +110,8 @@ if [ "$fail" -ne 0 ]; then
   cat "$work/fail.log" >&2
   echo "--- ok.log ---" >&2
   cat "$work/ok.log" >&2
+  cat "$work/empty.log" >&2
+  cat "$work/talos-empty.log" >&2
   exit 1
 fi
 echo "all save.sh atomicity checks passed"

@@ -70,6 +70,33 @@ pub enum SyncState {
     Synchronized,
 }
 
+/// Volatile counters for outbound range connections on this journal handle.
+///
+/// The dialer samples Iroh's connection-wide UDP payload counters just
+/// before closing each exchange that returned, including errors and clean
+/// probes. This includes handshake and retransmission traffic on those
+/// connections, not failed dials, aborted futures, teardown, IP/UDP headers,
+/// relay overhead, inbound sessions or any separate content transport.
+/// Counters saturate and restart from zero on reopen. They are diagnostics,
+/// never confirmation of delivery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct JournalTraffic {
+    /// Number of sampled connections.
+    pub connections: u64,
+    /// Outgoing bytes observed by the dialer's QUIC stack.
+    pub sent_bytes: u64,
+    /// Incoming bytes observed by the dialer's QUIC stack.
+    pub received_bytes: u64,
+}
+
+impl JournalTraffic {
+    fn record(&mut self, sent: u64, received: u64) {
+        self.connections = self.connections.saturating_add(1);
+        self.sent_bytes = self.sent_bytes.saturating_add(sent);
+        self.received_bytes = self.received_bytes.saturating_add(received);
+    }
+}
+
 /// What one [`ClientJournal::reconnect_sync`] call did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncReport {
@@ -122,6 +149,7 @@ pub struct ClientJournal {
     events: Arc<Mutex<LocalEvents>>,
     /// Bumped by every save and every session start.
     clock: Mutex<Confirmations>,
+    traffic: Mutex<JournalTraffic>,
     pub(crate) supervisor: Mutex<()>,
     exchange: Mutex<()>,
     /// The journal's directory, measured against `budget` before a save.
@@ -172,7 +200,24 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::dir_bytes;
+    use super::{JournalTraffic, dir_bytes};
+
+    /// Oracle: direction-specific sums, saturating independently.
+    #[test]
+    fn test_traffic_counts_each_sample_without_wrapping() {
+        let mut total = JournalTraffic::default();
+        total.record(12, 5);
+        total.record(7, 10);
+        assert_eq!(
+            (total.connections, total.sent_bytes, total.received_bytes),
+            (2, 19, 15)
+        );
+        total.record(u64::MAX, 3);
+        assert_eq!(total.sent_bytes, u64::MAX);
+        assert_eq!(total.received_bytes, 18);
+        total.record(1, u64::MAX);
+        assert_eq!(total.received_bytes, u64::MAX);
+    }
 
     #[cfg(unix)]
     #[test]
@@ -285,11 +330,18 @@ impl ClientJournal {
         Ok(Self {
             events: Arc::new(Mutex::new(LocalEvents::open(dir, key)?)),
             clock: Mutex::new(Confirmations::default()),
+            traffic: Mutex::new(JournalTraffic::default()),
             supervisor: Mutex::new(()),
             exchange: Mutex::new(()),
             dir: dir.to_path_buf(),
             budget,
         })
+    }
+
+    /// Read a consistent snapshot across all probe and reconnect attempts.
+    /// See [`JournalTraffic`] for scope and exclusions.
+    pub async fn traffic(&self) -> JournalTraffic {
+        *self.traffic.lock().await
     }
 
     /// The journal's store, for the shell's read paths and for serving
@@ -575,7 +627,12 @@ impl ClientJournal {
                 gate,
             )
             .await;
+            let stats = conn.stats();
             conn.close(0_u32.into(), b"done");
+            self.traffic
+                .lock()
+                .await
+                .record(stats.udp_tx.bytes, stats.udp_rx.bytes);
             let outcome = result?;
             report.sessions += 1;
             report.sent += outcome.sent;

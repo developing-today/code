@@ -1,0 +1,21 @@
+[app]
+id = "basalt-borough"
+name = "Basalt Borough"
+version = "0.1.0"
+description = "A browser preview of a three-level settlement. Queue stair projects, spend two basalt blocks and reach the deep chamber."
+
+[program]
+kind = "roc-web-wasm"
+source = "web/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/basalt-borough"
+
+[platforms]
+supported = ["roc-web-wasm"]
+default_surface = "text"
+line_mode = false
+wasm_bundle = "web/basalt-borough-web.wasm"
+purity = "pure"
+permissions = []

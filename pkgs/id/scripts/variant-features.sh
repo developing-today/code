@@ -8,9 +8,19 @@
 #                      build WITH cargo defaults on, e.g. a bare
 #                      `cargo build --features ...`).
 #
-# Output: a comma-separated feature list on stdout (no trailing newline
-# on the value, one terminating newline), suitable for
-# `--features "$(variant-features.sh web)"`.
+# Output: a comma-separated feature list on stdout (one terminating
+# newline). With --minus-defaults the output MAY BE EMPTY (lib: its
+# features equal the root defaults, #24074) — empty is success, not an
+# error. Callers must therefore guard before passing --features,
+# following scripts/build.sh, instead of interpolating blindly
+# (`--features ""` is not the lib build):
+#
+#   feature_flags="$(variant-features.sh "$variant" --minus-defaults)"
+#   if [[ -n "$feature_flags" ]]; then
+#     cargo build --features "$feature_flags"
+#   else
+#     cargo build
+#   fi
 #
 # Operator-script argument contract (#3352 / #10567): the whole command
 # line is declared above; anything else is a usage error before any file
@@ -38,7 +48,15 @@ if [[ $# -eq 2 ]]; then
   minus_defaults=true
 fi
 
-here="$(cd "$(dirname "$0")" && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "$0")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "Error: cannot resolve script path: $0" >&2
+  exit 1
+fi
+here="$(cd "$(dirname "$script_path")" && pwd)"
 source_file="$here/../composition/variants.toml"
 if [[ ! -f $source_file || -L $source_file ]]; then
   echo "Error: profile source not found or not a regular file: $source_file" >&2

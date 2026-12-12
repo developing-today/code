@@ -112,6 +112,29 @@ async function readAllBytes(body: ReadableStream): Promise<Uint8Array> {
   return new Uint8Array(buf);
 }
 
+// An export cannot trust a HEAD size, nor buffer a maliciously long
+// stream before applying its limit. Copy into one capped GET-sized
+// buffer, discarding a replica whose actual length disagrees.
+async function readCappedBody(body: ReadableStream<Uint8Array>, size: number): Promise<Uint8Array | null> {
+  const bytes = new Uint8Array(size);
+  const reader = body.getReader();
+  let offset = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return offset === size ? bytes : null;
+      if (value.length > size - offset) {
+        await reader.cancel();
+        return null;
+      }
+      bytes.set(value, offset);
+      offset += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function readJson(bucket: R2BucketLike, key: string): Promise<Record<string, unknown> | null> {
   const found = await bucket.get(key);
   if (!found) return null;
@@ -241,20 +264,42 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   }
 
   async read(contentId: string, capability: ObjectReadCapability, opts?: { now?: string }): Promise<ReadResult> {
+    return this.readVerified(contentId, capability, opts?.now ?? new Date().toISOString());
+  }
+
+  // Separate from read(): callers can require a reader that enforces
+  // the byte ceiling during I/O. A plain adapter may ignore extra opts.
+  async readBounded(contentId: string, capability: ObjectReadCapability, maxBytes: number): Promise<ReadResult> {
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
+      throw new FailClosed(400, "invalid_read_limit", "expected a non-negative byte limit");
+    }
+    return this.readVerified(contentId, capability, new Date().toISOString(), maxBytes);
+  }
+
+  private async readVerified(
+    contentId: string, capability: ObjectReadCapability, now: string, maxBytes?: number,
+  ): Promise<ReadResult> {
     const id = parseContentId(contentId);
     await verifyReadCapability(
       this.capabilityKey,
       id,
       this.partition,
       capability,
-      opts?.now ?? new Date().toISOString(),
+      now,
     );
     const key = publishedKey(this.partition, id);
+    let overLimit = false;
     const stores: R2BucketLike[] = [this.primary, ...this.replicaBuckets];
     for (let i = 0; i < stores.length; i++) {
       const found = await stores[i].get(key);
       if (!found) continue;
-      const bytes = await readAllBytes(found.body);
+      if (maxBytes !== undefined && (!Number.isSafeInteger(found.size) || found.size < 0 || found.size > maxBytes)) {
+        await found.body.cancel();
+        overLimit ||= found.size > maxBytes;
+        continue;
+      }
+      const bytes = maxBytes === undefined ? await readAllBytes(found.body) : await readCappedBody(found.body, found.size);
+      if (bytes === null) continue;
       // Verified-replica fallback: serve only bytes whose hash
       // matches the address; a corrupt or stale replica is skipped,
       // never served.
@@ -262,6 +307,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       const sliced = this.applyRange(bytes, capability);
       return { bytes: sliced, head: { contentId: id, sizeBytes: bytes.length, servedFromReplica: i } };
     }
+    if (overLimit) throw new FailClosed(413, "object_too_large", "object exceeds the remaining byte limit");
     throw new FailClosed(404, "object_not_found", "no verified replica holds this content");
   }
 

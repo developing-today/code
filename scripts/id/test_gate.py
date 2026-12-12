@@ -72,6 +72,43 @@ class BatchCommandTests(unittest.TestCase):
         self.assertIn("cargo check --workspace", command)
         self.assertNotIn("cargo test", command)
 
+    def test_shell_metacharacter_crate_names_are_refused(self) -> None:
+        # Oracle (#23937): crate names reach a shell string, so anything
+        # outside the cargo package-name charset is refused, never run.
+        for evil in (
+            "id-core; echo pwned #",
+            "id-core && echo pwned",
+            "$(echo pwned)",
+            "`echo pwned`",
+            "id core",
+            " id-core",
+            "id-core ",
+            "id-core\n",
+            "",
+            "id/core",
+            "id.core",
+        ):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})
+
+    def test_flag_shaped_and_non_string_crate_names_are_refused(self) -> None:
+        for evil in ("--all", "-p", "--manifest-path=/tmp/x", 42, None, ["id-core"]):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})  # type: ignore[list-item]
+
+    def test_bare_string_affected_value_is_refused(self) -> None:
+        # A bare string would iterate per-character into -p i -p d ...
+        with self.assertRaises(ValueError):
+            gate.batch_command([101], {101: "id-core"})  # type: ignore[dict-item]
+
+    def test_batch_command_validates_prs(self) -> None:
+        for prs in ([], [0], [-1], [101, 101], [True]):
+            with self.subTest(prs=prs):
+                with self.assertRaises(ValueError):
+                    gate.batch_command(prs, {})  # type: ignore[arg-type]
+
 
 class BisectTests(unittest.TestCase):
     def culprits(self, batch: list[int], red: set[int]) -> list[int]:
@@ -257,6 +294,103 @@ class RunBatchTests(unittest.TestCase):
             # A landed batch names its green count; it is not a probe.
             self.assertEqual(record["probe"], False)
             self.assertEqual(record["consecutive_green"], 1)
+
+    def test_selector_runs_from_origin_main_not_working_tree(self) -> None:
+        # Oracle (#23983, #24051): the affected-crates selector is
+        # operator code, never candidate code — and the operator
+        # working tree is not trusted either (its selector may be
+        # symlinked or carry unmerged edits). The selector that runs
+        # is the one merged on origin/main, materialized outside both
+        # trees, run isolated, with the repo as cwd.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "scripts/id").mkdir(parents=True)
+            evil = Path(tmp) / "evil.py"
+            evil.write_text("print('evil')\n")
+            (repo / "scripts/id/affected-crates.py").symlink_to(evil)
+            git_calls: list[list[str]] = []
+
+            def git(args: list[str], **kwargs: object) -> str:
+                git_calls.append(args)
+                if args[:1] == ["diff"]:
+                    return "pkgs/id/crates/id-core/src/lib.rs"
+                if args[:1] == ["show"]:
+                    return "print('id-core')"
+                return ""
+
+            def gh(args: list[str], **kwargs: object) -> str:
+                return '{"headRefOid":"deadbeef"}' if args[:2] == ["pr", "view"] else ""
+
+            seen: dict[str, object] = {}
+
+            def fake_run(argv: list[str], **kwargs: object) -> mock.Mock:
+                seen["argv"] = argv
+                seen["kwargs"] = kwargs
+                seen["selector_text"] = Path(argv[2]).read_text()
+                return mock.Mock(stdout="id-core\n")
+
+            with mock.patch.object(gate.subprocess, "run", fake_run):
+                result = gate.run_batch(
+                    [1],
+                    1,
+                    log_path=Path(tmp) / "gate.jsonl",
+                    repo=repo,
+                    git=git,
+                    shell=lambda command, **kwargs: 0,
+                    gh=gh,
+                )
+            self.assertEqual(result, "green")
+            self.assertIn(
+                ["show", "origin/main:scripts/id/affected-crates.py"], git_calls
+            )
+            argv = seen["argv"]  # type: ignore[assignment]
+            self.assertEqual(argv[1], "-I")
+            self.assertNotEqual(Path(argv[2]), repo / "scripts/id/affected-crates.py")
+            self.assertEqual(seen["selector_text"], "print('id-core')\n")
+            self.assertEqual(seen["kwargs"]["cwd"], repo)  # type: ignore[index]
+
+    def test_operator_env_scrubs_redirects_and_relative_path(self) -> None:
+        # Oracle (#24051): inherited GIT_*/GH_REPO/GH_HOST/LD_* must not
+        # redirect operator git/gh, and empty/relative PATH entries must
+        # not resolve bare tools from the cwd.
+        poisoned = {
+            "GIT_DIR": "/tmp/attacker/.git",
+            "GIT_WORK_TREE": "/tmp/attacker",
+            "GIT_INDEX_FILE": "/tmp/attacker/index",
+            "GIT_CONFIG_COUNT": "1",
+            "GH_REPO": "attacker/repo",
+            "GH_HOST": "attacker.example",
+            "LD_PRELOAD": "/tmp/evil.so",
+            "PATH": ":relative/bin:.:/usr/bin:/bin",
+            "GH_TOKEN": "kept",
+        }
+        with mock.patch.dict(os.environ, poisoned, clear=False):
+            env = gate._operator_env()
+        for key in poisoned:
+            if key not in ("PATH", "GH_TOKEN"):
+                self.assertNotIn(key, env)
+        self.assertEqual(env["PATH"], "/usr/bin:/bin")
+        self.assertEqual(env["GH_TOKEN"], "kept")
+        # The scrubbed env is what operator subprocesses actually get.
+        calls: list[dict[str, object]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> mock.Mock:
+            calls.append(kwargs)
+            return mock.Mock(stdout="ok", returncode=0)
+
+        with (
+            mock.patch.dict(os.environ, poisoned, clear=False),
+            mock.patch.object(gate.subprocess, "run", fake_run),
+        ):
+            gate._run_git(["status"], cwd=Path("/repo"))
+            gate._run_gh(["pr", "view", "1"], cwd=Path("/repo"))
+            gate._run_devshell("cargo check", cwd=Path("/candidate"))
+        self.assertEqual(len(calls), 3)
+        for kwargs in calls:
+            env = kwargs["env"]  # type: ignore[assignment]
+            self.assertNotIn("GIT_DIR", env)
+            self.assertNotIn("GH_REPO", env)
+            self.assertEqual(env["PATH"], "/usr/bin:/bin")
 
     def test_red_batch_bisects_merges_green_and_logs_all_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -545,8 +679,19 @@ class StrictInputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "gate.jsonl"
             rc = gate.main(
-                ["log", "--file", str(path), "--batch", "1", "--prs", "",
-                 "--command", "cmd", "--result", "green"]
+                [
+                    "log",
+                    "--file",
+                    str(path),
+                    "--batch",
+                    "1",
+                    "--prs",
+                    "",
+                    "--command",
+                    "cmd",
+                    "--result",
+                    "green",
+                ]
             )
             self.assertEqual(rc, 2)
             self.assertFalse(path.exists())
@@ -566,8 +711,19 @@ class StrictInputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "gate.jsonl"
             rc = gate.main(
-                ["log", "--file", str(path), "--batch", "-1", "--prs", "101",
-                 "--command", "cmd", "--result", "green"]
+                [
+                    "log",
+                    "--file",
+                    str(path),
+                    "--batch",
+                    "-1",
+                    "--prs",
+                    "101",
+                    "--command",
+                    "cmd",
+                    "--result",
+                    "green",
+                ]
             )
             self.assertEqual(rc, 2)
             self.assertFalse(path.exists())

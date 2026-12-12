@@ -325,11 +325,14 @@ class TestCheckProviderRetirementGate(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("failing closed", result.stderr)
 
-
     def test_help_with_junk_is_usage_error(self):
         # #23807: --help anywhere but alone swallows the malformed
         # command line and exits 0.
-        for args in (["--help", "--bogus"], ["--help", "extra"], ["provider", "--help"]):
+        for args in (
+            ["--help", "--bogus"],
+            ["--help", "extra"],
+            ["provider", "--help"],
+        ):
             result = run_gate(args)
             self.assertEqual(result.returncode, 2, (args, result.stdout, result.stderr))
 
@@ -358,7 +361,10 @@ class TestCheckProviderRetirementGate(unittest.TestCase):
             env["XDG_CONFIG_HOME"] = ""
             result = subprocess.run(
                 ["bash", str(isolated), "opencode-route"],
-                text=True, capture_output=True, check=False, env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+                env=env,
             )
             self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))
             self.assertIn("XDG_CONFIG_HOME is explicitly empty", result.stderr)
@@ -376,7 +382,10 @@ class TestCheckProviderRetirementGate(unittest.TestCase):
             (clean_dir / "opencode-runtime.jsonc").write_text("{}\n")
             result = subprocess.run(
                 ["bash", str(isolated), "opencode-route"],
-                text=True, capture_output=True, check=False, env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+                env=env,
                 timeout=30,
             )
             self.assertEqual(result.returncode, 2, (result.stdout, result.stderr))

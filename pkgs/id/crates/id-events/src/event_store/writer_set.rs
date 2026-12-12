@@ -6,7 +6,7 @@
 //! that lets it run against what a store actually holds:
 //!
 //! - **Body retention.** Event headers commit to a body by hash but the store
-//!   otherwise keeps no bodies. When a writer-set or rescind event is ingested
+//!   otherwise keeps no bodies. When a writer-set, rescind, or view descriptor is ingested
 //!   with its body ([`EventStore::ingest_with_body`]) and the body is the one
 //!   the header commits to, the body is retained here, keyed by event ID, so
 //!   the object can be read back and checked against its header.
@@ -34,6 +34,8 @@
 //! resolved under a different snapshot than it was.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::ops::Bound::{Excluded, Unbounded};
 
 use p2panda_core::Hash;
 use redb::{ReadableDatabase, ReadableTable};
@@ -203,6 +205,27 @@ impl EventStore {
         Ok(Some(decode_rescind_body(&body)?))
     }
 
+    /// Read an applied signed view descriptor by event ID. This verifies
+    /// the descriptor's body commitment and owner, not its referenced set
+    /// or frontier, and does not construct or admit a projection.
+    ///
+    /// # Errors
+    /// Returns the same body, header, or store errors as
+    /// [`EventStore::stored_writer_set`].
+    pub fn stored_view_descriptor(
+        &self,
+        id: &Hash,
+    ) -> Result<Option<crate::idset::ViewDescriptor>, WriterSetStoreError> {
+        let Some((event, body)) = self.writer_object_parts(id, crate::idset::VIEW_KIND)? else {
+            return Ok(None);
+        };
+        let descriptor = crate::idset::decode_view_body(&body)?;
+        if descriptor.owner != resolve::author_of(&event) {
+            return Err(WriterSetStoreError::Mismatch(*id));
+        }
+        Ok(Some(descriptor))
+    }
+
     /// The event and retained body behind a writer-object read: the event
     /// must be stored, applied, and of `kind`, the body must be retained, and
     /// the header must commit to the body by payload hash.
@@ -349,6 +372,55 @@ impl EventStore {
         }
         Ok(hits)
     }
+
+    /// Bound the existing local writer-set discovery to at most 256 examined
+    /// retained rows (and one key of lookahead). `after` is an exclusive
+    /// event-ID cursor. The returned cursor is after the last examined row,
+    /// so a filtered page can contain zero hits and still have a continuation.
+    /// Cursors are local to a caller holding the same scope and resolution;
+    /// separate calls do not provide a snapshot over concurrent writes.
+    /// The cursor may name a filtered row and is not for a public response.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first read or projection error from this page.
+    pub fn discover_writer_sets_page(
+        &self,
+        scope: Option<&str>,
+        resolution: &Hash,
+        after: Option<&Hash>,
+        scan_limit: NonZeroUsize,
+    ) -> Result<(Vec<DiscoveredWriterSet>, Option<Hash>), WriterSetStoreError> {
+        let limit = scan_limit.get().min(256);
+        let bound = after.map_or(Unbounded, |id| Excluded(id.as_bytes().as_slice()));
+        let mut ids = Vec::new();
+        let more = {
+            let txn = self.db.begin_read().map_err(StoreError::from)?;
+            let bodies = txn.open_table(WRITER_SET_BODIES).map_err(StoreError::from)?;
+            let mut rows = bodies.range((bound, Unbounded)).map_err(StoreError::from)?;
+            for row in rows.by_ref().take(limit) {
+                let (key, _) = row.map_err(StoreError::from)?;
+                let bytes: [u8; 32] = key.value().try_into().map_err(|_| {
+                    StoreError::Corrupt("a writer-set body key is not a hash".to_owned())
+                })?;
+                ids.push(Hash::from(bytes));
+            }
+            rows.next().transpose().map_err(StoreError::from)?.is_some()
+        };
+        let next = if more { ids.last().copied() } else { None };
+        let mut hits = Vec::new();
+        for id in ids {
+            let Some(set) = self.stored_writer_set(&id)? else {
+                continue;
+            };
+            if scope.is_some() && set.scope.as_deref() != scope {
+                continue;
+            }
+            let expanded = self.expand_stored_writer_set(&id, resolution, false)?;
+            hits.push(DiscoveredWriterSet { event_id: id, set, expanded });
+        }
+        Ok((hits, next))
+    }
 }
 
 #[cfg(test)]
@@ -471,6 +543,65 @@ mod tests {
     }
 
     #[test]
+    fn bounded_discovery_resumes_after_an_empty_filtered_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let mut ordered = Vec::new();
+        for (seed, scope) in [(42_u8, "alpha"), (43_u8, "beta")] {
+            let owner = SigningKey::from_bytes(&[seed; 32]);
+            let owner_key = *owner.verifying_key().as_bytes();
+            let body = encode_writer_body(&WriterSet {
+                set_id: WriterSet::derive_set_id(&owner_key, scope),
+                version: 0,
+                owner: owner_key,
+                scope: Some(scope.to_owned()),
+                entries: Vec::new(),
+                excludes: Excludes::default(),
+            }).unwrap();
+            let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::WRITER_KIND, Some(&body));
+            ordered.push((id, scope));
+        }
+        ordered.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let resolution = Hash::digest(b"pager");
+        let scope = Some(ordered[1].1);
+        let one = NonZeroUsize::new(1).unwrap();
+        let (first, next) = store.discover_writer_sets_page(scope, &resolution, None, one).unwrap();
+        assert!(first.is_empty());
+        assert_eq!(next, Some(ordered[0].0));
+        let (second, end) = store.discover_writer_sets_page(scope, &resolution, next.as_ref(), one).unwrap();
+        assert_eq!(second, store.discover_writer_sets(scope, &resolution).unwrap());
+        assert_eq!(second.iter().map(|row| row.event_id).collect::<Vec<_>>(), vec![ordered[1].0]);
+        assert_eq!(end, None);
+    }
+
+    #[test]
+    fn view_descriptor_is_read_back_after_reopening_without_counting_it_as_a_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let owner = SigningKey::from_bytes(&[1; 32]);
+        let view = crate::idset::ViewDescriptor {
+            view_id: Hash::digest(b"view"),
+            owner: *owner.verifying_key().as_bytes(),
+            set_ref: crate::idset::SetRef {
+                set_id: Hash::digest(b"set"),
+                seq: 3,
+                head_hash: Hash::digest(b"set head"),
+            },
+            config_hash: Hash::digest(b"config"),
+            frontier: vec![Hash::digest(b"frontier")],
+        };
+        let body = crate::idset::encode_view_body(&view).unwrap();
+        let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::VIEW_KIND, Some(&body));
+        let unrelated = ingest(&mut store, &owner, 1, Some(id), vec![], "didit.record", None);
+        drop(store);
+
+        let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        assert_eq!(store.stored_view_descriptor(&id).unwrap(), Some(view));
+        assert!(store.stored_writer_set(&id).unwrap().is_none());
+        assert!(store.stored_view_descriptor(&unrelated).unwrap().is_none());
+    }
+
+    #[test]
     fn test_missing_and_unrelated_versions_are_absent() {
         // Oracle: no retained applied writer body means no projection input.
         let dir = tempfile::tempdir().unwrap();
@@ -494,7 +625,7 @@ mod tests {
 }
 
 impl<B: super::EventStoreStorage> EventStore<B> {
-    /// Retains a verified writer-set or rescind body on any event-store
+    /// Retains a verified writer-object body on any event-store
     /// backend. The row write shares the backend's transaction ownership.
     pub(super) fn record_writer_body(&self, id: &Hash, body: &[u8]) -> Result<(), StoreError> {
         self.db.with_write(|rows| {

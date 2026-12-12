@@ -53,6 +53,42 @@ For two permitted notes containing the same text, the temporary index stores one
 
 This follows [Atlas occurrence tracking](../../../atlas-search/book/concepts/corpus-and-provenance.md). The synthetic adapter groups exact text and hashes its UTF-8 bytes locally. The hash is not a portable publication identifier. The host verifier exercises duplicate Unicode notes in an isolated copy of the sample notebook.
 
+## Copy and reopen a passage
+
+In a local notebook, publish `Orchard 🍎 café and café share a table`. Search for `orchard`, open the revision, enter `café` in **Exact quotation** and choose **Create citation**. Add `and ` (including the space) in **Immediately before** to select the second occurrence. Use **Copy citation** and paste the JSON into **Citation JSON** in another session, then choose **Open passage**. If clipboard access is unavailable, copy the selected text manually.
+
+The same operations work in the terminal. Use the selector object form for context or to preserve surrounding spaces.
+
+    search orchard
+    cite 1 café
+    cite 1 {"exact":"café","prefix":"and "}
+
+Copy the one-line object after `Citation: ` and enter `resolve ` followed by the object. Reader B needs a current grant. After revocation or replacement the same citation cannot reopen that revision, even if the phrase still exists in the new one.
+
+The record uses `id.atlas-quote.v1` with source, revision, publication, SHA-256 of the original UTF-8 note and a [TextQuoteSelector](https://www.w3.org/TR/annotation-model/#text-quote-selector). Resolution compares NFC-normalized Unicode, preserving case, spacing and punctuation. Prefix and suffix must touch the quotation. Offsets count Unicode code points from zero in that normalized text, ending just after the match. Overlapping matches count separately.
+
+**Copies disclose the quoted words and any context.** A digest can reveal whether a guess about note contents is correct. Share with care. Local demo IDs can repeat in another notebook, so use the intended notebook. A citation has no signature or credentials and cannot establish authorship. Revocation cannot erase copies.
+
+## Turn a passage into a Study Card
+
+Use a local notebook. The sample and HTML-only views have no card store. In the Atlas Notes terminal, enter these commands as Reader A.
+
+    publish a Check the orchard on 2027-01-09
+    grant
+    reader b
+    search orchard
+    cite 1 2027-01-09
+    card When should I check the orchard?
+
+Copy the handoff ID into **Review handoff** in Atlas Notes on the same service as Reader B. Check the source, revision, question, answer, context and remaining time. Choose **Save reference only** or **Cancel preview**. To start in the browser instead, create or paste a citation, type the question and choose **Preview card from citation**. In the terminal use `review ID`, `confirm ID` or `cancel ID`. If a reply is lost, retry the **same ID**. A new preview creates a new ID.
+
+- Use `cards`, then `reveal ID` or **List my cards** and **Reveal with current access**. The app checks the current reader and the exact publication, revision, note digest and selector again. Replacing a note even with identical words makes an earlier reference unavailable. It keeps the question. A previously viewed answer cannot be recalled.
+- Use `deck new-file.json` or **Download reference deck** to get a Study Cards v2 deck. In [Study Cards](../study/README.md), back up your existing deck and progress before importing. Import replaces the deck. Keep the Atlas Notes service for authorized reveal. The standalone guest cannot resolve a live reference or grade an unavailable answer.
+- To practice one card offline, **Download with answer** or `copy-answer ID new-file.json` creates a separate card with the answer in plaintext. Anyone with the file can read it after revocation. The local reference stays unchanged. Keep private text out of questions. Source identifiers and digests can reveal information about the note.
+- Up to 16 previews per reader last five minutes in memory. A service restart drops unconfirmed previews. Revoking a grant clears pending previews. Each reader can save 16 cards with questions up to 256 UTF-8 bytes. **Remove reference** or `forget ID` frees a slot without touching other copies or Study Cards progress. The local database beside the notebook ends in `.study.sqlite3`. Back it up with the corresponding notebook while the service is stopped. Demo accounts share the local machine. Use only practice material.
+
+Run `python3 verify_study.py` for the store checks. The complete `verify_hosts.sh` includes the cross-host Playwright scenario. After building the two Study Cards hosts, `node verify_study_hosts.mjs` exercises real deck export and import at the supported limits.
+
 ## Export one revision
 
 After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.

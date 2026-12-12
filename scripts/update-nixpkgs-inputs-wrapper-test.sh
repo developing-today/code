@@ -17,6 +17,7 @@ mkdir -p "$tmp/bin" "$tmp/work" "$tmp/cleanbin"
 # missing-uv case.
 ln -s "$(command -v python3)" "$tmp/cleanbin/python3"
 ln -s "$(command -v dirname)" "$tmp/cleanbin/dirname"
+ln -s "$(command -v readlink)" "$tmp/cleanbin/readlink"
 # Stub uv: presence is what the wrapper checks; the stub .py below
 # uses a sh shebang, so uv itself is never invoked in these cases.
 printf '#!/bin/sh\nexit 99\n' >"$tmp/bin/uv"
@@ -68,4 +69,22 @@ EOF
     exit 1
   fi
 done
+# Symlink anchor (#23949): invoking a symlinked wrapper must exec the
+# script tree's .py, never the decoy tree's.
+for wrapper in \
+  "$repo_root/scripts/update-nixpkgs-inputs.sh" \
+  "$repo_root/pkgs/id/scripts/update-nixpkgs-inputs.sh"; do
+  mkdir -p "$tmp/real" "$tmp/decoy"
+  cp "$wrapper" "$tmp/real/update-nixpkgs-inputs.sh"
+  printf 'import sys; sys.exit(3)\n' >"$tmp/real/update-nixpkgs-inputs.py"
+  printf 'import sys; sys.exit(9)\n' >"$tmp/decoy/update-nixpkgs-inputs.py"
+  ln -sf "$tmp/real/update-nixpkgs-inputs.sh" "$tmp/decoy/update-nixpkgs-inputs.sh"
+  status=0
+  PATH="$tmp/cleanbin" "$BASH" "$tmp/decoy/update-nixpkgs-inputs.sh" || status=$?
+  if [[ $status -ne 3 ]]; then
+    echo "symlinked wrapper must exec the script tree .py, got $status ($wrapper)" >&2
+    exit 1
+  fi
+done
+echo "ok - symlinked wrappers exec the script tree, not the decoy tree"
 echo "update-nixpkgs-inputs-wrapper-test: PASS"

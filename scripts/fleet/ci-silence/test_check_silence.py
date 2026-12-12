@@ -271,14 +271,15 @@ class ProbeFailureTests(unittest.TestCase):
         self.assertIn("silent", {ev["status"] for ev in result["evaluations"]})
 
 
-
 class ArgumentBoundaryTests(unittest.TestCase):
     """#23851: bad thresholds/repos/fixtures are usage errors; a
     future-dated run must not mask silence."""
 
     def run_main(self, argv):
-        with contextlib.redirect_stdout(io.StringIO()) as out, \
-            contextlib.redirect_stderr(io.StringIO()):
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             try:
                 return check_silence.main(argv), out.getvalue()
             except SystemExit as err:
@@ -294,15 +295,22 @@ class ArgumentBoundaryTests(unittest.TestCase):
         path = self.fixture_path({"runs": {REPO: one_run("2026-11-16T12:00:00Z")}})
         for bad in ("nan", "inf", "-inf", "0", "-5"):
             code, _ = self.run_main(
-                ["--fixture", path, "--now", NOW, "--repo", REPO,
-                 "--threshold-hours", bad]
+                [
+                    "--fixture",
+                    path,
+                    "--now",
+                    NOW,
+                    "--repo",
+                    REPO,
+                    "--threshold-hours",
+                    bad,
+                ]
             )
             self.assertEqual(code, 2, bad)
 
     def test_future_run_does_not_mask_silence(self):
         result = run_fixture(
-            {"runs": {REPO: one_run("2027-11-17T12:00:00Z")},
-             "tracking": {REPO: None}}
+            {"runs": {REPO: one_run("2027-11-17T12:00:00Z")}, "tracking": {REPO: None}}
         )
         self.assertEqual(result["evaluations"][0]["status"], "silent")
         self.assertIsNone(result["evaluations"][0]["last_run"])
@@ -317,8 +325,7 @@ class ArgumentBoundaryTests(unittest.TestCase):
     def test_malformed_fixture_and_repo_are_usage_errors(self):
         for payload in ("[]", "{", '{"runs": []}'):
             code, _ = self.run_main(
-                ["--fixture", self.fixture_path(payload), "--now", NOW,
-                 "--repo", REPO]
+                ["--fixture", self.fixture_path(payload), "--now", NOW, "--repo", REPO]
             )
             self.assertEqual(code, 2, payload)
         path = self.fixture_path({"runs": {}})
@@ -332,6 +339,7 @@ class ArgumentBoundaryTests(unittest.TestCase):
         ):
             code, _ = self.run_main(argv)
             self.assertEqual(code, 2, argv)
+
 
 if __name__ == "__main__":
     unittest.main()

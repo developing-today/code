@@ -54,11 +54,7 @@ export function serializePushPayload(payload: unknown): string {
   // the copy sent to the push service.
   const bounded = JSON.parse(serialized) as unknown;
   const fields: TextField[] = [];
-  const collect = (
-    value: unknown,
-    setText: ((next: string) => void) | null,
-    key: string,
-  ): void => {
+  const collect = (value: unknown, setText: ((next: string) => void) | null, key: string): void => {
     if (typeof value === "string") {
       const priority = textPriority(key);
       if (setText) {

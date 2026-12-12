@@ -144,7 +144,12 @@ export async function handleSpacesTimelineRead(
     return json({ spaces: buildProjectSpaces(projectPool, projectPoolAvailable) });
   }
   if (path === "/spaces") {
-    return styledPage("Project spaces", renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)), 200, "/spaces");
+    return styledPage(
+      "Project spaces",
+      renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)),
+      200,
+      "/spaces",
+    );
   }
   try {
     const records = await readReportRecords(reportRecordsLocation);
@@ -833,6 +838,24 @@ export async function handleWriteRoutes(
         return json({ error: actionAccess.error }, actionAccess.status);
       }
       parsed.value.author = actionAccess.author;
+      // A clientToken replay is the same submission even if the published
+      // item has since changed or left the tier. Resolve it before checks
+      // against today's proposal/options, but only after the request has
+      // passed the normal identity and payload validation boundaries.
+      const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+      if (replay) {
+        if (replay.duplicateOf) {
+          return json(
+            {
+              error: `duplicate answer recorded as ${replay.id}; it points to existing answer action ${replay.duplicateOf}`,
+              action: replay,
+              duplicateOf: replay.duplicateOf,
+            },
+            409,
+          );
+        }
+        return json({ action: replay, deduped: true }, 200);
+      }
       // #1291/#1293: checks that need the currently published item —
       // option/survey membership, required-question coverage, proposal
       // identity, the access/policy auto ban. Enforced only when the
@@ -994,6 +1017,11 @@ export async function handleWriteRoutes(
           continue;
         }
         parsed.value.author = batchAccess.author;
+        const replay = await actionsStore.byClientToken(parsed.value.clientToken);
+        if (replay) {
+          results.push({ index, objectRef, ok: true, action: replay, deduped: true });
+          continue;
+        }
         if (parsed.value.kind === "triage" && section) {
           const problem = checkActionAgainstItem(
             parsed.value,

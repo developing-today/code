@@ -4,13 +4,14 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
 
 from unittest.mock import patch
 
-from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
+from app_roster import RosterError, coverage, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -170,6 +171,54 @@ class AppRosterTests(unittest.TestCase):
                          ["historical-receipt", "unverified", "unverified", "unverified"])
         self.assertEqual(result["apps"][1]["surfaces"][0]["receipts"], [])
 
+    def test_coverage_separates_surfaces_and_revisions(self):
+        rows = [
+            {"id": "first", "hosts": ["web", "web"], "interfaces": ["web"]},
+            {"id": "second", "hosts": ["web"], "interfaces": []},
+            {"id": "empty", "hosts": [], "interfaces": []},
+        ]
+        selected = find_apps(rows, "a" * 64, [], [])
+        index = {("first", "host:web"): [{"revision": "b" * 40}, {"revision": "c" * 40}]}
+        historical = coverage(selected, index)
+        self.assertEqual(historical["declared_pairs"], 3)
+        self.assertEqual(historical["recorded_pairs"], 1)
+        self.assertEqual(historical["by_surface"]["interface:web"]["missing"], ["first"])
+        self.assertEqual(historical["no_surfaces"], ["empty"])
+        self.assertFalse(historical["all_pairs_recorded"])
+        filtered = find_apps(rows, "a" * 64, ["web"], [])
+        current = coverage(filtered, index, apps=["first"], revision="c" * 40)
+        self.assertTrue(current["all_pairs_recorded"])
+        self.assertEqual(current["declared_pairs"], 1)
+        prior = coverage(filtered, index, revision="d" * 40)
+        self.assertEqual(prior["by_surface"]["host:web"]["other_revision"], ["first"])
+        self.assertEqual(prior["by_surface"]["host:web"]["missing"], ["second"])
+        self.assertEqual(prior["recorded_pairs"], 0)
+        self.assertFalse(prior["all_pairs_recorded"])
+        unknown = coverage(filtered, index, apps=["first", "third"])
+        self.assertEqual(unknown["unmatched_apps"], ["third"])
+        self.assertFalse(unknown["all_pairs_recorded"])
+        self.assertFalse(coverage(filtered, index, apps=["empty"])["all_pairs_recorded"])
+
+    def test_require_complete_is_bound_to_a_revision(self):
+        with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
+            for flags in (["--coverage", "--require-complete"], ["--find", "--app", "abc"],
+                          ["--coverage", "--require-complete", "--at-revision", "a"*40],
+                          ["--matrix", "--at-revision", "f" * 40],
+                          ["--coverage", "--at-revision", "abc"], ["--coverage", "--app", "??"]):
+                with self.assertRaises(SystemExit):
+                    main(flags)
+            tracked.assert_not_called()
+        rows = [{"id": "first", "hosts": ["web"], "interfaces": []}]
+        index = {("first", "host:web"): [{"revision": "a" * 40}]}
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "d" * 64)
+        ), patch("app_roster.load_receipts", return_value=index):
+            for sha, status in [("a" * 40, 0), ("b" * 40, 1)]:
+                with redirect_stdout(io.StringIO()) as stream:
+                    rc = main(["--coverage", "--require-complete", "--app", "first", "--at-revision", sha])
+                self.assertEqual(rc, status)
+                self.assertEqual(json.loads(stream.getvalue())["all_pairs_recorded"], status == 0)
+
     def test_receipts_require_revision_run_and_scope(self):
         path = self.apps / "receipts.toml"
         receipt = ('[[receipt]]\napp="alpha"\nsurface="host:web"\ntask="read"\n'
@@ -293,6 +342,93 @@ class AppRosterTests(unittest.TestCase):
             manifest.write_text(body, encoding="utf-8")
             with self.assertRaises(RosterError):
                 scan_apps(self.apps)
+
+    def test_malformed_tables_interfaces_and_manifest_shape_fail_closed(self):
+        # Boundary (#23915): non-table platforms/program must not
+        # silently degrade to no hosts / not declared, interface
+        # names are host-style tokens, and only immediate-child
+        # app.toml manifests are packaged app declarations.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        for body in (
+            'platforms = "linux"\n[app]\nid = "alpha"\n',
+            'program = "x"\n[app]\nid = "alpha"\n',
+            '[app]\nid = "alpha"\n[interfaces."a b"]\n',
+            '[app]\nid = "alpha"\n[interfaces."c\\nd"]\n',
+        ):
+            manifest.write_text(body, encoding="utf-8")
+            with self.assertRaises(RosterError):
+                scan_apps(self.apps)
+        manifest.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        nested = self.apps / "a" / "b"
+        nested.mkdir(parents=True)
+        (nested / "app.toml").write_text('[app]\nid = "b"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([nested / "app.toml"], self.apps)
+        evil = self.apps / "alpha" / "evil.toml"
+        evil.write_text('[app]\nid = "alpha"\n', encoding="utf-8")
+        with self.assertRaisesRegex(RosterError, "immediate-child"):
+            scan_manifests([evil], self.apps)
+        rows, revision = scan_apps(self.apps)
+        with self.assertRaises(RosterError):
+            find_apps(rows, revision, [], ["a b"])
+
+    def test_roster_path_and_git_env_fail_closed(self):
+        # Boundary (#23965): --check/--write on a FIFO, directory, or
+        # invalid-UTF-8 roster returns 1 without blocking or
+        # traceback, and GIT_* env cannot redirect ls-files.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        root = Path(self.temporary.name)
+        roster = root / "roster.md"
+        receipts = root / "receipts.toml"
+        receipts.write_text("receipt = []\n", encoding="utf-8")
+        patches = [
+            patch("app_roster.APPS_ROOT", self.apps),
+            patch("app_roster.ROSTER_PATH", roster),
+            patch("app_roster.RECEIPTS_PATH", receipts),
+            patch("app_roster.REPO_ROOT", root),
+            patch("app_roster.tracked_manifest_paths", return_value=[manifest]),
+        ]
+        for item in patches:
+            item.start()
+        try:
+            roster.write_bytes(b"\xff\xfe")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+            roster.unlink()
+            roster.mkdir()
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+                self.assertEqual(main(["--write"]), 1)
+            roster.rmdir()
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(roster)
+                with redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(main(["--check"]), 1)
+                    self.assertIn("not a regular file", stderr.getvalue())
+                    self.assertEqual(main(["--write"]), 1)
+                roster.unlink()
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--write"]), 0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--check"]), 0)
+        finally:
+            for item in patches:
+                item.stop()
+        fake = unittest.mock.Mock(returncode=0, stdout=b"", stderr=b"")
+        with patch.dict(os.environ, {"GIT_DIR": "/elsewhere/.git",
+                                     "GIT_WORK_TREE": "/elsewhere",
+                                     "GIT_INDEX_FILE": "/elsewhere/index",
+                                     "GIT_CONFIG_COUNT": "1"}), patch(
+                "app_roster.subprocess.run", return_value=fake) as run:
+            self.assertEqual(tracked_manifest_paths(root), [])
+        env = run.call_args.kwargs["env"]
+        self.assertFalse([key for key in env if key.startswith("GIT_")])
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+        # Boundary (#24153): hung git fails closed as RosterError.
+        with patch("app_roster.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired("git", 60)):
+            with self.assertRaisesRegex(RosterError, "timed out"):
+                tracked_manifest_paths(root)
 
 
 if __name__ == "__main__":

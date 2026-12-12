@@ -1,9 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
-import { BLOBS_CACHE_NAME } from "../../web/src/sw-policy";
+import { BLOBS_CACHE_NAME, pagesCacheName, shellCacheName } from "../../web/src/sw-policy";
 
 /**
  * Offline service worker E2E (#14774 slice 2, design #13918).
@@ -222,6 +223,103 @@ test.describe("Offline service worker", () => {
     expect(retained).toEqual({ status: 200, blob: "immutable fixture", unrelated: "unrelated fixture" });
     for (const name of current.filter((n) => n.startsWith(SHELL_PREFIX))) {
       expect(after).toContain(name);
+    }
+  });
+
+  test("a changed worker build clears old pages and keeps immutable bytes", async ({ page, request }) => {
+    const built = await request.get("/sw.js");
+    expect(built.ok()).toBe(true);
+    const source = await built.text();
+    const prefix = /^self\.__ID_SHELL_MANIFEST__=[^\r\n]*\r?\n/;
+    expect(source).toMatch(prefix);
+    const program = source.replace(prefix, "");
+    const from = { "main.js": "main.aaaaaa01.js", "styles.css": "styles.aaaaaa01.css" };
+    const to = { "main.js": "main.bbbbbb02.js", "styles.css": "styles.bbbbbb02.css" };
+    let manifest = from;
+    let serveAssets = true;
+    const originServer = createServer((incoming, outgoing) => {
+      const path = incoming.url ?? "/";
+      outgoing.setHeader("Cache-Control", "no-store");
+      if (path === "/sw.js") {
+        outgoing.setHeader("Content-Type", "application/javascript");
+        outgoing.end(`self.__ID_SHELL_MANIFEST__=${JSON.stringify(manifest)};\n${program}`);
+      } else if (serveAssets && path === `/assets/${manifest["main.js"]}`) {
+        outgoing.setHeader("Content-Type", "application/javascript");
+        outgoing.end(`/* shell fixture ${manifest["main.js"]} */`);
+      } else if (serveAssets && path === `/assets/${manifest["styles.css"]}`) {
+        outgoing.setHeader("Content-Type", "text/css");
+        outgoing.end("body { color: black; }");
+      } else if (path === "/old-page" && manifest === to) {
+        outgoing.destroy();
+      } else if (path === "/" || path === "/old-page") {
+        outgoing.setHeader("Content-Type", "text/html; charset=UTF-8");
+        outgoing.setHeader("Cache-Control", "public, max-age=0");
+        outgoing.end("<!doctype html><h1>Worker update fixture</h1>");
+      } else {
+        outgoing.writeHead(404).end();
+      }
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        originServer.once("error", reject);
+        originServer.listen(0, "127.0.0.1", resolve);
+      });
+      const address = originServer.address();
+      if (!address || typeof address === "string") throw new Error("fixture did not bind");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const oldPage = `${origin}/old-page`;
+      const blobPath = "/blob/RetainedAcrossBuilds";
+      await page.goto(origin);
+      expect(await page.evaluate(() => window.isSecureContext)).toBe(true);
+      await page.evaluate(async () => {
+        await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+        await navigator.serviceWorker.ready;
+      });
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+      expect((await page.goto(oldPage))?.status()).toBe(200);
+      await expect.poll(() => pageIsCached(page, oldPage)).toBe(true);
+      await page.evaluate(async ({ cache, path }) => {
+        await (await caches.open(cache)).put(path, new Response("retained immutable fixture"));
+      }, { cache: BLOBS_CACHE_NAME, path: blobPath });
+
+      manifest = to;
+      await page.evaluate(async () => {
+        const previous = navigator.serviceWorker.controller;
+        const changed = new Promise<void>((resolve) => {
+          function onChange() {
+            if (navigator.serviceWorker.controller === previous) return;
+            navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+            resolve();
+          }
+          navigator.serviceWorker.addEventListener("controllerchange", onChange);
+        });
+        const registration = await navigator.serviceWorker.ready;
+        await registration.update();
+        await changed;
+      });
+      // Controller handoff can precede completion of activate's waitUntil
+      // work (Chromium). All cache assertions still run after activation.
+      await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated");
+      const after = await cacheNames(page);
+      expect(after).toContain(shellCacheName(to));
+      expect(after).not.toContain(shellCacheName(from));
+      expect(after).not.toContain(pagesCacheName(from));
+      expect(await pageIsCached(page, oldPage)).toBe(false);
+
+      serveAssets = false;
+      const cached = await page.evaluate(async ({ asset, blob }) => {
+        const replies = await Promise.all([fetch(asset), fetch(blob)]);
+        return Promise.all(replies.map(async (reply) => [reply.status, await reply.text()]));
+      }, { asset: `/assets/${to["main.js"]}`, blob: blobPath });
+      expect(cached).toEqual([
+        [200, `/* shell fixture ${to["main.js"]} */`],
+        [200, "retained immutable fixture"],
+      ]);
+      expect((await page.goto(oldPage))?.status()).toBe(503);
+      await expect(page.getByRole("heading", { name: "You are offline" })).toBeVisible();
+    } finally {
+      originServer.closeAllConnections();
+      await new Promise<void>((resolve) => originServer.close(() => resolve()));
     }
   });
 });

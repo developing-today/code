@@ -114,6 +114,25 @@ for bad_root in "" "--help" "$GOOD/doc/agents/controlled-pool-tests.md" "$TMP/no
   fi
 done
 
+# Newline-forging (#24236): newline-bearing extra arguments and
+# REPO_ROOT must be %q-quoted, never echoed raw where they would
+# forge an ::error:: workflow-command line.
+for forge_case in extra root; do
+  set +e
+  if [ "$forge_case" = extra ]; then
+    out=$(bash "$CHECK" "$GOOD" $'x\n::error::FORGED' 2>&1)
+  else
+    out=$(bash "$CHECK" $'x\n::error::FORGED' 2>&1)
+  fi
+  code=$?
+  set -e
+  if [ "$code" -ne 2 ] || printf '%s\n' "$out" | grep -qx '::error::FORGED'; then
+    note_fail "newline-bearing $forge_case forged a log line (exit $code)"
+  else
+    echo "ok: newline-bearing $forge_case cannot forge log lines"
+  fi
+done
+
 # Heading boundary (#23841): demoted (###) or prefixed
 # (## <section>keeping) required headings must fail, not certify.
 MUT="$TMP/demoted-headings"
@@ -164,7 +183,6 @@ make_fixture "$MUT"
 sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/controlled-pool-tests.md"
 printf '\n<!-- Launch each arm as a separate session -->\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
 expect_fail "$MUT" "procedure with launch requirement only in an HTML comment"
-
 
 # Inline block-comment boundary (#23894): a /* needle */ after code
 # on the same line, and a nested block comment, must fail.
@@ -225,6 +243,53 @@ make_fixture "$MUT"
 sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/controlled-pool-tests.md"
 printf '\n```\nLaunch each arm as a separate session\n```\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
 expect_fail "$MUT" "procedure with launch requirement only in a fence"
+
+# Indented-code boundary (#23933): required template fields, the
+# launch requirement, or required headings surviving only in a
+# 4-space/tab indented code block must fail, not certify.
+MUT="$TMP/indented-template-fields"
+make_fixture "$MUT"
+python3 - "$MUT/doc/agents/controlled-pool-test-template.md" <<'PYEOF3'
+import pathlib, sys
+fields = ["Flag issue", "Candidate route", "Incumbent route",
+          "Tasks per arm", "Completion", "Wall-clock", "Tokens",
+          "Stalls/nudges", "Rework within 48h", "Verdict",
+          "Headroom evidence"]
+p = pathlib.Path(sys.argv[1]); txt = p.read_text()
+for f in fields:
+    txt = txt.replace(f, "X")
+p.write_text(txt + "\n\n" + "".join("    " + f + "\n" for f in fields))
+PYEOF3
+expect_fail "$MUT" "template with fields only in an indented code block"
+
+MUT="$TMP/indented-launch-requirement"
+make_fixture "$MUT"
+sed -i 's/Launch each arm as a separate session/REMOVED/' "$MUT/doc/agents/controlled-pool-tests.md"
+printf '\n\n\tLaunch each arm as a separate session\n' >>"$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with launch requirement only in an indented code block"
+
+MUT="$TMP/indented-headings"
+make_fixture "$MUT"
+sed -i -E 's/^## (Authorization gate|Batch design|Route pinning|Measurements|Verdict|Records)$/### \1/' \
+  "$MUT/doc/agents/controlled-pool-tests.md"
+printf '\n\n    ## Authorization gate\n    ## Batch design\n    ## Route pinning\n    ## Measurements\n    ## Verdict\n    ## Records\n' \
+  >>"$MUT/doc/agents/controlled-pool-tests.md"
+expect_fail "$MUT" "procedure with required headings only in an indented code block"
+
+# Symlink-decoy anchor (#24089): invoking through a symlink in a
+# decoy tree (no required files) with no REPO_ROOT argument must
+# judge the script's own (good) tree, not the symlink's tree.
+SYM_GOOD="$TMP/symlink-good"
+make_fixture "$SYM_GOOD"
+cp "$CHECK" "$SYM_GOOD/.github/scripts/check-controlled-pool-tests.sh"
+mkdir -p "$TMP/decoy/.github/scripts"
+ln -s "$SYM_GOOD/.github/scripts/check-controlled-pool-tests.sh" \
+  "$TMP/decoy/.github/scripts/check-controlled-pool-tests.sh"
+if bash "$TMP/decoy/.github/scripts/check-controlled-pool-tests.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation judges script tree, not decoy"
+else
+  note_fail "symlinked invocation should judge script tree, not decoy"
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "check-controlled-pool-tests tests: FAIL — $failures failure(s)"

@@ -37,6 +37,10 @@ export function isAutoEligibleClass(why: WhyUserClass | undefined): boolean {
   return why !== undefined && AUTO_ELIGIBLE_CLASSES.includes(why);
 }
 
+function fallbackWhyUser(item: TierItem): WhyUserClass {
+  return item.kind !== "decision" && item.question ? "missing-info" : "decision";
+}
+
 /** The standing delegation-default preference (#1290/#1292): Drew's
  *  2026-10-27 decision (auto ON for decision/missing-info/approval) is
  *  the initial record; dashboard `preference` actions supersede it. */
@@ -180,6 +184,7 @@ function sanitizeDelegation(raw: unknown, whyUser: WhyUserClass | undefined): Ti
   const d: TierItemDelegation = { mode, status, updatedAt: raw.updatedAt };
   const runId = optionalBounded(raw.runId, 80);
   if (runId) d.runId = runId;
+  if (status === "proposal-ready" && !runId) return undefined;
 
   const hasProposal = raw.proposal !== undefined;
   const hasUnable = raw.unable !== undefined;
@@ -245,7 +250,12 @@ export function sanitizeTierItemExtensions(item: TierItem): TierItem {
   if (options) out.options = options;
   const questions = sanitizeQuestions(raw.questions);
   if (questions) out.questions = questions;
-  const delegation = sanitizeDelegation(raw.delegation, out.whyUser);
+  // The publisher may omit whyUser while still publishing a valid
+  // delegation. Apply the same class fallback used by withUserFallbacks
+  // before enforcing the auto/access-policy gate, without exposing the
+  // fallback field until that later step.
+  const delegationWhyUser = out.whyUser ?? (raw.whyUser === undefined ? fallbackWhyUser(item) : undefined);
+  const delegation = sanitizeDelegation(raw.delegation, delegationWhyUser);
   if (delegation) out.delegation = delegation;
   return out;
 }
@@ -259,7 +269,7 @@ export function sanitizeTierItemExtensions(item: TierItem): TierItem {
 export function withUserFallbacks(item: TierItem, sectionGeneratedAt: string, standingAuto: boolean): TierItem {
   const out: TierItem = { ...item };
   if (!out.whyUser) {
-    out.whyUser = item.kind !== "decision" && item.question ? "missing-info" : "decision";
+    out.whyUser = fallbackWhyUser(item);
   }
   if (!out.ifIgnored) {
     const sinceDate = /^\d{4}-\d{2}-\d{2}/.test(item.since) ? item.since.slice(0, 10) : "an earlier run";

@@ -45,9 +45,15 @@ def verify(root, signer, verifier):
     signer, verifier = os.fspath(signer), os.fspath(verifier)
 
     def cli(device, *args, refused=False):
-        process = subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("graph.py")), "--store",
-             root / device, *args], text=True, capture_output=True)
+        try:
+            process = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("graph.py")), "--store",
+                 root / device, *args], text=True, capture_output=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            # Boundary (#24153): graph.py invokes external signer/
+            # verifier binaries; a hung one must refuse with
+            # ValueError, not block verification forever.
+            raise ValueError("unexpected CLI result for " + args[0] + " (timed out after 60s)") from None
         if (process.returncode != 0) != refused or (refused and process.stdout):
             raise ValueError("unexpected CLI result for " + args[0] + " " + process.stderr)
         return process.stdout.strip()

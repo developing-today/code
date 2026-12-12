@@ -393,9 +393,7 @@ def main(argv: list[str] | None = None) -> int:
             not isinstance(fixture, dict)
             or not isinstance(fixture.get("runs", {}), dict)
             or not isinstance(fixture.get("tracking", {}), dict)
-            or not all(
-                isinstance(v, list) for v in fixture.get("runs", {}).values()
-            )
+            or not all(isinstance(v, list) for v in fixture.get("runs", {}).values())
         ):
             parser.error("--fixture must be an object with runs/tracking objects")
 
