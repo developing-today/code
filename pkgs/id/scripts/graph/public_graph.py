@@ -28,8 +28,16 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _encodable(text):
+    try:
+        text.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def _valid_endpoint(endpoint):
-    if not isinstance(endpoint, str):
+    if not isinstance(endpoint, str) or not _encodable(endpoint):
         return False
     try:
         url = urlsplit(endpoint)
@@ -59,6 +67,9 @@ def arguments(argv=None):
     pack.add_argument("pin")
     pack.add_argument("output", type=Path)
     pack.add_argument("--full", action="store_true", help="require and verify source bytes")
+    if argv is not None and (not isinstance(argv, (list, tuple))
+                              or not all(isinstance(arg, str) for arg in argv)):
+        p.error("expected a list of string arguments")
     a = p.parse_args(argv)
     if any(x is not None for x in (a.peer, a.iroh, a.dns)):
         p.error("explicit peer, iroh or DNS destination requires the native host, HTTP disabled")
@@ -81,8 +92,9 @@ def fetch(endpoint, params):
     if not _valid_endpoint(endpoint):
         raise ValueError("expected a trusted HTTPS graph API URL without credentials or query")
     if not isinstance(params, dict) or not all(
-            isinstance(key, str) and key
-            and (isinstance(value, str) or type(value) is int)
+            isinstance(key, str) and key.strip() and _encodable(key)
+            and ((isinstance(value, str) and _encodable(value))
+                 or type(value) is int)
             for key, value in params.items()):
         raise ValueError("expected graph query parameters")
     with build_opener(NoRedirect()).open(endpoint + "?" + urlencode(params), timeout=20) as response:
@@ -102,7 +114,8 @@ def save_pack(data, pin, full, output):
     if not isinstance(output, (str, os.PathLike)):
         raise ValueError("expected an output path")
     output = os.fspath(output)
-    if not isinstance(output, str) or not output or "\x00" in output:
+    if not isinstance(output, str) or not output or "\x00" in output \
+            or not _encodable(output):
         raise ValueError("expected a non-empty output path")
     with tempfile.TemporaryDirectory() as tmp:
         received = Path(tmp) / "received"
@@ -144,6 +157,8 @@ def check_item(item):
     if "text" in item:
         obj = item["object"]
         if obj["kind"] != "file" or not isinstance(item["text"], str):
+            raise ValueError("unexpected inline text")
+        if not _encodable(item["text"]):
             raise ValueError("unexpected inline text")
         data = item["text"].encode()
         if len(data) != obj["size"] or cid(data) != obj["hash"]:
