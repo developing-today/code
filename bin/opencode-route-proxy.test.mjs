@@ -1711,70 +1711,81 @@ test("empty-shell openai block resolves the built-in endpoint default", async ()
 test(
   "canonical config resolves GPT plan groups to concrete providers and endpoints offline",
   async () => {
-  const configPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
-  const p = await startProxy({
-    configPath,
-    credentials: ["_openai.alt", "_openai.main"],
-    stubFetch: true,
-  });
-  try {
-    for (const [routeId, modelId] of [
-      ["luna-plan", "gpt-6-luna"],
-      ["sol-plan", "gpt-6.1-sol"],
-      ["terra-plan", "gpt-6.1-terra"],
-    ]) {
-      const res = await p.post({
-        model: `opencode-route/${routeId}`,
-        messages: MSGS,
-      });
-      assert.equal(res.status, 200, await res.text());
-      const rows = p.attempts().filter((row) => row.route_id === routeId);
-      assert.deepEqual(
-        rows.map(({ provider_id, model_id }) => [provider_id, model_id]),
-        [["_openai.alt", modelId], ["_openai.main", modelId]],
-      );
-      assert.deepEqual(
-        p.fetchCalls()
-          .filter((call) => call.model === modelId)
-          .map((call) => call.url),
-        [
-          "https://api.openai.com/v1/chat/completions",
-          "https://api.openai.com/v1/chat/completions",
-        ],
-      );
+    const configPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      for (const [routeId, modelId] of [
+        ["luna-plan", "gpt-6-luna"],
+        ["sol-plan", "gpt-6.1-sol"],
+        ["terra-plan", "gpt-6.1-terra"],
+      ]) {
+        const res = await p.post({
+          model: `opencode-route/${routeId}`,
+          messages: MSGS,
+        });
+        assert.equal(res.status, 200, await res.text());
+        const rows = p.attempts().filter((row) => row.route_id === routeId);
+        assert.deepEqual(
+          rows.map(({ provider_id, model_id }) => [provider_id, model_id]),
+          [["_openai.alt", modelId], ["_openai.main", modelId]],
+        );
+        assert.deepEqual(
+          p.fetchCalls()
+            .filter((call) => call.model === modelId)
+            .map((call) => call.url),
+          [
+            "https://api.openai.com/v1/chat/completions",
+            "https://api.openai.com/v1/chat/completions",
+          ],
+        );
+      }
+    } finally {
+      await p.cleanup();
     }
-  } finally {
-    await p.cleanup();
-  }
   },
 );
 
-test("canonical-config validation rejects a broken OpenAI plan group offline", async () => {
-  const canonicalPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
-  const canonical = fs.readFileSync(canonicalPath, "utf8");
-  const groupMembers = '"providers": ["_openai.alt", "_openai.main"]';
-  assert.equal(canonical.split(groupMembers).length - 1, 1);
-  const broken = canonical.replace(groupMembers, '"providers": ["missing-provider"]');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "route-proxy-broken-canonical-"));
-  const configPath = path.join(tmp, "opencode.jsonc");
-  fs.writeFileSync(configPath, broken);
-  const p = await startProxy({
-    configPath,
-    credentials: ["_openai.alt", "_openai.main"],
-    stubFetch: true,
-  });
-  try {
-    const res = await p.post({ model: "opencode-route/luna-plan", messages: MSGS });
-    assert.equal(res.status, 502);
-    const json = await res.json();
-    assert.match(json.error.message, /no credentialed members/);
-    assert.deepEqual(p.attempts(), []);
-    assert.deepEqual(p.fetchCalls(), []);
-  } finally {
-    await p.cleanup();
-    fs.rmSync(tmp, { recursive: true, force: true });
-  }
-});
+test(
+  "canonical-config validation rejects a broken OpenAI plan group offline",
+  async () => {
+    const canonicalPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const canonical = fs.readFileSync(canonicalPath, "utf8");
+    const groupMembers = '"providers": ["_openai.alt", "_openai.main"]';
+    assert.equal(canonical.split(groupMembers).length - 1, 1);
+    const broken = canonical.replace(
+      groupMembers,
+      '"providers": ["missing-provider"]',
+    );
+    const tmp = fs.mkdtempSync(
+      path.join(os.tmpdir(), "route-proxy-broken-canonical-"),
+    );
+    const configPath = path.join(tmp, "opencode.jsonc");
+    fs.writeFileSync(configPath, broken);
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      const res = await p.post({
+        model: "opencode-route/luna-plan",
+        messages: MSGS,
+      });
+      assert.equal(res.status, 502);
+      const json = await res.json();
+      assert.match(json.error.message, /no credentialed members/);
+      assert.deepEqual(p.attempts(), []);
+      assert.deepEqual(p.fetchCalls(), []);
+    } finally {
+      await p.cleanup();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
 
 test("credential-less leaves are skipped in a walk (#3228)", async () => {
   const p = await startProxy();
