@@ -323,6 +323,58 @@ class AppRosterTests(unittest.TestCase):
         with self.assertRaises(RosterError):
             find_apps(rows, revision, [], ["a b"])
 
+    def test_roster_path_and_git_env_fail_closed(self):
+        # Boundary (#23965): --check/--write on a FIFO, directory, or
+        # invalid-UTF-8 roster returns 1 without blocking or
+        # traceback, and GIT_* env cannot redirect ls-files.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        root = Path(self.temporary.name)
+        roster = root / "roster.md"
+        receipts = root / "receipts.toml"
+        receipts.write_text("receipt = []\n", encoding="utf-8")
+        patches = [
+            patch("app_roster.APPS_ROOT", self.apps),
+            patch("app_roster.ROSTER_PATH", roster),
+            patch("app_roster.RECEIPTS_PATH", receipts),
+            patch("app_roster.REPO_ROOT", root),
+            patch("app_roster.tracked_manifest_paths", return_value=[manifest]),
+        ]
+        for item in patches:
+            item.start()
+        try:
+            roster.write_bytes(b"\xff\xfe")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+            roster.unlink()
+            roster.mkdir()
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["--check"]), 1)
+                self.assertEqual(main(["--write"]), 1)
+            roster.rmdir()
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(roster)
+                with redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(main(["--check"]), 1)
+                    self.assertIn("not a regular file", stderr.getvalue())
+                    self.assertEqual(main(["--write"]), 1)
+                roster.unlink()
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--write"]), 0)
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(main(["--check"]), 0)
+        finally:
+            for item in patches:
+                item.stop()
+        fake = unittest.mock.Mock(returncode=0, stdout=b"", stderr=b"")
+        with patch.dict(os.environ, {"GIT_DIR": "/elsewhere/.git",
+                                     "GIT_WORK_TREE": "/elsewhere",
+                                     "GIT_INDEX_FILE": "/elsewhere/index",
+                                     "GIT_CONFIG_COUNT": "1"}), patch(
+                "app_roster.subprocess.run", return_value=fake) as run:
+            self.assertEqual(tracked_manifest_paths(root), [])
+        env = run.call_args.kwargs["env"]
+        self.assertFalse([key for key in env if key.startswith("GIT_")])
+
 
 if __name__ == "__main__":
     unittest.main()
