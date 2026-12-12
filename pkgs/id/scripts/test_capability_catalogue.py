@@ -48,6 +48,25 @@ class CatalogueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "signature_url needs a source URL"):
             validate_catalogue(self.path)
 
+    def test_string_path_is_accepted_and_non_path_fails_closed(self):
+        self.write(self.entry)
+        self.assertEqual(validate_catalogue(str(self.path)), 1)
+        with self.assertRaisesRegex(ValueError, "catalogue path must be a filesystem path"):
+            validate_catalogue(123)
+
+    def test_whitespace_and_credential_source_urls_fail(self):
+        for url in (
+            "https://exa mple.com/evidence",
+            "https://example.com/ev\tidence",
+            "https://user:secret@example.com/evidence",
+            "https://@example.com/evidence",
+            "https://example.com:99999/evidence",
+        ):
+            with self.subTest(url=url):
+                self.write(self.entry | {"registry_url": url})
+                with self.assertRaisesRegex(ValueError, "registry_url needs a source URL"):
+                    validate_catalogue(self.path)
+
     def test_blank_target_disposition_fails(self):
         self.write(self.entry | {"web": " "})
         with self.assertRaisesRegex(ValueError, "web needs an explicit disposition"):
