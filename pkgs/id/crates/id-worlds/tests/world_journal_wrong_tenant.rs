@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -103,9 +103,20 @@ fn world_journal_refuses_wrong_tenant_without_appending() {
     let initial_len = initial.len();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
     let entry = sample_entry(2);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&entry));
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&entry),
+    );
 
-    let res = admission.admit_append(&mut journal, op("wj-wrong-tenant-1"), &env, &ctx("alice", TENANT_B));
+    let res = admission.admit_append(
+        &mut journal,
+        op("wj-wrong-tenant-1"),
+        &env,
+        &ctx("alice", TENANT_B),
+    );
     assert!(res.is_err());
     drop(journal);
     let (_reopened, entries) = FileJournal::open(&jpath, "world-wrong-tenant").unwrap();

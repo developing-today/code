@@ -401,7 +401,6 @@ impl<W: std::io::Write> IdBundleV2Writer<W> {
     }
 }
 
-
 fn hex_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for byte in bytes {
@@ -468,8 +467,8 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
         .map_err(|error| IdBundleError::IoError(error.to_string()))?;
     // Smallest legal archive: prefix + IDX2 magic + entry count (0 entries)
     // + index digest + index length + footer magic.
-    let minimum_len = (IDBUNDLE_V2_PREFIX.len() + 4 + 4 + 32 + 8 + IDBUNDLE_V2_FOOTER_MAGIC.len())
-        as u64;
+    let minimum_len =
+        (IDBUNDLE_V2_PREFIX.len() + 4 + 4 + 32 + 8 + IDBUNDLE_V2_FOOTER_MAGIC.len()) as u64;
     if archive_len < minimum_len {
         return Err(IdBundleError::InvalidHeader(format!(
             "IDBUNDLE/2 archive too short: {archive_len} bytes"
@@ -518,8 +517,9 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
         .map_err(|error| IdBundleError::IoError(error.to_string()))?;
     let mut index = vec![
         0_u8;
-        usize::try_from(index_len)
-            .map_err(|_| IdBundleError::DecodeError("index length overflow".into()))?
+        usize::try_from(index_len).map_err(|_| IdBundleError::DecodeError(
+            "index length overflow".into()
+        ))?
     ];
     read_exact_or_decode(&mut source, &mut index, "index")?;
     let actual_index_digest = blake3::hash(&index);
@@ -653,11 +653,9 @@ pub fn verify_idbundle_v2<R: std::io::Read + std::io::Seek>(
         }
         // Skip the media type (not recorded in the index).
         source
-            .seek(SeekFrom::Current(
-                i64::try_from(media_type_len).map_err(|_| {
-                    IdBundleError::DecodeError("media type length overflow".into())
-                })?,
-            ))
+            .seek(SeekFrom::Current(i64::try_from(media_type_len).map_err(
+                |_| IdBundleError::DecodeError("media type length overflow".into()),
+            )?))
             .map_err(|error| IdBundleError::IoError(error.to_string()))?;
 
         let mut remaining = entry.length;
@@ -780,7 +778,6 @@ mod tests {
         );
     }
 
-
     #[test]
     fn v2_verifier_accepts_writer_output_and_returns_metadata() {
         use std::io::Cursor;
@@ -790,7 +787,12 @@ mod tests {
         let mut encoded = Vec::new();
         let mut writer = IdBundleV2Writer::new(&mut encoded).unwrap();
         writer
-            .add_entry("notes/hello.md", "text/markdown", 7, Cursor::new(b"# Hello"))
+            .add_entry(
+                "notes/hello.md",
+                "text/markdown",
+                7,
+                Cursor::new(b"# Hello"),
+            )
             .unwrap();
         writer
             .add_entry(
@@ -807,13 +809,13 @@ mod tests {
         assert_eq!(verified[0].name, "notes/hello.md");
         assert_eq!(verified[0].offset, 10);
         assert_eq!(verified[0].length, 7);
-        assert_eq!(verified[0].blake3, blake3::hash(b"# Hello").to_hex().to_string());
+        assert_eq!(
+            verified[0].blake3,
+            blake3::hash(b"# Hello").to_hex().to_string()
+        );
         assert_eq!(verified[1].name, "data/big.bin");
         assert_eq!(verified[1].length, big.len() as u64);
-        assert_eq!(
-            verified[1].blake3,
-            blake3::hash(&big).to_hex().to_string()
-        );
+        assert_eq!(verified[1].blake3, blake3::hash(&big).to_hex().to_string());
     }
 
     #[test]

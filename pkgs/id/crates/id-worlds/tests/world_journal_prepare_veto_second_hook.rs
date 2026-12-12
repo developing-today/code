@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,8 +92,12 @@ impl Reauthorizer for AllowReauth {
 
 struct OkPrep(HookId);
 impl PrepareHook for OkPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "ok" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "ok"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         PrepareDecision::Proceed
     }
@@ -101,10 +105,16 @@ impl PrepareHook for OkPrep {
 
 struct VetoPrep(HookId);
 impl PrepareHook for VetoPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "veto" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "veto"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Veto { reason: "blocked".to_string() }
+        PrepareDecision::Veto {
+            reason: "blocked".to_string(),
+        }
     }
 }
 
@@ -122,9 +132,19 @@ fn world_journal_second_prepare_hook_veto_aborts_append() {
     pipeline.register_prepare(Arc::new(OkPrep(HookId::new("p1").unwrap())));
     pipeline.register_prepare(Arc::new(VetoPrep(HookId::new("p2").unwrap())));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(2)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(2)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-v2-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-v2-1"), &env, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     drop(journal);
     let (_, after) = FileJournal::open(&jpath, "world-v2").unwrap();
     assert_eq!(after.len(), initial.len());

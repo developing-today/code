@@ -38,6 +38,9 @@ fn file_ledger_missing_returns_none_without_creating_file() {
     assert_eq!(ledger.path(), path.as_path());
     let op = OperationId::new("op-missing-1").unwrap();
     assert!(ledger.entry(&op).is_none());
-    assert!(!path.exists(), "reading a missing ledger must not create the file");
+    assert!(
+        !path.exists(),
+        "reading a missing ledger must not create the file"
+    );
     let _ = sample_entry(1, OpState::Admitted);
 }

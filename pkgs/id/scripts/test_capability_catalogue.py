@@ -54,6 +54,14 @@ class CatalogueTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "catalogue path must be a filesystem path"):
             validate_catalogue(123)
 
+    def test_empty_and_surrogate_paths_fail_closed(self):
+        # Boundary (#23542): empty/surrogate/NUL paths raise ValueError,
+        # never leak IsADirectoryError or UnicodeEncodeError from open.
+        for bad in ("", "bad\ud800.csv", "a\x00b", b"/tmp/x.csv"):
+            with self.subTest(bad=repr(bad)):
+                with self.assertRaisesRegex(ValueError, "catalogue path must be"):
+                    validate_catalogue(bad)
+
     def test_whitespace_and_credential_source_urls_fail(self):
         for url in (
             "https://exa mple.com/evidence",

@@ -54,7 +54,13 @@ fn signed_event(seed: u8, seq: SeqNum, backlink: Option<Hash>) -> Event {
     sign(&key, seq, backlink, None, ext).unwrap()
 }
 
-fn carrier_domain(domain: &str, signer_id: &str, seed: u8, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn carrier_domain(
+    domain: &str,
+    signer_id: &str,
+    seed: u8,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let k = signing_key(seed);
     let body = Body {
         domain: domain.to_string(),
@@ -104,16 +110,22 @@ impl Reauthorizer for AllowReauth {
     }
 }
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use id::admission::{HookId, PrepareDecision, PrepareHook, PrepareInput};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct TogglePrep(HookId, Arc<AtomicBool>);
 impl PrepareHook for TogglePrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "sync-veto" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "sync-veto"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         if self.1.load(Ordering::SeqCst) {
-            PrepareDecision::Veto { reason: "hold".to_string() }
+            PrepareDecision::Veto {
+                reason: "hold".to_string(),
+            }
         } else {
             PrepareDecision::Proceed
         }
@@ -131,14 +143,23 @@ fn sync_admission_prepare_veto_blocks_then_clears_for_commit() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(TogglePrep(HookId::new("sy-vp").unwrap(), veto.clone())));
+    pipeline.register_prepare(Arc::new(TogglePrep(
+        HookId::new("sy-vp").unwrap(),
+        veto.clone(),
+    )));
     let admission = SyncAdmission::new(pipeline, Arc::new(Mutex::new(RevocationRegistry::new())));
 
     let ev = signed_event(22, 0, None);
     let env = carrier_domain(SYNC_DOMAIN, "alice", 11, TENANT_A, ev.bytes.clone());
 
-    assert!(admission.admit(&mut store, op("sync-v-1"), &env, &ctx("alice", TENANT_A), 0).is_err());
+    assert!(
+        admission
+            .admit(&mut store, op("sync-v-1"), &env, &ctx("alice", TENANT_A), 0)
+            .is_err()
+    );
     veto.store(false, Ordering::SeqCst);
-    let out = admission.admit(&mut store, op("sync-v-1"), &env, &ctx("alice", TENANT_A), 0).unwrap();
+    let out = admission
+        .admit(&mut store, op("sync-v-1"), &env, &ctx("alice", TENANT_A), 0)
+        .unwrap();
     assert!(matches!(out, SyncAdmissionOutcome::Committed { .. }));
 }

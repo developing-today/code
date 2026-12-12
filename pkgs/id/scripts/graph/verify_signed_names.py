@@ -21,11 +21,19 @@ def verify(root, signer, verifier):
     root = Path(os.fspath(root)) if isinstance(os.fspath(root), str) else None
     if root is None or not str(root) or "\0" in str(root):
         raise ValueError("expected a non-empty root directory path")
+    try:
+        str(root).encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a non-empty root directory path") from None
     for label, value in (("signer", signer), ("verifier", verifier)):
         if not isinstance(value, (str, os.PathLike)) \
                 or not isinstance(os.fspath(value), str) \
                 or not os.fspath(value) or "\0" in os.fspath(value):
             raise ValueError(f"expected a non-empty {label} path")
+        try:
+            os.fspath(value).encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(f"expected a non-empty {label} path") from None
     signer, verifier = os.fspath(signer), os.fspath(verifier)
 
     def cli(device, *args, refused=False):

@@ -1380,15 +1380,9 @@ mod tests {
 
         // Invocation one, seeded from the snapshot's rev alone.
         let mut first = LiveFollow::new(DID, Some(REV1.to_string()), None);
-        let delete_a = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV2,
-            "delete",
-            "A",
-            None,
-            2_000,
-        ))
-        .unwrap();
+        let delete_a =
+            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 2_000))
+                .unwrap();
         assert_eq!(first.apply_event(&mut store, &delete_a).unwrap().deleted, 1);
         let recreate_a = parse_jetstream_event(&jetstream_commit_at(
             DID,
@@ -1421,15 +1415,9 @@ mod tests {
                 duplicate: true,
             }
         );
-        let restamped = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV2,
-            "delete",
-            "A",
-            None,
-            3_000,
-        ))
-        .unwrap();
+        let restamped =
+            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 3_000))
+                .unwrap();
         assert!(matches!(
             second.apply_event(&mut store, &restamped),
             Err(Error::RevRegression { .. })
@@ -1460,8 +1448,8 @@ mod tests {
         let mut second = LiveFollow::resume(DID, None, Some(first.progress()));
         assert_eq!(second.resume_cursor(), Some(42));
         assert!(second.apply_event(&mut store, &create).is_err());
-        let delete = parse_firehose_frame(&firehose_commit_frame(REV2, 43, "delete", "rec1", None))
-            .unwrap();
+        let delete =
+            parse_firehose_frame(&firehose_commit_frame(REV2, 43, "delete", "rec1", None)).unwrap();
         assert_eq!(second.apply_event(&mut store, &delete).unwrap().deleted, 1);
         assert_eq!(second.resume_cursor(), Some(43));
 
