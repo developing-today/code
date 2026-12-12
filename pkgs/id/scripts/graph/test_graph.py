@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collection import Collection, cid, decode
+from collection import Collection, cid, copy_exact, decode
 from projection import add_hits, project, query, searchable
 
 
@@ -103,6 +103,23 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.link(x, "next", y, undirected="false")
         self.assertEqual(len(self.a.objects()), 2)
+        # Oracle (#23425): bool/float sizes are not byte counts, and
+        # non-int/non-path boundary arguments raise ValueError, never
+        # TypeError or a silently coerced threshold.
+        import io
+        for inline in (True, 1.5, "4096", None):
+            with self.assertRaises(ValueError):
+                Collection(self.root / "bad-inline", inline)
+        for root in (123, None, b"store", ""):
+            with self.assertRaises(ValueError):
+                Collection(root)
+        for size in (True, 1.5, "3", None, -1):
+            with self.assertRaises(ValueError):
+                self.a.stage(io.BytesIO(b"abc"), size, self.root)
+            with self.assertRaises(ValueError):
+                copy_exact(io.BytesIO(b"abc"), None, size)
+        with self.assertRaises(ValueError):
+            self.a.stage(io.BytesIO(b"abc"), 3, 123)
 
     def test_hash_selection_and_content_dedup(self):
         # Oracle: one exact payload for both labels, no unrelated rows or dangling links.
