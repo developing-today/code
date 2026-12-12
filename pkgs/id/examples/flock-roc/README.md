@@ -109,8 +109,8 @@ observation, one update and reading and validating the view. Movement includes
 the neighborhood grid. Transfer includes copying, ordering, validation and
 rebuilding the destination, excluding the subsequent equality check.
 Each switched run spans two backends. These totals measure an itinerary and
-cannot rank individual engines. All samples stay in memory. The interactive
-window continues to use its existing preset controls.
+cannot rank individual engines. All samples stay in memory. In the [native window](../flock-lab/README.md), press **F** to enable
+feedback between explicit preset commands.
 
 ## Verification
 

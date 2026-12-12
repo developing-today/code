@@ -1,5 +1,8 @@
 //! Closed-loop comparison on the lab's real ECS stores, without a display.
 //! cargo run --locked --release --features roc --example feedback
+#[cfg(feature = "roc")]
+#[path = "../src/feedback.rs"]
+mod feedback;
 #[allow(dead_code)]
 #[path = "../src/hosts.rs"]
 mod hosts;
@@ -20,8 +23,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(feature = "roc")]
 mod experiment {
+    use crate::feedback::{Reduction, Sample};
     use crate::hosts::{Backend, Host};
-    use crate::model::{CELL, Grid, Position, Rule, Velocity, initial, parse_row};
+    use crate::model::{Grid, Position, Rule, Velocity, initial, parse_row};
     use id_roc_web_guest::Guest;
     use std::time::{Duration, Instant};
 
@@ -43,7 +47,7 @@ mod experiment {
         ids: Vec<usize>,
         host: Host,
         grid: Grid,
-        cells: Vec<u64>,
+        reduction: Reduction,
     }
 
     impl Flock {
@@ -71,7 +75,7 @@ mod experiment {
                 ids,
                 host: Host::new(backend, state),
                 grid,
-                cells: vec![0; (side / CELL).pow(2) as usize],
+                reduction: Reduction::default(),
             })
         }
 
@@ -83,47 +87,8 @@ mod experiment {
         }
 
         fn reduce(&mut self, epoch: u64, tick: u32) -> Sample {
-            self.cells.fill(0);
-            let width = self.grid.side() / CELL;
-            let mut s = Sample {
-                epoch,
-                tick,
-                n: self.ids.len() as u64,
-                ..Default::default()
-            };
-            // Inserting the next bird into a cell adds exactly its previous
-            // occupancy to the unordered pair count. All sums are checked.
-            self.host.visit(|_, p, v| {
-                let count = &mut self.cells[(p.1 / CELL * width + p.0 / CELL) as usize];
-                s.pairs = s.pairs.checked_add(*count).unwrap();
-                s.occupied = s.occupied.checked_add(u64::from(*count == 0)).unwrap();
-                *count = count.checked_add(1).unwrap();
-                s.peak = s.peak.max(*count);
-                s.vx = s.vx.checked_add(i64::from(v.0)).unwrap();
-                s.vy = s.vy.checked_add(i64::from(v.1)).unwrap();
-            });
-            s
-        }
-    }
-
-    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-    struct Sample {
-        epoch: u64,
-        tick: u32,
-        n: u64,
-        occupied: u64,
-        peak: u64,
-        pairs: u64,
-        vx: i64,
-        vy: i64,
-    }
-
-    impl Sample {
-        fn command(self) -> String {
-            format!(
-                "observe:{}:{}:{}:{}:{}:{}:{}",
-                self.tick, self.n, self.occupied, self.peak, self.pairs, self.vx, self.vy
-            )
+            self.reduction
+                .sample(&mut self.host, self.grid.side(), epoch, tick)
         }
     }
 

@@ -46,10 +46,10 @@ struct Flight {
 }
 
 impl Flight {
-    fn step(&mut self, tick: usize) -> crate::Result<Rule> {
+    fn step(&mut self, tick: usize, _host: &mut Host, _side: i32) -> crate::Result<Rule> {
         #[cfg(feature = "roc")]
         if let Some(pilot) = &mut self.pilot {
-            return pilot.step(tick);
+            return pilot.live(tick, _host, _side);
         }
         Ok(self.rules[tick % self.rules.len()])
     }
@@ -158,6 +158,9 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         }
         #[cfg(feature = "roc")]
         if let Some(pilot) = &mut flight.pilot {
+            if is_key_pressed(KeyCode::F) || (smoke && frames == 2) {
+                pilot.toggle();
+            }
             for (frame, key, command) in [
                 (1, KeyCode::S, "scatter"),
                 (4, KeyCode::G, "glide"),
@@ -179,7 +182,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             due -= steps as f32;
         }
         for _ in 0..steps {
-            rule = flight.step(tick)?;
+            rule = flight.step(tick, engine.host(), grid.side())?;
             if smoke {
                 replay.push(rule);
             }
@@ -192,7 +195,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         let h = screen_height();
         let narrow = w < 720.0;
         let size = (if narrow {
-            w.min(h - 230.0)
+            w.min(h - 254.0)
         } else {
             (w - 298.0).min(h)
         } - 48.0)
@@ -319,13 +322,27 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         if let Some(pilot) = &flight.pilot {
             let top = if narrow { y + 103.0 } else { y + 108.0 };
             label(&format!("Roc  /  {}", pilot.display()), x, top, 17.0, MINT);
+            if let Some(enabled) = pilot.feedback().filter(|_| narrow || h > 530.0) {
+                let text = if enabled {
+                    "F feedback   ON"
+                } else {
+                    "F feedback   OFF"
+                };
+                label(
+                    text,
+                    x,
+                    if narrow { y + 124.0 } else { y + 329.0 },
+                    17.0,
+                    if enabled { MINT } else { MUTED },
+                );
+            }
             if !narrow && h > 590.0 {
                 label("S scatter    G glide", x, y + 354.0, 17.0, INK);
                 label("C regroup    M migrate", x, y + 376.0, 17.0, INK);
             }
         }
         let keys = if narrow {
-            y + 124.0
+            y + 146.0
         } else {
             (h - 101.0).max(y + 105.0)
         };
@@ -342,6 +359,10 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             }
             #[cfg(feature = "roc")]
             if flight.pilot.is_some() {
+                if let Some(enabled) = flight.pilot.as_ref().and_then(|p| p.feedback()) {
+                    assert!(enabled);
+                    println!("feedback_window=pass");
+                }
                 assert_eq!(replay[1].separation, 16);
                 assert_eq!(replay[4].separation, 0);
                 assert_eq!(replay[7].cohesion, 16);
