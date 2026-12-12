@@ -1,3 +1,4 @@
+import { gardenResponse, gardenShard } from "./garden.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { PublisherAccounts } from "./identity.mjs";
@@ -44,6 +45,12 @@ export class PublicLaunchpad {
     await sweepPackages(this.state.storage, this.env.PACKAGES);
   }
   async fetch(request: Request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts);
+    if (path === "/try/player/profile") {
+      const actor = await this.accounts.actor(request);
+      return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
+    }
     if (new URL(request.url).pathname === "/try/store/auth") return this.accounts.handle(request);
     if (new URL(request.url).pathname === "/try/graph/api") {
       return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
@@ -61,6 +68,11 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
+    if (url.pathname === "/try/player/profile") {
+      if (request.method !== "GET") return new Response(null,{status:405});
+      if (!request.headers.has("cookie")) return Response.json({id:null},{headers:{"cache-control":"no-store"}});
+    }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
     if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
     if (url.pathname === "/.well-known/id-graph" && request.method === "GET")
@@ -79,7 +91,7 @@ export default {
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request, env);
-    if (["/try/store/api", "/try/store/auth", "/try/graph/api"].includes(url.pathname)) {
+    if (["/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -143,6 +155,8 @@ export default {
             );
           },
         });
+      if (room === "player" && !hasOverride(url.searchParams))
+        rewrite.on("body", {element(el) { el.setAttribute("data-launchpad",""); }});
       if (room !== "store")
         rewrite.on("body", {
           element(el) {
