@@ -1,9 +1,10 @@
 # Study Cards
 
 Pure local-first flashcards shared by the browser and terminal hosts. Portable
-deck JSON contains only card IDs, prompts, and answers. Personal progress JSON
-contains study day, box, and due day; import and progress restore validate the
-entire document before changing state.
+deck JSON contains card IDs, prompts, and explicitly retained answers; v2 can
+also store a reference-only source relation without quote plaintext. Personal
+progress JSON contains study day, box, and due day; import and progress restore
+validate the entire document before changing state.
 
 ## Commands
 
@@ -17,6 +18,26 @@ entire document before changing state.
 - `progress` — inspect the private progress JSON as `progress_export`.
 - `restore <json>` — atomically restore personal progress, leaving the deck intact.
 - `status` / `help` / `quit` — inspect, list commands, or exit.
+
+## Source-linked cards
+
+Deck v2 adds an optional `source_relation` to a card. The relation carries the
+exact source ID, immutable revision ID, publication/provenance ID, source
+SHA-256 and selector digests. Its `id.study-source-relation.v1` format is a
+privacy-reduced relation to `id.atlas-quote.v1`: selector text is represented
+by SHA-256 digests, not copied quotation/context plaintext. It is a citation
+record only; it does not grant access, permission, or authority. Existing v1
+decks still import and are exported as v2.
+
+V2 defaults a source-linked card with no `answer_mode` or `back` to
+`reference-only`; exports make that mode explicit. Reference-only cards have no
+`back` field, so the quoted answer is not serialized and cannot be revealed
+offline. A `retained-copy` card must explicitly set `answer_mode` and include
+its `back`; that local plaintext is a disclosure and is not silently inferred
+from a citation. Invalid or
+extra fields are rejected before an import changes the deck. A source-linked
+reference uses the same exact revision relation even when another revision
+contains identical text.
 
 The schedule is intentionally small and explainable: a miss resets to box 0
 and is due the next day. Remembering advances through fixed intervals of
