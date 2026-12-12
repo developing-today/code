@@ -235,10 +235,10 @@ test('concurrent adds against one checkout all succeed on the fetched base (#233
     assert.equal(result.status, 0, result.stderr);
     const created = JSON.parse(result.stdout);
     heads.add(created.head);
-    assert.ok(fs.existsSync(created.path));
+    assert.ok(fs.existsSync(created.path), 'PATH-MISSING');
   }
-  assert.deepEqual([...heads], [sh(['rev-parse', 'HEAD'], seed)]);
+  assert.deepEqual([...heads], [sh(['rev-parse', 'HEAD'], seed)], 'HEADS-MISMATCH');
   // No shared remote-tracking ref was written, and no private ref leaked.
-  assert.equal(sh(['rev-parse', 'origin/main'], repo), stale);
-  assert.equal(sh(['for-each-ref', 'refs/scratch-worktree'], repo), '');
+  assert.equal(sh(['rev-parse', 'origin/main'], repo), stale, 'ORIGIN-MOVED');
+  assert.equal(sh(['for-each-ref', 'refs/scratch-worktree'], repo), '', 'PRIVATE-REF-LEAK');
 });
