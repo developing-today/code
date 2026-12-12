@@ -63,12 +63,20 @@ update = |model, pid, event|
     } else {
         match RocJson.decode(event) {
             Err(_) => { ..model, outcome: "refused" }
-            Ok(doc) =>
-                if string_field(doc, "kind") == "Move" {
+            Ok(doc) => {
+                kind = string_field(doc, "kind")
+                if kind == "Move" {
                     move_to(model, { depth: u64_field(doc, "depth"), slot: u64_field(doc, "slot") })
+                } else if kind == "OrderStair" {
+                    order_stair(model, doc)
+                } else if kind == "ReadyOrder" {
+                    ready_order(model, u64_field(doc, "order_id"))
+                } else if kind == "Step" {
+                    manual_step(model)
                 } else {
                     { ..model, outcome: "refused" }
                 }
+            }
         }
     }
 
@@ -110,6 +118,94 @@ move_to = |model, target|
         }
     }
 
+order_stair : Model, RocJson -> Model
+order_stair = |model, doc| {
+    stair = string_field(doc, "stair")
+    known = stair == "stair_01" or stair == "stair_12"
+    already_ordered = List.any(model.work_orders, |order| order.stair == stair)
+    already_built = stair_is_built(model, stair)
+    if !known or already_ordered or already_built {
+        { ..model, outcome: "refused" }
+    } else {
+        order = {
+            id: model.next_order_id,
+            stair: stair,
+            priority: u64_field(doc, "priority"),
+            ready: bool_field(doc, "ready"),
+            completed: Bool.False,
+        }
+        {
+            ..model,
+            work_orders: List.append(model.work_orders, order),
+            next_order_id: model.next_order_id + 1,
+            outcome: "order-queued",
+        }
+    }
+}
+
+ready_order : Model, U64 -> Model
+ready_order = |model, order_id| {
+    exists = List.any(model.work_orders, |order| order.id == order_id and !order.completed)
+    if !exists {
+        { ..model, outcome: "refused" }
+    } else {
+        {
+            ..model,
+            work_orders: List.map(model.work_orders, |order|
+                if order.id == order_id { { ..order, ready: Bool.True } } else { order }
+            ),
+            outcome: "order-ready",
+        }
+    }
+}
+
+manual_step : Model -> Model
+manual_step = |model| {
+    selected = select_ready_order(model.work_orders)
+    advanced = { ..model, clock: model.clock + 1 }
+    if !selected.ready {
+        { ..advanced, outcome: "stepped-idle" }
+    } else if advanced.basalt_available < 1 {
+        { ..advanced, outcome: "unaffordable" }
+    } else if stair_is_built(advanced, selected.stair) {
+        { ..advanced, work_orders: complete_order(advanced.work_orders, selected.id), outcome: "stair-already-built" }
+    } else {
+        {
+            ..advanced,
+            stair_01: if selected.stair == "stair_01" { Bool.True } else { advanced.stair_01 },
+            stair_12: if selected.stair == "stair_12" { Bool.True } else { advanced.stair_12 },
+            basalt_available: advanced.basalt_available - 1,
+            basalt_spent: advanced.basalt_spent + 1,
+            work_orders: complete_order(advanced.work_orders, selected.id),
+            outcome: "built-stair",
+        }
+    }
+}
+
+select_ready_order : List(WorkOrder) -> WorkOrder
+select_ready_order = |orders|
+    List.fold(orders, { id: 0, stair: "", priority: 0, ready: Bool.False, completed: Bool.False }, |best, order|
+        if order.ready and !order.completed and (
+            !best.ready
+            or order.priority < best.priority
+            or (order.priority == best.priority and order.id < best.id)
+        ) {
+            order
+        } else {
+            best
+        }
+    )
+
+complete_order : List(WorkOrder), U64 -> List(WorkOrder)
+complete_order = |orders, order_id|
+    List.map(orders, |order|
+        if order.id == order_id { { ..order, ready: Bool.False, completed: Bool.True } } else { order }
+    )
+
+stair_is_built : Model, Str -> Bool
+stair_is_built = |model, stair|
+    if stair == "stair_01" { model.stair_01 } else if stair == "stair_12" { model.stair_12 } else { Bool.False }
+
 adjacent_slot : U64, U64 -> Bool
 adjacent_slot = |a, b| (a + 1 == b) or (b + 1 == a)
 
@@ -125,6 +221,13 @@ string_field = |value, key|
     match RocJson.as_string(field(value, key)) {
         Ok(text) => text
         Err(_) => ""
+    }
+
+bool_field : RocJson, Str -> Bool
+bool_field = |value, key|
+    match RocJson.as_bool(field(value, key)) {
+        Ok(found) => found
+        Err(_) => Bool.False
     }
 
 u64_field : RocJson, Str -> U64
