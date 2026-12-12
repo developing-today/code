@@ -66,6 +66,7 @@
     { "binding": "MUSE_AGENT_HANDOFF", "service": "muse-agent-handoff" },
     { "binding": "DESKTOP_COMMANDER", "service": "desktop-commander" },
     { "binding": "FLEET_HOSTED", "service": "fleet-hosted" },
+    { "binding": "FLEET_CONDUCTOR_HOSTED", "service": "fleet-conductor-hosted" },
     { "binding": "ATLAS_SEARCH", "service": "atlas-search" },
     { "binding": "D1_GATEWAY", "service": "d1-gateway" },
     { "binding": "COLD_STORE_REHYDRATOR", "service": "cold-store-rehydrator" },
