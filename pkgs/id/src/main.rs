@@ -98,7 +98,10 @@ fn resolve_log_level(
 /// piece rather than failing the process over its own logs.
 fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
     use id::structured_logging::{JsonTraceIds, LogFormat, Rfc3339TzTimer, SharedFileWriter};
-    use tracing_subscriber::{Layer, Registry, fmt, layer::SubscriberExt, util::SubscriberInitExt};
+    use tracing_subscriber::{
+        Layer, Registry, fmt, fmt::format::JsonFields, layer::SubscriberExt,
+        util::SubscriberInitExt,
+    };
 
     if config.tz_fell_back {
         eprintln!("warning: ID_LOG_TZ value not recognized; log timestamps use UTC");
@@ -110,6 +113,7 @@ fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
 
     let console_layer: Box<dyn Layer<Registry> + Send + Sync> = match config.format {
         LogFormat::Json => fmt::layer()
+            .fmt_fields(JsonFields::new())
             .event_format(JsonTraceIds::new(timer))
             .with_writer(std::io::stderr)
             .with_filter(tracing_subscriber::EnvFilter::new(filter))
@@ -130,6 +134,7 @@ fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
                     let file_filter = config.file_filter_string(filter);
                     let layer: Box<dyn Layer<Registry> + Send + Sync> = match config.format {
                         LogFormat::Json => fmt::layer()
+                            .fmt_fields(JsonFields::new())
                             .event_format(JsonTraceIds::new(timer))
                             .with_writer(move || writer.clone())
                             .with_ansi(false)

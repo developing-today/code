@@ -769,11 +769,12 @@ mod tests {
     #[test]
     fn structured_logging_json_line_carries_timestamp_fields_and_span() {
         use tracing::Instrument;
-        use tracing_subscriber::{Layer, layer::SubscriberExt};
+        use tracing_subscriber::{Layer, fmt::format::JsonFields, layer::SubscriberExt};
 
         let buffer = Arc::new(Mutex::new(Vec::<u8>::new()));
         let writer = buffer.clone();
         let layer = tracing_subscriber::fmt::layer()
+            .fmt_fields(JsonFields::new())
             .event_format(JsonTraceIds::new(Rfc3339TzTimer { zone: LogZone::Utc }))
             .with_writer(move || SharedVecWriter(writer.clone()))
             .with_filter(tracing_subscriber::EnvFilter::new("trace"));
@@ -840,6 +841,7 @@ mod tests {
         let no_context = Arc::new(Mutex::new(Vec::<u8>::new()));
         let writer = no_context.clone();
         let layer = tracing_subscriber::fmt::layer()
+            .fmt_fields(JsonFields::new())
             .event_format(JsonTraceIds::new(Rfc3339TzTimer { zone: LogZone::Utc }))
             .with_writer(move || SharedVecWriter(writer.clone()))
             .with_filter(tracing_subscriber::EnvFilter::new("trace"));
