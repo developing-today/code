@@ -751,6 +751,11 @@ pub(crate) trait CoordGh {
 /// coordinator sweep issue an unbounded number of GitHub requests.
 const MAX_GITHUB_TERMINAL_LOOKUPS_PER_SWEEP: i64 = 50;
 
+fn coordinator_sweep_lock() -> &'static std::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| std::sync::Mutex::new(()))
+}
+
 /// Runner-host repos per owner — the same derivation `build_ctx`
 /// reads load over: github-actions and blacksmith surfaces with a
 /// repo. Sorted per owner for deterministic sweeps.
@@ -868,6 +873,12 @@ pub(crate) fn coord_minutes_between(start: &str, end: &str) -> Option<f64> {
 /// bad row never aborts the pass. Returns the pass summary (the
 /// broker thread logs it).
 pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -> Value {
+    // The broker caller has its own single-flight flag. This shared
+    // guard also serializes direct callers and multiple broker states
+    // in one process, so recompute and FIFO grant cannot race each other.
+    let _sweep_guard = coordinator_sweep_lock()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut errors: Vec<Value> = Vec::new();
     let mut refreshed: i64 = 0;
     let mut expired: i64 = 0;
@@ -1948,6 +1959,65 @@ mod placement_coord_tests {
         assert_eq!(second["github_released"], 0, "{second}");
         assert_eq!(second["granted"], 0, "{second}");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+    }
+
+    #[test]
+    fn coordinator_sweep_concurrent_terminal_passes_release_and_grant_once() {
+        let t = std::sync::Arc::new(fake_backend());
+        let run_id = 7050;
+        seed_confirmed_github_with_waiter(&t, run_id);
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = std::sync::Arc::new(FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+        });
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
+        let workers: Vec<_> = (0..2)
+            .map(|_| {
+                let t = t.clone();
+                let gh = gh.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    coordinator_sweep(&t, gh.as_ref(), "2026-12-12T20:00:00Z")
+                })
+            })
+            .collect();
+        barrier.wait();
+        let summaries: Vec<_> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect();
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|s| s["github_released"].as_i64().unwrap())
+                .sum::<i64>(),
+            1,
+            "{summaries:?}"
+        );
+        assert_eq!(
+            summaries
+                .iter()
+                .map(|s| s["granted"].as_i64().unwrap())
+                .sum::<i64>(),
+            1,
+            "{summaries:?}"
+        );
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        let load = verb_placement_load(&t, &json!({}));
+        let owner = load["owners"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["owner"] == "developing-today")
+            .unwrap();
+        assert_eq!(owner["claims_active"], 20, "{load}");
     }
 
     #[test]
