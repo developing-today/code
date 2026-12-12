@@ -24,8 +24,13 @@ struct Options {
 
 fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
     let mut opts = Options {
-        birds: 10000, ticks: 120, seed: 7, policy: None, backend: None,
-        switch: None, record: None,
+        birds: 10000,
+        ticks: 120,
+        seed: 7,
+        policy: None,
+        backend: None,
+        switch: None,
+        record: None,
     };
     let mut args = args;
     let mut seen = std::collections::HashSet::new();
@@ -33,7 +38,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
         if !seen.insert(arg.clone()) {
             return Err(format!("repeated argument {arg}").into());
         }
-        let value = args.next().ok_or_else(|| format!("missing value for {arg}"))?;
+        let value = args
+            .next()
+            .ok_or_else(|| format!("missing value for {arg}"))?;
         match arg.as_str() {
             "--birds" => opts.birds = value.parse()?,
             "--ticks" => opts.ticks = value.parse()?,
@@ -55,7 +62,10 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
     if opts.backend.is_none() && (opts.switch.is_some() || opts.record.is_some()) {
         return Err("recording or switching requires one explicit backend".into());
     }
-    if opts.switch.is_some_and(|(tick, _)| tick == 0 || tick >= opts.ticks) {
+    if opts
+        .switch
+        .is_some_and(|(tick, _)| tick == 0 || tick >= opts.ticks)
+    {
         return Err("switch must be after tick zero and before the end".into());
     }
     if opts.record.is_some() && 20 + 8 * opts.birds as u64 * opts.ticks as u64 > 512 * 1024 * 1024 {
@@ -113,8 +123,12 @@ fn fingerprint(state: &State) -> u64 {
 fn run(opts: &Options, backend: Backend, rules: &[Rule]) -> Result<State> {
     let mut grid = Grid::new(opts.birds);
     let mut host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
-    let mut writer = opts.record.as_ref().map(std::fs::File::create_new)
-        .transpose()?.map(BufWriter::new);
+    let mut writer = opts
+        .record
+        .as_ref()
+        .map(std::fs::File::create_new)
+        .transpose()?
+        .map(BufWriter::new);
     if let Some(w) = &mut writer {
         header(w, opts, grid.side())?;
     }
@@ -141,9 +155,19 @@ fn run(opts: &Options, backend: Backend, rules: &[Rule]) -> Result<State> {
     let state = host.snapshot();
     times.sort_unstable();
     let pct = |p: usize| times[(p * times.len()).div_ceil(100) - 1] as f64 / 1e6;
-    let rate = opts.birds as f64 * opts.ticks as f64 * 1e9 / times.iter().sum::<u64>().max(1) as f64;
-    println!("backend={backend:?} birds={} ticks={} seed={} side={} switch={:?} switch_us={switch_us} p50_ms={:.3} p95_ms={:.3} updates_s={rate:.0} fingerprint={:016x}",
-        opts.birds, opts.ticks, opts.seed, grid.side(), opts.switch, pct(50), pct(95), fingerprint(&state));
+    let rate =
+        opts.birds as f64 * opts.ticks as f64 * 1e9 / times.iter().sum::<u64>().max(1) as f64;
+    println!(
+        "backend={backend:?} birds={} ticks={} seed={} side={} switch={:?} switch_us={switch_us} p50_ms={:.3} p95_ms={:.3} updates_s={rate:.0} fingerprint={:016x}",
+        opts.birds,
+        opts.ticks,
+        opts.seed,
+        grid.side(),
+        opts.switch,
+        pct(50),
+        pct(95),
+        fingerprint(&state)
+    );
     Ok(state)
 }
 
@@ -187,4 +211,3 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests;
-

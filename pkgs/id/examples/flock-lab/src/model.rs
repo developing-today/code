@@ -40,8 +40,11 @@ pub fn parse_plan(text: &str) -> Result<Vec<Rule>, String> {
             return Err(invalid());
         }
         let mut number = |min, max| {
-            words.next().and_then(|s| s.parse::<i32>().ok())
-                .filter(|v| (min..=max).contains(v)).ok_or_else(invalid)
+            words
+                .next()
+                .and_then(|s| s.parse::<i32>().ok())
+                .filter(|v| (min..=max).contains(v))
+                .ok_or_else(invalid)
         };
         number(tick as i32, tick as i32)?;
         let rule = Rule {
@@ -69,9 +72,14 @@ pub fn initial(count: usize, mut seed: u64, side: i32) -> State {
         let y = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((y ^ (y >> 31)) % n as u64) as i32
     };
-    (0..count).map(|_| {
-        (Position(draw(side), draw(side)), Velocity(draw(41) - 20, draw(41) - 20))
-    }).collect()
+    (0..count)
+        .map(|_| {
+            (
+                Position(draw(side), draw(side)),
+                Velocity(draw(41) - 20, draw(41) - 20),
+            )
+        })
+        .collect()
 }
 
 // At most 10^6 birds. Positions are accumulated relative to a cell origin,
@@ -161,17 +169,31 @@ impl Grid {
 
     pub fn step(&self, p: &mut Position, v: &mut Velocity, rule: Rule) {
         let f = self.fields[self.index(*p)];
-        let axis = |pos: &mut i32, vel: &mut i32, center: i32, mean: i32, near: Option<i32>, wind: i32| {
-            let local = *pos % CELL;
-            // Round only after combining the three fixed-point steering terms.
-            let force: i32 = (center - local) * rule.cohesion
-                + (mean - *vel) * rule.alignment * 8
-                + (local - near.unwrap_or(local)) * rule.separation * 4;
-            *vel = (*vel + (force / 512).clamp(-6, 6) + wind).clamp(-SPEED, SPEED);
-            *pos = (*pos + *vel).rem_euclid(self.side());
-        };
-        axis(&mut p.0, &mut v.0, f.center.0, f.mean.0, f.repel.map(|p| p.0), rule.wind.0);
-        axis(&mut p.1, &mut v.1, f.center.1, f.mean.1, f.repel.map(|p| p.1), rule.wind.1);
+        let axis =
+            |pos: &mut i32, vel: &mut i32, center: i32, mean: i32, near: Option<i32>, wind: i32| {
+                let local = *pos % CELL;
+                // Round only after combining the three fixed-point steering terms.
+                let force: i32 = (center - local) * rule.cohesion
+                    + (mean - *vel) * rule.alignment * 8
+                    + (local - near.unwrap_or(local)) * rule.separation * 4;
+                *vel = (*vel + (force / 512).clamp(-6, 6) + wind).clamp(-SPEED, SPEED);
+                *pos = (*pos + *vel).rem_euclid(self.side());
+            };
+        axis(
+            &mut p.0,
+            &mut v.0,
+            f.center.0,
+            f.mean.0,
+            f.repel.map(|p| p.0),
+            rule.wind.0,
+        );
+        axis(
+            &mut p.1,
+            &mut v.1,
+            f.center.1,
+            f.mean.1,
+            f.repel.map(|p| p.1),
+            rule.wind.1,
+        );
     }
 }
-

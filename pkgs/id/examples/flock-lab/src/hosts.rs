@@ -84,7 +84,7 @@ impl Host {
 
     pub fn snapshot(&mut self) -> State {
         let mut state = vec![Default::default(); self.count];
-        self.visit(|id, p, v| state[id] = (p,v));
+        self.visit(|id, p, v| state[id] = (p, v));
         state
     }
 
@@ -115,7 +115,9 @@ impl Host {
                 }
                 grid.resolve();
                 if *parallel {
-                    pos.par_iter_mut().zip(vel.par_iter_mut()).with_min_len(1024)
+                    pos.par_iter_mut()
+                        .zip(vel.par_iter_mut())
+                        .with_min_len(1024)
                         .for_each(|(p, v)| grid.step(p, v, rule));
                 } else {
                     for (p, v) in pos.iter_mut().zip(vel) {
@@ -126,4 +128,3 @@ impl Host {
         }
     }
 }
-
