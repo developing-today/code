@@ -15,15 +15,17 @@ database. The D1 gateway route below is backed by D1 `fleet-queue`
 | Event-drain runner                                                                      | Script → configurable libSQL/Hrana pipeline                                               | `scripts/fleet/event-drain/drain_events.py` requires `--turso-url` or `TURSO_QUEUE_URL`; it has no compiled URL default. Its report now exposes a safe configured endpoint identity (scheme/host and the known queue path; other paths are redacted), but the live hook invocation remains unverified until its next report is read back. Do not change the route before that evidence.                                                                                                                                                                                                                                                                                                                  |
 | Queue backup                                                                            | Scheduled D1 export → D1 backup; separate weekly archive copy                             | The active export timer is `fleet-queue-backup-export-d1.timer`; it reads the live D1 source into D1 `fleet-queue-backup`. The separate weekly archive job copies that backup to Turso `d1-backup-fleet-queue-backup`; it is not a live queue reader or a route back to the former Turso `fleet-queue` database.                                                                                                                                                                                                                                                                                                                     |
 
-## Disposition
+## Disposition update (2026-12-12)
 
 Native queue CLI reads are on D1 through the configured D1 gateway and passed a
 live health check. The hosted queue door is bound to the same D1 database, with
 its last successful live health response linked above. The claimant's
-lane-ledger helper now uses the D1 gateway and passed a live sentinel-ID read;
-the full claimant timer was not run. The event-drain invocation route remains
-unverified. The separate `turso-exec.py` helper still
-uses Turso for any remaining direct callers. No database contents, services,
-timers, or production endpoint were changed. Follow-up work is to verify the
-event-drain invocation's `TURSO_QUEUE_URL` and check the first live claimant read
-before declaring the reader cutover complete.
+lane-ledger helper now uses the D1 gateway. The first live read-only sentinel-ID
+probe through that helper returned `{}` (no rows), as recorded on
+[#22556](https://github.com/developing-today/code/issues/22556#issuecomment-7649664765);
+the full claimant timer has not been run. The event-drain invocation route
+remains unverified. The separate `turso-exec.py` helper still uses Turso for any
+remaining direct callers. No database contents, services, timers, or production
+endpoint were changed. Follow-up work is to verify the event-drain invocation's
+`TURSO_QUEUE_URL` from its next natural report; do not infer the live route from
+source configuration or trigger a run to produce evidence.
