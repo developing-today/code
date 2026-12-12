@@ -50,6 +50,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -114,12 +115,37 @@ def plan_batches(
     return [values[i : i + batch_size] for i in range(0, len(values), batch_size)]
 
 
+# Cargo package names: ASCII alphanumerics, '-' and '_', never starting
+# with '-' (flag-shaped). Anything else arriving here came from the
+# candidate tree's affected-crates.py stdout (or a caller mapping) and
+# must never reach the shell string below (#23937).
+_CRATE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*\Z")
+
+
 def batch_command(prs: Sequence[int], affected: Mapping[int, Iterable[str]]) -> str:
-    """The one command the gate runs for a batch (see design record)."""
-    crates = sorted({crate for pr in prs for crate in affected.get(pr, ())})
+    """The one command the gate runs for a batch (see design record).
+
+    Crate names are interpolated into a shell command, so each one is
+    validated against the cargo package-name charset and quoted: a
+    selector emitting ``id-core; <cmd> #`` or a flag-shaped ``--all``
+    is refused, never executed or reinterpreted as a cargo flag.
+    """
+    prs = _validate_prs(prs)
+    seen: set[str] = set()
+    for pr in prs:
+        names = affected.get(pr, ())
+        if isinstance(names, (str, bytes)):
+            raise ValueError(f"affected crates for PR {pr} must be a list of names")
+        for crate in names:
+            if not isinstance(crate, str) or not _CRATE_NAME.match(crate):
+                raise ValueError(
+                    f"invalid crate name from affected-crates: {crate!r}"
+                )
+            seen.add(crate)
+    crates = sorted(seen)
     command = f"cargo check --workspace --manifest-path {MANIFEST}"
     if crates:
-        tested = " ".join(f"-p {crate}" for crate in crates)
+        tested = " ".join(f"-p {shlex.quote(crate)}" for crate in crates)
         command += f" && cargo test --manifest-path {MANIFEST} {tested}"
     return command
 
