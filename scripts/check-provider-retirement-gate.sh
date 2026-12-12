@@ -159,6 +159,16 @@ configs=()
 providers=()
 allow_empty=0
 
+# --help is valid only as the sole argument (#23807): help anywhere
+# else would swallow a malformed command line and exit 0.
+for arg in "$@"; do
+  if [[ $arg == -h || $arg == --help ]] && [[ $# -ne 1 ]]; then
+    echo "::error::--help must be the sole argument." >&2
+    usage >&2
+    exit 2
+  fi
+done
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
   --config)
@@ -214,6 +224,19 @@ if [[ ${#configs[@]} -gt 0 ]]; then
     resolved_configs+=("$cfg")
   done
 else
+  # An explicitly-empty XDG dir is a wiring slip, not a request for
+  # the $HOME default (#23807): defaulting would steer the gate to a
+  # config tree the caller never named. Unset still defaults.
+  for xdg_var in XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME; do
+    if [[ -v $xdg_var && -z ${!xdg_var} ]]; then
+      echo "::error::$xdg_var is set but empty; refusing to guess the config tree." >&2
+      exit 2
+    fi
+  done
+  if [[ -z ${HOME:-} ]]; then
+    echo "::error::HOME is unset or empty; cannot resolve default config paths." >&2
+    exit 2
+  fi
   # Default paths checked for OpenCode configurations
   default_candidates=(
     "$repo_root/.opencode/opencode.jsonc"
@@ -229,6 +252,13 @@ else
     "$HOME/.local/state/opencode/opencode-runtime.jsonc"
   )
   for candidate in "${default_candidates[@]}"; do
+    # A candidate that exists but is not a regular file (FIFO,
+    # directory, dangling symlink) is an unchecked config, never a
+    # silent skip (#23807).
+    if [[ (-e $candidate || -L $candidate) && ! -f $candidate ]]; then
+      echo "::error::Default config candidate exists but is not a regular file: $candidate" >&2
+      exit 2
+    fi
     if [[ -f $candidate ]]; then
       already=0
       for existing in "${resolved_configs[@]}"; do

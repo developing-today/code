@@ -96,6 +96,22 @@ PYEOF
 expect_fail "$MUT" "registry row fleet.smoke not mapped"
 
 
+MUT="$TMP/commented-evidence"
+make_fixture "$MUT"
+sed -i -e 's|.*pkgs/fleet/\*\*.*|# &|' -e 's|.*pkgs/atlas-search/crates.*|# &|' -e 's|.*#fleet-serve.*|# &|' -e 's|.*bash pkgs/fleet/smoke.sh.*|# &|' -e 's|.*passed, 0 failed.*|# &|' -e 's|.*check-fleet-lock.sh.*|# &|' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "workflow whose evidence is only in comments (#23805)"
+
+MUT="$TMP/non-on-push"
+make_fixture "$MUT"
+sed -i 's/^  push:/  pushx:/' "$MUT/.github/workflows/fleet-smoke.yml"
+printf 'x-custom:\n  push:\n' >>"$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "push key outside on: is not a trigger (#23805)"
+
+MUT="$TMP/non-on-pr"
+make_fixture "$MUT"
+printf 'x-custom:\n  pull_request:\n' >>"$MUT/.github/workflows/fleet-smoke.yml"
+expect_pass "$MUT" "pull_request key outside on: is not a trigger (#23805)"
+
 # Argument contract: empty/extra/non-directory/option-like ROOT is a
 # usage error (exit 2), never a silent default or an ignored argument.
 expect_usage_error() { # expect_usage_error <label> [args...]

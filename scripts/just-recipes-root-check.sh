@@ -35,6 +35,18 @@ project() {
 # by diff's exit status and can incorrectly report a match.
 project just-recipes.json >"$tmp/committed.json"
 project "$tmp/fresh.json" >"$tmp/projected.json"
+# An empty recipe set on either side is vacuous, not a match (#23811):
+# if the dump wiring breaks so no recipes are seen, the guard must
+# name it instead of certifying that nothing drifted.
+for side in committed projected; do
+  count="$(jq '.recipes | length' "$tmp/$side.json")"
+  if [[ $count -eq 0 ]]; then
+    label=committed
+    [[ $side == projected ]] && label=fresh
+    echo "error: $label just-recipes projection has zero recipes — refusing to certify an empty recipe set" >&2
+    exit 1
+  fi
+done
 if ! diff "$tmp/committed.json" "$tmp/projected.json"; then
   echo "error: root just-recipes.json has drifted from the justfile — run 'just just-recipes' and commit the result" >&2
   exit 1
