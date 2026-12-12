@@ -576,5 +576,42 @@ class BoundaryTests23976(unittest.TestCase):
             "developing-today/code",
         )
 
+class WriteGuardTests24105(unittest.TestCase):
+    """#24105: lock open and report/state writes are named exit-2
+    errors, never tracebacks."""
+
+    def test_lock_open_failure_exits_2_without_mutation(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            mirrors_before = Path(argv[7]).read_text()
+            real_open = open
+
+            def flaky(file, *a, **kw):
+                if str(file).endswith("pull-in.lock"):
+                    raise OSError("read-only (test)")
+                return real_open(file, *a, **kw)
+
+            with patch("builtins.open", flaky):
+                self.assertEqual(pull_in.main(argv), 2)
+            self.assertEqual(Path(argv[7]).read_text(), mirrors_before)
+
+    def test_state_write_failure_exits_2(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            real_write = Path.write_text
+
+            def flaky(self, *a, **kw):
+                if self.name == "state.json":
+                    raise OSError("disk full (test)")
+                return real_write(self, *a, **kw)
+
+            with patch.object(Path, "write_text", flaky):
+                self.assertEqual(pull_in.main(argv), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

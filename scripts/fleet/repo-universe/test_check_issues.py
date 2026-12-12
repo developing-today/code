@@ -598,5 +598,34 @@ class BoundaryTests23976(unittest.TestCase):
             check_issues.main(["--invent", "x.yaml"])
         self.assertEqual(ctx.exception.code, 2)
 
+class WriteGuardTests24105(unittest.TestCase):
+    """#24105: state-dir mkdir and report/state writes are named
+    exit-2 errors, never tracebacks."""
+
+    def test_state_dir_under_a_file_exits_2(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            blocker = Path(td) / "blocker"
+            blocker.write_text("not a dir")
+            argv[3] = str(blocker / "state")
+            self.assertEqual(check_issues.main(argv), 2)
+
+    def test_unwritable_state_write_exits_2(self):
+        import tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            real_write = Path.write_text
+
+            def flaky(self, *a, **kw):
+                if self.name == "state.json":
+                    raise OSError("disk full (test)")
+                return real_write(self, *a, **kw)
+
+            with patch.object(Path, "write_text", flaky):
+                self.assertEqual(check_issues.main(argv), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

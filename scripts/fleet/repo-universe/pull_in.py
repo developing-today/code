@@ -730,7 +730,18 @@ def main(argv: list[str] | None = None) -> int:
         store = DryRunStore(store)
 
     lock_path = state_dir / "pull-in.lock"
-    with open(lock_path, "w") as lock:
+    try:
+        lock_file = open(lock_path, "w")
+    except OSError as exc:
+        # Lock open failure (#24105): named exit-2 error before any
+        # mirror mutation, never a traceback.
+        print(
+            f"error: cannot open lock file: {exc}; "
+            "no report or state written",
+            file=sys.stderr,
+        )
+        return 2
+    with lock_file as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for name, (color, description) in LABEL_DEFINITIONS.items():
             store.ensure_label(name, color, description)
@@ -747,10 +758,24 @@ def main(argv: list[str] | None = None) -> int:
         while report_path.exists():
             suffix += 1
             report_path = state_dir / f"pull-in-{date}-{suffix}.md"
-        report_path.write_text("\n".join(lines) + "\n")
-        state_path.write_text(json.dumps(new_state, indent=1, sort_keys=True) + "\n")
-        if args.fixture_mirrors and not args.dry_run:
-            store.save(Path(args.fixture_mirrors))
+        try:
+            report_path.write_text("\n".join(lines) + "\n")
+            state_path.write_text(
+                json.dumps(new_state, indent=1, sort_keys=True) + "\n"
+            )
+            if args.fixture_mirrors and not args.dry_run:
+                store.save(Path(args.fixture_mirrors))
+        except OSError as exc:
+            # Write failure after mirror mutations (#24105): named
+            # error stating GitHub may already be mutated, never a
+            # bare traceback with no report/state.
+            print(
+                f"error: cannot write report/state: {exc}; "
+                "mirror issues may already have been mutated and "
+                "state was not updated",
+                file=sys.stderr,
+            )
+            return 2
     for action in actions:
         print(f"action: {action}")
     if isinstance(store, DryRunStore):
