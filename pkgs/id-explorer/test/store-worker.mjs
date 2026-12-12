@@ -21,9 +21,12 @@ const { outputFiles } = await build({
   format:"esm", bundle:true, write:false, external:["cloudflare:*"],
 });
 const mf = new Miniflare({
-  script:outputFiles[0].text, modules:true,
-  compatibilityDate:"2026-10-01",
-  durableObjects:{ STORE:{className:"Launchpad",useSQLite:true} },
+  workers:[{
+    name:"store",
+    modules:[{type:"ESModule",path:"store-worker.mjs",contents:outputFiles[0].text}],
+    compatibilityDate:"2026-10-01",
+    durableObjects:{ STORE:{className:"Launchpad",useSQLite:true} },
+  }],
 });
 try {
   const origin = "https://id.test";
