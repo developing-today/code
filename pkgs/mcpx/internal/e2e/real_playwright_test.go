@@ -16,6 +16,45 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
+// TestRealPlaywrightNavigateBack proves that the flake-pinned browser server
+// can return to the previous document and that the resulting page is observed
+// through the browser snapshot, rather than echoed by the test script.
+func TestRealPlaywrightNavigateBack(t *testing.T) {
+	playwright := testsupport.RealServer(t, "playwright-mcp")
+	pages := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		marker := strings.TrimPrefix(r.URL.Path, "/")
+		fmt.Fprintf(w, "<!doctype html><title>%s</title><main>%s</main>", marker, marker)
+	}))
+	defer pages.Close()
+
+	cfg := fmt.Sprintf(`{
+  "mcpServers": {
+    "browser": {
+      "command": %q,
+      "args": ["--headless"],
+      "mcpx": {"sharing":"exclusive", "scope":"session", "max":1}
+    }
+  }
+}`, playwright)
+	e := newEnv(t, cfg)
+	e.run("ls")
+	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
+await browser.browser_navigate({ url: %q });
+await browser.browser_navigate_back({});
+const snapshot = await browser.browser_snapshot({});
+console.log("SNAPSHOT " + JSON.stringify(snapshot));`, pages.URL+"/history-target", pages.URL+"/forward-target")
+	out, err := e.try("exec", "--session", "browser-history", script)
+	if err != nil {
+		t.Fatalf("navigate back with the real Playwright server: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "history-target") {
+		t.Fatalf("post-back browser snapshot did not observe the previous page:\n%s", out)
+	}
+	if strings.Contains(out, "forward-target") {
+		t.Fatalf("post-back browser snapshot still showed the forward page:\n%s", out)
+	}
+}
+
 // TestRealPlaywrightSessionIsolation runs concurrent browser tools through
 // one mcpx daemon. The server and its Chromium build are pinned together by
 // the separate #1990 browser-server derivation; each mcpx session must see
