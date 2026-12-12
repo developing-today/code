@@ -80,6 +80,10 @@ export const scratchPath = (root, prefix, id) => path.join(root, `${validatePref
 // refs/remotes/origin/main and one died with "cannot lock ref". A private
 // ref per run has no contender, and the fetched value is exactly the base
 // the worktree is created from, even if origin/main moves meanwhile.
+// Fetching by remote NAME would still opportunistically update
+// refs/remotes/origin/main (verified), reintroducing the race, so the
+// fetch goes to the remote's URL with --no-write-fetch-head: the only ref
+// written is the private one.
 export const fetchRef = (id) => `refs/scratch-worktree/${id}`;
 export const fetchRefspec = (branch, id) =>
   `+${branch === 'HEAD' ? 'HEAD' : `refs/heads/${branch}`}:${fetchRef(id)}`;
@@ -119,7 +123,11 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
         `--base ${base} has no remote prefix, so it cannot be fetched; pass origin/${base.replace(/^\/+/, '')} (or --no-fetch to use the local ref)`,
       );
     }
-    git(['fetch', '-q', base.slice(0, slash), fetchRefspec(base.slice(slash + 1), id)], repo);
+    const remoteUrl = git(['remote', 'get-url', base.slice(0, slash)], repo);
+    git(
+      ['fetch', '-q', '--no-write-fetch-head', remoteUrl, fetchRefspec(base.slice(slash + 1), id)],
+      repo,
+    );
   }
   try {
     const baseSha = git(
