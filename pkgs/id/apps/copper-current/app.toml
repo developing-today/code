@@ -1,0 +1,27 @@
+[app]
+id = "copper-current"
+name = "Copper Current"
+version = "0.1.0"
+description = "A deterministic polarity-switching magnetic-rail puzzle with manual stepping."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/copper-current"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/copper-current-web.wasm"
+purity = "pure"
+permissions = []
+
+[accessibility]
+input_modalities = ["keypad", "pointer"]
+timing_pressure = "none"
+colour_dependence = "none"
+text_alternatives = "full"
