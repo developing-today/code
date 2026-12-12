@@ -149,6 +149,20 @@
       "status": "mapped"
     },
     {
+      "id": "id.scripts.app-transcript-oracles",
+      "paths": [
+        "pkgs/id/scripts/test_app_transcript_oracles.py"
+      ],
+      "invocation": "python3 -I pkgs/id/scripts/test_app_transcript_oracles.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test authored ID app transcript oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
       "id": "id.firmware.host-conformance",
       "paths": [
         "pkgs/id/firmware/tests/conformance.rs"

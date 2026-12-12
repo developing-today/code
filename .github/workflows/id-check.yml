@@ -111,6 +111,9 @@ jobs:
       - name: Test capability catalogue validation
         run: python3 -I pkgs/id/scripts/test_capability_catalogue.py -v
 
+      - name: Test authored ID app transcript oracles
+        run: python3 -I pkgs/id/scripts/test_app_transcript_oracles.py -v
+
       # Fixture-only benchmark runner suites (#17825): no provider calls,
       # no Cargo build. Their Rust siblings in the same directory run via
       # id-bench.yml's cargo step; these two ran nowhere.
