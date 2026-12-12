@@ -32,9 +32,9 @@ class Refused(Exception):
 class SessionAuthority:
     """Keep ID sessions and grants alive in one local Rust authority process."""
 
-    def __init__(self, binary, state_path):
+    def __init__(self, binary, state_path, local):
         self.process = subprocess.Popen(
-            [binary, "--state", str(state_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [binary, "--notebook" if local else "--state", str(state_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, bufsize=1,
         )
         self.lock = threading.Lock()
@@ -57,12 +57,19 @@ class SessionAuthority:
 
 
 class Notebook:
-    def __init__(self, binary, policy_path, access_binary=None, state_path=None):
+    def __init__(self, binary, policy_path, access_binary=None, state_path=None, local=False):
         self.binary = binary
-        self.book = json.loads((APP / "notebook.json").read_text())
         self.policy_path = policy_path
-        self.authority = SessionAuthority(access_binary, state_path) if access_binary else None
-        self.published = self.authority is None
+        self.local = local
+        self.authority = SessionAuthority(access_binary, state_path, local) if access_binary else None
+        if local:
+            self.book = {"generation": "local-v1", "documents": [], "reader": None}
+            # Confirm the state was loaded and the writer lock acquired
+            # before announcing a listening URL.
+            self.authority.call({"op": "ready"})
+        else:
+            self.book = json.loads((APP / "notebook.json").read_text())
+        self.published = local or self.authority is None
         self.fixture_reader = self.book["reader"]
         self.initial_reader = self.reader()
         self.atlas = None
@@ -80,10 +87,20 @@ class Notebook:
             raise ValueError("the fixture app has only its synthetic reader")
         return self.authority.call({"op": "session", "account": account})["token"]
 
-    def publish(self, session_token):
+    def publish(self, session_token, source=None, text=None):
         if self.authority is None:
             raise ValueError("the fixture notes are already available")
-        result = self.authority.call({"op": "publish", "token": session_token})
+        if self.local:
+            if source not in ("note-a", "note-b") or not isinstance(text, str):
+                raise ValueError("choose a source and enter note text")
+            result = self.authority.call({
+                "op": "write", "token": session_token, "source": source, "text": text,
+            })
+            self.receipts.clear()
+        else:
+            if source is not None or text is not None:
+                raise ValueError("local notebook required")
+            result = self.authority.call({"op": "publish", "token": session_token})
         self.published = True
         self.drop_projection()
         return result
@@ -109,7 +126,10 @@ class Notebook:
 
     def reader(self, session_token=None):
         if self.authority is not None and session_token is not None:
-            return self.authority.call({"op": "scope", "token": session_token})["scope"]
+            result = self.authority.call({"op": "scope", "token": session_token})
+            if self.local:
+                self.book["documents"] = result["documents"]
+            return result["scope"]
         if self.policy_path is None:
             return self.fixture_reader
         # Only a local operator may change this file. It can narrow fixture access.
@@ -337,15 +357,21 @@ class Handler(BaseHTTPRequestHandler):
                     or payload["account"] not in {"reader-a", "reader-b"}
                 ):
                     return self.reply(400, {})
-                result = {"session": self.server.notebook.create_session(payload["account"])}
+                result = {
+                    "session": self.server.notebook.create_session(payload["account"]),
+                    "local_notebook": self.server.notebook.local,
+                }
             elif self.path.endswith("/publish"):
+                fields = {"session", "source", "text"} if self.server.notebook.local else {"session"}
                 if (
                     not isinstance(payload, dict)
-                    or set(payload) != {"session"}
+                    or set(payload) != fields
                     or not isinstance(payload["session"], str)
                 ):
                     return self.reply(400, {})
-                result = self.server.notebook.publish(payload["session"])
+                result = self.server.notebook.publish(
+                    payload["session"], payload.get("source"), payload.get("text")
+                )
             elif self.path.endswith("/grant") or self.path.endswith("/revoke"):
                 if (
                     not isinstance(payload, dict)
@@ -409,6 +435,10 @@ def main():
         "--state", type=Path,
         help="Persistent local ID grant snapshot (default: XDG state directory)",
     )
+    parser.add_argument(
+        "--notebook", type=Path,
+        help="Opt in to a local two-note snapshot with demo accounts instead of samples",
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--atlas-binary",
@@ -417,7 +447,7 @@ def main():
     )
     modes.add_argument(
         "--session-atlas-binary", type=Path,
-        help="Use real Atlas FTS over the current ID session's permitted sample notes",
+        help="Use real Atlas FTS over the current ID session's permitted notes",
     )
     modes.add_argument(
         "--fixture",
@@ -433,6 +463,8 @@ def main():
     access_binary = None if args.fixture or args.atlas_binary else args.access_binary
     if args.session_atlas_binary and (not access_binary or args.policy is not None):
         parser.error("--session-atlas-binary requires ID sessions and excludes --policy")
+    if args.notebook and (not access_binary or args.state or args.policy):
+        parser.error("--notebook requires ID sessions and excludes --state and --policy")
     if args.state is not None and access_binary is None:
         parser.error("--state requires the real ID session/grant authority")
     atlas = (
@@ -448,11 +480,11 @@ def main():
         )
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     manifest = tomllib.loads((APP / "app.toml").read_text())
-    state_path = args.state
+    state_path = args.notebook or args.state
     if access_binary and state_path is None:
         state_root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
         state_path = state_root / "atlas-notes" / "grants.json"
-    notebook = Notebook(binary, args.policy, access_binary, state_path)
+    notebook = Notebook(binary, args.policy, access_binary, state_path, bool(args.notebook))
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
         if notebook.authority:
             stack.callback(notebook.authority.close)

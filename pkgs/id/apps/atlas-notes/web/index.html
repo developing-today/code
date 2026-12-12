@@ -14,6 +14,20 @@
       <option value="reader-a">Reader A</option>
       <option value="reader-b">Reader B</option>
     </select>
+    <section id="author" hidden>
+      <h2>Local notebook</h2>
+      <p>Anyone with access to this service can select either demo account. Use non-sensitive notes.</p>
+      <form id="editor">
+        <label for="source">Note to write</label>
+        <select id="source">
+          <option value="note-a">Note A · can be granted to Reader B</option>
+          <option value="note-b">Note B · Reader A only</option>
+        </select>
+        <label for="draft">New revision (up to 1,024 UTF-8 bytes)</label>
+        <textarea id="draft" required maxlength="1024"></textarea>
+        <button>Publish revision</button>
+      </form>
+    </section>
     <button id="publish" type="button">Create Reader A sample notes</button>
     <button id="grant" type="button">Grant note-a@r2 to Reader B</button>
     <button id="revoke" type="button">Revoke Reader B grant</button>

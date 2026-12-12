@@ -584,6 +584,20 @@
       "notes": "Standalone crate, no path dependencies; pure domain twin of the Roc colony guest (#13605), oracle-checked against colony/two-deliveries. No wasm build yet."
     },
     {
+      "id": "id.examples.flock-rapier-replay",
+      "paths": ["pkgs/id/examples/flock-rapier-replay/src/**"],
+      "invocation": "cargo test --manifest-path examples/flock-rapier-replay/Cargo.toml --locked (test-rust-examples flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22773, 22762],
+      "notes": "Same-build Rapier 2D checkpoint replay of a fixed-step contact scene driven by bounded impulses derived from the checked-in FLOCK1 Roc policy trace; not cross-engine parity or a live authority handoff."
+    },
+    {
       "id": "id.examples.flock-component.contract",
       "paths": [
         "pkgs/id/examples/flock-component/Cargo.toml",

@@ -10,7 +10,7 @@ export type BrowserMotionEvent = {
 };
 
 type PermissionResult = "granted" | "denied";
-type ActivationResult = { status: "active" | "denied" | "unavailable" };
+type ActivationResult = { status: "active" | "cancelled" | "denied" | "unavailable" };
 type MotionListener = (event: BrowserMotionEvent) => void;
 
 export type BrowserTiltProviderOptions = {
@@ -59,6 +59,8 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   const subscribers = new Set<(sample: AngularRateSample) => void>();
   let active = false;
   let activationTime = 0;
+  let epoch = 0;
+  let pending: Promise<ActivationResult> | undefined;
   let removeLifecycleListeners: (() => void) | undefined;
 
   const onMotion = (event: BrowserMotionEvent) => {
@@ -69,12 +71,20 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
     for (const subscriber of subscribers) subscriber(sample);
   };
 
-  const stop = () => {
-    if (!active) return;
-    active = false;
-    options.removeMotionListener(onMotion);
-    removeLifecycleListeners?.();
+  const clearLifecycle = () => {
+    const cleanup = removeLifecycleListeners;
     removeLifecycleListeners = undefined;
+    cleanup?.();
+  };
+
+  const stop = () => {
+    ++epoch;
+    pending = undefined;
+    if (active) {
+      active = false;
+      options.removeMotionListener(onMotion);
+    }
+    clearLifecycle();
   };
 
   return {
@@ -83,24 +93,41 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
       return () => subscribers.delete(subscriber);
     },
 
-    async activate(): Promise<ActivationResult> {
-      if (active) return { status: "active" };
-      if (options.supported === false) return { status: "unavailable" };
+    activate(): Promise<ActivationResult> {
+      if (active) return Promise.resolve({ status: "active" });
+      if (pending) return pending;
+      if (options.supported === false) return Promise.resolve({ status: "unavailable" });
 
-      let permission: PermissionResult;
-      try {
-        permission = await options.permission();
-      } catch {
-        return { status: "denied" };
-      }
-      if (permission !== "granted") return { status: "denied" };
-
-      activationTime = options.now();
-      if (!Number.isFinite(activationTime)) return { status: "unavailable" };
-      active = true;
-      options.addMotionListener(onMotion);
+      const attempt = ++epoch;
+      // Watch blur/background while the permission prompt is still pending.
       removeLifecycleListeners = options.addLifecycleListeners?.(stop);
-      return { status: "active" };
+      let permission: Promise<PermissionResult>;
+      try {
+        // Keep the permission request in the original user gesture.
+        permission = options.permission();
+      } catch {
+        stop();
+        return Promise.resolve({ status: "denied" });
+      }
+      pending = permission
+        .then<ActivationResult, ActivationResult>(
+          (result) => {
+            if (attempt !== epoch) return { status: "cancelled" };
+            if (result !== "granted") return { status: "denied" };
+            activationTime = options.now();
+            if (!Number.isFinite(activationTime)) return { status: "unavailable" };
+            active = true;
+            options.addMotionListener(onMotion);
+            return { status: "active" };
+          },
+          () => ({ status: attempt === epoch ? "denied" : "cancelled" }),
+        )
+        .finally(() => {
+          if (attempt !== epoch) return;
+          pending = undefined;
+          if (!active) clearLifecycle();
+        });
+      return pending;
     },
 
     stop,

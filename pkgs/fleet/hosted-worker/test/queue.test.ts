@@ -820,6 +820,51 @@ test("block with a task dep rechecks through the store and unblocks when the dep
   assert.equal((await store.getTask(id))?.status, "queued");
 });
 
+test("dep-recheck rejects a negative limit before the store scan (#22827)", async () => {
+  const { store } = setup();
+  const depEnq = await enqueue(store, nativeEnv(), triagePacket(557));
+  const depId = (depEnq["row"] as JsonObject)["id"] as number;
+  await enqueue(store, nativeEnv(), fixPacket(558));
+  const claimed = await claim(store, nativeEnv(), { filter: "kind = small_fix" });
+  const id = (claimed["row"] as JsonObject)["id"] as number;
+  const blocked = await verb(store, nativeEnv(), "block", {
+    task_id: id,
+    worker: "worker-a",
+    blocker: "waiting on the triage",
+    reason_class: "dependency",
+    deps: [{ kind: "task", task_id: depId }],
+  });
+  assert.equal((blocked["row"] as JsonObject)["status"], "blocked");
+
+  // Count store scans: a negative limit must be refused before any
+  // listTasksPage call, so no unbounded D1/SQLite read can happen
+  // (a negative LIMIT means "no limit" there).
+  let scans = 0;
+  const listTasksPage = store.listTasksPage.bind(store);
+  store.listTasksPage = async (filter) => {
+    scans++;
+    return listTasksPage(filter);
+  };
+
+  const refused = await verb(store, nativeEnv(), "dep-recheck", { limit: -1 });
+  assert.equal(refused["exit"], 2);
+  assert.ok(String(refused["error"]).includes("limit"));
+  assert.equal(scans, 0);
+
+  // Default and positive limits keep their existing semantics.
+  const byDefault = await verb(store, nativeEnv(), "dep-recheck", {});
+  assert.equal(byDefault["ok"], true);
+  assert.equal(((byDefault["row"] as JsonObject)["checked"] as number), 1);
+  assert.equal(scans, 1);
+  // The still-blocked recheck reschedules the row +900s; advance
+  // the clock so it is due again for the bounded scan.
+  clock += 901;
+  const bounded = await verb(store, nativeEnv(), "dep-recheck", { limit: 1 });
+  assert.equal(bounded["ok"], true);
+  assert.equal(((bounded["row"] as JsonObject)["checked"] as number), 1);
+  assert.equal(scans, 2);
+});
+
 test("lane assignment, platform limits, and session binding follow the native rules", async () => {
   const { store } = setup();
   await enqueue(store, nativeEnv(), fixPacket());

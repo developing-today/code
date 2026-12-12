@@ -61,7 +61,7 @@ Production `[dependencies]` edges only; dev-dependencies are named where they ma
 
 **`id-tui-shell` — 11 public modules.** Purpose: the terminal (TUI) shell for id (more-shells v2 slice 2, #12818): the text-native world-session client on the F13.1 shell contract. Its `src/lib.rs` declares eleven file modules: the five added by the 2026-11-26 TUI slices — `frames` and `session` (frames, the session fold, reconnect and recorded sessions, #12818), `present` (the three-panel text projection over the session fold, #15755), and `render` and `keys` (the ratatui renderer and key handling, #15769) — plus the 2026-11-30 additions `app` and `term` (the terminal loop and the iroh session connection) and `form` (answering a presented form from the input line), and the 2026-12-01 addition `default_view` (the TUI default view), plus `world_mux` (the live concurrent `WorldHub` child WASM pane multiplexer for the Default View, behind the `world-mux` feature: every live child pane retains its `WorldLease` and `JoinCapability` across layout preset switches, page switches, background/foreground transitions and terminal resizes), and the 2026-12-07 addition `release` (the TUI's release preflight for a join: the shared `verify_active_release` checks applied to the host's `module_info` answer before the join names the module identity, #19253/#20452); the contract surface stays at the crate root. Dependents: none; it is a workspace member but not a default member. Full treatment: [Guest apps and shells as consumers](guests-and-shells.md).
 
-**`id-client` — 3 public modules.** Purpose: the client-only Rust facade for the id native Android client v1 (slice 1 of #7938, child #13403). Public modules: `enrollment`, `journal` (the client's local journal and reconnect sync, slice 3 of #7938) and `session`. Dependents: none in the workspace; it is a default member.
+**`id-client` — 4 public modules.** Purpose: the client-only Rust facade for the id native Android client v1 (slice 1 of #7938, child #13403). Public modules: `enrollment`, `journal` (the client's local journal and reconnect sync, slice 3 of #7938), `session` and `supervisor` (foreground journal routing). Dependents: none in the workspace; it is a default member.
 
 **`id-pg` — 0 public modules.** Purpose: the Postgres-over-HTTP adapter (#5805): allowlisted query translation (#13760), endpoint registration (#13758), typed mapping (#13761), error mapping (#13762), and live/materialized read paths (#13763). Its test harness includes injectable transport tests and real PostgREST container contracts (#13764). The public API is re-exported at the crate root; see `pkgs/id/crates/id-pg/src/lib.rs`. Features: none. Dependents: none yet.
 
@@ -139,3 +139,40 @@ The [loopback test](../../crates/id-client/tests/local_journal.rs) uses real
 Iroh endpoints with relay disabled. It compares saved IDs at each destination,
 forces a primary dial timeout, then resumes with the server and checks that a
 repeat sends no duplicate data.
+
+## Keep a field note open while the network changes
+
+Run the [foreground notebook](../../crates/id-client/examples/notebook.rs)
+with the native client from the repository root.
+
+~~~sh
+cd pkgs/id
+cargo run --locked -p id-client --example notebook -- --interactive
+~~~
+
+Enter a short line when the server drops. Review the two competing
+revisions and enter a merge that names both as parents. The same selected
+note stays open. The server moves to a silent address, the designated
+peer receives the edits, and the primary starts listening again with its
+original key. A timer alone drives recovery. The sample checks the server
+revision graph against the open note and verifies a repeat with zero events.
+Omit `--interactive` to run the same scenario with sample text.
+
+The example is temporary. Each replica owns separate files. Signed
+revision references travel over loopback Iroh. A local fixture copies
+missing content blobs between directories and verifies each reference
+before showing the bytes. The printed byte count covers those copies only.
+The pending counts describe locally authored events awaiting each replica,
+not delivery of blob bytes or acceptance by a world.
+
+Use one `ClientJournal::supervise` loop per journal. Feed a watch channel
+with `JournalPlan` changes when the app returns to the foreground, changes
+networks, or the user chooses a route. Wait for the matching revision in
+`JournalUpdate` before displaying a route change as complete. A prior
+exchange may finish against its own destination. Use a separate journal
+per sharing scope. `PrimaryOnly` is the default and keeps edits local on
+timeout. `Paused` waits without a timer. `PeerOnly` uses the selected
+replica. `Automatic` requires an explicit peer and retries the primary
+on a bounded, jittered timer. A refusal or exchange failure stops the
+loop. Recheck the grant before starting again and reconcile the existing
+event IDs. Never resubmit an edit to resolve an unknown receipt.
