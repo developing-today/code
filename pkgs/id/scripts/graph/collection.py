@@ -72,6 +72,18 @@ def label(value, limit=1024):
         raise ValueError("missing or oversized label")
 
 
+def _sources(sources):
+    if (not isinstance(sources, (list, tuple))
+            or not all(isinstance(source, str) for source in sources)):
+        raise ValueError("sources must be a list of strings")
+    return sorted(set(sources))
+
+
+def _require_bool(value, name):
+    if type(value) is not bool:
+        raise ValueError(name + " must be a boolean")
+
+
 def validate(obj):
     if not isinstance(obj, dict):
         raise ValueError("expected a descriptor")
@@ -195,7 +207,7 @@ class Collection:
 
     def reference(self, key, size, name, sources, fmt):
         obj = dict(kind="file", hash=key, size=size, label=name,
-                   sources=sorted(set(sources)), format=fmt)
+                   sources=_sources(sources), format=fmt)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             validate(obj)
@@ -221,6 +233,7 @@ class Collection:
             return self.insert(dict(kind="property", subject=subject, key=key, value=value))
 
     def link(self, subject, relation, target, note="", *, undirected=False):
+        _require_bool(undirected, "undirected")
         with self.db:
             for key in (subject, target):
                 if not self.db.execute("SELECT 1 FROM objects WHERE id=?", (key,)).fetchone():
@@ -252,6 +265,7 @@ class Collection:
 
     def add(self, path, name=None, sources=(), fmt="bytes", expected=None):
         """Attach a file, or hydrate an existing reference with exact bytes."""
+        sources = _sources(sources)
         path = Path(path)
         with tempfile.TemporaryDirectory(dir=self.bucket) as tmp, path.open("rb") as src:
             size = os.fstat(src.fileno()).st_size
@@ -271,7 +285,7 @@ class Collection:
                 if expected is not None:
                     return key
                 return self.insert(dict(kind="file", hash=key, size=size, label=name or path.name,
-                                        sources=sorted(set(sources)), format=fmt))
+                                        sources=sources, format=fmt))
 
     def placement(self, key):
         row = self.db.execute("SELECT data IS NULL FROM cache WHERE hash=?", (key,)).fetchone()
@@ -308,6 +322,7 @@ class Collection:
 
     def pack(self, path, full=False, only=None, requested=None):
         """One canonical header, followed by unique raw payloads in hash order."""
+        _require_bool(full, "full")
         objects = self.objects()
         if only is not None or requested is not None:
             hashes = [only] if only is not None else requested
