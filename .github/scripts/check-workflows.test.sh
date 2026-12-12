@@ -226,4 +226,32 @@ if grep -qE "invalid YAML|unexpected top-level key ''" "$TMP/out"; then
 fi
 echo "pass: missing action file reports a cannot-read diagnostic"
 
+# 14. Empty and option-like FILE args are usage errors (exit 2), never
+# resolved as paths and handed to actionlint; an existing non-regular
+# file (FIFO action metadata) is refused before anything opens it.
+run_check ""
+if [ "$RC" -ne 2 ]; then
+  echo "FAIL: empty FILE argument should be a usage error (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: empty FILE argument is a usage error"
+run_check --help
+if [ "$RC" -ne 2 ]; then
+  echo "FAIL: --help should be a usage error (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: option-like FILE argument is a usage error"
+mkdir -p "$TMP/fifo-action"
+mkfifo "$TMP/fifo-action/action.yml"
+RC=0
+timeout 10 bash "$CHECK" "$TMP/fifo-action/action.yml" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -ne 2 ] || ! grep -q "not a regular file" "$TMP/out"; then
+  echo "FAIL: FIFO action file should be refused as non-regular (exit 2), got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: FIFO action file refused before opening"
+
 echo "check-workflows.test: all contract tests passed"

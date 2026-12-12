@@ -29,6 +29,28 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CALLER_DIR="$PWD"
 cd "$REPO_ROOT"
 
+# Explicit FILE args must be named regular files: empty or option-like
+# arguments are usage errors, and an existing non-regular file (FIFO,
+# directory) is refused before anything opens it. A missing file keeps
+# the existing cannot-read diagnostic path below.
+for f in "$@"; do
+  case "$f" in
+  "" | -*)
+    echo "check-workflows: unexpected argument '$f'" >&2
+    echo "usage: check-workflows.sh [FILE...]" >&2
+    exit 2
+    ;;
+  esac
+  case "$f" in
+  /*) resolved="$f" ;;
+  *) resolved="$CALLER_DIR/$f" ;;
+  esac
+  if { [ -e "$resolved" ] || [ -L "$resolved" ]; } && [ ! -f "$resolved" ]; then
+    echo "check-workflows: $f is not a regular file" >&2
+    exit 2
+  fi
+done
+
 ACTIONLINT="${ACTIONLINT_BIN:-actionlint}"
 if ! command -v "$ACTIONLINT" >/dev/null 2>&1; then
   echo "check-workflows: actionlint not found (set ACTIONLINT_BIN or put it on PATH)" >&2

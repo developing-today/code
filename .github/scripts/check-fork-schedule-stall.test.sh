@@ -130,6 +130,28 @@ expect_exit usage-invalid-now 2 --runs-json "$TMP/stall.json" --now not-a-timest
 expect_exit usage-duplicate-option 2 --runs-json "$TMP/stall.json" --runs-json "$TMP/idle.json"
 expect_exit input-missing-file 1 --runs-json "$TMP/missing.json"
 
+# Misshapen input is a named parse error, never a traceback or a hang:
+# a FIFO is refused before opening, malformed/naive/numeric created_at
+# and non-object run entries are rejected with exit 1.
+mkfifo "$TMP/runs.fifo"
+expect_exit input-fifo 1 --runs-json "$TMP/runs.fifo"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":"not-a-date","name":"x"}]}' >"$TMP/bad-ts.json"
+expect_exit input-malformed-created-at 1 --runs-json "$TMP/bad-ts.json"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":"2026-01-01T00:00:00","name":"x"}]}' >"$TMP/naive-ts.json"
+expect_exit input-naive-created-at 1 --runs-json "$TMP/naive-ts.json"
+printf '%s' '{"workflow_runs":[{"event":"schedule","created_at":12345,"name":"x"}]}' >"$TMP/numeric-ts.json"
+expect_exit input-numeric-created-at 1 --runs-json "$TMP/numeric-ts.json"
+printf '%s' '{"workflow_runs":["not-a-run"]}' >"$TMP/non-object.json"
+expect_exit input-non-object-run 1 --runs-json "$TMP/non-object.json"
+for name in input-fifo input-malformed-created-at input-naive-created-at \
+  input-numeric-created-at input-non-object-run; do
+  if grep -q "Traceback" "$TMP/$name.out"; then
+    echo "FAIL $name: leaked a Python traceback"
+    cat "$TMP/$name.out"
+    fail_count=$((fail_count + 1))
+  fi
+done
+
 if [ "$fail_count" -ne 0 ]; then
   echo "$fail_count failure(s)" >&2
   exit 1

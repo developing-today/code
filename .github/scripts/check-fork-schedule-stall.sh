@@ -99,8 +99,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$RUNS_JSON" ] || usage_error "--runs-json is required"
-[ -r "$RUNS_JSON" ] || {
-  echo "check-fork-schedule-stall: cannot read $RUNS_JSON" >&2
+[ -f "$RUNS_JSON" ] && [ -r "$RUNS_JSON" ] || {
+  echo "check-fork-schedule-stall: cannot read $RUNS_JSON (not a regular file)" >&2
   exit 1
 }
 case "$MIN_SILENT_DAYS" in
@@ -137,6 +137,19 @@ if not isinstance(runs, list):
     print("check-fork-schedule-stall: expected an object with .workflow_runs or a bare array",
           file=sys.stderr)
     sys.exit(1)
+
+for entry in runs:
+    if not isinstance(entry, dict):
+        print("check-fork-schedule-stall: every workflow run must be an object",
+              file=sys.stderr)
+        sys.exit(1)
+    if entry.get("created_at") is not None:
+        try:
+            parse_ts(entry["created_at"])
+        except Exception as exc:
+            print(f"check-fork-schedule-stall: invalid created_at "
+                  f"{entry['created_at']!r}: {exc}", file=sys.stderr)
+            sys.exit(1)
 
 sched = [r for r in runs if isinstance(r, dict) and r.get("event") == "schedule"
          and r.get("created_at")]
