@@ -163,7 +163,7 @@ def searchable(collection):
             if obj["format"] == "json":
                 parsed = decode(text.encode())
                 if isinstance(parsed, dict) and parsed.get("format") == "id.atlas-note.v1":
-                    text = parsed["text"]
+                    text = parsed.get("text")
                     if not isinstance(text, str):
                         raise ValueError("malformed note")
         else:
