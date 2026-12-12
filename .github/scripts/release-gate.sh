@@ -428,7 +428,8 @@ FAKE_GH
   fi
   rm -rf "$drift_tmp"
 
-  # Argument handling (no network): unknown flags fail fast.
+  # Argument handling (no network): unknown flags fail fast, and the
+  # whole command line is accounted for (#23753).
   local arg_status=0
   bash "$0" --bogus >/dev/null 2>&1 || arg_status=$?
   if [ "$arg_status" = 2 ]; then
@@ -437,6 +438,18 @@ FAKE_GH
     echo "NOT OK: --bogus flag exit (expected 2, got $arg_status)"
     failures=$((failures + 1))
   fi
+  local bad_args
+  for bad_args in '""' '--audit --audit' '--self-test --bogus' 'abc123 --self-test' '--audit ""'; do
+    arg_status=0
+    # shellcheck disable=SC2086 # deliberate word-splitting of the arg list
+    eval "bash \"$0\" $bad_args" >/dev/null 2>&1 || arg_status=$?
+    if [ "$arg_status" = 2 ]; then
+      echo "ok: malformed command line rejected: $bad_args"
+    else
+      echo "NOT OK: malformed command line [$bad_args] exit (expected 2, got $arg_status)"
+      failures=$((failures + 1))
+    fi
+  done
   if [ "$failures" = 0 ]; then
     echo "release-gate self-test: all pass"
     return 0
@@ -448,12 +461,10 @@ FAKE_GH
 AUDIT=0
 SHA=""
 
-while [ $# -gt 0 ]; do
+# --self-test/--help are sole-argument modes (#23753): combined with
+# anything else they must not silently ignore the other arguments.
+if [ $# -eq 1 ]; then
   case "$1" in
-  --audit)
-    AUDIT=1
-    shift
-    ;;
   --self-test)
     self_test
     exit $?
@@ -462,7 +473,23 @@ while [ $# -gt 0 ]; do
     sed -n '2,30p' "$0"
     exit 0
     ;;
-  --*) die "unknown flag $1" ;;
+  esac
+fi
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --audit)
+    [ "$AUDIT" -eq 0 ] || die "duplicate --audit"
+    AUDIT=1
+    shift
+    ;;
+  --self-test | --help | -h)
+    die "$1 must be the only argument"
+    ;;
+  -*) die "unknown flag $1" ;;
+  "")
+    die "empty SHA argument (omit it to default to GITHUB_SHA/HEAD)"
+    ;;
   *)
     [ -z "$SHA" ] || die "only one SHA argument is accepted"
     SHA="$1"

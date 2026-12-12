@@ -94,4 +94,15 @@ grep -F 'PALETTE_ISSUE_NUMBER: ${{ steps.palette.outputs.issue_number }}' "$work
 grep -F 'SUGGESTIONS_ISSUE_NUMBER: ${{ steps.suggestions.outputs.issue_number }}' "$workflow" >/dev/null
 grep -F 'issues: write' "$caller" >/dev/null
 
+# Malformed values (#23754) are usage errors with no gh calls, never
+# the foreign-repo skip.
+: >"$GH_CALLS"
+for bad in "--repo --bolt --bolt 5" "--repo developing-today/code --bolt 99999999999999999999999999" "--repo developing-today/code --bolt --palette"; do
+  # shellcheck disable=SC2086 # deliberate word-splitting of the arg list
+  if bash "$root/attach-scheduled-issues-to-epic.sh" $bad >/dev/null 2>&1; then
+    echo "FAIL: malformed invocation accepted: $bad" >&2; exit 1
+  fi
+done
+test ! -s "$GH_CALLS"
+
 echo "scheduled issue lineage test: passed (oracle: mocked label and addSubIssue calls plus workflow wiring)"
