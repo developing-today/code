@@ -747,12 +747,16 @@ impl Schedule {
                 .calendars
                 .iter()
                 .find(|calendar| calendar.service_id == trip.service_id);
-            let exception = self
-                .calendar_dates
-                .iter()
-                .rev()
-                .find(|row| row.service_id == trip.service_id && row.date == service_date);
-            if calendar.is_none() && exception.is_none() {
+            let mut service_has_dates = false;
+            let exception = self.calendar_dates.iter().rev().find(|row| {
+                if row.service_id == trip.service_id {
+                    service_has_dates = true;
+                    row.date == service_date
+                } else {
+                    false
+                }
+            });
+            if calendar.is_none() && !service_has_dates {
                 return Err(ScheduleError::MissingService {
                     trip_id: trip.trip_id.clone(),
                     service_id: trip.service_id.clone(),
@@ -1026,6 +1030,31 @@ mod tests {
             oracle
         );
         assert_eq!(holiday[0].headsign.as_deref(), Some("Holiday, express"));
+    }
+
+    #[test]
+    fn exception_only_service_is_inactive_on_other_dates_not_missing() {
+        let calendar = b"service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n";
+        let exceptions = b"service_id,date,exception_type\nspecial,20240704,1\nspecial,20240705,2\n";
+        let trips = b"route_id,service_id,trip_id\nr1,special,one\n";
+        let stop_times = b"trip_id,departure_time,stop_id,stop_sequence\none,25:10:00,stop-a,1\n";
+        let mut schedule = parse_gtfs_tables(
+            Los_Angeles, calendar, exceptions, trips, stop_times, GtfsFeedLimits::default(),
+        ).expect("exception-only feed parses");
+        let active = schedule.next_departures("stop-a", date("2024-07-04"), 3)
+            .expect("added service");
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].scheduled_time, "25:10:00");
+        for day in ["2024-07-03", "2024-07-05", "2024-07-06"] {
+            assert!(schedule.next_departures("stop-a", date(day), 3)
+                .expect("known service is inactive").is_empty());
+        }
+
+        schedule.calendar_dates.clear();
+        assert!(matches!(
+            schedule.next_departures("stop-a", date("2024-07-04"), 3),
+            Err(ScheduleError::MissingService { .. })
+        ));
     }
 
     #[test]
