@@ -3,7 +3,16 @@
 set -euo pipefail
 set +x
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# Resolve the script file itself first (#24011): dirname of the
+# invocation path anchors to a symlink's tree, so a symlinked
+# invocation would deploy a decoy worker/ beside the link with
+# real credentials. Fail closed if unresolvable.
+SELF="$(readlink -f -- "$0")" || SELF=""
+if [ -z "$SELF" ] || [ ! -f "$SELF" ]; then
+  echo "handoff deploy: cannot resolve script path $0" >&2
+  exit 1
+fi
+HERE="$(dirname "$SELF")"
 cd "$HERE/worker"
 
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"

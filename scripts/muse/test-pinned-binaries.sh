@@ -215,6 +215,13 @@ check_rc "stage-requires-directory" 2 $?
 "$TOOL" --report --stage-dir "$WORK/wrong-mode" >/dev/null 2>&1
 check_rc "stage-directory-only-with-stage" 2 $?
 
+# --- #24011: symlinked invocation must not read decoy pin table ---
+mkdir -p "$WORK/decoy"
+printf 'bogus\theader\n' >"$WORK/decoy/pinned-binaries.tsv"
+ln -s "$(cd "$(dirname "$TOOL")" && pwd)/$(basename "$TOOL")" "$WORK/decoy/pinned-binaries.sh"
+out="$("$WORK/decoy/pinned-binaries.sh" --validate 2>&1)"
+check_rc "symlink-decoy-table-ignored" 0 $?
+
 if [ "$fails" -eq 0 ]; then
   echo "ALL PASS"
   exit 0

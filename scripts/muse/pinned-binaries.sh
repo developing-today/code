@@ -113,8 +113,18 @@ done
 [ "$MODE" = stage ] && [ -z "$STAGE_DIR" ] && die_usage "--stage requires --stage-dir"
 [ "$MODE" != stage ] && [ -n "$STAGE_DIR" ] && die_usage "--stage-dir requires --stage"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-TABLE="${TABLE:-$SCRIPT_DIR/pinned-binaries.tsv}"
+if [ -z "$TABLE" ]; then
+  # Resolve the script file itself first (#24011): dirname of the
+  # invocation path anchors to a symlink's tree, so a symlinked
+  # invocation would read a decoy pin table beside the link.
+  # Explicit --table is unchanged. Fail closed if unresolvable.
+  _self="$(readlink -f -- "${BASH_SOURCE[0]}")" || _self=""
+  if [ -z "$_self" ] || [ ! -f "$_self" ]; then
+    echo "pinned-binaries: cannot resolve script path ${BASH_SOURCE[0]}" >&2
+    exit 1
+  fi
+  TABLE="$(dirname "$_self")/pinned-binaries.tsv"
+fi
 [ -f "$TABLE" ] || {
   echo "pinned-binaries: table not found: $TABLE" >&2
   exit 1
