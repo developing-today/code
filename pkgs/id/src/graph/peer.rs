@@ -157,22 +157,33 @@ pub(super) async fn fetch(
             "graph inventory differs from ticket"
         );
         let objects = pack::reference(&reference)?;
-        let hashes = if options.transfer.content {
-            store.missing(&objects)?
-        } else {
-            Vec::new()
-        };
         let sizes = inventory(&objects)?;
-        let bytes: u64 = hashes.iter().map(|h| sizes[h]).sum();
-        ensure!(
-            bytes <= options.max_bytes.min(MAX_PACK),
-            "requested content exceeds byte budget"
-        );
+        let mut hashes = Vec::new();
+        let mut bytes = 0u64;
+        if options.transfer.content {
+            // Even a warm cache costs I/O. Bound the scan independently
+            // of the download and let the exchange deadline make progress.
+            ensure!(
+                sizes.values().sum::<u64>() <= MAX_PACK,
+                "content inventory exceeds 4 GiB, select fewer roots"
+            );
+            for (hash, size) in &sizes {
+                if store.needs_content(hash, *size)? {
+                    bytes += *size;
+                    ensure!(
+                        bytes <= options.max_bytes,
+                        "requested content exceeds byte budget"
+                    );
+                    hashes.push(hash.clone());
+                }
+                tokio::task::yield_now().await;
+            }
+        }
         let request = pack::request(&objects, &hashes)?;
         write_frame(&mut send, &serde_json::to_vec(&request)?).await?;
         let mut staged = BTreeMap::new();
         let mut buffer = vec![0; 65536];
-        // missing() returns inventory order. Do not accept remote file IDs,
+        // Requests use inventory order. Do not accept remote file IDs,
         // sizes or framing outside this locally computed list.
         for hash in &hashes {
             let mut remaining = sizes[hash];

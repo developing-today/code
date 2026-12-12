@@ -15,10 +15,15 @@ use id_core::portable_graph::{
 
 use super::{GraphStore, storage::read_object};
 
-const CANDIDATES: &str = "SELECT id,descriptor FROM objects
+fn lookup_sql(exact: bool) -> String {
+    let predicate = if exact { "= ?1" } else { "BETWEEN ?1 AND ?2" };
+    format!(
+        "SELECT id,descriptor FROM objects
              WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
              AND json_extract(CAST(descriptor AS TEXT), '$.key') GLOB 'id.name.v1.*'
-             AND json_extract(CAST(descriptor AS TEXT), '$.key') BETWEEN ?1 AND ?2";
+             AND json_extract(CAST(descriptor AS TEXT), '$.key') {predicate}"
+    )
+}
 
 fn parts(path: &str) -> Vec<String> {
     path.split('/').map(str::to_owned).collect()
@@ -58,15 +63,13 @@ impl GraphStore {
                 end: before,
             },
         };
-        let (low, high) = if let Some(path) = name {
-            let key = names::key(owner, path)?;
-            (key.clone(), key)
+        let mut stmt = self.db.prepare_cached(&lookup_sql(name.is_some()))?;
+        let mut rows = if let Some(path) = name {
+            stmt.query([names::key(owner, path)?])?
         } else {
-            let prefix = names::prefix(owner)?;
-            (prefix.clone(), format!("{prefix}g"))
+            let start = names::prefix(owner)?;
+            stmt.query(params![start, format!("{start}g")])?
         };
-        let mut stmt = self.db.prepare(CANDIDATES)?;
-        let mut rows = stmt.query(params![low, high])?;
         let mut heads = BTreeMap::<String, Vec<Binding>>::new();
         let mut remaining = 16384usize;
         while let Some(row) = rows.next()? {
@@ -177,14 +180,21 @@ mod tests {
         let root = tempfile::tempdir()?;
         let db = GraphStore::open(root.path(), 0)?;
         let name = names::key(&"12".repeat(32), "chat")?;
-        let explain = format!("EXPLAIN QUERY PLAN {CANDIDATES}");
-        let detail: String = db
-            .db
-            .query_row(&explain, params![name, name], |r| r.get(3))?;
-        assert!(
-            detail.contains("SEARCH") && detail.contains("graph_name_key"),
-            "{detail}"
-        );
+        for exact in [true, false] {
+            let explain = format!("EXPLAIN QUERY PLAN {}", lookup_sql(exact));
+            let mut stmt = db.db.prepare(&explain)?;
+            let args = if exact {
+                vec![&name]
+            } else {
+                vec![&name, &name]
+            };
+            let detail: String = stmt.query_row(rusqlite::params_from_iter(args), |r| r.get(3))?;
+            assert!(
+                detail.contains("SEARCH") && detail.contains("graph_name_key"),
+                "{detail}"
+            );
+            assert!(!exact || detail.contains("=?"), "{detail}");
+        }
         Ok(())
     }
 

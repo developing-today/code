@@ -141,24 +141,31 @@ impl GraphStore {
     pub fn missing(&self, objects: &Objects) -> Result<Vec<String>> {
         let mut missing = Vec::new();
         for (hash, size) in inventory(objects)? {
-            if let Err(error) = self.write_content(&hash, size, &mut io::sink()) {
-                if let Some(cause) = error.downcast_ref::<io::Error>() {
-                    if !matches!(
-                        cause.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
-                    ) {
-                        return Err(error);
-                    }
-                }
-                if let Some(cause) = error.downcast_ref::<rusqlite::Error>() {
-                    if !matches!(cause, rusqlite::Error::QueryReturnedNoRows) {
-                        return Err(error);
-                    }
-                }
+            if self.needs_content(&hash, size)? {
                 missing.push(hash);
             }
         }
         Ok(missing)
+    }
+
+    pub(super) fn needs_content(&self, hash: &str, size: u64) -> Result<bool> {
+        if let Err(error) = self.write_content(hash, size, &mut io::sink()) {
+            if let Some(cause) = error.downcast_ref::<io::Error>() {
+                if !matches!(
+                    cause.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::UnexpectedEof
+                ) {
+                    return Err(error);
+                }
+            }
+            if let Some(cause) = error.downcast_ref::<rusqlite::Error>() {
+                if !matches!(cause, rusqlite::Error::QueryReturnedNoRows) {
+                    return Err(error);
+                }
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 }
 

@@ -292,4 +292,29 @@ mod tests {
         assert_eq!(verify(&obj)?.path, "apps/café");
         Ok(())
     }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(24))]
+        #[test]
+        fn test_merge_laws(writes in proptest::collection::vec((1u64..5,0i64..100,0u8..4),1..10)) {
+            // Oracle: independent set of all signed events at the maximum
+            // generation, even after duplication and reversed replay.
+            let signer=SigningKey::from_bytes(&[32;32]);
+            let owner=hex_encode(&signer.verifying_key().to_bytes());
+            let max=writes.iter().map(|w|w.0).max().unwrap_or(0);
+            let mut expected=std::collections::BTreeSet::new();
+            let mut records=Vec::new();
+            for (generation,issued,n) in writes {
+                let obj=issue(&signer,"games/chat",&cid(&[n]),generation,issued)
+                    .map_err(|e|proptest::test_runner::TestCaseError::fail(e.to_string()))?;
+                if generation==max {
+                    expected.insert(validate(&obj).map_err(|e|proptest::test_runner::TestCaseError::fail(e.to_string()))?);
+                }
+                records.push(obj);
+            }
+            let seen=heads(records.iter().rev().chain(records.iter()),&owner,"games/chat")
+                .map_err(|e|proptest::test_runner::TestCaseError::fail(e.to_string()))?;
+            proptest::prop_assert_eq!(seen.into_iter().map(|b|b.id).collect::<Vec<_>>(),expected.into_iter().collect::<Vec<_>>());
+        }
+    }
 }
