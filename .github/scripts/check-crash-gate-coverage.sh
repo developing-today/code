@@ -38,7 +38,15 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::check-crash-gate-coverage: cannot resolve script path: ${BASH_SOURCE[0]}"
+  exit 1
+fi
+repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 crash_dir="$repo_root/pkgs/id/tests/crash"
 justfile="$repo_root/pkgs/id/justfile"
 

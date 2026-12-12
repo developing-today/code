@@ -42,10 +42,18 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ -z "$1" ]; }; then
   echo "check-suite-registry: usage error: expected at most one non-empty REPO_ROOT argument" >&2
   exit 2
 fi
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
 if [ "$#" -eq 1 ]; then
   ROOT="$1"
 else
-  ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [ -z "$script_path" ]; then
+    echo "check-suite-registry: usage error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
 fi
 
 exec python3 - "$ROOT" <<'PYEOF'

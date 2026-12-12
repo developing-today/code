@@ -212,6 +212,30 @@ jobs:
 YAML
 expect_exit 1 "comment-only venue anchor fails" "id.rust.integration"
 
+# Symlink anchor (#23948): invoking a symlinked copy with no REPO_ROOT
+# must check the script's own tree, not the decoy tree (no registry).
+mkdir -p "$TMP/real/.github/scripts" "$TMP/real/.github/workflows" "$TMP/real/pkgs/id/tests" "$TMP/decoy/.github/scripts"
+cp "$CHECK" "$TMP/real/.github/scripts/check-suite-registry.sh"
+cp "$TMP/good-registry.json" "$TMP/real/.github/test-suite-registry.json"
+cat >"$TMP/real/.github/workflows/id-check.yml" <<'YAML'
+name: id-check
+on: workflow_dispatch
+jobs:
+  checks:
+    steps:
+      - run: bash scripts/test-shard-sandbox.sh
+YAML
+touch "$TMP/real/pkgs/id/tests/alpha.rs"
+ln -s "$TMP/real/.github/scripts/check-suite-registry.sh" "$TMP/decoy/.github/scripts/check-suite-registry.sh"
+out="$(bash "$TMP/decoy/.github/scripts/check-suite-registry.sh" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "FAIL symlinked invocation checks the script tree: exit $rc"
+  echo "$out" | head -5
+  fail_count=$((fail_count + 1))
+else
+  echo "pass symlinked invocation checks the script tree, not the decoy tree"
+fi
+
 if [ "$fail_count" -ne 0 ]; then
   echo "check-suite-registry.test: $fail_count failure(s)"
   exit 1
