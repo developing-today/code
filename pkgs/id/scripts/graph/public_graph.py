@@ -15,7 +15,7 @@ import re
 import sqlite3
 import tempfile
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from collection import Collection, cid, decode, digest, exclusive_output, label, validate
 
@@ -124,7 +124,11 @@ def fetch(endpoint, params):
                  or (type(value) is int and -MAX_PARAM_INT <= value <= MAX_PARAM_INT))
             for key, value in params.items()):
         raise ValueError("expected graph query parameters")
-    with build_opener(NoRedirect()).open(endpoint + "?" + urlencode(params), timeout=20) as response:
+    request = Request(endpoint + "?" + urlencode(params), headers={
+        "User-Agent": "ID-Public-Graph/1.0 (+https://github.com/developing-today/code)",
+        "Accept": "application/octet-stream" if "blob" in params or "pack" in params else "application/json",
+    })
+    with build_opener(NoRedirect()).open(request, timeout=20) as response:
         if response.status != 200:
             raise ValueError(f"unexpected graph HTTP status {response.status}")
         data = response.read(MAX_RESPONSE + 1)

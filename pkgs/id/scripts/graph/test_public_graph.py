@@ -208,6 +208,10 @@ class ReaderTests(unittest.TestCase):
             params = {"room": "chat", "before": client.MAX_PARAM_INT}
             self.assertEqual(client.fetch(client.PUBLIC, params), b"ok")
             opener.return_value.open.assert_called_once()
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, client.PUBLIC + "?room=chat&before=" + str(client.MAX_PARAM_INT))
+            self.assertEqual(request.get_header("Accept"), "application/json")
+            self.assertTrue(request.get_header("User-agent").startswith("ID-Public-Graph/"))
 
     def test_fetch_refuses_misshapen_param_keys_before_network(self):
         # Oracle (#23714): padded, internal-space and control/NUL param
