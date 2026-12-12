@@ -8,8 +8,12 @@ describe("browser ticket join preflight", () => {
     // silently route through a server-side WebSocket.
     expect(browserTicketJoinPreflight()).toEqual({
       nativeJoin: "available",
+      nativeTransport: "Native ticket join uses Iroh QUIC and verifies the signed release.",
       browserWasmJoin: "unavailable",
+      browserTransport:
+        "Browser WASM cannot join this ticket directly; the existing browser world client is server-hosted WebSocket, not native Iroh QUIC.",
       comparativePerformance: "unmeasured",
+      performanceDisclosure: "Native versus browser ticket-join performance has not been measured.",
       mayConnect: false,
     });
   });
