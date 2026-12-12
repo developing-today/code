@@ -232,4 +232,5 @@ jobs:
             --roster src/packaged.json \
             --bundled-catalog built/try/player/catalog.json \
             --version-url https://id-launchpad.developing-today.workers.dev/version \
-            --catalog-url https://id-launchpad.developing-today.workers.dev/try/player/catalog.json
+            --catalog-url https://id-launchpad.developing-today.workers.dev/try/player/catalog.json \
+            --fail-on-drift

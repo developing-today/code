@@ -83,6 +83,16 @@ test("operator census arguments reject unaccounted, duplicate, and empty values"
   assert.throws(() => parseArgs([]), /--candidate-sha/);
   assert.throws(() => parseArgs(["--candidate-sha=" + "a".repeat(40)]), /unrecognised argument/);
   assert.throws(() => parseArgs(["--help", "--candidate-sha", "a".repeat(40)]), /unrecognised argument/);
+  const valid = [
+    "--candidate-sha", "a".repeat(40),
+    "--roster", "roster.json",
+    "--bundled-catalog", "catalog.json",
+    "--version-url", "https://launchpad.example/version",
+    "--catalog-url", "https://launchpad.example/catalog.json",
+  ];
+  assert.equal(parseArgs(valid).failOnDrift, false);
+  assert.equal(parseArgs([...valid, "--fail-on-drift"]).failOnDrift, true);
+  assert.throws(() => parseArgs([...valid, "--fail-on-drift", "--fail-on-drift"]), /more than once/);
 });
 
 test("census reads candidate files and joins them to bounded read-only endpoint results", async () => {

@@ -17,8 +17,9 @@ import { fileURLToPath } from "node:url";
 export const USAGE = `Usage: node release-census.mjs --candidate-sha SHA --roster JSON --bundled-catalog JSON --version-url HTTPS_URL --catalog-url HTTPS_URL
 
 Compare the web-app roster and built catalog with the deployed Launchpad
-revision and catalog. Exit 0 means aligned, 3 means drift or a stale release,
-1 means a read/parse failure, and 2 means invalid arguments.`;
+revision and catalog. Drift is reported as JSON; --fail-on-drift exits 3 when
+the revisions or ID sets differ. Read/parse failures exit 1, invalid
+arguments exit 2.`;
 
 const REQUIRED = [
   "--candidate-sha",
@@ -27,6 +28,7 @@ const REQUIRED = [
   "--version-url",
   "--catalog-url",
 ];
+const FLAGS = ["--fail-on-drift"];
 
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -36,8 +38,14 @@ export class UsageError extends Error {}
 export function parseArgs(argv) {
   if (argv.length === 1 && argv[0] === "--help") return { help: true };
   const values = {};
+  const flags = new Set();
   for (let index = 0; index < argv.length; index += 1) {
     const option = argv[index];
+    if (FLAGS.includes(option)) {
+      if (flags.has(option)) throw new UsageError(`${option} was given more than once\n${USAGE}`);
+      flags.add(option);
+      continue;
+    }
     if (!REQUIRED.includes(option)) {
       throw new UsageError(`unrecognised argument: ${option}\n${USAGE}`);
     }
@@ -76,6 +84,7 @@ export function parseArgs(argv) {
     bundledCatalogPath: values["--bundled-catalog"],
     versionUrl: values["--version-url"],
     catalogUrl: values["--catalog-url"],
+    failOnDrift: flags.has("--fail-on-drift"),
   };
 }
 
@@ -214,7 +223,7 @@ async function main(argv) {
   const drift = report.staleRelease || !report.idSetsClean ||
     report.sourceMissingFromBundle.length || report.bundleExtra.length ||
     report.deployedMissingFromBundle.length || report.deployedExtra.length;
-  return drift ? 3 : 0;
+  return parsed.failOnDrift && drift ? 3 : 0;
 }
 
 const isMain = (() => {
