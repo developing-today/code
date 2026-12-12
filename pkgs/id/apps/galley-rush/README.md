@@ -12,6 +12,8 @@ information in this first slice.
 - Choose `0` Soup, `1` Stew or `2` Tart for the active cook.
 - `Tab` swaps cooks. A cook can lock only once per round.
 - On touch, tap one of the three recipe cells on the third displayed row.
+- At widths below 48 layout columns, the compact view keeps the ticket and all
+  three recipe targets on short, stable rows for phone screens.
 - The eight round ticket sequence is derived from the saved seed. Six or more
   matched tickets saves the service.
 - `R` or `reset` starts the shift again. Each action is a manual game step.
