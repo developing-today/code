@@ -250,8 +250,9 @@ class PortableTests(unittest.TestCase):
         for note in ({"format": "id.atlas-note.v1"},
                      {"format": "id.atlas-note.v1", "text": 123}):
             device = self.device("bad-note-" + str(len(note)), 4096)
-            self.path.write_text(json.dumps(note))
-            device.add(self.path, fmt="json")
+            bad = self.root / ("bad-note-" + str(len(note)) + ".json")
+            bad.write_text(json.dumps(note))
+            device.add(bad, fmt="json")
             with self.assertRaises(ValueError):
                 searchable(device)
         self.assertTrue(json.loads(call("query", "ASK { ?s id:label ?l }"))["boolean"])
