@@ -15,6 +15,7 @@ const { readFile, writeFile, mkdir } = await import("node:fs/promises");
 const { resolve, extname, sep } = await import("node:path");
 const { websocketMetadata } = await import("./godot-websocket-metadata.mjs");
 const { webDiagnostic } = await import("./godot-web-diagnostics.mjs");
+const { upstreamWebSocketHeaders } = await import("./godot-websocket-proxy.mjs");
 const tmp = process.env.ID_GODOT_SMOKE_TMP;
 const exportRoot = process.env.ID_GODOT_EXPORT_DIR ?? `${tmp}/export`;
 const capability = process.env.ID_WORLD_CAPABILITY;
@@ -123,10 +124,11 @@ const server = createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end(); }
 });
 const nativeWire = { outbound: websocketMetadata(), inbound: websocketMetadata(), upgraded: false, closed: false };
-const webWire = { upgrade_received: false, path_rejected: false, upstream_upgraded: false,
-  upstream_status: null, proxy_error: false };
+const webWire = { upgrade_received: false, path_rejected: false, origin_rejected: false,
+  upstream_upgraded: false, upstream_status: null, proxy_error: false };
 let nativePhase = false;
 let webPhase = false;
+let expectedBrowserHost = null;
 const sockets = new Set();
 server.on("connection", socket => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
 server.on("upgrade", (req, socket, head) => {
@@ -135,8 +137,12 @@ server.on("upgrade", (req, socket, head) => {
     if (webPhase) webWire.path_rejected = true;
     socket.destroy(); return;
   }
-  const proxy = request({ hostname: upstream.hostname, port: upstream.port, path: upstream.pathname,
-    headers: { ...req.headers, host: upstream.host } });
+  const headers = upstreamWebSocketHeaders(req.headers, upstream.host, webPhase ? expectedBrowserHost : null);
+  if (headers === null) {
+    if (webPhase) webWire.origin_rejected = true;
+    socket.destroy(); return;
+  }
+  const proxy = request({ hostname: upstream.hostname, port: upstream.port, path: upstream.pathname, headers });
   proxy.on("upgrade", (response, peer, peerHead) => {
     if (webPhase) {
       webWire.upstream_upgraded = response.statusCode === 101;
@@ -175,6 +181,7 @@ let stage = "desktop scene";
 try {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   const port = server.address().port;
+  expectedBrowserHost = `127.0.0.1:${port}`;
   // Use the same transparent proxy as the Web scene. Native config remains
   // environment-only, and the observer cannot alter forwarded bytes.
   const originalUrl = process.env.ID_WORLD_WS_URL;

@@ -22,6 +22,7 @@ export function webDiagnostic(protocol, diagnostics, smokeConfigConsumed, result
     join_marker: diagnostics.join_marker === true,
     upgrade_received: diagnostics.upgrade_received === true,
     path_rejected: diagnostics.path_rejected === true,
+    origin_rejected: diagnostics.origin_rejected === true,
     upstream_upgraded: diagnostics.upstream_upgraded === true,
     upstream_status: Number.isInteger(diagnostics.upstream_status) && diagnostics.upstream_status >= 100 && diagnostics.upstream_status <= 599 ? diagnostics.upstream_status : null,
     proxy_error: diagnostics.proxy_error === true,

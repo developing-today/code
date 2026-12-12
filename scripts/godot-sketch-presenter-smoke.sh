@@ -100,6 +100,7 @@ bun install --cwd "$tmp" --ignore-scripts
 cp "$repo_root/scripts/godot-sketch-presenter-runner.mjs" "$tmp/runner.mjs"
 cp "$repo_root/scripts/godot-websocket-metadata.mjs" "$tmp/godot-websocket-metadata.mjs"
 cp "$repo_root/scripts/godot-web-diagnostics.mjs" "$tmp/godot-web-diagnostics.mjs"
+cp "$repo_root/scripts/godot-websocket-proxy.mjs" "$tmp/godot-websocket-proxy.mjs"
 # Export only credential-free binaries before starting the disposable host, so
 # a failed scene oracle can be diagnosed without rebuilding the same source.
 if [[ "${ID_GODOT_SAVE_RUNTIME:-0}" == 1 ]]; then
