@@ -965,7 +965,7 @@ fn normalize_html_atom_marks(content: &mut [Value]) -> usize {
             .next()
             .unwrap_or("")
             .to_ascii_lowercase();
-        if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
             continue;
         }
         if tag.ends_with('/')
