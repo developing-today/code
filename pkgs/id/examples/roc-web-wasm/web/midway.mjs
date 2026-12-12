@@ -5,11 +5,20 @@ const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, sea
 const clubGame = (family,mode,name,hint,keys,caps=[]) =>
   ({...game(name,hint,keys,caps),family,mode});
 const playhouse = (family, name, hint, actions) => {
-  const solo = family === "arcade" || family === "console";
+  const solo = ["arcade","console","puzzles"].includes(family);
   const keys = [...actions, ...(solo ? [] : [["u","Players"]]), ["v","Level"]];
   return { ...clubGame(family,solo ? "Solo" : "1–4 players",name,hint,keys), playhouse:true };
 };
 export const midway = new Map([
+  ["lantern-lanes", playhouse("sports","Lantern Lanes",
+    "Aim at a pocket beside the headpin, choose power and spin, then roll. Strike or spare for a bonus. Frame ten can grant two extra rolls.",
+    [["a","Left"],["d","Right"],["w","Power"],["s","Spin"],["x","Roll"]])],
+  ["tide-merge", playhouse("puzzles","Tide Merge",
+    "Slide matching shells together to grow larger shells. Meet each lighthouse target to sail to a fresh inlet. Every slide brings a shell on the current. X shifts the incoming tide.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Surge"]])],
+  ["rune-caverns", playhouse("console","Rune Caverns",
+    "Find each key to open the amber stairs. Walk into a foe to strike. Drink a tonic for health or use a frost rune to freeze nearby foes.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Wait"],["z","Tonic"],["f","Frost"]])],
   ["euchre-table", playhouse("cards","Euchre Table",
     "Partners sit opposite. Call the upcard suit or pass. If all pass, choose another suit. The dealer must call in round two. Follow suit, counting the matching-color jack as trump. First team to 10 wins.",
     [["a","Left"],["d","Right"],["x","Reveal / Play"],["z","Pass"],["f","Alone"]])],

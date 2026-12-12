@@ -6,9 +6,13 @@ import { clubBoard } from "./view.mjs";
 const groups = new Map([
   ["boards","Board games"],["cards","Cards"],["dice","Dice"],
   ["casino","Casino"],["arcade","Arcade"],["console","16-bit adventures"],
-  ["strategy","Strategy"],["puzzles","Puzzles"],
+  ["sports","Sports"],["strategy","Strategy"],["puzzles","Puzzles"],
 ]);
 const rules = {
+  "lantern-lanes": "Ten-pin bowling",
+  "tide-merge": "Sliding tiles",
+  "rune-caverns": "Dungeon crawler",
+
   "euchre-table": "Partnership Euchre",
   "quarry-four": "Four-way alignment",
   "compass-flip": "Disc capture",

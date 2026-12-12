@@ -60,7 +60,7 @@ export function finalScores(id,r) {
   } else if (id==="crank-castle") {
     scores = [result.score,result.score];
   } else if (id==="loomdeep") {
-    scores = r.mode==="Arena" ? [r.moss.score,r.iris.score] : [result.score];
+    scores = r.iris?.owner && r.iris.owner!=="0" ? [r.moss.score,r.iris.score] : [result.score];
   } else if (validScore(result.score)) {
     scores = [result.score];
   } else if (result.result_kind==="match" && result.players?.length===2) {
@@ -354,5 +354,19 @@ export function mountScorebook({id,game,host,redraw,online}) {
   profiles();
   localBoard();
   resetOnline();
-  return {style,sync};
+  // Checkpoints refer to local slots, never names or public account IDs.
+  return {
+    style,sync,
+    seats:()=>[...book.order],
+    restoreSeats(order) {
+      if (!Array.isArray(order) || order.length!==4 || new Set(order).size!==4 ||
+          !order.every(i=>Number.isInteger(i) && i>=0 && i<4)) return;
+      book.order=order.slice();
+      finished=false;
+      lastSeat=null;
+      profiles();
+      localBoard();
+      resetOnline();
+    },
+  };
 }

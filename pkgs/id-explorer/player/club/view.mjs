@@ -18,7 +18,7 @@ export function clubBoard() {
   canvas.setAttribute("aria-hidden","true");
   const ctx = canvas.getContext("2d", {alpha:false});
   return (pre,id,family,enabled,style)=>{
-    if (!pre || !ctx || !Object.hasOwn(renderers,family)) return false;
+    if (!pre || !ctx || (!midway.get(id)?.playhouse && !Object.hasOwn(renderers,family))) return false;
     if (!enabled) return true;
     const lines = pre.textContent.split("\n");
     ctx.save();

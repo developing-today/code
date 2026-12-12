@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `cf4d050414320dccef238cbdadb0602283e53be2e77d01d87c359c43687c5321` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `ac08527684eb04ba3b6692a699aaadfdc4e0aee5cd59dec6fd5c46e4d15a90c2` (sorted paths and manifest contents).
 
-Tracked app manifests: **130**.
+Tracked app manifests: **133**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -76,6 +76,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `jira` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lantern-boxes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lantern-karts` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `lantern-lanes` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `launchpad` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html |
 | `layout` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lending` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -113,6 +114,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `recipe-scaler` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `recommendations` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `reversi` | `program/` | roc-world, roc-web-wasm |
+| `rune-caverns` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `savings-goal` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sheets` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `shutter-nine` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -130,6 +132,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `tic-tac-toe` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `tidal-abbey` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `tide-lines` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `tide-merge` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `timers` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `trio-drop` | `program/` | roc-world, roc-web-wasm |
 | `twin-banco` | `program/` | roc-world, roc-web-wasm, roc-stdio |

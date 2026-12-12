@@ -460,21 +460,23 @@ function gameShelf() {
   // A browser may deny storage in an embedded or file:// context. Keep
   // one in-memory checkpoint usable even in that case.
   const slot = "id-midway/v1/"+id;
-  let checkpoint, savedLink;
+  let checkpoint, savedLink, savedSeats;
   try {
     checkpoint = localStorage.getItem(slot);
     const info = JSON.parse(localStorage.getItem(slot+"/deal"));
+    if (info?.save===checkpoint) savedSeats=info?.seats;
     if (info?.save===checkpoint && /^\d{1,16}$/.test(info?.seed)) savedLink=info.seed;
   } catch {}
   const load = $("resume");
   load.disabled = !checkpoint || checkpoint.length > 2048;
   $("save").onclick = ()=>{
     checkpoint = app.snapshot();
+    savedSeats=scorebook.seats();
     if (!$("deal").hidden) savedLink=new URL($("deal-url").value).searchParams.get("seed");
     load.disabled = false;
     try {
       localStorage.setItem(slot,checkpoint);
-      if (savedLink) localStorage.setItem(slot+"/deal",JSON.stringify({save:checkpoint,seed:savedLink}));
+      localStorage.setItem(slot+"/deal",JSON.stringify({save:checkpoint,seed:savedLink,seats:savedSeats}));
       $("status").textContent = "Checkpoint saved in this browser.";
     } catch {
       $("status").textContent = "Checkpoint available until you leave this page.";
@@ -483,7 +485,14 @@ function gameShelf() {
   };
   load.onclick = ()=>{
     update(()=>{
+      const previous=app.snapshot();
       app.restore(checkpoint);
+      if (app.snapshot()!==checkpoint) {
+        app.restore(previous);
+        $("status").textContent="Invalid checkpoint. Current session kept.";
+        return;
+      }
+      scorebook.restoreSeats(savedSeats);
       if (!$("deal").hidden) {
         if (savedLink) {
           const link=new URL($("deal-url").value);

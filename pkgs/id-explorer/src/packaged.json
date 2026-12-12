@@ -1222,6 +1222,21 @@
     "surface": "text"
   },
   {
+    "id": "lantern-lanes",
+    "title": "Lantern Lanes",
+    "version": "0.1.0",
+    "description": "Bowl ten frames with aim, power and spin against three rivals.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "launchpad",
     "title": "ID Launchpad",
     "version": "0.1.0",
@@ -1898,6 +1913,21 @@
     "surface": "text"
   },
   {
+    "id": "rune-caverns",
+    "title": "Rune Caverns",
+    "version": "0.1.0",
+    "description": "Explore two changing cave floors, recover keys and escape with gold.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "savings-goal",
     "title": "Savings Goal",
     "version": "0.1.0",
@@ -2214,6 +2244,21 @@
     "permissions": [
       "players"
     ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "tide-merge",
+    "title": "Tide Merge",
+    "version": "0.1.0",
+    "description": "Merge shells to guide the tide past three lighthouses.",
+    "service": false,
+    "permissions": [],
     "platforms": [
       "Web",
       "roc-world",

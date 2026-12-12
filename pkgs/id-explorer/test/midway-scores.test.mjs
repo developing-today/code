@@ -57,7 +57,7 @@ test("oracle: only terminal human totals qualify, including a zero or a shared w
   assert.deepEqual(f("euchre-table",{humans:2,p1:1}),[]);
   assert.deepEqual(f("pig-picnic",{p1:13,p2:30}),[13,30]);
   assert.deepEqual(f("crank-castle",{},"won",10),[10,10]);
-  assert.deepEqual(f("loomdeep",{mode:"Arena",moss:{score:3},iris:{score:7}}),[3,7]);
+  assert.deepEqual(f("loomdeep",{mode:"Arena",moss:{score:3},iris:{score:7,owner:"2"}}),[3,7]);
   assert.deepEqual(f("morris-mill",{},"B",null),[0,2]);
   assert.deepEqual(f("crown-crossing",{},"draw",null),[1,1]);
   assert.deepEqual(f("honey-run",{},"harvested",136),[136]);
