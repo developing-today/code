@@ -11,7 +11,7 @@ import unittest
 
 from unittest.mock import patch
 
-from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
+from app_roster import RosterError, coverage, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -170,6 +170,54 @@ class AppRosterTests(unittest.TestCase):
         self.assertEqual([s["status"] for a in result["apps"] for s in a["surfaces"]],
                          ["historical-receipt", "unverified", "unverified", "unverified"])
         self.assertEqual(result["apps"][1]["surfaces"][0]["receipts"], [])
+
+    def test_coverage_separates_surfaces_and_revisions(self):
+        rows = [
+            {"id": "first", "hosts": ["web", "web"], "interfaces": ["web"]},
+            {"id": "second", "hosts": ["web"], "interfaces": []},
+            {"id": "empty", "hosts": [], "interfaces": []},
+        ]
+        selected = find_apps(rows, "a" * 64, [], [])
+        index = {("first", "host:web"): [{"revision": "b" * 40}, {"revision": "c" * 40}]}
+        historical = coverage(selected, index)
+        self.assertEqual(historical["declared_pairs"], 3)
+        self.assertEqual(historical["recorded_pairs"], 1)
+        self.assertEqual(historical["by_surface"]["interface:web"]["missing"], ["first"])
+        self.assertEqual(historical["no_surfaces"], ["empty"])
+        self.assertFalse(historical["all_pairs_recorded"])
+        filtered = find_apps(rows, "a" * 64, ["web"], [])
+        current = coverage(filtered, index, apps=["first"], revision="c" * 40)
+        self.assertTrue(current["all_pairs_recorded"])
+        self.assertEqual(current["declared_pairs"], 1)
+        prior = coverage(filtered, index, revision="d" * 40)
+        self.assertEqual(prior["by_surface"]["host:web"]["other_revision"], ["first"])
+        self.assertEqual(prior["by_surface"]["host:web"]["missing"], ["second"])
+        self.assertEqual(prior["recorded_pairs"], 0)
+        self.assertFalse(prior["all_pairs_recorded"])
+        unknown = coverage(filtered, index, apps=["first", "third"])
+        self.assertEqual(unknown["unmatched_apps"], ["third"])
+        self.assertFalse(unknown["all_pairs_recorded"])
+        self.assertFalse(coverage(filtered, index, apps=["empty"])["all_pairs_recorded"])
+
+    def test_require_complete_is_bound_to_a_revision(self):
+        with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
+            for flags in (["--coverage", "--require-complete"], ["--find", "--app", "abc"],
+                          ["--coverage", "--require-complete", "--at-revision", "a"*40],
+                          ["--matrix", "--at-revision", "f" * 40],
+                          ["--coverage", "--at-revision", "abc"], ["--coverage", "--app", "??"]):
+                with self.assertRaises(SystemExit):
+                    main(flags)
+            tracked.assert_not_called()
+        rows = [{"id": "first", "hosts": ["web"], "interfaces": []}]
+        index = {("first", "host:web"): [{"revision": "a" * 40}]}
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "d" * 64)
+        ), patch("app_roster.load_receipts", return_value=index):
+            for sha, status in [("a" * 40, 0), ("b" * 40, 1)]:
+                with redirect_stdout(io.StringIO()) as stream:
+                    rc = main(["--coverage", "--require-complete", "--app", "first", "--at-revision", sha])
+                self.assertEqual(rc, status)
+                self.assertEqual(json.loads(stream.getvalue())["all_pairs_recorded"], status == 0)
 
     def test_receipts_require_revision_run_and_scope(self):
         path = self.apps / "receipts.toml"

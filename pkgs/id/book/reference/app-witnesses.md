@@ -6,6 +6,23 @@ This page maintains bounded, normal-entry-point execution receipts for a utility
 and a game; it is not an exhaustive conformance matrix. See also the curated
 [starter catalogue](../research/starter-catalogue.md).
 
+## Locate untested app and host combinations
+
+Run `python3 -I pkgs/id/scripts/app_roster.py --coverage` from the repository root. Each distinct app and declared surface counts once, even when several tasks ran there. The report separates missing evidence, receipts from other revisions, explicitly requested apps outside the match and manifests with no surfaces. Without a revision filter any historical receipt counts. Use `--matrix` to inspect the actual task and run.
+
+For a specific test cohort, supply the full tested commit, the expected app IDs and the surfaces that were exercised. Repeated filters intersect the declarations. With no host or interface filter the report includes all declared surfaces. This example checks the four games exercised in [the fresh-host run](https://github.com/developing-today-forks/fleet/actions/runs/49027060983/job/150802004237).
+
+```sh
+python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
+  --at-revision e7d8c170472606d3e9d34cb3666fc72493063896 \
+  --app delta-works --app glass-orchard --app loomdeep --app tide-lines \
+  --host roc-web-wasm --host roc-world
+```
+
+Adding `--host roc-stdio` makes this example fail. Stdio ran in the [38-game playthrough](https://github.com/developing-today-forks/fleet/actions/runs/49024717132/job/150794458163) on a different revision. That run compared final stdio records, replayed scripted actions on the two Wasm hosts and exercised 256 mixed inputs per game. The later four-game run compared 16,384 commands with 100 fresh host instances. Neither run measured a physical display or used multiple machines.
+
+`--require-complete` requires at least one explicit app and a full receipt SHA. It returns 1 for missing evidence, an empty match or an unsupported app in that requested set. The report compares the **current manifest set** to the **recorded revision**. It never fetches historical manifests or runs an app. A recorded task provides evidence only for that action. Browser release checks are tracked under [#24400](https://github.com/developing-today/code/issues/24400) and [multi-room recovery](https://github.com/developing-today/code/issues/24399) needs its own measurements.
+
 ## Find candidates for a host pair
 
 From a repository checkout with Python 3.11 or later, ask for the intersection
