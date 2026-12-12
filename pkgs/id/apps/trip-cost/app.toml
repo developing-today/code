@@ -1,0 +1,21 @@
+[app]
+id = "trip-cost"
+name = "Trip Cost"
+version = "0.1.0"
+description = "Estimate fuel use and split the cost of a drive down to the last cent."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/trip-cost"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/trip-cost-web.wasm"
+purity = "pure"
+permissions = []
