@@ -1,0 +1,19 @@
+[package]
+name = "id-study-egui"
+version = "0.1.0"
+publish = false
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+
+# Optional GUI experiment. Keep the desktop backend off the ID CLI dependency graph.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+eframe = { version = "=0.31.1", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
+serde_json = "1"
+wasmi = "=0.46.0"
+
+[profile.dev]
+debug = 0
