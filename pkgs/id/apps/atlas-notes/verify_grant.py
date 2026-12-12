@@ -92,6 +92,8 @@ def verify(binary, access_binary, session_atlas=None):
 
             if session_atlas:
                 before = projection("pub-a2", "pub-b1")
+                status, unchanged = request(port, "grant", {"session": owner_session["session"]})
+                assert status == 200 and unchanged["already_active"]
                 status, winter = request(
                     port, "search", {"query": "pruning", "session": owner_session["session"]}
                 )
@@ -135,6 +137,9 @@ def verify(binary, access_binary, session_atlas=None):
                 assert request(port, "grant", {"session": owner_session["session"]})[0] == 200
                 status, again = request(port, "search", search)
                 assert status == 200 and len(again["response"]["hits"]) == 1
+                for action in ("open", "export"):
+                    assert request(port, action, stale)[0] == 409
+                    assert request(port, action, {**stale, "token": again["token"]})[0] == 200
                 projection("pub-a2")
                 print("PASS real Atlas FTS projection reuse, reader rotation, revoke, and regrant")
             print("PASS ID sessions, owner publication, grant-scoped search/open, and unshared denial")
@@ -187,11 +192,12 @@ class Terminal:
         os.close(self.master)
 
 
-def start_service(binary, access_binary, state_path, port=0):
+def start_service(binary, access_binary, state_path, port=0, session_atlas=None):
     process = subprocess.Popen(
         [
             str(binary), "--port", str(port), "--access-binary", str(access_binary),
             "--state", str(state_path),
+            *(["--session-atlas-binary", str(session_atlas)] if session_atlas else []),
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -222,14 +228,14 @@ def stop_service(process):
         process.wait(timeout=10)
 
 
-def verify_terminal_revocation(binary, access_binary, receipt_path):
+def verify_terminal_revocation(binary, access_binary, receipt_path, session_atlas=None):
     receipt_path.parent.mkdir(parents=True, exist_ok=True)
     terminals = []
     service = None
     with tempfile.TemporaryDirectory(prefix="atlas-notes-terminal-revocation-") as temporary:
         state_path = Path(temporary) / "grants.json"
         try:
-            service, port = start_service(binary, access_binary, state_path)
+            service, port = start_service(binary, access_binary, state_path, session_atlas=session_atlas)
             owner = Terminal(binary, port)
             reader = Terminal(binary, port)
             terminals.extend((owner, reader))
@@ -257,7 +263,7 @@ def verify_terminal_revocation(binary, access_binary, receipt_path):
             assert "note-a @ r2" not in after_revoke and "note-b @ r1" not in after_revoke
 
             stop_service(service)
-            service, _ = start_service(binary, access_binary, state_path, port)
+            service, _ = start_service(binary, access_binary, state_path, port, session_atlas)
             assert "Reader A" in owner.command("reader a")
             assert "Created note-a@r2 and note-b@r1" in owner.command("publish")
             owner_after_restart = owner.command("search orchard")
@@ -272,6 +278,7 @@ def verify_terminal_revocation(binary, access_binary, receipt_path):
 
             record = {
                 "host": "terminal",
+                "provider": "atlas-fts" if session_atlas else "id-reference",
                 "pre_grant_search": [],
                 "grant": "Reader A granted Reader B read access to note-a@r2",
                 "pre_revoke_search": ["note-a@r2"],
@@ -306,5 +313,5 @@ if __name__ == "__main__":
     if args.session_atlas_binary:
         verify(args.binary.resolve(), args.access_binary.resolve(), args.session_atlas_binary.resolve())
     verify_terminal_revocation(
-        args.binary.resolve(), args.access_binary.resolve(), args.receipt.resolve()
+        args.binary.resolve(), args.access_binary.resolve(), args.receipt.resolve(), args.session_atlas_binary
     )

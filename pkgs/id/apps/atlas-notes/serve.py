@@ -5,6 +5,7 @@ import argparse
 import collections
 import contextlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import http.client
 import json
 import os
 from pathlib import Path
@@ -82,22 +83,29 @@ class Notebook:
     def publish(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture notes are already available")
-        self.drop_projection()
         result = self.authority.call({"op": "publish", "token": session_token})
         self.published = True
+        self.drop_projection()
         return result
 
     def grant(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture app has no live grants")
-        self.drop_projection()
-        return self.authority.call({"op": "grant", "token": session_token})
+        result = self.authority.call({"op": "grant", "token": session_token})
+        if not result["already_active"]:
+            self.drop_projection()
+        return result
 
     def revoke(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture app has no live grants")
-        self.drop_projection()
-        return self.authority.call({"op": "revoke", "token": session_token})
+        result = self.authority.call({"op": "revoke", "token": session_token})
+        if result["revoked"]:
+            # The demo authority's epoch counts live grants. A subsequent
+            # regrant can restore the same scope, but never an old receipt.
+            self.receipts.clear()
+            self.drop_projection()
+        return result
 
     def reader(self, session_token=None):
         if self.authority is not None and session_token is not None:
@@ -180,7 +188,7 @@ class Notebook:
                 documents = [visible[s] for s in ranking]
             except (
                 OSError, ValueError, KeyError, TypeError, RuntimeError,
-                subprocess.SubprocessError, sqlite3.Error,
+                subprocess.SubprocessError, sqlite3.Error, http.client.HTTPException,
             ):
                 self.drop_projection()
                 return {
