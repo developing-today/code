@@ -75,5 +75,47 @@ class BoundaryTests(unittest.TestCase):
         self.assert_refused(bg.ck_choose, "." * 64, "red")
 
 
+class ProcessBoundaryTests(unittest.TestCase):
+    def test_port_and_timeout_validation(self):
+        import argparse as _ap
+        for bad in ("0", "-1", "65533", "99999", "x", "1.5"):
+            with self.subTest(bad=bad), self.assertRaises(_ap.ArgumentTypeError):
+                bg._port_base(bad)
+        self.assertEqual(bg._port_base("47310"), 47310)
+        for bad in ("nan", "inf", "-inf", "0", "-1", "x"):
+            with self.subTest(bad=bad), self.assertRaises(_ap.ArgumentTypeError):
+                bg._timeout(bad)
+        self.assertEqual(bg._timeout("60"), 60.0)
+
+    def test_missing_id_bin_is_failure_not_traceback(self):
+        import subprocess as _sp
+        import sys as _sys
+        import tempfile as _tf
+        from pathlib import Path as _P
+        with _tf.TemporaryDirectory() as tmp:
+            result = _sp.run(
+                [_sys.executable,
+                 str(_P(__file__).with_name("board-games-two-player.py")),
+                 "--id-bin", "/nonexistent-id-bin",
+                 "--checkers-wasm", "x", "--chess-wasm", "y",
+                 "--dir", str(_P(tmp) / "run\nRESULT verdict=PASS forged"),
+                 "--topology", "central", "--game", "chess"],
+                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("RESULT verdict=FAIL", result.stdout)
+        self.assertNotIn("\nRESULT verdict=PASS", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_log_escapes_newlines_and_surrogates(self):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            bg.log("a\nRESULT verdict=PASS forged \udcff")
+        out = buf.getvalue()
+        self.assertEqual(len(out.strip().splitlines()), 1)
+        self.assertNotIn("\nRESULT", out)
+
+
 if __name__ == "__main__":
     unittest.main()
