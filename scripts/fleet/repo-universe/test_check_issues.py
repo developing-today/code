@@ -685,5 +685,26 @@ class InventoryValidationTests24104(unittest.TestCase):
         self.assertEqual(check_issues.parse_inventory(inv), [])
 
 
+class OverrideCaseTests24174(unittest.TestCase):
+    """#24174: case-mismatched override wins; case-variant
+    duplicate overrides rejected."""
+
+    def test_case_mismatched_override_unwatches(self):
+        inv = (
+            "overrides:\n  Acme/Widgets:\n    watch: inventory-only\n"
+            "repos:\n  - name: acme/widgets\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        self.assertEqual(check_issues.parse_inventory(inv), [])
+
+    def test_case_variant_duplicate_override_rejected(self):
+        inv = (
+            "overrides:\n  a/b:\n    watch: issues\n"
+            "  A/B:\n    watch: inventory-only\n"
+            "repos:\n  - name: a/b\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.parse_inventory(inv)
+
 if __name__ == "__main__":
     unittest.main()

@@ -149,7 +149,9 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
             m = re.match(r"^  ([\w.-]+/[\w.-]+):\s*$", raw)
             if m:
                 override_name = m.group(1)
-                if override_name in overrides:
+                # Case-variant duplicates (#24174): A/B duplicates
+                # a/b, same as the repos: rule (#24140).
+                if override_name.lower() in {k.lower() for k in overrides}:
                     raise FetchError(
                         f"duplicate inventory overrides entry: "
                         f"{override_name!r:.80}"
@@ -206,9 +208,13 @@ def parse_inventory(text: str) -> list[str]:
     same rule the generator applies when it emits the artifact.
     """
     overrides, repos = parse_inventory_sections(text)
+    # Case-mismatched override still applies (#24174).
+    overrides_by_lower = {k.lower(): v for k, v in overrides.items()}
     watched = []
     for repo in repos:
-        watch = overrides.get(repo["name"], {}).get("watch", repo.get("watch"))
+        watch = overrides_by_lower.get(repo["name"].lower(), {}).get(
+            "watch", repo.get("watch")
+        )
         if watch == "issues":
             watched.append(repo["name"])
     return watched
