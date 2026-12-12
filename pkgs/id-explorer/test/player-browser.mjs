@@ -67,6 +67,16 @@ async function exercise() {
   }
   for (const {id} of expected) {
     await open(id);
+    if (await page.isVisible("#copies")) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForFunction(()=>document.querySelector("#copy-status").textContent);
+      assert.match(await page.textContent("#copy-status"),/Saved in this browser/,id+" save");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" save overflow");
+      page.once("dialog",dialog=>dialog.accept());
+      await page.tap("#copy-clear");
+      await page.waitForSelector("#copy-load:disabled",{state:"attached"});
+    }
     console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
   }
   // Oracle: the actual 360px touch pad must change the guest's view.
@@ -167,6 +177,40 @@ async function exercise() {
   await add.locator("button").click();
   assert.match(await page.textContent("#surface"),/Return library books/);
 
+  await page.tap("#copies summary");
+  await page.tap("#copy-save");
+  await page.waitForSelector("#copy-load:enabled");
+  const saved = await records();
+  const [download] = await Promise.all([page.waitForEvent("download"),page.tap("#copy-download")]);
+  assert.equal(download.suggestedFilename(),"checklist.id-save.json");
+  const copy = await readFile(await download.path());
+  await open("checklist");
+  await page.tap("#copies summary");
+  const load = async () => {
+    page.once("dialog",dialog=>dialog.accept());
+    await page.tap("#copy-load");
+    await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  };
+  await load();
+  assert.deepEqual(await records(),saved);
+  page.once("dialog",dialog=>dialog.accept());
+  await page.tap("#copy-clear");
+  await open("checklist");
+  await page.tap("#copies summary");
+  assert.equal(await page.isEnabled("#copy-load"),false);
+  const fresh = await records();
+  assert.notDeepEqual(fresh,saved);
+  const upload = buffer=>page.setInputFiles("#copy-file",{name:"demo.json",mimeType:"application/json",buffer});
+  await upload(Buffer.from(copy.toString().replace("library","garden")));
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("damaged"));
+  assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.accept());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  assert.deepEqual(await records(),saved);
+  assert.equal(requests.length,1);
+  console.log("Verified checklist recovery across tab reloads, corruption and file transfer");
+
   // Check the actual guest records, not just the view or sent JSON.
   for (const [id,form,values,check] of [
     ["irc","send_chat",{text:"Local hello"},r=>r.messages.at(-1)?.text==="Local hello"],
@@ -198,6 +242,7 @@ async function exercise() {
   }
   for (const [id,keys,check] of [
     ["cells",["step"],r=>r.generation===1],
+    ["cloud-cobbler",["stitch","east","east","east"],r=>r.phase==="complete"],
     ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
     ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
     ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],

@@ -68,7 +68,7 @@ function artwork(item, small = false) {
     art.append(image);
   }
   if (item.id !== "flight") {
-    const marks = {"bill-split":"÷","recipe-scaler":"½",peers:"⇄","web-wasm":"{ }"};
+    const marks = {"bill-split":"÷","recipe-scaler":"½","savings-goal":"◎","unit-price":"¢",peers:"⇄","web-wasm":"{ }"};
     art.append(el("b",marks[item.id] || Array.from(item.title)[0]?.toUpperCase()));
     return art;
   }
@@ -99,7 +99,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 codenames colony connect-four craps drift-salvage emberhold farkle faultline go hearts lantern-karts light-trails mancala orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tide-lines trio-drop yacht"],
+  ["Games", "asteroids backgammon battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 cloud-cobbler codenames colony connect-four craps drift-salvage emberhold farkle faultline go hearts lantern-karts light-trails mancala orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tide-lines trio-drop yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -109,6 +109,9 @@ function category(x) {
   return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
 }
 const keywords = new Map([
+  ["unit-price","shopping store groceries bargain compare packs price per ounce"],
+  ["savings-goal","budget money expenses savings planner"],
+  ["peers","compare merge backups differences p2panda willow signed transfer"],
   ["irc","chat messaging messages channels rooms instant messenger"],
   ["phpbb","forum forums discussions bulletin board threads topics"],
   ["graph","connections graph sharing public collections"],

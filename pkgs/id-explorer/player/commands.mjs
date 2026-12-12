@@ -9,6 +9,10 @@ const reset = ["reset","Reset"];
 
 export function commandPad(id) {
   switch (id) {
+    case "cloud-cobbler": return {
+      keys:[["stitch","Stitch"],["east","Move right"],["wait","Wait"],reset],
+      hint:"Stitch the gap, then move right three times to reach the perch. Use Space to stitch and → to move.",
+    };
     case "chip8": return {
       keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
       hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Use load followed by ROM hex to try another program.",
@@ -73,6 +77,12 @@ export function commands(id, token, records) {
   if (typeof token !== "string") return [];
   if (token.trimStart().startsWith("{")) return [token];
   const key = token === " " ? token : token.trim().toLowerCase();
+  if (id === "cloud-cobbler") {
+    if ([" ", "s", "stitch"].includes(key)) return ["stitch"];
+    if (["arrowright", "d", "east"].includes(key)) return ["east"];
+    if (["r", "reset"].includes(key)) return ["reset"];
+    return key === "wait" ? ["wait"] : [];
+  }
   if (id === "chip8") {
     // Clear, draw a square at (4,14), then advance one column per four instructions.
     if (key === "sample") return ["load 00E06004610EA212D01400E07001D014120AF09090F0",event("Step",{count:5})];

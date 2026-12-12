@@ -15,7 +15,7 @@ web=../id/examples/roc-web-wasm
 mkdir -p "$dest/player/apps"
 cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
 cp "$web/web/runtime.mjs" "$dest/"
-cp player/{index.html,player.mjs,forms.mjs,commands.mjs,player.css} "$dest/player/"
+cp player/{index.html,player.mjs,saves.mjs,forms.mjs,commands.mjs,player.css} "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
@@ -24,11 +24,11 @@ const games = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>mid
 writeFileSync(process.argv[2]+"/player/catalog.json", JSON.stringify(games));
 JS
 mapfile -t ids < <(node -e 'for (const row of require(process.argv[1])) console.log(row.id)' "$dest/player/catalog.json")
-bash "$web/build-apps.sh" "${ids[@]}" bill-split recipe-scaler
+bash "$web/build-apps.sh" "${ids[@]}" bill-split recipe-scaler unit-price savings-goal
 for id in "${ids[@]}"; do
   cp "$web/web/apps/$id-web.wasm" "$dest/player/apps/"
 done
-for id in bill-split recipe-scaler; do
+for id in bill-split recipe-scaler unit-price savings-goal; do
   cp "$web/web/apps/$id-web.wasm" "$dest/$id.wasm"
 done
 node portable.mjs "$dest"
