@@ -216,11 +216,14 @@ EXPECTED_USER_LOGIN = "dezren39"
 
 
 def authenticated_login() -> str:
+    # timeout=300 like the checker/pull-in gh calls (#24192): a hung
+    # gh must fail as a named error, not hang --live forever.
     out = subprocess.run(
         ["gh", "api", "user"],
         capture_output=True,
         text=True,
         check=True,
+        timeout=300,
     ).stdout
     return json.loads(out)["login"]
 
@@ -245,6 +248,7 @@ def fetch_live(endpoint: str) -> list[dict]:
         capture_output=True,
         text=True,
         check=True,
+        timeout=300,
     ).stdout
     # --paginate concatenates one JSON array per page.
     return decode_pages(out, source=f"live enumeration {endpoint}")
