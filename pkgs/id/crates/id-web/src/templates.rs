@@ -1671,6 +1671,28 @@ mod tests {
     }
 
     #[test]
+    fn test_render_file_list_show_deleted_filter_has_accessible_name() {
+        let page = FileListPage {
+            files: vec![],
+            total: 0,
+            page: 1,
+            per_page: 50,
+            search: None,
+            show_deleted: false,
+            sort: None,
+            origin_filter: None,
+        };
+        let html = render_file_list(&page);
+        // Oracle: the named rendering contract is on the show-deleted input itself.
+        assert!(
+            html.contains(
+                "id=\"show-deleted\" name=\"show_deleted\" value=\"true\" aria-label=\"Show deleted files\""
+            ),
+            "show-deleted filter should expose its accessible name: {html}"
+        );
+    }
+
+    #[test]
     fn test_render_file_list_with_files() {
         let files = vec![FileInfo {
             name: "test.txt".to_owned(),
