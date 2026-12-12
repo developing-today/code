@@ -2858,6 +2858,68 @@ mod tests {
     }
 
     #[test]
+    fn test_image_alt_spaced_escaped_link_and_image_destinations() {
+        // Oracle: the stored markdown must preserve the escaped destination,
+        // and an open->save->open cycle must preserve the entire PM document.
+        // Both nested node types exercise the same destination serializer.
+        for (md, expected_alt) in [
+            (
+                r"![a [link](<my file\>name>) b](/x.png)",
+                r"a [link](<my file\>name>) b",
+            ),
+            (
+                r"![a [link](<my file\<name>) b](/x.png)",
+                r"a [link](<my file\<name>) b",
+            ),
+            (
+                r"![a [link](<my file\\*name>) b](/x.png)",
+                r"a [link](<my file\\*name>) b",
+            ),
+            (
+                r"![a ![in](<my file\>name>) b](/x.png)",
+                r"a ![in](<my file\>name>) b",
+            ),
+            (
+                r"![a ![in](<my file\<name>) b](/x.png)",
+                r"a ![in](<my file\<name>) b",
+            ),
+            (
+                r"![a ![in](<my file\\*name>) b](/x.png)",
+                r"a ![in](<my file\\*name>) b",
+            ),
+        ] {
+            let doc = markdown_to_prosemirror(md);
+            assert_eq!(
+                doc["content"][0]["content"][0]["attrs"]["alt"],
+                expected_alt,
+                "escaped destination for {md}"
+            );
+            let saved = prosemirror_to_markdown(&doc).expect("save converts");
+            assert_eq!(markdown_to_prosemirror(&saved), doc, "fixpoint for {md}");
+        }
+    }
+
+    #[test]
+    fn test_image_alt_literal_numeric_entities_roundtrip() {
+        // Oracle: the source decodes only &amp;, leaving a literal decimal
+        // or hexadecimal reference that must not decode on subsequent saves.
+        for (md, expected_alt) in [
+            ("![literal &amp;#65;](/x.png)", r"literal \&#65;"),
+            ("![literal &amp;#x41;](/x.png)", r"literal \&#x41;"),
+            ("![literal &amp;#X41;](/x.png)", r"literal \&#X41;"),
+        ] {
+            let doc = markdown_to_prosemirror(md);
+            assert_eq!(
+                doc["content"][0]["content"][0]["attrs"]["alt"],
+                expected_alt,
+                "literal numeric entity for {md}"
+            );
+            let saved = prosemirror_to_markdown(&doc).expect("save converts");
+            assert_eq!(markdown_to_prosemirror(&saved), doc, "fixpoint for {md}");
+        }
+    }
+
+    #[test]
     fn test_image_alt_markup_pm_to_md() {
         // #1417, save direction alone: a PM image whose alt attr is in
         // markdown form emits that markup inside the image brackets.

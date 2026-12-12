@@ -891,13 +891,15 @@ fn is_entity_like(rest: &[char]) -> bool {
 /// #24441: serialize a nested link/image destination for an alt. A
 /// destination containing spaces must use the CommonMark angle form;
 /// emitted bare it reparses as plain text and the nested node is lost.
-/// Angle form cannot itself contain `<`, `>` or a line break, so such
-/// destinations keep the bare form.
+/// Angle brackets and backslashes must be escaped inside angle form;
+/// otherwise they terminate the destination or consume a literal backslash.
+/// A line break cannot occur in angle form, so those URLs keep the bare form.
 fn alt_destination(url: &str) -> String {
     let needs_angle = url.contains(' ') || url.contains('\t');
-    let angle_ok = !url.contains(['<', '>', '\n', '\r']);
+    let angle_ok = !url.contains(['\n', '\r']);
     if needs_angle && angle_ok {
-        format!("<{url}>")
+        let escaped = url.replace('\\', "\\\\").replace('<', "\\<").replace('>', "\\>");
+        format!("<{escaped}>")
     } else {
         url.to_owned()
     }
