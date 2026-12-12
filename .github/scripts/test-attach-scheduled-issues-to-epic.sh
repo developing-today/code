@@ -215,6 +215,17 @@ grep -F 'issue edit 101 --repo developing-today/code --add-label epic/scheduled-
 grep -F 'issue edit 303 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
 ! grep -F 'issue edit 202' "$GH_CALLS" >/dev/null
 
+# Newline-forging (#24237): $0 in the usage line must be %q-quoted; a
+# newline-named copy must not forge an ::error:: workflow-command line.
+cp "$root/attach-scheduled-issues-to-epic.sh" "$tmp/"$'attach\n::error::FORGED.sh'
+set +e
+out=$(bash "$tmp/"$'attach\n::error::FORGED.sh' --bogus 1 2>&1)
+code=$?
+set -e
+if [[ $code -ne 2 ]] || printf '%s\n' "$out" | grep -qx '::error::FORGED.sh --repo REPO [--bolt ISSUE] [--palette ISSUE] [--suggestions ISSUE]'; then
+  echo "FAIL: newline-bearing $0 forged a log line (exit $code): $out" >&2; exit 1
+fi
+
 # Symlink-decoy regression (#24126): invoking this suite through a
 # symlink in a decoy tree (broken attach script, empty workflows)
 # must still test the real tree and pass. Guarded against recursion.

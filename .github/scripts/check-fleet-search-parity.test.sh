@@ -167,6 +167,17 @@ expect_usage_error "extra argument" "$TMP/tree" extra
 expect_usage_error "non-directory REPO_ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like REPO_ROOT" --root
 
+# Newline-forging (#24237): a newline-bearing REPO_ROOT must be
+# %q-quoted, never echoed raw where it would forge an ::error:: line.
+rc=0
+bash "$GUARD" $'x\n::error::FORGED' >"$TMP/out" 2>&1 || rc=$?
+if [ "$rc" -ne 2 ] || grep -qx '::error::FORGED' "$TMP/out"; then
+  echo "FAIL: newline-bearing REPO_ROOT forged a log line (rc=$rc)" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing REPO_ROOT cannot forge log lines"
+
 # Symlink anchor (#23967): invoking a symlinked copy with no REPO_ROOT
 # must check the script's own tree, not the decoy tree.
 make_tree "$TMP/real"

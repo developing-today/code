@@ -7,7 +7,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 --repo REPO [--bolt ISSUE] [--palette ISSUE] [--suggestions ISSUE]" >&2
+  printf 'usage: %q --repo REPO [--bolt ISSUE] [--palette ISSUE] [--suggestions ISSUE]\n' "$0" >&2
   exit 2
 }
 
@@ -69,7 +69,7 @@ done
 # GitHub owner/name matching is case-insensitive: a case variant of
 # the canonical repo is this repo, not a foreign skip (#23839).
 if [[ ${repo,,} != "developing-today/code" ]]; then
-  echo "pm-scheduled: target $repo is not developing-today/code; issue lineage skipped"
+  printf 'pm-scheduled: target %q is not developing-today/code; issue lineage skipped\n' "$repo"
   exit 0
 fi
 repo="developing-today/code"

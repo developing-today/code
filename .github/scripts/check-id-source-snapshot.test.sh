@@ -152,4 +152,20 @@ if ! cmp -s "$TMP/absolute.manifest" "$TMP/redirected.manifest"; then
   exit 1
 fi
 
+# Newline-forging (#24237): newline-bearing root/manifest/src paths
+# must be %q-quoted, never echoed raw where they would forge an
+# ::error:: workflow-command line.
+mkdir -p "$TMP/"$'bare\n::error::FORGED'
+run_check snapshot "$TMP/"$'bare\n::error::FORGED' "$TMP/forge.manifest"
+[ "$RC" -eq 2 ] || { echo "FAIL: newline root exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+if grep -qx '::error::FORGED/pkgs/id not found' "$TMP/out"; then
+  echo "FAIL: newline-bearing root forged a log line" >&2; cat "$TMP/out" >&2; exit 1
+fi
+run_check verify "$ROOT" "$TMP/absolute.manifest" $'x\n::error::FORGED'
+[ "$RC" -eq 2 ] || { echo "FAIL: newline src exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+if grep -qx "::error::FORGED' not found" "$TMP/out"; then
+  echo "FAIL: newline-bearing src forged a log line" >&2; cat "$TMP/out" >&2; exit 1
+fi
+echo "pass: newline-bearing paths cannot forge log lines"
+
 echo "check-id-source-snapshot.test: all contract tests passed"
