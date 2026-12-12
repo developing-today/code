@@ -96,6 +96,82 @@ jobs:
 YAML
 expect_exit 1 "venue no longer naming suite fails" "id.rust.integration"
 
+# 5. A misshapen registry fails naming the shape, never a vacuous OK
+#    and never a traceback (#23701).
+cp "$FIXTURE/.github/test-suite-registry.json" "$TMP/good-registry.json"
+expect_shape_fail() {
+  local name="$1" json="$2" pat="$3" out rc
+  printf '%s' "$json" >"$FIXTURE/.github/test-suite-registry.json"
+  out="$(timeout 10 bash "$CHECK" "$FIXTURE" 2>&1)" && rc=0 || rc=$?
+  if [ "$rc" -ne 1 ] || ! grep -q "$pat" <<<"$out" \
+      || grep -q "Traceback" <<<"$out"; then
+    echo "FAIL $name: exit $rc, want 1 naming $pat without traceback"
+    echo "$out" | head -5
+    fail_count=$((fail_count + 1))
+  else
+    echo "pass $name"
+  fi
+}
+expect_shape_fail "empty registry fails" '{}' 'FAIL registry: suites'
+expect_shape_fail "no-scope registry fails" '{"suites":[]}' 'FAIL registry:'
+expect_shape_fail "top-level list fails" '[]' 'top level must be an object'
+expect_shape_fail "suites as string fails" '{"suites":"abc"}' 'suites must be'
+expect_shape_fail "suite without id fails" \
+  '{"suites":[{"paths":["gone.rs"]}]}' 'id must be a non-empty string'
+expect_shape_fail "venue as string fails" \
+  '{"suites":[{"id":"x","paths":["a"],"status":"mapped","venue":"wf"}]}' \
+  'venue must be an object or null'
+expect_shape_fail "excluded row without path fails" \
+  '{"excluded_suites":[{}],"suites":[{"id":"x","paths":["a"]}]}' \
+  'excluded_suites\[0\]: path'
+expect_shape_fail "bogus in-scope boundary fails" \
+  '{"scope":{"boundaries":[{"path":"nope/**","decision":"in_scope"}]},"suites":[{"id":"x","paths":["pkgs/id/tests/*.rs"]}]}' \
+  'in-scope boundary nope'
+expect_shape_fail "no in-scope boundary fails" \
+  '{"scope":{"boundaries":[{"path":"pkgs/id/**","decision":"out_of_scope"}]},"suites":[{"id":"x","paths":["pkgs/id/tests/*.rs"]}]}' \
+  'at least one in_scope'
+
+# 6. A FIFO registry refuses instead of hanging.
+rm "$FIXTURE/.github/test-suite-registry.json"
+mkfifo "$FIXTURE/.github/test-suite-registry.json"
+out="$(timeout 10 bash "$CHECK" "$FIXTURE" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 1 ] || ! grep -q 'not a regular file' <<<"$out"; then
+  echo "FAIL FIFO registry: exit $rc, want 1 naming not-a-regular-file"
+  echo "$out" | head -5
+  fail_count=$((fail_count + 1))
+else
+  echo "pass FIFO registry refuses"
+fi
+rm "$FIXTURE/.github/test-suite-registry.json"
+cp "$TMP/good-registry.json" "$FIXTURE/.github/test-suite-registry.json"
+# Restore the venue naming the consistent registry expects (case 4
+# rewrote it), then the consistent tree passes again.
+cat >"$FIXTURE/.github/workflows/id-check.yml" <<'YAML'
+name: id-check
+on: workflow_dispatch
+jobs:
+  checks:
+    steps:
+      - run: bash scripts/test-shard-sandbox.sh
+YAML
+expect_exit 0 "consistent tree passes again after shape cases"
+
+# 7. Argument contract: extra or empty REPO_ROOT is a usage error.
+for args in extra empty; do
+  if [ "$args" = extra ]; then
+    out="$(bash "$CHECK" "$FIXTURE" EXTRA 2>&1)" && rc=0 || rc=$?
+  else
+    out="$(bash "$CHECK" "" 2>&1)" && rc=0 || rc=$?
+  fi
+  if [ "$rc" -ne 2 ] || ! grep -q 'usage error' <<<"$out"; then
+    echo "FAIL $args argument: exit $rc, want 2 usage error"
+    echo "$out" | head -5
+    fail_count=$((fail_count + 1))
+  else
+    echo "pass $args argument is a usage error"
+  fi
+done
+
 if [ "$fail_count" -ne 0 ]; then
   echo "check-suite-registry.test: $fail_count failure(s)"
   exit 1
