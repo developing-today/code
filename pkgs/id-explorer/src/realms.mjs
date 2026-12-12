@@ -1,0 +1,167 @@
+// One SQLite-backed object per realm. Only the public catalog resolves
+// Launchpad sessions. A client never supplies its seat, clock or snapshot.
+import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+
+const capacity = 128;
+const period = 300_000;
+const batch = 24;
+const internal = "/internal/loomdeep/";
+const reply = (body, status = 200) =>
+  Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
+const error = (message, status) => reply({ error: message }, status);
+const realmId = (store, n) => store.idFromName("loomdeep-v1-" + n);
+
+export async function routeRealm(request, store, actor) {
+  const url = new URL(request.url);
+  const n = url.searchParams.get("world") ?? "1";
+  if (!/^([1-9]|1[0-6])$/.test(n)) return error("Choose a realm from 1 to 16.", 400);
+  const id = actor && !actor.guest ? actor.id : "";
+  let order = null;
+  if (request.method === "POST") {
+    if (!id) return error("Sign in to claim or command a hall.", 401);
+    if (request.headers.get("origin") !== url.origin ||
+        request.headers.get("content-type")?.split(";")[0] !== "application/json")
+      return error("Same-origin JSON required.", 403);
+    const size = Number(request.headers.get("content-length"));
+    if (!(size > 0 && size <= 256)) return error("Expected a short order.", 413);
+    order = await request.json().catch(() => null);
+    if (!order || typeof order.command !== "string" ||
+        !/^(join|[FMBGSPCJH?NOVD]{12}|go (0|[1-9]\d{0,3}) (0|[1-9]\d{0,3})|(aid|link) (0|[1-9]\d{0,2}))$/.test(order.command) ||
+        !Number.isSafeInteger(order.version) || order.version < 0 || Object.keys(order).length !== 2)
+      return error("Invalid order or version.", 400);
+  } else if (request.method !== "GET") return error("GET or POST required.", 405);
+
+  return store.get(realmId(store, n)).fetch("https://realm.internal" + internal + n, {
+    method: "POST", body: JSON.stringify({ id, order }),
+  });
+}
+
+function open(module, world, checkpoint) {
+  const { exports: ex } = new WebAssembly.Instance(module);
+  const app = new WebWasmApp(ex, ex.web_init(BigInt(world)));
+  if (checkpoint) {
+    app.restore(checkpoint);
+    if (app.snapshot() !== checkpoint) throw new Error("Incompatible realm checkpoint");
+  }
+  return app;
+}
+
+function readFrame(app, world, size) {
+  const frame = app.records();
+  if (frame?.world !== world || frame.sites.length !== size) throw new Error("Roster mismatch");
+  return frame;
+}
+
+const validInt = n => Number.isSafeInteger(n) && n >= 0;
+
+export class Realm {
+  constructor(sql, module, world) {
+    this.sql = sql;
+    this.module = module;
+    this.world = world;
+    sql.exec("CREATE TABLE IF NOT EXISTS realm (slot INTEGER PRIMARY KEY CHECK(slot=1), data TEXT NOT NULL)");
+  }
+
+  load() {
+    const row = this.sql.exec("SELECT data FROM realm WHERE slot=1").toArray()[0];
+    if (!row) return { members: [], nextAt: 0, checkpoint: null };
+    const data = JSON.parse(row.data);
+    const { members, nextAt, checkpoint } = data;
+    if (!validInt(nextAt) || !nextAt || !Array.isArray(members) || !members.length ||
+        members.length > capacity || new Set(members.map(m => m.id)).size !== members.length ||
+        members.some(m => !/^u-[0-9a-f]{64}$/.test(m.id) || !validInt(m.version) || !m.version) ||
+        typeof checkpoint !== "string" || !checkpoint.startsWith("LR1|" + this.world + "|"))
+      throw new Error("Invalid realm envelope");
+    return data;
+  }
+
+  // Run synchronously after the body arrives. Reads between days reuse the
+  // public frame. Do not pin one linear memory per world in a shared isolate.
+  play(id, order, now) {
+    try {
+      return this.advance(id, order, now);
+    } catch (cause) {
+      this.current = null;
+      this.frame = null;
+      throw cause;
+    }
+  }
+
+  advance(id, order, now) {
+    const state = this.current ??= this.load();
+    const { members } = state;
+    const due = state.nextAt && now >= state.nextAt ? 1 + Math.floor((now - state.nextAt) / period) : 0;
+    const ticks = Math.min(batch, due);
+    const behind = due - ticks;
+    let me = members.findIndex(m => m.id === id) + 1;
+    let issue;
+    let changed = false;
+    let app;
+    if (!this.frame || ticks || order) {
+      app = open(this.module, this.world, state.checkpoint);
+      if (!this.frame) this.frame = readFrame(app, this.world, members.length);
+    }
+    for (let i = 0; i < ticks; i++) app.update(0, "day");
+    state.nextAt += ticks * period;
+
+    if (order) {
+      const member = members[me - 1];
+      if (behind) issue = error("Catching up. Refresh before sending orders.", 409);
+      else if (order.command === "join") {
+        if (!me && members.length === capacity) issue = error("Realm full. Choose another realm.", 409);
+        else if (!me) {
+          me = members.push({ id, version: 1 });
+          app.update(me, "join");
+          if (!state.nextAt) state.nextAt = now + period;
+          changed = true;
+        }
+      } else if (!me) issue = error("Claim a hall first.", 403);
+      else if (member.version !== order.version) issue = error("Another tab issued an order. Refresh and try again.", 409);
+      else {
+        const minute = Math.floor(now / 60_000);
+        const count = member.minute === minute ? member.count : 0;
+        if (count >= 30) issue = error("Wait a minute before your next order.", 429);
+        else {
+          const before = ticks ? app.snapshot() : state.checkpoint;
+          app.update(me, order.command);
+          changed = app.snapshot() !== before;
+          if (changed) {
+            member.minute = minute;
+            member.count = count + 1;
+            member.version++;
+          } else issue = error("No change. Check the order, distance, stores and daily aid limit.", 422);
+        }
+      }
+    }
+
+    if (ticks || changed) {
+      const frame = readFrame(app, this.world, members.length);
+      if (frame.day !== this.frame.day + ticks) throw new Error("Realm clock mismatch");
+      state.checkpoint = app.snapshot();
+      // A single upsert commits ownership, order versions, clock and game
+      // together. Never append a replay log or rewrite on an idle poll.
+      this.sql.exec("INSERT OR REPLACE INTO realm VALUES (1, ?)", JSON.stringify(state));
+      this.frame = frame;
+    }
+    return issue ?? reply({
+      ...this.frame, me, signedIn: !!id, version: members[me - 1]?.version ?? 0,
+      capacity, period, goal: 1000, behind, nextAt: state.nextAt,
+    });
+  }
+}
+
+export async function serveRealm(host, state, store, request, module) {
+  const path = new URL(request.url).pathname;
+  const world = Number(path.slice(internal.length));
+  if (!module || !path.startsWith(internal) || !(world >= 1 && world <= 16) ||
+      state.id.toString() !== realmId(store, world).toString())
+    return error("Unknown realm.", 404);
+  const { id, order } = await request.json();
+  try {
+    host.realm ??= new Realm(state.storage.sql, module, world);
+    return host.realm.play(id, order, Date.now());
+  } catch (cause) {
+    console.error("Loomdeep realm unavailable", world, cause.message);
+    return error("Realm temporarily unavailable. Your save has been retained.", 503);
+  }
+}
