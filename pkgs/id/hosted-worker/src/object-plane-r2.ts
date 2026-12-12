@@ -42,7 +42,11 @@ import {
 /** R2BucketLike plus prefix listing. Real R2 buckets satisfy this;
  *  the in-memory fakes in the conformance suite implement it too. */
 export interface R2ListableBucket extends R2BucketLike {
-  list(prefix: string): Promise<string[]>;
+  list(options: { prefix: string; cursor?: string }): Promise<{
+    objects: { key: string }[];
+    truncated: boolean;
+    cursor?: string;
+  }>;
 }
 
 export interface R2AdapterReplica {
@@ -298,6 +302,23 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     return { deleted: existed };
   }
 
+  private async *stagingKeys(prefix: string): AsyncGenerator<string> {
+    let cursor: string | undefined;
+    const seen = new Set<string>();
+    for (;;) {
+      const page = await this.primary.list({ prefix, cursor });
+      if (page.truncated) {
+        if (!page.cursor || seen.has(page.cursor)) {
+          throw new FailClosed(503, "r2_list_cursor_invalid", "R2 did not advance the staging cursor");
+        }
+        seen.add(page.cursor);
+      }
+      for (const object of page.objects) yield object.key;
+      if (!page.truncated) return;
+      cursor = page.cursor;
+    }
+  }
+
   async reapStaging(olderThan: string): Promise<{ reaped: number }> {
     const cutoffMs = Date.parse(olderThan);
     if (Number.isNaN(cutoffMs)) {
@@ -305,7 +326,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     }
     const prefix = `staging/${this.partition.jurisdiction}/${this.partition.tier}/`;
     let reaped = 0;
-    for (const key of await this.primary.list(prefix)) {
+    for await (const key of this.stagingKeys(prefix)) {
       if (key.endsWith(".receipt.json") || !key.startsWith(prefix)) continue;
       const stagingId = key.slice(prefix.length);
       if (!STAGING_ID_RE.test(stagingId)) continue;
