@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Manage one local graph collection. Parse all arguments strictly before I/O."""
+import argparse
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+
+from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsFormat, RdfFormat
+
+import atlas_graph
+from collection import Collection, decode, exclusive_output
+from names import resolve
+from projection import add_hits, project, query, searchable
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    p.add_argument("--store", type=Path, required=True, help="private collection directory")
+    p.add_argument("--inline", type=int, default=4096, help="inline up to this many bytes on write")
+    sub = p.add_subparsers(dest="action", required=True)
+
+    def command(name, help_text, *args):
+        cmd = sub.add_parser(name, help=help_text, allow_abbrev=False)
+        for arg in args:
+            cmd.add_argument(arg)
+        return cmd
+
+    add = command("add", "attach a local file", "path")
+    add.add_argument("--label")
+    ref = command("ref", "register a hash without its bytes", "hash", "label")
+    ref.add_argument("--size", type=int, required=True)
+    for cmd in (add, ref):
+        cmd.add_argument("--source", action="append", default=[], help="shareable locator, repeatable")
+        cmd.add_argument("--format", choices=["bytes", "text", "json", "record"], default="bytes")
+    command("hydrate", "fill all references to a hash", "hash", "path")
+    command("get", "copy verified bytes to a new file", "id", "path")
+    command("list", "show object IDs and cache placement")
+    link = command("link", "annotate a relationship", "subject", "relation", "target")
+    link.add_argument("--note", default="")
+    pack = command("pack", "write a new reference pack", "path")
+    pack.add_argument("--full", action="store_true", help="require and include all selected payloads")
+    command("missing", "print the hashes of missing or corrupt payloads as JSON")
+    selection = pack.add_mutually_exclusive_group()
+    selection.add_argument("--requested", help="only references to hashes in a missing list")
+    selection.add_argument("--hash", help="only file references to this exact content ID")
+    command("unpack", "verify and merge a pack", "path")
+    command("resolve", "look up a local per-owner name", "policy", "owner", "name")
+    search = command("search", "rank local text and annotations", "query")
+
+    sparql = command("query", "run a local SPARQL query", "sparql")
+    for cmd in (command("triples", "export N-Triples to stdout"), sparql):
+        cmd.add_argument("--json-fields", action="store_true", help="include local JSON values")
+        cmd.add_argument("--verifier", help="path to trusted id-graph-export for native records")
+    sparql.add_argument("--search", help="join temporary search ranks to this SPARQL query")
+    for target in (search, sparql):
+        target.add_argument("--atlas-binary")
+        target.add_argument("--vectors", help="trusted local embedding JSON")
+    return p
+
+
+def load(path, limit):
+    with Path(path).open("rb") as src:
+        data = src.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("file too large")
+    return decode(data)
+
+
+def ranked(c, a, text):
+    vectors = load(a.vectors, 96 << 20) if a.vectors is not None else None
+    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors)
+
+
+def run(c, a):
+    match a.action:
+        case "add":
+            print(c.add(a.path, a.label, a.source, a.format))
+        case "ref":
+            print(c.reference(a.hash, a.size, a.label, a.source, a.format))
+        case "hydrate":
+            print(c.add(a.path, expected=a.hash))
+        case "get":
+            obj = c.objects().get(a.id)
+            if not obj or obj["kind"] != "file":
+                raise ValueError("expected a file object ID")
+            with exclusive_output(a.path) as out:
+                c.write_content(obj, out)
+        case "list":
+            for key, obj in c.objects().items():
+                row = {"id": key, **obj}
+                if obj["kind"] == "file":
+                    row["placement"] = c.placement(obj["hash"])
+                print(json.dumps(row))
+        case "link":
+            print(c.link(a.subject, a.relation, a.target, a.note))
+        case "pack":
+            requested = load(a.requested, 8 << 20) if a.requested else None
+            if a.requested is not None and not isinstance(requested, list):
+                raise ValueError("expected requested hashes")
+            print(c.pack(a.path, a.full, a.hash, requested))
+        case "missing":
+            print(json.dumps(c.missing()))
+        case "unpack":
+            print(c.unpack(a.path))
+        case "resolve":
+            answer = resolve(load(a.policy, 1 << 20), a.owner, a.name, set(c.objects()))
+            if answer is None:
+                raise ValueError("no available answer")
+            print(answer)
+        case "search":
+            print(json.dumps(ranked(c, a, a.query)))
+        case "query" | "triples":
+            store = project(c, expand=a.json_fields, verifier=a.verifier)
+            if a.action == "triples":
+                data = store.dump(format=RdfFormat.N_TRIPLES, from_graph=DefaultGraph())
+            else:
+                if a.search is not None:
+                    add_hits(store, ranked(c, a, a.search))
+                result = query(store, a.sparql)
+                fmt = (QueryResultsFormat.JSON if isinstance(result, (QuerySolutions, QueryBoolean))
+                       else RdfFormat.N_TRIPLES)
+                data = result.serialize(format=fmt)
+            sys.stdout.buffer.write(data)
+
+
+def main():
+    p = parser()
+    args = p.parse_args()
+    if args.action == "query" and args.search is None and (
+        args.vectors is not None or args.atlas_binary is not None
+    ):
+        p.error("--vectors and --atlas-binary require --search")
+    try:
+        with closing(Collection(args.store, args.inline)) as collection:
+            run(collection, args)
+    except (OSError, ValueError, KeyError, RuntimeError, SyntaxError, RecursionError,
+            sqlite3.Error, subprocess.SubprocessError) as error:
+        p.exit(1, f"{p.prog}: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
