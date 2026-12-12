@@ -1,0 +1,99 @@
+//! Exercise registry-generated source with the actual pinned Roc compiler.
+//! The fixture builds values only; it does not dispatch capability requests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::env;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use id_caps::cap_expr::{CapExpr, CapRequirementsDoc};
+use id_caps::roc_cap_req::generate_cap_req;
+use id_caps::world_caps::PurityLevel;
+
+fn run_roc(compiler: &Path, root: &Path, source: &str) -> (bool, String) {
+    fs::create_dir(root).expect("test owns a fresh fixture directory");
+    fs::write(root.join("package.roc"), "package [Fixture] {}\n").unwrap();
+    fs::write(root.join("Fixture.roc"), source).unwrap();
+    let result = Command::new(compiler)
+        .arg("test")
+        .arg(root.join("package.roc"))
+        .output()
+        .expect("start the explicitly selected pinned Roc compiler");
+    let text = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    (result.status.success(), text)
+}
+
+#[test]
+#[ignore = "requires ID_ROC_PINNED and a fresh ID_ROC_FIXTURE_DIR; run on Fleet"]
+fn declared_tag_compiles_and_an_undeclared_tag_is_rejected() {
+    let compiler = std::path::PathBuf::from(env::var_os("ID_ROC_PINNED").unwrap());
+    let root = std::path::PathBuf::from(env::var_os("ID_ROC_FIXTURE_DIR").unwrap());
+    let requirements = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::AllOf(vec![CapExpr::atom("time.now"), CapExpr::atom("http.fetch")]),
+        optional: vec![],
+    };
+    let declaration = generate_cap_req(&requirements, PurityLevel::UnscopedImpure).unwrap();
+    let fixture = |tag: &str| {
+        format!(
+            "Fixture := {{}}.{{}}\n\n{declaration}\n\
+             request : CapReq\nrequest = {tag}\n\n\
+             expect match request {{\n    Req74696D652E6E6F77 => Bool.True\n    _ => Bool.False\n}}\n"
+        )
+    };
+
+    let (passed, positive) = run_roc(&compiler, &root.join("positive"), &fixture("Req74696D652E6E6F77"));
+    println!("Declared request compiler result:\n{positive}");
+    assert!(passed && positive.contains("All (1) tests passed"), "{positive}");
+
+    let (passed, negative) = run_roc(&compiler, &root.join("negative"), &fixture("ReqUnlisted"));
+    println!("Undeclared request compiler result:\n{negative}");
+    assert!(
+        !passed && negative.contains("ReqUnlisted") && negative.to_lowercase().contains("type mismatch"),
+        "{negative}"
+    );
+}
+
+#[test]
+#[ignore = "requires ID_ROC_PINNED and a fresh ID_ROC_FIXTURE_DIR; run on Fleet"]
+fn optional_integer_request_field_is_type_checked() {
+    let compiler = std::path::PathBuf::from(env::var_os("ID_ROC_PINNED").unwrap());
+    let root = std::path::PathBuf::from(env::var_os("ID_ROC_FIXTURE_DIR").unwrap());
+    let requirements = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::atom("chat.history"),
+        optional: vec![],
+    };
+    let declaration = generate_cap_req(&requirements, PurityLevel::UnscopedImpure).unwrap();
+    const TAG: &str = "Req636861742E686973746F7279"; // registry name chat.history
+    let fixture = |count: &str| {
+        format!(
+            "Fixture := {{}}.{{}}\n\n{declaration}\n\
+             request : CapReq\nrequest = {TAG}({{ count: {count} }})\n\n\
+             expect match request {{\n    {TAG}(_) => Bool.True\n}}\n"
+        )
+    };
+
+    for (name, count) in [("optional-absent", "Absent"), ("optional-number", "Present(7)")] {
+        let (passed, output) = run_roc(&compiler, &root.join(name), &fixture(count));
+        println!("Optional request compiler result ({name}):\n{output}");
+        assert!(passed && output.contains("All (1) tests passed"), "{output}");
+    }
+
+    let (passed, output) = run_roc(
+        &compiler,
+        &root.join("optional-wrong-type"),
+        &fixture("Present(\"seven\")"),
+    );
+    println!("Optional request wrong-type compiler result:\n{output}");
+    assert!(
+        !passed && output.contains("Present") && output.to_lowercase().contains("type mismatch"),
+        "{output}"
+    );
+}

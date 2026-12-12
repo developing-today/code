@@ -8,10 +8,10 @@
 
 Keep `http.request` and `ws.connect` in `net.out`. Do not add a class, subsumption edge, or table-version bump. Both providers allow a world to communicate with remote hosts through the operator's exact host-and-port allowlist. Their protocol features change what can be sent on that connection, not the user-meaningful permission consequence: outbound communication from the world.
 
-| Capability | Existing class | Boundary that preserves the assignment |
-| --- | --- | --- |
-| `http.request` | `net.out` | Uses the `http.fetch` host-and-port allowlist, refuses URL credentials, rechecks each redirect hop, and does not use a proxy. It adds methods, bounded headers and a bounded body within that same destination policy. |
-| `ws.connect` | `net.out` | Maps `ws`/`wss` to the same `http.fetch` allowlist (`http`/`https`), refuses credentials, and applies per-world socket, message-size and idle-time bounds. Frames remain outbound communication to an allowlisted host. |
+| Capability     | Existing class | Boundary that preserves the assignment                                                                                                                                                                                  |
+| -------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `http.request` | `net.out`      | Uses the `http.fetch` host-and-port allowlist, refuses URL credentials, rechecks each redirect hop, and does not use a proxy. It adds methods, bounded headers and a bounded body within that same destination policy.  |
+| `ws.connect`   | `net.out`      | Maps `ws`/`wss` to the same `http.fetch` allowlist (`http`/`https`), refuses credentials, and applies per-world socket, message-size and idle-time bounds. Frames remain outbound communication to an allowlisted host. |
 
 `net.out` is already the class for `http.fetch` and `net.connect`. A user deciding whether a world may communicate with remote hosts needs that same disclosure for an HTTP request or WebSocket. The method, body and frame details belong in capability documentation and runtime limits; splitting the class by protocol would not add a distinct permission decision. Both providers stay outside the default ceiling.
 

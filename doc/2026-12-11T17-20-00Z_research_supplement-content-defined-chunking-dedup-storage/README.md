@@ -37,12 +37,12 @@ The pure-Rust `fastcdc` crate implements both the 2016 and 2020 FastCDC variants
 
 ## 3. Comparative Summary
 
-| Mechanism | Throughput | Boundary Shift Resilience | Cross-Version Dedup | Primary Trade-off |
-| --- | --- | --- | --- | --- |
-| Fixed-size blocks | Very high | Poor (shifts all later blocks) | Low on insertions | Simple offset indexing |
-| Rabin CDC | Moderate | High | High | Higher CPU cost per byte |
-| FastCDC (Gear + normalized) | High (multi-GB/s) | High | High with tight variance | Requires pack aggregation for small chunks |
-| Space-scoped encrypted packs | High | High | High within space | No cross-tenant dedup (by design) |
+| Mechanism                    | Throughput        | Boundary Shift Resilience      | Cross-Version Dedup      | Primary Trade-off                          |
+| ---------------------------- | ----------------- | ------------------------------ | ------------------------ | ------------------------------------------ |
+| Fixed-size blocks            | Very high         | Poor (shifts all later blocks) | Low on insertions        | Simple offset indexing                     |
+| Rabin CDC                    | Moderate          | High                           | High                     | Higher CPU cost per byte                   |
+| FastCDC (Gear + normalized)  | High (multi-GB/s) | High                           | High with tight variance | Requires pack aggregation for small chunks |
+| Space-scoped encrypted packs | High              | High                           | High within space        | No cross-tenant dedup (by design)          |
 
 ## 4. Design Takeaways for ID
 

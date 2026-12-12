@@ -350,12 +350,15 @@ refresh_npm() {
   local current
   current="$(grep -oE "${attr}[[:space:]]*=[[:space:]]*\"sha256-[A-Za-z0-9+/]+={0,2}\"" "$cfile" | grep -oE 'sha256-[A-Za-z0-9+/]+={0,2}' | head -1)"
   # Honour an explicit fetcher version (buildNpmPackage's
-  # npmDepsFetcherVersion changes the FOD hash).
+  # npmDepsFetcherVersion changes the FOD hash). Current
+  # prefetch-npm-deps reads the version only from the
+  # NPM_FETCHER_VERSION env var: a --fetcher-version flag is parsed
+  # as a lockfile path and fails with ENOENT (#23248).
   local -a cmd=($prefetch_cmd)
   local fver
   fver="$(grep -oE 'npmDepsFetcherVersion[[:space:]]*=[[:space:]]*[0-9]+' "$cfile" | grep -oE '[0-9]+$' | head -1 || true)"
   if [[ -n $fver ]]; then
-    cmd+=(--fetcher-version "$fver")
+    cmd=(env "NPM_FETCHER_VERSION=$fver" "${cmd[@]}")
   fi
   local computed
   if ! computed="$("${cmd[@]}" "$lockfile" 2>/dev/null | grep -E '^sha256-[A-Za-z0-9+/]+={0,2}$' | tail -1)"; then

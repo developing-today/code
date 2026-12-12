@@ -33,12 +33,12 @@ Track B §1.1 establishes ID's **non-flattening architectural invariant**: relat
 
 ## 3. Operator-chosen mapping matrix (`id.storage-needs/v1`)
 
-| Storage Port | Local-First Laptop Default | Heavy-Use Hub Default | Why It Must Not Be Flattened |
-|---|---|---|---|
-| `journal.append` | SQLite WAL or `redb` (S1–S2) | RocksDB / partitioned WAL (S3) | Sequential append + prefix-chain integrity; zero random-in-place mutation |
-| `graph.indexed_query` | SQLite secondary indexes (S1) | PostgreSQL / dedicated index tier | Needs composite/covering indexes and cost-based query plans |
-| `kv.ordered_range` | `redb` / LMDB (S2, S4) | RocksDB prefix iterators (S3) | Requires lexicographic range scans and snapshot isolation |
-| `blob.verified_stream` | Content-addressed files + Bao | S3 / R2 object storage + CDN | Streaming byte ranges and chunk proofs destroy B-tree page caches |
+| Storage Port           | Local-First Laptop Default    | Heavy-Use Hub Default             | Why It Must Not Be Flattened                                              |
+| ---------------------- | ----------------------------- | --------------------------------- | ------------------------------------------------------------------------- |
+| `journal.append`       | SQLite WAL or `redb` (S1–S2)  | RocksDB / partitioned WAL (S3)    | Sequential append + prefix-chain integrity; zero random-in-place mutation |
+| `graph.indexed_query`  | SQLite secondary indexes (S1) | PostgreSQL / dedicated index tier | Needs composite/covering indexes and cost-based query plans               |
+| `kv.ordered_range`     | `redb` / LMDB (S2, S4)        | RocksDB prefix iterators (S3)     | Requires lexicographic range scans and snapshot isolation                 |
+| `blob.verified_stream` | Content-addressed files + Bao | S3 / R2 object storage + CDN      | Streaming byte ranges and chunk proofs destroy B-tree page caches         |
 
 ## 4. Concrete Recommendations for ID
 
@@ -47,8 +47,8 @@ Track B §1.1 establishes ID's **non-flattening architectural invariant**: relat
 
 ## 5. Verified Primary Sources
 
-- **S1:** SQLite Documentation, *Database File Format* — <https://www.sqlite.org/fileformat2.html>
-- **S2:** Christopher Berner, *redb: Embedded Key-Value Store in Pure Rust* — <https://github.com/cberner/redb>
-- **S3:** Meta / RocksDB, *RocksDB Overview (LSM-Tree Architecture)* — <https://github.com/meta/rocksdb/wiki/RocksDB-Overview>
-- **S4:** Symas Corporation, *Lightning Memory-Mapped Database (LMDB)* — <https://www.symas.com/lmdb.php>
-- **S5:** Bytecode Alliance / WASI, *wasi-keyvalue Proposal* — <https://github.com/WebAssembly/wasi-keyvalue>
+- **S1:** SQLite Documentation, _Database File Format_ — <https://www.sqlite.org/fileformat2.html>
+- **S2:** Christopher Berner, _redb: Embedded Key-Value Store in Pure Rust_ — <https://github.com/cberner/redb>
+- **S3:** Meta / RocksDB, _RocksDB Overview (LSM-Tree Architecture)_ — <https://github.com/meta/rocksdb/wiki/RocksDB-Overview>
+- **S4:** Symas Corporation, _Lightning Memory-Mapped Database (LMDB)_ — <https://www.symas.com/lmdb.php>
+- **S5:** Bytecode Alliance / WASI, _wasi-keyvalue Proposal_ — <https://github.com/WebAssembly/wasi-keyvalue>

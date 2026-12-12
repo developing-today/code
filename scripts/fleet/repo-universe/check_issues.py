@@ -148,10 +148,16 @@ def _issue_field_error(issue) -> str | None:
 
 
 def fetch_issues_gh(repo: str) -> list[dict]:
-    """Fetch all issues for a repo via `gh api --paginate` (read-only)."""
+    """Fetch all issues for a repo via `gh api --paginate --slurp` (read-only).
+
+    --paginate alone prints each page as a separate JSON array, so the
+    concatenated stdout is not one JSON value once a repo exceeds one
+    page (#23346). --slurp wraps the pages in a single outer array.
+    """
     try:
         out = subprocess.run(
-            ["gh", "api", "--paginate", f"repos/{repo}/issues?state=all&per_page=100"],
+            ["gh", "api", "--paginate", "--slurp",
+             f"repos/{repo}/issues?state=all&per_page=100"],
             capture_output=True,
             text=True,
             timeout=300,
@@ -167,16 +173,20 @@ def fetch_issues_gh(repo: str) -> list[dict]:
         pages = json.loads(out.stdout)
     except ValueError as exc:
         raise FetchError(f"unparseable gh api output for {repo}") from exc
-    # --paginate concatenates page arrays into one JSON array per page
-    # stream; gh emits a single merged array for JSON endpoints.
-    if isinstance(pages, dict):
-        pages = [pages]
     if not isinstance(pages, list):
         raise FetchError(
             f"unexpected gh api output for {repo}: not a JSON array of issues"
         )
+    # --slurp: outer list of per-page arrays; flatten before normalizing.
+    # A flat list of issue objects (single page / older gh) also works.
+    items = []
+    for page in pages:
+        if isinstance(page, list):
+            items.extend(page)
+        else:
+            items.append(page)
     issues = []
-    for item in pages:
+    for item in items:
         normalized = normalize_issue(item)
         if normalized is not None:
             issues.append(normalized)

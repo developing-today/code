@@ -214,6 +214,106 @@ pub struct AssetSlot {
     pub grid_rows: Option<u32>,
 }
 
+/// Reason an observed media description exceeds a slot's declared budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetMediaRefusal {
+    Mime,
+    EncodedBytes,
+    DecodedBytes,
+}
+
+/// Independently measured geometry; an absent field is unknown, not zero.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ObservedAssetGeometry {
+    pub tile_width: Option<u32>,
+    pub tile_height: Option<u32>,
+    pub frame_width: Option<u32>,
+    pub frame_height: Option<u32>,
+    pub grid_cols: Option<u32>,
+    pub grid_rows: Option<u32>,
+}
+
+/// First missing or incompatible observed field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetGeometryRefusal {
+    TileWidth,
+    TileHeight,
+    FrameWidth,
+    FrameHeight,
+    GridColumns,
+    GridRows,
+}
+
+impl AssetSlot {
+    /// Compare separately measured geometry to declared slot limits.
+    /// Does not decode media or infer dimensions from a file header.
+    ///
+    /// # Errors
+    /// Returns the first field whose measurement is zero, missing when required,
+    /// or outside the declared exact value or inclusive interval.
+    pub fn check_media_geometry(
+        &self,
+        measured: ObservedAssetGeometry,
+    ) -> Result<(), AssetGeometryRefusal> {
+        use AssetGeometryRefusal::{
+            FrameHeight, FrameWidth, GridColumns, GridRows, TileHeight, TileWidth,
+        };
+        for (constraint, value, refusal) in [
+            (&self.tile_width, measured.tile_width, TileWidth),
+            (&self.tile_height, measured.tile_height, TileHeight),
+            (&self.frame_width, measured.frame_width, FrameWidth),
+            (&self.frame_height, measured.frame_height, FrameHeight),
+        ] {
+            let fits = match (constraint, value) {
+                (_, Some(0)) => false,
+                (None, _) => true,
+                (Some(AssetDimension::Exact(exact)), Some(value)) => value == *exact,
+                (Some(AssetDimension::Range([min, max])), Some(value)) => {
+                    *min > 0 && (*min..=*max).contains(&value)
+                }
+                (Some(_), None) => false,
+            };
+            if !fits {
+                return Err(refusal);
+            }
+        }
+        for (required, value, refusal) in [
+            (self.grid_cols, measured.grid_cols, GridColumns),
+            (self.grid_rows, measured.grid_rows, GridRows),
+        ] {
+            if value == Some(0) || required.is_some_and(|count| value != Some(count)) {
+                return Err(refusal);
+            }
+        }
+        Ok(())
+    }
+
+    /// Compare independently identified MIME and measured sizes to this slot.
+    ///
+    /// This is a post-measurement check, not validation of untrusted media
+    /// bytes or a limit on a decoder's own memory use.
+    ///
+    /// # Errors
+    /// Returns the first mismatch in MIME, encoded bytes, decoded bytes order.
+    pub fn check_media_budget(
+        &self,
+        mime: &str,
+        encoded_bytes: u64,
+        decoded_bytes: u64,
+    ) -> Result<(), AssetMediaRefusal> {
+        if !self.mime_allow.iter().any(|allowed| allowed.eq_ignore_ascii_case(mime)) {
+            return Err(AssetMediaRefusal::Mime);
+        }
+        if encoded_bytes > self.max_encoded_bytes {
+            return Err(AssetMediaRefusal::EncodedBytes);
+        }
+        if decoded_bytes > self.max_decoded_bytes {
+            return Err(AssetMediaRefusal::DecodedBytes);
+        }
+        Ok(())
+    }
+}
+
 impl Assets {
     fn validate(&self) -> Result<()> {
         let reference = self.default_pack.strip_prefix("id://blob/blake3:");
@@ -1212,6 +1312,70 @@ route = "/tic-tac-toe"
     }
 
     #[test]
+    fn observed_asset_media_must_fit_both_declared_byte_ceilings() {
+        let manifest = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+        let assets = manifest.assets.unwrap();
+        let slot = &assets.slots[0];
+
+        assert_eq!(slot.check_media_budget("Image/PNG", 262_144, 4_194_304), Ok(()));
+        assert_eq!(
+            slot.check_media_budget("application/json", 1, 1),
+            Err(AssetMediaRefusal::Mime)
+        );
+        assert_eq!(
+            slot.check_media_budget("image/png", 262_145, 1),
+            Err(AssetMediaRefusal::EncodedBytes)
+        );
+        assert_eq!(
+            slot.check_media_budget("image/webp", 1, 4_194_305),
+            Err(AssetMediaRefusal::DecodedBytes)
+        );
+    }
+
+    #[test]
+    fn observed_asset_geometry_requires_declared_measurements() {
+        let source = format!("{}frame_width = 80\nframe_height = [16, 32]\n", asset_manifest());
+        let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        let assets = parsed.assets.unwrap();
+        let slot = &assets.slots[0];
+        let lower = ObservedAssetGeometry {
+            tile_width: Some(16),
+            tile_height: Some(32),
+            frame_width: Some(80),
+            frame_height: Some(16),
+            grid_cols: Some(6),
+            grid_rows: Some(2),
+        };
+        assert_eq!(slot.check_media_geometry(lower), Ok(()));
+        let upper = ObservedAssetGeometry {
+            tile_width: Some(64),
+            frame_height: Some(32),
+            ..lower
+        };
+        assert_eq!(slot.check_media_geometry(upper), Ok(()));
+        for (measured, refusal) in [
+            (
+                ObservedAssetGeometry { tile_width: Some(65), ..upper },
+                AssetGeometryRefusal::TileWidth,
+            ),
+            (
+                ObservedAssetGeometry { frame_width: None, ..upper },
+                AssetGeometryRefusal::FrameWidth,
+            ),
+            (
+                ObservedAssetGeometry { frame_height: Some(0), ..upper },
+                AssetGeometryRefusal::FrameHeight,
+            ),
+            (
+                ObservedAssetGeometry { grid_rows: Some(1), ..upper },
+                AssetGeometryRefusal::GridRows,
+            ),
+        ] {
+            assert_eq!(slot.check_media_geometry(measured), Err(refusal));
+        }
+    }
+
+    #[test]
     fn invalid_asset_declarations_are_rejected() {
         // Oracle: closed schema and static validity rules in the declaration contract.
         let valid = asset_manifest();
@@ -1994,6 +2158,19 @@ commands = ["play"]
         // A lone padded entry is rejected rather than stored verbatim.
         let padded = CLI_MANIFEST.replace("commands = [\"play\"]", "commands = [\" play \"]");
         assert!(parse_app_manifest(&padded, "tic-tac-toe").is_err());
+    }
+
+    #[test]
+    fn minimal_manifest_never_invents_capability_requests() {
+        let minimal = parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap();
+        assert!(minimal.capabilities.is_none());
+
+        let source = format!("{MANIFEST}\n[capabilities]\nrequest = []\n");
+        let explicit_empty = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        assert!(explicit_empty.capabilities.as_ref().unwrap().request.is_empty());
+
+        let encoded = toml::to_string(&explicit_empty).unwrap();
+        assert_eq!(parse_app_manifest(&encoded, "tic-tac-toe").unwrap(), explicit_empty);
     }
 
     #[test]

@@ -29,17 +29,17 @@ This supplement anchors both directions in five ratified web and IETF standards.
 
 ## 4. Bidirectional serving contract matrix (`F24`)
 
-| Direction | Content Tier | Primary Standard | Cache / Privacy Rule | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **Website -> ID** | Syndicated posts & podcasts | RFC 4287 Atom / JSON Feed v1.1 | Conditional `GET` via `ETag`/`If-Modified-Since` in Level 6 gatherer | S1, S2, S3 |
-| **Website -> ID** | Structured events / recipes / pages | Schema.org JSON-LD | Map typed JSON-LD nodes into quarantined external graph entities | S5 |
-| **ID -> Website** | Public content-addressed blobs/assets | RFC 9111 `public, immutable` | Serve directly from CDN/edge cache with zero origin hit | S3 |
-| **ID -> Website** | Private capability-scoped world views | Semantic HTML + W3C App Manifest + `private, no-store` | Never cache private capability responses in shared proxies | S3, S4 |
+| Direction         | Content Tier                          | Primary Standard                                       | Cache / Privacy Rule                                                 | Source     |
+| :---------------- | :------------------------------------ | :----------------------------------------------------- | :------------------------------------------------------------------- | :--------- |
+| **Website -> ID** | Syndicated posts & podcasts           | RFC 4287 Atom / JSON Feed v1.1                         | Conditional `GET` via `ETag`/`If-Modified-Since` in Level 6 gatherer | S1, S2, S3 |
+| **Website -> ID** | Structured events / recipes / pages   | Schema.org JSON-LD                                     | Map typed JSON-LD nodes into quarantined external graph entities     | S5         |
+| **ID -> Website** | Public content-addressed blobs/assets | RFC 9111 `public, immutable`                           | Serve directly from CDN/edge cache with zero origin hit              | S3         |
+| **ID -> Website** | Private capability-scoped world views | Semantic HTML + W3C App Manifest + `private, no-store` | Never cache private capability responses in shared proxies           | S3, S4     |
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** IETF RFC 4287 — *The Atom Syndication Format*: <https://datatracker.ietf.org/doc/html/rfc4287>
-- **S2:** JSON Feed — *Version 1.1 Specification*: <https://www.jsonfeed.org/version/1.1/>
-- **S3:** IETF RFC 9111 — *HTTP Caching*: <https://datatracker.ietf.org/doc/html/rfc9111>
-- **S4:** W3C — *Web Application Manifest*: <https://www.w3.org/TR/appmanifest/>
-- **S5:** Schema.org — *Getting Started with Structured Data*: <https://schema.org/docs/gs.html>
+- **S1:** IETF RFC 4287 — _The Atom Syndication Format_: <https://datatracker.ietf.org/doc/html/rfc4287>
+- **S2:** JSON Feed — _Version 1.1 Specification_: <https://www.jsonfeed.org/version/1.1/>
+- **S3:** IETF RFC 9111 — _HTTP Caching_: <https://datatracker.ietf.org/doc/html/rfc9111>
+- **S4:** W3C — _Web Application Manifest_: <https://www.w3.org/TR/appmanifest/>
+- **S5:** Schema.org — _Getting Started with Structured Data_: <https://schema.org/docs/gs.html>

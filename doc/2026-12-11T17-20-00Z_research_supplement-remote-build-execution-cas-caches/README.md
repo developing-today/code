@@ -38,11 +38,11 @@ Shared build caches fail silently when builds depend on unmodeled host state (ti
 
 ## 3. Comparative Summary
 
-| System | Addressing Unit | Integrity Proof | Hosting Requirement | Primary Strength |
-| --- | --- | --- | --- | --- |
-| Bazel REAPI (AC + CAS) | Per-action digest + blob digest | CAS digest + AC write auth | gRPC/HTTP service (e.g. `bazel-remote`) | Fine-grained incremental action caching and RBE |
-| Nix Binary Cache | Derivation store path (`.narinfo`) | Ed25519 signature + `NarHash` | Static HTTPS / object storage CDN | Whole-closure toolchain and package caching |
-| Combined Nix + CAS | Toolchain via Nix, builds via CAS | Signed Nix + gated AC writes | Static CDN + gated CI cache | Hermetic toolchains plus fast incremental builds |
+| System                 | Addressing Unit                    | Integrity Proof               | Hosting Requirement                     | Primary Strength                                 |
+| ---------------------- | ---------------------------------- | ----------------------------- | --------------------------------------- | ------------------------------------------------ |
+| Bazel REAPI (AC + CAS) | Per-action digest + blob digest    | CAS digest + AC write auth    | gRPC/HTTP service (e.g. `bazel-remote`) | Fine-grained incremental action caching and RBE  |
+| Nix Binary Cache       | Derivation store path (`.narinfo`) | Ed25519 signature + `NarHash` | Static HTTPS / object storage CDN       | Whole-closure toolchain and package caching      |
+| Combined Nix + CAS     | Toolchain via Nix, builds via CAS  | Signed Nix + gated AC writes  | Static CDN + gated CI cache             | Hermetic toolchains plus fast incremental builds |
 
 ## 4. Design Takeaways for ID
 
