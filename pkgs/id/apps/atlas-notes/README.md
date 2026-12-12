@@ -83,6 +83,12 @@ The named grant oracle is: Reader B's current session searches and opens exactly
 
 With the app listening, the browser smoke runs from `pkgs/id/e2e` with `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 npx playwright test -c atlas-notes.config.ts`.
 
+## Manual assistive-device verification
+
+Use the [Atlas Notes assistive-device task card](accessibility-task-card.md)
+for a consistent software baseline, single-switch scan, and physical braille
+run. The card does not replace the device receipts.
+
 ## Search from an HTML-only browser
 
 Open `/atlas-notes`, follow **Search using basic HTML**, choose a local reader and submit the search form. Ranked results include the exact source, revision, match terms, provenance and permitted one-hop links. **Open exact revision** rechecks the current reader grant before displaying the note. This read surface uses native HTML forms and works with JavaScript disabled. The terminal or interactive web host can publish sample notes and manage grants on the same service.
