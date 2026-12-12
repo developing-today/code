@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import re
 import subprocess
 from urllib.parse import quote
@@ -79,7 +80,22 @@ def fields(add, root, data):
     visit(root, data, 0)
 
 
+def _require_collection(collection):
+    if not all(callable(getattr(collection, m, None))
+               for m in ("objects", "placement", "read")):
+        raise ValueError("expected a collection with objects/placement/read")
+
+
 def project(collection, *, verifier=None, expand=False):
+    _require_collection(collection)
+    if type(expand) is not bool:
+        raise ValueError("expand must be a boolean")
+    if verifier is not None:
+        if not isinstance(verifier, (str, os.PathLike)) \
+                or not isinstance(os.fspath(verifier), str) \
+                or not os.fspath(verifier) or "\0" in os.fspath(verifier):
+            raise ValueError("expected a non-empty verifier path")
+        verifier = os.fspath(verifier)
     objects = collection.objects()
     inventory(objects)
     store = Store()
@@ -150,6 +166,7 @@ def query(store, sparql):
 
 
 def searchable(collection):
+    _require_collection(collection)
     docs = {}
     total = 0
     for key, obj in collection.objects().items():

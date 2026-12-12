@@ -105,6 +105,17 @@ class SignedNames(unittest.TestCase):
                                         "chat", bad)
             call.assert_not_called()
 
+    def test_malformed_collection_is_a_value_error(self):
+        # Oracle (BE757): sign/lookup refuse a malformed collection up
+        # front with ValueError, never AttributeError.
+        import time
+        expires = str(int(time.time()) + 600)
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                signed_names.sign(bad, cid(b"x"), ALICE, expires, "signer", "key")
+            with self.assertRaises(ValueError):
+                signed_names.lookup(bad, ALICE, cid(b"x"), "chat", "verifier")
+
     def test_references_cannot_impersonate_an_owner(self):
         path = self.root / "refs"
         self.collection.pack(path)
