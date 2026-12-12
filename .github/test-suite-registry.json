@@ -92,6 +92,125 @@
       "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
     },
     {
+      "id": "id.meeting-planner.python",
+      "paths": [
+        "pkgs/id/apps/meeting-planner/test_meeting.py",
+        "pkgs/id/apps/meeting-planner/test_selection.py"
+      ],
+      "invocation": "python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test Meeting Planner calendar and selection contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.study.anki-text",
+      "paths": [
+        "pkgs/id/apps/study/tests/anki_text_test.py"
+      ],
+      "invocation": "python3 -I pkgs/id/apps/study/tests/anki_text_test.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test Study Cards Anki text exchange",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.scripts.bagit-snapshot",
+      "paths": [
+        "pkgs/id/scripts/test_bagit_snapshot.py"
+      ],
+      "invocation": "python3 pkgs/id/scripts/test_bagit_snapshot.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test BagIt snapshot manifests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.scripts.capability-catalogue",
+      "paths": [
+        "pkgs/id/scripts/test_capability_catalogue.py"
+      ],
+      "invocation": "python3 -I pkgs/id/scripts/test_capability_catalogue.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test capability catalogue validation",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.firmware.host-conformance",
+      "paths": [
+        "pkgs/id/firmware/tests/conformance.rs"
+      ],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-firmware --features host-test --test conformance",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "firmware-host / Run FakeDevice firmware conformance",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch. The host-test feature enables the FakeDevice suite. No ESP32 hardware is required."
+    },
+    {
+      "id": "id.atlas-notes.hosts",
+      "paths": [
+        "pkgs/id/e2e/atlas-notes/basic-html.spec.ts",
+        "pkgs/id/e2e/atlas-notes/browser.spec.ts",
+        "pkgs/id/e2e/atlas-notes/test_basic_html.py"
+      ],
+      "invocation": "bash pkgs/id/apps/atlas-notes/verify_hosts.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "atlas-notes-hosts / Run Atlas Notes browser and terminal hosts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch. The verifier builds the ID and Atlas binaries, runs test_basic_html.py and supplies live services to both Playwright specs via atlas-notes.config.ts."
+    },
+    {
+      "id": "id.meeting-planner.browser",
+      "paths": [
+        "pkgs/id/e2e/meeting-planner/hosts.spec.ts"
+      ],
+      "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "app-browsers / Exercise Meeting Planner browser and CLI",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch with Chromium and locked Playwright."
+    },
+    {
+      "id": "id.study.browser",
+      "paths": [
+        "pkgs/id/e2e/study/hosts.spec.ts"
+      ],
+      "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c study.config.ts",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "app-browsers / Exercise Study Cards browser exchange",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch with Chromium and locked Playwright. The job builds the Study Cards WASM module before serving it."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
