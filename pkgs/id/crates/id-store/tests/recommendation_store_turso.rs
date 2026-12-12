@@ -396,7 +396,8 @@ fn selective_scan_skips_unrelated_records_on_both_sides() {
                  WHERE substr(key, 1, ?) = ? ORDER BY key",
             )
             .unwrap();
-        let mut rows = old.query(rusqlite::params![prefix.len(), prefix]).unwrap();
+        let width = i64::try_from(prefix.chars().count()).unwrap();
+        let mut rows = old.query(rusqlite::params![width, prefix]).unwrap();
         for (key, _) in &expected {
             let found: String = rows.next().unwrap().unwrap().get(0).unwrap();
             assert_eq!(&found, key);
