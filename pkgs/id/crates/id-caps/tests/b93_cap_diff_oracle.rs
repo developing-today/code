@@ -16,7 +16,10 @@ use id_caps::world_caps::PROVIDER_REGISTRY;
 fn subsumption_order_covers_declared_hierarchies_and_host_narrowing() {
     assert!(subsumes(CLASS_FS_READ_ARBITRARY, CLASS_FS_SANDBOX));
     assert!(!subsumes(CLASS_FS_SANDBOX, CLASS_FS_READ_ARBITRARY));
-    assert!(subsumes(CLASS_DEVICE_MICROPHONE_CAPTURE, CLASS_DEVICE_MICROPHONE));
+    assert!(subsumes(
+        CLASS_DEVICE_MICROPHONE_CAPTURE,
+        CLASS_DEVICE_MICROPHONE
+    ));
     assert!(subsumes(CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGES));
     assert!(subsumes(CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGE));
     assert!(subsumes(CLASS_NET_OUT, "net.host.example.com"));
@@ -34,7 +37,10 @@ fn maximal_classes_and_compare_collapse_subsumed_entries() {
         CLASS_CHAT_READ,
     ]);
     let max = maximal_classes(&raw);
-    assert_eq!(max, BTreeSet::from([CLASS_LAYOUT_BACKGROUND, CLASS_CHAT_READ]));
+    assert_eq!(
+        max,
+        BTreeSet::from([CLASS_LAYOUT_BACKGROUND, CLASS_CHAT_READ])
+    );
 
     let baseline = BTreeSet::from([CLASS_FS_READ_ARBITRARY, CLASS_NET_OUT]);
     assert!(covered_by(&baseline, CLASS_FS_SANDBOX));

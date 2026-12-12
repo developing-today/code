@@ -532,8 +532,8 @@ mod tests {
     /// instead of failing with "unsupported CID codec 0x55".
     #[test]
     fn record_with_raw_blob_ref_decodes_and_roundtrips() {
-        let blob_cid = Cid::parse("bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4")
-            .unwrap();
+        let blob_cid =
+            Cid::parse("bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4").unwrap();
         let record = Value::Map(vec![
             (
                 "$type".to_string(),
@@ -551,10 +551,7 @@ mod tests {
                         Value::Map(vec![
                             ("$type".to_string(), Value::Text("blob".to_string())),
                             ("ref".to_string(), Value::Link(blob_cid)),
-                            (
-                                "mimeType".to_string(),
-                                Value::Text("image/png".to_string()),
-                            ),
+                            ("mimeType".to_string(), Value::Text("image/png".to_string())),
                         ]),
                     ),
                 ]),
@@ -562,17 +559,10 @@ mod tests {
         ]);
         let bytes = record.encode_canonical().unwrap();
         // The encoded link carries the raw codec byte, not dag-cbor.
-        assert!(bytes
-            .windows(4)
-            .any(|w| w == [0x01, 0x55, 0x12, 0x20]));
+        assert!(bytes.windows(4).any(|w| w == [0x01, 0x55, 0x12, 0x20]));
         let decoded = Value::decode_exact(&bytes).unwrap();
         assert_eq!(decoded.encode_canonical().unwrap(), bytes);
-        let image = decoded
-            .get("embed")
-            .unwrap()
-            .get("image")
-            .unwrap()
-            .clone();
+        let image = decoded.get("embed").unwrap().get("image").unwrap().clone();
         assert_eq!(image.get("ref").unwrap().as_link().unwrap(), blob_cid);
     }
 

@@ -322,9 +322,12 @@ async fn test_concurrent_saves_cannot_pass_the_same_stale_budget_measurement() {
     let budget = probe_used[2] + 1;
 
     let seq_dir = tempfile::tempdir().unwrap();
-    let sequential =
-        ClientJournal::open_with_storage_budget(seq_dir.path(), SigningKey::from_bytes(&key), budget)
-            .unwrap();
+    let sequential = ClientJournal::open_with_storage_budget(
+        seq_dir.path(),
+        SigningKey::from_bytes(&key),
+        budget,
+    )
+    .unwrap();
     let mut sequential_accepted = 0usize;
     let mut sequential_refused = 0usize;
     for _ in 0..barrier_saves + 8 {
@@ -347,8 +350,12 @@ async fn test_concurrent_saves_cannot_pass_the_same_stale_budget_measurement() {
     // released at once from a barrier.
     let race_dir = tempfile::tempdir().unwrap();
     let raced = Arc::new(
-        ClientJournal::open_with_storage_budget(race_dir.path(), SigningKey::from_bytes(&key), budget)
-            .unwrap(),
+        ClientJournal::open_with_storage_budget(
+            race_dir.path(),
+            SigningKey::from_bytes(&key),
+            budget,
+        )
+        .unwrap(),
     );
     let barrier = Arc::new(tokio::sync::Barrier::new(barrier_saves + 8));
     let mut handles = Vec::new();

@@ -1,9 +1,4 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_core::holders::{
     HOLDER_ANNOUNCEMENT_CAP, HeldRanges, HolderAnnouncement, ProviderTable, is_public_world,
@@ -36,7 +31,10 @@ fn provider_table_records_announcements_and_tracks_ranges() {
     let ann = HolderAnnouncement::new_with_ranges(
         node,
         Some("public".to_owned()),
-        [(h1, HeldRanges::Complete), (h2, HeldRanges::Ranges(vec![(0, 4)]))],
+        [
+            (h1, HeldRanges::Complete),
+            (h2, HeldRanges::Ranges(vec![(0, 4)])),
+        ],
         1_700_000_001,
     );
     assert!(!ann.truncated);

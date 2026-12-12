@@ -953,11 +953,7 @@ fn tenant_and_native_release_a_waiting_child_after_reopen() {
 /// A normal same-position conflict retains canonical proof on both stores.
 #[test]
 fn tenant_and_native_keep_conflict_proof_and_voided_state_after_reopen() {
-    fn ingest_pair<B: EventStoreStorage>(
-        store: &mut EventStore<B>,
-        first: &Event,
-        rival: &Event,
-    ) {
+    fn ingest_pair<B: EventStoreStorage>(store: &mut EventStore<B>, first: &Event, rival: &Event) {
         assert!(matches!(
             store.ingest(&first.bytes, 100).unwrap(),
             Ingest::Accepted { id, .. } if id == first.id
@@ -970,11 +966,7 @@ fn tenant_and_native_keep_conflict_proof_and_voided_state_after_reopen() {
         assert!(!store.event_applied(&first.id).unwrap());
     }
 
-    fn verify_reopened<B: EventStoreStorage>(
-        store: &EventStore<B>,
-        first: &Event,
-        rival: &Event,
-    ) {
+    fn verify_reopened<B: EventStoreStorage>(store: &EventStore<B>, first: &Event, rival: &Event) {
         let author = *first.header.verifying_key.as_bytes();
         let proof = store.fork_proof(&author).unwrap().unwrap();
         let mut expected = [first.id, rival.id];
@@ -982,7 +974,10 @@ fn tenant_and_native_keep_conflict_proof_and_voided_state_after_reopen() {
         assert_eq!(proof.seq, 0);
         assert_eq!([proof.first.id, proof.second.id], expected);
         assert!(!store.event_applied(&first.id).unwrap());
-        assert_eq!(store.event_by_id(&first.id).unwrap().unwrap().bytes, first.bytes);
+        assert_eq!(
+            store.event_by_id(&first.id).unwrap().unwrap().bytes,
+            first.bytes
+        );
     }
 
     let first = event("original", None);
