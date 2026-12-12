@@ -452,5 +452,69 @@ class GenerateTest(unittest.TestCase):
         )
 
 
+class BoundaryTests23951(unittest.TestCase):
+    """#23951: census-label forging, vacuous empty inventory,
+    unreadable inputs, --live/capture-flag ambiguity."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        for name in ("org.json", "forks-org.json", "user.json"):
+            (self.dir / name).write_text(json.dumps([repo("developing-today/code")]))
+        (self.dir / "census.md").write_text(CENSUS)
+        self.out = self.dir / "out.yaml"
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def _argv(self, **over):
+        argv = [
+            "--org-json", str(self.dir / "org.json"),
+            "--forks-org-json", str(self.dir / "forks-org.json"),
+            "--user-json", str(self.dir / "user.json"),
+            "--census", str(self.dir / "census.md"),
+            "--census-label", "fixture census",
+            "--output", str(self.out),
+        ]
+        for flag, value in over.items():
+            argv[argv.index(flag) + 1] = value
+        return argv
+
+    def test_newline_census_label_refused_no_write(self):
+        for bad in ("x\nversion: 999\nrepos: []", "", " padded ", "a\tb"):
+            rc = self.gen.main(self._argv(**{"--census-label": bad}))
+            self.assertEqual(rc, 2, bad)
+            self.assertFalse(self.out.exists(), bad)
+
+    def test_empty_captures_refuse_vacuous_inventory(self):
+        for name in ("org.json", "forks-org.json", "user.json"):
+            (self.dir / name).write_text("[]")
+        (self.dir / "census.md").write_text("# no repos here\n")
+        self.out.write_text("previous artifact\n")
+        self.assertEqual(self.gen.main(self._argv()), 2)
+        self.assertEqual(self.out.read_text(), "previous artifact\n")
+
+    def test_missing_inputs_exit_2_not_traceback(self):
+        for flag in ("--org-json", "--census"):
+            rc = self.gen.main(self._argv(**{flag: str(self.dir / "missing")}))
+            self.assertEqual(rc, 2, flag)
+            self.assertFalse(self.out.exists(), flag)
+
+    def test_output_is_directory_exit_2(self):
+        outdir = self.dir / "outdir"
+        outdir.mkdir()
+        rc = self.gen.main(self._argv(**{"--output": str(outdir)}))
+        self.assertEqual(rc, 2)
+
+    def test_live_with_capture_flags_is_usage_error(self):
+        with self.assertRaises(SystemExit) as ctx:
+            self.gen.main(["--live"] + self._argv())
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertFalse(self.out.exists())
+
+    def test_valid_run_still_writes(self):
+        self.assertEqual(self.gen.main(self._argv()), 0)
+        self.assertIn("- name: developing-today/code", self.out.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
