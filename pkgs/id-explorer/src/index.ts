@@ -1,3 +1,4 @@
+import { starterResponse, linkStarter } from "./starter";
 import { Container, getContainer } from "@cloudflare/containers";
 
 // The `id` web interface (pkgs/id, `--features web`) running in a
@@ -46,6 +47,7 @@ export class IdExplorerContainer extends Container {
 }
 
 interface Env {
+  STARTER: Fetcher;
   ID_EXPLORER: DurableObjectNamespace<IdExplorerContainer>;
   // Worker secret: `wrangler secret put ID_WEB_TOKEN` (deploy.mjs /
   // README.md). Optional in the type only so a misconfigured deploy
@@ -222,6 +224,12 @@ export default {
       return json({ error: "access identity is not authorized for this app" }, 403);
     }
 
+    // The same identity check protects the starter. No container or
+    // private storage is needed to run these apps in the browser.
+    if (pathname === "/try" || pathname.startsWith("/try/")) {
+      return starterResponse(request, env.STARTER);
+    }
+
     // Identity established: the Worker itself presents the app token
     // to the container (Bearer form — the id security layer accepts
     // it on every request, WebSocket handshakes included), overwriting
@@ -237,6 +245,7 @@ export default {
     const proxied = new Request(request, { headers });
 
     // One singleton node behind the name "main".
-    return getContainer(env.ID_EXPLORER, "main").fetch(proxied);
+    const response = await getContainer(env.ID_EXPLORER, "main").fetch(proxied);
+    return linkStarter(request, response);
   },
 };
