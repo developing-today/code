@@ -52,7 +52,7 @@ jobs:
       - name: Contract tests for NetworkPolicy DNS and default-deny invariants (#24038)
         run: |
           python3 -m unittest discover -s infra/basement-cluster/network-policy -p 'test_*.py' -v
-          python3 infra/basement-cluster/network-policy/check.py infra/basement-cluster/network-policy/manifests/workloads.yaml
+          python3 infra/basement-cluster/network-policy/check.py infra/basement-cluster/network-policy/manifests/*.yaml
       - name: Contract tests for the fleet sync probe (#12235)
         run: bash .github/scripts/fleet-sync-probe.test.sh
       - name: Contract tests for the workflow validator (#5743)
