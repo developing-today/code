@@ -72,6 +72,19 @@ class SnapshotBagTest(unittest.TestCase):
                     write_bag(snapshot, destination)
             self.assertFalse((root / "x").exists())
 
+    def test_surrogate_paths_fail_closed_before_output_creation(self):
+        # Boundary (#23541): lone-surrogate paths raise the module
+        # ValueError, never leak UnicodeEncodeError from mkdir/open.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "snapshot"
+            source.write_bytes(b"payload")
+            with self.assertRaisesRegex(ValueError, "expected a non-empty destination path"):
+                write_bag(source, "bad\ud800bag")
+            with self.assertRaisesRegex(ValueError, "expected a non-empty snapshot path"):
+                write_bag("bad\ud800snap", root / "bag")
+            self.assertFalse((root / "bag").exists())
+
     def test_directory_input_is_rejected_before_output_creation(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
