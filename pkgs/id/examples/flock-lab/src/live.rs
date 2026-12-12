@@ -215,7 +215,6 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
         label("Space pause   Right step", x, keys + 43.0, 16.0, MUTED);
         label("R reset    Esc close", x, keys + 63.0, 16.0, MUTED);
         frames += 1;
-        next_frame().await;
         if smoke && frames == 12 {
             let mut reference =
                 Host::new(Backend::Packed, initial(opts.birds, opts.seed, grid.side()));
@@ -236,5 +235,6 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
             );
             break;
         }
+        next_frame().await;
     }
 }
