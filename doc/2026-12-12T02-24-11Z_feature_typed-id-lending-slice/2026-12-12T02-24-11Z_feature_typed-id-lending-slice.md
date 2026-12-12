@@ -39,3 +39,9 @@ The app is registered in the generated manifest roster at 77 entries. The ID boo
 ## Remaining issue criteria
 
 This slice does not complete #22588. Retry behavior across restart, offline concurrency conflicts, private-field-safe CSV, an availability-only public card, QR/NFC input, physical hardware evidence, and the reusable platform change remain unchecked for later slices.
+
+---
+
+## 2026-12-12T03-44-36Z Update: current-main integration and PR handoff
+
+The feature branch now includes the latest `origin/main` through merge commit `243c9949c802`. The generated roster check still reports 77 manifests. Draft PR [#23228](https://github.com/developing-today/code/pull/23228) contains the slice and its verification evidence; the queued shepherd task #28341 owns its remaining review and merge. The larger #22588 feature issue remains open for the unchecked criteria above.
