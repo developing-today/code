@@ -120,4 +120,24 @@ expect_reject natural-language-now 2 "invalid --now value" \
   --queued-json "$TMP/queued.json" --in-progress-json "$TMP/in_progress.json" \
   --now tomorrow
 
+# #23882: truncated page, status mismatch, duplicate/negative ids,
+# run present in both inputs.
+printf '%s' '{"total_count":999,"workflow_runs":[{"id":1,"event":"push","created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/truncated.json"
+expect_reject truncated-queued 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/truncated.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":1,"event":"push","status":"completed","created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/status.json"
+expect_reject status-mismatch 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/status.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":-1,"event":"push","created_at":"2026-11-11T00:00:00Z"},{"id":-1,"event":"push","created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/dupneg.json"
+expect_reject duplicate-negative-id 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/dupneg.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":7,"event":"push","created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/both-q.json"
+printf '%s' '{"workflow_runs":[{"id":7,"event":"push","created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/both-p.json"
+expect_reject run-in-both-inputs 1 "appears in both" \
+  --queued-json "$TMP/both-q.json" --in-progress-json "$TMP/both-p.json" \
+  --now "2026-11-23T04:35:00Z"
+
 echo 'PASS ci-queue-snapshot fixtures'

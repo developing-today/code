@@ -173,6 +173,18 @@ for name in input-name-injection input-future-schedule input-misshapen-run \
   fi
 done
 
+# #23880: truncated page, duplicate/negative ids, '=' in name, padded event.
+printf '%s' '{"total_count":500,"workflow_runs":[{"id":1,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]}' >"$TMP/truncated.json"
+expect_exit input-truncated-page 1 --runs-json "$TMP/truncated.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"},{"id":1,"name":"wf","event":"push","created_at":"2026-11-21T00:00:00Z"}]' >"$TMP/dupid.json"
+expect_exit input-duplicate-id 1 --runs-json "$TMP/dupid.json" --now "$NOW"
+printf '%s' '[{"id":-5,"name":"wf","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/negid.json"
+expect_exit input-negative-id 1 --runs-json "$TMP/negid.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"evil=verdict","event":"schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/eqname.json"
+expect_exit input-equals-name 1 --runs-json "$TMP/eqname.json" --now "$NOW"
+printf '%s' '[{"id":1,"name":"wf","event":" schedule","created_at":"2026-11-20T00:00:00Z"}]' >"$TMP/paddedevent.json"
+expect_exit input-padded-event 1 --runs-json "$TMP/paddedevent.json" --now "$NOW"
+
 if [ "$fail_count" -ne 0 ]; then
   echo "$fail_count failure(s)" >&2
   exit 1
