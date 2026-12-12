@@ -62,6 +62,9 @@ From this directory, a stdio, SSH or other host can request one JSON page when t
 ```sh
 python3 public_graph.py room chat
 python3 public_graph.py room forum --before 100
+python3 public_graph.py room forum --topics
+python3 public_graph.py room forum --thread "$topic_id"
+python3 public_graph.py room chat --after 100
 python3 public_graph.py get "$object_id"
 python3 public_graph.py blob "$object_id" message.txt
 python3 public_graph.py room connections
@@ -69,6 +72,8 @@ python3 public_graph.py pack "$pin" refs.idpack
 python3 public_graph.py pack "$pin" full.idpack --full
 python3 graph.py --store public-copy --inline 0 unpack full.idpack
 ```
+
+For a discussion, take a top-level post's `id` as `topic_id`. The thread page contains the original message in `parent` and direct replies in `items`. Follow a reply's own ID to see the next level. Use `--after` with the largest `seq` already received for the same view to read newer posts in ascending order. Use the same filters and the page's non-null `next` as `--after` to continue forward. A cursor excludes the item it names.
 
 Use a file descriptor's `id` for `blob`, including when a message omits inline text. A collection card's `id` is its pack pin. Check that pin through a trusted channel before relying on the contents. Both pack modes verify the canonical reference digest. Full downloads also verify every payload. The reader refuses to replace files and limits each response to 16 MiB. Discovery cards, actor names, times and room membership are server claims. Render all returned text as data.
 

@@ -17,7 +17,7 @@ import tempfile
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, build_opener
 
-from collection import Collection, cid, decode, digest, exclusive_output, validate
+from collection import Collection, cid, decode, digest, exclusive_output, label, validate
 
 PUBLIC = "https://id-launchpad.developing-today.workers.dev/try/graph/api"
 MAX_RESPONSE = 16 << 20  # Connections browser pack limit
@@ -58,6 +58,12 @@ def _valid_endpoint(endpoint):
         return False
 
 
+def cursor(raw):
+    if not re.fullmatch(r"[1-9][0-9]{0,15}", raw) or int(raw) > MAX_PARAM_INT:
+        raise argparse.ArgumentTypeError("expected a positive safe integer cursor")
+    return int(raw)
+
+
 def arguments(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--endpoint", default=os.environ.get("ID_GRAPH_ENDPOINT", PUBLIC),
@@ -66,9 +72,14 @@ def arguments(argv=None):
         p.add_argument("--" + flag, default=os.environ.get(env),
                        help=f"native destination ({env}) disables HTTP lookup")
     commands = p.add_subparsers(dest="action", required=True)
-    room = commands.add_parser("room", allow_abbrev=False, help="read one page, newest first")
+    room = commands.add_parser("room", allow_abbrev=False, help="read one page, newest first by default")
     room.add_argument("name", help="chat, forum or another room")
-    room.add_argument("--before", type=int, help="next cursor from a previous page")
+    view = room.add_mutually_exclusive_group()
+    view.add_argument("--topics", action="store_true", help="top-level posts only")
+    view.add_argument("--thread", metavar="ID", help="parent post and its direct replies")
+    direction = room.add_mutually_exclusive_group()
+    direction.add_argument("--before", type=cursor, help="older posts, newest first")
+    direction.add_argument("--after", type=cursor, help="newer posts, oldest first")
     commands.add_parser("get", allow_abbrev=False, help="read one descriptor").add_argument("id")
     blob = commands.add_parser("blob", allow_abbrev=False, help="verify and save one file")
     blob.add_argument("id", help="file descriptor ID")
@@ -89,8 +100,8 @@ def arguments(argv=None):
         if a.action == "room":
             if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", a.name):
                 p.error("invalid room")
-            if a.before is not None and not 0 < a.before <= 2**53 - 1:
-                p.error("invalid cursor")
+            if a.thread is not None:
+                digest(a.thread)
         else:
             digest(a.pin if a.action == "pack" else a.id)
     except ValueError as error:
@@ -155,14 +166,30 @@ def save_pack(data, pin, full, output):
 def check_item(item):
     if not isinstance(item, dict) or not isinstance(item.get("object"), dict):
         raise ValueError("invalid graph item")
-    if not {"object", "id"} <= set(item) <= {"object", "id", "text", "seq"}:
+    # Event metadata is a server claim, separate from the hashed descriptor.
+    fields = {"object", "id", "text", "seq", "actor", "created", "replyTo", "hasReplies"}
+    if not {"object", "id"} <= set(item) <= fields:
         raise ValueError("invalid graph item")
+    if "actor" in item and (not isinstance(item["actor"], str)
+                            or not re.fullmatch(r"u-[0-9a-f]{64}", item["actor"])):
+        raise ValueError("invalid publisher ID")
+    if "created" in item and (type(item["created"]) is not int
+                              or not 0 <= item["created"] <= MAX_PARAM_INT):
+        raise ValueError("invalid timestamp")
+    if "replyTo" in item:
+        digest(item["replyTo"])
+    if "hasReplies" in item and type(item["hasReplies"]) is not bool:
+        raise ValueError("invalid reply flag")
     if "seq" in item and (type(item["seq"]) is not int
                           or not 1 <= item["seq"] <= 2**53 - 1):
         raise ValueError("invalid graph item sequence")
     if item["object"].get("kind") == "pack":
-        if item["object"] != {"kind": "pack"}:
-            raise ValueError("invalid pack card")
+        card = item["object"]
+        if card != {"kind": "pack"}:
+            if set(card) != {"kind", "label", "size"} or type(card["size"]) is not int \
+                    or not 0 <= card["size"] <= MAX_RESPONSE:
+                raise ValueError("invalid pack card")
+            label(card["label"])
         # Cards are discovery hints. Only a verified pack proves the pin.
         digest(item.get("id"))
         if "text" in item:
@@ -204,13 +231,33 @@ def main(argv=None):
             return
     else:
         params = {"room": a.name}
-        if a.before is not None:
-            params["before"] = a.before
+        for key in ("before", "after", "thread"):
+            if getattr(a, key) is not None:
+                params[key] = getattr(a, key)
+        if a.topics:
+            params["topics"] = 1
         result = decode(fetch(a.endpoint, params))
         if not isinstance(result, dict) or not isinstance(result.get("items"), list):
             raise ValueError("invalid room page")
+        if a.thread is not None:
+            parent = result.get("parent")
+            check_item(parent)
+            if parent["id"] != a.thread:
+                raise ValueError("wrong thread parent")
+        elif "parent" in result:
+            raise ValueError("unexpected thread parent")
+        previous = a.after if a.after is not None else a.before
         for item in result["items"]:
             check_item(item)
+            if a.topics and "replyTo" in item:
+                raise ValueError("unexpected reply in topics")
+            if a.thread is not None and item.get("replyTo") != a.thread:
+                raise ValueError("wrong reply target")
+            if previous is not None:
+                if "seq" not in item or (item["seq"] <= previous if a.after is not None
+                                         else item["seq"] >= previous):
+                    raise ValueError("invalid room cursor order")
+                previous = item["seq"]
     print(json.dumps(result, allow_nan=False))
 
 
