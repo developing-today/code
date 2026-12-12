@@ -949,3 +949,55 @@ fn tenant_and_native_release_a_waiting_child_after_reopen() {
     release(&mut native, &parent, &child);
     release(&mut tenant, &parent, &child);
 }
+
+/// A normal same-position conflict retains canonical proof on both stores.
+#[test]
+fn tenant_and_native_keep_conflict_proof_and_voided_state_after_reopen() {
+    fn ingest_pair<B: EventStoreStorage>(
+        store: &mut EventStore<B>,
+        first: &Event,
+        rival: &Event,
+    ) {
+        assert!(matches!(
+            store.ingest(&first.bytes, 100).unwrap(),
+            Ingest::Accepted { id, .. } if id == first.id
+        ));
+        assert!(store.event_applied(&first.id).unwrap());
+        assert!(matches!(
+            store.ingest(&rival.bytes, 200).unwrap(),
+            Ingest::Fork { seq: 0, .. }
+        ));
+        assert!(!store.event_applied(&first.id).unwrap());
+    }
+
+    fn verify_reopened<B: EventStoreStorage>(
+        store: &EventStore<B>,
+        first: &Event,
+        rival: &Event,
+    ) {
+        let author = *first.header.verifying_key.as_bytes();
+        let proof = store.fork_proof(&author).unwrap().unwrap();
+        let mut expected = [first.id, rival.id];
+        expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+        assert_eq!(proof.seq, 0);
+        assert_eq!([proof.first.id, proof.second.id], expected);
+        assert!(!store.event_applied(&first.id).unwrap());
+        assert_eq!(store.event_by_id(&first.id).unwrap().unwrap().bytes, first.bytes);
+    }
+
+    let first = event("original", None);
+    let rival = event("concurrent", None);
+    let dir = tempfile::tempdir().unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    let transport = SqliteEndpoint::new();
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+        ingest_pair(&mut native, &first, &rival);
+        ingest_pair(&mut tenant, &first, &rival);
+    }
+    let native = EventStore::open(dir.path(), limits(), 300).unwrap();
+    let tenant = TenantEventStore::open_tenant(transport, limits(), 300).unwrap();
+    verify_reopened(&native, &first, &rival);
+    verify_reopened(&tenant, &first, &rival);
+}
