@@ -1,3 +1,4 @@
+{ lib, pkgs, ... }:
 {
   imports = [
     # contains your disk format and partitioning configuration.
@@ -7,6 +8,23 @@
     # enables GNOME desktop (optional)
     ../../modules/gnome.nix
   ];
+
+  # Seed Clan's controller vars only from the existing SOPS-backed identity.
+  # Missing or undecryptable source fails vars generation; there is no random
+  # identity fallback for the already-established ZeroTier network.
+  assertions = [
+    {
+      assertion = builtins.pathExists ../../sops/secrets/user-zerotier-identity-secret/secret;
+      message = "The existing ZeroTier controller identity source is required; refusing to generate a replacement.";
+    }
+  ];
+
+  clan.core.vars.generators."zerotier-identity-user" = {
+    script = lib.mkForce ''
+      ${pkgs.bash}/bin/bash ${../../scripts/zerotier-identity-source.sh} ${../../sops/secrets/user-zerotier-identity-secret/secret} "$out"
+    '';
+    runtimeInputs = lib.mkForce [ pkgs.bash pkgs.sops ];
+  };
 
   nix.settings.experimental-features = [
     "nix-command"
