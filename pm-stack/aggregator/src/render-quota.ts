@@ -44,6 +44,7 @@ import {
   cardCommentHtml,
   triageActionsHtml,
   whyUserBadge,
+  actboxHtml,
   needsUserBodyHtml,
   needsUserFormsHtml,
   sessionActionsHtml,
@@ -589,6 +590,8 @@ export function sessionCard(
     identities?: AuthorIdentity[];
     commentsByObject?: Map<string, DashComment[]>;
     commentOpts?: CommentFormOpts;
+    /** Stale published contracts disable only their tier-item controls. */
+    publishedTierDisabledReason?: string;
   },
 ): string {
   const src = SESSION_SOURCE_LABELS[sourceOf(e)];
@@ -629,6 +632,28 @@ export function sessionCard(
         : "";
     controls = `${sessionBox}${triageBox}`;
   }
+  // A matched published Needs User item carries a separate action object
+  // (orch:/gh:), so render its contract and actions beside the session
+  // controls rather than losing its survey/proposal payload in TieredEntry.
+  const publishedItem = e.tier === "needs-drew" ? e.publishedTierItem : undefined;
+  const publishedObjectRef = publishedItem ? tierItemObjectRef(publishedItem) : undefined;
+  const publishedActions = publishedObjectRef ? act?.actionsByObject?.get(publishedObjectRef) : undefined;
+  const publishedState = cardState(publishedActions);
+  const publishedContract = publishedItem
+    ? `${needsUserBodyHtml(publishedItem, publishedActions)}${
+        act?.identities && publishedObjectRef
+          ? actboxHtml(
+              {
+                identities: act.identities,
+                ...(act.publishedTierDisabledReason
+                  ? { disabledReason: act.publishedTierDisabledReason }
+                  : {}),
+              },
+              needsUserFormsHtml(publishedItem, publishedObjectRef, Date.now(), publishedState),
+            )
+          : ""
+      }`
+    : "";
   // #1445/#1446: inline detail (state + full action history) and the
   // per-card comment box ride the session card too.
   const detail = `<details class="carddetail"><summary>Details &amp; history</summary><dl><dt>Session</dt><dd><code>${esc(e.sessionId)}</code></dd><dt>State</dt><dd>${esc(STATE_LABELS[e.state] ?? e.state)}</dd><dt>Last activity</dt><dd>${esc(fmtDate(e.lastActivityAt))}</dd><dt>Ref</dt><dd><code>${esc(objectRef)}</code></dd></dl>${actionHistoryHtml(own)}</details>`;
@@ -636,7 +661,7 @@ export function sessionCard(
     act?.identities && act.commentOpts
       ? cardCommentHtml(objectRef, undefined, act.commentsByObject?.get(objectRef), act.commentOpts)
       : "";
-  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef)}"><div class="attention-card-header"><strong><a href="/sessions?id=${encodeURIComponent(e.sessionId)}#${encodeURIComponent(e.sessionId)}">${esc(e.title ?? e.sessionId)}</a></strong> <span class="badge src">${esc(src)}</span> <span class="badge ${esc(e.state)}">${esc(STATE_LABELS[e.state])}</span>${tierBadge}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""}${sub}${cmt}${badges}</div><span class="muted">${esc(e.sessionId)} · ${esc(e.directory ?? "—")}${e.branch ? ` · ${esc(e.branch)}` : ""} · ${esc(e.model ?? "—")}${e.provider ? ` / ${esc(e.provider)}` : ""} · last activity ${fmtDate(e.lastActivityAt)} · ${esc(e.messageCount ?? "—")} msgs${e.outcome ? ` · outcome: ${esc(e.outcome)}` : ""}</span><br>${esc(evidence)}${reason}${orch}${controls}${detail}${commentBox}${kidsHtml}</div>`;
+  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef)}"><div class="attention-card-header"><strong><a href="/sessions?id=${encodeURIComponent(e.sessionId)}#${encodeURIComponent(e.sessionId)}">${esc(e.title ?? e.sessionId)}</a></strong> <span class="badge src">${esc(src)}</span> <span class="badge ${esc(e.state)}">${esc(STATE_LABELS[e.state])}</span>${tierBadge}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""}${sub}${cmt}${badges}</div><span class="muted">${esc(e.sessionId)} · ${esc(e.directory ?? "—")}${e.branch ? ` · ${esc(e.branch)}` : ""} · ${esc(e.model ?? "—")}${e.provider ? ` / ${esc(e.provider)}` : ""} · last activity ${fmtDate(e.lastActivityAt)} · ${esc(e.messageCount ?? "—")} msgs${e.outcome ? ` · outcome: ${esc(e.outcome)}` : ""}</span><br>${esc(evidence)}${reason}${orch}${publishedContract}${controls}${detail}${commentBox}${kidsHtml}</div>`;
 }
 
 /** A #899 tier item that is not a live session — a decision, task, or gap. */

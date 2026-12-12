@@ -498,7 +498,7 @@ document.addEventListener("submit", async (ev) => {
   }
   const standingAuto = data.get("standingAuto");
   if (standingAuto) payload.standingAuto = standingAuto === "true";
-  const answersByQuestion = {};
+  const answersByQuestion = Object.create(null);
   for (const el of form.querySelectorAll("[name^='answers:']")) {
     if (el.disabled) continue;
     const qid = el.name.slice("answers:".length);
@@ -1446,15 +1446,26 @@ export function needsUserFormsHtml(
   if (d) {
     const autoBlocked = item.whyUser === "access" || item.whyUser === "policy";
     const expired = proposalExpired(d, now);
+    // A pending request supersedes the published mode for duplicate-control
+    // purposes, but leaves the published mode available as a correction.
+    const pendingDelegation = cs.pending.filter((action) => action.verb === "delegate").at(-1);
+    const rawPendingMode = pendingDelegation?.payload.mode;
+    const pendingMode: DelegationMode | undefined =
+      rawPendingMode === "user" || rawPendingMode === "first-pass" || rawPendingMode === "auto"
+        ? rawPendingMode
+        : undefined;
     const modeButton = (mode: DelegationMode, label: string) => {
       if (mode === "auto" && autoBlocked)
         return `<span class="aform"><button type="button" disabled>Delegate: Auto</button><span class="why">${esc(WHY_USER_LABELS[item.whyUser!])} items can never be auto-delegated — they stay with you.</span></span>`;
-      const current = d.mode === mode && !(expired && mode === "first-pass");
+      const publishedCurrent = d.mode === mode && !(expired && mode === "first-pass");
+      const pending = pendingMode === mode;
+      const disabled = pending || (!pendingMode && publishedCurrent);
+      const suffix = pending ? " (pending)" : publishedCurrent ? " (current)" : "";
       return aformHtml({
         kind: "triage",
         verb: "delegate",
         objectRef,
-        inner: `<input type="hidden" name="mode" value="${esc(mode)}"><button type="submit"${current ? " disabled" : ""}>${esc(label)}${current ? " (current)" : ""}</button>`,
+        inner: `<input type="hidden" name="mode" value="${esc(mode)}"><button type="submit"${disabled ? " disabled" : ""}>${esc(label)}${suffix}</button>`,
       });
     };
     forms.push(
