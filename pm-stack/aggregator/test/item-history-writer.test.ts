@@ -85,7 +85,7 @@ describe("weeklyItemHistoryCutoff", () => {
     const stored = snapshot("2026-02-30T00:00:00Z");
     const now = new Date("2026-10-21T09:30:00Z");
     const next = nextCoverageSnapshot(stored, computeCoverage(null, [], now), now);
-    expect(weeklyItemHistoryCutoff(stored, next)).toBe(next.anchorAt);
+    expect(weeklyItemHistoryCutoff(stored, next)).toBe(next.anchorAt ?? null);
   });
 });
 
