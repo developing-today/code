@@ -207,11 +207,12 @@ impl CommitSignal {
         if !self
             .pause_after
             .is_some_and(|count| self.committed() >= count)
-            || self.cut_complete.load(Ordering::SeqCst)
         {
             return Ok(());
         }
-        self.cut_notified.notified().await;
+        if !self.cut_complete.load(Ordering::SeqCst) {
+            self.cut_notified.notified().await;
+        }
         bail!("test cut after committed batch");
     }
 
