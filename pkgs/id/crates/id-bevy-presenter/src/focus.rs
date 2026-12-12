@@ -1,10 +1,10 @@
 //! A synthetic, public-only focus tour for the desktop presenter simulator.
 
-use bevy::bevy_ecs::change_detection::DetectChanges;
 use bevy::input::ButtonInput;
 use bevy::prelude::{
-    App, Color, Commands, Component, Gamepad, GamepadButton, KeyCode, Plugin, Query, Res, ResMut,
-    Resource, Sprite, Startup, Text2d, TextColor, TextFont, Transform, Update, Vec2, Window,
+    App, Color, Commands, Component, Gamepad, GamepadButton, KeyCode, Local, Plugin, Query, Res,
+    ResMut, Resource, Sprite, Startup, Text2d, TextColor, TextFont, Transform, Update, Vec2,
+    Window,
 };
 
 /// One control in the public projection's focus grid.
@@ -197,11 +197,16 @@ fn read_focus_input(
     }
 }
 
-fn sync_window_title(tour: Res<'_, FocusTour>, mut windows: Query<'_, '_, &mut Window>) {
-    if !tour.is_changed() {
+fn sync_window_title(
+    tour: Res<'_, FocusTour>,
+    mut windows: Query<'_, '_, &mut Window>,
+    mut previous_title: Local<'_, String>,
+) {
+    let title = tour.text_fallback();
+    if *previous_title == title {
         return;
     }
-    let title = tour.text_fallback();
+    *previous_title = title.clone();
     for mut window in &mut windows {
         window.title.clone_from(&title);
     }
@@ -255,10 +260,12 @@ fn spawn_focus_board(mut commands: Commands<'_, '_>) {
 fn sync_focus_board(
     tour: Res<'_, FocusTour>,
     mut widgets: Query<'_, '_, (&FocusWidget, &mut Sprite, &mut Transform)>,
+    mut previous_focus: Local<'_, Option<FocusTarget>>,
 ) {
-    if !tour.is_changed() {
+    if *previous_focus == Some(tour.focused) {
         return;
     }
+    *previous_focus = Some(tour.focused);
     for (widget, mut sprite, mut transform) in &mut widgets {
         let focused = widget.0 == tour.focused;
         sprite.color = if focused {
