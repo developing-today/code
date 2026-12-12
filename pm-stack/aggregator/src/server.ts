@@ -116,6 +116,7 @@ import {
   renderRoadmap,
   renderSearch,
   renderServiceDetail,
+  layout,
   renderSessions,
   renderToday,
   renderTodayBody,
@@ -1058,8 +1059,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     const usage = await source.usage().catch(() => emptyUsageView());
     const svc = usage.services.find((s) => s.id === serviceMatch[1]);
     if (svc) return html(renderServiceDetail(svc, usage.history[svc.id] ?? [], prov(), provDetail()));
+    // #23518: render through the page layout (stylesheet/nav) like a
+    // known service page, not as a bare fragment (cf. #23455).
     return html(
-      `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+        prov(),
+        "/quota",
+      ),
       404,
     );
   }
@@ -1372,8 +1380,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   if (programProjectMatch) {
     const config = projectConfigById(programProjectMatch[1]);
     if (!config) {
+      // #23455: render through the page layout (stylesheet/nav) like a
+      // known project page, not as a bare fragment.
       return html(
-        `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+        layout(
+          "Not found",
+          `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+          prov(),
+          "/program",
+        ),
         404,
       );
     }
@@ -2090,13 +2105,20 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #4969 (Codex on PR #5283): an unresolved /api/item/<id>.json id
     // gets the structured JSON 404, not the HTML page response.
     if (itemJsonMatch) return notFoundResponse(path);
+    // #23518: same layout treatment as the unknown-project 404
+    // (#23455); the JSON twin above stays structured.
     return html(
-      `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+        prov(),
+        "/board",
+      ),
       404,
     );
   }
 
-  return notFoundResponse(path);
+  return notFoundResponse(path, prov());
 }
 
 /**
@@ -2118,7 +2140,13 @@ async function fetchHandler(req: Request, remoteAddress?: string): Promise<Respo
     res = await dashboardResponseWithinDeadline(req, () => handler(req, remoteAddress));
   } catch (err) {
     console.error(`aggregator: handler failed for ${req.method} ${req.url}:`, err);
-    res = errorBoundaryResponse(new URL(req.url).pathname, err);
+    let boundaryProv: ReturnType<typeof source.provenance> | undefined;
+    try {
+      boundaryProv = source.provenance();
+    } catch {
+      boundaryProv = undefined;
+    }
+    res = errorBoundaryResponse(new URL(req.url).pathname, err, boundaryProv);
   }
   if (req.method === "GET") {
     const route = manifestRouteFor(new URL(req.url).pathname);

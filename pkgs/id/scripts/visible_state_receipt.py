@@ -27,6 +27,26 @@ def digest(value):
     return isinstance(value, str) and HEX256.fullmatch(value) is not None
 
 
+def _object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate receipt key: {key}")
+        result[key] = value
+    return result
+
+
+def _constant(name):
+    raise ValueError(f"invalid receipt constant: {name}")
+
+
+def loads(encoded):
+    """Parse receipt JSON, refusing ambiguous duplicate keys at any level."""
+    require(isinstance(encoded, (str, bytes, bytearray)), "expected receipt JSON")
+    require(len(encoded) <= MAX_BYTES, "receipt is too large")
+    return json.loads(encoded, object_pairs_hook=_object, parse_constant=_constant)
+
+
 def validate(receipt):
     obj(receipt, ("version", "guest_sha256", "host", "cells"), "invalid receipt fields")
     require(type(receipt["version"]) is int and receipt["version"] == 1, "unsupported version")
@@ -77,8 +97,8 @@ def main():
         with args.receipt.open("rb") as stream:
             encoded = stream.read(MAX_BYTES + 1)
         require(len(encoded) <= MAX_BYTES, "receipt is too large")
-        processes, pairs = validate(json.loads(encoded))
-    except (OSError, ValueError) as error:
+        processes, pairs = validate(loads(encoded))
+    except (OSError, ValueError, RecursionError) as error:
         parser.exit(2, f"invalid experiment receipt: {error}\n")
     print(f"Validated structure for {processes} processes and {pairs} timed view/layout pairs")
 

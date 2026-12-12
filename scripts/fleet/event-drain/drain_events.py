@@ -21,10 +21,13 @@ Worker's 5-minute cron). This runner is the drain half:
   the high water (D4 step 4). A drain that fails mid-kind leaves the
   signal set, so the next detector pass wakes Muse again.
 - It makes no claim, merges nothing, and closes nothing (D5).
-- It writes one report per drain: counts by kind, the tasks created
-  or found, and quota current + projected. The projected line comes
-  from C4's prediction records; where no prediction is available the
-  line says so rather than guessing (D5).
+- It writes one report per drain: the configured store's safe endpoint
+  identity (scheme/host and the known queue path; any other path is
+  redacted), counts by kind, the tasks created or found, and quota
+  current + projected. Credentials, URL query/fragment data, and
+  unrecognized path segments never appear in the report. The projected
+  line comes from C4's prediction records; where no prediction is
+  available the line says so rather than guessing (D5).
 
 Dedupe keys: for issues and PRs the drain uses the SAME canonical
 keys the coverage-reconcile importer and the stale-PR warden use
@@ -113,6 +116,29 @@ class StoreError(Exception):
     pass
 
 
+def report_endpoint_identity(url: str) -> str:
+    """Return the configured route identity without URL-carried secrets.
+
+    Only the known queue D1 path is echoed. Any other path is represented by
+    a placeholder, while URL query/fragment/userinfo are never serialized.
+    """
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise StoreError("invalid turso URL") from exc
+    if not host:
+        raise StoreError("invalid turso URL")
+    authority = f"[{host}]" if ":" in host else host
+    if port is not None and port != 443:
+        authority = f"{authority}:{port}"
+    path = parsed.path.rstrip("/")
+    if path not in ("", "/db/fleet-queue"):
+        path = "/<redacted-path>"
+    return f"{parsed.scheme}://{authority}{path}"
+
+
 def _targ(value):
     return {"type": "null"} if value is None else {"type": "text", "value": str(value)}
 
@@ -151,6 +177,7 @@ class TursoStore:
             raise StoreError("invalid turso URL")
         if any(ord(ch) < 33 or ord(ch) > 126 or ch in '"\\' for ch in token):
             raise StoreError("turso token contains unsupported characters")
+        self.endpoint_identity = report_endpoint_identity(self.url)
         self.token = token
 
     def _pipeline(self, stmts: list[dict]) -> list[dict]:
@@ -877,6 +904,7 @@ def run_drain(
     return {
         "drained_at": now_iso,
         "mode": "run" if run else "observe",
+        "store_endpoint": getattr(store, "endpoint_identity", "fixture"),
         "kinds": entries,
         "totals": {
             "read": sum(e["read"] for e in entries),
@@ -891,6 +919,7 @@ def run_drain(
 
 def format_report(report: dict) -> str:
     lines = [f"event drain report {report['drained_at']} (mode: {report['mode']})"]
+    lines.append(f"store endpoint: {report.get('store_endpoint', 'unknown')}")
     for e in report["kinds"]:
         lines.append(
             f"- {e['kind']}: read {e['read']} (cursor {e['cursor_before']} -> {e['cursor_after']}, "

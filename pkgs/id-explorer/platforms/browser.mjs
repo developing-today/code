@@ -91,6 +91,10 @@ try {
           assert.equal(await pixel(),7);
           await page.keyboard.press("ArrowRight");
           assert.equal(await pixel(),124);
+          await click("Change ink");
+          assert.equal(await pixel(),255);
+          await click("Change ink");
+          assert.equal(await pixel(),124);
         } else assert.fail("No launch oracle for "+p.id);
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       }
@@ -101,4 +105,13 @@ try {
       throw err;
     }
   }
+  // Explicit destinations survive platform navigation, even when empty.
+  await page.goto(origin+"/try/platforms/?id=chip-8&iroh_id=");
+  const debuggerLink = page.getByRole("link",{name:"Full debugger →"});
+  const debuggerURL = new URL(await debuggerLink.getAttribute("href"),origin);
+  assert.equal(debuggerURL.searchParams.get("app"),"chip8");
+  assert.equal(debuggerURL.searchParams.get("iroh_id"),"");
+  await page.goto(origin+"/try/platforms/?id=flock-roc&dns=here");
+  await page.waitForURL("**/live.html?dns=here");
+  assert.deepEqual(faults,[]);
 } finally { await browser.close(); }

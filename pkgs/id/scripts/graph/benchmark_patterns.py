@@ -11,7 +11,17 @@ from match_syntax import parse
 from patterns import candidates, match
 
 
+MAX_COUNT = 10000
+
+
 def measure(fn, count):
+    # Boundary (#23470): fail closed with a clear error instead of
+    # leaking TypeError/StatisticsError, and never call fn on bad input.
+    # The count is capped (#23539): an unbounded count loops effectively
+    # forever, unlike every other boundary input in this package.
+    if not callable(fn) or isinstance(count, bool) \
+            or not isinstance(count, int) or not 1 <= count <= MAX_COUNT:
+        raise ValueError("expected a callable and a positive integer count")
     times = []
     for _ in range(count):
         start = time.perf_counter()
@@ -21,6 +31,10 @@ def measure(fn, count):
 
 
 def benchmark(c):
+    # Boundary (#23539): a malformed collection fails closed with
+    # ValueError before any work, never AttributeError on c.db.
+    if not callable(getattr(c, "insert", None)) or not hasattr(c, "db"):
+        raise ValueError("expected a collection with insert and db")
     # Five outgoing and five incoming facts per file. Repeated labels avoid
     # accidentally benchmarking a selective relation instead of adjacency.
     with c.db:

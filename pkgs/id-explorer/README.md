@@ -15,6 +15,23 @@ not a static site — Pages cannot host it.
   a browser UI — never a copy of, or a window into, any operator's
   node data.
 
+## Mobile demo controls
+
+Select **All apps** to filter by category or find a demo by name or activity. Chat and Forum
+open the public room first. The local demo below is a separate scratch
+session. A local form submission only calls the bundled WebAssembly guest.
+It never signs in, posts to the room or changes a private workspace.
+Use the channel buttons for a local chat and **Reply locally** for a local
+topic. In the public forum, an optional title is stored as the first line
+of the message, separated from its body by a blank line. Replies link to
+their parent ID and stay readable in clients that only support plain text.
+
+Use the browser guest's records as the oracle for interaction checks. Opening
+a nonempty view is insufficient. Check both form and toolbar actions, keyboard
+and touch commands, and verify the local record changes without a network write.
+Keep the list of executable modules in the build-time catalog. Include the
+Notes Wall tutorial explicitly because it lives outside the app directory.
+
 ## Public graph
 
 [Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=irc),

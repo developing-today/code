@@ -15,6 +15,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -34,8 +35,22 @@ class RosterError(ValueError):
     """A tracked app manifest cannot be represented safely in the roster."""
 
 
+def _path(value: object, name: str) -> Path:
+    if not isinstance(value, (str, os.PathLike)):
+        raise RosterError(f"expected a {name} path")
+    text = os.fspath(value)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise RosterError(f"expected a non-empty {name} path")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise RosterError(f"expected a UTF-8 {name} path") from exc
+    return Path(text)
+
+
 def tracked_manifest_paths(repo_root: Path) -> list[Path]:
     """Return tracked immediate-child app manifests in stable path order."""
+    repo_root = _path(repo_root, "repository root")
     result = subprocess.run(
         ["git", "-C", str(repo_root), "ls-files", "-z", "--", "pkgs/id/apps"],
         check=False,
@@ -49,7 +64,10 @@ def tracked_manifest_paths(repo_root: Path) -> list[Path]:
     for raw in result.stdout.split(b"\0"):
         if not raw:
             continue
-        relative = Path(raw.decode("utf-8"))
+        try:
+            relative = Path(raw.decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise RosterError("tracked path under pkgs/id/apps is not UTF-8") from exc
         if (
             relative.parts[:3] == ("pkgs", "id", "apps")
             and len(relative.parts) == 5
@@ -61,6 +79,10 @@ def tracked_manifest_paths(repo_root: Path) -> list[Path]:
 
 def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[dict[str, object]], str]:
     """Return the rows and a revision for exactly the manifest inputs read."""
+    apps_root = _path(apps_root, "apps root")
+    if not isinstance(manifest_paths, (list, tuple)):
+        raise RosterError("expected a list of manifest paths")
+    manifest_paths = [_path(path, "manifest") for path in manifest_paths]
     root = apps_root.resolve()
     rows: list[dict[str, object]] = []
     seen: dict[str, Path] = {}
@@ -79,7 +101,11 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
             raise RosterError(f"{manifest_path}: cannot read app.toml: {exc}") from exc
 
         # NUL terminates the path; the following blob digest is always 32 bytes.
-        digest.update(manifest_path.relative_to(apps_root).as_posix().encode("utf-8") + b"\0")
+        try:
+            relative = manifest_path.relative_to(apps_root)
+        except ValueError:
+            relative = resolved_folder.relative_to(root) / manifest_path.name
+        digest.update(relative.as_posix().encode("utf-8") + b"\0")
         digest.update(hashlib.sha256(contents).digest())
 
         app = manifest.get("app")
@@ -131,6 +157,7 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
 
 def scan_apps(apps_root: Path) -> tuple[list[dict[str, object]], str]:
     """Scan immediate child folders; useful for isolated fixture tests."""
+    apps_root = _path(apps_root, "apps root")
     return scan_manifests(list(apps_root.glob("*/app.toml")), apps_root)
 
 
@@ -138,8 +165,34 @@ def _cell(value: str) -> str:
     return value.replace("|", "\\|").replace("\n", " ").strip()
 
 
+def _str_list(value: object, name: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise RosterError(f"expected a list of strings for {name}")
+    return value
+
+
+def _rows(rows: object, fields: tuple[str, ...]) -> list[dict[str, object]]:
+    if not isinstance(rows, list):
+        raise RosterError("expected a list of app rows")
+    seen: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+            raise RosterError("expected app rows with a non-empty string id")
+        if row["id"] in seen:
+            raise RosterError(f"duplicate app row id {row['id']!r}")
+        seen.add(row["id"])
+        for field in fields:
+            _str_list(row.get(field), field)
+    return rows
+
+
 def render_roster(rows: list[dict[str, object]], revision: str) -> str:
     """Render one deterministic Markdown reference from the manifest rows."""
+    _rows(rows, ("hosts",))
+    if not isinstance(revision, str) or not all(
+        isinstance(row.get("source"), str) for row in rows
+    ):
+        raise RosterError("expected a string revision and row sources")
     lines = [
         "# Current packaged app roster",
         "",
@@ -163,6 +216,8 @@ def render_roster(rows: list[dict[str, object]], revision: str) -> str:
 
 def diff_rosters(expected: str, actual: str) -> str:
     """Return a row-specific unified diff when the checked-in roster is stale."""
+    if not isinstance(expected, str) or not isinstance(actual, str):
+        raise RosterError("expected roster text")
     return "\n".join(
         difflib.unified_diff(
             actual.splitlines(),
@@ -176,8 +231,11 @@ def diff_rosters(expected: str, actual: str) -> str:
 
 def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> dict:
     """Intersect exact declarations. Neither interface names nor hosts imply each other."""
-    required_hosts = set(hosts)
-    required_interfaces = set(interfaces)
+    _rows(rows, ("hosts", "interfaces"))
+    if not isinstance(revision, str):
+        raise RosterError("expected a string revision")
+    required_hosts = set(_str_list(hosts, "hosts"))
+    required_interfaces = set(_str_list(interfaces, "interfaces"))
     matches = [
         {"id": row["id"], "hosts": row["hosts"], "interfaces": row["interfaces"]}
         for row in rows
@@ -194,6 +252,7 @@ def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> d
 
 def load_receipts(path: Path) -> dict:
     """Load historical observations. Never infer a pass for the current build."""
+    path = _path(path, "receipts")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
@@ -223,6 +282,9 @@ def load_receipts(path: Path) -> dict:
 
 def execution_matrix(result: dict, index: dict) -> dict:
     """Keep host and interface evidence separate even when their names coincide."""
+    if not isinstance(result, dict) or not isinstance(index, dict):
+        raise RosterError("expected a result and receipt index mapping")
+    _rows(result.get("apps"), ("hosts", "interfaces"))
     apps = []
     for app in result["apps"]:
         surfaces = []
@@ -230,6 +292,10 @@ def execution_matrix(result: dict, index: dict) -> dict:
             for name in sorted(set(names)):
                 key = f"{kind}:{name}"
                 receipts = index.get((app["id"], key), [])
+                if not isinstance(receipts, list) or not all(
+                    isinstance(receipt, dict) for receipt in receipts
+                ):
+                    raise RosterError("expected receipt lists of objects in the index")
                 surfaces.append({
                     "surface": key,
                     "status": "historical-receipt" if receipts else "unverified",

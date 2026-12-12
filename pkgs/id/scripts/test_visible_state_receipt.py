@@ -1,5 +1,6 @@
 """Synthetic receipt-shape tests; none of these numbers are measurements."""
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 
@@ -57,6 +58,27 @@ class ReceiptTests(unittest.TestCase):
         data["cells"][2]["history_steps"] += 1
         with self.assertRaisesRegex(ValueError, "history length changed"):
             MODULE.validate(data)
+
+    def test_loads_refuses_duplicate_keys_at_any_level(self):
+        for encoded in (
+            b'{"version": 999, "version": 1}',
+            b'{"cells": [{"shape": "small", "shape": "large"}]}',
+        ):
+            with self.subTest(encoded=encoded), \
+                    self.assertRaisesRegex(ValueError, "duplicate receipt key"):
+                MODULE.loads(encoded)
+
+    def test_loads_accepts_a_valid_receipt(self):
+        encoded = json.dumps(fixture()).encode()
+        self.assertEqual(MODULE.validate(MODULE.loads(encoded)), (12, 60))
+
+    def test_loads_refuses_malformed_input(self):
+        # Oracle (#23513): loads itself enforces type, size cap, and
+        # strict JSON constants with ValueError.
+        for bad in (123, None, b'{"x": NaN}', b'{"x": Infinity}',
+                    b'{"x": "' + b"a" * MODULE.MAX_BYTES + b'"}'):
+            with self.assertRaises(ValueError):
+                MODULE.loads(bad)
 
 
 if __name__ == "__main__":

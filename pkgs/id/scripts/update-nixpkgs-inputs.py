@@ -92,17 +92,20 @@ def parse_latest_finished_eval_id(data):
     if not isinstance(data, dict):
         raise HydraGateError("latest-finished payload is not a JSON object")
     status = data.get("buildstatus")
-    if status is not None and status != 0:
+    if status is not None and (type(status) is not int or status != 0):
         raise HydraGateError(
-            f"latest finished 'tested' build did not succeed (buildstatus={status})"
+            f"latest finished 'tested' build did not succeed (buildstatus={status!r})"
         )
     evals = data.get("jobsetevals")
     if not isinstance(evals, list) or not evals:
         raise HydraGateError("latest-finished payload has no jobsetevals")
     eval_id = evals[0]
-    if isinstance(eval_id, str) and eval_id.isdigit():
+    # ASCII digits only: str.isdigit() also matches e.g. "²" (which int()
+    # then rejects raw) and non-ASCII decimal digits (which int() would
+    # silently accept as a different-looking eval id).
+    if isinstance(eval_id, str) and eval_id.isascii() and eval_id.isdigit():
         eval_id = int(eval_id)
-    if not isinstance(eval_id, int) or isinstance(eval_id, bool):
+    if type(eval_id) is not int or eval_id <= 0:
         raise HydraGateError(f"unexpected jobsetevals[0]: {eval_id!r}")
     return eval_id
 

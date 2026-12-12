@@ -96,3 +96,72 @@ class ReaderTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 client.save_pack(data, pin, True, dest)
             self.assertEqual(dest.read_bytes(), source.read_bytes())
+
+    def test_check_item_refuses_extra_keys_and_malformed_seq(self):
+        # Oracle (#23494): server items carry exactly object/id plus
+        # optional text/seq; seq is a cursor in 1..2**53-1.
+        client.check_item(self.item)
+        client.check_item({k: v for k, v in self.item.items() if k != "seq"})
+        for bad in (self.item | {"evil": 1}, {**self.item, 1: 2},
+                    self.item | {"seq": "8"}, self.item | {"seq": True},
+                    self.item | {"seq": 0}, self.item | {"seq": -1},
+                    self.item | {"seq": 1.5}, self.item | {"seq": 2**53},
+                    {k: v for k, v in self.item.items() if k != "id"},
+                    dict(object={"kind": "pack", "evil": 1}, id=cid(b"pin")),
+                    dict(object={"kind": "pack"}, id=cid(b"pin"), extra=1),
+                    dict(object={"kind": "pack"}, id=cid(b"pin"), seq="x")):
+            with self.assertRaises(ValueError):
+                client.check_item(bad)
+
+    def test_fetch_refuses_malformed_arguments_before_network(self):
+        # Oracle (#23459): fetch validates endpoint/params itself and
+        # never opens a connection for malformed input.
+        with patch("public_graph.build_opener") as opener:
+            for endpoint, params in (
+                (123, {}), (None, {}), ("", {}), ("http://other.example/api", {}),
+                ("https://user@other.example/api", {}),
+                ("https://other.example/api?room=x", {}),
+                ("https://other.example:0/api", {}),
+                (client.PUBLIC, "room=chat"), (client.PUBLIC, 123),
+                (client.PUBLIC, None), (client.PUBLIC, {123: "chat"}),
+                (client.PUBLIC, {"room": True}), (client.PUBLIC, {"room": 1.5}),
+                (client.PUBLIC, {"": "chat"}),
+            ):
+                with self.assertRaises(ValueError):
+                    client.fetch(endpoint, params)
+            opener.assert_not_called()
+
+    def test_surrogates_and_malformed_argv_refused(self):
+        # Oracle: unencodable text fails closed with ValueError before
+        # network/file work; malformed argv is a usage error, never a
+        # TypeError leak from argparse internals.
+        with patch("public_graph.build_opener") as opener:
+            for endpoint, params in (
+                (client.PUBLIC, {"id": "\ud800"}),
+                (client.PUBLIC, {"\ud800": "chat"}),
+                (client.PUBLIC, {"  ": "chat"}),
+                ("https://\ud800.example/api", {}),
+            ):
+                with self.assertRaises(ValueError):
+                    client.fetch(endpoint, params)
+            opener.assert_not_called()
+        item = dict(self.item, text="hell\ud800")
+        with self.assertRaises(ValueError):
+            client.check_item(item)
+        with self.assertRaises(ValueError):
+            client.save_pack(b"hello", cid(b"pin"), False, "out\ud800.pack")
+        for argv in ([123], [b"room", b"chat"], "room chat", 123):
+            with self.assertRaises(SystemExit):
+                with redirect_stderr(io.StringIO()):
+                    client.arguments(argv)
+
+    def test_save_pack_refuses_malformed_arguments_before_work(self):
+        pin = cid(b"pin")
+        for data, pin_arg, full, output in (
+            ("hello", pin, False, self.out), (b"hello", pin, "false", self.out),
+            (b"hello", pin, 1, self.out), (b"hello", "badpin", False, self.out),
+            (b"hello", pin, False, 123), (b"hello", pin, False, ""),
+        ):
+            with self.assertRaises(ValueError):
+                client.save_pack(data, pin_arg, full, output)
+            self.assertFalse(self.out.exists())

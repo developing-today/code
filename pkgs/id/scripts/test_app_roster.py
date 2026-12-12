@@ -9,7 +9,7 @@ import unittest
 
 from unittest.mock import patch
 
-from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps
+from app_roster import RosterError, execution_matrix, find_apps, load_receipts, main, diff_rosters, render_roster, scan_apps, scan_manifests, tracked_manifest_paths
 
 
 def write_app(root: Path, folder: str, app_id: str, hosts: tuple[str, ...]) -> Path:
@@ -128,6 +128,20 @@ class AppRosterTests(unittest.TestCase):
         self.assertEqual(find_apps(rows, rev, [], []), find_apps(rows[::-1], rev, [], []))
         self.assertEqual(find_apps(rows, rev, ["unknown"], [])["manifest_sha256"], rev)
 
+    def test_string_requirements_are_not_character_sets(self):
+        rows = [{"id": "alpha", "hosts": ["web"], "interfaces": ["chat"], "source": "x"}]
+        for hosts, interfaces in (("web", []), ([], "chat"), ([1], []), (None, [])):
+            with self.assertRaises(RosterError):
+                find_apps(rows, "rev", hosts, interfaces)
+        for bad_rows in ({"id": "alpha"}, [{"id": "alpha", "hosts": "web", "interfaces": []}],
+                         [{"id": 1, "hosts": [], "interfaces": []}]):
+            with self.assertRaises(RosterError):
+                find_apps(bad_rows, "rev", [], [])
+        with self.assertRaises(RosterError):
+            render_roster([{"id": "a", "hosts": "web", "source": "x"}], "rev")
+        with self.assertRaises(RosterError):
+            execution_matrix({"apps": [{"id": "a", "hosts": "web", "interfaces": []}]}, {})
+
     def test_filters_fail_before_access_unless_valid_for_find(self):
         with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
             for args in [["--write", "--host", "a"], ["--check", "--interface", "web"],
@@ -166,6 +180,62 @@ class AppRosterTests(unittest.TestCase):
             path.write_text(invalid)
             with self.assertRaises(RosterError):
                 load_receipts(path)
+
+
+    def test_path_arguments_accept_strings_and_refuse_malformed(self):
+        # Oracle (#23460): string paths work like Path paths; malformed
+        # path arguments raise RosterError, never AttributeError/TypeError.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        self.assertEqual(scan_apps(str(self.apps)), scan_apps(self.apps))
+        self.assertEqual(
+            scan_manifests([str(manifest)], str(self.apps)),
+            scan_manifests([manifest], self.apps),
+        )
+        receipts = Path(self.temporary.name) / "receipts.toml"
+        receipts.write_text("receipt = []\n", encoding="utf-8")
+        self.assertEqual(load_receipts(str(receipts)), {})
+        for call in (
+            lambda: scan_apps(123),
+            lambda: scan_apps(""),
+            lambda: scan_manifests(None, self.apps),
+            lambda: scan_manifests("alpha/app.toml", self.apps),
+            lambda: scan_manifests([123], self.apps),
+            lambda: scan_manifests([], 123),
+            lambda: load_receipts(123),
+            lambda: load_receipts(""),
+            lambda: tracked_manifest_paths(123),
+            lambda: diff_rosters(123, "text"),
+            lambda: diff_rosters("text", None),
+        ):
+            with self.assertRaises(RosterError):
+                call()
+
+    def test_surrogate_paths_and_malformed_evidence_fail_closed(self):
+        # Oracle: malformed shapes raise RosterError (the only error main
+        # catches), never UnicodeEncode/DecodeError, and non-list receipts
+        # never mark a surface historical-receipt.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        for call in (
+            lambda: scan_manifests([manifest], str(self.apps) + "\ud800"),
+            lambda: scan_apps(str(self.apps) + "\ud800"),
+            lambda: load_receipts("receipts\ud800.toml"),
+            lambda: render_roster(
+                [{"id": "a", "source": "s", "hosts": []},
+                 {"id": "a", "source": "s", "hosts": []}], "rev"),
+            lambda: render_roster([{"id": "", "source": "s", "hosts": []}], "rev"),
+            lambda: execution_matrix(
+                {"apps": [{"id": "a", "hosts": ["h"], "interfaces": []}]},
+                {("a", "host:h"): "notalist"}),
+            lambda: execution_matrix(
+                {"apps": [{"id": "a", "hosts": ["h"], "interfaces": []}]},
+                {("a", "host:h"): ["notadict"]}),
+        ):
+            with self.assertRaises(RosterError):
+                call()
+        fake = unittest.mock.Mock(returncode=0, stdout=b"pkgs/id/apps/\xff/app.toml\0", stderr=b"")
+        with patch("app_roster.subprocess.run", return_value=fake):
+            with self.assertRaises(RosterError):
+                tracked_manifest_paths(self.apps)
 
 
 if __name__ == "__main__":

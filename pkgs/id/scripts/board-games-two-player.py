@@ -335,8 +335,16 @@ class Player:
 # --- cursor paths ---------------------------------------------------------------
 
 
+def _ck_index(index: int) -> int:
+    if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < 64:
+        raise ValueError(f"board index must be an int in 0..63, got {index!r}")
+    return index
+
+
 def path(start: int, target: int) -> str:
     """Keys that move the shared cursor from start to target (w/s rows, a/d columns)."""
+    _ck_index(start)
+    _ck_index(target)
     keys = ""
     row, col = divmod(start, 8)
     trow, tcol = divmod(target, 8)
@@ -350,17 +358,39 @@ def path(start: int, target: int) -> str:
 CHECKERS_START = ".b.b.b.bb.b.b.b..b.b.b.b................r.r.r.r..r.r.r.rr.r.r.r."
 
 
+def _ck_board(board: str) -> str:
+    if (
+        not isinstance(board, str)
+        or len(board) != 64
+        or any(cell not in ".rRbB" for cell in board)
+    ):
+        raise ValueError("board must be 64 cells of '.rRbB'")
+    return board
+
+
+def _ck_piece(piece: str) -> str:
+    if not isinstance(piece, str) or piece not in ("r", "R", "b", "B"):
+        raise ValueError(f"piece must be one of 'rRbB', got {piece!r}")
+    return piece
+
+
 def ck_side(cell: str) -> str:
+    if not isinstance(cell, str) or cell not in (".", "r", "R", "b", "B"):
+        raise ValueError(f"cell must be one of '.rRbB', got {cell!r}")
     return "red" if cell in "rR" else "black" if cell in "bB" else ""
 
 
 def ck_dirs(piece: str) -> list[int]:
+    _ck_piece(piece)
     if piece in "RB":
         return [0, 1, 2, 3]
     return [0, 1] if piece == "r" else [2, 3]
 
 
 def ck_step(index: int, direction: int):
+    _ck_index(index)
+    if isinstance(direction, bool) or not isinstance(direction, int) or direction not in (0, 1, 2, 3):
+        raise ValueError(f"direction must be an int in 0..3, got {direction!r}")
     row, col = divmod(index, 8)
     if direction == 0 and row > 0 and col > 0:
         return index - 9
@@ -374,10 +404,20 @@ def ck_step(index: int, direction: int):
 
 
 def ck_king_row(piece: str, index: int) -> bool:
+    _ck_piece(piece)
+    _ck_index(index)
     return index // 8 == (0 if ck_side(piece) == "red" else 7)
 
 
 def ck_segment(board: str, src: int, land: int, piece: str) -> str:
+    _ck_board(board)
+    _ck_index(src)
+    _ck_index(land)
+    _ck_piece(piece)
+    if board[src] != piece:
+        raise ValueError(f"no {piece!r} at {src}")
+    if board[land] != ".":
+        raise ValueError(f"landing square {land} is occupied")
     cells = list(board)
     landed = piece.upper() if piece in "rb" and ck_king_row(piece, land) else piece
     cells[src] = "."
@@ -388,6 +428,11 @@ def ck_segment(board: str, src: int, land: int, piece: str) -> str:
 
 
 def ck_chains(board: str, index: int, piece: str) -> list[list[int]]:
+    _ck_board(board)
+    _ck_index(index)
+    _ck_piece(piece)
+    if board[index] != piece:
+        raise ValueError(f"no {piece!r} at {index}")
     chains = []
     for direction in ck_dirs(piece):
         mid = ck_step(index, direction)
@@ -404,6 +449,9 @@ def ck_chains(board: str, index: int, piece: str) -> list[list[int]]:
 
 
 def ck_moves(board: str, side: str) -> list[tuple[int, list[int]]]:
+    _ck_board(board)
+    if side not in ("red", "black"):
+        raise ValueError(f"side must be 'red' or 'black', got {side!r}")
     pieces = [i for i, cell in enumerate(board) if ck_side(cell) == side]
     jumps = [(i, chain) for i in pieces for chain in ck_chains(board, i, board[i])]
     if jumps:
@@ -418,7 +466,15 @@ def ck_moves(board: str, side: str) -> list[tuple[int, list[int]]]:
 
 
 def ck_apply(board: str, move: tuple[int, list[int]]) -> str:
+    _ck_board(board)
+    if not isinstance(move, (tuple, list)) or len(move) != 2:
+        raise ValueError(f"move must be a (src, landings) pair, got {move!r}")
     src, landings = move
+    _ck_index(src)
+    if not isinstance(landings, (tuple, list)) or not landings:
+        raise ValueError(f"landings must be a non-empty list, got {landings!r}")
+    for land in landings:
+        _ck_index(land)
     for land in landings:
         board = ck_segment(board, src, land, board[src])
         src = land
@@ -437,7 +493,10 @@ def ck_choose(board: str, side: str) -> tuple[int, list[int]]:
             return (len(move[1]) * (abs(move[1][0] - move[0]) > 9), -threats, -move[0])
         return (threats, -len(replies), move[0])
 
-    return max(ck_moves(board, side), key=score)
+    moves = ck_moves(board, side)
+    if not moves:
+        raise ValueError(f"no legal moves for {side}")
+    return max(moves, key=score)
 
 
 # --- chess: a fixed scholar's mate line -----------------------------------------------

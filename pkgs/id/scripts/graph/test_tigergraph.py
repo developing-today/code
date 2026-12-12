@@ -97,6 +97,36 @@ class TigerGraphTest(unittest.TestCase):
             tigergraph.export(self.collection, self.path)
         self.assertFalse(self.path.exists())
 
+    def test_path_argument_types(self):
+        # Oracle (#23427): non-path bundle arguments raise ValueError
+        # and leave no output directory behind.
+        for bad in (123, None, b"bundle", "", "bad\0path"):
+            with self.assertRaises(ValueError):
+                tigergraph.export(self.collection, bad)
+        self.assertFalse(self.path.exists())
+
+    def test_malformed_collection_fails_closed(self):
+        # Oracle (BE757): a malformed collection raises ValueError and
+        # leaves no bundle behind, never AttributeError.
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                tigergraph.export(bad, self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_malformed_objects_and_surrogate_path_fail_closed(self):
+        # Oracle (#23537): a non-dict objects() result and a surrogate
+        # bundle path raise ValueError, never AttributeError or
+        # UnicodeEncodeError, and leave no bundle behind.
+        for bad in ([], "x", None, 42):
+            self.collection.objects.return_value = bad
+            with self.assertRaises(ValueError):
+                tigergraph.export(self.collection, self.path)
+            self.assertFalse(self.path.exists())
+        self.collection.objects.return_value = {}
+        with self.assertRaises(ValueError):
+            tigergraph.export(self.collection, "bad\ud800path")
+        self.assertFalse(self.path.exists())
+
     def test_no_overwrite(self):
         # Oracle: even a valid empty collection cannot replace existing output.
         self.assertEqual(tigergraph.export(self.collection, self.path), 0)

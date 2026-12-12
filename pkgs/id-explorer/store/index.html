@@ -33,7 +33,9 @@
     <noscript>Enable JavaScript and WebAssembly to use the launcher.</noscript>
     <div class="layout">
       <aside>
-        <div class="rail"><span id="count"></span><span><button id="prev" aria-label="Previous listing">↑</button>
+        <div class="rail">
+          <button id="all-apps" aria-haspopup="dialog" aria-controls="directory" disabled>All apps</button>
+          <span id="count"></span><span><button id="prev" aria-label="Previous listing">↑</button>
           <button id="next" aria-label="Next listing">↓</button></span></div>
         <div id="cards"></div>
       </aside>
@@ -42,6 +44,18 @@
     <footer><span id="identity"></span><button id="copy" hidden>Copy my ID</button>
       <span id="engine"></span></footer>
   </main>
+  <dialog id="directory" aria-labelledby="directory-title">
+    <div class="directory-heading">
+      <h2 id="directory-title">All apps</h2>
+      <button id="directory-close" autofocus>Close</button>
+    </div>
+    <input type="search" id="directory-search" aria-label="Find apps" placeholder="Find chat, forum, notes…" autocomplete="off">
+    <div class="directory-filters">
+      <select id="directory-category" aria-label="Category"><option value="">All categories</option></select>
+      <small id="directory-count" role="status"></small>
+    </div>
+    <ul id="directory-list" aria-label="Available releases"></ul>
+  </dialog>
   <dialog id="modal" aria-label="Publishing tools"><button id="close" aria-label="Close">×</button><div id="form"></div></dialog>
   <dialog id="player" aria-label="Current session">
     <div class="bar"><strong id="playing"></strong><button id="stop">End session</button></div>

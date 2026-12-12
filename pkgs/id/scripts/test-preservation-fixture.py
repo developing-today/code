@@ -128,6 +128,66 @@ class PreservationFixtureTest(unittest.TestCase):
         self.assertFalse(report["ok"])
         self.assertTrue(any("digest mismatch: synthetic-save" in error for error in report["errors"]), report["errors"])
 
+    def test_string_path_accepted_and_non_path_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            (root / "manifest.json").write_text(json.dumps(document))
+            self.assertTrue(verify_fixture(str(root))["ok"])
+        report = verify_fixture(123)
+        self.assertFalse(report["ok"])
+        self.assertIn("fixture path must be a filesystem path", report["errors"])
+
+    def test_duplicate_manifest_keys_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            text = json.dumps(document)
+            (root / "manifest.json").write_text(
+                '{"schema": "wrong", ' + text[1:]
+            )
+            report = verify_fixture(root)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("duplicate manifest key: schema" in error for error in report["errors"]),
+            report["errors"],
+        )
+
+    def test_oversized_manifest_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            document["padding"] = "x" * (MODULE.MAX_MANIFEST_BYTES + 1)
+            (root / "manifest.json").write_text(json.dumps(document))
+            report = verify_fixture(root)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("exceeds" in error for error in report["errors"]), report["errors"]
+        )
+
+    def test_empty_and_nul_fixture_paths_fail_closed(self) -> None:
+        # Oracle: an empty path must never resolve to the caller's cwd and
+        # verify a manifest the caller did not name; a NUL must be reported,
+        # not leaked as ValueError from resolve().
+        for bad in ("", "a\x00b"):
+            report = verify_fixture(bad)
+            self.assertFalse(report["ok"])
+            self.assertTrue(
+                any("non-empty" in error for error in report["errors"]),
+                report["errors"],
+            )
+
+    def test_deeply_nested_manifest_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "manifest.json").write_text("[" * 200_000 + "]" * 200_000)
+            report = verify_fixture(root)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("cannot read manifest" in error for error in report["errors"]),
+            report["errors"],
+        )
+
     def test_cli_rejects_unaccounted_arguments_before_reading_fixture(self) -> None:
         result = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "verify", "/missing", "extra"],

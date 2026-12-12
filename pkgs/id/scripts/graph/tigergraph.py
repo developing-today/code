@@ -1,5 +1,6 @@
 """Offline TigerGraph interchange. Schema and queries never contain supplied text."""
 
+import os
 from pathlib import Path
 
 from collection import encode, inventory
@@ -62,9 +63,22 @@ def _row(uid, obj):
 
 def export(collection, path):
     """Write one new private directory of descriptors only and return their count."""
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("expected a bundle path")
+    text = os.fspath(path)
+    if not isinstance(text, str) or not text or "\0" in text:
+        raise ValueError("expected a non-empty bundle path")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a UTF-8-encodable bundle path") from None
+    root = Path(text)
+    if not callable(getattr(collection, "objects", None)):
+        raise ValueError("expected a collection with objects")
     objects = collection.objects()
+    if not isinstance(objects, dict):
+        raise ValueError("expected collection objects as a dict")
     inventory(objects)
-    root = Path(path)
     root.mkdir(mode=0o700)
     created = []
     try:

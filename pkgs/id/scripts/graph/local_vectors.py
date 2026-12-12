@@ -1,5 +1,6 @@
 """On-demand, collection-local Atlas vectors. Never send data to a network service."""
 import hashlib
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -30,9 +31,21 @@ def _read(db, key):
 
 
 def _invoke(command, request):
+    if isinstance(command, (str, bytes)) or not isinstance(command, (list, tuple)) \
+            or not command:
+        raise ValueError("expected a non-empty helper command")
+    args = []
+    for arg in command:
+        try:
+            value = os.fspath(arg)
+        except TypeError:
+            raise ValueError("expected string helper command arguments") from None
+        if not isinstance(value, str) or not value:
+            raise ValueError("expected string helper command arguments")
+        args.append(str(Path(value).resolve()))
     try:
         result = subprocess.run(
-            [str(Path(arg).resolve()) for arg in command], input=encode(request),
+            args, input=encode(request),
             capture_output=True, timeout=300, check=True,
         )
     except (OSError, subprocess.SubprocessError) as error:
@@ -46,6 +59,16 @@ def _invoke(command, request):
 
 def generate(db, command, texts, query):
     """Load exact matches and generate all remaining vectors with one process."""
+    if not callable(getattr(db, "execute", None)) \
+            or not callable(getattr(db, "executemany", None)):
+        raise ValueError("expected a database connection")
+    if not isinstance(query, str) or not query.strip() \
+            or len(query.encode()) > 4096:
+        raise ValueError("expected a nonempty query up to 4096 bytes")
+    if not isinstance(texts, dict) or any(
+            not isinstance(text, str) or key != _sha(text)
+            for key, text in texts.items()):
+        raise ValueError("document keys must be the SHA-256 of their text")
     if len(texts) > 1024 or sum(len(t.encode()) for t in texts.values()) > 8 << 20:
         raise ValueError("local embedding supports 1024 distinct texts and 8 MiB total")
     db.execute("""CREATE TABLE IF NOT EXISTS graph_vectors(

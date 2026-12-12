@@ -37,6 +37,7 @@ on:
       - "pkgs/id/peer-explorer/**"
       - "pkgs/id/examples/flock-view/**"
       - "pkgs/id/examples/roc-*/**"
+      - "pkgs/id/examples/tutorials/notes-wall/**"
       - "pkgs/id/examples/flock-roc/**"
       - "pkgs/id/examples/*-counter/**"
       - "pkgs/id/scripts/graph/**"

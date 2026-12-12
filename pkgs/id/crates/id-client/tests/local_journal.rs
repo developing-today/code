@@ -590,6 +590,76 @@ async fn test_handoff_confirms_only_the_destination_that_holds_each_save() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn interrupted_remote_commit_keeps_destination_pending() {
+    let client_dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let journal =
+        ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[11; 32])).unwrap();
+    let remote_store = world(remote_dir.path());
+    // The remote event gives its sender a first record at which to cut after
+    // the client's event has committed on the destination.
+    let remote_event = remote_store
+        .lock()
+        .await
+        .publish("text/plain", b"already on destination", &[])
+        .unwrap()
+        .id;
+    let mine = journal
+        .save("text/plain", b"accepted before disconnect")
+        .await
+        .unwrap();
+
+    let server = endpoint().await;
+    let router = Router::builder(server.clone())
+        .accept(
+            ALPN,
+            EventSyncProtocol::new(remote_store.clone()).with_test_cut_after_commit(),
+        )
+        .spawn();
+    let client = endpoint().await;
+    let peer = endpoint().await;
+    let route = JournalRoute::Primary(loopback(&server));
+
+    let interrupted = journal
+        .reconnect_via(&client, route.clone(), &open_gate(), 20)
+        .await;
+    assert!(
+        interrupted.is_err(),
+        "the destination cut returned a clean session"
+    );
+    wait_until_held(&remote_store, mine).await;
+    assert!(remote_store.lock().await.history(mine).is_ok());
+    assert_eq!(
+        journal.unsynchronized_for(server.id()).await.unwrap(),
+        [mine]
+    );
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), [mine]);
+
+    let reconciled = journal
+        .reconnect_via(&client, route, &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(
+        reconciled.sync.clean,
+        "no clean reconciliation: {reconciled:?}"
+    );
+    assert!(journal.holds(remote_event).await);
+    assert!(
+        journal
+            .unsynchronized_for(server.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), [mine]);
+
+    router.shutdown().await.unwrap();
+    client.close().await;
+    peer.close().await;
+    server.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
     use id_events::event_sync::gate;
     use id_events::pull_policy::PullPolicy;

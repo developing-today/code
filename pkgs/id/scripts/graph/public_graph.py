@@ -28,6 +28,26 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def _encodable(text):
+    try:
+        text.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _valid_endpoint(endpoint):
+    if not isinstance(endpoint, str) or not _encodable(endpoint):
+        return False
+    try:
+        url = urlsplit(endpoint)
+        return (url.scheme == "https" and bool(url.hostname) and url.username is None
+                and url.port != 0
+                and not re.search(r"[?#\\\s\x00-\x1f]", endpoint))
+    except ValueError:
+        return False
+
+
 def arguments(argv=None):
     p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     p.add_argument("--endpoint", default=os.environ.get("ID_GRAPH_ENDPOINT", PUBLIC),
@@ -47,13 +67,14 @@ def arguments(argv=None):
     pack.add_argument("pin")
     pack.add_argument("output", type=Path)
     pack.add_argument("--full", action="store_true", help="require and verify source bytes")
+    if argv is not None and (not isinstance(argv, (list, tuple))
+                              or not all(isinstance(arg, str) for arg in argv)):
+        p.error("expected a list of string arguments")
     a = p.parse_args(argv)
     if any(x is not None for x in (a.peer, a.iroh, a.dns)):
         p.error("explicit peer, iroh or DNS destination requires the native host, HTTP disabled")
     try:
-        url = urlsplit(a.endpoint)
-        if (url.scheme != "https" or not url.hostname or url.username is not None
-                or url.port == 0 or re.search(r"[?#\\\s\x00-\x1f]", a.endpoint)):
+        if not _valid_endpoint(a.endpoint):
             p.error("expected a trusted HTTPS graph API URL without credentials or query")
         if a.action == "room":
             if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,47}", a.name):
@@ -68,6 +89,14 @@ def arguments(argv=None):
 
 
 def fetch(endpoint, params):
+    if not _valid_endpoint(endpoint):
+        raise ValueError("expected a trusted HTTPS graph API URL without credentials or query")
+    if not isinstance(params, dict) or not all(
+            isinstance(key, str) and key.strip() and _encodable(key)
+            and ((isinstance(value, str) and _encodable(value))
+                 or type(value) is int)
+            for key, value in params.items()):
+        raise ValueError("expected graph query parameters")
     with build_opener(NoRedirect()).open(endpoint + "?" + urlencode(params), timeout=20) as response:
         if response.status != 200:
             raise ValueError(f"unexpected graph HTTP status {response.status}")
@@ -79,6 +108,15 @@ def fetch(endpoint, params):
 
 def save_pack(data, pin, full, output):
     """Use an isolated collection so unverified objects cannot change local state."""
+    if not isinstance(data, bytes) or type(full) is not bool:
+        raise ValueError("expected pack bytes and an exact full flag")
+    digest(pin)
+    if not isinstance(output, (str, os.PathLike)):
+        raise ValueError("expected an output path")
+    output = os.fspath(output)
+    if not isinstance(output, str) or not output or "\x00" in output \
+            or not _encodable(output):
+        raise ValueError("expected a non-empty output path")
     with tempfile.TemporaryDirectory() as tmp:
         received = Path(tmp) / "received"
         refs = Path(tmp) / "refs"
@@ -101,7 +139,14 @@ def save_pack(data, pin, full, output):
 def check_item(item):
     if not isinstance(item, dict) or not isinstance(item.get("object"), dict):
         raise ValueError("invalid graph item")
+    if not {"object", "id"} <= set(item) <= {"object", "id", "text", "seq"}:
+        raise ValueError("invalid graph item")
+    if "seq" in item and (type(item["seq"]) is not int
+                          or not 1 <= item["seq"] <= 2**53 - 1):
+        raise ValueError("invalid graph item sequence")
     if item["object"].get("kind") == "pack":
+        if item["object"] != {"kind": "pack"}:
+            raise ValueError("invalid pack card")
         # Cards are discovery hints. Only a verified pack proves the pin.
         digest(item.get("id"))
         if "text" in item:
@@ -112,6 +157,8 @@ def check_item(item):
     if "text" in item:
         obj = item["object"]
         if obj["kind"] != "file" or not isinstance(item["text"], str):
+            raise ValueError("unexpected inline text")
+        if not _encodable(item["text"]):
             raise ValueError("unexpected inline text")
         data = item["text"].encode()
         if len(data) != obj["size"] or cid(data) != obj["hash"]:

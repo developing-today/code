@@ -69,6 +69,60 @@ class CypherTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cypher_export.import_bundle(session, self.path)
 
+    def test_path_argument_types(self):
+        # Oracle (#23427): non-path bundle arguments raise ValueError
+        # before any filesystem or session activity.
+        for bad in (123, None, b"bundle", "", "bad\0path"):
+            with self.assertRaises(ValueError):
+                cypher_export.export(self.graph, bad)
+            with self.assertRaises(ValueError):
+                cypher_export.read_rows(bad)
+            session = Mock()
+            with self.assertRaises(ValueError):
+                cypher_export.import_bundle(session, bad)
+            self.assertEqual(session.mock_calls, [])
+        self.assertFalse(self.path.exists())
+
+    def test_malformed_collection_and_session_fail_closed(self):
+        # Oracle (BE757): malformed collection/session raise ValueError
+        # before filesystem or database activity, never AttributeError.
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                cypher_export.export(bad, self.path)
+            with self.assertRaises(ValueError):
+                cypher_export.import_bundle(bad, self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_malformed_session_results_fail_closed(self):
+        # Oracle (BE761): malformed adapter results raise ValueError, never
+        # AttributeError/TypeError/KeyError, and a bool is not a count.
+        cypher_export.export(self.graph, self.path)
+        session = Mock()
+        session.run.return_value = object()
+        with self.assertRaises(ValueError):
+            cypher_export.import_bundle(session, self.path)
+        for record in (None, [], {}, {"applied": True}, {"applied": "9"},
+                       {"applied": -1}, {"applied": 9, "extra": 1}):
+            tx, session = Mock(), Mock()
+            session.execute_write.side_effect = lambda callback: callback(tx)
+            tx.run.return_value.single.return_value = record
+            with self.assertRaises(ValueError):
+                cypher_export.import_bundle(session, self.path)
+        tx, session = Mock(), Mock()
+        session.execute_write.side_effect = lambda callback: callback(tx)
+        tx.run.return_value = object()
+        with self.assertRaises(ValueError):
+            cypher_export.import_bundle(session, self.path)
+
+    def test_surrogate_bundle_path_fails_closed(self):
+        # Boundary (#23540): a lone-surrogate path must raise the module
+        # ValueError, never leak UnicodeEncodeError from mkdir/open.
+        bad = "bad\ud800path"
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.export(self.graph, bad)
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.read_rows(bad)
+
     def test_bounded_private_output(self):
         with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
             cypher_export.export(self.graph, self.path)

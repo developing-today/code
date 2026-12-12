@@ -1,0 +1,234 @@
+//! In-memory paper-inbox labels and reversible confirmation receipts.
+//!
+//! A host calls this model after explicit user confirmation. It preserves
+//! input paths and blob digests but never reads or modifies files, grants
+//! access, or persists anything across a restart.
+
+use std::collections::BTreeMap;
+
+use crate::ManifestEntry;
+
+type EntryKey = (String, [u8; 32]);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FilingLabel {
+    title: String,
+    tag: String,
+}
+
+impl FilingLabel {
+    /// Trim outside whitespace and reject empty or control-bearing labels.
+    #[must_use]
+    pub fn new(title: &str, tag: &str) -> Option<Self> {
+        let title = title.trim();
+        let tag = tag.trim();
+        if [title, tag]
+            .iter()
+            .any(|value| value.is_empty() || value.chars().any(char::is_control))
+        {
+            return None;
+        }
+        Some(Self {
+            title: title.to_owned(),
+            tag: tag.to_owned(),
+        })
+    }
+
+    #[must_use]
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    #[must_use]
+    pub fn tag(&self) -> &str {
+        &self.tag
+    }
+}
+
+#[derive(Clone, Debug)]
+struct LabeledEntry {
+    revision: u64,
+    label: FilingLabel,
+}
+
+/// One caller-selected, currently filed revision, without source bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FiledMetadata<'a> {
+    pub relative_path: &'a str,
+    pub blake3_digest: [u8; 32],
+    pub label: &'a FilingLabel,
+}
+
+#[derive(Debug)]
+pub struct FilingReceipt {
+    scope: [u8; 16],
+    key: EntryKey,
+    revision: u64,
+    before: Option<LabeledEntry>,
+}
+
+#[derive(Debug)]
+pub struct LocalFilingBook {
+    scope: [u8; 16],
+    next_revision: u64,
+    labels: BTreeMap<EntryKey, LabeledEntry>,
+}
+
+impl LocalFilingBook {
+    /// Use a fresh local scope per live book; receipts from another scope
+    /// cannot be applied here, and receipts do not survive a cold restart.
+    #[must_use]
+    pub fn new(scope: [u8; 16]) -> Self {
+        Self {
+            scope,
+            next_revision: 0,
+            labels: BTreeMap::new(),
+        }
+    }
+
+    /// Attach labels to the exact selected intake revision after confirmation.
+    /// Returns no receipt or state change if the local revision counter is full.
+    pub fn confirm(&mut self, entry: &ManifestEntry, label: FilingLabel) -> Option<FilingReceipt> {
+        let revision = self.next_revision.checked_add(1)?;
+        let key = (entry.relative_path.clone(), entry.blake3_digest);
+        let before = self.labels.insert(key.clone(), LabeledEntry { revision, label });
+        self.next_revision = revision;
+        Some(FilingReceipt {
+            scope: self.scope,
+            key,
+            revision,
+            before,
+        })
+    }
+
+    /// Undo only while this exact update is current, never a later edit.
+    /// A repeated, foreign, or out-of-order receipt is a no-op.
+    pub fn undo(&mut self, receipt: &FilingReceipt) -> bool {
+        if receipt.scope != self.scope
+            || !self.labels.get(&receipt.key).is_some_and(|row| row.revision == receipt.revision)
+        {
+            return false;
+        }
+        if let Some(before) = &receipt.before {
+            self.labels.insert(receipt.key.clone(), before.clone());
+        } else {
+            self.labels.remove(&receipt.key);
+        }
+        true
+    }
+
+    /// Project only explicitly selected, currently filed revisions.
+    ///
+    /// Output is sorted by path and digest. Repeated selections, unfiled
+    /// revisions, and labels undone before this call do not create rows.
+    /// The caller is responsible for selecting authorized entries before
+    /// using this local projection; this does not write or share anything.
+    #[must_use]
+    pub fn project_selected<'a>(&'a self, selected: &[ManifestEntry]) -> Vec<FiledMetadata<'a>> {
+        let mut chosen = BTreeMap::new();
+        for entry in selected {
+            if let Some((key, row)) = self
+                .labels
+                .get_key_value(&(entry.relative_path.clone(), entry.blake3_digest))
+            {
+                chosen.insert(
+                    key,
+                    FiledMetadata {
+                        relative_path: &key.0,
+                        blake3_digest: key.1,
+                        label: &row.label,
+                    },
+                );
+            }
+        }
+        chosen.into_values().collect()
+    }
+
+    #[must_use]
+    pub fn label_for(&self, entry: &ManifestEntry) -> Option<&FilingLabel> {
+        self.labels
+            .get(&(entry.relative_path.clone(), entry.blake3_digest))
+            .map(|row| &row.label)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LocalTextCompanion, local_intake_manifest};
+
+    fn entry(path: &str, bytes: &[u8]) -> ManifestEntry {
+        local_intake_manifest(&[LocalTextCompanion { relative_path: path, bytes }])
+            .unwrap()
+            .remove(0)
+    }
+
+    #[test]
+    fn filing_undo_keeps_other_revisions_and_newer_edits() {
+        let first = entry("receipts/paper.txt", b"revision one");
+        let other = entry("receipts/paper.txt", b"revision two");
+        let old = FilingLabel::new("Old receipt", "reading").unwrap();
+        let new = FilingLabel::new("New receipt", "archive").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+
+        let created = book.confirm(&first, old.clone()).unwrap();
+        let edited = book.confirm(&first, new.clone()).unwrap();
+        book.confirm(&other, new.clone()).unwrap();
+        assert!(!book.undo(&created));
+        assert_eq!(book.label_for(&first), Some(&new));
+        assert!(book.undo(&edited));
+        assert!(!book.undo(&edited));
+        assert_eq!(book.label_for(&first), Some(&old));
+        assert!(book.undo(&created));
+        assert!(book.label_for(&first).is_none());
+        assert_eq!(book.label_for(&other), Some(&new));
+    }
+
+    #[test]
+    fn filing_rejects_blank_labels_and_foreign_undo_receipts() {
+        assert!(FilingLabel::new("  ", "valid").is_none());
+        assert!(FilingLabel::new("valid", "new\nline").is_none());
+        let label = FilingLabel::new("  A title  ", " manuals ").unwrap();
+        assert_eq!((label.title(), label.tag()), ("A title", "manuals"));
+
+        let selected = entry("manuals/paper.txt", b"same bytes");
+        let mut first = LocalFilingBook::new([1; 16]);
+        let mut second = LocalFilingBook::new([2; 16]);
+        let receipt = first.confirm(&selected, label.clone()).unwrap();
+        second.confirm(&selected, label.clone()).unwrap();
+        assert!(!second.undo(&receipt));
+        assert_eq!(second.label_for(&selected), Some(&label));
+    }
+
+    #[test]
+    fn projection_contains_only_explicit_current_revisions_once() {
+        let a = entry("a.txt", b"first");
+        let old_a = entry("a.txt", b"old");
+        let b = entry("b.txt", b"second");
+        let private = entry("private.txt", b"not selected");
+        let label = FilingLabel::new("Filed", "work").unwrap();
+        let mut book = LocalFilingBook::new([3; 16]);
+        book.confirm(&private, label.clone()).unwrap();
+        book.confirm(&a, label.clone()).unwrap();
+        let receipt = book.confirm(&b, label.clone()).unwrap();
+
+        let selected = [b.clone(), old_a, a.clone(), a.clone()];
+        let rows = book.project_selected(&selected);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[0].relative_path, rows[0].blake3_digest),
+            ("a.txt", a.blake3_digest)
+        );
+        assert_eq!(
+            (rows[1].relative_path, rows[1].blake3_digest),
+            ("b.txt", b.blake3_digest)
+        );
+        assert_eq!(rows[0].label, &label);
+        assert!(book.project_selected(&[]).is_empty());
+
+        assert!(book.undo(&receipt));
+        let after_undo = book.project_selected(&selected);
+        assert_eq!(after_undo.len(), 1);
+        assert_eq!(after_undo[0].relative_path, "a.txt");
+    }
+}

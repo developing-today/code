@@ -77,6 +77,28 @@ class ExchangeTest(unittest.TestCase):
             pull(self.reader, self.bucket, pin, full="false")
         self.assertEqual(self.reader.objects(), {})
 
+    def test_malformed_collection_or_bucket_refused_before_transfer(self):
+        # Oracle: ValueError before any bucket read/write, never
+        # AttributeError after manifest assembly or fetch.
+        pin = publish(self.sender, self.bucket)
+        before = sorted(p.name for p in self.location.iterdir())
+        for bad_collection in [None, "store", 123, object()]:
+            with self.assertRaises(ValueError):
+                publish(bad_collection, self.bucket)
+            with self.assertRaises(ValueError):
+                publish(bad_collection, self.bucket, full=True)
+            with self.assertRaises(ValueError):
+                pull(bad_collection, self.bucket, pin)
+            with self.assertRaises(ValueError):
+                pull(bad_collection, self.bucket, pin, full=True)
+        for bad_bucket in [None, "bucket", 123, object()]:
+            with self.assertRaises(ValueError):
+                publish(self.sender, bad_bucket)
+            with self.assertRaises(ValueError):
+                pull(self.reader, bad_bucket, pin)
+        self.assertEqual(sorted(p.name for p in self.location.iterdir()), before)
+        self.assertEqual(self.reader.objects(), {})
+
     def test_other_pins_do_not_supply_reference_only_payloads(self):
         publish(self.sender, self.bucket, full=True)
         refs = self.store("refs", 0)
@@ -158,6 +180,28 @@ class ExchangeTest(unittest.TestCase):
                 open_bucket(uri)
         with self.assertRaises(ValueError):
             open_bucket("s3://example", "http://example.invalid")
+
+    def test_open_bucket_rejects_non_string_location_and_endpoint(self):
+        # Fail-closed ValueError contract: no TypeError/AttributeError leaks
+        # from os.fspath/urlsplit on caller-supplied non-strings.
+        for bad in [123, None, b"/tmp/bucket", 1.5, ["s3://example"]]:
+            with self.assertRaises(ValueError):
+                open_bucket(bad)
+        for bad_endpoint in [123, b"https://example.invalid", ["https://example.invalid"]]:
+            with self.assertRaises(ValueError):
+                open_bucket("s3://example", bad_endpoint)
+        # Malformed endpoint ports/whitespace fail in open_bucket itself
+        # (#23454), before any S3 client construction.
+        for bad_endpoint in ["https://host:bad", "https://host:99999",
+                             "https://host:0", " https://host",
+                             "https://ho st", "https://host\n"]:
+            with self.subTest(endpoint=bad_endpoint), \
+                    self.assertRaises(ValueError):
+                open_bucket("s3://example", bad_endpoint)
+        # Path locations remain legitimate.
+        bucket = open_bucket(self.root / "path-bucket")
+        self.assertTrue((self.root / "path-bucket").is_dir())
+        self.assertIsNotNone(bucket)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,10 @@ STRUCTURAL = frozenset({
 
 class _Reader:
     def __init__(self, collection):
-        self.db = collection.db
+        db = getattr(collection, "db", None)
+        if db is None or not callable(getattr(db, "execute", None)):
+            raise ValueError("expected a collection with a database")
+        self.db = db
         self.remaining = 100000
         self.bytes = 64 << 20
 
@@ -62,6 +65,9 @@ def show(collection, key):
 
 def candidates(pattern, reverse):
     """Only structural keys vary the fixed SQL. Every user value is bound."""
+    _validate_pattern(pattern)
+    if type(reverse) is not bool:
+        raise ValueError("reverse must be a boolean")
     sql = """SELECT id,descriptor FROM objects
              WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'"""
     params = []
@@ -89,28 +95,55 @@ def _validate_pattern(pattern):
     limit>1000 exceeds the documented bound, and an unknown direction
     silently widens to either-orientation matching.
     """
+    if not all(hasattr(pattern, field) for field in (
+            "left", "edge", "right", "relation", "direction",
+            "filters", "returns", "limit")):
+        raise ValueError("expected a MATCH pattern")
     if isinstance(pattern.limit, bool) or not isinstance(pattern.limit, int) \
             or not 1 <= pattern.limit <= 1000:
         raise ValueError("expected LIMIT between 1 and 1000")
     if pattern.direction not in ("out", "in", "either", "undirected"):
         raise ValueError(f"unknown MATCH direction: {pattern.direction!r}")
+    def name(value):
+        return isinstance(value, str) and value.strip() \
+            and len(value.encode()) <= 128
+
     variables = [pattern.left, pattern.edge, pattern.right]
-    if len(set(variables)) != 3 or not all(
-            isinstance(v, str) and v.strip() and len(v.encode()) <= 128
-            for v in variables):
+    if not all(name(v) for v in variables) or len(set(variables)) != 3:
         raise ValueError("expected three distinct variables")
+    if pattern.relation is not None and not name(pattern.relation):
+        raise ValueError("expected a relation name of at most 128 bytes")
+    if not isinstance(pattern.filters, (list, tuple)):
+        raise ValueError("expected a list of filters")
     if len(pattern.filters) > 16:
         raise ValueError("at most 16 filters")
-    if len(pattern.returns) > 32:
-        raise ValueError("at most 32 return fields")
+    if not isinstance(pattern.returns, (list, tuple)):
+        raise ValueError("expected a list of return fields")
+    if not 1 <= len(pattern.returns) <= 32:
+        raise ValueError("expected 1 to 32 return fields")
     bound = set(variables)
-    for var, _field, _value in pattern.filters:
-        if var not in bound:
+    for entry in pattern.filters:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 3:
+            raise ValueError("expected (variable, field, value) filters")
+        var, field, value = entry
+        if not isinstance(var, str) or var not in bound:
             raise ValueError("unbound variable in filter")
+        if not name(field):
+            raise ValueError("expected a filter field of at most 128 bytes")
+        if not (type(value) is bool
+                or (type(value) is int and abs(value) <= 2**53 - 1)
+                or (isinstance(value, str) and len(value.encode()) <= 4096)):
+            raise ValueError(
+                "expected boolean, safe integer or string up to 4096 bytes")
     seen = set()
-    for var, field in pattern.returns:
-        if var not in bound:
+    for entry in pattern.returns:
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+            raise ValueError("expected (variable, field) return fields")
+        var, field = entry
+        if not isinstance(var, str) or var not in bound:
             raise ValueError("unbound variable in return")
+        if not name(field):
+            raise ValueError("expected a return field of at most 128 bytes")
         if f"{var}.{field}" in seen:
             raise ValueError("duplicate return field")
         seen.add(f"{var}.{field}")

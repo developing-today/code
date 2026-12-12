@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,9 +16,18 @@ TARGETS = ("linux", "android", "web", "macos", "windows", "embedded_esp32", "clo
 REQUIRED_COLUMNS = {"name", "kind", *SOURCES, *TARGETS}
 
 
-def validate_catalogue(path: Path) -> int:
+def validate_catalogue(path: Path | str | os.PathLike[str]) -> int:
     """Return the count of validated provider rows or raise a diagnostic."""
-    with path.open(encoding="utf-8", newline="") as stream:
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("catalogue path must be a filesystem path")
+    text = os.fspath(path)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise ValueError("catalogue path must be a non-empty filesystem path")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("catalogue path must be a non-empty filesystem path") from None
+    with Path(text).open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream, strict=True)
         header = next(reader, [])
         if len(set(header)) != len(header):
@@ -44,7 +54,19 @@ def validate_catalogue(path: Path) -> int:
             for column in SOURCES:
                 value = row[column]
                 url = urlsplit(value)
-                if value != value.strip() or url.scheme != "https" or not url.hostname:
+                try:
+                    port = url.port
+                except ValueError:
+                    port = -1
+                if (
+                    value != value.strip()
+                    or any(char.isspace() or ord(char) < 0x20 or ord(char) == 0x7F for char in value)
+                    or url.scheme != "https"
+                    or not url.hostname
+                    or url.username is not None
+                    or url.password is not None
+                    or port == -1
+                ):
                     raise ValueError(f"{prefix}: {column} needs a source URL")
             for target in TARGETS:
                 if not row[target].strip():

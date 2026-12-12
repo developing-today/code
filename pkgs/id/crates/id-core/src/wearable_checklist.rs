@@ -55,9 +55,32 @@ pub fn wearable_checklist(
     (WearableFace::Unavailable, WearableTap::None)
 }
 
+/// Match a watch tap against the phone's current local pin, then query current
+/// reader authority for the selected target. The returned target is suitable
+/// only for the immediate open; the lookup key is never its authorization.
+///
+/// The adapter supplies the current pairing and reader state, current time,
+/// and the authorization check. This does not persist a pin or open anything.
+#[must_use]
+pub fn check_wearable_tap_on_phone<T: ?Sized>(
+    tap: WearableTap,
+    current: Option<(WearablePin, &T)>,
+    context: WearableContext,
+    authorize_now: impl FnOnce(&T) -> bool,
+) -> Option<&T> {
+    let (pin, target) = current?;
+    if tap == WearableTap::None || wearable_checklist(Some(pin), context).1 != tap {
+        return None;
+    }
+    authorize_now(target).then_some(target)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{WearableContext, WearableFace, WearablePin, WearableTap, wearable_checklist};
+    use super::{
+        WearableContext, WearableFace, WearablePin, WearableTap, check_wearable_tap_on_phone,
+        wearable_checklist,
+    };
 
     const PIN: WearablePin = WearablePin {
         lookup_key: [3; 16],
@@ -91,6 +114,35 @@ mod tests {
                 (WearableFace::Generic, WearableTap::None),
             );
         }
+    }
+
+    #[test]
+    fn phone_tap_requires_current_pin_and_fresh_reader_authority() {
+        const TAP: WearableTap = WearableTap::CheckOnPhone([3; 16]);
+        let current = Some((PIN, "synthetic checklist target"));
+        let replacement = Some((WearablePin { lookup_key: [4; 16], ..PIN }, "new target"));
+
+        for (tap, pin, context) in [
+            (WearableTap::None, current, LIVE),
+            (TAP, None, LIVE),
+            (TAP, replacement, LIVE),
+            (TAP, current, WearableContext { now_unix_s: 60, ..LIVE }),
+            (TAP, current, WearableContext { current_pairing_and_reader: false, ..LIVE }),
+        ] {
+            assert_eq!(
+                check_wearable_tap_on_phone(tap, pin, context, |_| {
+                    panic!("ineligible taps must not reach the reader check")
+                }),
+                None,
+            );
+        }
+        assert_eq!(check_wearable_tap_on_phone(TAP, current, LIVE, |_| false), None);
+        assert_eq!(
+            check_wearable_tap_on_phone(TAP, current, LIVE, |target| {
+                target == "synthetic checklist target"
+            }),
+            Some("synthetic checklist target"),
+        );
     }
 
     #[test]

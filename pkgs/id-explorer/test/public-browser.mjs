@@ -40,7 +40,8 @@ const options = {
     compatibilityFlags: ["nodejs_compat"],
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
-    r2Buckets: {PACKAGES: "launchpad-test-packages"},
+    d1Databases: {GRAPH:"demo-test"},
+    r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},
   }],
 };
 
@@ -142,6 +143,50 @@ async function exercise(page, mf) {
     assert.equal(restored.actor.id, actor.id);
     assert.deepEqual(restored.namespaces, [actor.id]);
     assert.equal(restored.listings.find(x => x.id === item.id).namespace, actor.id);
+    // Exercise both composers with a real passkey session, D1 and R2.
+    // A local form must never write to the public room.
+    const social = origin+"/try/player/?app=";
+    const panel = page.locator("[data-public-room][data-primary]");
+    const publicPosts = [];
+    page.on("request", req => {
+      if (req.url().startsWith(origin+"/try/graph/api") && req.method()==="POST") publicPosts.push(req.postDataJSON());
+    });
+    await page.setViewportSize({width:360,height:800});
+    for (const [id,room] of [["irc","chat"],["phpbb","forum"]]) {
+      await page.goto(social+id);
+      await panel.locator("textarea").waitFor();
+      const local = page.locator("#surface form");
+      if (room==="forum") await local.locator("[name=title]").fill("Local heading");
+      await local.locator(room==="forum" ? "[name=body]" : "[name=text]").fill("Local only");
+      await page.locator(".sem-doc-actions button").first().click();
+      assert.match(await page.textContent("#records"),/Local only/);
+      assert.ok(!publicPosts.some(post=>post.text.includes("Local only")));
+      const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
+      if (room==="forum") await panel.locator("input").fill("Weekend project");
+      await panel.locator("textarea").fill(body);
+      await panel.locator("button[type=submit]").click();
+      await panel.getByText("Posted publicly.").waitFor();
+      if (room==="forum") {
+        await panel.getByText("Read full message").click();
+        await panel.getByText("Weekend project").waitFor();
+      }
+      assert.equal(await panel.locator("li p").textContent(),body);
+      await panel.getByText("Reply",{exact:true}).click();
+      assert.equal(await panel.locator("input").isVisible(),false);
+      await panel.locator("textarea").fill("See you there");
+      await panel.getByText("Reply publicly").click();
+      await panel.locator("li p").filter({hasText:"See you there"}).waitFor();
+      assert.equal(publicPosts.at(-1).room,room);
+      assert.equal(publicPosts.at(-1).replyTo,await panel.locator("li").nth(1).getAttribute("id"));
+      await panel.getByTitle("Go to original message").click();
+      assert.ok(await panel.locator("li").nth(1).evaluate(el=>el.matches(":focus")));
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+      await page.goto(social+id+"&dns=target.example");
+      await page.locator("body[data-state=ready]").waitFor();
+      assert.equal(await panel.count(),0);
+      console.log("Verified public and local",room);
+    }
+    assert.equal(publicPosts.length,4);
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {

@@ -14,7 +14,8 @@ def _require(ok: bool) -> None:
 
 
 def _label(value) -> None:
-    _require(isinstance(value, str) and 1 <= len(value) <= 256 and value.isprintable())
+    _require(isinstance(value, str) and value.strip()
+             and 1 <= len(value) <= 256 and value.isprintable())
 
 
 def validate_policy(policy) -> None:
@@ -34,7 +35,9 @@ def validate_policy(policy) -> None:
                 if isinstance(target, dict):
                     _require(target.keys() == {"app", "ids"} and target["app"] == "daily")
                     ids = target["ids"]
-                    _require(isinstance(ids, list) and 1 <= len(ids) <= 4096)
+                    _require(isinstance(ids, list) and 1 <= len(ids) <= 4096
+                             and all(isinstance(item, str) for item in ids)
+                             and len(set(ids)) == len(ids))
                 else:
                     ids = [target]
                 for item in ids:
@@ -47,6 +50,10 @@ def resolve(
     """Try this owner's ordered layers only on exact misses. Hidden hits stop lookup."""
     _require(isinstance(owner, str) and _OWNER.fullmatch(owner) is not None)
     _label(name)
+    _require(isinstance(visible, (set, frozenset))
+             and all(isinstance(item, str) and _OBJECT.fullmatch(item) is not None
+                     for item in visible))
+    _require(day is None or type(day) is date)
     validate_policy(policy)
     for layer in policy.get(owner, []):
         if name not in layer["bindings"]:

@@ -68,7 +68,7 @@ use super::collab_steps::{
     DocModel, StepRefusal, StepSchema, check_steps_in_doc, document_content_size,
 };
 use super::content_mode::{ContentMode, detect_mode_with_content};
-use super::identity::{sanitize_name, short_id};
+use super::identity::{note_author_key_for_client, sanitize_name, short_id};
 use super::markdown::{
     markdown_to_prosemirror, plain_text_to_prosemirror, raw_text_to_prosemirror,
 };
@@ -81,7 +81,7 @@ use id_store::note_checkpoints::{
     CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NotePolicyRecord, NoteRole,
 };
 use id_store::notes::{AppliedNote, NoteRecord};
-use id_store::read_authority::ReadDefaults;
+use id_store::read_authority::{ReadDefaults, resolve_read};
 use id_store::talk_page::{
     ChainError, ChangeKind, ChangelogEntry, EntryDraft, OpLogRange, SignedEntry, TalkPageError,
     verify_chain,
@@ -788,6 +788,17 @@ impl CollabState {
             &grants,
             now,
         )
+    }
+
+    /// Whether an anonymous client may read a note. Anonymous access is
+    /// limited to the public effective policy; unknown and scoped notes
+    /// are denied because there is no principal whose grant can be checked.
+    pub async fn may_read_note_anonymously(&self, note: Hash, defaults: &ReadDefaults) -> bool {
+        let log = self.note_log.lock().await;
+        let Some((_, access)) = log.access(note) else {
+            return false;
+        };
+        resolve_read(Some(&access), defaults).access == NoteAccess::Public
     }
 
     /// Whether `author` may append edits or checkpoints to `note`.
@@ -1767,6 +1778,23 @@ async fn store_and_broadcast_cursor(
     effective_name
 }
 
+/// Check note read access for a verified identity or an anonymous public reader.
+async fn can_read_note_ws(
+    collab: &CollabState,
+    note: Hash,
+    identity_client_id: Option<&str>,
+    now: u64,
+) -> bool {
+    let defaults = ReadDefaults::none();
+    match identity_client_id {
+        Some(client_id) => match super::identity::IdentityStore::client_author_key(client_id) {
+            Some(author) => collab.may_read_note(note, author, &defaults, now).await,
+            None => false,
+        },
+        None => collab.may_read_note_anonymously(note, &defaults).await,
+    }
+}
+
 /// Handle a WebSocket connection for collaborative editing.
 async fn handle_collab_socket(
     socket: WebSocket,
@@ -1841,14 +1869,13 @@ async fn handle_collab_socket(
     // load content, exactly as before.
     let note_session = parse_note_doc_id(&doc_id);
     if let Some(note) = note_session {
-        let allowed = match caller_author {
-            Some(author) => {
-                collab
-                    .may_read_note(note, author, &ReadDefaults::none(), unix_millis() / 1_000)
-                    .await
-            }
-            None => false,
-        };
+        let allowed = can_read_note_ws(
+            &collab,
+            note,
+            identity_client_id.as_deref(),
+            unix_millis() / 1_000,
+        )
+        .await;
         if !allowed {
             // Unknown notes and unauthorized callers receive the same
             // response, before note content is hydrated or a session exists.
@@ -1940,10 +1967,14 @@ async fn handle_collab_socket(
     let mut rx = doc.broadcast.subscribe();
 
     // The policy may have changed while the head blob was loading.
-    if let (Some(note), Some(author)) = (note_session, caller_author)
-        && !collab
-            .may_read_note(note, author, &ReadDefaults::none(), unix_millis() / 1_000)
-            .await
+    if let Some(note) = note_session
+        && !can_read_note_ws(
+            &collab,
+            note,
+            identity_client_id.as_deref(),
+            unix_millis() / 1_000,
+        )
+        .await
     {
         let denied = CollabMessage::Error {
             error: "note unavailable".to_owned(),
@@ -1980,10 +2011,14 @@ async fn handle_collab_socket(
     }
 
     // Recheck before catch-up because the preceding Init send yielded.
-    if let (Some(note), Some(author)) = (note_session, caller_author)
-        && !collab
-            .may_read_note(note, author, &ReadDefaults::none(), unix_millis() / 1_000)
-            .await
+    if let Some(note) = note_session
+        && !can_read_note_ws(
+            &collab,
+            note,
+            identity_client_id.as_deref(),
+            unix_millis() / 1_000,
+        )
+        .await
     {
         let denied = CollabMessage::Error {
             error: "note unavailable".to_owned(),
@@ -4257,6 +4292,47 @@ mod tests {
         (state, note)
     }
 
+    #[tokio::test]
+    async fn test_ws_note_read_gate_denies_anonymous_and_ungranted_clients() {
+        // Oracle: the note's explicit scoped policy admits only its owner
+        // or a principal granted Read; a public note remains readable.
+        let dir = tempfile::tempdir().unwrap();
+        let owner: AuthorKey = [7u8; 32];
+        let (collab, note) =
+            private_note_state(dir.path().join(".note-checkpoints.json"), owner, 62).await;
+        let client_id = "00112233445566778899aabbccddeeff";
+
+        assert!(!can_read_note_ws(&collab, note, None, GRANT_NOW).await);
+        assert!(!can_read_note_ws(&collab, note, Some(client_id), GRANT_NOW).await);
+
+        let reader = super::super::identity::IdentityStore::client_author_key(client_id).unwrap();
+        collab
+            .grant_note_access(owner, note_read_grant("ws-reader", owner, reader, note))
+            .await
+            .unwrap();
+        assert!(can_read_note_ws(&collab, note, Some(client_id), GRANT_NOW).await);
+        assert!(
+            !can_read_note_ws(
+                &collab,
+                Hash::from_bytes([99u8; 32]),
+                Some(client_id),
+                GRANT_NOW
+            )
+            .await
+        );
+
+        let public = CollabState::new();
+        let public_note = Hash::from_bytes([63u8; 32]);
+        public
+            .get_or_create_for_note(&public_note, "", Some(b"# Public"), Some("public.md"))
+            .await;
+        public
+            .publish_note_checkpoint(&note_session_key(&public_note), owner)
+            .await
+            .unwrap();
+        assert!(can_read_note_ws(&public, public_note, None, GRANT_NOW).await);
+    }
+
     fn note_read_grant(name: &str, issuer: AuthorKey, reader: AuthorKey, note: Hash) -> Grant {
         use id_grants::{Delegation, Duration, Operation, Subject};
         Grant {
@@ -4850,6 +4926,7 @@ mod tests {
         loop {
             let message = next_collab_message(client).await;
             let matched = match (want, &message) {
+                ("auth_ok", CollabMessage::AuthOk { .. }) => true,
                 ("init", CollabMessage::Init { .. }) => true,
                 ("update", CollabMessage::Update { .. }) => true,
                 ("ack", CollabMessage::Ack { .. }) => true,

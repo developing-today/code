@@ -9,8 +9,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from collection import Collection, cid, decode
-from projection import project, query, searchable
+from collection import (Collection, cid, copy_exact, decode, encode,
+                        exclusive_output, inventory, pack_magic)
+from projection import add_hits, project, query, searchable
 
 
 class PortableTests(unittest.TestCase):
@@ -87,6 +88,14 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.add(self.path, sources="peer:one")
         self.assertEqual(self.a.objects(), {})
+        # Oracle (#23408): a rejected add publishes nothing — with inline=0
+        # the bucket replace cannot roll back, so validation must precede it.
+        for kwargs in ({"fmt": "bogus"}, {"name": "x" * 2000}):
+            with self.assertRaises(ValueError):
+                self.b.add(self.path, **kwargs)
+            self.assertEqual(self.b.objects(), {})
+            self.assertEqual(list(self.b.bucket.iterdir()), [])
+            self.assertEqual(self.b.placement(cid(self.data)), "missing")
         x = self.a.add(self.path, "a", ("peer:one",))
         y = self.a.add(self.path, "b")
         with self.assertRaises(ValueError):
@@ -95,6 +104,101 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.link(x, "next", y, undirected="false")
         self.assertEqual(len(self.a.objects()), 2)
+        # Oracle (#23425): bool/float sizes are not byte counts, and
+        # non-int/non-path boundary arguments raise ValueError, never
+        # TypeError or a silently coerced threshold.
+        import io
+        for inline in (True, 1.5, "4096", None):
+            with self.assertRaises(ValueError):
+                Collection(self.root / "bad-inline", inline)
+        for root in (123, None, b"store", ""):
+            with self.assertRaises(ValueError):
+                Collection(root)
+        for size in (True, 1.5, "3", None, -1):
+            with self.assertRaises(ValueError):
+                self.a.stage(io.BytesIO(b"abc"), size, self.root)
+            with self.assertRaises(ValueError):
+                copy_exact(io.BytesIO(b"abc"), None, size)
+        with self.assertRaises(ValueError):
+            self.a.stage(io.BytesIO(b"abc"), 3, 123)
+
+    def test_collection_boundary_shapes_fail_closed(self):
+        # Oracle (BE757): malformed path/endpoint/descriptor arguments raise
+        # ValueError before I/O or SQL binding, never TypeError,
+        # AttributeError or sqlite3.ProgrammingError.
+        import io
+        x = self.a.add(self.path, "a")
+        y = self.a.add(self.path, "b")
+        for bad in (123, None, b"file", ""):
+            with self.assertRaises(ValueError):
+                self.a.add(bad)
+            with self.assertRaises(ValueError):
+                self.a.unpack(bad)
+            with self.assertRaises(ValueError):
+                with exclusive_output(bad):
+                    pass
+        for subject, target in (([x], y), (x, {"id": y}), (123, y), (x, None)):
+            with self.assertRaises(ValueError):
+                self.a.link(subject, "next", target)
+        for obj in (None, {}, {"hash": 123, "size": 1},
+                    {"hash": cid(self.data), "size": "1"},
+                    {"hash": cid(self.data), "size": True},
+                    {"hash": cid(self.data), "size": -1}):
+            with self.assertRaises(ValueError):
+                self.a.write_content(obj, io.BytesIO())
+            with self.assertRaises(ValueError):
+                self.a.read(obj)
+        for sizes in (None, [], {cid(self.data): "1"}, {cid(self.data): True},
+                      {"bogus": 1}):
+            with self.assertRaises(ValueError):
+                self.a.check_sizes(sizes)
+        for staged in (None, [], {"bogus": self.path},
+                       {cid(self.data): 123}):
+            with self.assertRaises(ValueError):
+                self.a.publish(staged)
+        self.assertEqual(len(self.a.objects()), 2)
+    def test_load_and_pack_selection_boundaries(self):
+        # Oracle (#23458/#23463): malformed load path/limit and a pack
+        # selection given two ways fail closed with ValueError.
+        import graph as graph_cli
+        self.assertEqual(graph_cli.load(self.path, len(self.data))["text"], "orchard")
+        self.assertEqual(graph_cli.load(str(self.path), 1 << 20)["a/b"], {"x": True})
+        for limit in (True, 1.5, "10", None, -1):
+            with self.assertRaises(ValueError):
+                graph_cli.load(self.path, limit)
+        for path in (123, None, b"note", ""):
+            with self.assertRaises(ValueError):
+                graph_cli.load(path, 10)
+        with self.assertRaises(ValueError):
+            graph_cli.load(self.path, len(self.data) - 1)
+        item = self.a.add(self.path, "a")
+        with self.assertRaises(ValueError):
+            self.a.pack(self.pack, only=cid(self.data), requested=[cid(self.data)])
+        self.assertFalse(self.pack.exists())
+        self.assertEqual(self.a.pack(self.pack, only=cid(self.data)), 1)
+
+    def test_ranked_refuses_malformed_collection_and_arguments(self):
+        # Oracle (#23500): ranked validates its collection, arguments
+        # namespace, and embed_local triple before any file load.
+        import types
+
+        import graph as graph_cli
+
+        def ns(**kw):
+            args = dict(vectors=None, embed_local=None, atlas_binary=None)
+            args.update(kw)
+            return types.SimpleNamespace(**args)
+
+        self.assertEqual(graph_cli.ranked(self.a, ns(), "orchard"), [])
+        for collection, args in (
+                (None, ns()), (object(), ns()), (self.a, None),
+                (self.a, types.SimpleNamespace()),
+                (self.a, ns(embed_local="x")), (self.a, ns(embed_local=[1, 2])),
+                (self.a, ns(embed_local=["a", "", "c"])),
+                (self.a, ns(embed_local=["a", "b", "c", "d"])),
+                (self.a, ns(vectors="/nonexistent", embed_local=["a", "b", "c"]))):
+            with self.assertRaises(ValueError):
+                graph_cli.ranked(collection, args, "orchard")
 
     def test_hash_selection_and_content_dedup(self):
         # Oracle: one exact payload for both labels, no unrelated rows or dangling links.
@@ -137,6 +241,25 @@ class PortableTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 decode(damaged)
         self.assertEqual(decode(b'{"x":1.5e3}'), {"x": 1500.0})
+        # Oracle (BE761): malformed codec/inventory shapes fail closed with
+        # ValueError, never AttributeError/TypeError from json/blake3/dict.
+        for bad in ("{}", 123, None, ["x"]):
+            with self.assertRaises(ValueError):
+                decode(bad)
+        for bad in ({1}, b"x", "\ud800", object()):
+            with self.assertRaises(ValueError):
+                encode(bad)
+        for bad in ("x", 123, None):
+            with self.assertRaises(ValueError):
+                cid(bad)
+        for bad in ([], None, "x", 123):
+            with self.assertRaises(ValueError):
+                inventory(bad)
+            with self.assertRaises(ValueError):
+                pack_magic(bad)
+        with self.assertRaises(ValueError):
+            pack_magic({"k": "not-a-descriptor"})
+        self.assertEqual(inventory({}), {})
 
     def test_generated_roundtrips_and_damaged_cache(self):
         # Model: a map of descriptor -> original bytes across threshold boundaries.
@@ -228,6 +351,30 @@ class PortableTests(unittest.TestCase):
         recovered = self.root / "recovered"
         run("receiver", "get", key, recovered)
         self.assertEqual(recovered.read_bytes(), self.data)
+
+    def test_query_and_hits_argument_shapes(self):
+        # Oracle (#23426): malformed sparql/hits raise ValueError and a
+        # malformed later hit leaves no earlier ranks in the store.
+        store = project(self.a)
+        for sparql in (123, None, b"ASK { ?s ?p ?o }"):
+            with self.assertRaises(ValueError):
+                query(store, sparql)
+        good = {"id": "x", "lexical_rank": 1, "vector_rank": None, "score": 0.5}
+        bad_hits = ["x", 123, None, [None], [{"id": "x"}],
+                    [good | {"id": 123}], [good | {"id": ""}],
+                    [good | {"lexical_rank": True}],
+                    [good | {"vector_rank": 0}],
+                    [good | {"score": "0.5"}],
+                    [good | {"score": float("nan")}],
+                    [good | {"score": float("inf")}],
+                    [good | {"extra": 1}],
+                    [good, good | {"score": "bad"}]]
+        for hits in bad_hits:
+            with self.assertRaises(ValueError):
+                add_hits(store, hits)
+        self.assertFalse(query(store, "ASK { ?s id:lexicalRank ?r }"))
+        add_hits(store, [good])
+        self.assertTrue(query(store, "ASK { ?s id:lexicalRank 1 }"))
 
     def test_cli(self):
         # Oracle: exercise actual commands and parse SPARQL JSON and N-Triples.

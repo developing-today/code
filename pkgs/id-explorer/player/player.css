@@ -62,3 +62,25 @@ details pre {overflow:auto; max-height:180px; font-size:.8rem}
   .ttt-grid {grid-template-columns:repeat(3,64px)}
   .ttt-cell {height:64px; width:64px}
 }
+/* A field and its action must both fit narrow launch dialogs. */
+#surface :is(.sem-panel,.sem-section,.sem-card,.sem-form,.sem-page,.sem-document,.sem-field) {min-width:0;max-width:100%}
+#surface .sem-field-input {width:100%}
+#surface table {display:block;max-width:100%;overflow:auto}
+#surface :is(th,td) {padding:.35rem .5rem;text-align:left}
+#surface .sem-doc-actions {border-top:1px solid var(--border);padding-top:.65rem}
+@media(max-width:600px) {
+  #surface .sem-form {display:grid;grid-template-columns:minmax(0,1fr)}
+  #surface :is(input,textarea,select),#command {font-size:16px}
+  #surface button,#keys button,#line button {min-height:44px}
+  #surface .sem-panel {padding:.5rem}
+  #surface .sem-doc-actions button {flex:1 1 auto}
+  #surface .sem-split {display:flex;flex-direction:column}
+  #surface .sem-split>* {width:100%!important;min-width:0}
+}
+#keys.keypad {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;max-width:32rem}
+#keys.keypad [data-key=sample] {grid-column:span 2}
+main:has(.keypad) #surface .screen-grid {font-size:min(2.2vw,16px);line-height:1.05}
+#surface.wrap-lines .plain-pre {white-space:pre-wrap;width:auto;overflow-wrap:anywhere;font-size:14px}
+.local-channels {margin-bottom:8px}
+.local-channels [aria-pressed=true] {border-color:var(--accent);color:var(--accent)}
+#surface td p {min-width:min(12rem,42vw);white-space:pre-wrap;overflow-wrap:anywhere}

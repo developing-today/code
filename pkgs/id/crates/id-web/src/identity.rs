@@ -634,6 +634,17 @@ impl IdentityStore {
 // Helper Functions
 // =============================================================================
 
+/// Map a server-authenticated web client ID to its stable note-policy
+/// principal. This pseudoprincipal is not a signing key; it lets note
+/// grants distinguish web identities without treating the server signing
+/// key as the caller's authority.
+pub(crate) fn note_author_key_for_client(client_id: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"id-web:note-principal:v1\0");
+    hasher.update(client_id.as_bytes());
+    hasher.finalize().into()
+}
+
 /// Generate a random client ID (16 hex-encoded random bytes = 32 hex chars).
 fn generate_client_id() -> String {
     let mut bytes = [0u8; 16];

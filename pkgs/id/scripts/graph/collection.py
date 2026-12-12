@@ -17,7 +17,10 @@ MAGIC_V2 = b"id.graph-pack/v2\n"
 
 
 def pack_magic(objects):
-    if any(o["kind"] == "property" or "undirected" in o for o in objects.values()):
+    if not isinstance(objects, dict) or not all(
+            isinstance(o, dict) for o in objects.values()):
+        raise ValueError("expected an object inventory")
+    if any(o.get("kind") == "property" or "undirected" in o for o in objects.values()):
         return MAGIC_V2
     return MAGIC
 
@@ -48,17 +51,24 @@ def _reject_constant(name):
 
 
 def decode(data):
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique,
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise ValueError("expected encoded JSON bytes")
+    return json.loads(bytes(data).decode("utf-8"), object_pairs_hook=unique,
                       parse_constant=_reject_constant, parse_float=_finite_float)
 
 
 def encode(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
-                      separators=(",", ":")).encode("utf-8")
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                          separators=(",", ":")).encode("utf-8")
+    except (TypeError, UnicodeEncodeError) as error:
+        raise ValueError("expected a JSON-encodable value") from error
 
 
 def cid(data):
-    return PREFIX + blake3(data).hexdigest()
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise ValueError("expected content bytes")
+    return PREFIX + blake3(bytes(data)).hexdigest()
 
 
 def digest(key):
@@ -82,6 +92,15 @@ def _sources(sources):
 def _require_bool(value, name):
     if type(value) is not bool:
         raise ValueError(name + " must be a boolean")
+
+
+def _require_path(value, name):
+    if not isinstance(value, (str, os.PathLike)):
+        raise ValueError(name + " must be a path")
+    text = os.fspath(value)
+    if not isinstance(text, str) or not text or "\0" in text:
+        raise ValueError(name + " must be a non-empty path")
+    return Path(text)
 
 
 def validate(obj):
@@ -128,6 +147,8 @@ def validate(obj):
 
 
 def inventory(objects):
+    if not isinstance(objects, dict):
+        raise ValueError("expected an object inventory")
     sizes = {}
     for key, obj in objects.items():
         if validate(obj) != key:
@@ -144,11 +165,21 @@ def inventory(objects):
 
 
 def copy_exact(src, dst, size):
+    if type(size) is not int or size < 0:
+        raise ValueError("bad size")
+    if not callable(getattr(src, "read", None)):
+        raise ValueError("expected a readable content stream")
+    if dst is not None and not callable(getattr(dst, "write", None)):
+        raise ValueError("expected a writable content stream")
     hasher = blake3()
     while size:
         block = src.read(min(size, CHUNK))
+        if not isinstance(block, (bytes, bytearray, memoryview)):
+            raise ValueError("expected bytes from content stream")
         if not block:
             raise ValueError("truncated content")
+        if len(block) > size:
+            raise ValueError("content stream returned more than requested")
         hasher.update(block)
         if dst is not None:
             dst.write(block)
@@ -158,15 +189,16 @@ def copy_exact(src, dst, size):
 
 class Collection:
     def __init__(self, root, inline=4096):
-        if not 0 <= inline <= MAX_INLINE:
+        if type(inline) is not int or not 0 <= inline <= MAX_INLINE:
             raise ValueError("inline threshold must be 0..1048576 bytes")
+        root = _require_path(root, "root")
         self.inline = inline
         # parents=True applies the requested mode only to the last component.
         # SQLite holds annotation text and inline bytes in the collection root.
-        Path(root).mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.bucket = Path(root) / "blobs"
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.bucket = root / "blobs"
         self.bucket.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.db = sqlite3.connect(Path(root) / "graph.sqlite3")
+        self.db = sqlite3.connect(root / "graph.sqlite3")
         # Expression indexes backfill on first open, including legacy databases.
         # SQLite maintains them transactionally even for older writers. Cast the
         # stored UTF-8 BLOB explicitly rather than relying on JSON BLOB coercion.
@@ -215,7 +247,12 @@ class Collection:
             return self.insert(obj)
 
     def check_sizes(self, sizes):
+        if not isinstance(sizes, dict):
+            raise ValueError("expected a mapping of content hashes to sizes")
         for key, size in sizes.items():
+            digest(key)
+            if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
+                raise ValueError("bad size")
             conflict = self.db.execute("""
                 SELECT 1 FROM objects
                 WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
@@ -234,6 +271,8 @@ class Collection:
 
     def link(self, subject, relation, target, note="", *, undirected=False):
         _require_bool(undirected, "undirected")
+        digest(subject)
+        digest(target)
         with self.db:
             for key in (subject, target):
                 if not self.db.execute("SELECT 1 FROM objects WHERE id=?", (key,)).fetchone():
@@ -246,8 +285,13 @@ class Collection:
             return self.insert(obj)
 
     def stage(self, stream, size, tmp, expected=None):
-        if not 0 <= size <= MAX_PAYLOAD:
+        if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
             raise ValueError("payload too large")
+        if not callable(getattr(stream, "read", None)):
+            raise ValueError("expected a readable content stream")
+        if expected is not None:
+            digest(expected)
+        tmp = _require_path(tmp, "tmp")
         with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
             key = copy_exact(stream, out, size)
         if expected is not None and key != expected:
@@ -255,7 +299,11 @@ class Collection:
         return key, Path(out.name)
 
     def publish(self, staged):
+        if not isinstance(staged, dict):
+            raise ValueError("expected a mapping of content hashes to staged paths")
         for key, path in staged.items():
+            digest(key)
+            path = _require_path(path, "staged path")
             data = None
             if path.stat().st_size <= self.inline:
                 data = path.read_bytes()
@@ -266,7 +314,7 @@ class Collection:
     def add(self, path, name=None, sources=(), fmt="bytes", expected=None):
         """Attach a file, or hydrate an existing reference with exact bytes."""
         sources = _sources(sources)
-        path = Path(path)
+        path = _require_path(path, "path")
         with tempfile.TemporaryDirectory(dir=self.bucket) as tmp, path.open("rb") as src:
             size = os.fstat(src.fileno()).st_size
             key, staged = self.stage(src, size, tmp, expected)
@@ -281,20 +329,33 @@ class Collection:
                 """, (expected,)).fetchone():
                     raise ValueError("unknown reference")
                 self.check_sizes({key: size})
+                obj = None
+                if expected is None:
+                    obj = dict(kind="file", hash=key, size=size,
+                               label=name or path.name, sources=sources, format=fmt)
+                    # Validate before publish: the bucket replace does not
+                    # roll back with the transaction, so a rejected add
+                    # would otherwise leave an orphan payload (#23408).
+                    validate(obj)
                 self.publish({key: staged})
                 if expected is not None:
                     return key
-                return self.insert(dict(kind="file", hash=key, size=size, label=name or path.name,
-                                        sources=sources, format=fmt))
+                return self.insert(obj)
 
     def placement(self, key):
+        digest(key)
         row = self.db.execute("SELECT data IS NULL FROM cache WHERE hash=?", (key,)).fetchone()
         if not row or (row[0] and not (self.bucket / digest(key)).is_file()):
             return "missing"
         return "bucket" if row[0] else "inline"
 
     def write_content(self, obj, dst):
-        key = obj["hash"]
+        if not isinstance(obj, dict):
+            raise ValueError("expected a file descriptor")
+        key = obj.get("hash")
+        digest(key)
+        if type(obj.get("size")) is not int or not 0 <= obj["size"] <= MAX_PAYLOAD:
+            raise ValueError("bad size")
         row = self.db.execute("SELECT data FROM cache WHERE hash=?", (key,)).fetchone()
         if not row:
             raise ValueError("missing content " + key)
@@ -304,6 +365,9 @@ class Collection:
                 raise ValueError("corrupt cache " + key)
 
     def read(self, obj):
+        if not isinstance(obj, dict) or type(obj.get("size")) is not int \
+                or not 0 <= obj["size"] <= MAX_PAYLOAD:
+            raise ValueError("expected a file descriptor with a valid size")
         if obj["size"] > MAX_INLINE:
             raise ValueError("projection limited to 1 MiB per document")
         data = io.BytesIO()
@@ -323,6 +387,8 @@ class Collection:
     def pack(self, path, full=False, only=None, requested=None):
         """One canonical header, followed by unique raw payloads in hash order."""
         _require_bool(full, "full")
+        if only is not None and requested is not None:
+            raise ValueError("expected only one of only and requested")
         objects = self.objects()
         if only is not None or requested is not None:
             hashes = [only] if only is not None else requested
@@ -346,7 +412,7 @@ class Collection:
         return len(objects)
 
     def unpack(self, path):
-        with Path(path).open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
+        with _require_path(path, "path").open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
             magic = src.read(len(MAGIC))
             if magic not in (MAGIC, MAGIC_V2):
                 raise ValueError("unknown graph pack")
@@ -383,7 +449,7 @@ class Collection:
 @contextmanager
 def exclusive_output(path):
     """Publish only completed exports, without replacing an existing file."""
-    path = Path(path)
+    path = _require_path(path, "path")
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
             yield out
