@@ -48,6 +48,10 @@ def _bundle_path(path):
     text = os.fspath(path)
     if not isinstance(text, str) or not text or "\0" in text:
         raise ValueError("expected a non-empty bundle path")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a non-empty bundle path") from None
     return Path(text)
 
 
