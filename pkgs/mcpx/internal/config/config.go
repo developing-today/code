@@ -789,6 +789,9 @@ func (r *Resolved) PoolID() string {
 		write(k, v)
 	}
 	write(string(r.Sharing), string(r.Scope))
+	// Direct and supervised stdio have different process ownership and
+	// handoff semantics. Hash the effective value, not Extras' tri-state.
+	write(strconv.FormatBool(r.Mcpx.SupervisedEnabled()))
 	write(strconv.Itoa(r.Max), strconv.Itoa(r.Min))
 	write(r.IdleTimeout.String(), r.CallTimeout.String(), r.StartTimeout.String())
 	return hex.EncodeToString(h.Sum(nil))[:16]

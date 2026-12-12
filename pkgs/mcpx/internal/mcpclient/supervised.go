@@ -84,6 +84,11 @@ const DefaultUnattachedBuffer = 1 << 20
 // the attached daemon (see AttachedWriteTimeout).
 const DefaultAttachedWriteTimeout = 5 * time.Second
 
+// DefaultAttachedStdinWriteTimeout bounds writes into a child that stops
+// reading. Expiry releases the attachment but requires an explicit restart
+// before reuse, because the child may already have consumed a partial frame.
+const DefaultAttachedStdinWriteTimeout = 5 * time.Second
+
 // AttachedWriteTimeout bounds every write to the attached daemon's
 // connection. A daemon that stops reading must not wedge the supervisor:
 // once the socket buffer fills, an unbounded write would block the
@@ -406,6 +411,11 @@ type supervisor struct {
 	attached     *connWriter
 	attachedEver bool
 	reported     bool
+	// A closed stdout connection may release attached before the stdin
+	// copier notices it. Never allow a new attachment or restart to race
+	// that copier's writes into the same child pipe.
+	stdinPumping bool
+	stdinDirty   bool
 	// generation increments on every supervisor-side child restart
 	// (#9963): the per-child watcher goroutines capture their
 	// generation and a stale generation's finishWhenDone returns
@@ -818,9 +828,15 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	if s.attached != nil {
+	if s.attached != nil || s.stdinPumping {
 		s.mu.Unlock()
 		_ = writeReply(conn, supervisorReply{Error: "already attached"})
+		_ = conn.Close()
+		return
+	}
+	if s.stdinDirty {
+		s.mu.Unlock()
+		_ = writeReply(conn, supervisorReply{Error: "child stdin stream contaminated; explicit supervisor restart required"})
 		_ = conn.Close()
 		return
 	}
@@ -858,10 +874,14 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		s.reported = true
 	}
 	stdin := s.stdin
+	s.stdinPumping = reply.ChildState != "exited"
 	s.mu.Unlock()
 	werr := w.flushLocked(reply, buffered)
 	w.mu.Unlock()
 	if werr != nil {
+		s.mu.Lock()
+		s.stdinPumping = false // No stdin copier was started.
+		s.mu.Unlock()
 		s.detach(w)
 		return
 	}
@@ -876,14 +896,44 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 		s.detach(w)
 		return
 	}
-	go func() {
-		_, _ = io.Copy(stdin, r)
-		// The daemon detached (clean close or death). The child's
-		// stdin stays open: EOF there is a lifecycle signal a
-		// supervised child must not see just because a daemon left.
-		s.detach(w)
-	}()
+	go s.pumpStdin(w, r, stdin, DefaultAttachedStdinWriteTimeout)
 }
+
+// deadlineStdinWriter prevents a child that stops reading from holding the
+// attachment slot forever, even after the daemon closes its socket. A wrapper
+// also prevents io.Copy's *os.File fast path from bypassing the deadline.
+// Do not close the pipe to cancel a write: EOF is a child lifecycle signal.
+type deadlineStdinWriter struct {
+	stdin   *os.File
+	timeout time.Duration
+}
+
+func (w deadlineStdinWriter) Write(p []byte) (int, error) {
+	if err := w.stdin.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+		return 0, err // Fail closed on a pipe without deadline support.
+	}
+	return w.stdin.Write(p)
+}
+
+func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeout time.Duration) {
+	_, err := io.Copy(deadlineStdinWriter{stdin: stdin, timeout: timeout}, r)
+	_ = stdin.SetWriteDeadline(time.Time{})
+	s.mu.Lock()
+	// On failure an arbitrary prefix may already be in the child pipe. A
+	// new daemon must not append to it. Only restartChild clears this bit.
+	if err != nil {
+		s.stdinDirty = true
+	}
+	s.stdinPumping = false
+	s.mu.Unlock()
+	s.detach(w)
+}
+
+// This is deliberately not a frame/JSON-RPC attachment boundary yet (#24503):
+// a successful byte copy can still end on a partial frame, and stdout replay
+// can carry old responses or server request IDs across attachments. The dirty
+// guard above only establishes safety after a failed stdin copy; clean raw
+// stream reuse still needs frame and request/response generation isolation.
 
 // handleTerminate answers a terminate handshake (#9963): it refuses
 // while a daemon is attached (that supervisor is in use, not an
@@ -894,7 +944,7 @@ func (s *supervisor) handleAttach(conn net.Conn) {
 // it to supervisors no configured server maps to.
 func (s *supervisor) handleTerminate(conn net.Conn) {
 	s.mu.Lock()
-	attached := s.attached != nil
+	attached := s.attached != nil || s.stdinPumping
 	pid := 0
 	if s.child != nil && s.child.Process != nil {
 		pid = s.child.Process.Pid
@@ -960,7 +1010,7 @@ func (s *supervisor) restartChild() error {
 		s.mu.Unlock()
 		return errors.New("supervisor closing")
 	}
-	if s.attached != nil {
+	if s.attached != nil || s.stdinPumping {
 		s.mu.Unlock()
 		return errors.New("already attached")
 	}
@@ -1014,6 +1064,9 @@ func (s *supervisor) restartChild() error {
 		_ = oldStderrR.Close()
 	}
 	s.buf.Drain()
+	s.mu.Lock()
+	s.stdinDirty = false // Only a new child supplies a fresh stdin stream.
+	s.mu.Unlock()
 
 	// Re-check s.closing before spawning so an owner exit observed while
 	// reaping the old child aborts the restart cleanly without leaking a
