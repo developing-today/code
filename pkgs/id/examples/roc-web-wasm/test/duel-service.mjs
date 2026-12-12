@@ -69,12 +69,13 @@ function command(room, who, msg) {
   // One autocommit makes the guest state and most recent receipt indivisible.
   // An exception here must stop the process before it can answer any client.
   assert.equal(commit.run(seq, last, save, room.id).changes, 1);
+  const committedNs = process.hrtime.bigint().toString();
   Object.assign(room, { last, save, seq });
   if (seq === cut) {
-    process.send({ committed: room.id, seq });
+    process.send({ committed: room.id, seq, committedNs });
     return null; // Intentionally lose the reply. The driver will SIGKILL us.
   }
-  return { seq, state: digest(save) };
+  return { seq, state: digest(save), committedNs };
 }
 
 const server = createServer(socket => {

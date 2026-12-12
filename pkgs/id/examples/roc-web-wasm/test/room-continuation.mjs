@@ -105,7 +105,7 @@ async function trial(population) {
   const directory = await mkdtemp(join(tmpdir(), "id-duels-"));
   const database = join(directory, "rooms.sqlite");
   const rooms = [];
-  const times = { playerAckMs: [], clockAckMs: [], lostCommitMs: [], reconnectMs: [] };
+  const times = { inputCommitMs: [], playerAckMs: [], clockAckMs: [], lostCommitMs: [], reconnectMs: [] };
   const sockets = [];
   const metrics = { population, rooms: population / 2, eventsPerRoom: events, crashes: 0,
     playerCommands: 0, ticks: 0, durableUpdates: 0, idleUpdates: 0,
@@ -118,7 +118,7 @@ async function trial(population) {
     assert.ok(metrics.peakHostKiB + process.resourceUsage().maxRSS <= limits.rssKiB, "memory budget");
   }
   const watchdog = setTimeout(() => {
-    console.error("Timeout", { population, n, metrics });
+    console.error("Timeout", { lastPass, firstFailure: population, n, metrics });
     host?.kill("SIGKILL");
     process.exit(1);
   }, limits.levelMs);
@@ -154,8 +154,8 @@ async function trial(population) {
     host = fork(new URL("./duel-service.mjs", import.meta.url), [], { stdio: ["ignore", "inherit", "inherit", "ipc"] });
     exited = once(host, "exit");
     host.on("exit", (code, signal) => {
-      if (signal !== "SIGKILL") {
-        console.error("unexpected child exit", { population, n, code, signal });
+      if (signal !== "SIGKILL" || !host.killed) {
+        console.error("unexpected child exit", { lastPass, firstFailure: population, n, code, signal });
         process.exit(1);
       }
     });
@@ -165,7 +165,7 @@ async function trial(population) {
         if (m.info) return waitInfo(m.info);
         assert.equal(m.seq, n);
         assert.ok(dropped.has(m.committed));
-        dropped.get(m.committed)();
+        dropped.get(m.committed)(m.committedNs);
         dropped.delete(m.committed);
       });
     });
@@ -216,17 +216,24 @@ async function trial(population) {
         if (clock) metrics.ticks++;
         else metrics.playerCommands++;
         const sent = now();
+        // Linux monotonic clock shared by both processes on this runner.
+        const sentNs = process.hrtime.bigint();
+        let committedNs;
         if (cut) {
           const lost = new Promise(resolve => dropped.set(id, resolve));
           client.noReply(msg);
-          await lost;
+          committedNs = await lost;
           times.lostCommitMs.push(elapsed(sent));
         } else {
-          const reply = await client.call(msg);
+          const { committedNs: stamp, ...reply } = await client.call(msg);
+          committedNs = stamp;
           times[clock ? "clockAckMs" : "playerAckMs"].push(elapsed(sent));
           const state = createHash("sha256").update(rooms[id].game.snapshot()).digest("hex");
           assert.deepEqual(reply, { seq: n, state }, "room " + id + " event " + n);
         }
+        const ms = Number(BigInt(committedNs) - sentNs) / 1e6;
+        assert.ok(ms >= 0 && ms <= now() - sent);
+        if (!clock) times.inputCommitMs.push(+ms.toFixed(3));
       }));
       assert.ok(now() - round < limits.roundMs, "round latency budget");
       if (cut || n === events) {
@@ -242,9 +249,11 @@ async function trial(population) {
           await startHost(coldStart);
           // The only prior receipt permitted is a byte-equivalent retry by
           // the same seat. No new durable update or tick is allowed here.
-          await Promise.all(rooms.map(async ({ last: { client, msg } }) => {
+          await Promise.all(rooms.map(async ({ clients, last: { client, msg } }) => {
             assert.deepEqual(await client.call(msg), { seq: n, retry: true });
             if (client.role === "play") {
+              const other = clients.find(c => c.role === "play" && c !== client);
+              assert.deepEqual(await other.call(msg), { error: "conflict" });
               const key = msg.key === "x" ? "d" : "x";
               assert.deepEqual(await client.call({ ...msg, key }), { error: "conflict" });
             }
@@ -260,6 +269,7 @@ async function trial(population) {
       if (room.title === "tide-lines") assert.ok(room.wins >= 15);
       else assert.ok(room.game.records().day >= 288);
     }
+    assert.equal(times.inputCommitMs.length, metrics.playerCommands);
     assert.equal(metrics.durableUpdates, rooms.length * events);
     assert.ok(metrics.maxSnapshotBytes < 2048);
     assert.equal(times.reconnectMs.length, population * cuts.length);
