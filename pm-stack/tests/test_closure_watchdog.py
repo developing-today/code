@@ -719,24 +719,40 @@ class TimelinePaginationTests(unittest.TestCase):
     the watermark can still advance past its close on other
     issues' evidence.
 
-    Oracle: GhClient.timeline reads every page, and the close
-    event from page 2 is visible to latest_close.
+    #23235: the traversal must be cursor-based — the #18190 offset
+    walk (?page=N) 422s on a large result set, like the
+    recently-closed list (#23224), so no `page` parameter may be
+    sent at all.
+
+    Oracle: GhClient.timeline reads every page through --paginate,
+    and the close event from the later page is visible to
+    latest_close.
     """
 
     def test_timeline_reads_every_page(self):
-        pages = []
+        captured = {}
         filler = {"event": "labeled", "created_at": "2026-11-13T00:00:00Z"}
 
+        class Stdout:
+            def __init__(self, stdout):
+                self.stdout = stdout
+
         class PagingGh(wd.GhClient):
-            def api(self, path):
-                pages.append(path)
-                params = urllib.parse.parse_qs(path.split("?", 1)[1])
-                if params["page"] == ["1"]:
-                    return [dict(filler) for _ in range(100)]
-                return [close_event(BOT, "2026-11-13T03:04:00Z")]
+            def run(self, args, check=True):
+                captured["args"] = args
+                # Simulate gh --paginate concatenating two pages:
+                # 100 filler events, then the close event.
+                payload = [dict(filler) for _ in range(100)]
+                payload.append(
+                    close_event(BOT, "2026-11-13T03:04:00Z")
+                )
+                return Stdout(json.dumps(payload))
 
         events = PagingGh().timeline(REPO, 9106)
-        self.assertEqual(len(pages), 2)
+        self.assertIn("--paginate", captured["args"])
+        path = captured["args"][-1]
+        params = urllib.parse.parse_qs(path.split("?", 1)[1])
+        self.assertNotIn("page", params)
         self.assertEqual(len(events), 101)
         close = wd.latest_close(events)
         self.assertIsNotNone(close)

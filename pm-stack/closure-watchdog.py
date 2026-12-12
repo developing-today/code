@@ -249,7 +249,7 @@ class GhClient:
         return [i for i in issues if "pull_request" not in i]
 
     def timeline(self, repo, number):
-        # Paginate through every page (#18190): the timeline is
+        # Read through every page (#18190): the timeline is
         # chronological, so page 1 alone holds the OLDEST events —
         # on an issue with more than 100 timeline events the close
         # event (and the cross-references around it) sits on a later
@@ -257,21 +257,21 @@ class GhClient:
         # was silently skipped as unexaminable while the watermark
         # still advanced past its close on other issues' evidence —
         # the watermark must only advance past closes actually
-        # examined. Same page-composition defect class as the
-        # recently-closed list above, one level down.
-        events = []
-        page = 1
-        while True:
-            batch = (
-                self.api(
-                    f"repos/{repo}/issues/{number}/timeline?per_page=100&page={page}"
-                )
-                or []
+        # examined.
+        # Cursor pagination, not offset pagination (#23235): the
+        # #18190 fix walked ?page=1, 2, ... and the same walk 422s
+        # on a large result set ("Pagination with the page
+        # parameter is not supported for large datasets, please use
+        # cursor based pagination") — proven live for the
+        # recently-closed list at page=100 (#23224). api_paginated
+        # follows the Link rel="next" cursor, so no `page`
+        # parameter is sent.
+        return (
+            self.api_paginated(
+                f"repos/{repo}/issues/{number}/timeline?per_page=100"
             )
-            events.extend(batch)
-            if len(batch) < 100:
-                return events
-            page += 1
+            or []
+        )
 
     def open_sub_issue_count(self, repo, number):
         subs = self.api(f"repos/{repo}/issues/{number}/sub_issues?per_page=100") or []
