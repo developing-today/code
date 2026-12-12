@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 13,
+  "uncovered_count": 14,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -159,6 +159,14 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.scripts.board-games-two-player",
+      "paths": ["pkgs/id/scripts/test_board_games_two_player.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_board_games_two_player.py -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); run on demand via Fleet. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
     },
     {
       "id": "id.scripts.parity-generators",
