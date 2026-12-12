@@ -1273,6 +1273,7 @@
       "id": "mcpx.realsoftware.playwright-isolation",
       "paths": [
         "pkgs/mcpx/internal/e2e/real_playwright_test.go",
+        "pkgs/mcpx/internal/e2e/real_playwright_hover_test.go",
         "pkgs/mcpx/real-browser-servers.nix",
         "lib/default.nix",
         ".github/workflows/mcpx-realsoftware-nightly.yml"
