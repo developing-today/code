@@ -590,6 +590,182 @@ function harbor(scene,lines) {
   return [i,i];
 }
 
+function shells(scene,lines) {
+  const {c,t}=scene, rows=lines.slice(2,7);
+  if (rows.length!==5 || !rows.every(row=>/^(?: [.#1-9] |\[\.\]){5}$/.test(row))) return null;
+  sky(scene);
+  // Keep the beam outside the grid, clear of the spawn marker.
+  oval(c,430,60,32,32,t.light);
+  oval(c,443,51,28,28,t.sky);
+  shape(c,t.light+"44",49,106,0,61,0,121);
+  shape(c,white,25,194,39,110,61,110,76,194);
+  shape(c,"#ec5064",32,159,65,132,69,151,28,179);
+  box(c,30,95,40,20,3,ink);
+  box(c,34,99,32,12,2,gold);
+  shape(c,"#ec5064",24,95,50,75,76,95);
+  box(c,0,193,480,95,0,gradient(c,193,95,t.haze,t.floor));
+  for (let i=0;i<58;i++) {
+    const x=i*157%480, y=195+i*17%92;
+    line(c,x,y,x+9+i%18,y,2,i%3?t.rim:t.light);
+  }
+  shape(c,ink,381,190,469,190,453,212,397,212);
+  medallion(scene,0,425,159,32);
+  deck(scene,103,7,274,272);
+  const colors=[white,"#72e6ec","#f9a6c5","#d7f58a",gold,"#cab3ff","#fe906e","#feb2f1","#b1ffce"];
+  for (let j=0;j<5;j++) for (let i=0;i<5;i++) {
+    const x=136+i*52, y=39+j*52;
+    const token=rows[j].slice(3*i,3*i+3), mark=token[1];
+    box(c,x-24,y-24,48,48,t.corner,t.floor);
+    if (token==="[.]") {
+      box(c,x-24,y-24,48,48,t.corner,t.light);
+      box(c,x-21,y-21,42,42,t.corner,ink);
+      star(c,x,y,15,t.light);
+    } else if (mark==="#") {
+      shape(c,t.rim,x-20,y+6,x-11,y-15,x+7,y-18,x+20,y+1,x+12,y+15,x-8,y+18);
+      shape(c,t.sky,x-20,y+6,x-6,y,x+20,y+1,x+12,y+15,x-8,y+18);
+      label(c,"#",x,y,21);
+    } else if (mark!==".") {
+      const color=colors[Number(mark)-1];
+      shape(c,color,x-20,y-4,x+20,y-4,x+8,y+18,x-8,y+18);
+      for (let l=-2;l<=2;l++) oval(c,x+6*l,y-11+l*l*1.8,8,8,color);
+      for (let l=-2;l<=2;l++) line(c,x,y+16,x+7*l,y-15+l*l*2,1,ink+"55");
+      oval(c,x,y,12,12,color);
+      label(c,mark,x,y+1,22,ink);
+    }
+  }
+  return [2,6];
+}
+
+function monster(c,x,y,ogre) {
+  const color=ogre?"#ffad4f":"#93ef68";
+  for (const d of [-1,1]) {
+    if (ogre) shape(c,white,x+4*d,y-6,x+13*d,y-14,x+11*d,y-2);
+    else shape(c,color,x+6*d,y-5,x+15*d,y-9,x+11*d,y+2,x+3*d,y+4);
+  }
+  box(c,x-11,y-8,22,20,ogre?5:10,color);
+  for (const d of [-1,1]) {
+    line(c,x+3*d,y,x+7*d,y-3,3,ink);
+    if (ogre) shape(c,white,x+4*d,y+9,x+7*d,y+3,x+8*d,y+9);
+  }
+  line(c,x-3,y+6,x+3,y+6,2,ink);
+}
+
+function cavern(scene,lines) {
+  const {c,t}=scene, rows=lines.slice(3,12);
+  if (rows.length!==9 || !rows.every(row=>/^[#.@$k>!*gO~]{13}$/.test(row))) return null;
+  sky(scene);
+  deck(scene,6,4,468,277);
+  for (let j=0;j<9;j++) for (let i=0;i<13;i++) {
+    const x=30+35*i, y=23+30*j;
+    switch (rows[j][i]) {
+      case "#":
+        tintTile(scene,x,y,35,30);
+        line(c,x-1,y-11,x-1,y-1,2,t.sky);
+        line(c,x-15,y-1,x+15,y-1,2,t.sky);
+        line(c,x+9,y-1,x+9,y+10,2,t.sky);
+        break;
+      case "~":
+        box(c,x-17.5,y-15,35,30,0,"#185789");
+        for (let k=-1;k<=1;k++) {
+          const v=y+k*8;
+          for (const d of [-1,1]) line(c,x,v-2,x+d*10,v+2,2,"#77def7");
+        }
+        break;
+      case ".": oval(c,x,y,1.5,1.5,t.rim+"aa"); break;
+      case "@": medallion(scene,0,x,y,14); break;
+      case "g": case "O": monster(c,x,y,rows[j][i]==="O"); break;
+      case "$":
+        oval(c,x,y+2,11,11,"#dc6c33");
+        oval(c,x,y,11,11,gold);
+        label(c,"$",x,y,16,ink);
+        break;
+      case "k":
+        oval(c,x-5,y-5,7,7,gold);
+        oval(c,x-5,y-5,3,3,t.sky);
+        line(c,x-2,y-2,x+11,y+11,4,gold);
+        for (const n of [5,10]) line(c,x+n,y+n,x+n+4,y+n-4,3,gold);
+        break;
+      case ">":
+        for (let n=0;n<3;n++) box(c,x-14+n*4,y+8-n*8,26-n*4,6,1,gold);
+        label(c,">",x+2,y,23,ink);
+        break;
+      case "!":
+        box(c,x-4,y-12,8,10,2,white);
+        oval(c,x,y+3,10,9,"#ff4877");
+        label(c,"!",x,y+3,14,white);
+        break;
+      case "*":
+        for (const [u,v] of [[0,13],[11,6],[11,-6]]) {
+          line(c,x-u,y-v,x+u,y+v,3,"#5ee9ff");
+        }
+        star(c,x,y,8,white);
+        break;
+    }
+  }
+  return [3,11];
+}
+
+function lanes(scene,lines) {
+  const {c,t}=scene, rows=lines.slice(1,10);
+  if (rows.length!==9 || !rows.every(row=>/^\|[ O.+!@]{13}\|$/.test(row))) return null;
+  const player=Number(/P([1-4])/i.exec(lines[0])?.[1] || 1)-1;
+  sky(scene);
+  for (const x of [49,431]) {
+    line(c,x,0,x,61,3,t.rim);
+    for (const n of [40,30,23]) oval(c,x,61,n,n+6,n===23?gold:t.rim+"44");
+    for (const d of [-1,1]) {
+      box(c,x-13,57+26*d,26,8,4,t.floor);
+      line(c,x+d*6,39,x+d*6,83,2,"#db7932");
+    }
+    star(c,x,61,10,white);
+    line(c,x,91,x,111,3,t.rim);
+    shape(c,"#fa6f69",x,105,x+7,127,x-7,127);
+  }
+  // Project Roc's exact track, including the last visible point on a
+  // hooked throw. Never recalculate the roll from the player's aim.
+  const laneX=(i,y)=>240+(i-7)*(15+0.051*y);
+  for (const side of [-1,1]) {
+    for (const [n,color] of [[7.7,t.rim],[7.52,ink],[7.25,t.floor]]) {
+      shape(c,color,240,0,laneX(7+n*side,0),0,laneX(7+n*side,288),288,240,288);
+    }
+  }
+  for (let i=1;i<=13;i++) {
+    const a=i-0.5,b=i+0.5;
+    shape(c,i%2?"#d08f57":"#dfa766",laneX(a,0),0,laneX(b,0),0,
+      laneX(b,288),288,laneX(a,288),288);
+    for (const y of [i*41%83,97+i*19%145]) {
+      line(c,laneX(a,y),y,laneX(b,y),y,1,"#a7684488");
+    }
+    line(c,laneX(i,216),216,laneX(i,223),223,2,ink);
+  }
+  let last;
+  for (let j=0;j<9;j++) for (let i=0;i<15;i++) {
+    const y=22+j*29, x=laneX(i,y), tile=rows[j][i];
+    if (tile==="O") {
+      oval(c,x,y+11,10,4,"#57263388");
+      oval(c,x,y+4,8,10,white);
+      oval(c,x,y-9,5,6,white);
+      box(c,x-4,y-9,8,10,1,white);
+      line(c,x-4,y-4,x+4,y-4,3,"#dc3151");
+      oval(c,x+3,y+5,2,5,"#ebd9cc");
+    } else if (tile===".") {
+      oval(c,x,y+7,7,4,"#875036");
+    } else if ("+!@".includes(tile)) {
+      if (last) line(c,...last,x,y,3,t.sky);
+      last=[x,y];
+      if (tile==="@") medallion(scene,player,x,y,23);
+      else if (tile==="!") {
+        oval(c,x,y,12,12,"#c22448");
+        label(c,"!",x,y,18);
+      } else {
+        oval(c,x,y,8,8,t.sky);
+        star(c,x,y,6,t.light);
+      }
+    }
+  }
+  return [1,9];
+}
+
 export function draw(c,id,lines,style) {
   const t=Object.hasOwn(themes,style?.tiles)?themes[style.tiles]:themes.dusk;
   const avatars=animals.map((fallback,i)=>{
@@ -598,6 +774,9 @@ export function draw(c,id,lines,style) {
   });
   const scene={c,t,avatars};
   switch (id) {
+    case "tide-merge": return shells(scene,lines);
+    case "rune-caverns": return cavern(scene,lines);
+    case "lantern-lanes": return lanes(scene,lines);
     case "quarry-four":
     case "compass-flip":
     case "citadel-race": return boards(scene,id,lines);

@@ -334,7 +334,8 @@ expect payout([9, 6, 3], [0, 12], 24, 4) == 20 and payout([9, 7], [11, 7], 24, 2
 expect payout([9, 10, 11], [12, 7, 6], 24, 2) == 22 and payout([9, 5], [12, 7, 6], 24, 2) == 26
 expect payout([9, 5], [12, 7], 24, 2) == 22 and payout([9, 8], [12, 7], 24, 4) == 28
 expect policy([6, 5], 9, 1) == "z" and policy([6, 5], 9, 2) == "x"
-expect policy([6, 5], 4, 3) == "z" and policy([5, 4], 6, 3) == "d" and policy([0, 6], 6, 3) == "x"
+expect policy([6, 5], 4, 3) == "z" and policy([5, 4], 6, 3) == "d" and policy([0, 6], 6, 3) == "z"
+expect policy([0, 6], 8, 3) == "x" and policy([0, 5], 6, 3) == "x"
 expect {
     partial = { ..init(1), live: Bool.True, hands: [[0, 12], [1, 2], [3, 4], [5, 6]], deck: [7, 8], dealer: [0, 5] }
     second = advance(partial, 0)

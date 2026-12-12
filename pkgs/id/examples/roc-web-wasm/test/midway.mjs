@@ -15,7 +15,7 @@ const bends = Array.from({length:32}, (_, i) =>
 import { midway } from "../web/midway.mjs";
 const routes = [
   ["tide-merge","aawwwaaxaw","won",{p1:771,slides:9}],
-  ["rune-caverns","d".repeat(10)+"s".repeat(6)+"a".repeat(10)+"s".repeat(6),"won",{seat:1}],
+  ["rune-caverns","d".repeat(10)+"s".repeat(6)+"a".repeat(10)+"s".repeat(6),"won",{seat:1,p1:474}],
   ["burrow-bell","d".repeat(10)+"s".repeat(8)+"a".repeat(10)+"w".repeat(8),"won",{p1:441}],
   ["volt-vault","ddwdddddxdddwddddd"+"dddwddddxddwdddddd"+"dwddddddxdddwddddd","won",{p1:776}],
   ["comet-rally","awxdwxdwxawxawxdwx","won",{p1:730}],

@@ -36,6 +36,10 @@ const grid=["TEST   B to play","1 human + 3 CPU  Normal",
 const table=["EUCHRE","Hand 1  Tricks 0-0","Dealer P4   Up JC   Trump S",
   "P1 called","","Table 1:9H 2:TH","Hand [AS] TD  KC  QH  JD ","P3   a/d card   x play"];
 const samples=[
+  ["tide-merge",["T","Score 0"," . [.] 1  2  # "," 3  4  5  6  . ",...Array(3).fill(" . ".repeat(5))],[2,6]],
+  ["rune-caverns",["C","Stats","Inventory","#.@$k>!*gO~.#",...Array(8).fill("#".repeat(13))],[3,11]],
+  ["lantern-lanes",["LANTERN LANES  P1  1/10","|O   .   O   .|","|  O   O   O  |","|    O   O    |",
+    "|      O      |","|!            |","|  +          |","|    +        |","|      +      |","|        @    |"],[1,9]],
   ...["quarry-four","compass-flip","citadel-race"].map(id=>[id,grid,[2,8]]),
   ["burrow-bell",["B",...Array(9).fill("@ . H * + ! o # : . .")],[1,9]],
   ["volt-vault",["V","@#*!oH~+".padEnd(18),...Array(6).fill(" ".repeat(18))],[1,7]],
@@ -99,4 +103,23 @@ test("oracle: pass screens paint no faces from earlier hands",()=>{
   assert.deepEqual(draw(out.c,"harbor-auction",["H",scores,"All cargo auctioned","Hand  empty"]),[3,3]);
   assert.deepEqual(draw(out.c,"summit-bluff",["S",scores,"Bid  none","Cup  hidden","Raise  -"]),[2,4]);
   assert.equal(draw(out.c,"unknown",[]),null);
+});
+
+test("oracle: bowling uses the throwing seat and preserves a gutter warning",()=>{
+  const [,lines]=samples.find(([id])=>id==="lantern-lanes");
+  const out=recorder();
+  const next=["LANTERN LANES  P3  1/10",...lines.slice(1)];
+  assert.deepEqual(draw(out.c,"lantern-lanes",next),[1,9]);
+  assert.ok(out.colors.has("#79d3fc"),"seat 3 uses the cat");
+  assert.ok(!out.colors.has("#ff883b"));
+  assert.ok(out.labels.includes("!"));
+});
+
+test("oracle: illustration keeps rank values and refuses an unknown cave tile",()=>{
+  const [,shells]=samples.find(([id])=>id==="tide-merge");
+  const [,cave]=samples.find(([id])=>id==="rune-caverns");
+  const out=recorder();
+  draw(out.c,"tide-merge",shells);
+  assert.deepEqual(out.labels,["1","2","#","3","4","5","6"]);
+  assert.equal(draw(out.c,"rune-caverns",cave.map(s=>s.replace("@","?"))),null);
 });
