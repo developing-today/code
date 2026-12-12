@@ -36,3 +36,14 @@ This app follows ID's unpacked local-service convention. Its browser interface b
 The date-sensitive city comparison and calendar hand-off follow [timeanddate's Meeting Planner](https://www.timeanddate.com/worldclock/meeting-help.html). Zone transitions come from the [IANA Time Zone Database](https://www.iana.org/time-zones); the export uses [RFC 5545](https://www.rfc-editor.org/rfc/rfc5545). Existing ID personal and shared calendar apps handle event storage and free/busy publication under [#21552](https://github.com/developing-today/code/issues/21552).
 
 From `pkgs/id/e2e`, after installing the locked Bun dependencies and Chromium, run `bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts` on Fleet. The verifier starts the real loopback service, uses Chromium controls, downloads its event, and compares it with output from the actual CLI. It checks the US/UK DST divergence, a skipped time, both repeated-hour choices and a previous-day rollover. The suite also checks that the browser and CLI show the same typed-date draft, that closing the browser draft leaves the source fixture unchanged, and that both entry points refuse expired selections (#22595). The cancel link does not revoke a portable selection. [Tracking issue #22574](https://github.com/developing-today/code/issues/22574)
+
+### Choose a local date destination
+
+By default, date handoffs open the Meeting Planner draft in the selected local
+time zone. Launch `python3 planner.py serve --date-destinations both` to offer
+that draft and a separate UTC draft. In the terminal, pass
+`--date-destinations both` to `review` or `draft`, then choose with
+`--recipient meeting-planner` or `--recipient meeting-planner-utc`. Use
+`--date-destinations none` to keep only the portable date export, or `utc`
+to enable only the UTC draft. These are built-in local destinations, not
+connected calendars. Choosing one never writes a calendar event.
