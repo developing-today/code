@@ -1,0 +1,30 @@
+{
+  "checked_at": "2026-12-12T01:45:40Z",
+  "source": "local validation of fleet gh api captures and post-write label readbacks",
+  "packet_prs": 26,
+  "unique_pr_ids": 26,
+  "missing_ids": [],
+  "extra_ids": [],
+  "duplicate_ids": [],
+  "changed_file_count_checks": "26/26 matched PR metadata",
+  "pr_conversation_comment_count_checks": "26/26 matched PR metadata",
+  "inline_review_comment_count_checks": "26/26 matched PR metadata",
+  "linked_issue_comment_count_checks": "13/13 issue records matched issue metadata",
+  "outcome_label_readbacks": "26/26 PRs have exactly one audit:* label matching the ledger",
+  "tracker_ledger_readback": {
+    "issue": 13879,
+    "comment_id": 7641548138,
+    "rows": 26,
+    "unique_pr_ids": 26,
+    "matched_packet_ids": true,
+    "link": "https://github.com/developing-today/code/issues/13879#issuecomment-7641548138"
+  },
+  "outcome_distribution": {
+    "audit:complete": 9,
+    "audit:no-issue": 10,
+    "audit:completed-later": 5,
+    "audit:partial": 2,
+    "audit:gap-filed": 0,
+    "audit:bug-filed": 0
+  }
+}
