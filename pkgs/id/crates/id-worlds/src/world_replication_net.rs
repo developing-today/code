@@ -1132,22 +1132,20 @@ mod tests {
             .unwrap();
         let writer = serve_writer(WorldService::new(world, Some("test-admin".to_owned()))).await;
         let (participant, _) = writer.world.issue("ann", WorldScopes::GUEST).await.unwrap();
-        let mut events = writer.world.subscribe();
         writer.world.presence(participant.id, true).await;
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                let event = events.recv().await.unwrap();
-                if matches!(
-                    event.kind,
-                    WorldEventKind::System { ref event }
-                        if event == &crate::world::presence_event(participant.id, "ann", true)
-                ) {
-                    break;
-                }
-            }
-        })
-        .await
-        .expect("the participant join must be committed before the initial sync");
+        // ReplicationFeed is queued after Presence on the same serial actor.
+        // Its snapshot is the durability barrier; host system events are not
+        // broadcast on the participant-only event subscription channel.
+        let (_, joined_source, _) = writer.world.replication_feed().await.unwrap();
+        let joined_snapshot = joined_source.read().unwrap();
+        assert!(
+            parse_replica_journal(&joined_snapshot.bytes, "lobby")
+                .unwrap()
+                .iter()
+                .any(|entry| matches!(entry, JournalEntry::System { event }
+                if matches!(&event.kind, WorldEventKind::System { event }
+                    if event == &crate::world::presence_event(participant.id, "ann", true))))
+        );
 
         let signing_key = SigningKey::from_bytes(&[7; 32]);
         let source = *signing_key.verifying_key().as_bytes();
@@ -1238,6 +1236,119 @@ mod tests {
         assert_eq!(receiver.read_journal().unwrap(), recovered_journal);
 
         drop(receiver);
+        stop_writer(writer).await;
+        client_endpoint.close().await;
+    }
+
+    // Oracle: #24393's record-parity acceptance — Territory's online record
+    // is true at the initial verified cursor, then false on both writer and
+    // replica after a participant-present crash/restart and signed resync.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn writer_restart_preserves_presence_record_parity_at_verified_cursor() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::writer_restart_preserves_presence_record_parity_at_verified_cursor",
+        ) {
+            return;
+        }
+        let writer_dir = TempDir::new().unwrap();
+        let (service, _) = open_world(
+            writer_dir.path(),
+            "lobby",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, Some("test-admin".to_owned())),
+        )
+        .await
+        .unwrap();
+        let wasm = include_bytes!("../../../examples/territory/territory.wasm").to_vec();
+        let hash = crate::world_session::module_hash(&wasm);
+        service
+            .install_wasm(Some("test-admin"), wasm, 7, &hash)
+            .await
+            .unwrap();
+        service
+            .world()
+            .update_caps(vec!["players".to_owned()], vec![])
+            .await
+            .unwrap();
+        let writer = serve_writer(service).await;
+        let (participant, _) = writer.world.issue("ann", WorldScopes::GUEST).await.unwrap();
+        writer.world.presence(participant.id, true).await;
+        let _ = writer.world.replication_feed().await.unwrap();
+        let (_, online_records) = writer.world.records();
+        assert_eq!(
+            online_records["seats"][0]["online"],
+            serde_json::json!(true)
+        );
+
+        let source = SigningKey::from_bytes(&[7; 32]).verifying_key().to_bytes();
+        let client_endpoint = endpoint().await;
+        let replica_dir = TempDir::new().unwrap();
+        let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
+        let initial_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        let (replica, report, cursor) = crate::world_store::open_replica(
+            replica_dir.path(),
+            "lobby",
+            source,
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.program_error, None);
+        assert_eq!(cursor.entries, initial_cursor.ordinal);
+        assert_eq!(*replica.world().records().1, *online_records);
+        replica.world().shutdown().await.unwrap();
+        drop(replica);
+        stop_writer(writer).await;
+
+        let writer = start_writer(writer_dir.path()).await;
+        let (_, offline_records) = writer.world.records();
+        assert_eq!(
+            offline_records["seats"][0]["online"],
+            serde_json::json!(false)
+        );
+        let recovered_cursor = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert!(recovered_cursor.ordinal > initial_cursor.ordinal);
+        let (replica, report, cursor) = crate::world_store::open_replica(
+            replica_dir.path(),
+            "lobby",
+            source,
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(report.program_error, None);
+        assert_eq!(cursor.entries, recovered_cursor.ordinal);
+        assert_eq!(*replica.world().records().1, *offline_records);
+        assert_eq!(receiver.committed_cursor(), Some(recovered_cursor));
+        assert_eq!(
+            std::fs::read(writer_dir.path().join("journal.jsonl")).unwrap(),
+            receiver.read_journal().unwrap(),
+            "writer and replica records must be derived from the same verified journal",
+        );
+        replica.world().shutdown().await.unwrap();
+        drop(replica);
         stop_writer(writer).await;
         client_endpoint.close().await;
     }

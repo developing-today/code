@@ -39,11 +39,15 @@ A generated participant-set property checks writer/replica replay equivalence an
 idempotency after the reported leaves are journaled.
 
 These checks are not yet executed: the initial Fleet handle
-`fp_ed5ffb87eab66ae23ed470614b42da71` is queued without a run ID. The first test
-fixture was corrected to subscribe to `players`; an empty program does not emit
-presence inputs. Program-record parity with a real installed presence-aware Wasm
-module remains an additional acceptance proof, not something established by an
-empty-program test.
+`fp_ed5ffb87eab66ae23ed470614b42da71` is queued without a run ID. Its mutable branch
+ref has advanced, so it cannot establish an immutable failing-first result. The
+first test fixture was corrected to subscribe to `players` and to use an actor
+snapshot barrier rather than its participant-only broadcast channel.
+
+A `sandbox-exec` regression additionally installs the checked-in Territory Wasm
+module, verifies its online record matches the replica before restart, and then
+compares offline records and exact journal bytes after writer restart and signed
+resync. Adding this oracle is not itself a passing runtime result.
 
 ## References
 
