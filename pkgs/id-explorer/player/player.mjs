@@ -5,6 +5,7 @@ import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { commandPad, commands } from "./commands.mjs";
+import { makeTiles } from "./tiles.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -23,6 +24,15 @@ function appLink(appId) {
 }
 const surface = $("surface");
 const game = midway.get(id);
+const drawTiles = game && makeTiles(keys=>{
+  if (!keys) return;
+  update(()=>{
+    join();
+    for (const key of keys) app.update(player,key);
+  });
+  surface.focus({preventScroll:true});
+});
+let illustrated = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta;
@@ -136,8 +146,10 @@ function input(text) {
   update(()=>{
     join();
     if (game) {
-      const key = id === "loomdeep" && (/^[FMBGSPCJH?N]{12}$/i.test(text) || /^slot (?:[0-9]|1[01])$/.test(text))
-        ? (text.startsWith("slot ") ? text : text.toUpperCase()) : gameKey(text);
+      const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
+        ? text : id === "loomdeep" && /^[FMBGSPCJH?N]{12}$/i.test(text)
+          ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
+            ? text : gameKey(text);
       if (key) app.update(player,key);
     } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
@@ -342,13 +354,16 @@ function paint(preserve = false) {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
     if (game) {
-      highlightBoard(surface,id);
+      const pre = surface.querySelector(".plain-pre");
+      const availableArt = id === "loomdeep" || drawTiles(pre,id,illustrated);
+      if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
+      $("graphics").hidden = !availableArt;
+      if (!availableArt || !illustrated) highlightBoard(surface,id);
       // Actual monospace advances vary by OS, fallback font and zoom.
       // Fit the unwrapped grid to the content box, including on resize.
-      const pre = surface.querySelector(".plain-pre");
       if (pre) {
         const available = pre.parentElement.clientWidth - 2;
-        const width = pre.getBoundingClientRect().width;
+        const width = Math.max(pre.getBoundingClientRect().width,pre.scrollWidth);
         if (width > available && available > 0) {
           const size = parseFloat(getComputedStyle(pre).fontSize);
           pre.style.fontSize = Math.floor(100 * size * available / width) / 100 + "px";
@@ -367,16 +382,19 @@ function paint(preserve = false) {
     a.textContent = "Open "+target.title;
     slot.replaceChildren(a);
   }
-  if (id === "loomdeep") {
-    drawLoom(surface,app.records(),player,input);
-    $("line").hidden = false;
-  }
   $("records").textContent = app.recordsRaw();
   syncClocks();
   return kind;
 }
 
 function gameShelf() {
+  $("graphics").onclick = ()=>{
+    illustrated = !illustrated;
+    $("graphics").textContent = illustrated ? "Text" : "Art";
+    $("graphics").title = illustrated ? "Show text board" : "Show illustrated board";
+    paint();
+    surface.focus({preventScroll:true});
+  };
   const picker = $("games");
   for (const [key,entry] of midway) picker.add(new Option(entry.name,key));
   picker.value = id;

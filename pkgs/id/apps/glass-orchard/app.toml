@@ -1,0 +1,21 @@
+[app]
+id = "glass-orchard"
+name = "Glass Orchard"
+version = "0.1.0"
+description = "Draft neighboring panes and shape a stained glass canopy. Take turns on one device or reserve two seats."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/glass-orchard"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/glass-orchard-web.wasm"
+purity = "impure"
+permissions = ["players"]

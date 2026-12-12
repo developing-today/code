@@ -19,7 +19,7 @@ function node(tag,cls,text) {
 // Pixel cross-section of both halls. The lights track depth and the
 // individually colored shuttles are the actual instruction pointers.
 function caverns(state) {
-  const el = node("canvas","ld-cave");
+  const el = node("canvas","ld-cave midway-scene");
   el.width = 320;
   el.height = 57;
   el.setAttribute("aria-hidden","true");

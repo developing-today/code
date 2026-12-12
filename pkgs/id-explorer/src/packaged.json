@@ -423,6 +423,21 @@
     "surface": "screen"
   },
   {
+    "id": "cistern-keep",
+    "title": "Cistern Keep",
+    "version": "0.1.0",
+    "description": "Supply four districts through a wet season and a drought. Balance the gates before nightfall.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "cloud-cobbler",
     "title": "Cloud Cobbler",
     "version": "0.1.0",
@@ -586,6 +601,38 @@
     "surface": "semantic"
   },
   {
+    "id": "delta-works",
+    "title": "Delta Works",
+    "version": "0.1.0",
+    "description": "Dig channels and protect a village while guiding the flood into two ponds.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "dockyard-dash",
+    "title": "Dockyard Dash",
+    "version": "0.1.0",
+    "description": "Race two tugs through a crowded harbor. Steer your boat, haul in the tow and finish with the barge.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "docs-viewer",
     "title": "Docs Viewer",
     "version": "0.1.0",
@@ -707,6 +754,23 @@
       "roc-gemini",
       "roc-telnet",
       "roc-ssh"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "glass-orchard",
+    "title": "Glass Orchard",
+    "version": "0.1.0",
+    "description": "Draft neighboring panes and shape a stained glass canopy. Take turns on one device or reserve two seats.",
+    "service": false,
+    "permissions": [
+      "players"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
     ],
     "surface": "text"
   },
@@ -1092,6 +1156,23 @@
       "roc-ssh"
     ],
     "surface": "semantic"
+  },
+  {
+    "id": "night-ferryman",
+    "title": "Night Ferryman",
+    "version": "0.1.0",
+    "description": "Carry five people to high ground across moving currents. Time each landing and leave room for the return journey.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
   },
   {
     "id": "notebook",
@@ -1630,6 +1711,21 @@
       "roc-gemini",
       "roc-telnet",
       "roc-ssh"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "tidal-abbey",
+    "title": "Tidal Abbey",
+    "version": "0.1.0",
+    "description": "Find the pearls, ring three bells and escape the rising tide through a series of flooded cloisters.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
     ],
     "surface": "text"
   },

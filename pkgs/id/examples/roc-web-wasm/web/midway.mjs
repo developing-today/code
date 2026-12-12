@@ -3,6 +3,25 @@
 const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
 export const midway = new Map([
+  ["night-ferryman", game("Night Ferryman",
+    "Board one passenger per beat at P. Row against the current, then press X to land everyone at H. Rescue five before the river floods.",
+    [...arrows,["x","Ferry"],["z","Anchor"]], ["time.tick"])],
+  ["dockyard-dash", game("Dockyard Dash",
+    "W or I launches both tugs. Steer around pilings, pull the tow clear and cross the dock with your barge. A uses WASD and X, B uses IJKL and M.",
+    [["a","A ←"],["w","A go"],["s","A haul"],["d","A →"],["x","A burst"],
+     ["j","B ←"],["i","B go"],["k","B haul"],["l","B →"],["m","B burst"]], ["time.tick"])],
+  ["glass-orchard", game("Glass Orchard",
+    "Take turns drafting pairs. X takes the neighbor to the right, Z the one below. On diagonals use X for down-right or Z for down-left. Reserve both seats before play for paired moves.",
+    [...arrows,["x","Right"],["z","Down"],["p","Reserve seat"]], ["players"],["A · Amber","B · Blue"])],
+  ["delta-works", game("Delta Works",
+    "Fill both rings before water reaches the village tower. X digs brown ground or banks dark channels. S marks the dam. Move the cursor freely.",
+    [...arrows,["x","Work"],["z","Wait"]])],
+  ["tidal-abbey", game("Tidal Abbey",
+    "Look for a switch, collect the pearl and ring the bell in each room. Return to a checkpoint with Z. Escape before the tide rises.",
+    [...arrows,["x","Ring"],["z","Recall"]])],
+  ["cistern-keep", game("Cistern Keep",
+    "Keep all four districts supplied through 12 nights. Open or close gates with X, then press Z to end the day. Keep reserves for the last four dry nights.",
+    [...arrows,["x","Gate"],["z","Night"]])],
   ["switchback", game("Switchback",
     "W starts the run. Steer with A/D and stay in low gear for bends. Press X on JUMP to clear the next gap.",
     [["a","←"],["w","Go / fast"],["s","Slow"],["d","→"],["x","Jump"]], ["time.tick"])],
@@ -25,7 +44,7 @@ export const midway = new Map([
      ["a","←"],["d","→"],["w","Op +"],["s","Op −"],["p","Join"],
      ["b","Build"],["f","Keep"],["h","Raid"]], ["players","time.tick"],["Moss","Iris"])],
   ["emberhold", game("Emberhold",
-    "Survive 24 days. Shift workers with X. Mine east for ore, forge bars and build a wall before day 12. Stock coal for winter.",
+    "Survive 24 days. Shift workers with X. Mine east for ore, forge bars and build a wall before day 12. Stock coal for winter. A gold gem marks ore, C coal and + food. Watch for steam at !.",
     [...arrows,["x","Shift crew"],["f","Forge"],["b","Wall"],["h","Hothouse"],["p","Wait"]])],
   ["prism-quay", game("Prism Quay",
     "Route the beam from > to O in four harbors. Move the brackets to a mirror and flip it. Try flip, up, up, flip.",
@@ -73,7 +92,7 @@ export function watchControllers(surface, id, send) {
   function poll() {
     let pads;
     try { pads = navigator.getGamepads(); } catch { return; }
-    const state = gamepadEdges(pads,held,id === "lantern-karts");
+    const state = gamepadEdges(pads,held,id === "lantern-karts" || id === "dockyard-dash");
     held = state.held;
     for (const key of state.events) send(key);
     frame = requestAnimationFrame(poll);
@@ -85,6 +104,8 @@ export function watchControllers(surface, id, send) {
 // Decorate the guest's text without reconstructing game state. Keep the
 // exact characters, including blanks, for screen readers and selection.
 const ranges = new Map([
+  ["night-ferryman",[1,9]], ["dockyard-dash",[2,17]], ["glass-orchard",[3,7]],
+  ["delta-works",[2,10]], ["tidal-abbey",[2,8]], ["cistern-keep",[2,5]],
   ["loomdeep",[2,7]], ["faultline",[1,9]], ["switchback",[1,10]], ["emberhold",[2,8]],
   ["lantern-karts",[2,10]], ["drift-salvage",[1,11]], ["bellhop-peak",[2,14]],
   ["tide-lines",[3,7]], ["cairn",[2,6]], ["prism-quay",[1,7]],
@@ -99,7 +120,10 @@ export function highlightBoard(surface, id) {
     ["ground",".:|="], ["water","~<>"], ["rock","#O!+"],
     ["reward","*MTH"], ["player","@[]^"],
     ...(duo ? [["player","X"],["secondary","O"]] : []),
-    ...(id === "lantern-karts" ? [["player","A"],["secondary","B"]] : []),
+    ...(["lantern-karts","glass-orchard","dockyard-dash"].includes(id) ? [["player","Aa"],["secondary","Bb"]] : []),
+    ...(id === "night-ferryman" ? [["reward","P"]] : []),
+    ...(id === "tidal-abbey" ? [["reward","B>"],["secondary","o"]] : []),
+    ...(id === "delta-works" ? [["reward","OV"],["water","S"]] : []),
     ...(id === "emberhold" ? [["reward","+OC"]] : []),
     ...(id === "prism-quay" ? [["reward","+"],["secondary","/\\O"]] : []),
   ]) for (const c of chars) colors.set(c,tone);
