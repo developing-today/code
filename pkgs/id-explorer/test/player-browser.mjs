@@ -73,7 +73,7 @@ async function exercise() {
   // No wall-clock assumptions about how far a timed game has progressed.
   for (const [id,key] of Object.entries({
     "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
-    "emberhold":"d","bellhop-peak":"a","switchback":"w",
+    "loomdeep":"x","emberhold":"d","bellhop-peak":"a","switchback":"w",
     "lantern-karts":"w","drift-salvage":"d",
   })) {
     await open(id);
@@ -87,6 +87,26 @@ async function exercise() {
     assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     console.log("Midway touch OK",id);
   }
+  // Oracle: a phone can install a whole program, pick a slot, play
+  // both seats and restore the pending shorter-of-two-orders decision.
+  await open("loomdeep");
+  await command("mmffgjmmffgj");
+  assert.equal((await records()).moss.plan,"MMFFGJMMFFGJ");
+  await page.locator("button.ld-cell").nth(9).tap();
+  assert.equal((await records()).moss.cursor,9);
+  await page.selectOption("#seat","2");
+  await page.tap('#keys [data-key=p]');
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).iris.ready,12);
+  await page.tap("#save");
+  await page.selectOption("#seat","1");
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).day,1);
+  await page.tap("#resume");
+  assert.equal((await records()).iris.ready,12);
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).day,12);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   await open("tide-lines");
   await page.tap('#keys [data-key=p]');
   await page.selectOption("#seat","2");
@@ -98,7 +118,7 @@ async function exercise() {
   assert.equal((await records()).plays,1);
 
   // Oracle: a single static document plays without fetching any module,
-  // supports all nine selections and restores a checkpoint on demand.
+  // supports all selections and restores a checkpoint on demand.
   const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
   offline.setDefaultTimeout(7000);
   const documentUrl = "https://offline.test/ID-Midway.html";
@@ -116,7 +136,7 @@ async function exercise() {
   await offline.goto(documentUrl);
   await offline.waitForSelector('body[data-state="ready"]');
   const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
-  assert.equal(choices.length,9);
+  assert.equal(choices.length,midway.size);
   for (const choice of choices) {
     await offline.selectOption("#games",choice);
     await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');

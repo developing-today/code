@@ -235,6 +235,11 @@ edit : Colony, Str -> Colony
 edit = |h, key|
     if key == "a" { { ..h, cursor: (h.cursor + 11) % 12 } }
     else if key == "d" { { ..h, cursor: (h.cursor + 1) % 12 } }
+    else if Str.starts_with(key, "slot ") {
+        choices = Str.split_on(key, " ")
+        i = num(choices, 1)
+        if i < 12 and key == "slot ${i.to_str()}" { { ..h, cursor: i } } else { h }
+    }
     else if key == "w" or key == "s" {
         op = rotate(letter(h.plan, h.cursor), if key == "w" { 1 } else { 10 })
         install(h, write(h.plan, h.cursor, op))

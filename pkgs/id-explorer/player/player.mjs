@@ -1,6 +1,7 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { commandPad, commands } from "./commands.mjs";
@@ -8,7 +9,7 @@ import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
 // Only the offline build embeds this constant. Its modules are the same
-// nine repository-built files shipped in the player, with no user content.
+// repository-built files shipped in the player, with no user content.
 const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
 const selected = location.hash.slice(1);
 const id = edition ? (midway.has(selected) ? selected : "switchback") :
@@ -104,6 +105,13 @@ function controls(kind) {
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
   if (id !== "chip8") $("hint").textContent = pad?.hint || note;
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
+  if (id === "loomdeep") {
+    $("command").placeholder = "FMFMBJMGFMPJ";
+    $("command").maxLength = 12;
+    $("command").spellcheck = false;
+    $("command").setAttribute("aria-label","12 instruction program");
+    $("line").after(loomGuide());
+  }
   $("controls").hidden = false;
 }
 
@@ -128,7 +136,8 @@ function input(text) {
   update(()=>{
     join();
     if (game) {
-      const key = gameKey(text);
+      const key = id === "loomdeep" && (/^[FMBGSPCJH?N]{12}$/i.test(text) || /^slot (?:[0-9]|1[01])$/.test(text))
+        ? (text.startsWith("slot ") ? text : text.toUpperCase()) : gameKey(text);
       if (key) app.update(player,key);
     } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
@@ -357,6 +366,10 @@ function paint(preserve = false) {
     a.href = appLink(appId);
     a.textContent = "Open "+target.title;
     slot.replaceChildren(a);
+  }
+  if (id === "loomdeep") {
+    drawLoom(surface,app.records(),player,input);
+    $("line").hidden = false;
   }
   $("records").textContent = app.recordsRaw();
   syncClocks();

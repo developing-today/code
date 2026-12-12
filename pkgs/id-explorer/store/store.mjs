@@ -99,7 +99,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 codenames colony connect-four craps drift-salvage emberhold farkle faultline go hearts lantern-karts light-trails mancala orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tide-lines trio-drop yacht"],
+  ["Games", "asteroids backgammon battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 codenames colony connect-four craps drift-salvage emberhold farkle faultline go hearts lantern-karts light-trails loomdeep mancala orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tide-lines trio-drop yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));

@@ -19,6 +19,11 @@ export const midway = new Map([
   ["faultline", game("Faultline",
     "Dig to M and bring all three miners home to H. Avoid O and +. Collect air at T. Wait to let a rock pass.",
     [...arrows,["x","Wait"]])],
+  ["loomdeep", game("Loomdeep",
+    "Step one day or run to winter’s end. Edit the highlighted instruction with ↑/↓, or send 12 letters. To duel, join as P1 then P2 before starting. Both players order each advance.",
+    [["x","Day"],["z","+12"],["r","Run"],["c","Stop"],["t","Mode"],
+     ["a","←"],["d","→"],["w","Op +"],["s","Op −"],["p","Join"],
+     ["b","Build"],["f","Keep"],["h","Raid"]], ["players","time.tick"],["Moss","Iris"])],
   ["emberhold", game("Emberhold",
     "Survive 24 days. Shift workers with X. Mine east for ore, forge bars and build a wall before day 12. Stock coal for winter.",
     [...arrows,["x","Shift crew"],["f","Forge"],["b","Wall"],["h","Hothouse"],["p","Wait"]])],
@@ -80,7 +85,7 @@ export function watchControllers(surface, id, send) {
 // Decorate the guest's text without reconstructing game state. Keep the
 // exact characters, including blanks, for screen readers and selection.
 const ranges = new Map([
-  ["faultline",[1,9]], ["switchback",[1,10]], ["emberhold",[2,8]],
+  ["loomdeep",[2,7]], ["faultline",[1,9]], ["switchback",[1,10]], ["emberhold",[2,8]],
   ["lantern-karts",[2,10]], ["drift-salvage",[1,11]], ["bellhop-peak",[2,14]],
   ["tide-lines",[3,7]], ["cairn",[2,6]], ["prism-quay",[1,7]],
 ]);
