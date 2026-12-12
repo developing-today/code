@@ -1,10 +1,10 @@
 //! A synthetic, public-only focus tour for the desktop presenter simulator.
 
+use bevy::bevy_ecs::change_detection::DetectChanges;
 use bevy::input::ButtonInput;
 use bevy::prelude::{
-    App, Color, Commands, Component, Gamepad, GamepadButton, IntoScheduleConfigs, KeyCode, Plugin,
-    Query, Res, ResMut, Resource, Sprite, Startup, Text2d, TextColor, TextFont, Transform, Update,
-    Vec2, Window,
+    App, Color, Commands, Component, Gamepad, GamepadButton, KeyCode, Plugin, Query, Res, ResMut,
+    Resource, Sprite, Startup, Text2d, TextColor, TextFont, Transform, Update, Vec2, Window,
 };
 
 /// One control in the public projection's focus grid.
