@@ -31,7 +31,12 @@ export type ZoomInput =
 export class GraphZoomModel {
   #snapshot: ZoomSnapshot = { gesture: { kind: "idle" }, transform: { offsetX: 0, offsetY: 0, scale: 1 } };
   #contacts = new Map<number, { x: number; y: number }>();
-  #baseline: { pointerIds: [number, number]; centroid: { x: number; y: number }; distance: number; transform: ViewportTransform } | null = null;
+  #baseline: {
+    pointerIds: [number, number];
+    centroid: { x: number; y: number };
+    distance: number;
+    transform: ViewportTransform;
+  } | null = null;
   #cancelledUntilEmpty = false;
 
   handle(input: ZoomInput): ZoomSnapshot {
@@ -77,7 +82,10 @@ export class GraphZoomModel {
         if (gesture.kind === "pinch" && gesture.pointerIds.includes(input.id)) {
           this.#baseline = null;
           const [pointerId] = this.#contacts.keys();
-          this.#snapshot = { ...this.#snapshot, gesture: pointerId === undefined ? { kind: "idle" } : { kind: "single", pointerId } };
+          this.#snapshot = {
+            ...this.#snapshot,
+            gesture: pointerId === undefined ? { kind: "idle" } : { kind: "single", pointerId },
+          };
         } else if (gesture.kind === "single" && gesture.pointerId === input.id) {
           this.#snapshot = { ...this.#snapshot, gesture: { kind: "idle" } };
         }
@@ -108,12 +116,18 @@ export class GraphZoomModel {
     const centroid = { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 };
     const distance = Math.hypot(first.x - second.x, first.y - second.y);
     if (this.#baseline === null) {
-      if (distance > 0) this.#baseline = { pointerIds: gesture.pointerIds, centroid, distance, transform: this.#snapshot.transform };
+      if (distance > 0)
+        this.#baseline = { pointerIds: gesture.pointerIds, centroid, distance, transform: this.#snapshot.transform };
       return;
     }
     const baseline = this.#baseline;
-    if (baseline.pointerIds[0] !== gesture.pointerIds[0] || baseline.pointerIds[1] !== gesture.pointerIds[1] || baseline.distance <= 0) return;
-    const requestedScale = baseline.transform.scale * distance / baseline.distance;
+    if (
+      baseline.pointerIds[0] !== gesture.pointerIds[0] ||
+      baseline.pointerIds[1] !== gesture.pointerIds[1] ||
+      baseline.distance <= 0
+    )
+      return;
+    const requestedScale = (baseline.transform.scale * distance) / baseline.distance;
     const scale = Math.max(MIN_GRAPH_SCALE, Math.min(MAX_GRAPH_SCALE, requestedScale));
     const ratio = scale / baseline.transform.scale;
     this.#snapshot = {
@@ -128,9 +142,10 @@ export class GraphZoomModel {
 
   #current(): ZoomSnapshot {
     const gesture = this.#snapshot.gesture;
-    const copiedGesture = gesture.kind === "pinch"
-      ? { kind: "pinch" as const, pointerIds: [...gesture.pointerIds] as [number, number] }
-      : { ...gesture };
+    const copiedGesture =
+      gesture.kind === "pinch"
+        ? { kind: "pinch" as const, pointerIds: [...gesture.pointerIds] as [number, number] }
+        : { ...gesture };
     return { gesture: copiedGesture, transform: { ...this.#snapshot.transform } };
   }
 }

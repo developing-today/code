@@ -97,12 +97,12 @@ still needs shared post-fdatasync group commit, crash trials, and end-to-end
   runner hardware/kernel provenance is therefore unavailable. This is a probe
   baseline on that runner class, not the reference laptop.
 
-| Old entries | Replacement entries | Old bytes | Replacement bytes | Additional peak RSS | Rewrite time |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 2,000 | 64 | 710,953 | 22,707 | 24,576 B (24 KiB) | 55,193 µs |
-| 2,000 | 100,000 | 710,953 | 35,688,955 | 35,684,352 B (34.05 MiB) | 1,125,169 µs |
-| 100,000 | 64 | 35,688,955 | 22,707 | 24,576 B (24 KiB) | 7,836 µs |
-| 100,000 | 100,000 | 35,688,955 | 35,688,955 | 35,635,200 B (33.98 MiB) | 845,888 µs |
+| Old entries | Replacement entries |  Old bytes | Replacement bytes |      Additional peak RSS | Rewrite time |
+| ----------: | ------------------: | ---------: | ----------------: | -----------------------: | -----------: |
+|       2,000 |                  64 |    710,953 |            22,707 |        24,576 B (24 KiB) |    55,193 µs |
+|       2,000 |             100,000 |    710,953 |        35,688,955 | 35,684,352 B (34.05 MiB) | 1,125,169 µs |
+|     100,000 |                  64 | 35,688,955 |            22,707 |        24,576 B (24 KiB) |     7,836 µs |
+|     100,000 |             100,000 | 35,688,955 |        35,688,955 | 35,635,200 B (33.98 MiB) |   845,888 µs |
 
 These four one-process-per-cell samples show near replacement-size scaling in
 incremental RSS; they do not establish O(1) memory. The high baseline RSS for

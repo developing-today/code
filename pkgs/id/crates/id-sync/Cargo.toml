@@ -21,7 +21,11 @@ license = "MIT OR Apache-2.0"
 default = []
 # Mainline DHT address lookup (P7.3). Off in the default build; the
 # facade forwards its `dht` feature here.
-dht = ["dep:iroh-mainline-address-lookup", "dep:iroh-mainline-endpoint-discovery", "dep:n0-mainline"]
+dht = [
+  "dep:iroh-mainline-address-lookup",
+  "dep:iroh-mainline-endpoint-discovery",
+  "dep:n0-mainline",
+]
 test-utils = []
 
 [dependencies]

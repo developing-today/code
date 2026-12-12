@@ -279,7 +279,12 @@ test("native/hosted equivalence fixture has the same bounded ingest cut", async 
   const duplicate = store.ingestBatch([b], fixture.now_ms);
   const malformed = store.ingestBatch([{ malformed: "signature does not verify" }], fixture.now_ms);
   assert.deepEqual(
-    [first[0].kind, `${second[0].kind}+released:${second[0].kind === "accepted" ? second[0].released.join(",") : ""}`, duplicate[0].kind, `${malformed[0].kind}:${malformed[0].kind === "refused" ? malformed[0].reason : ""}`],
+    [
+      first[0].kind,
+      `${second[0].kind}+released:${second[0].kind === "accepted" ? second[0].released.join(",") : ""}`,
+      duplicate[0].kind,
+      `${malformed[0].kind}:${malformed[0].kind === "refused" ? malformed[0].reason : ""}`,
+    ],
     fixture.expected_outcomes,
   );
   const author = a.authorHex;

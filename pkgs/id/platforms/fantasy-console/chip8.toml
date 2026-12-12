@@ -43,8 +43,22 @@ registers = 16
 kind = "keypad"
 keys = 16
 key_names = [
-  "0", "1", "2", "3", "4", "5", "6", "7",
-  "8", "9", "a", "b", "c", "d", "e", "f",
+  "0",
+  "1",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "a",
+  "b",
+  "c",
+  "d",
+  "e",
+  "f",
 ]
 
 # Two timers decrementing at 60 Hz: the delay timer and the sound

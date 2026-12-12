@@ -9,7 +9,9 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8" }
-id-core = { path = "../id-core", default-features = false, features = ["world"] }
+id-core = { path = "../id-core", default-features = false, features = [
+  "world",
+] }
 id-render = { path = "../id-render" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

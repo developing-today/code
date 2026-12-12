@@ -135,14 +135,14 @@ as a `ParkEvent{kind: "agent_parked", reason: "quota_exhausted", …}`. Parking 
 
 `AuditOutcome` records what happened to each action:
 
-| Outcome                                          | Meaning                                                                                                               |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `Executed`                                       | The action ran.                                                                                                       |
-| `RefusedCeiling`                                 | Outside the capability ceiling.                                                                                       |
-| `RefusedQuota{axis}`                             | A quota axis could not pay; `axis` names which one.                                                                   |
-| `RefusedParked`                                  | The agent is already parked.                                                                                          |
-| `RefusedStaleInput{token, current}`              | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).                             |
-| `RefusedRateLimit{tool, max_calls, window_secs}` | The tool's sliding-window limit was hit.                                                                              |
+| Outcome                                          | Meaning                                                                                             |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `Executed`                                       | The action ran.                                                                                     |
+| `RefusedCeiling`                                 | Outside the capability ceiling.                                                                     |
+| `RefusedQuota{axis}`                             | A quota axis could not pay; `axis` names which one.                                                 |
+| `RefusedParked`                                  | The agent is already parked.                                                                        |
+| `RefusedStaleInput{token, current}`              | The supplied `screen_revision` (`token`) is not the latest observed revision (`current`).           |
+| `RefusedRateLimit{tool, max_calls, window_secs}` | The tool's sliding-window limit was hit.                                                            |
 | Bridge-error refusals                            | The underlying bridge returned an error, for example `NotJoined`, `AlreadyJoined` or `UnknownTool`. |
 
 The agent is the audit subject, never its editor: the audit log and the spend figures are exposed to the agent read-only.

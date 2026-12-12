@@ -9,21 +9,35 @@ const app = new URL("../../apps/atlas-notes/web/", import.meta.url);
 const fixture = "http://atlas-notes.test";
 const source = { source_id: "note-a", revision_id: "rev-2" };
 const hit = {
-  source, provenance_id: "publication-a", matched_terms: ["orchard"], score: 1,
-  reader_id: "reader", policy_epoch: 1, generation: "g1",
-  permitted_links: [{
-    edge_id: "edge-b", provenance_id: "publication-edge-b",
-    target: { source_id: "note-b", revision_id: "rev-1" },
-  }],
+  source,
+  provenance_id: "publication-a",
+  matched_terms: ["orchard"],
+  score: 1,
+  reader_id: "reader",
+  policy_epoch: 1,
+  generation: "g1",
+  permitted_links: [
+    {
+      edge_id: "edge-b",
+      provenance_id: "publication-edge-b",
+      target: { source_id: "note-b", revision_id: "rev-1" },
+    },
+  ],
 };
 
 async function fixtureAssets(page: Page) {
-  await page.route(fixture + "/atlas-notes", (route) => route.fulfill({
-    contentType: "text/html", path: fileURLToPath(new URL("index.html", app)),
-  }));
-  await page.route(fixture + "/atlas-notes/ui.js", (route) => route.fulfill({
-    contentType: "text/javascript", path: fileURLToPath(new URL("ui.js", app)),
-  }));
+  await page.route(fixture + "/atlas-notes", (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      path: fileURLToPath(new URL("index.html", app)),
+    }),
+  );
+  await page.route(fixture + "/atlas-notes/ui.js", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      path: fileURLToPath(new URL("ui.js", app)),
+    }),
+  );
 }
 
 async function fixtureSession(page: Page) {
@@ -53,12 +67,14 @@ async function startRevocationService(statePath: string, port = 0): Promise<Revo
   const access = process.env.ID_ATLAS_NOTES_ACCESS;
   const contract = process.env.ID_ATLAS_NOTES_CONTRACT;
   if (!script || !access || !contract) throw new Error("Atlas Notes revocation host paths are missing");
-  const child = spawn("python3", [
-    "-I", script, "--port", String(port), "--access-binary", access, "--state", statePath,
-  ], {
-    env: { ...process.env, ID_ATLAS_NOTES_CONTRACT: contract },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const child = spawn(
+    "python3",
+    ["-I", script, "--port", String(port), "--access-binary", access, "--state", statePath],
+    {
+      env: { ...process.env, ID_ATLAS_NOTES_CONTRACT: contract },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   const stdout = child.stdout;
   const stderr = child.stderr;
   if (!stdout || !stderr) {
@@ -69,7 +85,9 @@ async function startRevocationService(statePath: string, port = 0): Promise<Revo
   let errors = "";
   stdout.setEncoding("utf8");
   stderr.setEncoding("utf8");
-  stderr.on("data", (chunk: string) => { errors += chunk; });
+  stderr.on("data", (chunk: string) => {
+    errors += chunk;
+  });
   return await new Promise<RevocationService>((resolve, reject) => {
     const timeout = setTimeout(() => {
       child.kill("SIGTERM");
@@ -117,10 +135,18 @@ test("browser fixture: inspect with keys, open exact revision, then refuse a sta
   await page.route(fixture + "/api/atlas-notes/search", async (route) => {
     expect(route.request().method()).toBe("POST");
     expect(route.request().postDataJSON()).toEqual({ query: "orchard", session: "fixture-session" });
-    await route.fulfill({ json: { token: "view-receipt", response: {
-      reader_id: "reader", policy_epoch: 1, generation: "g1",
-      status: { kind: "ready" }, hits: [hit],
-    } } });
+    await route.fulfill({
+      json: {
+        token: "view-receipt",
+        response: {
+          reader_id: "reader",
+          policy_epoch: 1,
+          generation: "g1",
+          status: { kind: "ready" },
+          hits: [hit],
+        },
+      },
+    });
   });
   await page.route(fixture + "/api/atlas-notes/open", async (route) => {
     expect(route.request().postDataJSON()).toEqual({ token: "view-receipt", index: 0, session: "fixture-session" });
@@ -176,15 +202,15 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
   await search(page, "orchard");
   await inspectFirst(page);
   await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
-  await expect(page.locator("details").first().locator("ul li")).toHaveText([
-    "note-b · r1 · a-to-b · pub-edge-ab",
-  ]);
+  await expect(page.locator("details").first().locator("ul li")).toHaveText(["note-b · r1 · a-to-b · pub-edge-ab"]);
   await expect(page.locator("details").first().getByText("Matched terms: orchard")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.locator("#identity")).toHaveText("note-a · r2");
   await expect(page.locator("#provenance")).toHaveText("Provenance: pub-a2");
   await expect(page.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
-  console.log("Browser transcript: /atlas-notes → orchard → inspect note-a · r2 → open pub-a2 → The orchard ledger records spring grafts.");
+  console.log(
+    "Browser transcript: /atlas-notes → orchard → inspect note-a · r2 → open pub-a2 → The orchard ledger records spring grafts.",
+  );
   await search(page, "quasarzz");
   await expect(page.getByRole("status")).toHaveText("No matching notes.");
   await expect(page.locator("#text")).toBeEmpty();
@@ -200,8 +226,10 @@ test("normal app host: find, inspect and open the exact permitted notebook revis
 test("browser receipt: grant revocation denies stale receipts and persists across restart", async ({ browser }) => {
   const receiptPath = process.env.ATLAS_NOTES_BROWSER_RECEIPT;
   test.skip(
-    !receiptPath || !process.env.ATLAS_NOTES_SERVICE_SCRIPT
-      || !process.env.ID_ATLAS_NOTES_ACCESS || !process.env.ID_ATLAS_NOTES_CONTRACT,
+    !receiptPath ||
+      !process.env.ATLAS_NOTES_SERVICE_SCRIPT ||
+      !process.env.ID_ATLAS_NOTES_ACCESS ||
+      !process.env.ID_ATLAS_NOTES_CONTRACT,
     "Run verify_hosts.sh to record the browser revocation receipt",
   );
   const work = mkdtempSync(join(tmpdir(), "atlas-notes-browser-revocation-"));
@@ -238,7 +266,9 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     const downloaded = join(work, "browser.json");
     await download.saveAs(downloaded);
     const terminal = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
-      cwd: work, encoding: "utf8", timeout: 15000,
+      cwd: work,
+      encoding: "utf8",
+      timeout: 15000,
       input: "reader b\nsearch orchard\nexport 1 terminal.json\nexport 1 terminal.json\nquit\n",
     });
     expect(terminal.status, terminal.stderr).toBe(0);
@@ -247,8 +277,10 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     const exported = readFileSync(downloaded);
     expect(exported.equals(readFileSync(join(work, "terminal.json")))).toBe(true);
     expect(JSON.parse(exported.toString("utf8"))).toEqual({
-      format: "id.atlas-note.v1", source: { source_id: "note-a", revision_id: "r2" },
-      provenance_id: "pub-a2", text: "The orchard ledger records spring grafts.",
+      format: "id.atlas-note.v1",
+      source: { source_id: "note-a", revision_id: "r2" },
+      provenance_id: "pub-a2",
+      text: "The orchard ledger records spring grafts.",
     });
     console.log("Browser download and terminal export match exactly for pub-a2.");
 
@@ -283,21 +315,30 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     await expect(reader.getByRole("status")).toHaveText("No matching notes.");
 
     mkdirSync(dirname(receiptPath!), { recursive: true });
-    writeFileSync(receiptPath!, JSON.stringify({
-      host: "browser",
-      pre_grant_search: [],
-      grant: "Reader A granted Reader B read access to note-a@r2",
-      pre_revoke_search: ["note-a@r2"],
-      pre_revoke_open: "allowed",
-      revoke: "Reader A revoked Reader B grant through current ID session",
-      stale_receipt_open_http_status: 409,
-      post_revoke_search: [],
-      restart: "same persistent GrantSet state file",
-      reader_a_after_restart: ["note-a@r2", "note-b@r1"],
-      reader_b_after_restart: [],
-      oracle: "revoked note-a@r2 and unshared note-b@r1 remain invisible to Reader B",
-    }, null, 2) + "\n");
-    console.log("Browser receipt: grant, search, open, revoke, stale denial, restart denial; note-b@r1 remained hidden from Reader B.");
+    writeFileSync(
+      receiptPath!,
+      JSON.stringify(
+        {
+          host: "browser",
+          pre_grant_search: [],
+          grant: "Reader A granted Reader B read access to note-a@r2",
+          pre_revoke_search: ["note-a@r2"],
+          pre_revoke_open: "allowed",
+          revoke: "Reader A revoked Reader B grant through current ID session",
+          stale_receipt_open_http_status: 409,
+          post_revoke_search: [],
+          restart: "same persistent GrantSet state file",
+          reader_a_after_restart: ["note-a@r2", "note-b@r1"],
+          reader_b_after_restart: [],
+          oracle: "revoked note-a@r2 and unshared note-b@r1 remain invisible to Reader B",
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+    console.log(
+      "Browser receipt: grant, search, open, revoke, stale denial, restart denial; note-b@r1 remained hidden from Reader B.",
+    );
     await owner.close();
     await reader.close();
   } finally {

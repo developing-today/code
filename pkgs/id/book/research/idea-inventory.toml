@@ -20,7 +20,12 @@ kind = "half-design"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md", "pkgs/id/crates/id-caps/src/cap_disclosure.rs", "doc/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure.md"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "doc/2026-11-08T09-15-00Z_design_id_capability_model/2026-11-08T09-15-00Z_design_id_capability_model.md",
+  "pkgs/id/crates/id-caps/src/cap_disclosure.rs",
+  "doc/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure/2026-12-11T15-44-00Z_feature_id22045_capability_disclosure.md",
+]
 issues = ["https://github.com/developing-today/code/issues/22045"]
 # Slice 1: typed requested/derived disclosure; release persistence and admission wiring remain.
 depends_on = "capability registry schema; Capability taxonomy v0"
@@ -52,7 +57,12 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/crates/id-caps/src/query_policy.rs", "pkgs/id/crates/id-caps/tests/query_policy.rs", "doc/2026-12-11T15-45-00Z_feature_graph_query_classification/README.md"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "pkgs/id/crates/id-caps/src/query_policy.rs",
+  "pkgs/id/crates/id-caps/tests/query_policy.rs",
+  "doc/2026-12-11T15-45-00Z_feature_graph_query_classification/README.md",
+]
 depends_on = "capability model, triple model"
 unblocks = "query front doors, Atlas projectors; IDEA-0497, IDEA-0500, IDEA-0551, IDEA-0566, IDEA-0567, IDEA-0571"
 issues = [22047]
@@ -83,7 +93,11 @@ kind = "half-design"
 size = "L"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md", "pkgs/id/crates/id-events/src/event_store/writer_set.rs (#22049 retained event to OwnerVersion bridge; claim discovery and frontier-historical group resolution remain open)"]
+sources = [
+  "pkgs/id/book/design/identity-directory-groups.md",
+  "doc/2026-10-30T19-11-04Z_investigation_trust_visibility_model/2026-10-30T19-11-04Z_investigation_trust_visibility_model.md",
+  "pkgs/id/crates/id-events/src/event_store/writer_set.rs (#22049 retained event to OwnerVersion bridge; claim discovery and frontier-historical group resolution remain open)",
+]
 issues = [22049]
 depends_on = "writer sets, event store ingest outcomes; Writer-set objects"
 unblocks = "federation, knowledge layer, discovery; Boards moderation; discovery of uncounted claims; recommendations; IDEA-0558, IDEA-0567, IDEA-0576, IDEA-0598"
@@ -120,7 +134,11 @@ kind = "todo"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/design/high-level-roadmap.md", "https://github.com/developing-today/code/issues/10192", "https://github.com/developing-today/code/issues/16025"]
+sources = [
+  "pkgs/id/book/design/high-level-roadmap.md",
+  "https://github.com/developing-today/code/issues/10192",
+  "https://github.com/developing-today/code/issues/16025",
+]
 issues = [10192, 16025]
 depends_on = "conformance fixtures (#10191, closed); canonical issue #16019"
 unblocks = "hosted editions, IndexedDB production wiring, offline; outbox delivery #10214; IDEA-0568, IDEA-0569"
@@ -134,7 +152,10 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-08T11-10-00Z_design_id_writer_sets_v2/2026-11-08T11-10-00Z_design_id_writer_sets_v2.md"]
+sources = [
+  "pkgs/id/book/design/sync-fileops.md",
+  "doc/2026-11-08T11-10-00Z_design_id_writer_sets_v2/2026-11-08T11-10-00Z_design_id_writer_sets_v2.md",
+]
 depends_on = "writer-set v1, trust model; Writer-set objects v1"
 unblocks = "knowledge-layer views, federation trust; Shareable views; federated trust; IDEA-0548, IDEA-0554, IDEA-0558, IDEA-0567, IDEA-0598, IDEA-0607, IDEA-0646"
 issues = [22059]
@@ -148,7 +169,12 @@ kind = "half-design"
 size = "M"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/research/lifecycle.md", "pkgs/id/crates/id-store/src/namespace_registry.rs", "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs", "pkgs/id/docs/2026-12-11T16-30-00Z_design_namespace_resolution_context/2026-12-11T16-30-00Z_design_namespace_resolution_context.md"]
+sources = [
+  "pkgs/id/book/research/lifecycle.md",
+  "pkgs/id/crates/id-store/src/namespace_registry.rs",
+  "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
+  "pkgs/id/docs/2026-12-11T16-30-00Z_design_namespace_resolution_context/2026-12-11T16-30-00Z_design_namespace_resolution_context.md",
+]
 depends_on = "namespace registry, URI scheme #9117"
 unblocks = "#9107/#9116/#9122 namespace work; IDEA-0542, IDEA-0561, IDEA-0562, IDEA-0597, IDEA-0604, IDEA-0629"
 issues = [22060]
@@ -162,7 +188,14 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/implementation-plan.md", "pkgs/id/examples/roc-world/ABI.md", "pkgs/id/crates/id-worlds/src/sandbox.rs", "pkgs/id/crates/id-worlds/src/program_bundle.rs", "doc/2026-12-11T15-55-00Z_design_guest_abi_refusal/2026-12-11T15-55-00Z_design_guest_abi_refusal.md", "doc/2026-12-11T18-50-00Z_design_guest_profile_pin/2026-12-11T18-50-00Z_design_guest_profile_pin.md"]
+sources = [
+  "pkgs/id/book/research/implementation-plan.md",
+  "pkgs/id/examples/roc-world/ABI.md",
+  "pkgs/id/crates/id-worlds/src/sandbox.rs",
+  "pkgs/id/crates/id-worlds/src/program_bundle.rs",
+  "doc/2026-12-11T15-55-00Z_design_guest_abi_refusal/2026-12-11T15-55-00Z_design_guest_abi_refusal.md",
+  "doc/2026-12-11T18-50-00Z_design_guest_profile_pin/2026-12-11T18-50-00Z_design_guest_profile_pin.md",
+]
 depends_on = "Roc ABI, sandbox"
 unblocks = "all guest app proofs; IDEA-0552, IDEA-0616"
 issues = [22064]
@@ -176,7 +209,13 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "landed"
-sources = ["pkgs/id/book/research/store.md", "pkgs/id/book/design/high-level-roadmap.md", "pkgs/id/browser/src/indexeddb_store.ts", "pkgs/id/tests/fixtures/port-v1.json", "pkgs/id/browser/test/indexeddb_conformance.test.ts"]
+sources = [
+  "pkgs/id/book/research/store.md",
+  "pkgs/id/book/design/high-level-roadmap.md",
+  "pkgs/id/browser/src/indexeddb_store.ts",
+  "pkgs/id/tests/fixtures/port-v1.json",
+  "pkgs/id/browser/test/indexeddb_conformance.test.ts",
+]
 issues = [9082, 22066]
 depends_on = "record-store abstraction and adapter contract v2 (#9082 disposition completed)"
 unblocks = "#9110 conformance, browser offline drafts; service-worker offline web apps (item 23); IDEA-0555"
@@ -204,7 +243,12 @@ kind = "todo"
 size = "M"
 tier = 1
 status = "landed"
-sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-10-29T16-21-00Z_design_id_sync_alpn_split/2026-10-29T16-21-00Z_design_id_sync_alpn_split.md", "https://github.com/developing-today/code/pull/2214", "https://github.com/developing-today/code/issues/22067"]
+sources = [
+  "pkgs/id/book/design/sync-fileops.md",
+  "doc/2026-10-29T16-21-00Z_design_id_sync_alpn_split/2026-10-29T16-21-00Z_design_id_sync_alpn_split.md",
+  "https://github.com/developing-today/code/pull/2214",
+  "https://github.com/developing-today/code/issues/22067",
+]
 issues = [22067]
 depends_on = "postcard wire schema v1; Sync protocol"
 unblocks = "transport unification, partial replication; Transport negotiation; simpler relay handling; IDEA-0550, IDEA-0572, IDEA-0573"
@@ -236,7 +280,10 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/research/graph.md", "https://github.com/developing-today/code/issues/7612"]
+sources = [
+  "pkgs/id/book/research/graph.md",
+  "https://github.com/developing-today/code/issues/7612",
+]
 issues = [7612]
 depends_on = "triple query, #7612 navigation; #5831 decision record; blocked; IDEA-0566"
 unblocks = "graph navigation API, viewer; graph viewer #10235; graph app #14037; IDEA-0610"
@@ -250,7 +297,10 @@ kind = "half-design"
 size = "M"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id3231.md"]
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-11-01_design_id3231.md",
+]
 depends_on = "reconstruction is admission; Signed artifacts"
 unblocks = "currency definitions, rate authorisations, grants, signed artifacts generally; Consistent validation across sync, boards and currency; IDEA-0594, IDEA-0618"
 
@@ -276,7 +326,11 @@ kind = "half-design"
 size = "XL"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/design/knowledge-layer.md", "https://github.com/developing-today/code/issues/5678", "doc/2026-11-01_design_id2048.md"]
+sources = [
+  "pkgs/id/book/design/knowledge-layer.md",
+  "https://github.com/developing-today/code/issues/5678",
+  "doc/2026-11-01_design_id2048.md",
+]
 issues = [5678]
 depends_on = "signed document events, aliases, writer-set views; Documents session frames; friendly-name references"
 unblocks = "importers, backlinks, AI over notes, graph apps; Notion importer #6513; graph app; Notes/wiki product line; knowledge sharing"
@@ -290,7 +344,12 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "landed"
-sources = ["pkgs/id/book/design/foundations.md", "pkgs/id/crates/id-core/src/id_uri.rs", "pkgs/id/crates/id-core/src/id_namespace.rs", "https://github.com/developing-today/code/pull/22419"]
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "pkgs/id/crates/id-core/src/id_uri.rs",
+  "pkgs/id/crates/id-core/src/id_namespace.rs",
+  "https://github.com/developing-today/code/pull/22419",
+]
 issues = [22072]
 depends_on = "content addressing"
 unblocks = "graph apps item 15, federation addressing, walk skeleton; IDEA-0561, IDEA-0597, IDEA-0629; IDEA-0661"
@@ -304,7 +363,10 @@ kind = "half-design"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/design/residency-jurisdiction.md", "doc/2026-11-01_design_id3398.md"]
+sources = [
+  "pkgs/id/book/design/residency-jurisdiction.md",
+  "doc/2026-11-01_design_id3398.md",
+]
 depends_on = "boundary config (shipped), evidence domains; Bridge semantics; jurisdiction partitions"
 unblocks = "jurisdiction-aware hosting, sanctions boundary (#5878); Launch gates for hosted federation; IDEA-0560, IDEA-0654"
 issues = [22075]
@@ -318,7 +380,11 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/charter.md", "pkgs/id/tests/bridge_fixtures.rs", "pkgs/id/hosted-worker/test/bridge-store.test.ts"]
+sources = [
+  "pkgs/id/book/research/charter.md",
+  "pkgs/id/tests/bridge_fixtures.rs",
+  "pkgs/id/hosted-worker/test/bridge-store.test.ts",
+]
 depends_on = "signed inputs, bounded waiting policy, fixed clock and finite causal cut"
 evidence = "#22076 adds one byte-exact native/hosted ingest cut covering out-of-order wait/release, duplicate delivery, invalid signature refusal and canonical chain projection. This is partial: no full authorization policy snapshot, visible application projection, fork/frozen equivalence, or broad policy matrix."
 unblocks = "cross-backend conformance, operations parity scripts; IDEA-0630"
@@ -347,7 +413,9 @@ kind = "idea"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md"]
+sources = [
+  "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md",
+]
 depends_on = "Attenuated capabilities v1; IDEA-0542, IDEA-0544, IDEA-0545, IDEA-0572"
 unblocks = "Federation without a central checker"
 issues = [22079]
@@ -361,7 +429,10 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/book/research/research-catalogue.md"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "pkgs/id/book/research/research-catalogue.md",
+]
 depends_on = "provider model; authority audit oracle"
 unblocks = "voice surfaces, audio apps; honest capability matrix; IDEA-0642"
 issues = [22081]
@@ -375,7 +446,9 @@ kind = "half-design"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/6276, https://github.com/developing-today/code/issues/6284, https://github.com/developing-today/code/issues/6285, https://github.com/developing-today/code/issues/6286"]
+sources = [
+  "https://github.com/developing-today/code/issues/6276, https://github.com/developing-today/code/issues/6284, https://github.com/developing-today/code/issues/6285, https://github.com/developing-today/code/issues/6286",
+]
 issues = [6276, 6284, 6285, 6286]
 depends_on = "phase-14 core topic; IDEA-0554"
 unblocks = "hosted v1/v2 implementation"
@@ -403,7 +476,11 @@ kind = "proposal"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/research/current-issue-map.md", "https://github.com/developing-today/code/issues/13794, https://github.com/developing-today/code/issues/13795, https://github.com/developing-today/code/issues/13796", "https://github.com/developing-today/code/issues/13658"]
+sources = [
+  "pkgs/id/book/research/current-issue-map.md",
+  "https://github.com/developing-today/code/issues/13794, https://github.com/developing-today/code/issues/13795, https://github.com/developing-today/code/issues/13796",
+  "https://github.com/developing-today/code/issues/13658",
+]
 issues = [13794, 13795, 13796, 13658]
 depends_on = "#13793 core; S3 blocked: consumer SP to be named; SAML slices #13794-#13796; keyless login #13710"
 unblocks = "#13658 own OIDC/SAML/SSO story; own SSO IdP #13658; SSO for ID and hosted services"
@@ -417,7 +494,10 @@ kind = "todo"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/TODO.md", "https://github.com/developing-today/code/issues/1071"]
+sources = [
+  "pkgs/id/TODO.md",
+  "https://github.com/developing-today/code/issues/1071",
+]
 issues = [1071]
 depends_on = "Portable world surfaces; presentation tiers; shell contract"
 unblocks = "Native terminal clients; kitty image support; shells v2 TUI completion; IDEA-0585"
@@ -487,7 +567,10 @@ kind = "proposal"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/research/federation.md", "doc/2026-11-08T23-22-53Z_design_id_adapter-conformance/2026-11-08T23-22-53Z_design_id_adapter-conformance.md"]
+sources = [
+  "pkgs/id/book/research/federation.md",
+  "doc/2026-11-08T23-22-53Z_design_id_adapter-conformance/2026-11-08T23-22-53Z_design_id_adapter-conformance.md",
+]
 depends_on = "decisions #5808–#5815; Self-hosting/interop stance"
 unblocks = "adapter certification, interop claims; Third-party adapters; sibling fixture work (blocked on per-sibling content); IDEA-0595, IDEA-0634"
 issues = [22090]
@@ -501,7 +584,9 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-10-30T19-35-00Z_investigation_hot_world_sharding/2026-10-30T19-35-00Z_investigation_hot_world_sharding.md"]
+sources = [
+  "doc/2026-10-30T19-35-00Z_investigation_hot_world_sharding/2026-10-30T19-35-00Z_investigation_hot_world_sharding.md",
+]
 depends_on = "Hosted worlds on Durable Objects; world journals"
 unblocks = "Native-spill leases; region handoff; IDEA-0549"
 issues = [22091]
@@ -529,7 +614,10 @@ kind = "half-design"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/design/scale-hardening.md", "https://github.com/developing-today/code/issues/7572, https://github.com/developing-today/code/issues/7573, https://github.com/developing-today/code/issues/7574"]
+sources = [
+  "pkgs/id/book/design/scale-hardening.md",
+  "https://github.com/developing-today/code/issues/7572, https://github.com/developing-today/code/issues/7573, https://github.com/developing-today/code/issues/7574",
+]
 issues = [7572, 7573, 7574]
 depends_on = "spill v1 lease protocol (#2819); design #5787; phases sequential, blocked/parked; IDEA-0542"
 unblocks = "hot-world hosting, hosted scale; many-worlds scaling #557; IDEA-0564, IDEA-0648"
@@ -543,7 +631,10 @@ kind = "half-design"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-10-30T11-55-00Z_design_grant_lifecycle.md", "https://github.com/developing-today/code/issues/2723, https://github.com/developing-today/code/issues/2294, https://github.com/developing-today/code/issues/2295"]
+sources = [
+  "doc/2026-10-30T11-55-00Z_design_grant_lifecycle.md",
+  "https://github.com/developing-today/code/issues/2723, https://github.com/developing-today/code/issues/2294, https://github.com/developing-today/code/issues/2295",
+]
 issues = [2723, 2294, 2295]
 depends_on = "Refundable grants; TigerBeetle pending transfers; spec #2254; IDEA-0542"
 unblocks = "Premium issuance at scale; publisher revocation batches; currencies #2803/#5536; TigerBeetle #2292; IDEA-0574"
@@ -557,7 +648,9 @@ kind = "half-design"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/6281, https://github.com/developing-today/code/issues/6304, https://github.com/developing-today/code/issues/6305, https://github.com/developing-today/code/issues/6306, https://github.com/developing-today/code/issues/6307"]
+sources = [
+  "https://github.com/developing-today/code/issues/6281, https://github.com/developing-today/code/issues/6304, https://github.com/developing-today/code/issues/6305, https://github.com/developing-today/code/issues/6306, https://github.com/developing-today/code/issues/6307",
+]
 issues = [6281, 6304, 6305, 6306, 6307]
 depends_on = "phase-14 core topic; slices blocked"
 unblocks = "feasibility runs; public hosted worlds"
@@ -571,7 +664,10 @@ kind = "todo"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/TODO.md", "https://github.com/developing-today/code/issues/15022, https://github.com/developing-today/code/issues/1072"]
+sources = [
+  "pkgs/id/TODO.md",
+  "https://github.com/developing-today/code/issues/15022, https://github.com/developing-today/code/issues/1072",
+]
 issues = [15022, 1072]
 depends_on = "TUI protocol; native shell; shell contract; IDEA-0578"
 unblocks = "Desktop clients; game worlds; native shell family; IDEA-0585"
@@ -641,7 +737,10 @@ kind = "half-design"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/design/currency-metering.md", "doc/2026-11-01_design_id2043.md"]
+sources = [
+  "pkgs/id/book/design/currency-metering.md",
+  "doc/2026-11-01_design_id2043.md",
+]
 depends_on = "receipt contract, signed event graph; Graph token formats; currency control plane"
 unblocks = "production currencies v1 (#10070), conversions, grants; Conversion engine; rate authorisation"
 issues = [22097]
@@ -697,7 +796,9 @@ kind = "half-design"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/10070, https://github.com/developing-today/code/issues/5536, https://github.com/developing-today/code/issues/2803"]
+sources = [
+  "https://github.com/developing-today/code/issues/10070, https://github.com/developing-today/code/issues/5536, https://github.com/developing-today/code/issues/2803",
+]
 issues = [10070, 5536, 2803]
 depends_on = "client API gated on #2251 spec; designs #2063/#2041"
 unblocks = "grant system; hosted economies"
@@ -725,7 +826,10 @@ kind = "half-design"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/research/scale.md", "pkgs/id/book/concepts/residency.md"]
+sources = [
+  "pkgs/id/book/research/scale.md",
+  "pkgs/id/book/concepts/residency.md",
+]
 depends_on = "#3404 control plane (PR #13167), #3401 partition blobs; migration control core, hosted edition"
 unblocks = "#3402 transfer, #5528/#9935 world storage; operator-run jurisdiction migrations; IDEA-0630"
 issues = [22103]
@@ -739,7 +843,10 @@ kind = "half-design"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-11-01_design_id3397.md", "https://github.com/developing-today/code/issues/5528, https://github.com/developing-today/code/issues/5523, https://github.com/developing-today/code/issues/9935, https://github.com/developing-today/code/issues/3898, https://github.com/developing-today/code/issues/3899"]
+sources = [
+  "doc/2026-11-01_design_id3397.md",
+  "https://github.com/developing-today/code/issues/5528, https://github.com/developing-today/code/issues/5523, https://github.com/developing-today/code/issues/9935, https://github.com/developing-today/code/issues/3898, https://github.com/developing-today/code/issues/3899",
+]
 issues = [5528, 5523, 9935, 3898, 3899]
 depends_on = "Jurisdiction pinning; shared-world residency; designs #3397/#2283; phases 2-4"
 unblocks = "Compliant hosted worlds; hosted worlds; per-tenant D1 #15538"
@@ -753,7 +860,10 @@ kind = "half-design"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/design/hosted-editions.md", "doc/2026-11-01_design_id2046.md"]
+sources = [
+  "pkgs/id/book/design/hosted-editions.md",
+  "doc/2026-11-01_design_id2046.md",
+]
 depends_on = "signed-object bridge, SSO-to-ID binding, store contracts; Bridge semantics; jurisdiction stores; Wasm portability"
 unblocks = "hosted worlds, public backstop, mainstream users without a node; Hosted worlds v1; hosted signup; IDEA-0630"
 issues = [22104]
@@ -767,7 +877,9 @@ kind = "half-design"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/5685, https://github.com/developing-today/code/issues/5893"]
+sources = [
+  "https://github.com/developing-today/code/issues/5685, https://github.com/developing-today/code/issues/5893",
+]
 issues = [5685, 5893]
 depends_on = "from #5685"
 unblocks = "scale hardening; batched gate #12229; IDEA-0587, IDEA-0635"
@@ -809,7 +921,13 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "partially-landed"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "pkgs/id/crates/id-caps/src/world_scopes.rs", "https://github.com/developing-today/code/issues/22107"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "doc/2026-10-09T09-59-07Z_design_attenuated_capabilities/2026-10-09T09-59-07Z_design_attenuated_capabilities.md",
+  "pkgs/id/crates/id-caps/src/agent_delegation.rs",
+  "pkgs/id/crates/id-caps/src/world_scopes.rs",
+  "https://github.com/developing-today/code/issues/22107",
+]
 issues = [22107]
 depends_on = "capability model; Signed events; group membership; IDEA-0572"
 unblocks = "agent delegations, invite delegation, selective-sharing grants; Invites; cross-world access; delegation"
@@ -823,7 +941,11 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-authority.md", "pkgs/id/crates/id-core/src/graph/delegation.rs", "https://github.com/developing-today/code/issues/22108"]
+sources = [
+  "pkgs/id/book/research/research-authority.md",
+  "pkgs/id/crates/id-core/src/graph/delegation.rs",
+  "https://github.com/developing-today/code/issues/22108",
+]
 depends_on = "graph delegation, agent lifetimes"
 unblocks = "offline policy decisions; IDEA-0574"
 issues = [22108]
@@ -837,7 +959,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-10-29T14-05-00Z_investigation_capability_taxonomy/2026-10-29T14-05-00Z_investigation_capability_taxonomy.md"]
+sources = [
+  "doc/2026-10-29T14-05-00Z_investigation_capability_taxonomy/2026-10-29T14-05-00Z_investigation_capability_taxonomy.md",
+]
 depends_on = "world_caps request/response model"
 unblocks = "Embedded and voice clients; provider model"
 
@@ -850,7 +974,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md", "https://github.com/developing-today/code/pull/22517"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "doc/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions/2026-11-08T01-10-24Z_design_id_capability_certification_exceptions.md",
+  "https://github.com/developing-today/code/pull/22517",
+]
 # #22110 slice: compile-time imports reject uncertified/unknown used sets, including empty reports; signed exception records and admin runtime grants remain.
 depends_on = "capability model, audit; Capability model; package import policy"
 unblocks = "provider admission at scale; Certification tooling; observability of exceptions"
@@ -865,7 +993,11 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-08T10-12-00Z_design_id_capability_diff_semantics/2026-11-08T10-12-00Z_design_id_capability_diff_semantics.md", "https://github.com/developing-today/code/issues/12921"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "doc/2026-11-08T10-12-00Z_design_id_capability_diff_semantics/2026-11-08T10-12-00Z_design_id_capability_diff_semantics.md",
+  "https://github.com/developing-today/code/issues/12921",
+]
 issues = [12921]
 depends_on = "requested/used sets; Capability registry (19 names in v1); #5959 design; IDEA-0615"
 unblocks = "permission UX, capability-change notices on reconnect; Safe app/world updates; permission UX; grant-page UX #14050; IDEA-0561, IDEA-0582, IDEA-0583, IDEA-0623"
@@ -899,7 +1031,11 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["pkgs/id/crates/id-caps/src/declaration.rs:18", "doc/2026-12-11T17-17-23Z_design_id_federated_provider_admission/2026-12-11T17-17-23Z_design_id_federated_provider_admission.md", "https://github.com/developing-today/code/issues/22114"]
+sources = [
+  "pkgs/id/crates/id-caps/src/declaration.rs:18",
+  "doc/2026-12-11T17-17-23Z_design_id_federated_provider_admission/2026-12-11T17-17-23Z_design_id_federated_provider_admission.md",
+  "https://github.com/developing-today/code/issues/22114",
+]
 issues = [22114]
 depends_on = "federation intent configured independently at each registry; key-lineage proofs are not implemented"
 unblocks = "provider key rotation, federated cap admission"
@@ -913,7 +1049,9 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-10T06-00-00Z_research_identity_capabilities/2026-10-10T06-00-00Z_research_identity_capabilities.md"]
+sources = [
+  "doc/2026-10-10T06-00-00Z_research_identity_capabilities/2026-10-10T06-00-00Z_research_identity_capabilities.md",
+]
 depends_on = "—"
 unblocks = "Attenuated capabilities; group encryption choices"
 issues = [22115]
@@ -955,7 +1093,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-25T05-37-57Z_design_client_capability_providers/2026-10-25T05-37-57Z_design_client_capability_providers.md"]
+sources = [
+  "doc/2026-10-25T05-37-57Z_design_client_capability_providers/2026-10-25T05-37-57Z_design_client_capability_providers.md",
+]
 depends_on = "Capability ceilings; world caps"
 unblocks = "Device features for worlds; F13.7 providers"
 issues = [22118]
@@ -1052,7 +1192,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T08-19-40Z_design_id_knowledge_sharing_permissions/2026-11-08T08-19-40Z_design_id_knowledge_sharing_permissions.md"]
+sources = [
+  "doc/2026-11-08T08-19-40Z_design_id_knowledge_sharing_permissions/2026-11-08T08-19-40Z_design_id_knowledge_sharing_permissions.md",
+]
 depends_on = "Zettelkasten layer; capabilities"
 unblocks = "Shared notebooks and wikis"
 issues = [22126]
@@ -1066,7 +1208,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "doc/2026-11-04T06-40-00Z_feature_loc-capability.md"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "doc/2026-11-04T06-40-00Z_feature_loc-capability.md",
+]
 depends_on = "provider model; Capability taxonomy; client providers"
 unblocks = "Android platform GPS exposure, driver scope; Privacy-preserving location features"
 issues = [22127]
@@ -1080,7 +1225,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/capabilities-providers.md", "pkgs/id/src/device_bridge.rs:3"]
+sources = [
+  "pkgs/id/book/design/capabilities-providers.md",
+  "pkgs/id/src/device_bridge.rs:3",
+]
 depends_on = "provider model; #2343 contract, #5901 settlement"
 unblocks = "ESP32 hardware line, device apps; real device integration over MQTT"
 issues = [22128]
@@ -1150,7 +1298,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-11-08T17-12-39Z_design_id_package_import_policy/2026-11-08T17-12-39Z_design_id_package_import_policy.md"]
+sources = [
+  "doc/2026-11-08T17-12-39Z_design_id_package_import_policy/2026-11-08T17-12-39Z_design_id_package_import_policy.md",
+]
 depends_on = "Capability tiers; certification exceptions"
 unblocks = "Safe library ecosystem for worlds; IDEA-0620"
 
@@ -1163,7 +1313,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/557, https://github.com/developing-today/code/issues/13088, https://github.com/developing-today/code/issues/15056"]
+sources = [
+  "https://github.com/developing-today/code/issues/557, https://github.com/developing-today/code/issues/13088, https://github.com/developing-today/code/issues/15056",
+]
 issues = [557, 13088, 15056]
 depends_on = "hub open-worlds ceiling (256)"
 unblocks = "scale hardening design line"
@@ -1275,7 +1427,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T11-27-00Z_investigation_bridge_semantics_hosted_native/2026-10-29T11-27-00Z_investigation_bridge_semantics_hosted_native.md"]
+sources = [
+  "doc/2026-10-29T11-27-00Z_investigation_bridge_semantics_hosted_native/2026-10-29T11-27-00Z_investigation_bridge_semantics_hosted_native.md",
+]
 depends_on = "Serverless edition; native sync protocol"
 unblocks = "Hosted users syncing with self-hosted nodes"
 issues = [22143]
@@ -1289,7 +1443,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-05T15-10-00Z_design_cloudflare_workers_rendezvous_relay.md"]
+sources = [
+  "doc/2026-11-05T15-10-00Z_design_cloudflare_workers_rendezvous_relay.md",
+]
 depends_on = "Relay/proxy protocol; serverless edition"
 unblocks = "Reachability for hosted and browser clients"
 issues = [22144]
@@ -1303,7 +1459,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md", "doc/2026-11-01_design_id2033.md"]
+sources = [
+  "doc/2026-10-29T10-55-00Z_investigation_comms_abuse_controls/2026-10-29T10-55-00Z_investigation_comms_abuse_controls.md",
+  "doc/2026-11-01_design_id2033.md",
+]
 depends_on = "Messaging protocol; Comms abuse investigation"
 unblocks = "Abuse primitives v1; public messaging; Messaging v1; boards moderation"
 issues = [22146]
@@ -1317,7 +1476,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
+sources = [
+  "doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md",
+]
 depends_on = "Module provenance; capability ceilings"
 unblocks = "Source-only world installs; module trust"
 issues = [22147]
@@ -1373,7 +1534,10 @@ kind = "todo"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/concepts/identity-directory.md", "pkgs/id/crates/id-cli/src/cli/groups.rs:75"]
+sources = [
+  "pkgs/id/book/concepts/identity-directory.md",
+  "pkgs/id/crates/id-cli/src/cli/groups.rs:75",
+]
 depends_on = "seitan admission, invite delegation; invite/ticket admission flow in id-groups / id-directory"
 unblocks = "invite-based group growth; joining groups from an invite via CLI"
 issues = [22151]
@@ -1443,7 +1607,9 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-30T19-35-00Z_investigation_boards_model/2026-10-30T19-35-00Z_investigation_boards_model.md"]
+sources = [
+  "doc/2026-10-30T19-35-00Z_investigation_boards_model/2026-10-30T19-35-00Z_investigation_boards_model.md",
+]
 depends_on = "Trust/visibility model; chunk retrieval"
 unblocks = "Boards v1 design"
 issues = [22155]
@@ -1499,7 +1665,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-02T00-31-45Z_design_module_trust/2026-11-02T00-31-45Z_design_module_trust.md"]
+sources = [
+  "doc/2026-11-02T00-31-45Z_design_module_trust/2026-11-02T00-31-45Z_design_module_trust.md",
+]
 depends_on = "Module provenance; compile service"
 unblocks = "Safe third-party modules"
 issues = [22160]
@@ -1513,7 +1681,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
+sources = [
+  "doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md",
+]
 depends_on = "Execution tiers decision"
 unblocks = "High-performance worlds; native spill"
 issues = [22162]
@@ -1555,7 +1725,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T09-06-08Z_design_id_permission_ux/2026-11-08T09-06-08Z_design_id_permission_ux.md"]
+sources = [
+  "doc/2026-11-08T09-06-08Z_design_id_permission_ux/2026-11-08T09-06-08Z_design_id_permission_ux.md",
+]
 depends_on = "Capability model; capability diff semantics"
 unblocks = "Trustworthy world joins"
 issues = [22166]
@@ -1569,7 +1741,10 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/design-review.md", "https://github.com/developing-today/code/issues/10175"]
+sources = [
+  "pkgs/id/book/research/design-review.md",
+  "https://github.com/developing-today/code/issues/10175",
+]
 issues = [10175]
 depends_on = "issue discussion check; parked"
 unblocks = "backend adapter family; storage plane alternatives"
@@ -1611,7 +1786,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-05T13-36-21Z_design_threat_list_feed_protocol/2026-11-05T13-36-21Z_design_threat_list_feed_protocol.md", "pkgs/id/book/design/identity-directory-groups.md"]
+sources = [
+  "doc/2026-11-05T13-36-21Z_design_threat_list_feed_protocol/2026-11-05T13-36-21Z_design_threat_list_feed_protocol.md",
+  "pkgs/id/book/design/identity-directory-groups.md",
+]
 depends_on = "Signed objects; abuse primitives; signed artifacts, federation"
 unblocks = "Shared moderation across servers; moderation packs, discovery curation; IDEA-0598"
 issues = [22169]
@@ -1653,7 +1831,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-31T04-00-00Z_design_waiting_pool_total_cap/2026-10-31T04-00-00Z_design_waiting_pool_total_cap.md"]
+sources = [
+  "doc/2026-10-31T04-00-00Z_design_waiting_pool_total_cap/2026-10-31T04-00-00Z_design_waiting_pool_total_cap.md",
+]
 depends_on = "Event store waiting pool"
 unblocks = "DoS suite; public relays"
 issues = [22173]
@@ -1667,7 +1847,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-30T13-15-00Z_design_id_writer_set_view_projection/2026-10-30T13-15-00Z_design_id_writer_set_view_projection.md"]
+sources = [
+  "doc/2026-10-30T13-15-00Z_design_id_writer_set_view_projection/2026-10-30T13-15-00Z_design_id_writer_set_view_projection.md",
+]
 depends_on = "Signed events; author index"
 unblocks = "Trust/visibility model; discovery"
 issues = [22175]
@@ -1681,7 +1863,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "landed"
-sources = ["pkgs/id/book/research/research-media.md", "https://github.com/developing-today/code/pull/22578"]
+sources = [
+  "pkgs/id/book/research/research-media.md",
+  "https://github.com/developing-today/code/pull/22578",
+]
 depends_on = "#6439 knowledge interchange"
 unblocks = "independently understandable exports; IDEA-0647, IDEA-0674, IDEA-0681"
 issues = [22177]
@@ -1723,7 +1908,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-01T15-42-00Z_architecture_id_crate_split/2026-11-01T15-42-00Z_architecture_id_crate_split.md"]
+sources = [
+  "doc/2026-11-01T15-42-00Z_architecture_id_crate_split/2026-11-01T15-42-00Z_architecture_id_crate_split.md",
+]
 depends_on = "Store port boundaries"
 unblocks = "Independent crate evolution; Atlas port contract"
 issues = [22180]
@@ -1737,7 +1924,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
+sources = [
+  "doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md",
+]
 depends_on = "Stable server identity; replication log placement (outbox vs journal)"
 unblocks = "Multi-server directory; home-server migration"
 issues = [22183]
@@ -1751,7 +1940,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
+sources = [
+  "doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md",
+]
 depends_on = "Directory journal"
 unblocks = "Durable sign-in across restarts"
 issues = [22187]
@@ -1765,7 +1956,10 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
+sources = [
+  "pkgs/id/book/design/sync-fileops.md",
+  "doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md",
+]
 depends_on = "identity/directory model, envelope ALPN; Directory accounts; account keys"
 unblocks = "multi-device identity, group sync; Cross-server friendship; federation"
 issues = [22189]
@@ -1793,7 +1987,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "Fork proofs; multi-device delegation"
 unblocks = "Safe recovery from copied keys and restored backups; IDEA-0656"
 issues = [22190]
@@ -1849,7 +2045,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T10-03-00Z_design_id_recovery_codes/2026-11-08T10-03-00Z_design_id_recovery_codes.md"]
+sources = [
+  "doc/2026-11-08T10-03-00Z_design_id_recovery_codes/2026-11-08T10-03-00Z_design_id_recovery_codes.md",
+]
 depends_on = "Setup ceremony; key envelope"
 unblocks = "Self-custody recovery without a server-held key"
 issues = [22194]
@@ -1891,7 +2089,9 @@ kind = "open-question"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T11-28-18Z_investigation_key_recovery_hosted/2026-10-29T11-28-18Z_investigation_key_recovery_hosted.md"]
+sources = [
+  "doc/2026-10-29T11-28-18Z_investigation_key_recovery_hosted/2026-10-29T11-28-18Z_investigation_key_recovery_hosted.md",
+]
 depends_on = "SSO binding; device welcome flow"
 unblocks = "Hosted edition launch; recovery codes"
 issues = [22197]
@@ -1905,7 +2105,11 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/current-issue-map.md", "https://github.com/developing-today/code/issues/13710", "pkgs/id/crates/id-core/src/login_binding.rs:33"]
+sources = [
+  "pkgs/id/book/research/current-issue-map.md",
+  "https://github.com/developing-today/code/issues/13710",
+  "pkgs/id/crates/id-core/src/login_binding.rs:33",
+]
 issues = [13710]
 depends_on = "identity keyset, OIDC; #13710, #5885 invariants"
 unblocks = "familiar login ceremony, #5684; own IdP #13658; real account login binding; IDEA-0632"
@@ -1919,7 +2123,9 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-04T06-07-11Z_feature_local_key_envelope/2026-11-04T06-07-11Z_feature_local_key_envelope.md"]
+sources = [
+  "doc/2026-11-04T06-07-11Z_feature_local_key_envelope/2026-11-04T06-07-11Z_feature_local_key_envelope.md",
+]
 depends_on = "Identity key storage"
 unblocks = "Safer key export/import; recovery codes"
 issues = [22198]
@@ -1947,7 +2153,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "Delegation model"
 unblocks = "Multi-device use; group size warnings; IDEA-0638"
 issues = [22201]
@@ -1961,7 +2169,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T22-06-00Z_design_id_android_client/2026-11-08T22-06-00Z_design_id_android_client.md", "https://github.com/developing-today/code/issues/7938, https://github.com/developing-today/code/issues/1831, https://github.com/developing-today/code/issues/1826"]
+sources = [
+  "doc/2026-11-08T22-06-00Z_design_id_android_client/2026-11-08T22-06-00Z_design_id_android_client.md",
+  "https://github.com/developing-today/code/issues/7938, https://github.com/developing-today/code/issues/1831, https://github.com/developing-today/code/issues/1826",
+]
 issues = [7938, 1831, 1826]
 depends_on = "Multi-device delegation; key envelope; design #5780; test access blocked"
 unblocks = "Mobile access to worlds and files; mobile shell; real-network tests #795"
@@ -1975,7 +2186,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T23-17-06Z_design_id_setup_ceremony/2026-11-08T23-17-06Z_design_id_setup_ceremony.md"]
+sources = [
+  "doc/2026-11-08T23-17-06Z_design_id_setup_ceremony/2026-11-08T23-17-06Z_design_id_setup_ceremony.md",
+]
 depends_on = "Recovery codes"
 unblocks = "Consistent onboarding across clients"
 issues = [22202]
@@ -2045,7 +2258,9 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md"]
+sources = [
+  "doc/2026-10-10T02-39-03Z_design_directory_sync/2026-10-10T02-39-03Z_design_directory_sync.md",
+]
 depends_on = "Friend envelope transport"
 unblocks = "Server trust; relay authentication"
 issues = [22208]
@@ -2073,7 +2288,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/identity-directory-groups.md", "doc/2026-11-02T12-47-00Z_design_petname_unicode_confusable_skeleton/2026-11-02T12-47-00Z_design_petname_unicode_confusable_skeleton.md", "doc/2026-10-10T07-00-00Z_feature_petnames_invites/2026-10-10T07-00-00Z_feature_petnames_invites.md"]
+sources = [
+  "pkgs/id/book/design/identity-directory-groups.md",
+  "doc/2026-11-02T12-47-00Z_design_petname_unicode_confusable_skeleton/2026-11-02T12-47-00Z_design_petname_unicode_confusable_skeleton.md",
+  "doc/2026-10-10T07-00-00Z_feature_petnames_invites/2026-10-10T07-00-00Z_feature_petnames_invites.md",
+]
 depends_on = "petnames and invites; Petnames; Directory accounts"
 unblocks = "safe naming in discovery and invites; Safer human identity display; Human-usable identity; invites; IDEA-0546, IDEA-0561, IDEA-0562"
 issues = [22210]
@@ -2143,7 +2362,11 @@ kind = "open-question"
 size = "S"
 tier = 3
 status = "landed"
-sources = ["pkgs/id/book/operations/troubleshooting.md", "pkgs/id/crates/id-cli/src/commands/serve.rs", "pkgs/id/crates/id-cli/src/commands/serve/process.rs"]
+sources = [
+  "pkgs/id/book/operations/troubleshooting.md",
+  "pkgs/id/crates/id-cli/src/commands/serve.rs",
+  "pkgs/id/crates/id-cli/src/commands/serve/process.rs",
+]
 issues = [22217]
 depends_on = "—"
 unblocks = "operator recovery after crashes"
@@ -2199,7 +2422,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T12-50-36Z_design_id_app_packaging/2026-10-29T12-50-36Z_design_id_app_packaging.md"]
+sources = [
+  "doc/2026-10-29T12-50-36Z_design_id_app_packaging/2026-10-29T12-50-36Z_design_id_app_packaging.md",
+]
 depends_on = "World surfaces; capability taxonomy"
 unblocks = "Installable ID apps; TUI/web parity"
 issues = [22220]
@@ -2297,7 +2522,10 @@ kind = "todo"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/high-level-roadmap.md", "doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
+sources = [
+  "pkgs/id/book/design/high-level-roadmap.md",
+  "doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md",
+]
 depends_on = "store abstraction, host mode (landed); Durable world journals"
 unblocks = "real deployments of discovery, scale and currency items; Hosted worlds; many-world scale"
 issues = [22230]
@@ -2409,7 +2637,9 @@ kind = "todo"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/13748, https://github.com/developing-today/code/issues/13744"]
+sources = [
+  "https://github.com/developing-today/code/issues/13748, https://github.com/developing-today/code/issues/13744",
+]
 issues = [13748, 13744]
 depends_on = "hosted worlds v2"
 unblocks = "hosted worlds v3/v4 outlines; IDEA-0564, IDEA-0633, IDEA-0648"
@@ -2465,7 +2695,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/design-review.md", "doc/2026-11-01_design_id2819.md"]
+sources = [
+  "pkgs/id/book/research/design-review.md",
+  "doc/2026-11-01_design_id2819.md",
+]
 depends_on = "hosted journal, actor boundary record; Hot-world sharding ladder; native tier; IDEA-0542"
 unblocks = "hot-world native spill, spill v2 phases; Hosted scale beyond one Durable Object"
 issues = [22241]
@@ -2563,7 +2796,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "Signed event chains; snapshots"
 unblocks = "Bounded storage; late-joiner correctness; IDEA-0563, IDEA-0647"
 issues = [22248]
@@ -2577,7 +2812,10 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-02T07-00-00Z_design_save_reservations/2026-11-02T07-00-00Z_design_save_reservations.md"]
+sources = [
+  "pkgs/id/book/design/sync-fileops.md",
+  "doc/2026-11-02T07-00-00Z_design_save_reservations/2026-11-02T07-00-00Z_design_save_reservations.md",
+]
 depends_on = "FileOps; Web save path; document events"
 unblocks = "collaborative editing saves, multi-device sync; Reliable multi-client editing saves"
 issues = [22249]
@@ -2687,7 +2925,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/crates/id-sync/src/federation/slices/b09_anti_entropy.rs:40"]
+sources = [
+  "pkgs/id/crates/id-sync/src/federation/slices/b09_anti_entropy.rs:40",
+]
 depends_on = "conflict-report store (S1.38 behaviour landed)"
 unblocks = "automatic convergence of conflicted objects"
 issues = [22257]
@@ -2701,7 +2941,11 @@ kind = "open-question"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-10-30T19-28-00Z_investigation_bittorrent_chunk_retrieval_for_graph_objects/2026-10-30T19-28-00Z_investigation_bittorrent_chunk_retrieval_for_graph_objects.md", "pkgs/id/book/research/federation.md"]
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-10-30T19-28-00Z_investigation_bittorrent_chunk_retrieval_for_graph_objects/2026-10-30T19-28-00Z_investigation_bittorrent_chunk_retrieval_for_graph_objects.md",
+  "pkgs/id/book/research/federation.md",
+]
 depends_on = "content-addressed blobs; Holder discovery for object IDs; carrier framing decision #5810"
 unblocks = "large-object distribution; Media posts; large board and chat attachments; store-and-forward adapter fixtures"
 issues = [22258]
@@ -2715,7 +2959,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-03T14-55-00Z_design_id4630_oversized_replication_entries.md"]
+sources = [
+  "doc/2026-11-03T14-55-00Z_design_id4630_oversized_replication_entries.md",
+]
 depends_on = "Journal checkpoints; replication"
 unblocks = "Replicating long-lived worlds"
 issues = [22259]
@@ -2799,7 +3045,9 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md",
+]
 depends_on = "Event chain format"
 unblocks = "Bounded frontier sizes"
 issues = [22264]
@@ -2827,7 +3075,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol.md"]
+sources = [
+  "doc/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol/2026-11-08T11-08-53Z_design_id5813_relay_proxy_protocol.md",
+]
 depends_on = "Messaging protocol v1 (#2036 design)"
 unblocks = "Hosted reachability; Workers rendezvous"
 issues = [22267]
@@ -2841,7 +3091,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/sync-fileops.md", "doc/2026-11-01_design_id806.md"]
+sources = [
+  "pkgs/id/book/design/sync-fileops.md",
+  "doc/2026-11-01_design_id806.md",
+]
 depends_on = "journal format, region-seam handoff; World journals; receipt contract"
 unblocks = "hosted worlds, spill/read replicas, world mirror at scale; Read scale; hosted read paths"
 issues = [22268]
@@ -2855,7 +3108,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md",
+]
 depends_on = "Group welcome flow; DCGKA add path"
 unblocks = "Fast joins for large groups"
 issues = [22269]
@@ -2882,7 +3137,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/design-review.md", "https://github.com/developing-today/code/issues/9111"]
+sources = [
+  "pkgs/id/book/research/design-review.md",
+  "https://github.com/developing-today/code/issues/9111",
+]
 issues = [9111]
 depends_on = "summit crosscut design"
 unblocks = "#9110 parent closure; plane model #10194"
@@ -2896,7 +3154,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media.md"]
+sources = [
+  "doc/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media.md",
+]
 depends_on = "Gossip discovery; event chains"
 unblocks = "Reachable messaging without direct paths; media fan-out"
 issues = [22270]
@@ -2938,7 +3198,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T16-57-03Z_design_id_sync_range_store_seam/2026-10-29T16-57-03Z_design_id_sync_range_store_seam.md"]
+sources = [
+  "doc/2026-10-29T16-57-03Z_design_id_sync_range_store_seam/2026-10-29T16-57-03Z_design_id_sync_range_store_seam.md",
+]
 depends_on = "/id-sync/1 handshake; range sync"
 unblocks = "Concurrent range sync sessions"
 issues = [22273]
@@ -3022,7 +3284,10 @@ kind = "open-question"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/785", "doc/2026-11-01_design_id785.md"]
+sources = [
+  "https://github.com/developing-today/code/issues/785",
+  "doc/2026-11-01_design_id785.md",
+]
 issues = [785]
 depends_on = "#842 SSH-over-iroh slice; transport design context #536; F13.2 SSH exec frames; Transport negotiation"
 unblocks = "UDP-denied world joins over port 22; Access on restrictive networks"
@@ -3036,7 +3301,10 @@ kind = "todo"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/crates/id-core/src/swarm.rs:31", "https://github.com/developing-today/code/issues/2261, https://github.com/developing-today/code/issues/2262"]
+sources = [
+  "pkgs/id/crates/id-core/src/swarm.rs:31",
+  "https://github.com/developing-today/code/issues/2261, https://github.com/developing-today/code/issues/2262",
+]
 issues = [2261, 2262]
 depends_on = "holders discovery, #2261 review round; LIST 8 serving budgets; #2262 blocked"
 unblocks = "parallel multi-holder blob retrieval; public world distribution; discovery #2263; IDEA-0643"
@@ -3050,7 +3318,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md",
+]
 depends_on = "Sync protocol"
 unblocks = "Efficient catch-up at all scales"
 issues = [22282]
@@ -3064,7 +3334,10 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-05T13-38-00Z_design_id5791_transport_negotiation.md", "pkgs/id/book/design/sync-fileops.md"]
+sources = [
+  "doc/2026-11-05T13-38-00Z_design_id5791_transport_negotiation.md",
+  "pkgs/id/book/design/sync-fileops.md",
+]
 depends_on = "/id-sync/1 handshake; relay model; transport negotiation ordering"
 unblocks = "Reliable connectivity on hostile networks; hosted edge, restrictive-network clients, browser adapter"
 issues = [22283]
@@ -3092,7 +3365,10 @@ kind = "todo"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:42", "https://github.com/developing-today/code/issues/10267"]
+sources = [
+  "pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:42",
+  "https://github.com/developing-today/code/issues/10267",
+]
 issues = [10267]
 depends_on = "9110-02 registry, 9110-09 wiring slice; blocked"
 unblocks = "federation slices becoming a real public API surface; client SDKs and shells"
@@ -3106,7 +3382,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-03T02-34-54Z_security_world_replication_authorization/2026-11-03T02-34-54Z_security_world_replication_authorization.md"]
+sources = [
+  "doc/2026-11-03T02-34-54Z_security_world_replication_authorization/2026-11-03T02-34-54Z_security_world_replication_authorization.md",
+]
 depends_on = "Capabilities; journal replication"
 unblocks = "Safe read replicas and mirrors"
 issues = [22284]
@@ -3190,7 +3468,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id805.md"]
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-11-01_design_id805.md",
+]
 depends_on = "signed event graph; Session frame protocol"
 unblocks = "sync efficiency, world frame cost; Low-bandwidth world sessions; IDEA-0567"
 issues = [22287]
@@ -3274,7 +3555,10 @@ kind = "todo"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2031.md"]
+sources = [
+  "pkgs/id/book/design/first-apps.md",
+  "doc/2026-11-01_design_id2031.md",
+]
 depends_on = "event body persistence; ID core v1 app model"
 unblocks = "packaged first apps, knowledge objects; Notes product line; reference app"
 issues = [22292]
@@ -3330,7 +3614,9 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-30T19-40-00Z_investigation_irc_first_chat_on_id/2026-10-30T19-40-00Z_investigation_irc_first_chat_on_id.md"]
+sources = [
+  "doc/2026-10-30T19-40-00Z_investigation_irc_first_chat_on_id/2026-10-30T19-40-00Z_investigation_irc_first_chat_on_id.md",
+]
 depends_on = "Groups/invites; envelope delivery"
 unblocks = "ID chat v1"
 issues = [22298]
@@ -3371,7 +3657,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T06-45-00Z_design_id_query_local_remote_v1/2026-11-08T06-45-00Z_design_id_query_local_remote_v1.md"]
+sources = [
+  "doc/2026-11-08T06-45-00Z_design_id_query_local_remote_v1/2026-11-08T06-45-00Z_design_id_query_local_remote_v1.md",
+]
 depends_on = "Tag/graph query surfaces"
 unblocks = "Uniform search across nodes; Atlas queries"
 issues = [22301]
@@ -3413,7 +3701,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2240.md"]
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-11-01_design_id2240.md",
+]
 depends_on = "signed event graph; Event kinds registry"
 unblocks = "journal replication, replay tooling; Session replay; transcript exports; IDEA-0559"
 issues = [22304]
@@ -3539,7 +3830,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-01T17-54-35Z_design_id_concurrent_world_sessions/2026-11-01T17-54-35Z_design_id_concurrent_world_sessions.md"]
+sources = [
+  "doc/2026-11-01T17-54-35Z_design_id_concurrent_world_sessions/2026-11-01T17-54-35Z_design_id_concurrent_world_sessions.md",
+]
 depends_on = "World session protocol"
 unblocks = "Multi-server/multi-client topology"
 issues = [22312]
@@ -3581,7 +3874,11 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/shells-surfaces.md", "pkgs/id/book/research/design-review.md", "doc/2026-11-08T10-26-00Z_design_id5996_hot_swap_decision/2026-11-08T10-26-00Z_design_id5996_hot_swap_decision.md"]
+sources = [
+  "pkgs/id/book/design/shells-surfaces.md",
+  "pkgs/id/book/research/design-review.md",
+  "doc/2026-11-08T10-26-00Z_design_id5996_hot_swap_decision/2026-11-08T10-26-00Z_design_id5996_hot_swap_decision.md",
+]
 depends_on = "Roc library imports, compile economics (#5965); worlds program #5955; World host; module installs"
 unblocks = "programmable worlds, bot games; user-programmable worlds; Live world updates without disconnects"
 issues = [22315]
@@ -3721,7 +4018,9 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T10-26-00Z_design_id_per_user_function_mapping/2026-11-08T10-26-00Z_design_id_per_user_function_mapping.md"]
+sources = [
+  "doc/2026-11-08T10-26-00Z_design_id_per_user_function_mapping/2026-11-08T10-26-00Z_design_id_per_user_function_mapping.md",
+]
 depends_on = "Programming model; fuel budgets"
 unblocks = "Programmable worlds; agent play"
 issues = [22322]
@@ -3735,7 +4034,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md"]
+sources = [
+  "doc/2026-10-07T00-20-00Z_architecture_roc_worlds/2026-10-07T00-20-00Z_architecture_roc_worlds.md",
+]
 depends_on = "Roc-defined worlds"
 unblocks = "World isolation; durable worlds"
 issues = [22323]
@@ -3749,7 +4050,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-14T19-39-30Z_architecture_portable_world_surfaces/2026-10-14T19-39-30Z_architecture_portable_world_surfaces.md"]
+sources = [
+  "doc/2026-10-14T19-39-30Z_architecture_portable_world_surfaces/2026-10-14T19-39-30Z_architecture_portable_world_surfaces.md",
+]
 depends_on = "World presentations; capability ceilings"
 unblocks = "Same world on terminal, web and native surfaces"
 issues = [22324]
@@ -3804,7 +4107,10 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules.md", "pkgs/id/book/design/worlds-runtime.md"]
+sources = [
+  "doc/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules/2026-11-03T01-31-11Z_design_recurring_cross_world_schedules.md",
+  "pkgs/id/book/design/worlds-runtime.md",
+]
 depends_on = "Scheduled events; cross-world access; scheduled events v1, world runtime"
 unblocks = "Automation inside worlds; always-on worlds, agent wake schedules"
 issues = [22328]
@@ -3818,7 +4124,10 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/scale-hardening.md", "pkgs/id/book/research/scale.md"]
+sources = [
+  "pkgs/id/book/design/scale-hardening.md",
+  "pkgs/id/book/research/scale.md",
+]
 depends_on = "world limits, stress tiers"
 unblocks = "10x/100x runs (#13087/#13088), hub ceiling trackers #15056/#16266; #15056 hub-ceiling work, honest tier reporting"
 issues = [22329]
@@ -3846,7 +4155,9 @@ kind = "todo"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/15950, https://github.com/developing-today/code/issues/10054"]
+sources = [
+  "https://github.com/developing-today/code/issues/15950, https://github.com/developing-today/code/issues/10054",
+]
 issues = [15950, 10054]
 depends_on = "phase-14 v3 step 6 (#6302)"
 unblocks = "hosted worlds validation"
@@ -3860,7 +4171,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-10T04-58-36Z_design_signed_artifacts/2026-10-10T04-58-36Z_design_signed_artifacts.md"]
+sources = [
+  "doc/2026-10-10T04-58-36Z_design_signed_artifacts/2026-10-10T04-58-36Z_design_signed_artifacts.md",
+]
 depends_on = "Signed event log"
 unblocks = "Cross-world access rules; removal semantics"
 issues = [22331]
@@ -3916,7 +4229,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability.md"]
+sources = [
+  "doc/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability/2026-10-30T19-36-00Z_investigation_world_vm_wasm_portability.md",
+]
 depends_on = "Serverless edition"
 unblocks = "Hosted world apps; self-host parity claims"
 issues = [22337]
@@ -4014,7 +4329,9 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "Removal semantics"
 unblocks = "Predictable moderation outcomes"
 issues = [22342]
@@ -4056,7 +4373,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:42"]
+sources = [
+  "pkgs/id/crates/id-sync/src/federation/slices/b28_takeover_response.rs:42",
+]
 depends_on = "claim log (b27), takeover response (b28)"
 unblocks = "reputation-weighted federation trust decisions"
 issues = [22346]
@@ -4070,7 +4389,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "Collab server; signed events"
 unblocks = "Durable documents from live editing"
 issues = [22347]
@@ -4084,7 +4405,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-01T16-05-00Z_design_documents_session_frames/2026-11-01T16-05-00Z_design_documents_session_frames.md"]
+sources = [
+  "doc/2026-11-01T16-05-00Z_design_documents_session_frames/2026-11-01T16-05-00Z_design_documents_session_frames.md",
+]
 depends_on = "World session frames"
 unblocks = "Surface parity for documents and notes"
 issues = [22348]
@@ -4098,7 +4421,9 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "—"
 unblocks = "Partition-safe capability limits"
 issues = [22349]
@@ -4112,7 +4437,9 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/13632, https://github.com/developing-today/code/issues/13643, https://github.com/developing-today/code/issues/13646, https://github.com/developing-today/code/issues/13647"]
+sources = [
+  "https://github.com/developing-today/code/issues/13632, https://github.com/developing-today/code/issues/13643, https://github.com/developing-today/code/issues/13646, https://github.com/developing-today/code/issues/13647",
+]
 issues = [13632, 13643, 13646, 13647]
 depends_on = "ESP32 platform line #5783; blocked"
 unblocks = "hardware shells #6298"
@@ -4126,7 +4453,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T10-45-00Z_investigation_ephemeral_live_data_retention/2026-10-29T10-45-00Z_investigation_ephemeral_live_data_retention.md"]
+sources = [
+  "doc/2026-10-29T10-45-00Z_investigation_ephemeral_live_data_retention/2026-10-29T10-45-00Z_investigation_ephemeral_live_data_retention.md",
+]
 depends_on = "Event graph; live streams"
 unblocks = "Retention policy per data class; low-cost live features"
 issues = [22350]
@@ -4154,7 +4483,9 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-02T04-44-00Z_design_group_remove_modes/2026-11-02T04-44-00Z_design_group_remove_modes.md"]
+sources = [
+  "doc/2026-11-02T04-44-00Z_design_group_remove_modes/2026-11-02T04-44-00Z_design_group_remove_modes.md",
+]
 depends_on = "Group membership events"
 unblocks = "Predictable moderation; content-on-removal policy"
 issues = [22352]
@@ -4238,7 +4569,9 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "Fork recovery (preferred path)"
 unblocks = "Preserving real work on the losing fork branch"
 issues = [22357]
@@ -4308,7 +4641,9 @@ kind = "todo"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/2026-10-11T11-08-42Z_design_remaining_work.md",
+]
 depends_on = "Group encryption cost model; device counting"
 unblocks = "Informed group growth decisions"
 issues = [22363]
@@ -4364,7 +4699,11 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/first-apps.md", "doc/2026-11-01_design_id2039.md", "pkgs/id/crates/id-events/src/attestation.rs:3"]
+sources = [
+  "pkgs/id/book/design/first-apps.md",
+  "doc/2026-11-01_design_id2039.md",
+  "pkgs/id/crates/id-events/src/attestation.rs:3",
+]
 depends_on = "world journals, replay/verify; Signed events; #2056 epic review round; IDEA-0616, IDEA-0624"
 unblocks = "competitive games, bot battles; Playable posts; competitive games in worlds; production game/match attestation"
 issues = [22368]
@@ -4378,7 +4717,9 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-31T18-03-36Z_investigation_native_tier_tradeoffs/2026-10-31T18-03-36Z_investigation_native_tier_tradeoffs.md"]
+sources = [
+  "doc/2026-10-31T18-03-36Z_investigation_native_tier_tradeoffs/2026-10-31T18-03-36Z_investigation_native_tier_tradeoffs.md",
+]
 depends_on = "Native Roc tier"
 unblocks = "Performance-critical worlds policy"
 issues = [22369]
@@ -4392,7 +4733,9 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-17T15-00-00Z_architecture_next_stage_platform/2026-10-17T15-00-00Z_architecture_next_stage_platform.md"]
+sources = [
+  "doc/2026-10-17T15-00-00Z_architecture_next_stage_platform/2026-10-17T15-00-00Z_architecture_next_stage_platform.md",
+]
 depends_on = "Phase records through Phase 7"
 unblocks = "Programme sequencing"
 issues = [22370]
@@ -4420,7 +4763,9 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media.md"]
+sources = [
+  "doc/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media/2026-10-29T11-05-00Z_investigation_multi_hop_relay_and_p2p_media.md",
+]
 depends_on = "Multi-hop relay model"
 unblocks = "ID voice and video; IDEA-0644"
 issues = [22372]
@@ -4448,7 +4793,9 @@ kind = "open-question"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-13T23-44-27Z_phase_8_open_design_items/2026-10-13T23-44-27Z_phase_8_open_design_items.md"]
+sources = [
+  "doc/2026-10-13T23-44-27Z_phase_8_open_design_items/2026-10-13T23-44-27Z_phase_8_open_design_items.md",
+]
 depends_on = "—"
 unblocks = "Phase 8 closure"
 issues = [22374]
@@ -4477,7 +4824,11 @@ size = "S"
 tier = 3
 status = "landed"
 issues = [22376]
-sources = ["pkgs/id/book/concepts/mcp-and-agents.md", "pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs", "https://github.com/developing-today/code/pull/22454"]
+sources = [
+  "pkgs/id/book/concepts/mcp-and-agents.md",
+  "pkgs/id/crates/id-caps/tests/mcp_bridge_surface.rs",
+  "https://github.com/developing-today/code/pull/22454",
+]
 depends_on = "shell contract frame vocabulary"
 unblocks = "a coherent v1 agent surface"
 
@@ -4504,7 +4855,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/foundations.md", "doc/2026-11-01_design_id2146.md"]
+sources = [
+  "pkgs/id/book/design/foundations.md",
+  "doc/2026-11-01_design_id2146.md",
+]
 depends_on = "file core, app packaging; Web listeners; app packaging"
 unblocks = "hosted editions, program ecosystem; Program publishing; web listener bindings; IDEA-0605"
 issues = [22378]
@@ -4672,7 +5026,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08T09-12-27Z_design_id-self-hosting-interop-stance/2026-11-08T09-12-27Z_design_id-self-hosting-interop-stance.md"]
+sources = [
+  "doc/2026-11-08T09-12-27Z_design_id-self-hosting-interop-stance/2026-11-08T09-12-27Z_design_id-self-hosting-interop-stance.md",
+]
 depends_on = "Adapter conformance harness"
 unblocks = "Third-party implementations; federation trust"
 issues = [22388]
@@ -4826,7 +5182,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md"]
+sources = [
+  "doc/2026-10-11T11-08-42Z_design_remaining_work/task-10-open-design-items.md",
+]
 depends_on = "Event store frontiers"
 unblocks = "Debuggable sync and membership state"
 issues = [22402]
@@ -5025,7 +5383,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/6279, https://github.com/developing-today/code/issues/6297, https://github.com/developing-today/code/issues/12819, https://github.com/developing-today/code/issues/12821"]
+sources = [
+  "https://github.com/developing-today/code/issues/6279, https://github.com/developing-today/code/issues/6297, https://github.com/developing-today/code/issues/12819, https://github.com/developing-today/code/issues/12821",
+]
 issues = [6279, 6297, 12819, 12821]
 depends_on = "#6297 shells v2; IDEA-0546, IDEA-0547"
 unblocks = "shells v3/v4 #6298/#6299; GUI/Android clients"
@@ -5039,7 +5399,9 @@ kind = "half-design"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/6298, https://github.com/developing-today/code/issues/6299"]
+sources = [
+  "https://github.com/developing-today/code/issues/6298, https://github.com/developing-today/code/issues/6299",
+]
 issues = [6298, 6299]
 depends_on = "shells v2 #6297; blocked/parked"
 unblocks = "embedded presenters; ESP32 line"
@@ -5131,7 +5493,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-11-08T13-45-00Z_design_id5857_curated_board_submissions/2026-11-08T13-45-00Z_design_id5857_curated_board_submissions.md"]
+sources = [
+  "doc/2026-11-08T13-45-00Z_design_id5857_curated_board_submissions/2026-11-08T13-45-00Z_design_id5857_curated_board_submissions.md",
+]
 depends_on = "Boards v1; world governance"
 unblocks = "Curated/moderated boards; IDEA-0598"
 
@@ -5251,7 +5615,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["pkgs/id/book/research/research-apps-backlog.md", "doc/2026-10-30T19-45-00Z_investigation_playable_posts/2026-10-30T19-45-00Z_investigation_playable_posts.md"]
+sources = [
+  "pkgs/id/book/research/research-apps-backlog.md",
+  "doc/2026-10-30T19-45-00Z_investigation_playable_posts/2026-10-30T19-45-00Z_investigation_playable_posts.md",
+]
 depends_on = "#5525, #7585, board game module; Boards model; match attestation"
 unblocks = "boards product work; Boards v1 playable posts"
 
@@ -5290,7 +5657,10 @@ kind = "todo"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/apps/checkers/game/Game.roc:49", "https://github.com/developing-today/code/issues/15112"]
+sources = [
+  "pkgs/id/apps/checkers/game/Game.roc:49",
+  "https://github.com/developing-today/code/issues/15112",
+]
 issues = [15112]
 depends_on = "#14862, two-machine game slices (landed); slice 4 of #14862; blocked"
 unblocks = "proof of multi-machine world play for Roc games; id-world multiplayer proof"
@@ -5304,7 +5674,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-11-02T08-13-35Z_design_peer-announcement-authentication/2026-11-02T08-13-35Z_design_peer-announcement-authentication.md"]
+sources = [
+  "doc/2026-11-02T08-13-35Z_design_peer-announcement-authentication/2026-11-02T08-13-35Z_design_peer-announcement-authentication.md",
+]
 depends_on = "Gossip discovery"
 unblocks = "Trustworthy peer tables; hosted discovery"
 
@@ -5343,7 +5715,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/6277, https://github.com/developing-today/code/issues/10712, https://github.com/developing-today/code/issues/2263"]
+sources = [
+  "https://github.com/developing-today/code/issues/6277, https://github.com/developing-today/code/issues/10712, https://github.com/developing-today/code/issues/2263",
+]
 issues = [6277, 10712, 2263]
 depends_on = "phase-14 core topic"
 unblocks = "hosted public worlds; IDEA-0645"
@@ -5370,7 +5744,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-11-08T00-45-00Z_design_id_recommendations/2026-11-08T00-45-00Z_design_id_recommendations.md", "pkgs/id/book/design/knowledge-layer.md"]
+sources = [
+  "doc/2026-11-08T00-45-00Z_design_id_recommendations/2026-11-08T00-45-00Z_design_id_recommendations.md",
+  "pkgs/id/book/design/knowledge-layer.md",
+]
 depends_on = "Trust/visibility model; graph objects; typed link graph, Atlas Part C (#9109); IDEA-0557"
 unblocks = "Discovery surfaces; feedback-loop evaluation; discovery, feeds, gallery featuring"
 
@@ -5396,7 +5773,12 @@ kind = "todo"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/design/currency-metering.md", "doc/2026-11-01_design_id2063.md", "doc/2026-11-01_design_id2290.md", "https://github.com/developing-today/code/issues/4414"]
+sources = [
+  "pkgs/id/book/design/currency-metering.md",
+  "doc/2026-11-01_design_id2063.md",
+  "doc/2026-11-01_design_id2290.md",
+  "https://github.com/developing-today/code/issues/4414",
+]
 issues = [4414]
 depends_on = "currencies v1, TigerBeetle binding; Currencies v1; token issuance; Graph token formats; conversion engine; canonical issue #4071"
 unblocks = "multi-currency worlds and services; Exchange between community tokens; Trustworthy rate offers"
@@ -5423,7 +5805,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-10-29T12-20-00Z_design_currency_centralised_exception/2026-10-29T12-20-00Z_design_currency_centralised_exception.md"]
+sources = [
+  "doc/2026-10-29T12-20-00Z_design_currency_centralised_exception/2026-10-29T12-20-00Z_design_currency_centralised_exception.md",
+]
 depends_on = "Currency control plane"
 unblocks = "Hosted currency; token issuance in the graph"
 
@@ -5436,7 +5820,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-10-29T12-42-21Z_design_currency_control_plane/2026-10-29T12-42-21Z_design_currency_control_plane.md"]
+sources = [
+  "doc/2026-10-29T12-42-21Z_design_currency_control_plane/2026-10-29T12-42-21Z_design_currency_control_plane.md",
+]
 depends_on = "TigerBeetle ledger allocation"
 unblocks = "All currency features"
 
@@ -5527,7 +5913,9 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-10-30T13-25-00Z_design_graph_token_formats_snapshot_anchoring.md"]
+sources = [
+  "doc/2026-10-30T13-25-00Z_design_graph_token_formats_snapshot_anchoring.md",
+]
 depends_on = "Writer sets; currency identity"
 unblocks = "Graph-native currencies; conversion engine"
 
@@ -5540,7 +5928,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-11-07T03-55-49Z_feature_graph_currency_contracts/2026-11-07T03-55-49Z_feature_graph_currency_contracts.md"]
+sources = [
+  "doc/2026-11-07T03-55-49Z_feature_graph_currency_contracts/2026-11-07T03-55-49Z_feature_graph_currency_contracts.md",
+]
 depends_on = "Graph token formats"
 unblocks = "Currency apps on the graph alone"
 
@@ -5618,7 +6008,11 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["pkgs/id/book/design/currency-metering.md", "doc/2026-10-29T12-10-00Z_design_refundable_grants_pending_transfers/2026-10-29T12-10-00Z_design_refundable_grants_pending_transfers.md", "pkgs/id/crates/id-currency-registry/src/factory.rs:369"]
+sources = [
+  "pkgs/id/book/design/currency-metering.md",
+  "doc/2026-10-29T12-10-00Z_design_refundable_grants_pending_transfers/2026-10-29T12-10-00Z_design_refundable_grants_pending_transfers.md",
+  "pkgs/id/crates/id-currency-registry/src/factory.rs:369",
+]
 depends_on = "grant service (#2294), grant lifecycle spec; Currency control plane; TigerBeetle binding; #2065, pending-transfer ledger seam"
 unblocks = "paid services, premium tokens; Paid tiers; grant lifecycle; redeeming pending currency holds"
 
@@ -5631,7 +6025,9 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-10-30T19-18-00Z_investigation_token_issuance_id_graph/2026-10-30T19-18-00Z_investigation_token_issuance_id_graph.md"]
+sources = [
+  "doc/2026-10-30T19-18-00Z_investigation_token_issuance_id_graph/2026-10-30T19-18-00Z_investigation_token_issuance_id_graph.md",
+]
 depends_on = "Graph token formats"
 unblocks = "Game currencies; community tokens; conversion engine"
 
@@ -5644,7 +6040,9 @@ kind = "half-design"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-11-08T17-23-00Z_design_id5963_programming_model/2026-11-08T17-23-00Z_design_id5963_programming_model.md"]
+sources = [
+  "doc/2026-11-08T17-23-00Z_design_id5963_programming_model/2026-11-08T17-23-00Z_design_id5963_programming_model.md",
+]
 depends_on = "Capability model; package import policy"
 unblocks = "Composable world libraries; user-passed functions"
 
@@ -5762,7 +6160,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-11-08T13-45-00Z_design_id_world_governance/2026-11-08T13-45-00Z_design_id_world_governance.md", "pkgs/id/book/design/identity-directory-groups.md"]
+sources = [
+  "doc/2026-11-08T13-45-00Z_design_id_world_governance/2026-11-08T13-45-00Z_design_id_world_governance.md",
+  "pkgs/id/book/design/identity-directory-groups.md",
+]
 depends_on = "Participant scopes; writer-set views; world roles, directory; IDEA-0548"
 unblocks = "Per-world governance; board intake policies; boards, public worlds, hosted communities; IDEA-0554, IDEA-0598"
 
@@ -5775,7 +6176,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning.md"]
+sources = [
+  "doc/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning.md",
+]
 depends_on = "Hosted per-user stores"
 unblocks = "Jurisdiction-aware stores; residency promises"
 
@@ -5801,7 +6204,9 @@ kind = "open-question"
 size = "S"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning.md"]
+sources = [
+  "doc/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning/2026-10-29T11-43-02Z_investigation_do_jurisdiction_pinning.md",
+]
 depends_on = "Jurisdiction pinning"
 unblocks = "Signup flow; provisioning"
 
@@ -5906,7 +6311,9 @@ kind = "todo"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["https://github.com/developing-today/code/issues/795, https://github.com/developing-today/code/issues/794"]
+sources = [
+  "https://github.com/developing-today/code/issues/795, https://github.com/developing-today/code/issues/794",
+]
 issues = [795, 794]
 depends_on = "phone leg via #1831; owner-blocked"
 unblocks = "Android PoC; hosted deployment"
@@ -6069,7 +6476,10 @@ kind = "half-design"
 size = "M"
 tier = 4
 status = "set-aside"
-sources = ["https://github.com/developing-today/code/issues/1825", "https://github.com/developing-today/code/issues/1827"]
+sources = [
+  "https://github.com/developing-today/code/issues/1825",
+  "https://github.com/developing-today/code/issues/1827",
+]
 issues = [1825, 1827]
 depends_on = "#802 Phase 8 deferral tracker; design #1825; ruling on #802"
 unblocks = "would have gated the #1827 PoC"
@@ -6191,7 +6601,11 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs"]
+sources = [
+  "IDEA gap pass, Phase 0 (2026-12-02)",
+  "pkgs/id/crates/id-caps/src/cap_expr.rs",
+  "pkgs/id/crates/id-caps/src/preflight.rs",
+]
 depends_on = "—"
 unblocks = "—; IDEA-0543, IDEA-0548, IDEA-0555, IDEA-0556, IDEA-0579, IDEA-0580, IDEA-0581, IDEA-0582, IDEA-0583, IDEA-0601, IDEA-0608, IDEA-0621, IDEA-0634, IDEA-0651"
 
@@ -6204,7 +6618,12 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by verify_specializations.py and id-caps::specialization; not enforced by runtime hosts yet)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "IDEA gap pass, Phase 0 (2026-12-02)",
+  "pkgs/id/examples/tutorials/notes-wall/specializations.toml (sidecar declaration in the Track D format, validated by verify_specializations.py and id-caps::specialization; not enforced by runtime hosts yet)",
+  "pkgs/id/crates/id-caps/src/specialization.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "—"
 unblocks = "—; IDEA-0544, IDEA-0546, IDEA-0552, IDEA-0556, IDEA-0579, IDEA-0583, IDEA-0596, IDEA-0605, IDEA-0621, IDEA-0631, IDEA-0634, IDEA-0649, IDEA-0652; IDEA-0660"
 
@@ -6230,7 +6649,11 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+sources = [
+  "IDEA gap pass, Phase 0 (2026-12-02)",
+  "pkgs/id/crates/id-core/src/graph/journal.rs",
+  "pkgs/id/crates/id-store/src/graph_journal_store.rs",
+]
 depends_on = "—"
 unblocks = "—; IDEA-0553, IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0586, IDEA-0594, IDEA-0600, IDEA-0601, IDEA-0602, IDEA-0604, IDEA-0610, IDEA-0624, IDEA-0635, IDEA-0655, IDEA-0656"
 
@@ -6243,7 +6666,11 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs"]
+sources = [
+  "IDEA gap pass, Phase 0 (2026-12-02)",
+  "pkgs/id/crates/id-core/src/graph/blob_object.rs",
+  "pkgs/id/crates/id-store/src/blob_object_store.rs",
+]
 depends_on = "—"
 unblocks = "—; IDEA-0555, IDEA-0558, IDEA-0559, IDEA-0560, IDEA-0586, IDEA-0599, IDEA-0600, IDEA-0604, IDEA-0605, IDEA-0606, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0641, IDEA-0643, IDEA-0654"
 
@@ -6256,7 +6683,12 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)", "pkgs/id/crates/id-caps/src/world_caps/purity.rs", "pkgs/id/crates/id-caps/src/composition_purity.rs"]
+sources = [
+  "IDEA gap pass, Phase 0 (2026-12-02)",
+  "pkgs/id/book/research/research-purity.md (Track G, 2026-12-03)",
+  "pkgs/id/crates/id-caps/src/world_caps/purity.rs",
+  "pkgs/id/crates/id-caps/src/composition_purity.rs",
+]
 depends_on = "—"
 unblocks = "—; IDEA-0468, IDEA-0544, IDEA-0553, IDEA-0599, IDEA-0600, IDEA-0605, IDEA-0608, IDEA-0615, IDEA-0653"
 
@@ -6269,7 +6701,11 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "partially-landed"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "IDEA gap pass, Phase 0 (2026-12-02)",
+  "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "—; IDEA-0552, IDEA-0578, IDEA-0634"
 unblocks = "—; IDEA-0484, IDEA-0601, IDEA-0602, IDEA-0603; IDEA-0667, IDEA-0669"
 
@@ -6295,7 +6731,10 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["IDEA gap pass, Phase 0 (2026-12-02)", "pkgs/id/book/research/research-transports.md (Track E audit, 2026-12-02)"]
+sources = [
+  "IDEA gap pass, Phase 0 (2026-12-02)",
+  "pkgs/id/book/research/research-transports.md (Track E audit, 2026-12-02)",
+]
 depends_on = "—"
 unblocks = "—; IDEA-0575, IDEA-0589, IDEA-0591, IDEA-0596"
 
@@ -6914,7 +7353,9 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)",
+]
 depends_on = "IDEA-0003 (SQL/PGQ capability boundary); id-caps delegation machinery"
 unblocks = "grant-shaped local graph reads; Track D pre-flight for graph access; IDEA-0502, IDEA-0505, IDEA-0541"
 
@@ -6927,7 +7368,9 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)",
+]
 depends_on = "id-core graph cursor; namespace registry generations"
 unblocks = "safe pagination across CLI, GUI, agent and embedded surfaces"
 
@@ -6940,7 +7383,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)",
+]
 depends_on = "IDEA-0500; id-caps ceiling_audit.rs"
 unblocks = "user-visible delegation audit; abuse review for graph access"
 
@@ -6953,7 +7398,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)",
+]
 depends_on = "IDEA-0492 (per-namespace store profiles)"
 unblocks = "honest offline reads; high-assurance namespace profiles"
 
@@ -6966,7 +7413,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)",
+]
 depends_on = "B09 anti-entropy; peer-class metadata entitlement record"
 unblocks = "evidence-based sync protocol choice for grant-limited peers"
 
@@ -6979,7 +7428,9 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-graph-access.md (Track C, 2026-12-03)",
+]
 issues = [21460]
 depends_on = "stream_subscribe.rs resumable folds; IDEA-0500; IDEA-0566, IDEA-0568"
 unblocks = "live graph surfaces without poll loops or ambient store access; IDEA-0540, IDEA-0567, IDEA-0569, IDEA-0576"
@@ -7019,7 +7470,10 @@ kind = "gap"
 size = "M"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/lifecycle.md"]
+sources = [
+  "pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)",
+  "pkgs/id/book/research/lifecycle.md",
+]
 depends_on = "keyset chain; recovery-code and guardian flows"
 unblocks = "identity recovery UX; #5684/#5884 surfaces; IDEA-0509"
 
@@ -7058,7 +7512,10 @@ kind = "gap"
 size = "M"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/research-clients.md"]
+sources = [
+  "pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)",
+  "pkgs/id/book/research/research-clients.md",
+]
 depends_on = "shell conformance gate (#12821)"
 unblocks = "truthful per-platform accessibility claims; IDEA-0640"
 
@@ -7084,7 +7541,10 @@ kind = "gap"
 size = "M"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)", "pkgs/id/book/research/lifecycle.md"]
+sources = [
+  "pkgs/id/book/research/research-gaps.md (Track I, 2026-12-03)",
+  "pkgs/id/book/research/lifecycle.md",
+]
 depends_on = "IDEA-0506; journal capture format"
 unblocks = "participant data safety; hosting changes; IDEA-0648"
 
@@ -7097,7 +7557,9 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "world_bench harness; #6304 scale spine"
 unblocks = "#13088 100x feasibility; capacity honesty; IDEA-0517, IDEA-0518, IDEA-0519, IDEA-0521"
 issues = [18847]
@@ -7111,7 +7573,9 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "IDEA-0516"
 unblocks = "participant-cap policy; hub admission; IDEA-0521"
 
@@ -7124,7 +7588,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "IDEA-0516; world journal checkpoints"
 unblocks = "long-history world restore; drill SLAs"
 
@@ -7137,7 +7603,9 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "recorded"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "Track B blob design; IDEA-0516"
 unblocks = "terabyte blob stores; whole-world backup/restore"
 
@@ -7150,7 +7618,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "hosted worlds; world export/import"
 unblocks = "shape mobility; hub operations; IDEA-0522, IDEA-0630"
 
@@ -7163,7 +7633,9 @@ kind = "idea"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "IDEA-0516; IDEA-0517"
 unblocks = "operable hubs; fewer surprise refusals"
 
@@ -7176,7 +7648,9 @@ kind = "idea"
 size = "S"
 tier = 3
 status = "recorded"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "IDEA-0520"
 unblocks = "long-horizon hub operations"
 
@@ -7189,7 +7663,9 @@ kind = "proposal"
 size = "S"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-scale-hosting.md (Track H, 2026-12-03)",
+]
 depends_on = "#18437 Phase 2 aggregation"
 unblocks = "a priority order that tracks user expectation"
 
@@ -7268,7 +7744,11 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "partially-landed"
-sources = ["pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "pkgs/id/book/research/research-platforms.md (Track D, 2026-12-03)",
+  "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "IDEA-0525; the 25-step port conformance fixture pattern"
 unblocks = "Track F fantasy consoles as first examinees; third-party platforms; IDEA-0652"
 
@@ -7281,7 +7761,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+]
 depends_on = "IDEA-0453"
 unblocks = "conformance kit component checks; specialization declarations; IDEA-0537, IDEA-0539, IDEA-0679"
 
@@ -7294,7 +7776,11 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+  "pkgs/id/crates/id-caps/src/specialization.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 issues = [21464]
 depends_on = "IDEA-0473; IDEA-0471"
 unblocks = "client pre-flight; conformance capability-honesty checks; IDEA-0534, IDEA-0536, IDEA-0579, IDEA-0652"
@@ -7308,7 +7794,11 @@ kind = "proposal"
 size = "M"
 tier = 1
 status = "partially-landed"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/preflight.rs"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+  "pkgs/id/crates/id-caps/src/cap_expr.rs",
+  "pkgs/id/crates/id-caps/src/preflight.rs",
+]
 depends_on = "IDEA-0001; IDEA-0533"
 unblocks = "platform generation; client pre-flight; dry-run negotiation; IDEA-0535, IDEA-0536, IDEA-0539, IDEA-0651"
 
@@ -7321,7 +7811,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+]
 depends_on = "IDEA-0534"
 unblocks = "least-privilege sessions; journal reconstruction of reachability; IDEA-0537"
 
@@ -7334,7 +7826,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+]
 depends_on = "IDEA-0534; IDEA-0533"
 unblocks = "explainable refusals; author tooling; IDEA-0583"
 
@@ -7347,7 +7841,9 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+]
 depends_on = "IDEA-0535; IDEA-0532"
 unblocks = "high-frame-rate terminal worlds; engine-backed apps"
 
@@ -7360,7 +7856,9 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+]
 depends_on = "Track C live queries"
 unblocks = "thousand-user worlds; companion simulation"
 
@@ -7373,7 +7871,11 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "partially-landed"
-sources = ["pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "pkgs/id/book/research/research-platform-composition.md (Track D, 2026-12-03)",
+  "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 issues = [21467]
 depends_on = "IDEA-0532; IDEA-0534; IDEA-0577, IDEA-0583"
 unblocks = "third-party platforms users can trust; IDEA-0634; IDEA-0657; IDEA-0658; IDEA-0659"
@@ -7387,7 +7889,9 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)"]
+sources = [
+  "doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)",
+]
 depends_on = "crates/id-store vfs_projector/vfs_rebuild; IDEA-0505 (live queries)"
 unblocks = "cheap live views at world scale; projection/subscription unification"
 
@@ -7400,7 +7904,9 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)"]
+sources = [
+  "doc/2026-12-03_id-research-phase2-aggregation.md (Phase 2 disposition, 2026-12-03)",
+]
 depends_on = "IDEA-0500 (query capabilities); app execution budgets (Track G)"
 unblocks = "host protection against query abuse; per-query cost accounting"
 
@@ -7413,7 +7919,12 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#46-mandatory-deep-architectural-evaluation-jini-distributed-leasing-applied-to-id", "doc/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems.md", "pkgs/id/crates/id-caps/src/agent_delegation.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#46-mandatory-deep-architectural-evaluation-jini-distributed-leasing-applied-to-id",
+  "doc/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems/2026-11-09T06-25-00Z_research_id5989_prior_art_capability_systems.md",
+  "pkgs/id/crates/id-caps/src/agent_delegation.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21470]
 depends_on = "IDEA-0001, IDEA-0009, IDEA-0017"
 unblocks = "IDEA-0023, IDEA-0036, IDEA-0037, IDEA-0040, IDEA-0174, IDEA-0247, IDEA-0350, IDEA-0545, IDEA-0549, IDEA-0554, IDEA-0562, IDEA-0574, IDEA-0629, IDEA-0639"
@@ -7427,7 +7938,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#55-mandatory-deep-architectural-evaluation-plan-9-per-process-namespaces-applied-to-id-track-d-capability-composition--track-b-storage-abstraction", "pkgs/id/crates/id-worlds/src/world_storage.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#55-mandatory-deep-architectural-evaluation-plan-9-per-process-namespaces-applied-to-id-track-d-capability-composition--track-b-storage-abstraction",
+  "pkgs/id/crates/id-worlds/src/world_storage.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21473]
 depends_on = "IDEA-0012, IDEA-0014, IDEA-0296, IDEA-0446, IDEA-0555"
 unblocks = "—"
@@ -7441,7 +7956,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-keykos-norm-hardy-tymshare--key-logic-19831988-capros", "pkgs/id/book/research/research-authority.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-keykos-norm-hardy-tymshare--key-logic-19831988-capros",
+  "pkgs/id/book/research/research-authority.md",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21477]
 depends_on = "IDEA-0001, IDEA-0447, IDEA-0451"
 unblocks = "IDEA-0023, IDEA-0221"
@@ -7455,7 +7974,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#b-e-mark-s-miller-chip-morningstar-dan-bornstein-19972006-robust-composition", "pkgs/id/crates/id-caps/src/composition_purity.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#b-e-mark-s-miller-chip-morningstar-dan-bornstein-19972006-robust-composition",
+  "pkgs/id/crates/id-caps/src/composition_purity.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21479]
 depends_on = "IDEA-0001, IDEA-0542"
 unblocks = "IDEA-0023, IDEA-0102, IDEA-0108"
@@ -7469,7 +7992,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#25-vrchat-vrchat-inc-2014present", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#25-vrchat-vrchat-inc-2014present",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21481]
 depends_on = "IDEA-0145, IDEA-0146, IDEA-0447"
 unblocks = "IDEA-0358, IDEA-0448"
@@ -7483,7 +8009,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#52-opendoc-and-cyberdog-apple--component-integration-labs-19921997", "pkgs/id/crates/id-caps/src/composition_purity.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#52-opendoc-and-cyberdog-apple--component-integration-labs-19921997",
+  "pkgs/id/crates/id-caps/src/composition_purity.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21484]
 depends_on = "IDEA-0029, IDEA-0357"
 unblocks = "IDEA-0358"
@@ -7497,7 +8027,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#b-mush-and-muck-variants-pennmush--tinymuck--fuzzball-muck", "pkgs/id/crates/id-caps/src/world_scopes.rs", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#b-mush-and-muck-variants-pennmush--tinymuck--fuzzball-muck",
+  "pkgs/id/crates/id-caps/src/world_scopes.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21488]
 depends_on = "IDEA-0008, IDEA-0446"
 unblocks = "IDEA-0414, IDEA-0554"
@@ -7511,7 +8045,14 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#15-first-mmos-architectural-mechanics-meridian-59-ultima-online-everquest", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#23-minecraft-mojang-2009present", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#74-interest-management-relevance-tiers--delta-replication", "pkgs/id/book/research/scale.md", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#15-first-mmos-architectural-mechanics-meridian-59-ultima-online-everquest",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#23-minecraft-mojang-2009present",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#74-interest-management-relevance-tiers--delta-replication",
+  "pkgs/id/book/research/scale.md",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21542]
 depends_on = "IDEA-0031, IDEA-0034, IDEA-0457, IDEA-0542, IDEA-0586"
 unblocks = "IDEA-0587"
@@ -7525,7 +8066,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#11-bbs-culture-and-software-door-games-message-bases-and-fidonet", "pkgs/id/book/research/federation.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#11-bbs-culture-and-software-door-games-message-bases-and-fidonet",
+  "pkgs/id/book/research/federation.md",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21492]
 depends_on = "IDEA-0013, IDEA-0017"
 unblocks = "IDEA-0218"
@@ -7539,7 +8084,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#36-parc-evaluation-matrix-which-live-inspectable-user-programmable-ideas-belong-in-id", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#36-parc-evaluation-matrix-which-live-inspectable-user-programmable-ideas-belong-in-id",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21492]
 depends_on = "IDEA-0001, IDEA-0003, IDEA-0456"
 unblocks = "IDEA-0252"
@@ -7553,7 +8101,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-inform-6--inform-7-z-machine-and-glulx--glk-graham-nelson-1993--2006-andrew-plotkin-1999", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-inform-6--inform-7-z-machine-and-glulx--glk-graham-nelson-1993--2006-andrew-plotkin-1999",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21492]
 depends_on = "IDEA-0010, IDEA-0357, IDEA-0447"
 unblocks = "IDEA-0452"
@@ -7567,7 +8118,11 @@ kind = "idea"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#53-croquet-and-open-cobalt-kay-d-a-reed-raab-d-p-reed-lombardi-20022010-modern-croquet", "pkgs/id/book/research/research-clients.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#53-croquet-and-open-cobalt-kay-d-a-reed-raab-d-p-reed-lombardi-20022010-modern-croquet",
+  "pkgs/id/book/research/research-clients.md",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21492]
 depends_on = "IDEA-0031, IDEA-0449, IDEA-0451"
 unblocks = "IDEA-0455"
@@ -7581,7 +8136,12 @@ kind = "half-design"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-11-08_design_id6015.md", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-lambdamoo-pavel-curtis-xerox-parc-1990present", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-lucasfilms-habitat-chip-morningstar--f-randall-farmer-19851988", "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md"]
+sources = [
+  "doc/2026-11-08_design_id6015.md",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-lambdamoo-pavel-curtis-xerox-parc-1990present",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md#a-lucasfilms-habitat-chip-morningstar--f-randall-farmer-19851988",
+  "doc/2026-12-02T19-30-00Z_research_track-a-history-prior-art/README.md",
+]
 issues = [21495]
 depends_on = "IDEA-0477; IDEA-0008, IDEA-0414, IDEA-0542, IDEA-0548"
 unblocks = "IDEA-0025, IDEA-0041"
@@ -7595,7 +8155,9 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+]
 issues = [21498]
 depends_on = "IDEA-0492; IDEA-0011, IDEA-0012, IDEA-0014, IDEA-0022, IDEA-0446, IDEA-0449, IDEA-0450"
 unblocks = "IDEA-0455, IDEA-0543, IDEA-0556"
@@ -7609,7 +8171,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#42-example-2-isolated-file-access-platform-scopes-plan-9--openat2--cap-std", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#42-example-2-isolated-file-access-platform-scopes-plan-9--openat2--cap-std",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21498]
 depends_on = "IDEA-0001, IDEA-0004, IDEA-0296, IDEA-0446, IDEA-0447, IDEA-0555"
 unblocks = "IDEA-0581, IDEA-0582"
@@ -7623,7 +8189,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+]
 issues = [21500]
 depends_on = "IDEA-0014, IDEA-0161, IDEA-0227, IDEA-0442"
 unblocks = "IDEA-0384"
@@ -7637,7 +8205,15 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "https://github.com/dalek-cryptography/curve25519-dalek/blob/main/ed25519-dalek/README.md", "pkgs/id/crates/id-core/src/signed_envelope.rs", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-core/src/graph/journal_batch.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "https://github.com/dalek-cryptography/curve25519-dalek/blob/main/ed25519-dalek/README.md",
+  "pkgs/id/crates/id-core/src/signed_envelope.rs",
+  "pkgs/id/crates/id-core/src/graph/journal.rs",
+  "pkgs/id/crates/id-core/src/graph/journal_batch.rs",
+  "pkgs/id/crates/id-store/src/graph_journal_store.rs",
+]
 depends_on = "IDEA-0005, IDEA-0006, IDEA-0008, IDEA-0449, IDEA-0450"
 unblocks = "IDEA-0456, IDEA-0624, IDEA-0655"
 
@@ -7650,7 +8226,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+]
 issues = [21503]
 depends_on = "IDEA-0242, IDEA-0449, IDEA-0450"
 unblocks = "IDEA-0448, IDEA-0457"
@@ -7664,7 +8242,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+]
 issues = [21506]
 depends_on = "IDEA-0499; IDEA-0020, IDEA-0169, IDEA-0450"
 unblocks = "IDEA-0654"
@@ -7678,7 +8258,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#33-upstream-trust--anti-silent-hijacking-target-flip-diffing", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#33-upstream-trust--anti-silent-hijacking-target-flip-diffing",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 issues = [21508]
 depends_on = "IDEA-0009, IDEA-0019, IDEA-0060, IDEA-0146, IDEA-0230"
 unblocks = "IDEA-0562, IDEA-0641"
@@ -7692,7 +8276,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#32-namespace-squatting--decentralized-dispute-resolution", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#32-namespace-squatting--decentralized-dispute-resolution",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 issues = [21508]
 depends_on = "IDEA-0476; IDEA-0009, IDEA-0040, IDEA-0146, IDEA-0253, IDEA-0381, IDEA-0542, IDEA-0561"
 unblocks = "—"
@@ -7706,7 +8294,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+]
 issues = [21512]
 depends_on = "IDEA-0014, IDEA-0181, IDEA-0444"
 unblocks = "—"
@@ -7720,7 +8310,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+]
 issues = [21512]
 depends_on = "IDEA-0014, IDEA-0036, IDEA-0170, IDEA-0444"
 unblocks = "—"
@@ -7734,7 +8326,11 @@ kind = "todo"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/research-media.md", "pkgs/id/crates/id-store/src/media.rs:456-484", "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md"]
+sources = [
+  "pkgs/id/book/research/research-media.md",
+  "pkgs/id/crates/id-store/src/media.rs:456-484",
+  "doc/2026-12-02T19-30-00Z_research_track-b-data-stores-blobs-journals/README.md",
+]
 issues = [21516]
 depends_on = "IDEA-0068"
 unblocks = "—"
@@ -7748,7 +8344,12 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-core/src/graph/query.rs:450", "pkgs/id/crates/id-core/src/graph/cursor.rs:44", "pkgs/id/crates/id-store/src/graph_index.rs:588"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "pkgs/id/crates/id-core/src/graph/query.rs:450",
+  "pkgs/id/crates/id-core/src/graph/cursor.rs:44",
+  "pkgs/id/crates/id-store/src/graph_index.rs:588",
+]
 issues = [21519]
 depends_on = "IDEA-0003, IDEA-0568"
 unblocks = "IDEA-0015, IDEA-0223, IDEA-0224, IDEA-0238, IDEA-0505, IDEA-0570, IDEA-0571"
@@ -7762,7 +8363,13 @@ kind = "proposal"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://arxiv.org/abs/2203.16684", "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/crates/id-store/src/stream_subscribe.rs", "pkgs/id/crates/id-store/src/graph_index.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "https://arxiv.org/abs/2203.16684",
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/crates/id-store/src/stream_subscribe.rs",
+  "pkgs/id/crates/id-store/src/graph_index.rs",
+]
 issues = [21460]
 depends_on = "IDEA-0003, IDEA-0005, IDEA-0008, IDEA-0014, IDEA-0226, IDEA-0505"
 unblocks = "IDEA-0035"
@@ -7776,7 +8383,10 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-store/src/graph_index.rs:442"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "pkgs/id/crates/id-store/src/graph_index.rs:442",
+]
 issues = [21519]
 depends_on = "IDEA-0007, IDEA-0014"
 unblocks = "IDEA-0566, IDEA-0505, IDEA-0572"
@@ -7790,7 +8400,11 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-events/src/graph_admission.rs:63", "pkgs/id/crates/id-core/src/graph/record.rs:360"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "pkgs/id/crates/id-events/src/graph_admission.rs:63",
+  "pkgs/id/crates/id-core/src/graph/record.rs:360",
+]
 issues = [21521]
 depends_on = "IDEA-0006, IDEA-0007, IDEA-0243, IDEA-0505"
 unblocks = "IDEA-0574, IDEA-0575, IDEA-0576"
@@ -7804,7 +8418,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://github.com/developing-today/code/issues/10236"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "https://github.com/developing-today/code/issues/10236",
+]
 issues = [21524]
 depends_on = "IDEA-0229, IDEA-0566, IDEA-0571"
 unblocks = "—"
@@ -7818,7 +8435,16 @@ kind = "proposal"
 size = "L"
 tier = 1
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-core/src/graph/query.rs:436", "https://github.com/developing-today/code/issues/13583", "pkgs/id/crates/id-core/src/graph/navigation.rs", "pkgs/id/crates/id-core/tests/graph_non_interference.rs", "pkgs/id/crates/id-caps/src/query_cap.rs", "pkgs/id/crates/id-caps/src/query_ceiling.rs", "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "pkgs/id/crates/id-core/src/graph/query.rs:436",
+  "https://github.com/developing-today/code/issues/13583",
+  "pkgs/id/crates/id-core/src/graph/navigation.rs",
+  "pkgs/id/crates/id-core/tests/graph_non_interference.rs",
+  "pkgs/id/crates/id-caps/src/query_cap.rs",
+  "pkgs/id/crates/id-caps/src/query_ceiling.rs",
+  "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs",
+]
 depends_on = "IDEA-0003, IDEA-0566"
 unblocks = "IDEA-0227, IDEA-0240, IDEA-0570"
 
@@ -7831,7 +8457,12 @@ kind = "proposal"
 size = "XL"
 tier = 1
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://willowprotocol.org/specs/meadowcap/index.html", "https://willowprotocol.org/specs/willow25/index.html", "pkgs/id/crates/id-core/src/graph/delegation.rs:277"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "https://willowprotocol.org/specs/meadowcap/index.html",
+  "https://willowprotocol.org/specs/willow25/index.html",
+  "pkgs/id/crates/id-core/src/graph/delegation.rs:277",
+]
 issues = [21527]
 depends_on = "IDEA-0013, IDEA-0568"
 unblocks = "IDEA-0023, IDEA-0056, IDEA-0573, IDEA-0574, IDEA-0575"
@@ -7845,7 +8476,11 @@ kind = "proposal"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://willowprotocol.org/specs/confidential-sync/index.html", "https://github.com/ocapn/ocapn/blob/main/draft-specifications/CapTP%20Specification.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "https://willowprotocol.org/specs/confidential-sync/index.html",
+  "https://github.com/ocapn/ocapn/blob/main/draft-specifications/CapTP%20Specification.md",
+]
 issues = [21531]
 depends_on = "IDEA-0013, IDEA-0112, IDEA-0206, IDEA-0572"
 unblocks = "—"
@@ -7859,7 +8494,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "pkgs/id/crates/id-core/src/graph/delegation.rs:718", "pkgs/id/crates/id-groups/src/encryption/scheme.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "pkgs/id/crates/id-core/src/graph/delegation.rs:718",
+  "pkgs/id/crates/id-groups/src/encryption/scheme.rs",
+]
 issues = [21527]
 depends_on = "IDEA-0037, IDEA-0054, IDEA-0057, IDEA-0542, IDEA-0569, IDEA-0572"
 unblocks = "—"
@@ -7873,7 +8512,12 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://www.rfc-editor.org/rfc/rfc9449.txt", "https://www.rfc-editor.org/rfc/rfc9421.txt", "pkgs/id/crates/id-sync/src/bridge_http.rs:18"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "https://www.rfc-editor.org/rfc/rfc9449.txt",
+  "https://www.rfc-editor.org/rfc/rfc9421.txt",
+  "pkgs/id/crates/id-sync/src/bridge_http.rs:18",
+]
 issues = [21533]
 depends_on = "IDEA-0454, IDEA-0569, IDEA-0572, IDEA-0588"
 unblocks = "IDEA-0576"
@@ -7887,7 +8531,11 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md", "https://www.w3.org/TR/activitypub/", "pkgs/id/crates/id-store/src/read_authority.rs:151"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-c-graph-query-ocap/README.md",
+  "https://www.w3.org/TR/activitypub/",
+  "pkgs/id/crates/id-store/src/read_authority.rs:151",
+]
 issues = [21533]
 depends_on = "IDEA-0005, IDEA-0505, IDEA-0569, IDEA-0575"
 unblocks = "—"
@@ -7901,7 +8549,13 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#11-ground-truth-audit-of-ids-landed-vocabulary-main--0625e277", "pkgs/id/crates/id-render/src/vocabulary.rs", "pkgs/id/crates/id-render/src/lower_semantic.rs", "pkgs/id/crates/id-core/src/world_presentation/semantic.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#11-ground-truth-audit-of-ids-landed-vocabulary-main--0625e277",
+  "pkgs/id/crates/id-render/src/vocabulary.rs",
+  "pkgs/id/crates/id-render/src/lower_semantic.rs",
+  "pkgs/id/crates/id-core/src/world_presentation/semantic.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21535]
 depends_on = "IDEA-0357"
 unblocks = "IDEA-0352, IDEA-0578, IDEA-0539"
@@ -7915,7 +8569,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#14-part-b--12-proposed-new-cross-platform-component-kinds-semantic2-candidates", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#14-part-b--12-proposed-new-cross-platform-component-kinds-semantic2-candidates",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21537]
 depends_on = "IDEA-0357, IDEA-0577"
 unblocks = "IDEA-0039, IDEA-0448, IDEA-0452; IDEA-0657; IDEA-0658; IDEA-0659"
@@ -7929,7 +8586,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#24-pre-connect-query-api-4-transports", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#24-pre-connect-query-api-4-transports",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21464]
 depends_on = "IDEA-0479; IDEA-0446, IDEA-0447, IDEA-0533"
 unblocks = "IDEA-0350, IDEA-0583, IDEA-0596"
@@ -7943,7 +8603,10 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#35-graceful-degradation-contract--runtime-probe-abi", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#35-graceful-degradation-contract--runtime-probe-abi",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21539]
 depends_on = "IDEA-0446"
 unblocks = "—"
@@ -7957,7 +8620,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#41-example-1-terminal--scoped-http-curl-platform", "pkgs/id/crates/id-caps/src/http_fetch_url.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#41-example-1-terminal--scoped-http-curl-platform",
+  "pkgs/id/crates/id-caps/src/http_fetch_url.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21498]
 depends_on = "IDEA-0022, IDEA-0296, IDEA-0446, IDEA-0556"
 unblocks = "IDEA-0582"
@@ -7971,7 +8638,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#43-example-3-combined-file--http-composition-non-escalation--exfiltration-honesty", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#44-example-4-server-side-automatic-minimal-capability-bundle-generation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#43-example-3-combined-file--http-composition-non-escalation--exfiltration-honesty",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#44-example-4-server-side-automatic-minimal-capability-bundle-generation",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21498]
 depends_on = "IDEA-0001, IDEA-0060, IDEA-0296, IDEA-0446, IDEA-0556, IDEA-0581"
 unblocks = "—"
@@ -7985,7 +8656,14 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/preflight.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#5-client-pre-flight-negotiation",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+  "pkgs/id/crates/id-caps/src/cap_agreement.rs",
+  "pkgs/id/crates/id-caps/src/preflight.rs",
+  "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "IDEA-0536; IDEA-0060, IDEA-0446, IDEA-0447, IDEA-0579"
 unblocks = "IDEA-0350, IDEA-0585, IDEA-0539, IDEA-0651"
 
@@ -7998,7 +8676,12 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#62-deep-architecture-120fps-kitty-graphics-terminal--companion-platform-server-idea-0448", "pkgs/id/crates/id-worlds/src/kitty_graphics.rs", "pkgs/id/crates/id-worlds/src/world_ssh/kitty.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#62-deep-architecture-120fps-kitty-graphics-terminal--companion-platform-server-idea-0448",
+  "pkgs/id/crates/id-worlds/src/kitty_graphics.rs",
+  "pkgs/id/crates/id-worlds/src/world_ssh/kitty.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21541]
 depends_on = "IDEA-0237"
 unblocks = "IDEA-0448, IDEA-0585"
@@ -8012,7 +8695,10 @@ kind = "proposal"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#62-deep-architecture-120fps-kitty-graphics-terminal--companion-platform-server-idea-0448", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#62-deep-architecture-120fps-kitty-graphics-terminal--companion-platform-server-idea-0448",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21541]
 depends_on = "IDEA-0028, IDEA-0039, IDEA-0583, IDEA-0584"
 unblocks = "IDEA-0448"
@@ -8026,7 +8712,12 @@ kind = "proposal"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#72-archetype--sparse-set-hybrid-ecs-storage-model", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#75-preventing-the-graph-layer-from-becoming-the-bottleneck-two-plane-decoupling", "pkgs/id/crates/id-bevy-presenter/src/world_host.rs", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#72-archetype--sparse-set-hybrid-ecs-storage-model",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#75-preventing-the-graph-layer-from-becoming-the-bottleneck-two-plane-decoupling",
+  "pkgs/id/crates/id-bevy-presenter/src/world_host.rs",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21542]
 depends_on = "IDEA-0361, IDEA-0449, IDEA-0450, IDEA-0457"
 unblocks = "IDEA-0549, IDEA-0587"
@@ -8040,7 +8731,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#76-mandatory-benchmark--measurement-plan-benchmarks-or-it-didnt-happen", "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md#76-mandatory-benchmark--measurement-plan-benchmarks-or-it-didnt-happen",
+  "doc/2026-12-02T19-30-00Z_research_track-d-platforms-components-caps-ecs/README.md",
+]
 issues = [21542]
 depends_on = "IDEA-0035, IDEA-0053, IDEA-0055, IDEA-0549, IDEA-0586"
 unblocks = "—"
@@ -8054,7 +8748,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-web/src/runs.rs:53-58", "pkgs/id/crates/id-web/src/sessions.rs:507-525"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "pkgs/id/crates/id-web/src/runs.rs:53-58",
+  "pkgs/id/crates/id-web/src/sessions.rs:507-525",
+]
 issues = [21543]
 depends_on = "IDEA-0001, IDEA-0002"
 unblocks = "IDEA-0575"
@@ -8068,7 +8766,11 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-web/src/routes.rs", "pkgs/id/crates/id-web/src/tags_ws.rs:73-82"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "pkgs/id/crates/id-web/src/routes.rs",
+  "pkgs/id/crates/id-web/src/tags_ws.rs:73-82",
+]
 issues = [21544]
 depends_on = "IDEA-0454, IDEA-0461"
 unblocks = "—"
@@ -8082,7 +8784,11 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-worlds/src/world/http_fetch.rs:45-148", "pkgs/id/crates/id-caps/src/world_caps/catalog.rs:218-232"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "pkgs/id/crates/id-worlds/src/world/http_fetch.rs:45-148",
+  "pkgs/id/crates/id-caps/src/world_caps/catalog.rs:218-232",
+]
 issues = [21545]
 depends_on = "IDEA-0004, IDEA-0022"
 unblocks = "IDEA-0593"
@@ -8096,7 +8802,12 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-web/src/world_ws.rs:683-714", "pkgs/id/crates/id-web/src/default_home/stream_ui.rs:1298-1365", "pkgs/id/crates/id-web/src/sessions.rs:856-942"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "pkgs/id/crates/id-web/src/world_ws.rs:683-714",
+  "pkgs/id/crates/id-web/src/default_home/stream_ui.rs:1298-1365",
+  "pkgs/id/crates/id-web/src/sessions.rs:856-942",
+]
 issues = [21546]
 depends_on = "IDEA-0218, IDEA-0454, IDEA-0462"
 unblocks = "IDEA-0466, IDEA-0467"
@@ -8110,7 +8821,11 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-worlds/src/world/actor.rs:3542-3560", "pkgs/id/crates/id-caps/src/world_caps/catalog.rs:885-893"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "pkgs/id/crates/id-worlds/src/world/actor.rs:3542-3560",
+  "pkgs/id/crates/id-caps/src/world_caps/catalog.rs:885-893",
+]
 issues = [21547]
 depends_on = "IDEA-0004, IDEA-0022"
 unblocks = "IDEA-0593"
@@ -8124,7 +8839,9 @@ kind = "idea"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+]
 issues = [21451]
 depends_on = "IDEA-0590, IDEA-0592"
 unblocks = "—"
@@ -8138,7 +8855,12 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "doc/2026-11-16_decision_id5808_postcard_wire_schema_v1.md", "pkgs/id/crates/id-worlds/src/multi_transport.rs", "pkgs/id/crates/id-sync/src/envelope.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "doc/2026-11-16_decision_id5808_postcard_wire_schema_v1.md",
+  "pkgs/id/crates/id-worlds/src/multi_transport.rs",
+  "pkgs/id/crates/id-sync/src/envelope.rs",
+]
 issues = [21548]
 depends_on = "IDEA-0006, IDEA-0016, IDEA-0218, IDEA-0449"
 unblocks = "IDEA-0211, IDEA-0595"
@@ -8152,7 +8874,12 @@ kind = "proposal"
 size = "XL"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "config/transport-adapters/registry.json", "pkgs/id/src/device_bridge.rs", "pkgs/id/crates/id-caps/src/mcp_bridge.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "config/transport-adapters/registry.json",
+  "pkgs/id/src/device_bridge.rs",
+  "pkgs/id/crates/id-caps/src/mcp_bridge.rs",
+]
 depends_on = "IDEA-0033, IDEA-0594"
 unblocks = "—"
 
@@ -8165,7 +8892,10 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md", "pkgs/id/crates/id-cli/src/app_manifest.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-e-protocols-transports-audit/README.md",
+  "pkgs/id/crates/id-cli/src/app_manifest.rs",
+]
 issues = [21549]
 depends_on = "IDEA-0447, IDEA-0454, IDEA-0465, IDEA-0579"
 unblocks = "—"
@@ -8179,7 +8909,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 issues = [21458]
 depends_on = "IDEA-0009, IDEA-0019, IDEA-0049"
 unblocks = "—"
@@ -8193,7 +8925,12 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-28T08-36-00Z_ops_id16502_delist_transparency_appeals", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#44-moderation-tooling-as-composable-id-apps-ozone--mastodon--lambdamoo-synthesis", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+  "doc/2026-11-28T08-36-00Z_ops_id16502_delist_transparency_appeals",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#44-moderation-tooling-as-composable-id-apps-ozone--mastodon--lambdamoo-synthesis",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 issues = [21550]
 depends_on = "IDEA-0488; IDEA-0005, IDEA-0008, IDEA-0113, IDEA-0195, IDEA-0366, IDEA-0401, IDEA-0414, IDEA-0486"
 unblocks = "IDEA-0607"
@@ -8207,7 +8944,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 issues = [21458]
 depends_on = "IDEA-0125, IDEA-0450, IDEA-0451, IDEA-0608"
 unblocks = "IDEA-0604"
@@ -8221,7 +8960,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 issues = [21458]
 depends_on = "IDEA-0449, IDEA-0450, IDEA-0451"
 unblocks = "IDEA-0604"
@@ -8235,7 +8976,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 issues = [21551]
 depends_on = "IDEA-0484; IDEA-0446, IDEA-0449, IDEA-0452"
 unblocks = "—"
@@ -8249,7 +8992,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 issues = [21552, 21871]
 depends_on = "IDEA-0484; IDEA-0449, IDEA-0452, IDEA-0609"
 unblocks = "—"
@@ -8263,7 +9008,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 issues = [21553]
 depends_on = "IDEA-0452, IDEA-0612, IDEA-0613"
 unblocks = "—"
@@ -8277,7 +9024,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 issues = [21554, 21871]
 depends_on = "IDEA-0009, IDEA-0449, IDEA-0450, IDEA-0487, IDEA-0599, IDEA-0600"
 unblocks = "—"
@@ -8291,7 +9040,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-01_design_id2146.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+  "doc/2026-11-01_design_id2146.md",
+]
 issues = [21555]
 depends_on = "IDEA-0320, IDEA-0447, IDEA-0450, IDEA-0451"
 unblocks = "—"
@@ -8305,7 +9057,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-25T01-25-06Z_design_id5970_user_presentation_assets.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+  "doc/2026-11-25T01-25-06Z_design_id5970_user_presentation_assets.md",
+]
 depends_on = "IDEA-0344, IDEA-0450"
 unblocks = "IDEA-0607, IDEA-0611"
 
@@ -8318,7 +9073,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-25T01-25-06Z_design_id5970_user_presentation_assets.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+  "doc/2026-11-25T01-25-06Z_design_id5970_user_presentation_assets.md",
+]
 depends_on = "IDEA-0008, IDEA-0598, IDEA-0606"
 unblocks = "—"
 
@@ -8331,7 +9089,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-24T02-45-34Z_design_roc-platform-composer/"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+  "doc/2026-11-24T02-45-34Z_design_roc-platform-composer/",
+]
 depends_on = "IDEA-0069, IDEA-0296, IDEA-0446, IDEA-0451"
 unblocks = "IDEA-0599, IDEA-0610, IDEA-0614"
 
@@ -8344,7 +9105,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 depends_on = "IDEA-0031, IDEA-0342"
 unblocks = "IDEA-0602, IDEA-0485"
 
@@ -8357,7 +9120,9 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 depends_on = "IDEA-0015, IDEA-0449, IDEA-0608"
 unblocks = "IDEA-0486, IDEA-0487"
 
@@ -8370,7 +9135,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 depends_on = "IDEA-0357, IDEA-0606"
 unblocks = "—"
 
@@ -8383,7 +9150,9 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+]
 depends_on = "IDEA-0457, IDEA-0613"
 unblocks = "IDEA-0603"
 
@@ -8396,7 +9165,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "https://github.com/roc-lang/roc/releases/tag/0.1.0"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+  "https://github.com/roc-lang/roc/releases/tag/0.1.0",
+]
 depends_on = "IDEA-0218, IDEA-0342"
 unblocks = "IDEA-0603, IDEA-0612"
 
@@ -8409,7 +9181,10 @@ kind = "open-question"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md", "doc/2026-11-23T22-00-25Z_research_roc-ecosystem/community-and-zulip-digest.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md",
+  "doc/2026-11-23T22-00-25Z_research_roc-ecosystem/community-and-zulip-digest.md",
+]
 depends_on = "IDEA-0296, IDEA-0608"
 unblocks = "—"
 
@@ -8422,7 +9197,14 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-caps/src/world_caps/purity.rs", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/ceiling_audit.rs", "pkgs/id/crates/id-caps/src/used_caps.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-caps/src/world_caps/purity.rs",
+  "pkgs/id/crates/id-caps/src/composition_purity.rs",
+  "pkgs/id/crates/id-caps/src/ceiling_audit.rs",
+  "pkgs/id/crates/id-caps/src/used_caps.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "IDEA-0001, IDEA-0451"
 unblocks = "IDEA-0060, IDEA-0475, IDEA-0617, IDEA-0619, IDEA-0620, IDEA-0621, IDEA-0622, IDEA-0623, IDEA-0624, IDEA-0653"
 
@@ -8435,7 +9217,11 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-worlds/src/sandbox.rs:153-167", "https://docs.wasmtime.dev/examples-deterministic-wasm-execution.html"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-worlds/src/sandbox.rs:153-167",
+  "https://docs.wasmtime.dev/examples-deterministic-wasm-execution.html",
+]
 depends_on = "IDEA-0010, IDEA-0298"
 unblocks = "IDEA-0310, IDEA-0475, IDEA-0617, IDEA-0624, IDEA-0625, IDEA-0627"
 
@@ -8448,7 +9234,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-worlds/src/world_cache.rs:64-260"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-worlds/src/world_cache.rs:64-260",
+]
 depends_on = "IDEA-0444, IDEA-0450, IDEA-0615, IDEA-0475, IDEA-0616, IDEA-0620"
 unblocks = "IDEA-0618, IDEA-0625"
 
@@ -8461,7 +9250,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/book/research/research-authority.md", "pkgs/id/book/research/lifecycle.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/book/research/research-authority.md",
+  "pkgs/id/book/research/lifecycle.md",
+]
 depends_on = "IDEA-0006, IDEA-0016, IDEA-0617"
 unblocks = "—"
 
@@ -8474,7 +9267,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-caps/src/http_fetch_url.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-caps/src/http_fetch_url.rs",
+]
 depends_on = "IDEA-0022, IDEA-0450, IDEA-0615"
 unblocks = "—"
 
@@ -8487,7 +9283,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-core/src/hash_profile.rs", "pkgs/id/crates/id-caps/src/library_gate.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-core/src/hash_profile.rs",
+  "pkgs/id/crates/id-caps/src/library_gate.rs",
+]
 depends_on = "IDEA-0006, IDEA-0080, IDEA-0450, IDEA-0615"
 unblocks = "IDEA-0475, IDEA-0617"
 
@@ -8500,7 +9300,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-cli/src/app_manifest.rs", "pkgs/id/crates/id-caps/src/world_manifest.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-cli/src/app_manifest.rs",
+  "pkgs/id/crates/id-caps/src/world_manifest.rs",
+]
 depends_on = "IDEA-0446, IDEA-0447, IDEA-0615"
 unblocks = "—"
 
@@ -8513,7 +9317,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-caps/src/composition_purity.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-caps/src/composition_purity.rs",
+]
 depends_on = "IDEA-0615"
 unblocks = "—"
 
@@ -8526,7 +9333,11 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/crates/id-worlds/src/program_bundle.rs", "pkgs/id/crates/id-caps/src/cap_diff.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/crates/id-worlds/src/program_bundle.rs",
+  "pkgs/id/crates/id-caps/src/cap_diff.rs",
+]
 depends_on = "IDEA-0043, IDEA-0060, IDEA-0615"
 unblocks = "—"
 
@@ -8539,7 +9350,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/book/research/roc.md", "pkgs/id/book/research/scale.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/book/research/roc.md",
+  "pkgs/id/book/research/scale.md",
+]
 depends_on = "IDEA-0449, IDEA-0558, IDEA-0615, IDEA-0616"
 unblocks = "IDEA-0310, IDEA-0456, IDEA-0625"
 
@@ -8552,7 +9367,10 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md", "pkgs/id/book/research/scale.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-g-purity-reproducibility-taxonomy/README.md",
+  "pkgs/id/book/research/scale.md",
+]
 depends_on = "IDEA-0475, IDEA-0616, IDEA-0617, IDEA-0624"
 unblocks = "—"
 
@@ -8565,7 +9383,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/crates/id-worlds/src/world_store.rs", "doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/crates/id-worlds/src/world_store.rs",
+  "doc/2026-11-23T07-53-00Z_design_scale_perf_stress_v1/2026-11-23T07-53-00Z_design_scale_perf_stress_v1.md",
+]
 depends_on = "IDEA-0014"
 unblocks = "—"
 
@@ -8578,7 +9400,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/crates/id-worlds/src/sandbox.rs", "https://docs.wasmtime.dev/api/wasmtime/struct.PoolingAllocationConfig.html"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/crates/id-worlds/src/sandbox.rs",
+  "https://docs.wasmtime.dev/api/wasmtime/struct.PoolingAllocationConfig.html",
+]
 depends_on = "IDEA-0259, IDEA-0616"
 unblocks = "—"
 
@@ -8591,7 +9417,11 @@ kind = "todo"
 size = "S"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/crates/id-worlds/src/world_hub.rs", "pkgs/id/book/operations/services.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/crates/id-worlds/src/world_hub.rs",
+  "pkgs/id/book/operations/services.md",
+]
 depends_on = "IDEA-0258"
 unblocks = "—"
 
@@ -8604,7 +9434,11 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/crates/id-store/src/namespace_registry.rs", "pkgs/id/crates/id-sync/src/registry.rs"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/crates/id-store/src/namespace_registry.rs",
+  "pkgs/id/crates/id-sync/src/registry.rs",
+]
 depends_on = "IDEA-0009, IDEA-0019, IDEA-0040, IDEA-0542"
 unblocks = "—"
 
@@ -8617,7 +9451,11 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/book/operations/backup-and-restore.md", "pkgs/id/hosted-worker/src/export.ts"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/book/operations/backup-and-restore.md",
+  "pkgs/id/hosted-worker/src/export.ts",
+]
 depends_on = "IDEA-0520; IDEA-0021, IDEA-0050, IDEA-0052, IDEA-0647"
 unblocks = "—"
 
@@ -8630,7 +9468,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/book/research/research-operations.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/book/research/research-operations.md",
+]
 issues = [21855]
 depends_on = "IDEA-0447, IDEA-0455"
 unblocks = "—"
@@ -8644,7 +9485,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "pkgs/id/book/operations/backup-and-restore.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "pkgs/id/book/operations/backup-and-restore.md",
+]
 depends_on = "IDEA-0026, IDEA-0134"
 unblocks = "—"
 
@@ -8657,7 +9501,12 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md", "doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#103-the-5-year-no-stranded-world-guarantee-four-concrete-mechanisms", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-h-scale-hosting-reflection/README.md",
+  "doc/2026-12-02T18-50-08Z_design_id-research-fanout-prompt/PROMPT.md",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#103-the-5-year-no-stranded-world-guarantee-four-concrete-mechanisms",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0170, IDEA-0175, IDEA-0268, IDEA-0269, IDEA-0444, IDEA-0647, IDEA-0650, IDEA-0654, IDEA-0655"
 unblocks = "IDEA-0682"
 
@@ -8670,7 +9519,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#12-unified-platform-conformance-kit--app-test-harness-id-world-test-matrix", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#12-unified-platform-conformance-kit--app-test-harness-id-world-test-matrix",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 issues = [21467]
 depends_on = "IDEA-0033, IDEA-0446, IDEA-0447, IDEA-0539"
 unblocks = "IDEA-0452"
@@ -8684,7 +9536,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#14-deterministic-multiplayer-simulation-testing-foundationdb--turmoil-lineage", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#14-deterministic-multiplayer-simulation-testing-foundationdb--turmoil-lineage",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0053, IDEA-0055, IDEA-0449"
 unblocks = "—"
 
@@ -8697,7 +9552,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#22-four-mechanism-architecture-for-live-graph-schema-evolution", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#22-four-mechanism-architecture-for-live-graph-schema-evolution",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0148, IDEA-0175, IDEA-0196, IDEA-0243"
 unblocks = "IDEA-0637"
 
@@ -8710,7 +9568,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#22-four-mechanism-architecture-for-live-graph-schema-evolution", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#22-four-mechanism-architecture-for-live-graph-schema-evolution",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0243, IDEA-0636, IDEA-0639"
 unblocks = "—"
 
@@ -8723,7 +9584,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#34-cryptographic-key-loss-rotation--recovery-identities--delegated-capabilities", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#34-cryptographic-key-loss-rotation--recovery-identities--delegated-capabilities",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0120, IDEA-0132, IDEA-0137"
 unblocks = "IDEA-0655"
 
@@ -8736,7 +9600,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#43-quotas-as-first-class-attenuatable-leasable-capabilities-quotacap", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#43-quotas-as-first-class-attenuatable-leasable-capabilities-quotacap",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0046, IDEA-0097, IDEA-0249, IDEA-0412, IDEA-0542"
 unblocks = "IDEA-0637, IDEA-0644, IDEA-0646, IDEA-0649"
 
@@ -8749,7 +9616,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#51-verified-main-audit-of-id-rendersrclower_semanticrs--research-clientsmd", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#51-verified-main-audit-of-id-rendersrclower_semanticrs--research-clientsmd",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0511; IDEA-0357"
 unblocks = "IDEA-0641"
 
@@ -8762,7 +9632,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "open-issue"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#53-internationalization-i18n-bidi--rtl--community-translation-overlays", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#53-internationalization-i18n-bidi--rtl--community-translation-overlays",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 issues = [21857]
 depends_on = "IDEA-0450, IDEA-0561, IDEA-0640"
 unblocks = "—"
@@ -8776,7 +9649,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#62-declarative-sound--music-component-vocabulary-uiroc--id-render", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#62-declarative-sound--music-component-vocabulary-uiroc--id-render",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0024, IDEA-0076, IDEA-0357, IDEA-0448"
 unblocks = "—"
 
@@ -8789,7 +9665,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#63-streaming-media-as-track-b-blobs-bao--cmafhlsdash--webvtt--moqopus", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#63-streaming-media-as-track-b-blobs-bao--cmafhlsdash--webvtt--moqopus",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0215, IDEA-0450"
 unblocks = "—"
 
@@ -8802,7 +9681,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#63-streaming-media-as-track-b-blobs-bao--cmafhlsdash--webvtt--moqopus", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#63-streaming-media-as-track-b-blobs-bao--cmafhlsdash--webvtt--moqopus",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0314, IDEA-0639"
 unblocks = "—"
 
@@ -8815,7 +9697,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#72-four-layer-zero-monopoly-discovery-fabric", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#72-four-layer-zero-monopoly-discovery-fabric",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0040, IDEA-0253, IDEA-0380, IDEA-0382"
 unblocks = "—"
 
@@ -8828,7 +9713,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#73-capability-preserving-graph-search-zero-authority-leaks", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#73-capability-preserving-graph-search-zero-authority-leaks",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0008, IDEA-0222, IDEA-0227, IDEA-0240, IDEA-0639"
 unblocks = "IDEA-0663"
 
@@ -8841,7 +9729,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#82-portable-whole-world-exportimport-idbundle2-streaming-archive--whole-node-cli", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#82-portable-whole-world-exportimport-idbundle2-streaming-archive--whole-node-cli",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0071, IDEA-0118, IDEA-0181"
 unblocks = "IDEA-0185, IDEA-0630, IDEA-0633, IDEA-0648"
 
@@ -8854,7 +9745,10 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#83-hub-disaster-recovery-multi-tb-pitr-continuous-drills--split-brain-prevention", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#83-hub-disaster-recovery-multi-tb-pitr-continuous-drills--split-brain-prevention",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0513; IDEA-0036, IDEA-0168, IDEA-0170, IDEA-0647"
 unblocks = "—"
 
@@ -8867,7 +9761,10 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#92-privacy-preserving-author-telemetry-contract-ownerreport-v2", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#92-privacy-preserving-author-telemetry-contract-ownerreport-v2",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0067, IDEA-0127, IDEA-0252, IDEA-0447, IDEA-0639"
 unblocks = "IDEA-0650"
 
@@ -8880,7 +9777,10 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#102-formal-5-stage-deprecation-lifecycle", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
+sources = [
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#102-formal-5-stage-deprecation-lifecycle",
+  "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md",
+]
 depends_on = "IDEA-0004, IDEA-0342, IDEA-0649"
 unblocks = "IDEA-0633"
 
@@ -8893,7 +9793,14 @@ kind = "proposal"
 size = "M"
 tier = 2
 status = "partially-landed"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/cap_expr.rs", "pkgs/id/crates/id-caps/src/cap_agreement.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md",
+  "pkgs/id/book/research/research-reflection-memo.md",
+  "pkgs/id/crates/id-caps/src/cap_expr.rs",
+  "pkgs/id/crates/id-caps/src/cap_agreement.rs",
+  "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "IDEA-0446, IDEA-0534, IDEA-0583"
 unblocks = "—"
 
@@ -8906,7 +9813,13 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/specialization.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md",
+  "pkgs/id/book/research/research-reflection-memo.md",
+  "pkgs/id/crates/id-caps/src/specialization.rs",
+  "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "IDEA-0447, IDEA-0529, IDEA-0533"
 unblocks = "—"
 
@@ -8919,7 +9832,13 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-caps/src/composition_purity.rs", "pkgs/id/crates/id-caps/src/conformance_kit.rs", "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs"]
+sources = [
+  "doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md",
+  "pkgs/id/book/research/research-reflection-memo.md",
+  "pkgs/id/crates/id-caps/src/composition_purity.rs",
+  "pkgs/id/crates/id-caps/src/conformance_kit.rs",
+  "pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs",
+]
 depends_on = "IDEA-0451, IDEA-0615"
 unblocks = "—"
 
@@ -8932,7 +9851,12 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/blob_object.rs", "pkgs/id/crates/id-store/src/blob_object_store.rs"]
+sources = [
+  "doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md",
+  "pkgs/id/book/research/research-reflection-memo.md",
+  "pkgs/id/crates/id-core/src/graph/blob_object.rs",
+  "pkgs/id/crates/id-store/src/blob_object_store.rs",
+]
 depends_on = "IDEA-0020, IDEA-0450, IDEA-0560"
 unblocks = "IDEA-0633"
 
@@ -8945,7 +9869,12 @@ kind = "proposal"
 size = "L"
 tier = 2
 status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+sources = [
+  "doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md",
+  "pkgs/id/book/research/research-reflection-memo.md",
+  "pkgs/id/crates/id-core/src/graph/journal.rs",
+  "pkgs/id/crates/id-store/src/graph_journal_store.rs",
+]
 depends_on = "IDEA-0449, IDEA-0558, IDEA-0638"
 unblocks = "IDEA-0633"
 
@@ -8958,7 +9887,12 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "recorded"
-sources = ["doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md", "pkgs/id/book/research/research-reflection-memo.md", "pkgs/id/crates/id-core/src/graph/journal.rs", "pkgs/id/crates/id-store/src/graph_journal_store.rs"]
+sources = [
+  "doc/2026-12-06T12-55-00Z_report_id-phase4-reflection-memo/README.md",
+  "pkgs/id/book/research/research-reflection-memo.md",
+  "pkgs/id/crates/id-core/src/graph/journal.rs",
+  "pkgs/id/crates/id-store/src/graph_journal_store.rs",
+]
 depends_on = "IDEA-0126, IDEA-0449"
 unblocks = "—"
 
@@ -9027,7 +9961,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["https://github.com/developing-today/code/issues/21845", "https://github.com/developing-today/code/pull/21867"]
+sources = [
+  "https://github.com/developing-today/code/issues/21845",
+  "https://github.com/developing-today/code/pull/21867",
+]
 issues = [21845]
 depends_on = "IDEA-0004, IDEA-0019"
 unblocks = "—"
@@ -9055,7 +9992,15 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "partially-landed"
-sources = ["https://github.com/developing-today/code/issues/21851", "https://github.com/developing-today/code/pull/21883", "https://github.com/dezren39/fleet/actions/runs/48693732966/job/149675477487", "https://github.com/dezren39/fleet/actions/runs/48695437064/job/149681294907", "https://github.com/developing-today/code/pull/21922", "https://github.com/developing-today/code/pull/21995", "https://github.com/developing-today/code/pull/22580"]
+sources = [
+  "https://github.com/developing-today/code/issues/21851",
+  "https://github.com/developing-today/code/pull/21883",
+  "https://github.com/dezren39/fleet/actions/runs/48693732966/job/149675477487",
+  "https://github.com/dezren39/fleet/actions/runs/48695437064/job/149681294907",
+  "https://github.com/developing-today/code/pull/21922",
+  "https://github.com/developing-today/code/pull/21995",
+  "https://github.com/developing-today/code/pull/22580",
+]
 issues = [21851, 21887, 22571, 22576]
 depends_on = "IDEA-0093, IDEA-0302, IDEA-0646"
 unblocks = "IDEA-0670, IDEA-0674"
@@ -9069,7 +10014,13 @@ kind = "proposal"
 size = "S"
 tier = 3
 status = "partially-landed"
-sources = ["https://github.com/developing-today/code/issues/21850", "https://github.com/developing-today/code/pull/21864", "https://github.com/developing-today/code/pull/22053", "https://github.com/developing-today/code/pull/22583", "https://github.com/developing-today/code/pull/22601"]
+sources = [
+  "https://github.com/developing-today/code/issues/21850",
+  "https://github.com/developing-today/code/pull/21864",
+  "https://github.com/developing-today/code/pull/22053",
+  "https://github.com/developing-today/code/pull/22583",
+  "https://github.com/developing-today/code/pull/22601",
+]
 issues = [21850]
 depends_on = "IDEA-0452"
 unblocks = "—"
@@ -9083,7 +10034,11 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "landed"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22574", "https://github.com/developing-today/code/pull/22579"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22574",
+  "https://github.com/developing-today/code/pull/22579",
+]
 issues = [22574]
 depends_on = "—"
 unblocks = "—"
@@ -9097,7 +10052,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22572"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22572",
+]
 issues = [22572]
 depends_on = "IDEA-0452"
 unblocks = "—"
@@ -9111,7 +10069,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22586"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22586",
+]
 issues = [22586]
 depends_on = "IDEA-0663"
 unblocks = "IDEA-0673"
@@ -9125,7 +10086,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22588"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22588",
+]
 issues = [22588]
 depends_on = "IDEA-0369"
 unblocks = "—"
@@ -9139,7 +10103,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22589"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22589",
+]
 issues = [22589]
 depends_on = "IDEA-0369"
 unblocks = "—"
@@ -9153,7 +10120,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22590"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22590",
+]
 issues = [22590]
 depends_on = "IDEA-0670"
 unblocks = "—"
@@ -9167,7 +10137,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22591"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22591",
+]
 issues = [22591]
 depends_on = "IDEA-0118, IDEA-0663"
 unblocks = "—"
@@ -9181,7 +10154,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22592"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22592",
+]
 issues = [22592]
 depends_on = "IDEA-0369"
 unblocks = "—"
@@ -9195,7 +10171,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22593"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22593",
+]
 issues = [22593]
 depends_on = "IDEA-0267"
 unblocks = "—"
@@ -9209,7 +10188,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22594"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22594",
+]
 issues = [22594]
 depends_on = "IDEA-0267"
 unblocks = "—"
@@ -9223,7 +10205,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22595"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22595",
+]
 issues = [22595]
 depends_on = "IDEA-0004"
 unblocks = "—"
@@ -9237,7 +10222,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22577"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22577",
+]
 issues = [22577]
 depends_on = "IDEA-0532"
 unblocks = "—"
@@ -9251,7 +10239,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22596"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22596",
+]
 issues = [22596]
 depends_on = "IDEA-0267"
 unblocks = "—"
@@ -9265,7 +10256,10 @@ kind = "proposal"
 size = "M"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22585"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22585",
+]
 issues = [22585]
 depends_on = "IDEA-0118"
 unblocks = "IDEA-0682"
@@ -9279,7 +10273,10 @@ kind = "proposal"
 size = "L"
 tier = 3
 status = "open-issue"
-sources = ["pkgs/id/book/research/five-year-roadmap.md", "https://github.com/developing-today/code/issues/22587"]
+sources = [
+  "pkgs/id/book/research/five-year-roadmap.md",
+  "https://github.com/developing-today/code/issues/22587",
+]
 issues = [22587]
 depends_on = "IDEA-0633, IDEA-0681"
 unblocks = "—"

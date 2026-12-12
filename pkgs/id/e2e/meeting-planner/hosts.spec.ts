@@ -6,7 +6,7 @@ import { expect, test } from "@playwright/test";
 const app = fileURLToPath(new URL("../../apps/meeting-planner/planner.py", import.meta.url));
 const date = "2026-03-12T08:30";
 const args = ["--from-zone", "America/Chicago", "--zones", "Europe/London", "--at", date, "--minutes", "30"];
-const eventFields = (data: string) => data.split("\r\n").filter(line => !line.startsWith("DTSTAMP:"));
+const eventFields = (data: string) => data.split("\r\n").filter((line) => !line.startsWith("DTSTAMP:"));
 
 test("terminal and browser find the same meeting during the US/UK DST divergence and export it", async ({ page }) => {
   const terminal = execFileSync("python3", [app, "plan", ...args], { encoding: "utf8" });
@@ -33,9 +33,12 @@ test("terminal and browser find the same meeting during the US/UK DST divergence
 test("refuse the spring gap, require an explicit fall occurrence, and show a date rollover", async ({ page }) => {
   const spring = "2026-03-08T02:30";
   const fall = "2026-11-01T01:30";
-  const cli = (at: string, ...more: string[]) => spawnSync("python3",
-    [app, "plan", "--from-zone", "America/Chicago", "--zones", "Pacific/Honolulu", "--at", at, ...more],
-    { encoding: "utf8" });
+  const cli = (at: string, ...more: string[]) =>
+    spawnSync(
+      "python3",
+      [app, "plan", "--from-zone", "America/Chicago", "--zones", "Pacific/Honolulu", "--at", at, ...more],
+      { encoding: "utf8" },
+    );
   expect(cli(spring).status).toBe(2);
   expect(cli(fall).stderr).toContain("occurs twice");
   await page.goto("/meeting-planner");
@@ -47,7 +50,10 @@ test("refuse the spring gap, require an explicit fall occurrence, and show a dat
   await page.getByLabel("Local start").fill(fall);
   await page.getByRole("button").click();
   await expect(page.getByRole("alert")).toContainText("occurs twice");
-  for (const [occurrence, actual] of [["earlier", "2026-10-31 20:30-10:00"], ["later", "2026-10-31 21:30-10:00"]]) {
+  for (const [occurrence, actual] of [
+    ["earlier", "2026-10-31 20:30-10:00"],
+    ["later", "2026-10-31 21:30-10:00"],
+  ]) {
     await page.getByLabel("Repeated local time").selectOption(occurrence);
     await page.getByRole("button").click();
     await expect(page.getByRole("row", { name: /Pacific\/Honolulu/ })).toContainText(actual);

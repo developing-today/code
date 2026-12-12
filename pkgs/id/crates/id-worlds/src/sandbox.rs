@@ -1846,21 +1846,22 @@ mod tests {
         // Oracle: ABI.md admits only explicit v1 with exactly () -> i32;
         // each rejected benign fixture must expose its reason by type.
         let error = compile(
-            &abi_guest(
-                r#"(func (export "plaza_abi_version") (result i32) (i32.const 2))"#,
-            ),
+            &abi_guest(r#"(func (export "plaza_abi_version") (result i32) (i32.const 2))"#),
             SandboxLimits::default(),
         )
         .unwrap()
         .instantiate(7)
         .unwrap_err();
-        assert!(matches!(
-            error.downcast_ref::<AbiRefusal>(),
-            Some(AbiRefusal::UnsupportedVersion {
-                version: 2,
-                supported: 1,
-            })
-        ), "{error:#}");
+        assert!(
+            matches!(
+                error.downcast_ref::<AbiRefusal>(),
+                Some(AbiRefusal::UnsupportedVersion {
+                    version: 2,
+                    supported: 1,
+                })
+            ),
+            "{error:#}"
+        );
 
         for export in [
             r#"(global (export "plaza_abi_version") i32 (i32.const 1))"#,
@@ -1871,10 +1872,13 @@ mod tests {
                 .unwrap()
                 .instantiate(7)
                 .unwrap_err();
-            assert!(matches!(
-                error.downcast_ref::<AbiRefusal>(),
-                Some(AbiRefusal::MalformedGetter(_))
-            ), "{error:#}");
+            assert!(
+                matches!(
+                    error.downcast_ref::<AbiRefusal>(),
+                    Some(AbiRefusal::MalformedGetter(_))
+                ),
+                "{error:#}"
+            );
         }
 
         let error = compile(
@@ -1884,10 +1888,13 @@ mod tests {
         .unwrap()
         .instantiate(7)
         .unwrap_err();
-        assert!(matches!(
-            error.downcast_ref::<AbiRefusal>(),
-            Some(AbiRefusal::GetterFailed(_))
-        ), "{error:#}");
+        assert!(
+            matches!(
+                error.downcast_ref::<AbiRefusal>(),
+                Some(AbiRefusal::GetterFailed(_))
+            ),
+            "{error:#}"
+        );
     }
 
     #[test]

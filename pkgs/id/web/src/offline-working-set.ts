@@ -42,28 +42,47 @@ export function observationsFromSelectedResponse(
   records: unknown,
   locallySaved: Record<string, unknown>,
 ): OfflineWorkingSetObject[] {
-  if (request.ids.length === 0 || request.ids.length > 64 || new Set(request.ids).size !== request.ids.length ||
-      request.ids.some((id) => typeof id !== "string" || id.length === 0 || new TextEncoder().encode(id).byteLength > 256) ||
-      !isSafeNonNegativeInteger(request.maxObjects) || request.maxObjects > 64 ||
-      !isSafeNonNegativeInteger(request.maxBytes) || request.maxBytes > 786432 ||
-      !Array.isArray(selection) || !records || typeof records !== "object" || Array.isArray(records) ||
-      selection.length !== request.ids.length || selection.some((item: unknown, index) => {
-        if (!item || typeof item !== "object" || Array.isArray(item)) return true;
-        const outcome = item as Partial<OfflineWorkingSetOutcome>;
-        return outcome.id !== request.ids[index] ||
-          !["granted", "missing", "denied", "over_budget"].includes(outcome.status ?? "");
-      })) throw new RangeError("selected response must exactly cover requested IDs");
+  if (
+    request.ids.length === 0 ||
+    request.ids.length > 64 ||
+    new Set(request.ids).size !== request.ids.length ||
+    request.ids.some(
+      (id) => typeof id !== "string" || id.length === 0 || new TextEncoder().encode(id).byteLength > 256,
+    ) ||
+    !isSafeNonNegativeInteger(request.maxObjects) ||
+    request.maxObjects > 64 ||
+    !isSafeNonNegativeInteger(request.maxBytes) ||
+    request.maxBytes > 786432 ||
+    !Array.isArray(selection) ||
+    !records ||
+    typeof records !== "object" ||
+    Array.isArray(records) ||
+    selection.length !== request.ids.length ||
+    selection.some((item: unknown, index) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return true;
+      const outcome = item as Partial<OfflineWorkingSetOutcome>;
+      return (
+        outcome.id !== request.ids[index] ||
+        !["granted", "missing", "denied", "over_budget"].includes(outcome.status ?? "")
+      );
+    })
+  )
+    throw new RangeError("selected response must exactly cover requested IDs");
   const outcomes = selection as OfflineWorkingSetOutcome[];
   const values = records as Record<string, unknown>;
   const granted = new Set(outcomes.filter((item) => item.status === "granted").map((item) => item.id));
-  if (Object.keys(values).some((id) => !granted.has(id)) ||
-      [...granted].some((id) => !Object.prototype.hasOwnProperty.call(values, id))) {
+  if (
+    Object.keys(values).some((id) => !granted.has(id)) ||
+    [...granted].some((id) => !Object.prototype.hasOwnProperty.call(values, id))
+  ) {
     throw new RangeError("selected response values must match granted IDs");
   }
   return outcomes.map((item) => ({
     id: item.id,
     authorization: item.status,
-    locallyAvailable: item.status === "granted" && Object.prototype.hasOwnProperty.call(locallySaved, item.id) &&
+    locallyAvailable:
+      item.status === "granted" &&
+      Object.prototype.hasOwnProperty.call(locallySaved, item.id) &&
       JSON.stringify(locallySaved[item.id]) === JSON.stringify(values[item.id]),
     bytes: item.status === "granted" ? new TextEncoder().encode(JSON.stringify(values[item.id])).byteLength : 0,
   }));
@@ -173,7 +192,10 @@ export function saveOfflineWorkingSet(
   for (const item of plan.items) {
     if (item.status !== "ready" || !Object.prototype.hasOwnProperty.call(authorizedRecords, item.id)) continue;
     Object.defineProperty(savedRecords, item.id, {
-      value: authorizedRecords[item.id], enumerable: true, writable: true, configurable: true,
+      value: authorizedRecords[item.id],
+      enumerable: true,
+      writable: true,
+      configurable: true,
     });
   }
   const entry: StoredOfflineWorkingSet = {
@@ -233,9 +255,7 @@ export function planOfflineWorkingSet(
     const object = byId.get(id);
     if (!object) return { id, status: "missing" };
     if (mode === "offline") {
-      return object.locallyAvailable
-        ? { id, status: "offline_unverified" }
-        : { id, status: "missing" };
+      return object.locallyAvailable ? { id, status: "offline_unverified" } : { id, status: "missing" };
     }
     if (object.authorization === "denied") return { id, status: "denied" };
     if (object.authorization === "missing") return { id, status: "missing" };

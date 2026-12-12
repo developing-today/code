@@ -126,20 +126,19 @@ describe("offline working-set storage (#21852)", () => {
     expect(() => observe(selected.selection, { ...selected.records, "private-note": "secret" })).toThrow();
     expect(() => observe(selected.selection, { ...selected.records, unrequested: "secret" })).toThrow();
     expect(() => observe(selected.selection, {})).toThrow();
-    const stale = observationsFromSelectedResponse(fixture.request, selected.selection, selected.records, { "public-note": "old" });
+    const stale = observationsFromSelectedResponse(fixture.request, selected.selection, selected.records, {
+      "public-note": "old",
+    });
     expect(planOfflineWorkingSet(fixture.request, stale).readyObjects).toBe(0);
   });
 
   it("keeps lost local readback distinct from a budget refusal after filling the budget", () => {
-    const plan = planOfflineWorkingSet(
-      { ids: ["ready", "evicted", "refused", "local"], maxObjects: 1, maxBytes: 6 },
-      [
-        { id: "ready", authorization: "granted", locallyAvailable: true, bytes: 6 },
-        { id: "evicted", authorization: "granted", locallyAvailable: false, bytes: 4 },
-        { id: "refused", authorization: "over_budget", locallyAvailable: false, bytes: 0 },
-        { id: "local", authorization: "granted", locallyAvailable: true, bytes: 1 },
-      ],
-    );
+    const plan = planOfflineWorkingSet({ ids: ["ready", "evicted", "refused", "local"], maxObjects: 1, maxBytes: 6 }, [
+      { id: "ready", authorization: "granted", locallyAvailable: true, bytes: 6 },
+      { id: "evicted", authorization: "granted", locallyAvailable: false, bytes: 4 },
+      { id: "refused", authorization: "over_budget", locallyAvailable: false, bytes: 0 },
+      { id: "local", authorization: "granted", locallyAvailable: true, bytes: 1 },
+    ]);
     expect(plan.items).toEqual([
       { id: "ready", status: "ready" },
       { id: "evicted", status: "missing" },
@@ -152,9 +151,7 @@ describe("offline working-set storage (#21852)", () => {
   it("matches the shared web and native-shell readiness fixture", () => {
     // Oracle: the shared fixture is the cross-presenter status/count contract;
     // presenters expose requested IDs and statuses only, never denied values.
-    const fixture = JSON.parse(
-      readFileSync(resolve(here, "../../fixtures/offline-working-set.json"), "utf8"),
-    ) as {
+    const fixture = JSON.parse(readFileSync(resolve(here, "../../fixtures/offline-working-set.json"), "utf8")) as {
       request: { ids: string[]; maxObjects: number; maxBytes: number };
       inventory: Array<{
         id: string;
@@ -480,14 +477,16 @@ describe("world page offline read model (#10927)", () => {
     q<HTMLButtonElement>("[data-world-working-set-plan]").click();
     // Planning asks the world for the explicit IDs; the reply is the only
     // source of granted/denied/missing/over_budget outcomes.
-    expect(socket.sent("selected_records")).toEqual([{
-      type: "selected_records",
-      capability: "guest-capability",
-      requestId: 1,
-      ids: ["small", "private", "missing"],
-      maxObjects: 1,
-      maxBytes: 6,
-    }]);
+    expect(socket.sent("selected_records")).toEqual([
+      {
+        type: "selected_records",
+        capability: "guest-capability",
+        requestId: 1,
+        ids: ["small", "private", "missing"],
+        maxObjects: 1,
+        maxBytes: 6,
+      },
+    ]);
     // Ordinary full-record refreshes must coalesce, not lose the explicit
     // selection or its save intent while the selected request is in flight.
     q<HTMLButtonElement>("[data-world-records-refresh]").click();
@@ -533,14 +532,16 @@ describe("world page offline read model (#10927)", () => {
     reconnected.deliver({ type: "records", records: { small: "ok" }, next_after: null });
     // Revalidation is a request-scoped selected read, not a general
     // records inference: absent IDs stay missing even if the full map lacks them.
-    expect(reconnected.sent("selected_records")).toEqual([{
-      type: "selected_records",
-      capability: "guest-capability",
-      requestId: 2,
-      ids: ["small", "private", "missing"],
-      maxObjects: 1,
-      maxBytes: 6,
-    }]);
+    expect(reconnected.sent("selected_records")).toEqual([
+      {
+        type: "selected_records",
+        capability: "guest-capability",
+        requestId: 2,
+        ids: ["small", "private", "missing"],
+        maxObjects: 1,
+        maxBytes: 6,
+      },
+    ]);
     reconnected.deliver({
       type: "selected_records",
       requestId: 2,
@@ -601,7 +602,9 @@ describe("world page offline read model (#10927)", () => {
       q<HTMLButtonElement>("[data-world-working-set-plan]").click();
       const requestId = secondReconnect.sent("selected_records").at(-1)?.requestId;
       secondReconnect.deliver({
-        type: "selected_records", requestId, sequence: 3,
+        type: "selected_records",
+        requestId,
+        sequence: 3,
         selection: [
           { id: "small", status: "granted" },
           { id: "private", status: "denied" },
@@ -617,7 +620,10 @@ describe("world page offline read model (#10927)", () => {
 
     q<HTMLButtonElement>("[data-world-working-set-plan]").click();
     const pendingId = secondReconnect.sent("selected_records").at(-1)?.requestId;
-    secondReconnect.deliver({ type: "event", event: { sequence: 4, participant_id: 1, kind: { kind: "input", data: [] } } });
+    secondReconnect.deliver({
+      type: "event",
+      event: { sequence: 4, participant_id: 1, kind: { kind: "input", data: [] } },
+    });
     secondReconnect.deliver({ type: "records", records: { small: "ok" }, next_after: null });
     expect(secondReconnect.sent("selected_records").at(-1)?.requestId).toBe(pendingId);
     secondReconnect.deliver({ type: "selected_records", requestId: pendingId, sequence: 3 });
@@ -625,7 +631,9 @@ describe("world page offline read model (#10927)", () => {
     expect(retried.requestId).not.toBe(pendingId);
     expect(retried.ids).toEqual(["small", "private", "missing"]);
     secondReconnect.deliver({
-      type: "selected_records", requestId: retried.requestId, sequence: 4,
+      type: "selected_records",
+      requestId: retried.requestId,
+      sequence: 4,
       selection: [
         { id: "small", status: "granted" },
         { id: "private", status: "denied" },

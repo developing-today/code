@@ -82,16 +82,16 @@ browser using the web interface. Its receipt stays separate from the CLI.
 The [QOTD manifest](../../apps/qotd/app.toml) and
 [tic-tac-toe manifest](../../apps/tic-tac-toe/app.toml) both declare these hosts:
 
-| Declared host | QOTD (`qotd`, utility) | Tic-tac-toe (`tic-tac-toe`, game) |
-| --- | --- | --- |
-| `roc-world` | Unverified here | Unverified here |
-| `roc-web-wasm` | Unverified here | Unverified here |
-| `roc-stdio` | Pass: native session below | Pass: native session below |
-| `roc-html` | Unverified here | Unverified here |
-| `roc-gopher` | Unverified here | Unverified here |
-| `roc-gemini` | Unverified here | Unverified here |
-| `roc-telnet` | Unverified here | Unverified here |
-| `roc-ssh` | Unverified here | Unverified here |
+| Declared host  | QOTD (`qotd`, utility)     | Tic-tac-toe (`tic-tac-toe`, game) |
+| -------------- | -------------------------- | --------------------------------- |
+| `roc-world`    | Unverified here            | Unverified here                   |
+| `roc-web-wasm` | Unverified here            | Unverified here                   |
+| `roc-stdio`    | Pass: native session below | Pass: native session below        |
+| `roc-html`     | Unverified here            | Unverified here                   |
+| `roc-gopher`   | Unverified here            | Unverified here                   |
+| `roc-gemini`   | Unverified here            | Unverified here                   |
+| `roc-telnet`   | Unverified here            | Unverified here                   |
+| `roc-ssh`      | Unverified here            | Unverified here                   |
 
 “Unverified here” means this ledger has no execution receipt for that app/host;
 it does not mean unsupported or known broken. A passing stdio session does not
@@ -110,10 +110,10 @@ Toolchain: Roc `nightly-2026-10-04-130536d`, Zig 0.16 via the ID flake;
 `ID_DISPLAY=text`. Each native process exited zero; the harness checked output
 and absence of ESC bytes, then printed a JSON `RECEIPT` with the source revision.
 
-| App | Host / normal entry point | Input lines, in order | Observed result at 06:44:01 UTC |
-| --- | --- | --- | --- |
-| `qotd` (utility) | `roc-stdio` / `pkgs/id/apps/qotd/stdio/qotd-stdio` after `bash pkgs/id/apps/qotd/stdio/build.sh` | `date 2026-12-11`, `clear_corpus`, `quit` | Pass: corpus 10, index 7, Butler Lampson quote; clearing yielded corpus 0, fallback true, Dijkstra quote; `BYE qotd` |
-| `tic-tac-toe` (game) | `roc-stdio` / `pkgs/id/apps/tic-tac-toe/stdio/tic-tac-toe-stdio` after `bash pkgs/id/apps/tic-tac-toe/stdio/build.sh` | `0`, `3`, `1`, `4`, `2`, `records`, `quit` | Pass: `XXXOO----  plays=5 winner=X`; records parsed with board `XXXOO----`, plays 5, winner X; matching `BYE` |
+| App                  | Host / normal entry point                                                                                             | Input lines, in order                      | Observed result at 06:44:01 UTC                                                                                      |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `qotd` (utility)     | `roc-stdio` / `pkgs/id/apps/qotd/stdio/qotd-stdio` after `bash pkgs/id/apps/qotd/stdio/build.sh`                      | `date 2026-12-11`, `clear_corpus`, `quit`  | Pass: corpus 10, index 7, Butler Lampson quote; clearing yielded corpus 0, fallback true, Dijkstra quote; `BYE qotd` |
+| `tic-tac-toe` (game) | `roc-stdio` / `pkgs/id/apps/tic-tac-toe/stdio/tic-tac-toe-stdio` after `bash pkgs/id/apps/tic-tac-toe/stdio/build.sh` | `0`, `3`, `1`, `4`, `2`, `records`, `quit` | Pass: `XXXOO----  plays=5 winner=X`; records parsed with board `XXXOO----`, plays 5, winner X; matching `BYE`        |
 
 Selected stdout retained here so the observed result survives run-log expiry:
 
