@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Named oracle: --plan for id-tui-shell/linux-x86_64 must print its
-# manifest version, granular tag, and asset base exactly; Android remains
-# unsupported, and unknown or extra arguments must be usage errors.
+# Named oracle: --plan for the TUI Linux and native-shell Linux/Darwin pairs
+# must print their manifest versions, granular tags, and asset bases exactly;
+# unsupported pairs and unknown or extra arguments must fail closed.
 # Command line: no flags or positionals; parse before invoking any command.
 set -euo pipefail
 
@@ -24,6 +24,32 @@ if [[ $actual != "$expected" ]]; then
   printf 'expected plan:\n%s\nactual plan:\n%s\n' "$expected" "$actual" >&2
   exit 1
 fi
+
+native_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/pkgs/id/crates/id-native-shell/Cargo.toml" | head -n 1)
+[[ -n $native_version ]] || {
+  echo "id-shell-release.test.sh: native shell manifest has no version" >&2
+  exit 1
+}
+linux_expected=$(printf 'app=id-native-shell\nplatform=linux-x86_64\nversion=%s\ntag=id-native-shell/linux-x86_64/v%s\nasset_base=id-native-shell-linux-x86_64-v%s\n' \
+  "$native_version" "$native_version" "$native_version")
+linux_actual=$(bash "$release" --plan id-native-shell linux-x86_64)
+[[ $linux_actual == "$linux_expected" ]] || {
+  printf 'expected Linux plan:\n%s\nactual plan:\n%s\n' "$linux_expected" "$linux_actual" >&2
+  exit 1
+}
+darwin_expected=$(printf 'app=id-native-shell\nplatform=macos-aarch64\nversion=%s\ntag=id-native-shell/macos-aarch64/v%s\nasset_base=id-native-shell-macos-aarch64-v%s\n' \
+  "$native_version" "$native_version" "$native_version")
+darwin_actual=$(bash "$release" --plan id-native-shell macos-aarch64)
+if [[ $darwin_actual != "$darwin_expected" ]]; then
+  printf 'expected Darwin plan:\n%s\nactual plan:\n%s\n' "$darwin_expected" "$darwin_actual" >&2
+  exit 1
+fi
+
+if output=$(bash "$release" --plan id-native-shell macos-arm64 2>&1); then
+  echo "unsupported native-shell macOS pair unexpectedly succeeded" >&2
+  exit 1
+fi
+grep -Fq 'unsupported app/platform: id-native-shell/macos-arm64' <<<"$output"
 
 if output=$(bash "$release" --plan id-tui-shell android 2>&1); then
   echo "unsupported TUI Android pair unexpectedly succeeded" >&2
