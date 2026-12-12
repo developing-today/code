@@ -16,6 +16,10 @@ def _path(value: object, name: str) -> Path:
     text = os.fspath(value)
     if not isinstance(text, str) or not text or "\x00" in text:
         raise ValueError(f"expected a non-empty {name} path")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"expected a non-empty {name} path") from None
     return Path(text)
 
 
