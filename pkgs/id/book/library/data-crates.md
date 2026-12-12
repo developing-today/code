@@ -85,7 +85,7 @@ Embedding example: `id-cli`'s serve code wires this crate's surfaces into the ru
 
 ## id-directory — 17 public modules
 
-Purpose (from its `Cargo.toml`): "Directory layer of the id crate: home-server directory, views, auth, mail, invites and seitan admission (pkgs/id crate split step 6b, #4409)". It depends downward on `id-core`, `id-caps`, `id-events`, and `id-sync`, and never on `id-worlds`; the dependency runs the other way because `WorldCore` holds a `directory::Directory` as persisted state. The directory cluster used to live in `id-worlds`, which now re-exports these modules from this crate (disagreement LIB-8, covered in [Worlds and capabilities as a library](worlds-and-caps.md)).
+Purpose (from its `Cargo.toml`): "Directory layer of the id crate: home-server directory, views, auth, mail, invites and seitan admission (pkgs/id crate split step 6b, #4409)". It depends downward on `id-core`, `id-caps`, `id-events`, and `id-sync`, and never on `id-worlds`; the dependency runs the other way because `WorldCore` holds a `directory::Directory` as persisted state. The directory cluster used to live in `id-worlds`, which now re-exports these modules from this crate (disagreement LIB-8, resolved — see [Worlds and capabilities as a library](worlds-and-caps.md)).
 
 Public modules: `directory` (with `directory/replica` and `directory/validate`), `directory_auth`, `directory_log`, `directory_mail`, `directory_view`, `invite`, `invites` (with `event` and `invitation`), `keyset`, `keyset_explain`, `keyset_file`, `keyset_pairing`, `recovery`, `recovery_flow`, `recovery_relay`, `recovery_view`, `restored_key`, and `seitan` (with `accept`, `admit`, `derive`, `freshness`, and `token`).
 
