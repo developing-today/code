@@ -1143,6 +1143,35 @@ test("world session routes fail closed when service or caller-context config is 
   assert.equal(noContext.calls.stub, 0);
 });
 
+test("a suspended tenant cannot use the world WebSocket write channel", async () => {
+  let forwarded = 0;
+  const { env, calls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: "suspended",
+      tenant_jurisdiction: "us",
+    })),
+  );
+  const worldEnv = Object.assign(env, {
+    WORLD_SESSION_SERVICE: {
+      async fetch(_request: Request): Promise<Response> {
+        forwarded += 1;
+        return new Response("should not run");
+      },
+    },
+    WORLD_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE,
+  });
+  const response = await worker.fetch(front("/ws/world", { headers: { upgrade: "websocket" } }), worldEnv);
+  assert.equal(response.status, 403);
+  assert.equal(forwarded, 0);
+  assert.equal(calls.stub, 0);
+});
+
 test("world session service is not reached for an inactive binding", async () => {
   let forwarded = 0;
   const { env, calls } = makeEnv(
