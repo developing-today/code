@@ -402,19 +402,25 @@ def build(
     # entries are rejected (#24141): plain assignment was silently
     # last-won, so a duplicated capture entry could flip the fork
     # flag and thus the class/watch. GitHub names are
-    # case-insensitive, so A/B duplicates a/b. (merge_repos still
-    # dedupes the two org captures first-wins before build, #5615.)
+    # case-insensitive, so A/B duplicates a/b. A repo appearing in
+    # BOTH lists is first-capture-wins (org beats user, like
+    # merge_repos deduping the two org captures, #5615), never the
+    # old user-last-won flip.
     seen: set[str] = set()
     for label, group in (("org_repos", org_repos), ("user_repos", user_repos)):
+        group_seen: set[str] = set()
         for i, repo in enumerate(group):
             repo = validate_entry(repo, f"build {label}", i)
-            if repo["full_name"].lower() in seen:
+            key = repo["full_name"].lower()
+            if key in group_seen:
                 raise ValueError(
                     f"duplicate full_name in build {label} entry {i}: "
                     f"{repo['full_name']!r:.80}"
                 )
-            seen.add(repo["full_name"].lower())
-            gh[repo["full_name"]] = repo
+            group_seen.add(key)
+            if key not in seen:
+                seen.add(key)
+                gh[repo["full_name"]] = repo
 
     names = sorted(set(gh) | set(census), key=str.lower)
     lines: list[str] = []

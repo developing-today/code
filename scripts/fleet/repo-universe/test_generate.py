@@ -628,11 +628,23 @@ class DuplicateFullNameTests24141(unittest.TestCase):
         for org, user in (
             ([owned, fork], []),
             ([], [owned, fork]),
-            ([owned], [fork]),
             ([owned, case_variant], []),
         ):
             with self.assertRaises(ValueError, msg=repr((org, user))):
                 self.gen.build(org, user, CENSUS, "lbl", {})
+
+    def test_cross_list_overlap_is_org_first_wins(self):
+        # Same repo in both captures: org entry wins, the user
+        # duplicate cannot flip fork/class (old behaviour: last-won).
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [repo("acme/widgets", fork=True)],
+            CENSUS, "lbl", {},
+        )
+        self.assertIn(
+            "- name: acme/widgets\n    url: https://github.com/acme/widgets"
+            "\n    class: owned",
+            artifact,
+        )
 
     def test_distinct_repos_still_build(self):
         artifact = self.gen.build(
