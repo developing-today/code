@@ -169,6 +169,72 @@ describe("form presenter", () => {
     expect(sent[0]?.values).toEqual({ name: "Ada", plan: null, terms: true });
   });
 
+  it("shows branch fields only when the earlier answer matches and omits hidden values", () => {
+    const { root, sent, presenter } = mounted();
+    const form = signupForm({
+      fields: [
+        { kind: "confirm", id: "needs_details", label: "Add details?", required: true },
+        { kind: "text", id: "details", label: "Details", required: true, max_length: 40 },
+      ],
+      branches: [{ field_id: "details", depends_on: "needs_details", equals: true }],
+    });
+
+    expect(presenter.present(form)).toBe(true);
+    const details = root.querySelector<HTMLElement>('[data-world-form-row="details"]')!;
+    const needsDetails = root.querySelector<HTMLSelectElement>('[data-world-form-field="needs_details"]')!;
+    expect(details.hidden).toBe(true);
+    needsDetails.value = "true";
+    needsDetails.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(details.hidden).toBe(false);
+    root.querySelector<HTMLInputElement>('[data-world-form-field="details"]')!.value = "bridge is out";
+    needsDetails.value = "false";
+    needsDetails.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(details.hidden).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent[0]?.values).toEqual({ needs_details: false });
+  });
+
+  it("requires explicit discard before opening a changed revision over an active draft", () => {
+    const { root, presenter } = mounted();
+    const first = signupForm({ revision: 1 });
+    expect(presenter.present(first)).toBe(true);
+    root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+
+    const revised = signupForm({ revision: 2, presentation_token: NEXT_TOKEN });
+    expect(presenter.present(revised)).toBe(false);
+    expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')).toBeNull();
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 1");
+    expect(presenter.present(first)).toBe(false);
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain("revision 2");
+
+    root.querySelector<HTMLButtonElement>("[data-world-form-restart]")!.click();
+    expect(presenter.active).toMatchObject({ revision: 2 });
+    expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("");
+
+    const changedWithoutRevision = signupForm({
+      revision: 2,
+      presentation_token: TOKEN,
+      title: "Changed without a revision bump",
+    });
+    expect(presenter.present(changedWithoutRevision)).toBe(false);
+    expect(root.querySelector("[data-world-form-revision-warning]")?.textContent).toContain(
+      "without a revision increase",
+    );
+  });
+
+  it("keeps an active draft when only the host presentation token rotates", () => {
+    const { root, sent, presenter } = mounted();
+    const first = signupForm({ revision: 1 });
+    expect(presenter.present(first)).toBe(true);
+    root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "Ada";
+
+    expect(presenter.present(signupForm({ revision: 1, presentation_token: NEXT_TOKEN }))).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')?.value).toBe("Ada");
+    root.querySelector<HTMLButtonElement>('[data-world-form-action="submit"]')!.click();
+    expect(sent[0]?.presentation_token).toBe(NEXT_TOKEN);
+    expect(sent[0]?.values).toMatchObject({ name: "Ada" });
+  });
+
   it("sends a cancel frame with the view token and no values", () => {
     const { root, sent, presenter } = mounted();
     presenter.present(signupForm());
