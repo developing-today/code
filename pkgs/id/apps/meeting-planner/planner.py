@@ -19,6 +19,16 @@ from selection import (
 
 ROUTE = "/meeting-planner"
 PORTABLE = ROUTE + "/selection.json"
+MAX_SELECTION_FILE_BYTES = 4096
+
+
+def read_selection_file(path):
+    """Read one UTF-8 date envelope, including at most 4 KiB of JSON and spacing."""
+    with Path(path).open("rb") as stream:
+        raw = stream.read(MAX_SELECTION_FILE_BYTES + 1)
+    if len(raw) > MAX_SELECTION_FILE_BYTES:
+        raise ValueError(f"Date selection file exceeds {MAX_SELECTION_FILE_BYTES} bytes")
+    return json.loads(raw.decode("utf-8"))
 
 
 def defaults():
@@ -197,11 +207,11 @@ def main():
         if name == "calendar":
             command.add_argument("--offset", default="0", help="minutes from requested start as listed by plan")
     draft = modes.add_parser("draft", help="open a versioned date selection as a local draft")
-    draft.add_argument("--selection-file", required=True, help="JSON selection envelope")
+    draft.add_argument("--selection-file", required=True, help="UTF-8 JSON selection envelope, at most 4096 bytes")
     draft.add_argument("--recipient", help="explicit installed handler id when more than one matches")
     draft.add_argument("--from-zone", dest="origin", default="UTC", help="local zone used for the selected date")
     portable = modes.add_parser("portable", help="write a validated date selection to standard output")
-    portable.add_argument("--selection-file", required=True, help="JSON selection envelope")
+    portable.add_argument("--selection-file", required=True, help="UTF-8 JSON selection envelope, at most 4096 bytes")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
     args = parser.parse_args()
@@ -214,14 +224,14 @@ def main():
         return
     if args.mode == "portable":
         try:
-            output = portable_json(json.loads(Path(args.selection_file).read_text(encoding="utf-8")))
+            output = portable_json(read_selection_file(args.selection_file))
         except (OSError, ValueError) as error:
             parser.exit(2, f"{error}\n")
         sys.stdout.write(output)
         return
     if args.mode == "draft":
         try:
-            selection = json.loads(Path(args.selection_file).read_text())
+            selection = read_selection_file(args.selection_file)
             resolution, draft = create_meeting_draft(
                 selection, [MEETING_PLANNER_HANDLER], recipient=args.recipient, origin=args.origin)
         except (OSError, ValueError) as error:
