@@ -6,7 +6,7 @@ Colony : {
     owner : U64, ready : U64, cursor : U64,
     plan : Str, ram : Str,
     a : U64, b : U64, c : U64,
-    hp : U64, food : U64, ore : U64, depth : U64,
+    hp : U64, food : U64, ore : U64, depth : U64, works : U64,
 }
 
 Model : {
@@ -33,7 +33,7 @@ slots : List(U64)
 slots = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 
 alphabet : Str
-alphabet = "FMBGSPCJH?N"
+alphabet = "FMBGSPCJH?NOVD"
 
 builder : Str
 builder = "FMFMBJMGFMPJ"
@@ -44,10 +44,13 @@ raider = "MFSMSJFGMFPJ"
 keeper : Str
 keeper = "FMMGPJMF?FBJ"
 
+architect : Str
+architect = "FMVMBJMGFMPJ"
+
 start : Str -> Colony
 start = |code| {
     owner: 0, ready: 0, cursor: 0, plan: code, ram: code,
-    a: 0, b: 6, c: 3, hp: 16, food: 16, ore: 4, depth: 0,
+    a: 0, b: 6, c: 3, hp: 16, food: 16, ore: 4, depth: 0, works: 0,
 }
 
 opponent : U64 -> Str
@@ -110,6 +113,19 @@ yield_food = |day| if day % 48 >= 36 { 1 } else if day % 48 >= 24 { 3 } else { 5
 cost : Colony -> U64
 cost = |h| if h.depth < 3 { 6 } else { 9 }
 
+# Carve permanent infrastructure at three depths. V remains a normal
+# instruction so the colony can pursue these milestones on its own.
+milestone : Colony -> U64
+milestone = |h| if h.works == 0 { 6 } else if h.works == 1 { 18 } else { 36 }
+
+invest : Colony -> Colony
+invest = |h| if h.works < 3 and h.depth >= milestone(h) and h.ore >= 10 and h.food >= 10 {
+    { ..h, works: h.works + 1, ore: h.ore - 10, food: h.food - 10 }
+} else { h }
+
+harvest : Colony, U64 -> U64
+harvest = |h, day| if h.works >= 1 and day % 48 >= 36 { 2 } else { yield_food(day) }
+
 score : Colony -> U64
 score = |h| 10 * h.depth + 2 * h.hp + h.food + h.ore
 
@@ -138,15 +154,20 @@ run_worker = |w, ring, pc, home, day| {
     next = if op == "J" { (pc + 19) % 24 }
         else if op == "H" { home }
         else if op == "?" and h.food >= 14 { (pc + 2) % 24 }
+        else if op == "O" and h.ore >= 9 { (pc + 2) % 24 }
+        else if op == "D" and h.hp == 20 and h.ram == h.plan { (pc + 2) % 24 }
         else { (pc + 1) % 24 }
     moved = if home == 0 { { ..h, a: next } }
         else if home == 6 { { ..h, b: next } }
         else { { ..h, c: next } }
     base = { ..w, hall: moved }
     if op == "F" {
-        { ..base, hall: { ..moved, food: cap(h.food + yield_food(day), 48) } }
+        { ..base, hall: { ..moved, food: cap(h.food + harvest(h, day), 48) } }
     } else if op == "M" {
-        { ..base, hall: { ..moved, ore: cap(h.ore + 3, 48) } }
+        gain = if h.works >= 2 { 4 } else { 3 }
+        { ..base, hall: { ..moved, ore: cap(h.ore + gain, 48) } }
+    } else if op == "V" {
+        { ..base, hall: invest(moved) }
     } else if op == "B" and h.ore >= cost(h) {
         { ..base, hall: { ..moved, ore: h.ore - cost(h), depth: h.depth + 1 } }
     } else if op == "G" and h.ore >= 3 and h.hp < 20 {
@@ -183,9 +204,10 @@ commit = |own, other, day| {
     need = if day % 2 == 0 { crew(h) } else { 0 }
     hungry = sub(need, h.food)
     quake = if day % 48 == 0 { 5 } else if day % 12 == 0 { 2 } else { 0 }
+    shock = if h.works == 3 { sub(quake, 1) } else { quake }
     {
         ..h, ready: 0, ram: if own.shield { h.plan } else { other.incoming },
-        food: sub(h.food, need), hp: sub(h.hp, other.hit + quake + 2 * hungry),
+        food: sub(h.food, need), hp: sub(h.hp, other.hit + shock + 2 * hungry),
     }
 }
 
@@ -227,7 +249,8 @@ install = |h, plan| {
 rotate : Str, U64 -> Str
 rotate = |ch, delta| {
     n = List.len(Str.to_utf8(alphabet))
-    index = List.fold(slots, 0, |found, i| if letter(alphabet, i) == ch { i } else { found })
+    positions = List.map_with_index(Str.to_utf8(alphabet), |_b, i| i)
+    index = List.fold(positions, 0, |found, i| if letter(alphabet, i) == ch { i } else { found })
     letter(alphabet, (index + delta) % n)
 }
 
@@ -241,9 +264,10 @@ edit = |h, key|
         if i < 12 and key == "slot ${i.to_str()}" { { ..h, cursor: i } } else { h }
     }
     else if key == "w" or key == "s" {
-        op = rotate(letter(h.plan, h.cursor), if key == "w" { 1 } else { 10 })
+        op = rotate(letter(h.plan, h.cursor), if key == "w" { 1 } else { List.len(Str.to_utf8(alphabet)) - 1 })
         install(h, write(h.plan, h.cursor, op))
-    } else if key == "b" { install(h, builder) }
+    } else if key == "g" { install(h, architect) }
+    else if key == "b" { install(h, builder) }
     else if key == "f" { install(h, keeper) }
     else if key == "h" { install(h, raider) }
     else if valid(key, Bool.False) { install(h, key) }
@@ -338,7 +362,7 @@ pack : Colony -> Str
 pack = |h| Str.join_with([
     h.owner.to_str(), h.ready.to_str(), h.cursor.to_str(), h.plan, h.ram,
     h.a.to_str(), h.b.to_str(), h.c.to_str(), h.hp.to_str(), h.food.to_str(),
-    h.ore.to_str(), h.depth.to_str(),
+    h.ore.to_str(), h.depth.to_str(), h.works.to_str(),
 ], ",")
 
 bit : Bool -> Str
@@ -369,7 +393,7 @@ unpack = |s| {
         owner: num(parts, 0), ready: num(parts, 1), cursor: num(parts, 2),
         plan: at(parts, 3), ram: at(parts, 4),
         a: num(parts, 5), b: num(parts, 6), c: num(parts, 7),
-        hp: num(parts, 8), food: num(parts, 9), ore: num(parts, 10), depth: num(parts, 11),
+        hp: num(parts, 8), food: num(parts, 9), ore: num(parts, 10), depth: num(parts, 11), works: num(parts, 12),
     }
 }
 
@@ -377,6 +401,7 @@ sane : Colony, U64 -> Bool
 sane = |h, day|
     h.a < 24 and h.b < 24 and h.c < 24 and h.cursor < 12
     and h.food <= 48 and h.ore <= 48 and h.hp <= 20 and h.depth <= day * 3
+    and (h.works == 0 or (h.works == 1 and h.depth >= 6) or (h.works == 2 and h.depth >= 18) or (h.works == 3 and h.depth >= 36))
     and (h.ready == 0 or h.ready == 1 or h.ready == 12 or h.ready == 48)
     and valid(h.ram, Bool.True) and valid(h.plan, Bool.False)
 
@@ -411,7 +436,7 @@ mode = |m| if m.arena { "Arena" } else { "Expedition" }
 line : Colony, Str -> Str
 line = |h, name| {
     flag = if h.ready == 0 { "" } else { " READY" }
-    stats = "${name}  HP ${h.hp.to_str()}  F ${h.food.to_str()}  M ${h.ore.to_str()}  B ${h.depth.to_str()}${flag}"
+    stats = "${name}  HP ${h.hp.to_str()}  F ${h.food.to_str()}  M ${h.ore.to_str()}  B ${h.depth.to_str()} V${h.works.to_str()}${flag}"
     pcs = if crew(h) == 3 { "/${h.c.to_str()}" } else { "" }
     "${stats}\n  ${h.ram}   pc ${h.a.to_str()}/${h.b.to_str()}${pcs}\n  ${h.plan}   edit ${h.cursor.to_str()} ${letter(h.plan, h.cursor)}"
 }
@@ -426,7 +451,7 @@ view = |m| {
         else { "Quake in ${sub(12, m.day % 12).to_str()} days   Rivals down ${m.wins.to_str()}" }
     title = "LOOMDEEP  ${mode(m)}  ${label}"
     time = "Y${year.to_str()} ${season(m.day)}  Day ${m.day.to_str()}"
-    help = "X day  Z +12  R run  C stop\nA/D select  W/S change  B/F/H plans\nT mode  P join before day 1\nF farm M mine B dig G guard P patch\nS spoil C copy J -5 H home N wait\n? skips next if food >=14"
+    help = "X day  Z +12  R run  C stop\nA/D select  W/S change  B/F/H/G plans\nT mode  P join before day 1\nF farm M mine B dig G guard P patch\nS spoil C copy J -5 H home N wait\n? food 14 / O ore 9 / D intact skip\nV works at floor 6/18/36, 10 F+M"
     "${title}\n${time}\n${line(m.moss, "Moss")}\n${line(m.iris, "Iris")}\n${status}\n${help}"
 }
 
@@ -447,6 +472,7 @@ details = |h| RocJson.Object([
     { key: "c", value: number(h.c) }, { key: "crew", value: number(crew(h)) },
     { key: "hp", value: number(h.hp) }, { key: "food", value: number(h.food) },
     { key: "ore", value: number(h.ore) }, { key: "depth", value: number(h.depth) },
+    { key: "works", value: number(h.works) },
     { key: "score", value: number(score(h)) },
 ])
 
@@ -467,7 +493,8 @@ records = |m| {
         { key: "day", value: number(m.day) }, { key: "year", value: number(m.day / 48 + 1) },
         { key: "wins", value: number(m.wins) }, { key: "mode", value: RocJson.String(mode(m)) },
         { key: "season", value: RocJson.String(season(m.day)) },
-        { key: "harvest", value: number(yield_food(m.day)) },
+        { key: "harvest", value: number(harvest(m.moss, m.day)) },
+        { key: "iris_harvest", value: number(harvest(m.iris, m.day)) },
         { key: "auto", value: RocJson.Bool(m.auto) },
     ])
     match RocJson.encode(doc) {
@@ -542,4 +569,23 @@ expect {
 expect {
     good = snapshot(paired)
     restore(Str.concat(good, "!")) == init(0) and restore("L1|2|4") == init(0)
+}
+
+# Project gates and benefits. The same stock pays exactly once per tier.
+expect {
+    initial = start(architect)
+    rich = { ..initial, food: 40, ore: 40, depth: 6 }
+    cellar = invest(rich)
+    mill = invest({ ..cellar, depth: 18 })
+    pillars = invest({ ..mill, depth: 36 })
+    invest(initial) == initial and invest(cellar) == cellar and invest(pillars) == pillars
+    and harvest(rich, 40) == 1 and harvest(cellar, 40) == 2
+    and mill.ore == 20 and pillars.food == 10 and pillars.works == 3
+    and restore(snapshot({ ..paired, moss: pillars, day: 72 })).moss == pillars
+}
+expect {
+    normal = start("DMNNNNNNNNNN")
+    full = { ..normal, hp: 20 }
+    work(full, full, 0).hall.a == 2 and work(normal, full, 0).hall.a == 1
+    and rotate("D", 1) == "F" and rotate("F", 13) == "D"
 }

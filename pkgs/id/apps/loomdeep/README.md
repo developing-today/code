@@ -26,8 +26,13 @@ Both halls fetch instructions from the same pre-day memory. Each worker acts for
 | J | Move back five cells instead of advancing |
 | H | Return to this worker's starting address |
 | ? | Skip the next instruction if at least 14 food remains |
+| V | Carve the next public works project when its depth and resource requirements are met |
+| O | Skip the next instruction if at least 9 ore remains |
+| D | Skip the next instruction at full health with intact memory |
 | N | Wait one day and advance normally |
 | . | A damaged slot costs 2 HP to execute. Only live memory can contain it |
+
+**Works** uses `FMVMBJMGFMPJ`. One farm slot becomes a construction order for permanent projects. Each costs 10 food and 10 ore. At floor 6 a cellar doubles winter harvests. At floor 18 a mill raises ore per mine to 4. At floor 36 pillars absorb one point of every quake. A V that runs before the supplies or depth are available does nothing. Use a mining loop to stockpile ore if construction consumes it too quickly.
 
 Food and ore cap at 48 each. The maximum health is 20. Every even day each worker eats one food. Missing meals cost 2 HP each. Each 12-day season ends with a quake for 2 HP, rising to 5 at winter's end. The two halls settle damage together. Simultaneous collapse is a draw.
 
@@ -43,7 +48,7 @@ Food and ore cap at 48 each. The maximum health is 20. Every even day each worke
 | p | Claim a seat before the first day |
 | a / d | Move the editor left / right |
 | w / s | Cycle the selected instruction forward / backward |
-| b / f / h | Install Build / Keep / Raid |
+| b / f / h / g | Install Build / Keep / Raid / Works |
 | reset | Start over in solo play or after a duel |
 
 Hotseat play uses the browser's player selector. Choose the mode first. Select P1 and press **Join**, then select P2 and press **Join**. Each player edits their own plan and chooses Day, +12 or Run. The shorter request wins. The first order locks that player's editor until the other side commits or the first retracts. Either player can stop a running clock. Programs and pending orders are visible to both sides.

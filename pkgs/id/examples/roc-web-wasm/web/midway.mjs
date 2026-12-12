@@ -42,7 +42,7 @@ export const midway = new Map([
     "Step one day or run to winter’s end. Edit the highlighted instruction with ↑/↓, or send 12 letters. To duel, join as P1 then P2 before starting. Both players order each advance.",
     [["x","Day"],["z","+12"],["r","Run"],["c","Stop"],["t","Mode"],
      ["a","←"],["d","→"],["w","Op +"],["s","Op −"],["p","Join"],
-     ["b","Build"],["f","Keep"],["h","Raid"]], ["players","time.tick"],["Moss","Iris"])],
+     ["b","Build"],["f","Keep"],["h","Raid"],["g","Works"]], ["players","time.tick"],["Moss","Iris"])],
   ["emberhold", game("Emberhold",
     "Survive 24 days. Shift workers with X. Mine east for ore, forge bars and build a wall before day 12. Stock coal for winter. A gold gem marks ore, C coal and + food. Watch for steam at !.",
     [...arrows,["x","Shift crew"],["f","Forge"],["b","Wall"],["h","Hothouse"],["p","Wait"]])],

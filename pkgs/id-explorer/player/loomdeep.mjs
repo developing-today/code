@@ -7,6 +7,9 @@ const guide = {
   C:"Copy · spend 1 ore to plant the next instruction opposite +3",
   J:"Jump · move back 5 cells", H:"Home · return this worker to its start",
   "?":"Branch · skip the next cell with 14 or more food", N:"Wait · move on",
+  O:"Ore test · skip the next instruction with at least 9 ore",
+  D:"Damage test · skip the next instruction if at full health with intact code",
+  V:"Works · spend 10 food and 10 ore at floors 6, 18 and 36 to improve the settlement",
   ".":"Blight · lose 2 health. Run a patch to clear it",
 };
 function node(tag,cls,text) {
@@ -127,6 +130,8 @@ export function drawLoom(surface,state,player,send) {
     row.append(label,cells);
     root.append(row);
   }
+  const projects = ["Cellar at 6 floors","Mill at 18 floors","Pillars at 36 floors","All works complete"];
+  const progress = projects[side.works];
   const wake = done ? (result.outcome==="draw"?"Draw":result.outcome+" wins")+" · Reset to play again"
     : auto ? "Running · Stop to edit"
     : moss.ready || iris.ready ? "Waiting for "+(moss.ready?"Iris":"Moss")+" to order a turn"
@@ -134,7 +139,9 @@ export function drawLoom(surface,state,player,send) {
     : active+" "+side.cursor+" · "+guide[side.plan[side.cursor]];
   root.append(node("div","ld-tip",wake));
   const forecast = mode==="Arena" ? (48-day)+" days to scoring" : wins+" rivals outlasted";
-  root.append(node("div","ld-next",forecast+" · Quake in "+(12-day%12)+" days · Harvest +"+state.harvest));
+  const harvest = side===moss ? state.harvest : state.iris_harvest;
+  root.append(node("div","ld-next",forecast+" · Quake in "+(12-day%12)+" days · Harvest +"+harvest));
+  root.append(node("div","ld-next",active+" works "+side.works+"/3 · "+progress+(side.works<3?" · V costs 10 food + 10 ore":"")));
   surface.replaceChildren(root);
 }
 
@@ -144,6 +151,7 @@ export function loomGuide() {
     node("p","","Keep Moss alive. Arena ends at day 48 or on collapse. Score 10 per floor, 2 per HP, 1 per food and ore. In a solo expedition each fallen rival is replaced. In a duel the last hall standing wins."),
     node("p","","Workers A and B start at slots 0 and 6. Worker C joins at slot 3 after three floors. Workers move one cell daily and can cross into rival code. Lowercase markers show visitors. Red cells differ from the plan."),
     node("p","","Tap a cell and use Op + or Op − to edit it. Build, Keep and Raid load full plans. Or send 12 instructions, such as FMFMBJMGFMPJ. Edits preserve corruption. A patch recovers it."),
+    node("p","","Works replaces one farm with V in the Build plan. Stock 10 food and 10 ore. A cellar at floor 6 doubles winter farm yield. A mill at 18 gives +1 ore per mine. Pillars at 36 absorb 1 quake damage."),
     node("p","","Every second day each worker eats one food. Missing meals cost 2 HP each. Quakes hit for 2 every 12 days and 5 at year end. Run stops at each new year. Save before you leave."));
   for (const [op,description] of Object.entries(guide)) {
     const item = node("p","");

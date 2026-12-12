@@ -499,7 +499,7 @@ main:has(.keypad) #surface .screen-grid {
   text-transform: uppercase;
   font-family: ui-monospace, monospace;
 }
-[data-midway="loomdeep"] #keys :is([data-key="b"],[data-key="h"],[data-key="f"]) {
+[data-midway="loomdeep"] #keys :is([data-key="b"],[data-key="h"],[data-key="f"],[data-key="g"]) {
   background: #282941;
   border-color: #515571;
 }

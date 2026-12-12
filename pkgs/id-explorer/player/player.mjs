@@ -147,7 +147,7 @@ function input(text) {
     join();
     if (game) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
-        ? text : id === "loomdeep" && /^[FMBGSPCJH?N]{12}$/i.test(text)
+        ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
           ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
             ? text : gameKey(text);
       if (key) app.update(player,key);

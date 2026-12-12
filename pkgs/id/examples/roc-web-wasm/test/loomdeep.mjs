@@ -107,7 +107,7 @@ assert.deepEqual(parseTickIntervals(web.wants()),[]);
 // commands. Repeated restores must preserve every future transition.
 let rng = 7447;
 const random = n=>{rng=(Math.imul(rng,1664525)+1013904223)>>>0; return (rng>>>8)%n;};
-const alphabet = "FMBGSPCJH?N";
+const alphabet = "FMBGSPCJH?NOVD";
 for (let sample=0;sample<48;sample++) {
   reset(random(64));
   const program = Array.from({length:12},()=>alphabet[random(alphabet.length)]).join("");
@@ -117,7 +117,7 @@ for (let sample=0;sample<48;sample++) {
     const snap = both(1,key);
     const {moss,iris} = web.records();
     for (const hall of [moss,iris]) {
-      assert.match(hall.ram,/^[FMBGSPCJH?N.]{12}$/);
+      assert.match(hall.ram,/^[FMBGSPCJH?NOVD.]{12}$/);
       assert.ok([hall.a,hall.b,hall.c].every(p=>p>=0 && p<24));
       assert.ok(hall.hp<=20 && hall.food<=48 && hall.ore<=48);
     }
