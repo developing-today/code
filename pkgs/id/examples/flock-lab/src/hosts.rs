@@ -62,25 +62,29 @@ impl Host {
         Self { store, count }
     }
 
-    pub fn snapshot(&mut self) -> State {
-        let mut state = vec![Default::default(); self.count];
+    pub fn visit(&mut self, mut visit: impl FnMut(usize, Position, Velocity)) {
         match &mut self.store {
             Storage::Bevy(w) => {
                 for (id, p, v) in w.query::<(&Id, &Position, &Velocity)>().iter(w) {
-                    state[id.0] = (*p, *v);
+                    visit(id.0, *p, *v);
                 }
             }
             Storage::Hecs(w) => {
                 for (id, p, v) in w.query_mut::<(&Id, &Position, &Velocity)>() {
-                    state[id.0] = (*p, *v);
+                    visit(id.0, *p, *v);
                 }
             }
             Storage::Packed(p, v, _) => {
-                for ((out, p), v) in state.iter_mut().zip(p).zip(v) {
-                    *out = (*p, *v);
+                for (id, (p, v)) in p.iter().zip(v).enumerate() {
+                    visit(id, *p, *v);
                 }
             }
         }
+    }
+
+    pub fn snapshot(&mut self) -> State {
+        let mut state = vec![Default::default(); self.count];
+        self.visit(|id, p, v| state[id] = (p,v));
         state
     }
 

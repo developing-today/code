@@ -1,5 +1,7 @@
 //! Replay, compare and record deterministic ID flock projections.
 mod hosts;
+#[cfg(feature = "live")]
+mod live;
 mod model;
 
 use hosts::{Backend, Host};
@@ -7,7 +9,7 @@ use model::{Grid, Rule, State, initial, parse_plan};
 use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
 
-const HELP: &str = "id-flock [--backend compare|bevy|hecs|packed|parallel] [--birds 10000] [--ticks 120] [--seed 7] [--plan FILE|-] [--switch TICK:BACKEND] [--record FILE]";
+const HELP: &str = "id-flock [--live] [--backend compare|bevy|hecs|packed|parallel] [--birds 10000] [--ticks 120] [--seed 7] [--plan FILE|-] [--switch TICK:BACKEND] [--record FILE]";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Options {
@@ -150,8 +152,19 @@ fn main() -> Result<()> {
         println!("{HELP}");
         return Ok(());
     }
-    let opts = parse(std::env::args().skip(1))?;
+    let mut args = std::env::args().skip(1).peekable();
+    let live = args.next_if(|arg| arg == "--live").is_some();
+    let opts = parse(args)?;
     let rules = policy(&opts)?;
+    if live {
+        if opts.switch.is_some() || opts.record.is_some() {
+            return Err("use the headless runner for scheduled switches and recording".into());
+        }
+        #[cfg(feature = "live")]
+        return Ok(live::open(opts, rules));
+        #[cfg(not(feature = "live"))]
+        return Err("enable the live feature to open the window".into());
+    }
     if let Some(backend) = opts.backend {
         run(&opts, backend, &rules)?;
     } else {
