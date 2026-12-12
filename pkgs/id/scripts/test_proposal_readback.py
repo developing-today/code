@@ -46,6 +46,16 @@ class Readback(unittest.TestCase):
         changed = a["body"].replace("Test Storage.", "Test Simulation.")
         self.assertFalse(report(self.items, [dict(a, body=changed), b, c])["ok"])
 
+    def test_swapped_packet_is_held_even_before_filing(self):
+        # Shape of the December title/body mismatch, with synthetic prose.
+        row = dict(self.rows[0], proposal="15. Browser recovery\n* title: Storage\n* story: #20788")
+        self.assertTrue(report(prepare([row]))["ok"])
+        items = prepare([dict(row, title="Simulation")])
+        for reads in (None, [issue(items[0], 1)]):
+            held = report(items, reads)
+            self.assertFalse(held["ok"])
+            self.assertEqual(held["items"][0]["review"], ["embedded-title-mismatch"])
+
     def test_title_is_not_an_identity(self):
         same = prepare([*self.rows, source("20788-b10", 1, "STOR age!")])
         self.assertFalse(report(same)["ok"])

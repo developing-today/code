@@ -49,6 +49,22 @@ Make the next two comparisons independently. The first changes the software rele
 
 For each trial publish the exact tested revision, user commands, state comparison, observed ceiling and next unmeasured condition. Keep [the pickup sequence](ordered-pickup.md#changes-after-the-december-12-census) current as evidence arrives.
 
+### What the two-seat trial established
+
+The [endurance run](https://github.com/developing-today-forks/fleet/actions/runs/49032829388/job/150820668618) used [the same two compiled Roc games](https://github.com/developing-today/code/blob/ab23c112768cb5b8328b088262c6054340ec23dc/pkgs/id/examples/roc-web-wasm/test/room-continuation.md) in a separate local test service. Each level waited for every room to finish a round before starting another. The smallest level ran only Loomdeep. Larger levels split rooms equally between Loomdeep and Tide Lines.
+
+| Players | Rooms | Committed updates | Player commands | Input to commit p95 | Reconnect p95 |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 1 | 320 | 16 | 2.68 ms | 55.12 ms |
+| 8 | 4 | 1,280 | 672 | 1.70 ms | 63.59 ms |
+| 32 | 16 | 5,120 | 2,688 | 4.39 ms | 79.63 ms |
+| 64 | 32 | 10,240 | 5,376 | 6.53 ms | 109.95 ms |
+| 128 | 64 | 262,144 | 136,384 | 7.73 ms | 149.50 ms |
+
+Each of the first four levels ran 320 events per room. The last ran 4,096, including 125,760 clock ticks across all rooms. It killed and restarted the host five times, recovered 320 lost acknowledgements, and measured 640 player reconnects. No game diverged, the idle samples showed no further game updates and the host peaked at 103,792 KiB RSS. The two-player input sample contains only 16 player commands. Its p95 is the maximum.
+
+Repeat before setting a latency target. The [shorter 128-player trial](https://github.com/developing-today-forks/fleet/actions/runs/49032223604/job/150818697416) observed 12.48 ms to commit and 204.89 ms to reconnect at p95. Different runners and durations can change those results. The 128-player step is the highest tested. The failure threshold, a single shared world and players on a wide-area network remain unmeasured.
+
 ## Five decisions, one per year
 
 | By December | User outcome | Evidence required to continue | If the experiment falls short |

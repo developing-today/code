@@ -119,6 +119,12 @@ def report(proposals, issues=None):
     seen = {}
     numbers = {p.source: set() for p in proposals}
     for p in proposals:
+        # Catch a source packet paired with the wrong title *before* rendering.
+        # No title is inferred from the first free-text line.
+        for line in p.proposal.splitlines():
+            explicit = re.fullmatch(r"\s*(?:[-*+]\s+)?title\s*:\s*(.*)", line, flags=re.I)
+            if explicit and explicit[1].strip() != p.title:
+                reasons[p.source].add("embedded-title-mismatch")
         if not p.title_key or titles[p.title_key] != 1:
             reasons[p.source].add("ambiguous-title")
     for issue in issues or []:

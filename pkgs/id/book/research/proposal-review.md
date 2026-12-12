@@ -35,7 +35,7 @@ python3 -I pkgs/id/scripts/proposal_readback.py prepare approved.json
 python3 -I pkgs/id/scripts/proposal_readback.py verify approved.json github-readback.json
 ```
 
-The first command binds repository, batch, item, title and text with SHA-256. Each result contains a complete title and body. Keep them together. Identical input retries collapse. Never file a batch whose check reports a conflict.
+The first command binds repository, batch, item, title and text with SHA-256. Each result contains a complete title and body. Keep them together. Identical input retries collapse. A conflicting explicit title line such as `* title: Storage` inside a simulation proposal is held even before filing. Free text still needs a source review. Never file a batch whose check reports a conflict.
 
 After filing through the normal issue writer, collect a JSON array of fresh GitHub REST issue objects, including number, html_url, title, body and state. Run the second command against the original input. A verified batch needs one open issue per source and no extra issues. Order can change. Repeated reads of one issue are allowed. A structured PM footer can follow the exact proposal.
 
