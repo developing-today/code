@@ -3,6 +3,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { offlinePlayer } from "./offline-player.mjs";
 
 if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(process.argv[2])) {
   console.error("usage: node portable.mjs ./starter-stage.<id>/try");
@@ -44,11 +45,7 @@ const arcade = await build({
   write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},
 });
 const playerCss = await read("player/player.css","utf8");
-const shell = (await read("player/index.html","utf8"))
-  .replace(/<link rel="stylesheet"[^>]+>/g,"")
-  .replace(/<script type="module"[^>]+><\/script>/,"")
-  .replace(/<aside data-public-room><\/aside>/,"")
-  .replace(/<a id="offline"[^>]*>[^<]*<\/a>/,'<span id="offline" hidden></span>')
+const shell = offlinePlayer(await read("player/index.html","utf8"))
   .replace("</head>",()=>`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
     <style>*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui}
     ${playerCss}</style></head>`)
