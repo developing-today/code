@@ -91,6 +91,42 @@ try {
   await page.tap('#keys [data-key=x]');
   assert.equal((await records()).plays,1);
 
+  // Oracle: a single static document plays without fetching any module,
+  // supports all nine selections and restores a checkpoint on demand.
+  const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
+  offline.setDefaultTimeout(7000);
+  const documentUrl = "https://offline.test/ID-Midway.html";
+  const extra = [];
+  const file = await readFile("built/try/midway.download");
+  offline.on("pageerror", err=>extra.push(err.message));
+  await offline.route("**/*",async route=>{
+    if (route.request().url().split("#")[0] === documentUrl) {
+      await route.fulfill({contentType:"text/html",body:file});
+    } else {
+      extra.push(route.request().url());
+      await route.abort();
+    }
+  });
+  await offline.goto(documentUrl);
+  await offline.waitForSelector('body[data-state="ready"]');
+  const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
+  assert.equal(choices.length,9);
+  for (const choice of choices) {
+    await offline.selectOption("#games",choice);
+    await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');
+    assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
+  }
+  await offline.selectOption("#games","faultline");
+  await offline.waitForSelector('body[data-midway="faultline"]');
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#save");
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#resume");
+  assert.equal(JSON.parse(await offline.textContent("#records")).turns,1);
+  assert.deepEqual(extra,[]);
+  console.log("Offline anthology OK",file.length,"bytes");
+  await offline.close();
+
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {
     requests.length = 0;

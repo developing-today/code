@@ -7,7 +7,12 @@ import { commandPad, commands } from "./commands.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
-const id = new URL(location.href).searchParams.get("app");
+// Only the offline build embeds this constant. Its modules are the same
+// nine repository-built files shipped in the player, with no user content.
+const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
+const selected = location.hash.slice(1);
+const id = edition ? (midway.has(selected) ? selected : "switchback") :
+  new URL(location.href).searchParams.get("app");
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
 function appLink(appId) {
@@ -345,18 +350,64 @@ function paint(preserve = false) {
   return kind;
 }
 
+function gameShelf() {
+  const picker = $("games");
+  for (const [key,entry] of midway) picker.add(new Option(entry.name,key));
+  picker.value = id;
+  picker.onchange = ()=>{
+    if (edition) location.hash = picker.value;
+    else location.assign(appLink(picker.value));
+  };
+  $("offline").hidden = Boolean(edition);
+  $("midway").hidden = false;
+  // A browser may deny storage in an embedded or file:// context. Keep
+  // one in-memory checkpoint usable even in that case.
+  const slot = "id-midway/v1/"+id;
+  let checkpoint;
+  try { checkpoint = localStorage.getItem(slot); } catch {}
+  const load = $("resume");
+  load.disabled = !checkpoint || checkpoint.length > 2048;
+  $("save").onclick = ()=>{
+    checkpoint = app.snapshot();
+    load.disabled = false;
+    try {
+      localStorage.setItem(slot,checkpoint);
+      $("status").textContent = "Checkpoint saved in this browser.";
+    } catch {
+      $("status").textContent = "Checkpoint available until you leave this page.";
+    }
+    surface.focus({preventScroll:true});
+  };
+  load.onclick = ()=>{
+    update(()=>{
+      app.restore(checkpoint);
+      paused = parseTickIntervals(app.wants()).length > 0;
+      $("status").textContent = paused ? "Loaded · Resume when ready." : "Checkpoint loaded.";
+    });
+    surface.focus({preventScroll:true});
+  };
+}
+
 async function start() {
   if (!knownId(id)) throw new Error("Choose an app in Launchpad.");
-  const response = await fetch("./catalog.json");
-  if (!response.ok) throw new Error("Could not read the bundled catalog.");
-  catalog = (await response.json()).filter(entry=>knownId(entry.id));
+  if (edition) {
+    catalog = edition.catalog;
+    window.addEventListener("hashchange",()=>location.reload());
+  } else {
+    const response = await fetch("./catalog.json");
+    if (!response.ok) throw new Error("Could not read the bundled catalog.");
+    catalog = (await response.json()).filter(entry=>knownId(entry.id));
+  }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
   const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  app = await WebWasmApp.load("./apps/"+id+"-web.wasm",BigInt(Date.now()));
+  const seed = BigInt(Date.now());
+  app = edition
+    ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
+    : await WebWasmApp.load("./apps/"+id+"-web.wasm",seed);
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
     $("keys").className = "keypad";
@@ -374,6 +425,7 @@ async function start() {
   if (game) {
     document.body.dataset.midway = id;
     watchControllers(surface,id,input);
+    gameShelf();
   }
   const kind = paint();
   controls(kind);
@@ -397,6 +449,7 @@ $("pause").onclick = () => { paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();

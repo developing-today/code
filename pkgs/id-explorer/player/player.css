@@ -121,3 +121,13 @@ main:has(.keypad) #surface .screen-grid {font-size:min(2.2vw,16px);line-height:1
 [data-midway=lantern-karts] #keys button:nth-child(n+6) {color:#dfbdff;border-color:#845aa6;background:#2f2046}
 [data-midway] #hint {font-size:.94rem;line-height:1.44;grid-row:2}
 [data-midway] #line {margin-top:.5rem}
+#midway {padding-block:4px 12px;border-bottom:1px solid var(--border);margin-bottom:10px}
+#midway strong {letter-spacing:.13em;color:#ffda89;font:900 .9rem ui-monospace,monospace}
+#midway select {flex:1 1 9rem;font-size:16px}
+#midway a {font-size:.87rem;margin-inline:auto}
+@media (max-width:560px) {
+  #midway strong {display:none}
+  #midway a {order:4;flex-basis:100%;text-align:right}
+  [data-midway] header button {min-height:38px}
+  [data-midway] header h1 {font-size:1rem}
+}
