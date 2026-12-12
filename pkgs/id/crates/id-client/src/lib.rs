@@ -25,7 +25,10 @@
 pub mod enrollment;
 pub mod journal;
 pub mod session;
+pub mod supervisor;
 
 pub use enrollment::{SecretBuffer, StoragePosture, WrappingKeyLevel};
 pub use journal::{ClientJournal, JournalRoute, RoutedSyncReport, SyncReport, SyncState};
 pub use session::{ClientIdentity, SessionError, TestWorld};
+
+pub use supervisor::{JournalMode, JournalPlan, JournalUpdate};
