@@ -2805,6 +2805,59 @@ mod tests {
     }
 
     #[test]
+    fn test_image_alt_literal_and_spaced_destination_roundtrips() {
+        // #24441: literal tilde runs and entity-like ampersand text in
+        // an alt must stay literal across an open->save round-trip, and
+        // a nested link/image destination containing spaces must be
+        // stored in angle form so the nested node survives reparse.
+        // Oracle: the stored alt below is the exact serialized form;
+        // the saved markdown must equal the source markdown, and the
+        // saved form must re-parse to the same stored alt (fixpoint).
+        for (md, expected_alt) in [
+            ("![a \\~\\~ b](/x.png)\n", "a \\~\\~ b"),
+            ("![one \\~ here](/x.png)\n", "one \\~ here"),
+            ("![a [link](<my file>) b](/x.png)\n", "a [link](<my file>) b"),
+            (
+                "![a ![in](<a b.png>) b](/x.png)\n",
+                "a ![in](<a b.png>) b",
+            ),
+        ] {
+            let doc = markdown_to_prosemirror(md);
+            let img = &doc["content"][0]["content"][0];
+            assert_eq!(img["type"], "image", "image node for {md}");
+            assert_eq!(img["attrs"]["alt"], expected_alt, "stored alt for {md}");
+            let saved = prosemirror_to_markdown(&doc).expect("save converts");
+            assert_eq!(saved.trim(), md.trim(), "round-trip for {md}");
+            let doc2 = markdown_to_prosemirror(&saved);
+            assert_eq!(
+                doc2["content"][0]["content"][0]["attrs"]["alt"],
+                expected_alt,
+                "fixpoint alt for {md}"
+            );
+        }
+        // Entity-like literal text: the source decodes one entity
+        // level, leaving literal "&amp;" text in the AST; the stored
+        // form escapes the "&" so reparse does not decode it further.
+        let doc = markdown_to_prosemirror("![fish &amp;amp; chips](/x.png)\n");
+        let img = &doc["content"][0]["content"][0];
+        assert_eq!(img["attrs"]["alt"], "fish \\&amp; chips");
+        let saved = prosemirror_to_markdown(&doc).expect("save converts");
+        assert_eq!(saved.trim(), "![fish \\&amp; chips](/x.png)");
+        let doc2 = markdown_to_prosemirror(&saved);
+        assert_eq!(
+            doc2["content"][0]["content"][0]["attrs"]["alt"],
+            "fish \\&amp; chips",
+            "entity-like alt must be a fixpoint"
+        );
+        // A bare ampersand is not entity-like and stays unescaped.
+        let doc = markdown_to_prosemirror("![fish & chips](/x.png)\n");
+        assert_eq!(
+            doc["content"][0]["content"][0]["attrs"]["alt"],
+            "fish & chips"
+        );
+    }
+
+    #[test]
     fn test_image_alt_markup_pm_to_md() {
         // #1417, save direction alone: a PM image whose alt attr is in
         // markdown form emits that markup inside the image brackets.
