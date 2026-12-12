@@ -64,6 +64,10 @@ err() {
 # from a whitespace-preceded '#' before matching.
 wf_live() { grep -v '^[[:space:]]*#' "$WF" | sed 's/[[:space:]][[:space:]]*#.*$//'; }
 wf_has() { wf_live | grep -qF "$1"; }
+# Anchored evidence (#23978): the line must actually execute the
+# command, not echo or quote it. grep without -q consumes wf_live's
+# output so pipefail cannot SIGPIPE the verdict.
+wf_line() { wf_live | grep -E "$1" >/dev/null; }
 on_block="$(awk '/^on:/{inon=1; print; next} inon && /^[^[:space:]#]/{inon=0} inon{print}' "$WF" | grep -v '^[[:space:]]*#' || true)"
 has_trigger() {
   printf '%s\n' "$on_block" | grep -qE "^[[:space:]]+$1:" ||
@@ -115,29 +119,74 @@ elif ! printf '%s' "$branches_line" | grep -qE 'branches:[[:space:]]*\[[[:space:
     err "push trigger branches filter does not name exactly main: ${branches_line#*branches:}"
   fi
 fi
-if ! wf_has '"pkgs/fleet/**"'; then
+# Path filters count only under the push trigger's own paths: list
+# (#23978): the same strings under paths-ignore: would skip exactly
+# the changes the suite exists to cover, and strings elsewhere in
+# the workflow filter nothing.
+if printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths-ignore:' >/dev/null; then
+  err "push trigger uses paths-ignore - the path filter must include fleet changes, not skip them"
+fi
+if ! printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths:' >/dev/null; then
+  err "push trigger has no paths filter"
+fi
+if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/fleet/**"' >/dev/null; then
   err "workflow path filter does not cover pkgs/fleet/** — a Fleet change could silently skip the suite"
 fi
-if ! wf_has 'basic: fleet per-variant smoke suite'; then
+if ! wf_line '^[[:space:]]+name:[[:space:]]*"?basic: fleet per-variant smoke suite"?[[:space:]]*$'; then
   err "job display name lost its basic-tier prefix ('basic: fleet per-variant smoke suite')"
 fi
 
 # 2. The four outputs, the suite invocation, and the summary assertion.
-if ! wf_has '.#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static'; then
+# Evidence is anchored to executing lines (#23978): an echo of the
+# invocation, a fifth flake output beside the pinned four, or a
+# `|| true` mask on the suite/lock/summary lines certifies a run
+# that cannot fail the job.
+if ! wf_line '^[[:space:]]*\.#fleet \.#fleet-serve \.#fleet-connect \.#fleet-connect-static\)[[:space:]]*$'; then
   err "workflow build step does not build exactly the four flake outputs (.#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)"
 fi
-if ! wf_has 'bash pkgs/fleet/smoke.sh'; then
+flake_outputs="$(wf_live | grep -oE '\.#[A-Za-z0-9_-]+' | sort -u | tr '\n' ' ' || true)"
+if [ "$flake_outputs" != ".#fleet .#fleet-connect .#fleet-connect-static .#fleet-serve " ]; then
+  err "workflow names flake outputs other than exactly the four fleet variants: ${flake_outputs:-none}"
+fi
+if ! wf_line '^[[:space:]]*bash pkgs/fleet/smoke\.sh([[:space:]\\]|$)'; then
   err "workflow run step does not invoke pkgs/fleet/smoke.sh"
 fi
-if ! wf_has 'passed, 0 failed'; then
+if ! wf_line '^[[:space:]]*grep .*passed, 0 failed'; then
   err "workflow does not assert the suite's 'passed, 0 failed' summary — a skipped suite could report green"
+fi
+if wf_line '(smoke\.sh|check-fleet-lock\.sh|passed, 0 failed).*(\|\|[[:space:]]*(true|:|exit[[:space:]]+0)|;[[:space:]]*true([[:space:]]|$))'; then
+  err "workflow masks the smoke suite, lock guard, or summary assertion with || true - a failing suite would report green"
+fi
+if wf_line '^[[:space:]]*set \+e([[:space:]]|$)'; then
+  err "workflow disables errexit (set +e) - a failing contract step would report green"
+fi
+# A disabled job or a continue-on-error contract step runs nothing
+# that can fail. The magic-nix-cache step legitimately carries
+# continue-on-error, so that check is scoped to steps carrying the
+# suite, lock guard, or summary assertion.
+if wf_line '^[[:space:]]+if:[[:space:]]*(false|\$\{\{[[:space:]]*false[[:space:]]*\}\})[[:space:]]*$'; then
+  err "workflow disables a job or step with if: false - the suite would never run"
+fi
+if wf_live | awk '
+  /^[[:space:]]*- (name|uses):/ {
+    if (step ~ /continue-on-error:[[:space:]]*true/ &&
+        step ~ /(pkgs\/fleet\/smoke\.sh|check-fleet-lock\.sh|passed, 0 failed)/) bad = 1
+    step = ""
+  }
+  { step = step $0 "\n" }
+  END {
+    if (step ~ /continue-on-error:[[:space:]]*true/ &&
+        step ~ /(pkgs\/fleet\/smoke\.sh|check-fleet-lock\.sh|passed, 0 failed)/) bad = 1
+    exit !bad
+  }'; then
+  err "a contract step carries continue-on-error: true - a failing suite would report green"
 fi
 
 # 5. The lock guard and the atlas path filter (#10363).
-if ! wf_has 'bash .github/scripts/check-fleet-lock.sh'; then
+if ! wf_line '^[[:space:]]*bash \.github/scripts/check-fleet-lock\.sh[[:space:]]*$'; then
   err "workflow does not run check-fleet-lock.sh — a stale fleet lock would only fail inside the nix build"
 fi
-if ! wf_has '"pkgs/atlas-search/crates/**"'; then
+if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/atlas-search/crates/**"' >/dev/null; then
   err "workflow path filter does not cover pkgs/atlas-search/crates/** — an atlas dependency change could skip the lock guard"
 fi
 
@@ -173,7 +222,9 @@ venue = row.get("venue") or {}
 if row.get("status") != "mapped" or venue.get("workflow") != ".github/workflows/fleet-smoke.yml":
     sys.exit(1)
 PYEOF
-if ! grep -qiF "fleet-smoke" "$POLICY"; then
+# The tier row itself, not a mention (#23978): "fleet-smoke was
+# removed" must not certify the policy leg.
+if ! grep -E '^\| fleet-smoke[[:space:]]*\| main push, path gated \| yes[[:space:]]*\|[[:space:]]*$' "$POLICY" >/dev/null; then
   err "ci-policy.md names no tier row for fleet-smoke"
 fi
 
