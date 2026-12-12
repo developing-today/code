@@ -133,10 +133,13 @@ bash "$root/attach-scheduled-issues-to-epic.sh" \
   --repo Developing-Today/Code --bolt 606
 grep -F 'issue edit 606 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
 
-# Token boundary (#23861): whitespace-only/padded GH_TOKEN fails
+# Token boundary (#23861, #24049): whitespace-only/padded GH_TOKEN
+# (ASCII or NBSP/BOM/ZWSP padding) fails
 # closed naming GH_TOKEN, with no gh calls and without echoing it.
 : >"$GH_CALLS"
-for bad_token in "   " " padded-secret" "padded-secret " "$(printf 'pad\tded-secret')"; do
+for bad_token in "   " " padded-secret" "padded-secret " "$(printf 'pad\tded-secret')" \
+  "$(printf '\xc2\xa0padded-secret\xc2\xa0')" "$(printf '\xef\xbb\xbfpadded-secret')" \
+  "$(printf '\xe2\x80\x8bpadded-secret\xe2\x80\x8b')" "$(printf '\xc2\xa0')"; do
   set +e
   out=$(GH_TOKEN="$bad_token" bash "$root/attach-scheduled-issues-to-epic.sh" \
     --repo developing-today/code --bolt 707 2>&1)
