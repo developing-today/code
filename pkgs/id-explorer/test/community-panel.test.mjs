@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { conversationURL, contentURL, defaultRoom, postDraft, primaryRoom, readMessage } from "../community/panel.mjs";
+import { startingDeal, conversationURL, contentURL, defaultRoom, postDraft, primaryRoom, readMessage } from "../community/panel.mjs";
 
 const page = query => new URL("https://id.test/try/player/" + query);
 
@@ -92,4 +92,25 @@ test("oracle: post links contain only a known app, room and canonical post ID", 
   }
   assert.throws(()=>conversationURL("a&b",id));
   assert.throws(()=>conversationURL("forum",id+"?x"));
+});
+
+test("oracle: deals round-trip only the local game ID and seed on a line of their own", async () => {
+  const origin = "https://id.test";
+  const games = () => import("../../id/examples/roc-web-wasm/web/midway.mjs");
+  const read = text => startingDeal(text, origin, games);
+  const deal = origin + "/try/player/?app=shutter-nine&seed=77";
+  assert.deepEqual(await read("Try my roll\r\n"+deal+"\r\nGood luck"), {
+    id:"shutter-nine", name:"Shutter Nine", href:deal,
+  });
+  for (const invalid of [
+    "prefix " + deal, deal + " ", deal + "#note", deal + "&seed=8", deal + "&peer=x",
+    deal.replace(origin,"https://elsewhere.test"), deal.replace(origin,"https://id.test@elsewhere.test"),
+    deal.replace("77","-1"), deal.replace("77",""), deal.replace("77","1".repeat(17)),
+    deal.replace("shutter-nine","unknown"), deal.replace("shutter-nine","loomdeep"),
+    deal.replace("shutter-nine","morris-mill"), deal.replace("shutter-nine","%73hutter-nine"),
+  ]) assert.equal(await read(invalid),null,invalid);
+  for (const [id,game] of (await games()).midway) {
+    const link = await read(deal.replace("shutter-nine",id));
+    assert.equal(link?.name,["cards","casino","dice"].includes(game.family) ? game.name : undefined);
+  }
 });

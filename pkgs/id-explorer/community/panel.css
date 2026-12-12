@@ -134,3 +134,16 @@ li:focus { outline:2px solid #80f1c6; outline-offset:-2px }
   .stamp small { overflow-wrap:anywhere }
   .actions { font-size:.9rem }
 }
+
+form button[type="button"] { margin:0 .4rem .4rem 0 }
+li a.challenge {
+  display:inline-flex;
+  align-items:center;
+  min-height:44px;
+  margin:0 0 .4rem;
+  padding:.4rem .8rem;
+  border:1px solid #438b78;
+  border-radius:8px;
+  background:#163531;
+  font-weight:650;
+}

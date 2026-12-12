@@ -260,6 +260,38 @@ async function exercise(page, mf) {
       console.log("Verified public and local",room);
     }
     assert.equal(publicPosts.length,4);
+
+    // Oracle: inserting an opening deal never publishes the game, moves or
+    // room settings. Both social surfaces replay the same first roll.
+    const deal = social+"shutter-nine&seed=2718";
+    await page.goto(deal+"&room=weekly&extra=omit");
+    await page.click('#keys [data-key="x"]');
+    const roll = await page.textContent("#records");
+    const discussion = page.locator("[data-public-room]");
+    await discussion.locator("summary").click();
+    await discussion.locator("textarea").fill("Try this roll");
+    const insert = discussion.getByRole("button",{name:"Insert starting deal"});
+    await insert.click();
+    const text = "Try this roll\n"+deal;
+    await page.waitForFunction(expected =>
+      document.querySelector("[data-public-room]").shadowRoot.querySelector("textarea").value===expected,text);
+    assert.equal(publicPosts.length,4);
+    await discussion.locator("button[type=submit]").click();
+    await discussion.getByText("Posted publicly.").waitFor();
+    assert.equal(publicPosts.at(-1).room,"weekly");
+    assert.equal(publicPosts.at(-1).text,text);
+    for (const app of ["irc","phpbb"]) {
+      await page.goto(social+app+"&room=weekly");
+      const play = panel.getByRole("link",{name:"Play Shutter Nine · same deal"});
+      await play.waitFor();
+      assert.equal(await play.getAttribute("href"),deal);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.goto(deal);
+    await page.click('#keys [data-key="x"]');
+    assert.equal(await page.textContent("#records"),roll);
+    assert.equal(publicPosts.length,5);
+    console.log("Verified explicit public challenge and reproducible first roll");
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {
