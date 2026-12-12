@@ -49,12 +49,14 @@ async function inspectFirst(page: Page) {
 type RevocationService = { child: ChildProcess; url: string; port: number };
 
 async function startRevocationService(statePath: string, port = 0): Promise<RevocationService> {
+  const atlas = process.env.ATLAS_NOTES_SESSION_ATLAS;
   const script = process.env.ATLAS_NOTES_SERVICE_SCRIPT;
   const access = process.env.ID_ATLAS_NOTES_ACCESS;
   const contract = process.env.ID_ATLAS_NOTES_CONTRACT;
   if (!script || !access || !contract) throw new Error("Atlas Notes revocation host paths are missing");
   const child = spawn("python3", [
     "-I", script, "--port", String(port), "--access-binary", access, "--state", statePath,
+    ...(atlas ? ["--session-atlas-binary", atlas] : []),
   ], {
     env: { ...process.env, ID_ATLAS_NOTES_CONTRACT: contract },
     stdio: ["ignore", "pipe", "pipe"],

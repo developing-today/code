@@ -20,6 +20,16 @@ In the browser, keep the Reader A ID session selected and choose **Create Reader
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
 
+## Search the sample notes with live ID grants and Atlas
+
+Start the same service with the ID access helper installed and the Atlas executable selected.
+
+```sh
+id-atlas-notes --port 18690 --session-atlas-binary /path/to/atlas-search
+```
+
+Use either host as above. The serial server keeps at most one temporary SQLite FTS database and one Atlas process. It indexes only published, current revisions allowed by ID for this reader. Repeated searches of the same visible content and scope reuse the index. A reader change replaces it at the next search. Publishing or changing grants discards it immediately. Revocation clears outstanding search receipts, so granting access again requires a fresh search. Empty scopes need no database. The Rust contract checks ranked candidates and rechecks access on open and export. Provider failure returns unavailable with no receipt. The next search can rebuild the index. This local example still uses sample notes and demo accounts.
+
 ## Export one revision
 
 After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.
@@ -32,7 +42,7 @@ The default launches the local ID session/grant helper when it is installed besi
 
 `notebook.json` supplies the two local sample note revisions and their publication IDs. Reader A's session publishes them into the app's visible corpus; Reader B's scope is derived from the exact object grant. Browser and terminal submit a session token, search text, an opaque receipt and a result index. The service resolves current policy before each search and open, and binds each receipt to its session. The helper stores a validated `GrantSetSnapshot` atomically at `--state PATH`; by default, the service uses `$XDG_STATE_HOME/atlas-notes/grants.json` or `~/.local/state/atlas-notes/grants.json`. Restart the service with the same state path to retain grant revocations. A policy file supplied with `--policy PATH` can still narrow the synthetic fixture reader's revision and edge lists.
 
-The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. Production authentication and recovery after a grant change remain outside this slice and are tracked in [#21887](https://github.com/developing-today/code/issues/21887).
+The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. Production authentication and personal notebook input remain outside this slice and are tracked in [#21887](https://github.com/developing-today/code/issues/21887).
 
 ## Verification
 
@@ -42,7 +52,7 @@ Run from the repo root with absolute executable paths. The policy oracle starts 
 python3 pkgs/id/apps/atlas-notes/verify_policy.py --binary /path/to/id-atlas-notes --atlas-binary /path/to/atlas-search
 python3 pkgs/id/apps/atlas-notes/verify_policy.py --binary /path/to/id-atlas-notes
 python3 pkgs/id/apps/atlas-notes/stdio/verify_session.py --port 18690 --binary /path/to/id-atlas-notes
-python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-notes --access-binary /path/to/id-atlas-notes-access
+python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-notes --access-binary /path/to/id-atlas-notes-access --session-atlas-binary /path/to/atlas-search --receipt /path/to/terminal-receipt.json
 python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-notes --access-binary /path/to/id-atlas-notes-access --receipt /path/to/terminal-receipt.json
 ```
 
