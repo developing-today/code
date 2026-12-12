@@ -746,6 +746,12 @@ pub(crate) fn collect_text<'a>(node: &'a AstNode<'a>, text: &mut String) {
 /// escaped `\\*`) stay literal when the stored form is re-parsed on
 /// save. Nested images/links inside an alt are serialized recursively,
 /// so a nested-link alt round-trips instead of flattening.
+///
+/// #24441: literal tilde runs and entity-like `&...;` text are escaped
+/// too (an unescaped `~~` reparses as strikethrough and an unescaped
+/// `&amp;` as a decoded `&`), and a nested link/image destination
+/// containing spaces is emitted in CommonMark angle form — emitted
+/// bare it reparses as plain text and the nested node is lost.
 pub(crate) fn get_alt_markdown<'a>(node: &'a AstNode<'a>) -> String {
     let mut out = String::new();
     for child in node.children() {
@@ -758,11 +764,14 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
     let data = node.data.borrow();
     match &data.value {
         NodeValue::Text(t) => {
-            for ch in t.chars() {
-                if matches!(ch, '\\' | '*' | '_' | '`' | '[' | ']') {
+            let chars: Vec<char> = t.chars().collect();
+            for (i, ch) in chars.iter().enumerate() {
+                if matches!(ch, '\\' | '*' | '_' | '`' | '[' | ']' | '~')
+                    || (*ch == '&' && is_entity_like(&chars[i + 1..]))
+                {
                     out.push('\\');
                 }
-                out.push(ch);
+                out.push(*ch);
             }
         }
         NodeValue::Code(c) => {
@@ -820,7 +829,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
             out.push_str("](");
-            out.push_str(&url);
+            out.push_str(&alt_destination(&url));
             if !title.is_empty() {
                 out.push_str(" \"");
                 out.push_str(&title.replace('"', "\\\""));
@@ -837,7 +846,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
             out.push_str("](");
-            out.push_str(&url);
+            out.push_str(&alt_destination(&url));
             if !title.is_empty() {
                 out.push_str(" \"");
                 out.push_str(&title.replace('"', "\\\""));
@@ -851,6 +860,46 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
         }
+    }
+}
+
+/// #24441: does the text after a literal `&` form an entity reference
+/// (`&name;`, `&#123;`, `&#x1F;`)? Only then can an unescaped `&` be
+/// decoded on re-parse, so only then is the `&` itself escaped; a bare
+/// `&` (e.g. "fish & chips") stays bare, as before.
+fn is_entity_like(rest: &[char]) -> bool {
+    if rest.first() == Some(&'#') {
+        let body = &rest[1..];
+        let (digits, hex) = if body.first() == Some(&'x') || body.first() == Some(&'X') {
+            (&body[1..], true)
+        } else {
+            (body, false)
+        };
+        let n = digits
+            .iter()
+            .take_while(|c| if hex { c.is_ascii_hexdigit() } else { c.is_ascii_digit() })
+            .count();
+        return n >= 1 && digits.get(n) == Some(&';');
+    }
+    let n = rest
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .count();
+    n >= 2 && rest.first().is_some_and(|c| c.is_ascii_alphabetic()) && rest.get(n) == Some(&';')
+}
+
+/// #24441: serialize a nested link/image destination for an alt. A
+/// destination containing spaces must use the CommonMark angle form;
+/// emitted bare it reparses as plain text and the nested node is lost.
+/// Angle form cannot itself contain `<`, `>` or a line break, so such
+/// destinations keep the bare form.
+fn alt_destination(url: &str) -> String {
+    let needs_angle = url.contains(' ') || url.contains('\t');
+    let angle_ok = !url.contains(['<', '>', '\n', '\r']);
+    if needs_angle && angle_ok {
+        format!("<{url}>")
+    } else {
+        url.to_owned()
     }
 }
 
