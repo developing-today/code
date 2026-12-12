@@ -395,12 +395,18 @@ expect {
         and settled.score + settled.burnt == settled.baked
 }
 
-# A disagreement still consumes only the shared oven slot and burns that one
-# dish. Claims after a round is settled cannot duplicate the bake.
+# A disagreement settles one shared oven slot. A single next-round claim is
+# recorded, but it cannot produce another bake before the other cook locks.
 expect {
     mismatch = update(update(init(0), 1, "a soup"), 2, "b tart")
-    repeated = update(mismatch, 2, "b soup")
-    mismatch.baked == 1 and mismatch.burnt == 1 and repeated == mismatch
+    next_claim = update(mismatch, 2, "b soup")
+    mismatch.baked == 1 and mismatch.burnt == 1
+        and next_claim.round == mismatch.round
+        and next_claim.baked == mismatch.baked
+        and next_claim.burnt == mismatch.burnt
+        and next_claim.baked == next_claim.score + next_claim.burnt
+        and next_claim.claim_a == claim_none
+        and next_claim.claim_b == 0
 }
 
 # The same explicit action stream and seed replay to byte-identical records.
