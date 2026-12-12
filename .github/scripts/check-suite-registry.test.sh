@@ -156,6 +156,23 @@ jobs:
 YAML
 expect_exit 0 "consistent tree passes again after shape cases"
 
+# 6b. Value-level shape (#23791): a typo'd status exempts a suite
+#     from the venue check, and reason-less waivers/exclusions are
+#     silent exemptions. All fail naming the offender.
+expect_shape_fail "typo status fails" \
+  '{"scope":{"boundaries":[{"path":"pkgs/id/**","decision":"in_scope"}]},"suites":[{"id":"x","paths":["pkgs/id/tests/*.rs"],"status":"mappedd"}]}' \
+  'status must be mapped'
+expect_shape_fail "missing status fails" \
+  '{"scope":{"boundaries":[{"path":"pkgs/id/**","decision":"in_scope"}]},"suites":[{"id":"x","paths":["pkgs/id/tests/*.rs"]}]}' \
+  'status must be mapped'
+expect_shape_fail "reason-less waiver fails" \
+  '{"scope":{"boundaries":[{"path":"pkgs/id/**","decision":"in_scope"}]},"waivers":[{"suite":"x"}],"suites":[{"id":"x","paths":["pkgs/id/tests/*.rs"],"status":"mapped"}]}' \
+  'waivers\[0\]: reason must be a non-empty string'
+expect_shape_fail "reason-less exclusion fails" \
+  '{"scope":{"boundaries":[{"path":"pkgs/id/**","decision":"in_scope"}]},"excluded_suites":[{"path":"pkgs/id/tests/*.rs"}],"suites":[{"id":"x","paths":["pkgs/id/tests/*.rs"],"status":"mapped"}]}' \
+  'excluded_suites\[0\]: reason must be a non-empty string'
+cp "$TMP/good-registry.json" "$FIXTURE/.github/test-suite-registry.json"
+
 # 7. Argument contract: extra or empty REPO_ROOT is a usage error.
 for args in extra empty; do
   if [ "$args" = extra ]; then
