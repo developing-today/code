@@ -1863,4 +1863,4 @@ expect restore(snapshot({ ..both_seated, white: { pid: 7, name: "a\"b" } })).whi
 
 
 # Oracle: legal opening squares from the known positions above.
-expect List.contains(tap_choices(picked), 36) and List.contains(tap_choices(picked), 44)
+expect List.any(tap_choices(picked), |i| i == 36) and List.any(tap_choices(picked), |i| i == 44)
