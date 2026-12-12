@@ -1,4 +1,4 @@
-# Verification + artifact publishing for the Roc space-invaders game
+# Verification + artifact publishing for selected Roc games
 # (#14939, slice 5 of #14861).
 #
 # Builds the game to wasm with the pinned Roc toolchain (the pkgs/id
