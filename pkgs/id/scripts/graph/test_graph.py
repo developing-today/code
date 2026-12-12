@@ -121,6 +121,26 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.a.stage(io.BytesIO(b"abc"), 3, 123)
 
+    def test_load_and_pack_selection_boundaries(self):
+        # Oracle (#23458/#23463): malformed load path/limit and a pack
+        # selection given two ways fail closed with ValueError.
+        import graph as graph_cli
+        self.assertEqual(graph_cli.load(self.path, len(self.data))["text"], "orchard")
+        self.assertEqual(graph_cli.load(str(self.path), 1 << 20)["a/b"], {"x": True})
+        for limit in (True, 1.5, "10", None, -1):
+            with self.assertRaises(ValueError):
+                graph_cli.load(self.path, limit)
+        for path in (123, None, b"note", ""):
+            with self.assertRaises(ValueError):
+                graph_cli.load(path, 10)
+        with self.assertRaises(ValueError):
+            graph_cli.load(self.path, len(self.data) - 1)
+        item = self.a.add(self.path, "a")
+        with self.assertRaises(ValueError):
+            self.a.pack(self.pack, only=cid(self.data), requested=[cid(self.data)])
+        self.assertFalse(self.pack.exists())
+        self.assertEqual(self.a.pack(self.pack, only=cid(self.data)), 1)
+
     def test_hash_selection_and_content_dedup(self):
         # Oracle: one exact payload for both labels, no unrelated rows or dangling links.
         x = self.a.add(self.path, "a")
