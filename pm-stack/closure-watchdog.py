@@ -239,7 +239,30 @@ class GhClient:
             page += 1
 
     def timeline(self, repo, number):
-        return self.api(f"repos/{repo}/issues/{number}/timeline?per_page=100") or []
+        # Paginate through every page (#18190): the timeline is
+        # chronological, so page 1 alone holds the OLDEST events —
+        # on an issue with more than 100 timeline events the close
+        # event (and the cross-references around it) sits on a later
+        # page and latest_close finds no close at all. Such an issue
+        # was silently skipped as unexaminable while the watermark
+        # still advanced past its close on other issues' evidence —
+        # the watermark must only advance past closes actually
+        # examined. Same page-composition defect class as the
+        # recently-closed list above, one level down.
+        events = []
+        page = 1
+        while True:
+            batch = (
+                self.api(
+                    f"repos/{repo}/issues/{number}/timeline"
+                    f"?per_page=100&page={page}"
+                )
+                or []
+            )
+            events.extend(batch)
+            if len(batch) < 100:
+                return events
+            page += 1
 
     def open_sub_issue_count(self, repo, number):
         subs = self.api(f"repos/{repo}/issues/{number}/sub_issues?per_page=100") or []
@@ -382,7 +405,10 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
     is NOT fatal: the read is retried once, then the issue is logged
     and skipped and the run continues with the remaining issues. A
     skipped close is not "examined", so the watermark never advances
-    past it — it is re-examined on the next run.
+    past it — it is re-examined on the next run. The same holds for
+    the recently-closed list call itself: if it fails, the repo is
+    skipped with its watermark untouched and the run continues with
+    the remaining repos.
     """
     if watermark_iso:
         since = parse_iso(watermark_iso) - timedelta(seconds=SCAN_OVERLAP_SECONDS)
@@ -391,7 +417,20 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
     actions = []
     examined = []
     skip_floor = None
-    issues = client.recently_closed_issues(repo, since.isoformat())
+    try:
+        issues = client.recently_closed_issues(repo, since.isoformat())
+    except RuntimeError as exc:
+        # Non-fatal (#18190): the list call is a gh call too, and a
+        # wedged one must not kill the run — the remaining repos
+        # still deserve their sweep and the run its summary. No
+        # close was examined, so the watermark stays exactly where
+        # it was and every close is re-offered next run.
+        print(
+            f"closure-watchdog: {repo}: SKIPPED — recently-closed "
+            f"list failed: {exc}",
+            flush=True,
+        )
+        return [], watermark_iso
     print(
         f"closure-watchdog: {repo}: {len(issues)} recently closed "
         f"issue(s) since {since.isoformat()} (watermark {watermark_iso})",

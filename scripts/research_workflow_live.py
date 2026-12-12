@@ -7,7 +7,9 @@ Loaded by research_workflow.py through EXTENSIONS. `ready` plans waves from the
 committed state plus live leases. Leases are never committed: they live in
 `$(git rev-parse --git-common-dir)/agent-work/locks/`, shared by every worktree,
 or in the profile's `agent_work_dir` when that is not writable (collaboration
-rule 5). RESEARCH_WORKFLOW_NOW (YYYY-MM-DDTHH:MM:SSZ) pins the clock for tests.
+rule 5). A package's own stage and package directories,
+`agent-work/<package>-<stage>/locks/` and `agent-work/<package>/locks/`, hold
+that package's leases too. RESEARCH_WORKFLOW_NOW (YYYY-MM-DDTHH:MM:SSZ) pins the clock for tests.
 """
 
 import hashlib
@@ -15,6 +17,7 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -164,34 +167,51 @@ def read_owner(lock):
     }
 
 
-def leases(base, moment=None):
+def leases(base, moment=None, package=None):
     """Every lock under base/locks, expired ones included and flagged.
 
     A lock is `<resource>.lock`, or `<resource>@<package>.lock` when scoped to
     one package. A lock whose owner file is not written yet counts as live for
     GUARD_STALE seconds: its holder is still writing it.
+
+    When `package` names a research package, that package's own directories
+    count too: `base/<package>/locks/` and `base/<package>-<stage>/locks/`
+    (collaboration rule 5). A lock there without an `@package` suffix belongs
+    to that package; an `@package` suffix still wins, so a lock filed under
+    the wrong package stays scoped to the package it names.
     """
     moment = moment or now()
     found = []
-    for lock in sorted((base / "locks").glob("*.lock")):
-        if lock.name.startswith(".") or lock.is_symlink() or not lock.is_dir():
-            continue
-        resource, _, package = lock.name.removesuffix(".lock").partition("@")
-        owner = read_owner(lock)
-        found.append(
-            {
-                "resource": resource,
-                "package": package or None,
-                "name": owner["name"] if owner else None,
-                "acquired": stamp(owner["acquired"]) if owner else None,
-                "expires": stamp(owner["expires"]) if owner else None,
-                "purpose": owner["purpose"] if owner else None,
-                "expired": owner["expires"] <= moment
-                if owner
-                else age(lock) >= GUARD_STALE,
-                "lock": lock.name,
-            }
+    scopes = [(base / "locks", None)]
+    if package:
+        scopes.append((base / package / "locks", package))
+        scopes.extend(
+            (stage / "locks", package)
+            for stage in sorted(base.glob(f"{package}-*"))
+            if stage.is_dir() and not stage.is_symlink()
         )
+    for locks_dir, directory_package in scopes:
+        for lock in sorted(locks_dir.glob("*.lock")):
+            if lock.name.startswith(".") or lock.is_symlink() or not lock.is_dir():
+                continue
+            resource, _, suffix_package = (
+                lock.name.removesuffix(".lock").partition("@")
+            )
+            owner = read_owner(lock)
+            found.append(
+                {
+                    "resource": resource,
+                    "package": suffix_package or directory_package,
+                    "name": owner["name"] if owner else None,
+                    "acquired": stamp(owner["acquired"]) if owner else None,
+                    "expires": stamp(owner["expires"]) if owner else None,
+                    "purpose": owner["purpose"] if owner else None,
+                    "expired": owner["expires"] <= moment
+                    if owner
+                    else age(lock) >= GUARD_STALE,
+                    "lock": lock.name,
+                }
+            )
     return found
 
 
@@ -286,7 +306,7 @@ def ready_command(args, root, config, package):
             exclude(task["concept"], f"task {task.get('id')} {task['status']}{stage}")
     try:
         base = live_dir(root, config)
-        for lease in leases(base):
+        for lease in leases(base, package=package.name):
             found = CONCEPT_LEASE.fullmatch(lease["resource"])
             if (
                 found
@@ -299,7 +319,19 @@ def ready_command(args, root, config, package):
         source = str(base)
     except ValueError as error:
         source = f"unavailable: {error}"
-    plan = waves(state, set(excluded) - hints, hints)
+    # A hint that is also running, claimed, or leased stays in the busy set:
+    # a concept sharing files with it must not enter wave 1 beside it. A
+    # hint held only for being a hint stays out of busy, so it remains held
+    # with everything that requires it.
+    hint_only = {
+        concept
+        for concept in hints
+        if all(
+            reason.startswith("type hint:")
+            for reason in excluded.get(concept, [])
+        )
+    }
+    plan = waves(state, set(excluded) - hint_only, hints)
     result.update(
         {
             "ready": plan["waves"][0] if plan["waves"] else [],
@@ -342,9 +374,10 @@ def read_note(path, ids):
     """The note's header, once its marker, id, participants and body hash hold."""
     c = core()
     content = path.read_bytes().decode("utf-8")
-    found = c.NOTE.search(content)
-    if not found or c.NOTE.search(content, found.end()):
+    markers = c.unfenced_matches(c.NOTE, content)
+    if len(markers) != 1:
         fail(f"{path}: expected exactly one note marker")
+    found = markers[0]
     note = json.loads(found[1])
     if not isinstance(note, dict):
         fail(f"{path}: note marker must be a JSON object")
@@ -362,6 +395,38 @@ def read_note(path, ids):
     return note
 
 
+def validate_git_ref(ref, root):
+    checked = subprocess.run(
+        ["git", "check-ref-format", ref],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if checked.returncode:
+        fail(f"Scanned ref is not a valid Git ref: {ref}")
+
+
+def scanned_entries(values, root):
+    """Parse repeatable REF=SHA arguments and validate Git refs and object IDs."""
+    entries = []
+    seen = set()
+    for value in values:
+        single_line(value, "Scanned ref/SHA")
+        ref, separator, sha = value.rpartition("=")
+        if not separator or not ref or not sha:
+            fail("--scanned must be REF=SHA")
+        single_line(ref, "Scanned ref")
+        if ref in seen:
+            fail(f"--scanned may list each ref once: {ref}")
+        seen.add(ref)
+        if not re.fullmatch(r"[0-9a-f]{7,64}", sha):
+            fail(f"--scanned SHA must be 7-64 lowercase hexadecimal characters: {sha}")
+        validate_git_ref(ref, root)
+        entries.append({"ref": ref, "sha": sha})
+    return entries
+
+
 def check_target(package, root, target):
     """A target is a link to a file inside the package, with a valid anchor."""
     single_line(target, "Receipt target")
@@ -369,16 +434,25 @@ def check_target(package, root, target):
     if (
         parsed.scheme
         or parsed.netloc
+        or parsed.query
         or not parsed.path
+        or not parsed.fragment
         or re.search(r"[\s()<>]", target)
     ):
         fail(
-            "Receipt target must be a relative link to a file in the package, without "
-            f"spaces, parentheses or angle brackets: {target}"
+            "Receipt target must be a relative link to a file in the package with a "
+            f"nonempty heading or line anchor: {target}"
         )
     c = core()
-    if not c.contained(package, unquote(parsed.path)).is_file():
+    target_path = c.contained(package, unquote(parsed.path))
+    if not target_path.is_file():
         fail(f"Receipt target is not a file in the package: {target}")
+    if target_path.suffix.lower() != ".md" and not re.fullmatch(
+        r"L\d+(?:-L\d+)?", unquote(parsed.fragment)
+    ):
+        fail(
+            f"Receipt target anchor must identify a Markdown heading or line: {target}"
+        )
     c.check_link(package / "main.md", root, target)
 
 
@@ -387,6 +461,8 @@ def check_receipt(package, root, entry):
         fail(f"A receipt has exactly the keys {', '.join(sorted(RECEIPT_KEYS))}")
     parse_stamp(entry["at"])
     single_line(entry["by"], "Receipt by")
+    if re.fullmatch(r"C\d{3,}(?:\.\d+)*", entry["by"]):
+        fail("Receipt by must identify an agent, not only a concept")
     if entry["disposition"] not in DISPOSITIONS:
         fail(f"Receipt disposition must be one of {', '.join(DISPOSITIONS)}")
     if not isinstance(entry["note"], str) or not re.fullmatch(
@@ -396,14 +472,19 @@ def check_receipt(package, root, entry):
     single_line(entry["reason"], "Receipt reason")
     if entry["disposition"] == "deferred" and "Revisit when:" not in entry["reason"]:
         fail("A deferred receipt's reason must carry a 'Revisit when: <event>' trigger")
-    if not isinstance(entry["scanned"], list) or not all(
-        isinstance(x, dict)
-        and set(x) == {"ref", "sha"}
-        and single_line(x["ref"], "Scanned ref")
-        and re.fullmatch(r"[0-9a-f]{7,64}", str(x["sha"]))
-        for x in entry["scanned"]
-    ):
-        fail("Receipt scanned must list {ref, sha} entries")
+    if not isinstance(entry["scanned"], list) or not entry["scanned"]:
+        fail("Receipt scanned must list at least one {ref, sha} entry")
+    seen = set()
+    for scanned in entry["scanned"]:
+        if not isinstance(scanned, dict) or set(scanned) != {"ref", "sha"}:
+            fail("Receipt scanned entries must have exactly ref and sha")
+        ref = single_line(scanned["ref"], "Scanned ref")
+        if ref in seen:
+            fail(f"Receipt scanned may list each ref once: {ref}")
+        seen.add(ref)
+        validate_git_ref(ref, root)
+        if not re.fullmatch(r"[0-9a-f]{7,64}", str(scanned["sha"])):
+            fail("Receipt scanned SHA must be 7-64 lowercase hexadecimal characters")
     check_target(package, root, entry["target"])
 
 
@@ -419,6 +500,104 @@ def receipt_text(note, entry):
         f"- Disposition: `{entry['disposition']}` — {plain(entry['reason'])}\n"
         f"- Landed in: [{plain(entry['target'])}](../{entry['target']})\n"
     )
+
+
+def receipt_claim_path(package, root, live, receipt):
+    try:
+        relative = package.resolve().relative_to(Path(root).resolve()).as_posix()
+    except ValueError:
+        fail("Receipt package must be inside the repository root")
+    key = hashlib.sha256(f"{relative}/{receipt.name}".encode()).hexdigest()
+    folder = live / "receipt-claims"
+    if folder.is_symlink():
+        fail(f"{folder}: receipt claims must be a directory, not a symlink")
+    folder.mkdir(exist_ok=True)
+    return folder / f"{key}.claim"
+
+
+def write_claim_owner(claim, data):
+    temporary = claim / f"owner.{os.getpid()}.tmp"
+    temporary.write_text(json.dumps(data, sort_keys=True) + "\n", encoding="utf-8")
+    temporary.replace(claim / "owner.json")
+
+
+def claim_writer_alive(owner):
+    """Fail closed unless the same-host writer is provably gone."""
+    if not isinstance(owner, dict) or owner.get("state") != "writing":
+        return True
+    host = owner.get("host")
+    pid = owner.get("pid")
+    if host != socket.gethostname() or not isinstance(pid, int) or pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def acquire_receipt_claim(package, root, config, receipt):
+    live = live_dir(root, config, create=True)
+    claim = receipt_claim_path(package, root, live, receipt)
+    for _attempt in range(3):
+        try:
+            claim.mkdir()
+        except FileExistsError:
+            if claim.is_symlink() or not claim.is_dir():
+                fail(f"{claim}: invalid receipt claim")
+            owner_path = claim / "owner.json"
+            try:
+                owner = json.loads(owner_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                owner = None
+            if isinstance(owner, dict) and owner.get("state") == "resolved":
+                fail("Note already has a receipt claim")
+            if claim_writer_alive(owner):
+                fail("Note already has a receipt claim in progress")
+            if (
+                isinstance(owner.get("receipt"), str)
+                and Path(owner["receipt"]).is_file()
+            ):
+                owner["state"] = "resolved"
+                write_claim_owner(claim, owner)
+                fail("Note already has a receipt claim")
+            stale = claim.with_name(
+                f"{claim.name}.stale-{int(time.time())}-{os.getpid()}"
+            )
+            try:
+                claim.rename(stale)
+            except FileNotFoundError:
+                continue
+            continue
+        try:
+            write_claim_owner(
+                claim,
+                {
+                    "at": stamp(now()),
+                    "host": socket.gethostname(),
+                    "pid": os.getpid(),
+                    "receipt": str(receipt.resolve()),
+                    "state": "writing",
+                },
+            )
+        except BaseException:
+            try:
+                (claim / f"owner.{os.getpid()}.tmp").unlink(missing_ok=True)
+                claim.rmdir()
+            except OSError:
+                pass
+            raise
+        return claim
+    fail("Could not acquire a cross-worktree receipt claim")
+
+
+def release_receipt_claim(claim):
+    for child in claim.iterdir():
+        if child.is_file() or child.is_symlink():
+            child.unlink()
+    claim.rmdir()
 
 
 def receipts(package, root):
@@ -454,14 +633,19 @@ def resolve_command(args, root, config, package):
     key = f"notes/{path.name}"
     entry = {
         "at": stamp(now()),
-        "by": note["to"] if args.by is None else args.by,
+        "by": args.by,
         "disposition": args.disposition,
         "note": key,
         "reason": args.reason,
-        "scanned": [],
+        "scanned": scanned_entries(args.scanned, root),
         "target": args.target,
     }
     check_receipt(package, root, entry)
+    reconciler = re.fullmatch(r"(.+?) for (C\d{3,}(?:\.\d+)*)", args.by)
+    if reconciler and reconciler[2] != note["to"]:
+        fail(
+            f"Receipt resolver must identify the note's receiver concept: {note['to']}"
+        )
     receipt = package / "receipts" / path.name
     if receipt.exists() or receipt.is_symlink():
         fail(f"{key} already has a receipt: receipts/{path.name}")
@@ -478,17 +662,25 @@ def resolve_command(args, root, config, package):
     if receipt.parent.is_symlink():
         fail(f"{receipt.parent}: receipts/ must be a directory, not a symlink")
     receipt.parent.mkdir(exist_ok=True)
+    claim = acquire_receipt_claim(package, root, config, receipt)
     try:
-        # O_EXCL: of two writers resolving one note, exactly one creates the file.
+        # Keep the package-local O_EXCL as defense in depth; the common-dir
+        # claim supplies exclusivity between separate worktree directories.
         fd = os.open(receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
+        release_receipt_claim(claim)
         fail(f"{key} already has a receipt: receipts/{path.name}")
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(content)
     except BaseException:
         receipt.unlink(missing_ok=True)
+        release_receipt_claim(claim)
         raise
+    write_claim_owner(
+        claim,
+        {"at": stamp(now()), "receipt": str(receipt.resolve()), "state": "resolved"},
+    )
     return {"receipt": f"receipts/{path.name}", **entry}
 
 
@@ -512,6 +704,15 @@ def register(sub):
     )
     resolve.add_argument("--reason", required=True)
     resolve.add_argument(
-        "--by", help="who resolved it; defaults to the receiving concept"
+        "--by",
+        required=True,
+        help="resolver agent name, or reconciler name followed by 'for <concept>'",
+    )
+    resolve.add_argument(
+        "--scanned",
+        action="append",
+        required=True,
+        metavar="REF=SHA",
+        help="a ref and commit SHA examined by the reconciliation scan; repeat per ref",
     )
     resolve.set_defaults(handler=resolve_command)

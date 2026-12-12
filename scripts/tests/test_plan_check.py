@@ -13,23 +13,27 @@ SCRIPT = ROOT / ".agents/skills/feature-plan/scripts/plan_check.py"
 
 def step(number, name, path, requires="none", parallel=False):
     marker = "[P] " if parallel else ""
+    indent = " " * (len(str(number)) + 2)
     return (
         f"{number}. **{marker}{name}**\n"
-        f"   - Tier: crucial. Goal: Check {name}. Enables: validation. "
+        f"{indent}- Tier: crucial. Goal: Check {name}. Enables: validation. "
         f"Requires: {requires}. Files: `{path}` Cites: #585.\n"
-        "   - Test first: `python3 -m unittest`.\n"
-        "   - Done when: `python3 -m unittest`.\n"
-        "   - Size: S.\n"
+        f"{indent}- Test first: `python3 -m unittest`.\n"
+        f"{indent}- Done when: `python3 -m unittest`.\n"
+        f"{indent}- Size: S.\n"
     )
 
 
 class PlanCheckTests(unittest.TestCase):
-    def run_checker(self, plan):
+    def run_checker(self, plan, package=None):
         with tempfile.TemporaryDirectory(prefix="plan-check-test-") as temp:
             path = Path(temp) / "plan.md"
             path.write_text(plan, encoding="utf-8")
+            command = [sys.executable, "-I", str(SCRIPT), str(path)]
+            if package is not None:
+                command.append(str(package))
             return subprocess.run(
-                [sys.executable, "-I", str(SCRIPT), str(path)],
+                command,
                 cwd=ROOT,
                 text=True,
                 capture_output=True,
@@ -113,6 +117,58 @@ class PlanCheckTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("step 2: requires 99, not a lower step", result.stdout)
         self.assertNotIn("requires 20", result.stdout)
+
+    def test_multidigit_steps_parse_and_require_every_field(self):
+        indent = " " * (len("100") + 2)
+        plan = (
+            "### Wave 1\n"
+            "10. **[P] step ten**\n"
+            "    - Tier: crucial. Goal: Check. Enables: validation. Requires: none. "
+            "Files: `ten.py`. Cites: #585.\n"
+            "    - Test first: `python3 -m unittest`.\n"
+            "    - Done when: `python3 -m unittest`.\n"
+            "100. **[P] step one hundred**\n"
+            f"{indent}- Tier: crucial. Goal: Check. Enables: validation. Requires: none. "
+            "Files: `hundred.py`. Cites: #585.\n"
+            f"{indent}- Test first: `python3 -m unittest`.\n"
+            f"{indent}- Done when: `python3 -m unittest`.\n"
+        )
+
+        result = self.run_checker(plan)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("step 10: missing Size:", result.stdout)
+        self.assertIn("step 100: missing Size:", result.stdout)
+
+    def test_multidigit_steps_with_all_fields_pass(self):
+        plan = "### Wave 1\n" + step(10, "step ten", "ten.py", parallel=True)
+        plan += "### Wave 2\n" + step(100, "step one hundred", "hundred.py")
+
+        result = self.run_checker(plan)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("ok: 2 steps in 2 waves", result.stdout)
+
+    def test_decision_must_appear_in_cites_field(self):
+        with tempfile.TemporaryDirectory(prefix="plan-check-package-") as temp:
+            package = Path(temp)
+            (package / "decisions").mkdir()
+            (package / "decisions/D001-test.md").write_text(
+                "# D001: Test decision\n\n- Source: stated (T001)\n",
+                encoding="utf-8",
+            )
+            plan = (
+                "### Wave 1\n"
+                + step(1, "mentions D001 in Goal", "test.py")
+            )
+
+            result = self.run_checker(plan, package)
+            cited_plan = plan.replace("Cites: #585", "Cites: D001")
+            cited_result = self.run_checker(cited_plan, package)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("D001 (stated) is cited by no step", result.stdout)
+        self.assertEqual(cited_result.returncode, 0, cited_result.stdout + cited_result.stderr)
 
     def test_unique_step_numbers_pass(self):
         plan = (
