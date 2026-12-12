@@ -39,10 +39,17 @@ footer{border-top:1px solid #a3aa9f;padding-top:20px;color:#536359;font-size:14p
 <section id="list" aria-label="Equipment"></section>
 <div class="bar">
   <button id="save-desk" disabled>Save private desk file</button>
-  <label for="load-desk">Replace from private desk file</label>
+  <label for="load-desk">Review private desk file</label>
   <input id="load-desk" type="file" accept=".json,application/json" aria-describedby="private-file-note" disabled>
 </div>
 <p id="private-file-note">Private desk files include sample borrower codes. Share only the availability card.</p>
+<section id="desk-review" aria-labelledby="desk-review-title" hidden>
+  <h2 id="desk-review-title">Review desk replacement</h2>
+  <p>This replaces current loans with the selected file. It does not merge loans.</p>
+  <ul id="desk-changes"></ul>
+  <button id="apply-desk" type="button">Replace desk</button>
+  <button id="cancel-desk" type="button">Keep current loans</button>
+</section>
 <p id="status" role="status"></p>
 <footer><p>Reload clears the desk until you open a private desk file.</p><p>Saved cards show availability only.</p></footer>
 </main>

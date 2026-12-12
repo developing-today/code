@@ -2,10 +2,12 @@
 // Launchpad sessions. A client never supplies its seat, clock or snapshot.
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 
-const capacity = 128;
+// Versions are seat + k * capacity. Widening an existing realm could
+// reinterpret a pending order from seat 1, version 129 as seat 129.
+const capacityFor = world => world > 16 ? 256 : 128;
 const period = 300_000;
 // At most 16,384 hall-days per request. A small realm can recover
-// four real days per pass. At capacity each pass covers 10h 40m.
+// four real days per pass. A full frontier advances 64 days per pass.
 const batch = n => Math.min(1152, Math.floor(16384 / Math.max(1, n)));
 const internal = "/internal/loomdeep/";
 const reply = (body, status = 200) =>
@@ -16,7 +18,7 @@ const realmId = (store, n) => store.idFromName("loomdeep-v1-" + n);
 export async function routeRealm(request, store, actor) {
   const url = new URL(request.url);
   const n = url.searchParams.get("world") ?? "1";
-  if (!/^([1-9]|1[0-6])$/.test(n)) return error("Choose a realm from 1 to 16.", 400);
+  if (!/^([1-9]|1[0-9]|20)$/.test(n)) return error("Choose a realm from 1 to 20.", 400);
   const id = actor && !actor.guest ? actor.id : "";
   let order = null;
   if (request.method === "POST") {
@@ -33,8 +35,10 @@ export async function routeRealm(request, store, actor) {
       return error("Invalid order or version.", 400);
   } else if (request.method !== "GET") return error("GET or POST required.", 405);
 
+  const validator = order ? null : request.headers.get("if-none-match")?.slice(0, 128);
+  const progress = !order && url.searchParams.get("progress") === "1";
   return store.get(realmId(store, n)).fetch("https://realm.internal" + internal + n, {
-    method: "POST", body: JSON.stringify({ id, order }),
+    method: "POST", body: JSON.stringify({ id, order, validator, progress }),
   });
 }
 
@@ -70,8 +74,9 @@ export class Realm {
     const data = JSON.parse(row.data);
     const { members, nextAt, checkpoint } = data;
     if (!validInt(nextAt) || !nextAt || !Array.isArray(members) || !members.length ||
-        members.length > capacity || new Set(members.map(m => m.id)).size !== members.length ||
-        members.some(m => !/^u-[0-9a-f]{64}$/.test(m.id) || !validInt(m.version) || !m.version) ||
+        members.length > capacityFor(this.world) || new Set(members.map(m => m.id)).size !== members.length ||
+        members.some((m, i) => !/^u-[0-9a-f]{64}$/.test(m.id) || !validInt(m.version) ||
+          (m.version - 1) % capacityFor(this.world) !== i) ||
         typeof checkpoint !== "string" || !checkpoint.startsWith("LR1|" + this.world + "|"))
       throw new Error("Invalid realm envelope");
     return data;
@@ -79,28 +84,40 @@ export class Realm {
 
   // Run synchronously after the body arrives. Reads between days reuse the
   // public frame. Do not pin one linear memory per world in a shared isolate.
-  play(id, order, now) {
+  play(id, order, now, validator, progress = false) {
     try {
-      return this.advance(id, order, now);
+      return this.advance(id, order, now, validator, progress);
     } catch (cause) {
       this.current = null;
       this.frame = null;
+      this.seats = null;
       throw cause;
     }
   }
 
-  advance(id, order, now) {
+  advance(id, order, now, validator, progress) {
+    const capacity = capacityFor(this.world);
     const state = this.current ??= this.load();
     const { members } = state;
     const due = state.nextAt && now >= state.nextAt ? 1 + Math.floor((now - state.nextAt) / period) : 0;
     const ticks = Math.min(batch(members.length), due);
     const behind = due - ticks;
-    let me = members.findIndex(m => m.id === id) + 1;
+    const seats = this.seats ??= new Map(members.map((m, i) => [m.id, i + 1]));
+    let me = seats.get(id) ?? 0;
     let issue;
     let changed = false;
     let app;
     const simulation = () => app ??= open(this.module, this.world, state.checkpoint);
-    if (!this.frame) this.frame = readFrame(simulation(), this.world, members.length);
+    if (!this.frame) {
+      this.frame = readFrame(simulation(), this.world, members.length);
+      // Older saves have no revision. A cold read can safely return a
+      // fresh frame without writing a migration to disk.
+      state.revision ??= crypto.randomUUID();
+    }
+    const viewTag = () => `W/"lr1-${this.world}-${state.revision}-${id ? me : "guest"}"`;
+    // A client with the prior frame can skip intermediate maps. After a
+    // lost reply, concurrent change or account switch, send a full map.
+    const continuing = !order && progress && behind > 0 && validator === viewTag();
     for (let i = 0; i < ticks; i++) simulation().update(0, "day");
     state.nextAt += ticks * period;
 
@@ -113,6 +130,7 @@ export class Realm {
           // Versions identify a seat too, so another tab switching the
           // signed-in account cannot redirect an outstanding order.
           me = members.push({ id, version: members.length + 1 });
+          seats.set(id, me);
           simulation().update(me, "join");
           if (!state.nextAt) state.nextAt = now + period;
           changed = true;
@@ -146,7 +164,7 @@ export class Realm {
         state.history.unshift({ day: frame.day, event });
         state.history.length = Math.min(12, state.history.length);
       };
-      if (frame.sites.length !== this.frame.sites.length && [1, 4, 16, 32, 64, 96, 128].includes(me))
+      if (frame.sites.length !== this.frame.sites.length && [1, 4, 16, 32, 64, 96, 128, 192, 256].includes(me))
         note(me === 1 ? "The first hall started the clock." : "The realm grew to " + me + " halls.");
       const best = f => Math.max(0, ...f.sites.map(s => s.works));
       if (best(frame) > best(this.frame)) {
@@ -157,28 +175,36 @@ export class Realm {
       if (era > Math.floor(this.frame.progress / 1000))
         note("The realm reached " + (era * 1000) + " in shared depth and aid.");
       state.checkpoint = app.snapshot();
+      state.revision = crypto.randomUUID();
       // A single upsert commits ownership, order versions, clock and game
       // together. Never append a replay log or rewrite on an idle poll.
       this.sql.exec("INSERT OR REPLACE INTO realm VALUES (1, ?)", JSON.stringify(state));
       this.frame = frame;
     }
-    return issue ?? reply({
+    if (issue) return issue;
+    // Resolve the session and run any due days BEFORE evaluating the tag.
+    // Reuse is valid only for the same public frame and viewer projection.
+    const etag = viewTag();
+    if (continuing) return reply({ behind, nextTag: etag }, 202);
+    const headers = { ETag: etag, "Cache-Control": "private, no-store" };
+    if (!order && !progress && !behind && validator === etag) return new Response(null, { status: 304, headers });
+    return Response.json({
       ...this.frame, me, signedIn: !!id, version: members[me - 1]?.version ?? 0,
       capacity, period, goal: 1000, behind, nextAt: state.nextAt, history: state.history ?? [],
-    });
+    }, { headers });
   }
 }
 
 export async function serveRealm(host, state, store, request, module) {
   const path = new URL(request.url).pathname;
   const world = Number(path.slice(internal.length));
-  if (!module || !path.startsWith(internal) || !(world >= 1 && world <= 16) ||
+  if (!module || !path.startsWith(internal) || !(world >= 1 && world <= 20) ||
       state.id.toString() !== realmId(store, world).toString())
     return error("Unknown realm.", 404);
-  const { id, order } = await request.json();
+  const { id, order, validator, progress } = await request.json();
   try {
     host.realm ??= new Realm(state.storage.sql, module, world);
-    return host.realm.play(id, order, Date.now());
+    return host.realm.play(id, order, Date.now(), validator, progress);
   } catch (cause) {
     console.error("Loomdeep realm unavailable", world, cause.message);
     return error("Realm temporarily unavailable. Your save has been retained.", 503);

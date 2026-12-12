@@ -9,6 +9,8 @@ export async function checkChecker(page,base) {
   async function launch(id) {
     await page.goto(base+"?app="+id);
     await page.waitForSelector('body[data-state="ready"]');
+    // The guided surface and this canvas share one Roc position.
+    if (await page.isVisible("#board-style")) await page.tap("#board-style");
     await board.waitFor({state:"visible"});
     assert.equal((await records()).app_result.app_id,id);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),id+" viewport");
