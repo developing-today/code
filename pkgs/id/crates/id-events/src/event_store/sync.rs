@@ -203,13 +203,16 @@ impl CommitSignal {
     }
 
     /// Hold a test receiver at its first qualifying page until the concurrent sender cuts the connection.
-    async fn wait_for_cut(&self) {
-        if !self.pause_after.is_some_and(|count| self.committed() >= count)
+    async fn wait_for_cut(&self) -> Result<()> {
+        if !self
+            .pause_after
+            .is_some_and(|count| self.committed() >= count)
             || self.cut_complete.load(Ordering::SeqCst)
         {
-            return;
+            return Ok(());
         }
         self.cut_notified.notified().await;
+        bail!("test cut after committed batch");
     }
 
     fn complete_cut(&self) {
@@ -1065,7 +1068,7 @@ async fn flush<S: RangeStore>(
     // concurrent sender closes the session before another batch is read.
     if let Some(signal) = commits {
         signal.note(committed);
-        signal.wait_for_cut().await;
+        signal.wait_for_cut().await?;
     }
     Ok(())
 }
