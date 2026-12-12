@@ -213,6 +213,21 @@
       "notes": "#22767 standalone simulator. Manual bench runs check headless parity. Use Fleet separately for large measurements and the native window."
     },
     {
+      "id": "id.shell.flock-recordings",
+      "paths": [
+        "pkgs/id/examples/flock-lab/check-recordings.sh"
+      ],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/examples/flock-lab/check-recordings.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "bench / Check flock recordings across backends",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#22767 manual bench runs compare full IDFLOCK1 recordings, a storage switch and valid and truncated policy streams."
+    },
+    {
       "id": "id.rust.unit",
       "paths": [
         "pkgs/id/src/**",
