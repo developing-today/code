@@ -175,7 +175,7 @@ function show() {
   if (x.filename) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
-  actions.append(button(saved.has(x.id) ? "✓ Saved" : "＋ Library",()=>{
+  actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{
     if (saved.has(x.id)) saved.delete(x.id); else saved.add(x.id);
     browse();
     try { localStorage.setItem(key(),JSON.stringify([...saved])); } catch { throw new Error("Saved for this tab only."); }
