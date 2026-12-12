@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `463cdd071291bd1ccf09448442f3a8e50f701524c3ee6c99a4282d3e7801343b` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `efbde696a3d0356933550eeedece9422b22a7fbe1c86f31a3a9c0f66d2fa14b8` (sorted paths and manifest contents).
 
-Tracked app manifests: **95**.
+Tracked app manifests: **96**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -65,6 +65,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `layout` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `lending` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `light-trails` | `program/` | roc-world, roc-web-wasm |
+| `loomdeep` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `lounge` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `mancala` | `program/` | roc-world, roc-web-wasm |
 | `media-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
