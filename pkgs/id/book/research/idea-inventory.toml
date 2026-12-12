@@ -8756,12 +8756,12 @@ unblocks = "IDEA-0641"
 [[idea]]
 id = "IDEA-0641"
 title = "Decentralized localization bundles (l10n.bundle/1, Fluent FTL / MF2) as Track B overlays"
-statement = "Store app and world translations as signed Track B graph/blob overlays (`l10n.bundle/1` carrying Mozilla Fluent `.ftl` or Unicode UTS #35 MessageFormat 2 `.mf2` catalogs) keyed by `(app_line|app_hash, bcp47_locale)` so communities translate any world without forking app code."
+statement = "Store app and world translations as signed Track B graph/blob overlays (`l10n.bundle/1` carrying Mozilla Fluent `.ftl` or Unicode UTS #35 MessageFormat 2 `.mf2` catalogs) keyed by `(app_line|app_hash, bcp47_locale)` so communities translate any world without forking app code. The Checklist release now has English and demonstration Arabic assets; renderer integration, interaction receipts and signed distribution remain open."
 area = "platform-and-language"
 kind = "proposal"
 size = "L"
 tier = 2
-status = "open-issue"
+status = "partially-landed"
 sources = ["doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md#53-internationalization-i18n-bidi--rtl--community-translation-overlays", "doc/2026-12-02T19-30-00Z_research_track-i-cross-cutting-gaps/README.md"]
 issues = [21857]
 depends_on = "IDEA-0450, IDEA-0561, IDEA-0640"
