@@ -89,6 +89,10 @@ def _validate_pattern(pattern):
     limit>1000 exceeds the documented bound, and an unknown direction
     silently widens to either-orientation matching.
     """
+    if not all(hasattr(pattern, field) for field in (
+            "left", "edge", "right", "relation", "direction",
+            "filters", "returns", "limit")):
+        raise ValueError("expected a MATCH pattern")
     if isinstance(pattern.limit, bool) or not isinstance(pattern.limit, int) \
             or not 1 <= pattern.limit <= 1000:
         raise ValueError("expected LIMIT between 1 and 1000")
@@ -109,8 +113,8 @@ def _validate_pattern(pattern):
         raise ValueError("at most 16 filters")
     if not isinstance(pattern.returns, (list, tuple)):
         raise ValueError("expected a list of return fields")
-    if len(pattern.returns) > 32:
-        raise ValueError("at most 32 return fields")
+    if not 1 <= len(pattern.returns) <= 32:
+        raise ValueError("expected 1 to 32 return fields")
     bound = set(variables)
     for entry in pattern.filters:
         if not isinstance(entry, (list, tuple)) or len(entry) != 3:
