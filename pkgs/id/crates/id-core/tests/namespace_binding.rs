@@ -9,7 +9,7 @@ use id_core::graph::namespace_binding::{
 use id_core::graph::space_binding::sign_binding;
 use id_core::hash_profile::ProfileDispatch;
 use id_core::id_shape::HashProfile;
-use id_core::signed_envelope::LogicalGraphId;
+use id_core::signed_envelope::{Envelope, LogicalGraphId, PayloadId};
 
 // Oracle: Track B §7.3/§7.5 and issue #21508. A verified signed binding
 // round-trips its exact namespace/path/target/mode, and the caller-clock
@@ -142,6 +142,51 @@ fn binding_payload_rejects_unknown_schema_fields_and_tampered_signatures() {
     assert!(matches!(
         open(tampered, &ProfileDispatch::default()),
         Err(NamespaceBindingError::Envelope(_))
+    ));
+}
+
+#[test]
+fn envelope_binds_namespace_graph_predecessor_and_payload_profile() {
+    let key = SigningKey::from_bytes(&[0x73; 32]);
+    let opened = pinned_binding(200, None)
+        .sign("upstream-publisher", &key)
+        .unwrap();
+    let dispatch = ProfileDispatch::default();
+
+    let mut wrong_graph_body = opened.envelope().body.clone();
+    wrong_graph_body.graph = Some(LogicalGraphId::new([0x99; 32]));
+    let wrong_graph =
+        Envelope::sign(wrong_graph_body, opened.envelope().payload.clone(), &key).unwrap();
+    assert!(matches!(
+        open(wrong_graph, &dispatch),
+        Err(NamespaceBindingError::WrongGraph)
+    ));
+
+    let mut wrong_predecessor_body = opened.envelope().body.clone();
+    wrong_predecessor_body.predecessor = Some(opened.id());
+    let wrong_predecessor = Envelope::sign(
+        wrong_predecessor_body,
+        opened.envelope().payload.clone(),
+        &key,
+    )
+    .unwrap();
+    assert!(matches!(
+        open(wrong_predecessor, &dispatch),
+        Err(NamespaceBindingError::WrongPredecessor)
+    ));
+
+    let other_profile = HashProfile::ALL
+        .iter()
+        .copied()
+        .find(|profile| *profile != HashProfile::RawBlake3_256)
+        .expect("another registered payload profile");
+    let payload = opened.envelope().payload.clone();
+    let mut other_profile_body = opened.envelope().body.clone();
+    other_profile_body.payload_id = PayloadId::of(other_profile, &payload).unwrap();
+    let other_profile_envelope = Envelope::sign(other_profile_body, payload, &key).unwrap();
+    assert!(matches!(
+        open(other_profile_envelope, &dispatch),
+        Err(NamespaceBindingError::WrongPayloadProfile)
     ));
 }
 

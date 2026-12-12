@@ -212,6 +212,8 @@ pub enum NamespaceBindingError {
     UnsupportedSchema(String),
     /// The envelope names another signing domain or context.
     WrongDomain,
+    /// A V1 binding must use its declared RawBLAKE3-256 payload profile.
+    WrongPayloadProfile,
     /// The envelope graph and payload namespace differ.
     WrongGraph,
     /// The envelope predecessor and payload supersedes field differ.
@@ -241,7 +243,9 @@ impl NamespaceBindingError {
             | Self::WrongPredecessor
             | Self::LeaseNotExtended => "malformed",
             Self::Envelope(error) => error.class(),
-            Self::UnknownField { .. } | Self::UnsupportedSchema(_) => "unsupported",
+            Self::UnknownField { .. } | Self::UnsupportedSchema(_) | Self::WrongPayloadProfile => {
+                "unsupported"
+            }
             Self::Expired { .. } => "expired",
             Self::WrongSigner => "wrong_signer",
         }
@@ -261,6 +265,9 @@ impl fmt::Display for NamespaceBindingError {
                 write!(f, "unsupported namespace binding schema {schema:?}")
             }
             Self::WrongDomain => f.write_str("envelope is not an id.ns.binding/v1 record"),
+            Self::WrongPayloadProfile => {
+                f.write_str("namespace binding payload profile must be raw-blake3-256")
+            }
             Self::WrongGraph => f.write_str("envelope graph differs from namespace_id"),
             Self::WrongPredecessor => f.write_str("envelope predecessor differs from supersedes"),
             Self::Expired { expires_at, now } => {
@@ -524,6 +531,9 @@ pub fn open(
         || envelope.body.context != NAMESPACE_BINDING_SCHEMA
     {
         return Err(NamespaceBindingError::WrongDomain);
+    }
+    if envelope.body.payload_id.content_id().profile() != NAMESPACE_BINDING_ID_PROFILE {
+        return Err(NamespaceBindingError::WrongPayloadProfile);
     }
     envelope.verify(dispatch)?;
     let binding = NamespaceBinding::from_payload(&envelope.payload)?;
