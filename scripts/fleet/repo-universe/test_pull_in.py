@@ -556,6 +556,17 @@ class BoundaryTests23976(unittest.TestCase):
                 self.assertEqual(ctx.exception.code, 2, bad)
                 self.assertFalse((Path(td) / "state").exists(), bad)
 
+    def test_dry_run_flag_actually_sets_true(self):
+        # A custom nargs=0 action receives [] from argparse, not
+        # const; --dry-run must still plan without saving mirrors.
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            mirrors = Path(argv[7])
+            before = mirrors.read_text()
+            self.assertEqual(pull_in.main(argv + ["--dry-run"]), 0)
+            self.assertEqual(mirrors.read_text(), before)
+
     def test_gh_mirror_store_validates_target_repo(self):
         for bad in ("", "a/b/c", "owner/repo\nFORGED"):
             with self.assertRaises(ValueError):
