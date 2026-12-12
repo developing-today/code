@@ -105,6 +105,16 @@ def main():
         two["citations"]["cite:b"] = dict(reference)
         two["memberships"].append(["cite:b", "reading"])
         refused(lambda: export(state=two, records={"cite:a": record, "cite:b": record}, max_items=1))
+        # The cap applies across the entire collection and is checked before
+        # building tag-body objects. The inclusive boundary remains exportable.
+        tagged = deepcopy(snapshot)
+        for index in range(wa.MAX_TAGS - 3):
+            tagged["tags"][f"bounded-tag-{index:04d}"] = ["cite:a"]
+        at_tag_limit = json.loads(export(state=tagged))
+        assert len(at_tag_limit["first"]["items"][0]["body"]) == wa.MAX_TAGS
+        tagged["tags"][f"bounded-tag-{wa.MAX_TAGS:04d}"] = ["cite:a"]
+        refused(lambda: export(state=tagged))
+
         empty = deepcopy(snapshot)
         empty["memberships"] = []
         assert json.loads(export(state=empty))["first"]["items"] == []

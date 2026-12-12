@@ -89,7 +89,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Synthetic local adapter only: collection/page shapes, exact identity mapping, selectors and tags, fresh-document denial and item/UTF-8 bounds. Not host integration or an ID authorization service test."
+      "notes": "Synthetic local adapter only: collection/page shapes, exact identity mapping, selectors and tags, fresh-document denial, item/total-tag/UTF-8 bounds. Not host integration or an ID authorization service test."
     },
     {
       "id": "id.atlas-notes.shelf-persistence",

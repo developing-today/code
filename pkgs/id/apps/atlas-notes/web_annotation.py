@@ -9,6 +9,7 @@ from shelf import Shelf
 
 CONTEXT = "http://www.w3.org/ns/anno.jsonld"
 MAX_ITEMS = 100
+MAX_TAGS = 1000
 MAX_BYTES = 1024 * 1024
 
 
@@ -48,6 +49,14 @@ def export_collection(snapshot, collection_id, records, documents, *, namespace,
                  if collection == collection_id)
     if len(ids) > max_items:
         raise ValueError("collection exceeds item limit")
+    # Count incrementally before constructing any annotation/tag body objects.
+    # Shelf snapshots may be caller-supplied and can have arbitrarily many tags.
+    tag_count = 0
+    member_ids = set(ids)
+    for assigned in snapshot["tags"].values():
+        tag_count += sum(saved in member_ids for saved in assigned)
+        if tag_count > MAX_TAGS:
+            raise ValueError("collection exceeds total tag limit")
     # Materialize once so all records see the same current authority snapshot.
     documents = tuple(documents)
     items = []
