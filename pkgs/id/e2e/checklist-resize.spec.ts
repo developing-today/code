@@ -62,9 +62,8 @@ async function expectChecklistReady(page: import("@playwright/test").Page) {
   await expect(page.getByRole("textbox", { name: "New task" })).toBeVisible();
 }
 
-test("Checklist keeps the selected draft through resize and writes one edit per window", async ({ browser }) => {
-  const context = await browser.newContext();
-  const first = await context.newPage();
+test("Checklist keeps the selected draft through resize and writes one edit per window", async ({ page, context }) => {
+  const first = page;
   const second = await context.newPage();
 
   await first.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
@@ -125,5 +124,4 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await expect(second.getByText("Selected: other-1")).toBeVisible();
   await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2 });
 
-  await context.close();
 });
