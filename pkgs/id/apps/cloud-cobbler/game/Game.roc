@@ -108,7 +108,7 @@ stitch = |model|
     }
 
 move_east : Model -> Model
-move_east = |model|
+move_east = |model| {
     next = advance(model)
     target_x = model.player_x + 1
     if next.tick != model.tick + 1 {
@@ -123,12 +123,13 @@ move_east = |model|
             { ..next, player_x: player_x, outcome: "moved-east" }
         }
     }
+}
 
 advance : Model -> Model
 advance = |model| advance_with(model, "waited", model.stitch_expires_at)
 
 advance_with : Model, Str, U64 -> Model
-advance_with = |model, outcome, expiry|
+advance_with = |model, outcome, expiry| {
     next_tick = model.tick + 1
     still_active = model.stitch_active and next_tick < expiry
     {
@@ -137,6 +138,7 @@ advance_with = |model, outcome, expiry|
         stitch_active: still_active,
         outcome: if model.stitch_active and !still_active { "stitch-expired" } else { outcome },
     }
+}
 
 plain : { fg : U8, bg : U8, bold : Bool }
 plain = { fg: 0, bg: 0, bold: Bool.False }
