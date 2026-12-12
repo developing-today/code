@@ -13,7 +13,10 @@
 # tokens do not satisfy it either and a manifest comment mentioning
 # VpnService does not false-fail it (#23981), a non-NDK
 # ANDROID_NDK_HOME / nonexistent RUSTC fail before cargo (#23982),
-# and a FIFO host.log fails fast instead of hanging (#23985).
+# and a FIFO host.log fails fast instead of hanging (#23985), and a
+# wrapper-with-args RUSTC is named as such, not misreported as
+# not-on-PATH/not-executable, while a space-bearing executable path
+# is still accepted (#24084).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -209,6 +212,34 @@ for seam in ndk rustc; do
     echo "ok: check-android refuses invalid $seam before cargo"
   fi
 done
+
+# Wrapper-with-args RUSTC spellings are named, not misreported
+# (#24084); a space-bearing executable path is still accepted.
+for rustc_spelling in 'sccache rustc' '/usr/bin/sccache rustc'; do
+  rm -f "$CARGO_LOG"
+  out="$(ANDROID_NDK_HOME="$TMP/ndk" RUSTC="$rustc_spelling" \
+    PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+  if [[ -e $CARGO_LOG ]]; then
+    note_fail "check-android ran cargo despite wrapper RUSTC '$rustc_spelling'"
+  elif [[ $out != *"not a wrapper command with arguments"* ]]; then
+    note_fail "check-android wrapper RUSTC '$rustc_spelling' is not named: $out"
+  else
+    echo "ok: check-android names wrapper-with-args RUSTC '$rustc_spelling' before cargo"
+  fi
+done
+mkdir -p "$TMP/space dir"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/space dir/rustc"
+chmod +x "$TMP/space dir/rustc"
+rm -f "$CARGO_LOG" "$WRAPPER_LOG"
+out="$(ANDROID_NDK_HOME="$TMP/ndk" RUSTC="$TMP/space dir/rustc" \
+  PATH="$TMP/android-stubbin:$PATH" bash "$CHECK_ANDROID" 2>&1 || true)"
+if [[ $out == *"usage error"* ]]; then
+  note_fail "check-android refused a space-bearing executable RUSTC path: $out"
+elif [[ ! -s $WRAPPER_LOG ]]; then
+  note_fail "check-android space-bearing RUSTC never reached the Android check"
+else
+  echo "ok: check-android accepts a space-bearing executable RUSTC path"
+fi
 
 rm -f "$CARGO_LOG" "$WRAPPER_LOG"
 if env -u RUSTC ANDROID_NDK_HOME="$TMP/ndk" \
