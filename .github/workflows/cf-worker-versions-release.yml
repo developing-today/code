@@ -330,6 +330,8 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && steps.row.outputs.build != ''
         working-directory: ${{ steps.row.outputs.dir }}
         run: ${{ steps.row.outputs.build }}
+      - name: Test PM dispatch bootstrap source metadata contract
+        run: python3 scripts/tests/test_pm_dispatch_bootstrap_metadata.py
       - name: Test the release gate fixtures
         if: steps.secrets.outputs.ready == 'true' && (github.event_name == 'push' || inputs.worker != 'pm-dispatch-hosted')
         run: |
@@ -446,9 +448,14 @@ jobs:
               echo "${WORKER} did not answer its PM bootstrap health gate ($HEALTH_URL)" >&2
               exit 1
             fi
-            echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
-            echo "deployed_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            echo "Bootstrapped PM Worker ${WORKER} with its existing health marker." >> "$GITHUB_STEP_SUMMARY"
+            echo "Bootstrapped PM Worker ${WORKER} with its existing health marker; now recording the source SHA in a tagged version." >> "$GITHUB_STEP_SUMMARY"
+            bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+              --worker "$WORKER" \
+              --commit "$GITHUB_SHA" \
+              --health-url "$VERSION_URL" \
+              --wrangler-bin "$WRANGLER_BIN" \
+              --curl-bin "$(command -v curl)" \
+              --github-output "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$OPERATION" = "deploy" ]; then
