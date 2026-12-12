@@ -1,6 +1,6 @@
 import { WebWasmApp } from "../runtime.mjs";
 import { drawScene } from "./scene.mjs";
-import { setupDock } from "./dock.mjs";
+
 
 const $=id=>document.getElementById(id);
 const key="id.sky-courier.v1";
@@ -172,5 +172,16 @@ if (typeof OFFLINE_SITE==="string") {
     link.rel="noopener noreferrer";
   }
   $("solo").setAttribute("aria-current","page");
-} else setupDock(pets,names);
+} else {
+  import("./dock.mjs").then(({setupDock})=>setupDock(pets,names)).catch(()=>{
+    $("status").textContent="The shared dock didn’t load. Check your connection and refresh.";
+    function fallback() {
+      const dock=location.hash==="#dock" || (!location.hash && new URLSearchParams(location.search).has("dock"));
+      $("dock").hidden=!dock;
+      $("fly").hidden=dock;
+    }
+    window.addEventListener("hashchange",fallback);
+    fallback();
+  });
+}
 boot();

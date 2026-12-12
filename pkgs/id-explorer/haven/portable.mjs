@@ -27,6 +27,7 @@ for (const name of ["haven","crew","signal"]) {
     .replace(/<a data-copy [^>]*>[^<]*<\/a>/,"<small>Offline edition · Shared links open Launchpad online.</small>")
     .replaceAll('href="/try/','href="'+site+'/try/')
     .replace("</body>",()=>"<script>"+script+"</script></body>");
+  if (script.includes("/try/store/auth") || script.includes("/try/store/google.mjs")) throw Error("Sign-in dependency in offline edition");
   if (!html.includes(policy) || html.includes("data-copy ") || /<\/script/i.test(script) ||
       /<script[^>]+src=|<link[^>]+stylesheet/.test(html)) throw Error("Incomplete offline edition: "+name);
   await writeFile(join(dir,name+".download"),html);
