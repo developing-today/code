@@ -155,6 +155,22 @@ verify)
     echo "source snapshot guard: flake source dir '${src}' not found" >&2
     exit 2
   fi
+  # The source dir must be the nix store copy, never the checkout
+  # tree itself (#23946): verifying pkgs/id against its own snapshot
+  # certifies nothing about the copy the build receives, and a
+  # mis-derived store path (the #1569 wiring-slip family) would pass
+  # vacuously. Resolve symlinks (pwd -P, as root already is) so the
+  # symlink spelling of the checkout is refused too.
+  if ! src="$(cd "$src" 2>/dev/null && pwd -P)"; then
+    echo "source snapshot guard: flake source dir '${src}' not found" >&2
+    exit 2
+  fi
+  case "$src" in
+  "$id_tree" | "$id_tree"/*)
+    echo "source snapshot guard: flake source dir '$src' is the checkout tree itself — refusing to verify the checkout against its own snapshot" >&2
+    exit 2
+    ;;
+  esac
   if [ ! -f "$manifest" ]; then
     echo "source snapshot guard: manifest $manifest missing — run snapshot first" >&2
     exit 2
@@ -163,7 +179,15 @@ verify)
     echo "source snapshot guard: manifest $manifest is empty; refusing to verify an empty snapshot" >&2
     exit 2
   fi
-  actual="$(mktemp)"
+  # Guard the mktemp result before use and clean up after (#23946):
+  # an empty result under quota turns the redirect into a confusing
+  # failure, and an untrapped tmp manifest leaks on every verify.
+  actual="$(mktemp)" || actual=""
+  if [ -z "$actual" ] || [ ! -f "$actual" ]; then
+    echo "source snapshot guard: cannot create temporary manifest for verify" >&2
+    exit 2
+  fi
+  trap 'rm -f -- "$actual" "$actual.diff"' EXIT
   digest_tree "$src" >"$actual"
   if ! diff -u "$manifest" "$actual" >"$actual.diff"; then
     echo "::error::source snapshot mismatch — the nix build source copy of pkgs/id differs from the checkout snapshot:" >&2

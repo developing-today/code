@@ -144,8 +144,13 @@ summary() {
   fi
 }
 
+# Normalise the changed-file list before any matching (#23947): a
+# padded entry (` pkgs/mcpx/foo.go`) or a CRLF line ending must not
+# read as out-of-scope, and a padded test path must still count.
+NORMALISED_FILES="$(sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$FILES_FILE")"
+
 # Scope: any changed file under pkgs/mcpx/**?
-if ! grep -q '^pkgs/mcpx/' "$FILES_FILE"; then
+if ! printf '%s\n' "$NORMALISED_FILES" | grep -q '^pkgs/mcpx/'; then
   echo "mcpx-fix-test: OK - no changed file under pkgs/mcpx/, check not applicable (#1969)"
   exit 0
 fi
@@ -156,14 +161,14 @@ while IFS= read -r file; do
   case "$file" in
   pkgs/mcpx/*_test.go | pkgs/mcpx/*.test.ts) HAS_TEST=1 ;;
   esac
-done <"$FILES_FILE"
+done <<<"$NORMALISED_FILES"
 
 # Fix rule 1: title starts with "fix" (see header for the exact shape).
 IS_FIX=0
 FIX_WHY=""
 lower_title="$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//')"
 case "$lower_title" in
-fix:* | fix\(* | fix/* | fix\!* | fix\ * | fix)
+fix:* | fix\(* | fix/* | fix\!* | fix[[:space:]]* | fix)
   IS_FIX=1
   FIX_WHY="title starts with 'fix'"
   ;;
@@ -186,7 +191,20 @@ if [ "$HAS_TEST" -eq 1 ]; then
 fi
 
 # The attested skip: `No test: <reason>` with a non-empty reason.
-NO_TEST_REASON="$(printf '%s\n' "$BODY" | sed -n 's/^[[:space:]]*No test:[[:space:]]*//p' | head -n 1)"
+# Quoted text attests nothing (#23947): a `No test:` line inside a
+# fenced code block, an HTML comment, or a 4-space indented code
+# block is an example, not the author's attestation, so strip those
+# before searching. The attestation line itself may be indented by
+# up to 3 spaces (list continuation), never 4+ (code block).
+ATTESTATION_BODY="$(printf '%s\n' "$BODY" | awk '
+  /^[[:space:]]*(```|~~~)/ { infence = !infence; next }
+  infence { next }
+  /<!--/ { incomment = 1 }
+  incomment { if (/-->/) incomment = 0; next }
+  /^(    |\t)/ { next }
+  { print }')"
+NO_TEST_REASON="$(printf '%s
+' "$ATTESTATION_BODY" | sed -n 's/^[[:space:]]*No test:[[:space:]]*//p' | head -n 1)"
 if [ -n "$NO_TEST_REASON" ]; then
   summary "mcpx-fix-test: OK - fix PR ($FIX_WHY) carries no test, attested in the PR body: No test: $NO_TEST_REASON (#1969)"
   exit 0
