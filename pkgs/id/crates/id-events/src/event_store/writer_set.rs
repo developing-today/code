@@ -549,10 +549,11 @@ mod tests {
         let mut ordered = Vec::new();
         for (seed, scope) in [(42_u8, "alpha"), (43_u8, "beta")] {
             let owner = SigningKey::from_bytes(&[seed; 32]);
+            let owner_key = *owner.verifying_key().as_bytes();
             let body = encode_writer_body(&WriterSet {
-                set_id: Hash::digest(scope.as_bytes()),
+                set_id: WriterSet::derive_set_id(&owner_key, scope),
                 version: 0,
-                owner: *owner.verifying_key().as_bytes(),
+                owner: owner_key,
                 scope: Some(scope.to_owned()),
                 entries: Vec::new(),
                 excludes: Excludes::default(),
