@@ -42,7 +42,15 @@ done
 # A misshapen repo (padded, control-bearing, not owner/name) is a
 # usage error, never the deliberate foreign-repo skip (#23839):
 # consuming it would silently lose issue lineage, the #23754 shape.
-[[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || usage
+# Owner shape is GitHub's: alphanumerics/hyphens only (no underscore
+# or dot), no leading/trailing hyphen, at most 39 characters. The
+# looser class accepted ../.., ./., foo_bar/baz, foo.bar/baz and
+# foo-/baz into the foreign-repo skip, exit 0 (#24022).
+[[ $repo =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]+$ ]] || usage
+repo_name="${repo#*/}"
+# A dot-only or .git-suffixed name is not a GitHub repository name.
+[[ ! $repo_name =~ ^\.+$ && ${repo_name,,} != *.git ]] || usage
+((${#repo_name} <= 100)) || usage
 for issue in "$bolt" "$palette" "$suggestions"; do
   [[ -z $issue || $issue =~ ^[1-9][0-9]{0,9}$ ]] || usage
   if [[ -n $issue ]] && ((issue > 2147483647)); then
@@ -77,42 +85,77 @@ if [[ $GH_TOKEN =~ [[:space:][:cntrl:]] ]]; then
   exit 1
 fi
 
-for issue in "$bolt" "$palette" "$suggestions"; do
-  [[ -n $issue ]] || continue
-
+# Attach one issue. Returns non-zero on any failure; the caller
+# attempts every requested issue so one failure cannot abandon the
+# rest (#24022). Called in a || context, so set -e is suppressed in
+# here: every fallible step returns explicitly.
+attach_issue() {
+  local issue="$1" ids parent_id child_id child_parent_id child_parent_number linked
   ids="$(gh api graphql \
-    -f query='query($owner:String!,$name:String!,$parent:Int!,$child:Int!){repository(owner:$owner,name:$name){parent:issue(number:$parent){id} child:issue(number:$child){id parent{id number}}}}' \
+    -f query='query($owner:String!,$name:String!,$parent:Int!,$child:Int!){repository(owner:$owner,name:$name){parent:issue(number:$parent){id number} child:issue(number:$child){id number parent{id number}}}}' \
     -F owner=developing-today \
     -F name=code \
     -F parent=8979 \
-    -F child="$issue")"
-  parent_id="$(jq -er '.data.repository.parent.id // empty' <<<"$ids")"
-  child_id="$(jq -er '.data.repository.child.id // empty' <<<"$ids")"
-  child_parent_id="$(jq -r '.data.repository.child.parent.id // empty' <<<"$ids")"
-  [[ -n $parent_id && -n $child_id ]] || {
+    -F child="$issue")" || return 1
+  # Verify identity shape before trusting it (#24022): ids are
+  # non-empty strings, the parent really is #8979, the child really
+  # is the requested issue, and an existing parent, when present, is
+  # an object with a string id and numeric number. A numeric id or a
+  # string parent previously reached the mutation or died as a raw
+  # jq error.
+  if ! jq -e --argjson child "$issue" '
+    (.data.repository.parent
+      | type == "object" and (.id | type == "string" and length > 0)
+        and .number == 8979)
+    and (.data.repository.child
+      | type == "object" and (.id | type == "string" and length > 0)
+        and .number == $child)
+    and (.data.repository.child.parent == null
+      or (.data.repository.child.parent
+        | type == "object" and (.id | type == "string" and length > 0)
+          and (.number | type == "number")))
+  ' <<<"$ids" >/dev/null 2>&1; then
     echo "::error::could not resolve epic and child issue IDs for #$issue" >&2
-    exit 1
-  }
+    return 1
+  fi
+  parent_id="$(jq -r '.data.repository.parent.id' <<<"$ids")" || return 1
+  child_id="$(jq -r '.data.repository.child.id' <<<"$ids")" || return 1
+  child_parent_id="$(jq -r '.data.repository.child.parent.id // empty' <<<"$ids")" || return 1
+  child_parent_number="$(jq -r '.data.repository.child.parent.number // empty' <<<"$ids")" || return 1
   if [[ -n $child_parent_id ]]; then
-    if [[ $child_parent_id == "$parent_id" ]]; then
+    if [[ $child_parent_id == "$parent_id" && $child_parent_number == 8979 ]]; then
       echo "Issue #$issue is already a sub-issue of #8979"
+    elif [[ $child_parent_id == "$parent_id" ]]; then
+      echo "::error::issue #$issue parent id matches #8979 but its number is $child_parent_number; refusing" >&2
+      return 1
     else
       echo "::error::issue #$issue already has a different native parent; refusing to replace it" >&2
-      exit 1
+      return 1
     fi
   else
     linked="$(gh api graphql \
       -f query='mutation($issueId:ID!,$subIssueId:ID!){addSubIssue(input:{issueId:$issueId,subIssueId:$subIssueId}){subIssue{id number}}}' \
       -F issueId="$parent_id" \
-      -F subIssueId="$child_id")"
-    jq -e --arg id "$child_id" --argjson number "$issue" \
-      '.data.addSubIssue.subIssue.id == $id and .data.addSubIssue.subIssue.number == $number' \
-      <<<"$linked" >/dev/null || {
+      -F subIssueId="$child_id")" || return 1
+    if ! jq -e --arg id "$child_id" --argjson number "$issue" '
+      (.data.addSubIssue.subIssue
+        | type == "object" and .id == $id and .number == $number)
+    ' <<<"$linked" >/dev/null 2>&1; then
       echo "::error::native sub-issue relationship was not confirmed for #$issue under #8979" >&2
-      exit 1
-    }
+      return 1
+    fi
     echo "Attached #$issue to #8979"
   fi
-  gh issue edit "$issue" --repo "$repo" --add-label epic/scheduled-tasks
+  gh issue edit "$issue" --repo "$repo" --add-label epic/scheduled-tasks || return 1
   echo "Applied epic/scheduled-tasks to #$issue"
+}
+
+failures=0
+for issue in "$bolt" "$palette" "$suggestions"; do
+  [[ -n $issue ]] || continue
+  attach_issue "$issue" || failures=$((failures + 1))
 done
+if ((failures > 0)); then
+  echo "::error::$failures scheduled issue(s) could not be attached to #8979" >&2
+  exit 1
+fi
