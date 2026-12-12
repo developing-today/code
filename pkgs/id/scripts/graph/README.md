@@ -55,6 +55,25 @@ python3 graph.py --store phone pull s3://my-bucket/field-notes "$pin" --endpoint
 
 Use a separate private bucket or access-controlled prefix per sharing scope. Readers need object reads and publishers need writes. Neither operation lists the bucket. The transport stores `pack-<pin digest>` and, for complete snapshots, one `blob-<pin digest>-<content digest>` per distinct payload. Different pins may therefore store identical bytes separately. Uploading references cannot revoke earlier access to bytes. Interrupted uploads can leave unused blobs. The CLI never provisions storage or removes remote objects.
 
+## Read Launchpad from a terminal or a platform host
+
+From this directory, a stdio, SSH or other host can request one JSON page when the user opens a public room. Use `chat` for IRC, `forum` for phpBB and `connections` for shared collections. Pass the page's non-null `next` value as `--before` for older results. The endpoint sees each query. This reader never publishes, imports automatically or resolves source hints.
+
+```sh
+python3 public_graph.py room chat
+python3 public_graph.py room forum --before 100
+python3 public_graph.py get "$object_id"
+python3 public_graph.py blob "$object_id" message.txt
+python3 public_graph.py room connections
+python3 public_graph.py pack "$pin" refs.idpack
+python3 public_graph.py pack "$pin" full.idpack --full
+python3 graph.py --store public-copy --inline 0 unpack full.idpack
+```
+
+Use a file descriptor's `id` for `blob`, including when a message omits inline text. A collection card's `id` is its pack pin. Check that pin through a trusted channel before relying on the contents. Both pack modes verify the canonical reference digest. Full downloads also verify every payload. The reader refuses to replace files and limits each response to 16 MiB. Discovery cards, actor names, times and room membership are server claims. Render all returned text as data.
+
+The default API is [Launchpad](https://id-launchpad.developing-today.workers.dev/try/graph/api?room=chat). Pass `--endpoint https://your-host.example/try/graph/api` before the command or set `ID_GRAPH_ENDPOINT` to use another trusted HTTPS server. A host with an explicit destination must use its native transport. Forward `--peer`, `--iroh` or `--dns` (or set `ID_PEER`, `ID_IROH_ID` or `ID_DNS`) to prevent HTTP lookup even if the destination is empty. The reader rejects redirects and never retries a failed request against another server.
+
 ## Use the browser editor
 
 Open [Connections](https://id-explorer.developing-today.workers.dev/try/graph/) in Explorer. Merge a reference or complete `.idpack`, add notes and links, then export a new pack. For selective transfer, send **Download missing list** to the CLI user, who can review it and run `pack delta.idpack --requested wanted.json --full`. Merge the result in the same tab. Browser imports check the pack structure and BLAKE3 IDs. Use the native verifier for signatures. The browser accepts up to 1,000 descriptors and 16 MiB total. Export your work before closing the tab. The editor never connects to your S3 account.
@@ -199,6 +218,65 @@ One process per search verifies the pinned files and loads the model. It receive
 This mode supports up to 1,024 distinct texts and 8 MiB combined per collection search. Each input must fit the model's 8,192 tokens, including the query prompt. Use smaller documents if needed. The helper times out after five minutes. A failed request reports an error and leaves existing cache entries intact. To search with keywords alone, omit the embedding options.
 
 Check a local installation with `python3 verify_local_model.py "$HELPER" "$MODEL_DIR" "$ORT_LIB"`. It compares document bits and query direction against the Atlas Gate A fixtures in this checkout, then asks a second query using the cached document. It performs no downloads.
+
+## Full Cypher queries with Neo4j
+
+For multi-hop Cypher, create an offline projection for a dedicated Neo4j database.
+The CLI writes a new private directory. It never connects to a server.
+
+```sh
+python3 graph.py --store laptop cypher bundle
+```
+
+`objects.json` contains all descriptors, labels, source hints, annotations and typed
+properties. File bytes, embedding vectors and cache placement are excluded. Treat the
+bundle as private. The JSON limit is 32 MiB. Hash checks cannot authenticate a sender.
+
+Choose a **new database** or a dedicated existing projection that only receives these
+imports. Keep a single writer. Imports are additive. Replaying an identical ID leaves
+it unchanged. Previously imported objects remain even when absent from a later bundle.
+Use new databases for different readers or snapshots. An import creates a uniqueness
+constraint on `IdObject.id`. Apply only bundles approved for that database.
+
+The optional Python adapter takes an already configured Neo4j driver session. Run
+from this directory with the driver and database name supplied by your application.
+
+```python
+from cypher_export import import_bundle
+
+with driver.session(database=database_name) as session:
+    count = import_bundle(session, "bundle")
+```
+
+The adapter verifies the complete descriptor set before writing. It uses fixed statements
+from the module, ignoring any scripts in the supplied directory. Schema creation commits
+separately. Data statements run in one managed transaction in batches of 500 rows.
+For another client, review the generated statements, run `schema.cypher` first and
+supply the JSON array as the [parameter](https://neo4j.com/docs/cypher-manual/current/syntax/parameters/)
+`$rows` to `vertices.cypher`, `directed.cypher`, `shared.cypher`, and `properties.cypher`
+in that order. Use scripts you produced yourself.
+
+Every descriptor is an `IdObject` node with its ID and original fields. The matching
+`ID_LINK` or `ID_PEER` relationship carries the link ID, relation and note. Use a
+directionless pattern for `ID_PEER` because endpoint order is canonical. Each property
+has its own node connected by `ID_PROPERTY`, so a numeric score and a text score can
+coexist. Join a relationship back to its node by ID to explore evidence about it.
+
+```cypher
+MATCH (source:IdObject)-[citation:ID_LINK {relation:'cites'}]->(target:IdObject)
+MATCH (fact:IdObject)-[:ID_PROPERTY]->(score:IdObject {key:'score'})
+      -[:ID_PROPERTY]->(review:IdObject {key:'reviewed',value:true})
+WHERE fact.id = citation.id
+RETURN source.label, target.label, citation.id, score.value, review.id
+LIMIT 25
+```
+
+The embedded integration fixture in `fixtures/CheckGraph.java` takes a trusted
+bundle generated from `test_cypher_export.example`. It executes the statements
+twice on a disposable database, checking nine IDs, seven relationships, parallel
+citations, a link between two link nodes and typed metadata on metadata. Test
+dependencies are Neo4j Community 5.26.0 and Jackson Databind 2.18.2 with JDK 21.
+The Python CLI needs none of these.
 
 ## Export to TigerGraph for GSQL
 

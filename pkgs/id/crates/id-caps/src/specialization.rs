@@ -264,6 +264,16 @@ pub enum SpecializationError {
     },
     /// Duplicate `entries[].id`.
     DuplicateEntryId(String),
+    /// An identifier field (`id`/`platform`) contains whitespace. Both are
+    /// compared exactly during evaluation, so a padded value would silently
+    /// reclassify the entry (e.g. a padded platform never activates here and
+    /// its required capabilities stop blocking).
+    NonCanonicalField {
+        /// Entry id as declared.
+        entry_id: String,
+        /// Field name.
+        field: &'static str,
+    },
     /// Entry names a platform absent from `supported_platforms`.
     UnsupportedPlatform {
         /// Entry id.
@@ -317,6 +327,10 @@ impl fmt::Display for SpecializationError {
                 }
             }
             Self::DuplicateEntryId(id) => write!(f, "duplicate specialization entry id `{id}`"),
+            Self::NonCanonicalField { entry_id, field } => write!(
+                f,
+                "entry `{entry_id}`: field `{field}` must not contain whitespace"
+            ),
             Self::UnsupportedPlatform { entry_id, platform } => {
                 write!(
                     f,
@@ -503,11 +517,23 @@ pub fn validate_specializations(
                 field: "id",
             });
         }
+        if entry.id.chars().any(char::is_whitespace) {
+            return Err(SpecializationError::NonCanonicalField {
+                entry_id: entry.id.clone(),
+                field: "id",
+            });
+        }
         if !seen_ids.insert(entry.id.as_str()) {
             return Err(SpecializationError::DuplicateEntryId(entry.id.clone()));
         }
         if entry.platform.trim().is_empty() {
             return Err(SpecializationError::EmptyField {
+                entry_id: entry.id.clone(),
+                field: "platform",
+            });
+        }
+        if entry.platform.chars().any(char::is_whitespace) {
+            return Err(SpecializationError::NonCanonicalField {
                 entry_id: entry.id.clone(),
                 field: "platform",
             });
@@ -1433,5 +1459,46 @@ requires_capabilities = ["Screen", "fs.sandbox.write"]
         assert!(!report.has_drift(), "expected no drift, got {report:?}");
         assert_eq!(report.highest_severity, ParityDriftSeverity::None);
         assert_eq!(report.findings, Vec::new());
+    }
+
+    #[test]
+    fn rejects_whitespace_in_entry_id_or_platform() {
+        // A padded platform would validate yet never equal the client
+        // platform during evaluation, so its required capabilities would
+        // stop blocking (fail-open). A padded id would bypass the
+        // duplicate-id check. Both must be refused at validation.
+        for (id, platform, field) in [
+            ("local-export-folder", " roc-world", "platform"),
+            ("local-export-folder", "roc world", "platform"),
+            (" local-export-folder", "roc-world", "id"),
+            ("local export folder", "roc-world", "id"),
+        ] {
+            let toml_str = format!(
+                r#"
+[specializations]
+schema_version = 1
+portable_core = "semantic/1"
+default_equivalence = "identical-rules"
+
+[[specializations.entries]]
+id = "{id}"
+platform = "{platform}"
+kind = "local-fs-access"
+divergence = "feature-extended"
+summary = "Writes exported notes locally."
+affects_other_platforms = false
+other_platform_behavior = "Inline view on other platforms."
+requires_capabilities = ["fs.sandbox.write"]
+"#
+            );
+            let manifest = parse_specializations_toml(&toml_str).unwrap();
+            assert!(
+                matches!(
+                    validate_specializations(&manifest, None, &PROVIDER_REGISTRY),
+                    Err(SpecializationError::NonCanonicalField { field: f, .. }) if f == field
+                ),
+                "id={id:?} platform={platform:?} must be rejected"
+            );
+        }
     }
 }

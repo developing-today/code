@@ -68,6 +68,12 @@ svg .verb { fill:#e9f3de; font:14px system-ui,sans-serif; paint-order:stroke; st
 pre { white-space:pre-wrap; font-size:.87rem; max-height:9rem; overflow:auto; padding:.7rem; border-radius:.5rem; background:#f2f4ee }
 summary { padding:.2rem 0 }
 #request { margin-top:.7rem }
+#public { margin:0 0 1rem; padding:.75rem 1rem; border:1px solid var(--line); border-radius:1rem; background:#fffefa }
+.exchange { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr)); align-items:start; gap:1.5rem; font-size:.9rem; overflow-wrap:anywhere }
+.exchange a { color:var(--green) }
+.exchange input[type=checkbox] { width:auto; accent-color:var(--green) }
+.exchange p + p,.exchange .tools { margin-top:.55rem }
+#permalink { display:block; margin-top:.75rem }
 [hidden] { display:none!important }
 @media(max-width:65rem) {
   .workspace { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) }

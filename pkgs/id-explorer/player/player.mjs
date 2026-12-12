@@ -5,6 +5,13 @@ import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
 const id = new URL(location.href).searchParams.get("app");
+// Keep explicit destinations on same-page app switches, including an
+// empty or unusable peer selection. Never fall back to public by accident.
+function appLink(appId) {
+  const url = new URL(location.href);
+  url.searchParams.set("app", appId);
+  return url.href;
+}
 const surface = $("surface");
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta;
@@ -106,7 +113,7 @@ function input(text) {
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
-        location.assign("?app="+encodeURIComponent(next));
+        location.assign(appLink(next));
       }
     }
   });
@@ -198,7 +205,7 @@ function paint(preserve = false) {
     const target = catalog.find(entry=>entry.id === appId);
     if (!target || target.id === id) continue;
     const a = document.createElement("a");
-    a.href = "?app="+encodeURIComponent(appId);
+    a.href = appLink(appId);
     a.textContent = "Open "+target.title;
     slot.replaceChildren(a);
   }
