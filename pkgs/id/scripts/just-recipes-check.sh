@@ -29,7 +29,11 @@ fi
 # Duplicate JSON keys silently last-win in jq, and jq streams multiple
 # JSON values without complaint; reject both so a second "recipes"
 # object (or a trailing second document) cannot discard the first
-# (#23824 committed side, #23893 fresh side).
+# (#23824 committed side, #23893 fresh side). The projected fields'
+# types are validated too (#23923): the jq projection copies doc /
+# parameters / dependencies / private / alias target verbatim, so
+# equal wrong-typed garbage on both sides would otherwise project
+# equal and certify.
 validate_json() { # file, label
   python3 -I -c '
 import json, sys
@@ -38,9 +42,36 @@ def hook(pairs):
     if len(keys) != len(set(keys)):
         raise ValueError("duplicate key")
     return dict(pairs)
+def check(doc):
+    if not isinstance(doc, dict):
+        raise ValueError("top level is not an object")
+    recipes = doc.get("recipes")
+    if not isinstance(recipes, dict):
+        raise ValueError("recipes is not an object")
+    for name, recipe in recipes.items():
+        if not isinstance(recipe, dict):
+            raise ValueError(f"recipe {name!r} is not an object")
+        if not isinstance(recipe.get("doc"), (str, type(None))) or "doc" not in recipe:
+            raise ValueError(f"recipe {name!r} doc is not a string or null")
+        params = recipe.get("parameters")
+        if not isinstance(params, list) or not all(isinstance(p, dict) for p in params):
+            raise ValueError(f"recipe {name!r} parameters is not a list of objects")
+        deps = recipe.get("dependencies")
+        if not isinstance(deps, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("recipe"), str) for d in deps
+        ):
+            raise ValueError(f"recipe {name!r} dependencies is not a list of objects with a string recipe")
+        if "private" in recipe and not isinstance(recipe["private"], bool):
+            raise ValueError(f"recipe {name!r} private is not a boolean")
+    aliases = doc.get("aliases", {})
+    if not isinstance(aliases, dict):
+        raise ValueError("aliases is not an object")
+    for name, alias in aliases.items():
+        if not isinstance(alias, dict) or not isinstance(alias.get("target"), str):
+            raise ValueError(f"alias {name!r} target is not a string")
 try:
     with open(sys.argv[1]) as fh:
-        json.load(fh, object_pairs_hook=hook)
+        check(json.load(fh, object_pairs_hook=hook))
 except Exception as exc:
     print(f"error: {sys.argv[2]}: {exc}", file=sys.stderr)
     sys.exit(1)
