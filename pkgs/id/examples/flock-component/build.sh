@@ -35,4 +35,6 @@ out = shell[:8] + module('../flock-roc/web/flock.wasm') + module('target/flight/
 Path('target/flight/flight.wasm').write_bytes(out)
 PY
 wasm-tools validate target/flight/flight.wasm
-wasm-tools component wit target/flight/flight.wasm
+# Keep the component text for inspection. The WIT printer in wasm-tools
+# 1.260 cannot project root-level record exports back into a WIT package.
+wasm-tools print target/flight/flight.wasm -o target/flight/composed.wat

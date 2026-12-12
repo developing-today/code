@@ -20,7 +20,9 @@ cargo run --locked --features replay --example replay
 
 The normal [Roc tests](../flock-roc/README.md) first build both the native
 and browser guests. [build.sh](build.sh) uses Zig, wasm-tools and Python 3
-to build and validate `target/flight/flight.wasm`. It prints the exported WIT.
+to build and validate `target/flight/flight.wasm`. The validated text is
+`target/flight/composed.wat`. The wasm-tools 1.260 WIT printer cannot project
+the two exported record types into a package. Use the original WIT as input.
 The Node oracle then starts the browser ABI with an empty import object and
 writes 1,024 steering rows. The Rust example compiles the component with
 Wasmtime 49.0.7, supplies no imports and uses bindings generated from the
