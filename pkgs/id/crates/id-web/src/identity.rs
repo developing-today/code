@@ -54,7 +54,7 @@ use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use redb::{Database, DatabaseError, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio::sync::{RwLock, oneshot};
 
@@ -451,6 +451,18 @@ impl IdentityStore {
     /// events are signed under.
     pub fn author_key(&self) -> [u8; 32] {
         self.verifying_key.to_bytes()
+    }
+
+    /// A stable note-authorization key for a registered web identity.
+    /// Web identities are server-issued opaque IDs, not signing keys;
+    /// domain-separate and hash their 16-byte ID into the 32-byte key
+    /// vocabulary used by note policies and grants.
+    pub fn client_author_key(client_id: &str) -> Option<[u8; 32]> {
+        let id: [u8; 16] = hex::decode(client_id).ok()?.try_into().ok()?;
+        let mut digest = sha2::Sha256::new();
+        digest.update(b"id-web note author v1\0");
+        digest.update(id);
+        Some(digest.finalize().into())
     }
 
     /// Signs a changelog entry with this server's key (#14272): the
