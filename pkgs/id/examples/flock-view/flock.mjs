@@ -54,6 +54,23 @@ export class Flock {
     }
   }
 
+  // Match flock-lab/src/feedback.rs. Read completed positions rather than
+  // reusing the previous step's cell moments. All sums fit exactly in Number.
+  observation(stamp) {
+    const { positions: p, velocities: v, n, width } = this;
+    n.fill(0);
+    let occupied = 0, peak = 0, pairs = 0, vx = 0, vy = 0;
+    for (let i = 0; i < p.length; i += 2) {
+      const c = Math.floor(p[i + 1] / CELL) * width + Math.floor(p[i] / CELL);
+      if (n[c] === 0) occupied++;
+      pairs += n[c];
+      peak = Math.max(peak, ++n[c]);
+      vx += v[i];
+      vy += v[i + 1];
+    }
+    return ["observe", stamp, p.length / 2, occupied, peak, pairs, vx, vy].join(":");
+  }
+
   step(rule) {
     const { width: w, side, positions: p, velocities: v, n, x, y, vx, vy,
       centerX, centerY, meanX, meanY } = this;
