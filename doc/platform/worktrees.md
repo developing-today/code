@@ -28,6 +28,21 @@ git -C <main-clone> worktree add \
 Pick a name nobody else is using. One worktree per agent per task — do not
 create several for the same job, and do not work in another agent's.
 
+## Publish the branch first
+
+Before the first commit, publish the empty branch with the branch name
+explicit — never `HEAD`:
+
+```bash
+cd ~/.local/share/opencode/worktree/<descriptive-name>
+git push -u origin <branch>
+```
+
+`git push -u origin HEAD` fails: the remote interprets the destination as
+a branch literally named `HEAD` (`Did you mean to create a new branch by
+pushing to 'HEAD:refs/heads/HEAD'?`, followed by `error: failed to push
+some refs`). Three sessions hit this on new-worktree bootstrap (#23218).
+
 ## Never work in the session's default worktree
 
 The user and other agents share it. Edits there have been silently clobbered,
