@@ -50,7 +50,7 @@ Worlds are long-lived, so the design gives them time:
 - `2026-10-17T10-00-00Z_feature_scheduled_events` (2026-10-17) designs scheduled events in the minimal form: a world can ask for one fire at a set time.
 - `2026-11-03T01-31-11Z_design_recurring_cross_world_schedules` (2026-11-03) extends the design to recurring schedules and cross-world schedules.
 
-`2026-11-02T00-53-51Z_feature_world_host_view` (2026-11-02) designs an authenticated, read-only world host view: the operator of a host can inspect a world without joining it as a participant and without write authority.
+`2026-11-02T00-53-51Z_feature_world_host_view` (2026-11-02) records the authenticated, read-only world host view shipped in [#4104](https://github.com/developing-today/code/pull/4104). `GET /api/world/host-view` returns the host snapshot and bounded records pages without joining as a guest or registering guest presence. It accepts the existing world admin secret in `x-world-admin-token` or an `Authorization: Bearer` header, never in the URL. The browser host view does not send guest input or grant new write authority.
 
 ## The shell contract's evolution
 
@@ -73,4 +73,5 @@ Grounded in the code and contract surveys, not the design records:
 - Worlds run today. The default build of the `id` binary includes the world runtime (`default = [sandbox, world]` in the CLI survey's build table), with world join, administration, journal, dev, measure, replay and verify commands in the shipped CLI surface.
 - The shell contract exists as a machine-readable file at revision 15, with the four-shell conformance suite and two golden transcripts in `pkgs/id/contract/`. That is a shipped contract artifact, not only a design record.
 - The hosted runtime proof is a proof of concept, not a production path: `pkgs/id/worker-poc` runs one example world unmodified in a Cloudflare Worker isolate and proves journal equality against the native wasmtime host (acceptance boxes checked 2026-11-01, per the web survey). Nothing in `worker-poc` is a production path.
-- Still design only, with no shipped counterpart verified in the surveys: recurring cross-world schedules as a general facility, and the authenticated read-only host view as a distinct surface. Their shipped status is unverified in the survey material beyond the records cited above.
+- The authenticated read-only world host view is a distinct shipped HTTP surface, separate from guest join.
+- Still design only in the survey: recurring cross-world schedules as a general facility.
