@@ -45,13 +45,8 @@ def roc_str(value: str) -> str:
     if not isinstance(value, str):
         refuse(f"expected a string fixture value, found {type(value).__name__}")
     out = []
-    for index, ch in enumerate(value):
+    for ch in value:
         code = ord(ch)
-        if ch == "$" and value[index + 1 : index + 2] == "(":
-            # Roc string interpolation: a literal $( in fixture data must
-            # not splice an expression into the generated expect.
-            out.append("\\u(24)")
-            continue
         if 0xD800 <= code <= 0xDFFF:
             refuse("fixture string contains a lone surrogate")
         if ch == "\\":
@@ -96,8 +91,6 @@ def event_expr(event: dict) -> str:
         if not isinstance(key["named"], str) or key["named"] not in NAMED_KEYS:
             refuse(f"unknown named key in corpus: {key['named']!r}")
         return f"Key.event_named(Named{key['named']}, {modifiers}, \"\")"
-    if not isinstance(key["scalar"], str) or len(key["scalar"]) != 1:
-        refuse(f"scalar key must be exactly one character: {key['scalar']!r}")
     return f"Key.event_scalar({roc_str(key['scalar'])}, {modifiers}, \"\")"
 
 
