@@ -234,7 +234,9 @@ def require_expected_account() -> None:
     silently overwrite the artifact with the wrong universe. Fail
     before fetching or writing anything."""
     login = authenticated_login()
-    if login != EXPECTED_USER_LOGIN:
+    # GitHub logins are case-insensitive (#24222): a case-variant
+    # spelling of the expected login is the same account.
+    if not isinstance(login, str) or login.lower() != EXPECTED_USER_LOGIN.lower():
         raise SystemExit(
             f"error: --live must run authenticated as {EXPECTED_USER_LOGIN} "
             f"(authenticated as {login!r}); refusing to regenerate the "
