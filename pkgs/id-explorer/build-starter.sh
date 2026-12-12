@@ -40,7 +40,7 @@ for (const {id} of entries) {
 }
 writeFileSync(target+"/catalog.json", JSON.stringify(entries));
 JS
-for app in bill-split recipe-scaler; do
+for app in bill-split recipe-scaler unit-price savings-goal; do
   cp "$dest/player/apps/$app-web.wasm" "$dest/$app.wasm"
 done
 cp "$dest/player/apps/launchpad-web.wasm" "$dest/store/launchpad.wasm"
