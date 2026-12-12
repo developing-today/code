@@ -74,7 +74,10 @@ try {
     await page.setInputFiles("#file", await download.path());
     await output.getByText("3 tbsp oil").waitFor();
     await page.setInputFiles("#file", { name: "bad.json", mimeType: "application/json", buffer: Buffer.from("{}") });
-    await page.locator("#notice").getByText(/unchanged/).waitFor();
+    // The live region itself holds a text node, not a matching child.
+    await page.waitForFunction(() => document.getElementById("notice").textContent.includes("unchanged"));
+    const box = await page.locator("#notice").boundingBox();
+    assert.ok(box && box.width > 0 && box.height > 0, JSON.stringify(box));
     assert.match(await output.innerText(), /3 tbsp oil/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.click('nav a[href="./peers/"]');
