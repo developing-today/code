@@ -830,8 +830,15 @@ impl ResolutionCache {
     /// and returns how many were dropped.
     pub fn invalidate_stale(&mut self, state: &RegistryState) -> usize {
         let before = self.entries.len();
-        self.entries
-            .retain(|entry| self.validate(state, entry).is_ok());
+        // Validity is judged against the borrowed state first, so
+        // the retain pass below borrows nothing but the verdicts.
+        let verdicts: Vec<bool> = self
+            .entries
+            .iter()
+            .map(|entry| self.validate(state, entry).is_ok())
+            .collect();
+        let mut verdicts = verdicts.into_iter();
+        self.entries.retain(|_| verdicts.next() == Some(true));
         before - self.entries.len()
     }
 }
