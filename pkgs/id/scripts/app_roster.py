@@ -203,7 +203,7 @@ def _revision(revision: object) -> str:
 
 def _str_list(value: object, name: str) -> list[str]:
     if not isinstance(value, list) or not all(
-        isinstance(item, str) and item and item == item.strip() and item.isprintable()
+        isinstance(item, str) and item and item == item.strip()
         for item in value
     ):
         raise RosterError(f"expected a list of non-empty strings for {name}")
