@@ -90,6 +90,9 @@ async function exercise() {
   assert.deepEqual(errors,[]);
   assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.tap(".shelf-four");
+  assert.equal(await page.locator(".shelf-card:visible").count(),8);
+  await page.tap(".shelf-four");
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
   assert.ok(await page.locator(".shelf-card:visible").count()>=4);
@@ -236,10 +239,10 @@ async function exercise() {
   await page.tap("#scorebook summary");
   for(const key of "uuu") await press(key);
   assert.equal((await records()).humans,4);
-  await page.tap("#save");
+  await checkpoint("#save");
   await press("x");
   assert.equal((await records()).turns,1);
-  await page.tap("#resume");
+  await checkpoint("#resume");
   assert.equal((await records()).turns,0);
   for(const key of "xdxddxdddx".repeat(3)+"x") await press(key);
   assert.equal((await records()).app_result.outcome,"p1");
@@ -262,6 +265,51 @@ async function exercise() {
   assert.match(await page.textContent("#surface"),/Hand -/);
   assert.deepEqual(errors,[]);
   console.log("Four-seat match, checkpoint, hands, persistent scores, avatars and automatic CPUs OK");
+
+  // Drive the hosted controls with a deterministic board. The companion
+  // Worker tests exercise the database and signed-in session separately.
+  const leagueCalls=[];
+  const rival={name:"Fern",avatar:"owl",id:"u-"+"e".repeat(64)};
+  const viewer="u-"+"a".repeat(64);
+  const league={profile:null,following:[],rows:[{...rival,score:140,rank:1}],best:null,viewer,selfReported:true};
+  await page.route("**/try/league/api?*",async route=>{
+    const req=route.request(), params=new URL(req.url).searchParams;
+    const data=req.postDataJSON();
+    leagueCalls.push([params.get("game"),params.get("difficulty"),data]);
+    if (data?.action==="profile") league.profile={id:viewer,name:data.name,avatar:data.avatar};
+    if (data?.action==="follow") league.following=data.follow?[rival]:[];
+    if (data?.action==="score") league.best=data.score;
+    if (data?.action==="withdraw") Object.assign(league,{best:null,profile:null,following:[]});
+    await route.fulfill({json:league});
+  });
+  await page.route(base+"?app=quarry-four",async route=>{
+    const html=await readFile(dir+"/index.html","utf8");
+    await route.fulfill({contentType:"text/html",body:html.replace("<body>",'<body data-league="1">')});
+  });
+  await open("quarry-four");
+  await page.tap("#scorebook summary");
+  assert.equal(leagueCalls.length,0);
+  const leagueTap=name=>page.getByRole("button",{name,exact:true}).tap();
+  await leagueTap("Public standings");
+  await leagueTap("Publish P1 profile · Quill (frog)");
+  await leagueTap("Publish P1 best · 136");
+  await leagueTap("Follow Fern · eeeeeeee");
+  await leagueTap("Following");
+  await page.getByText(/Following \+ you/).waitFor();
+  await leagueTap("Unfollow Fern · eeeeeeee");
+  page.once("dialog",dialog=>dialog.accept());
+  await leagueTap("Withdraw profile");
+  await page.getByText("No public player profile yet.").waitFor();
+  assert.equal(leagueCalls.length,7);
+  assert.ok(leagueCalls.every(([game,level])=>game==="quarry-four" && level==="2"));
+  assert.deepEqual(leagueCalls.filter(row=>row[2]).map(row=>row[2]),[
+    {action:"profile",name:"Quill",avatar:"frog"},
+    {action:"score",score:136},
+    {action:"follow",id:rival.id,follow:true},
+    {action:"follow",id:rival.id,follow:false},
+    {action:"withdraw"},
+  ]);
+  console.log("Opt-in leaderboard, following and withdrawal UI OK");
 
   // Tap a cell on the illustrated board. The guest must receive the
   // same cursor moves as a keyboard player, without spending a turn.

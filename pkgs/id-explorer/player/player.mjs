@@ -140,7 +140,7 @@ function controls(kind) {
   }
   if (game?.playhouse) {
     $("hint").textContent+=" Before your first move, tap Level to choose difficulty"+
-      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats.");
+      (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
   }
   $("controls").hidden = false;
 }

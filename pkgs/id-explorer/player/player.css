@@ -763,6 +763,7 @@ body:has(#game-dialog[open]) {overflow:hidden}
 }
 [data-focus] :is(#midway, #restart, #deal, #hint, #progress, #copies),
 [data-focus][data-state="ready"] #status,
+[data-focus] .score-turn,
 [data-focus] #controls > details,
 [data-focus]:not([data-midway="loomdeep"]) #line {
   display: none;
