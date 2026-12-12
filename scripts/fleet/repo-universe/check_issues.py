@@ -124,7 +124,8 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
 
     Override and per-repo class/watch values are validated against
     the generator's CLASSES/WATCHES and duplicate override headers
-    or duplicate class/watch keys are rejected (#24104): consumers
+    or duplicate class/watch keys are rejected (#24104), as are
+    duplicate repos: entries (#24140): consumers
     previously copied values verbatim, so a bogus override watch
     silently unwatched a repo, a bogus class became pull-in's
     `universe/<bogus>` mirror label, and a duplicated hand edit was
@@ -133,6 +134,7 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
     """
     overrides: dict[str, dict] = {}
     repos: list[dict] = []
+    seen_repos: set[str] = set()
     section = None
     current: dict | None = None
     override_name: str | None = None
@@ -169,6 +171,15 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
         if section == "repos":
             m = re.match(r"^  - name:\s*(\S+)\s*$", raw)
             if m:
+                # A duplicated repos: entry was silently
+                # double-watched / double-mirrored (#24140); GitHub
+                # names are case-insensitive, so A/B duplicates a/b.
+                if m.group(1).lower() in seen_repos:
+                    raise FetchError(
+                        f"duplicate inventory repo entry: "
+                        f"{m.group(1)!r:.80}"
+                    )
+                seen_repos.add(m.group(1).lower())
                 current = {"name": m.group(1)}
                 repos.append(current)
                 continue

@@ -633,6 +633,16 @@ class InventoryValidationTests24104(unittest.TestCase):
         with self.assertRaises(check_issues.FetchError):
             pull_in.parse_inventory_classes(inv)
 
+    def test_duplicate_repo_entry_rejected(self):
+        # #24140: shared parser, so pull-in never mirrors twice.
+        inv = (
+            "overrides:\n  {}\n"
+            "repos:\n  - name: acme/widgets\n    watch: issues\n"
+            "  - name: acme/widgets\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
 
 if __name__ == "__main__":
     unittest.main()

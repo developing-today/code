@@ -670,6 +670,16 @@ class InventoryValidationTests24104(unittest.TestCase):
                 self._inv(repo_lines="    watch: issues\n    watch: issues\n")
             )
 
+    def test_duplicate_repo_entry_rejected(self):
+        # #24140: duplicate repos: entries double-watched silently.
+        for second in ("acme/widgets", "Acme/Widgets"):
+            inv = self._inv() + (
+                f"  - name: {second}\n"
+                "    class: fork\n    watch: issues\n"
+            )
+            with self.assertRaises(check_issues.FetchError, msg=second):
+                check_issues.parse_inventory(inv)
+
     def test_valid_override_still_wins(self):
         inv = self._inv("  acme/widgets:\n    watch: inventory-only\n")
         self.assertEqual(check_issues.parse_inventory(inv), [])
