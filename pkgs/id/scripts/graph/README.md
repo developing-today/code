@@ -24,7 +24,7 @@ python3 graph.py --store phone get "$a" recovered.json
 
 Transfer packs and requests with your approved file transport. With a configured ID peer, the pack is an ordinary file for `id put <node_id> refs.idpack` and `id get refs.idpack` on the receiving end. Review requests before fulfilling them. The sender includes **all** file descriptors and source hints for each requested hash in that collection. Hashes can disclose what someone has or wants.
 
-- For one transfer use `pack everything.idpack --full`. Without `--full`, the pack has zero source bytes. Use `--hash content/raw-blake3-256.<hex>` to select all file descriptors for one hash. Filtered packs omit links. Send an unfiltered reference pack first to carry annotations.
+- For one transfer use `pack everything.idpack --full`. Without `--full`, the pack has zero source bytes. Use `--hash content/raw-blake3-256.<hex>` to select all file descriptors for one hash. Hash-filtered packs omit links. To carry particular links and annotations, [share selected IDs or paths](#share-selected-ids-or-paths).
 - For an existing hash use `ref HASH LABEL --size BYTES --source LOCATOR`. Repeat `--source` for alternatives. Locators are inert. Supply an independently obtained file with `hydrate HASH PATH`. This fills every local reference after checking byte length and hash.
 - `list` shows current placement. `missing` reads and verifies each unique payload and requests absent or damaged bytes once. Reimporting a reference pack preserves already cached content. A full import stages bytes on disk and checks the complete stream before publishing database rows.
 - The default inline threshold is 4096 bytes. Larger files use a local bucket at `blobs/<digest>`. The threshold applies on write. Zero still permits an empty blob inline. Repacking the same collection on another device preserves IDs. An abandoned bucket file after interruption or a change to inline placement can consume space until removed. Keep the directory private and avoid concurrent maintenance.
@@ -109,7 +109,58 @@ python3 graph.py --store laptop link "$citation" supports "$edge"
 python3 graph.py --store laptop show "$edge"
 ```
 
-Values are JSON strings up to 4096 UTF-8 bytes, booleans or integers from −9007199254740991 to 9007199254740991. Keys are nonblank and up to 128 UTF-8 bytes. For richer values, attach a JSON file and link to its ID. **Reference packs include all properties**, including values and annotation text. Keep private data in a separate collection.
+Values are JSON strings up to 4096 UTF-8 bytes, booleans or integers from −9007199254740991 to 9007199254740991. Keys are nonblank and up to 128 UTF-8 bytes. For richer values, attach a JSON file and link to its ID. **Whole-collection reference packs include all properties**, including values and annotation text. Keep private data in a separate collection.
+
+## Share selected IDs or paths
+
+Use `share` without an output to review every selected descriptor and its **reference pin**. Run the examples above first. This query selects the support link, which connects a citation to a symmetric link. Both links and their endpoints must travel together. Only the confidence assertion is requested. The separate review and category stay behind.
+
+```sh
+pattern='MATCH (a)-[e:cites]->(b), (e)-[s:supports]->(r) RETURN s'
+python3 graph.py --store laptop share --match "$pattern" --key confidence > preview.json
+cat preview.json
+pin=$(python3 -c 'import json; print(json.load(open("preview.json"))["pin"])')
+python3 graph.py --store laptop share --match "$pattern" --key confidence \
+  --expect-pin "$pin" --pack selected.idpack
+```
+
+Review the preview before exporting. Send the pack and communicate its pin through a trusted channel. For a single transfer add `--full`. The same pin identifies the descriptors with or without payloads. It does not authenticate the sender or guarantee payload availability. Each included payload is verified separately. If the selection changes between preview and export, `--expect-pin` stops the export.
+
+| Selection | What travels |
+| --- | --- |
+| `--root ID` (repeatable) | Each selected descriptor, both endpoints of every selected link, and the subject of every selected assertion, recursively |
+| `--match 'MATCH … RETURN e,f'` | Returned IDs and their dependencies. Return every link in a path to keep it intact. Returning only an endpoint excludes neighboring links. |
+| `--aliases` | All file descriptors sharing any selected content hash, including their labels and sources |
+| `--key confidence` (repeatable) | Assertions with these exact keys on selected descriptors, also applied to newly included assertions and aliases |
+| `--properties` | All assertions on the selection, including nested annotations |
+
+Choose either roots or a query. Extra aliases and properties are opt-in. Annotations embedded in a link's note and source labels embedded in a file descriptor always travel with that ID. Keys used in a filter do not automatically travel. Use `--key` to include those assertions. The MATCH row limit applies before ID deduplication. Only variables or their `.id` fields can appear in RETURN. A query with no matches stops before writing a pack or opening a bucket.
+
+To start with search, use the same search and embedding options as `match`. For example, `share --match 'MATCH (a)~[e:related]~(b) RETURN e'` with `--seed e --search 95 --via-property confidence` also includes the matching assertion because the seed is returned. Search ranks, query strings and cached vectors stay local.
+
+### Request just the missing bytes
+
+On the receiving device, keep the reference pack and the generated request. Send a copy of the request to the sender. Use the same selection there and return the reply pack. The last command uses the receiver's original request to check the response.
+
+```sh
+python3 graph.py --store tablet unpack selected.idpack --expect-pin "$pin"
+python3 graph.py --store tablet missing --pack selected.idpack > request.json
+python3 graph.py --store laptop share --match "$pattern" --key confidence \
+  --expect-pin "$pin" --pack reply.idpack --full --requested request.json
+python3 graph.py --store tablet --inline 0 unpack reply.idpack --requested request.json
+```
+
+`missing --pack` checks only hashes in this reference pack, including locally damaged copies. It emits the selection pin, a list of missing hashes and the expected reply pin. If the list is empty, the transfer is complete. Requests can reveal what content a recipient lacks. The sender checks the request against the current selection. The reply includes only selected file descriptors for the requested hashes and one copy of each payload. The receiver rejects extra descriptors, even aliases of the same bytes, and requires a full reply. The older unscoped `missing` and `pack --requested` commands use a different list format.
+
+For a shared directory or S3-compatible bucket, use the same selection and let `pull --full` check the cache. The bucket publisher writes payloads before the reference manifest. A failed upload may leave unreferenced blobs.
+
+```sh
+python3 graph.py --store laptop share --match "$pattern" --key confidence \
+  --expect-pin "$pin" --publish shared-notes --full
+python3 graph.py --store phone pull shared-notes "$pin" --full
+```
+
+Selection uses the existing ID, file hash and property indexes. It shares the graph reader's visit, byte and lookup limits across the dependency walk. A MATCH and optional search each have separate limits. The pack header must fit 8 MiB. Use at most 50,000 roots and 32 explicit keys.
 
 ## Indexed MATCH queries
 
