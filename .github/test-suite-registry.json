@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 12,
+  "uncovered_count": 13,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -286,6 +286,14 @@
       },
       "status": "mapped",
       "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
+    },
+    {
+      "id": "id.gui.study-slint-parity",
+      "paths": ["pkgs/id/examples/roc-slint/tests/study_parity.rs"],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh; cd pkgs/id/examples/roc-slint && cargo test --locked --test study_parity -- --ignored --nocapture",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "The optional Slint presenter is verified by a Fleet dispatch on the task branch; no existing workflow builds this standalone GUI package. Continuous CI qualification is a later decision on #22770, outside this software-renderer slice."
     },
     {
       "id": "id.rust.id-import-atproto.integration",

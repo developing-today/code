@@ -1,0 +1,74 @@
+# Study Cards with Slint's software renderer
+
+This is an optional declarative Slint presenter for the same
+`study-web.wasm` guest used by the browser and the egui/Iced examples. It
+uses the shared `id_roc_web_guest` adapter from `roc-egui`, runs the guest
+in-process through Wasmi, and selects Slint 1.19.1's software renderer.
+Slint, its window backend, and the clipboard crate are isolated to this
+standalone example; the default ID workspace and CLI do not depend on them.
+
+No browser, server, or terminal process participates in the window's
+runtime. The stdio host is used only as the test oracle. The window writes
+nothing implicitly: copy the public deck and private progress separately
+before closing. The deck contains answers; progress can reveal study
+history. Clipboard managers may retain copied text.
+
+## Run
+
+Build the same Study Cards WebAssembly and stdio artifacts, then build and
+launch the optional presenter from the repository root:
+
+```sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh
+cd pkgs/id/examples/roc-slint
+cargo build --locked
+SLINT_BACKEND=winit-software target/debug/id-study-slint \
+  ../../apps/study/web/study-web.wasm \
+  ../../apps/study/examples/si-prefixes.json
+```
+
+Pass a third path to restore matching private progress on startup. The
+presenter accepts a known Study Cards guest and a nonempty deck; it does not
+create a deck or infer schedule state itself.
+
+| Key | Action |
+| --- | --- |
+| N | Select the next due card |
+| R | Reveal or hide its answer |
+| M or K | Mark a revealed due card missed or remembered |
+| D | Advance the explicit practice clock one day |
+| C | Copy the public deck JSON |
+| S | Copy private progress JSON |
+
+The corresponding buttons remain available in the window. Slint's keyboard
+bindings are logical keys; native IME composition, focus restoration after
+resize, assistive technology, target-device behavior, and measured resource
+use are not qualified by this slice.
+
+## Verify
+
+With the pinned Roc/Zig/Binaryen/wasm-tools/Node toolchain available, use the
+same synthetic SI-prefix deck for the browser, stdio, and Slint hosts:
+
+```sh
+set -euo pipefail
+bash pkgs/id/apps/study/verify.sh
+cd pkgs/id/examples/roc-slint
+cargo test --locked
+cargo test --locked --test study_parity -- --ignored --nocapture
+```
+
+The ignored host-parity test is explicit because it needs the compiled
+`study-web.wasm` and `study-stdio` files produced by `verify.sh`. Its oracle
+is the stdio host's exact public deck and private schedule documents after
+select/reveal/miss, save, close, restore, and next-day review. It checks that
+the answer is absent before reveal, redraws are observational, and a duplicate
+callback with an old view revision cannot grade twice. Unit tests also pin the
+revision guard independently.
+
+## Scope
+
+This is the software-rendered Slint comparison slice for
+[#22770](https://github.com/developing-today/code/issues/22770). It does not
+claim accessibility, IME, device support, performance, or promotion over
+the existing egui/Iced presenters. No benchmark or ranking is included.
