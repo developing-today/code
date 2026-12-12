@@ -15,9 +15,9 @@ Each step earns one point and each summit adds five. On success, each unused pit
 
 ## Seed-zero route
 
-Send `xdxdadaadd` one letter per input. The first three pitches use both ropes to finish trail 5 and put two steps on trail 2. Take two steps on trail 4, then finish trail 2. Use the remaining pitches to finish trail 1. The double five on pitch nine costs a pitch with no progress.
+Send `xdxddddaa` one letter per input. The first three pitches use both ropes to finish trail 5 and put two steps on trail 2. Take trail 4, finish trail 2 and take trail 4 again. Choose trails 1 and 3. The double one on pitch nine finishes the third summit.
 
-The result is `summited` with eleven steps, three peaks and two unused pitches for 30 points. Finishing twelve pitches short of the goal gives `nightfall`.
+The result is `summited` with twelve steps, three peaks and three unused pitches for 33 points. Finishing twelve pitches short of the goal gives `nightfall`.
 
 ## Portability
 

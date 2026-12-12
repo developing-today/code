@@ -44,11 +44,11 @@ bit = |tile| match List.get([1, 2, 4, 8, 16, 32, 64, 128, 256], tile - 1) {
     Err(_) => 1
 }
 
-has : U64, U64 -> Bool
-has = |mask, tile| (mask / bit(tile)) % 2 == 1
+marked : U64, U64 -> Bool
+marked = |mask, tile| (mask / bit(tile)) % 2 == 1
 
 value : U64 -> U64
-value = |mask| List.fold(tiles, 0, |n, tile| if has(mask, tile) { n + tile } else { n })
+value = |mask| List.fold(tiles, 0, |n, tile| if marked(mask, tile) { n + tile } else { n })
 
 # Check for a legal subset only when rolling. Descending through
 # the nine tiles bounds the search and prevents reusing a tile.
@@ -56,7 +56,7 @@ possible : U64, U64, U64 -> Bool
 possible = |shut, tile, target|
     if target == 0 { Bool.True }
     else if tile == 0 { Bool.False }
-    else if tile > target or has(shut, tile) { possible(shut, tile - 1, target) }
+    else if tile > target or marked(shut, tile) { possible(shut, tile - 1, target) }
     else if possible(shut, tile - 1, target - tile) { Bool.True }
     else { possible(shut, tile - 1, target) }
 
@@ -95,9 +95,9 @@ update = |m, _pid, key|
     else if m.phase != "in_progress" { m }
     else if key == "a" { { ..m, pos: 1 + (m.pos + 7) % 9 } }
     else if key == "d" { { ..m, pos: 1 + m.pos % 9 } }
-    else if key == "x" and !has(m.shut, m.pos) {
+    else if key == "x" and !marked(m.shut, m.pos) {
         flag = bit(m.pos)
-        picked = if has(m.picked, m.pos) { m.picked - flag } else { m.picked + flag }
+        picked = if marked(m.picked, m.pos) { m.picked - flag } else { m.picked + flag }
         { ..m, picked: picked }
     }
     else if key == "z" { close(m) }
@@ -109,11 +109,11 @@ view = |m| {
     other = if m.right == 0 { "-" } else { m.right.to_str() }
     dice = "Dice ${m.left.to_str()} ${other}     Target ${target.to_str()}"
     panel = List.fold(tiles, "", |s, tile| {
-        ch = if has(m.shut, tile) { "#" } else { tile.to_str() }
+        ch = if marked(m.shut, tile) { "#" } else { tile.to_str() }
         if m.pos == tile { "${s}[${ch}]" } else { "${s} ${ch} " }
     })
     marks = List.fold(tiles, "", |s, tile|
-        if has(m.picked, tile) { "${s} + " } else { "${s} . " }
+        if marked(m.picked, tile) { "${s} + " } else { "${s} . " }
     )
     picked = value(m.picked)
     tip =
@@ -162,7 +162,7 @@ select_set = |m, pos, code|
         m
     } else {
         picked = code - 100
-        legal = List.all(tiles, |tile| !has(m.shut, tile) or !has(picked, tile))
+        legal = List.all(tiles, |tile| !marked(m.shut, tile) or !marked(picked, tile))
         if legal { { ..m, picked: picked, pos: pos } } else { m }
     }
 
@@ -201,8 +201,8 @@ expect {
     final = play({ ..start, shut: 510, left: 1, right: 0 }, "xz")
     final.phase == "won" and value(final.shut) == 45
 }
-box = play(init(0), "aaaxzaaxzdxdddxzdddxddxzaxzddxz")
-expect box.phase == "blocked" and box.turns == 6 and box.left == 2 and box.right == 0
+box = play(init(0), "aaaxzaaxzdxdddxzdddxddxzddxzaxz")
+expect box.phase == "blocked" and box.turns == 6 and box.left == 3 and box.right == 0
 expect value(box.shut) == 44 and Str.contains(records(box), "\"score\":44")
 expect restore(snapshot(box)) == box and play(box, "daxz") == box and update(box, 1, "reset") == init(0)
 expect restore("S110001641164") == init(0) and restore("S110010612") == init(0)

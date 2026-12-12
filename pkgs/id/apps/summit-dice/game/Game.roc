@@ -157,9 +157,9 @@ expect {
     late = play({ ..start, pitches: 11 }, "a")
     late.phase == "nightfall" and score(late) == 1
 }
-summits = play(init(0), "xdxdadaadd")
-expect summits.phase == "summited" and summits.pitches == 10 and summits.climbs == [3, 3, 0, 2, 3, 0]
-expect score(summits) == 30 and restore(snapshot(summits)) == summits
+summits = play(init(0), "xdxddddaa")
+expect summits.phase == "summited" and summits.pitches == 9 and summits.climbs == [3, 3, 1, 2, 3, 0]
+expect score(summits) == 33 and restore(snapshot(summits)) == summits
 expect play(summits, "adx") == summits and update(summits, 1, "reset") == init(0)
 expect restore("${snapshot(summits)}a") == init(0) and restore("M11001?") == init(0)
 expect update(play(init(6101), "a"), 1, "reset") == init(6101)

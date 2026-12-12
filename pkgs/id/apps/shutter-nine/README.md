@@ -20,9 +20,9 @@ Send one letter per input.
 | `aaaxz` | 7 | 8 |
 | `aaxz` | 8 | 7 |
 | `dxdddxz` | 2 and 5 | 10 |
-| `dddxddxz` | 4 and 6 | 9 |
+| `dddxddxz` | 4 and 6 | 3 |
+| `ddxz` | 3 | 9 |
 | `axz` | 9 | 3 |
-| `ddxz` | 3 | 2 |
 
 Only tile 1 remains. The result is `blocked` with 44 points in six turns. Shutting every tile gives `won`.
 

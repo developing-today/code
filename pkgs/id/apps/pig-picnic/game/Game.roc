@@ -148,9 +148,9 @@ expect {
     midway = play(init(0), "xxxxzxxx")
     midway.p1 == 15 and midway.seat == 2 and midway.basket == 13 and restore(snapshot(midway)) == midway
 }
-picnic = play(init(0), "xxxxzxxxzxxxx")
-expect picnic.phase == "p1" and picnic.p1 == 31 and picnic.p2 == 13 and picnic.rolls == 11
-expect Str.contains(records(picnic), "\"score\":31") and restore(snapshot(picnic)) == picnic
+picnic = play(init(0), "xxxxzxxxzxzxxxx")
+expect picnic.phase == "p1" and picnic.p1 == 30 and picnic.p2 == 13 and picnic.rolls == 12
+expect Str.contains(records(picnic), "\"score\":30") and restore(snapshot(picnic)) == picnic
 expect play(picnic, "xz") == picnic and update(picnic, 1, "reset") == init(0)
 expect restore("${snapshot(picnic)}x") == init(0) and restore("P11001z") == init(0)
 expect update(play(init(7145), "xx"), 1, "reset") == init(7145)

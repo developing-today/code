@@ -12,15 +12,17 @@ When your score plus your basket reaches 30, the basket packs automatically and 
 
 ## Seed-zero route
 
-Send `xxxxzxxxzxxxx` one letter at a time.
+Send `xxxxzxxxzxzxxxx` one letter at a time.
 
 | Player | Keys | Rolls | Packed total |
 | --- | --- | --- | --- |
 | P1 | `xxxxz` | 2, 5, 3, 5 | 15 |
 | P2 | `xxxz` | 5, 2, 6 | 13 |
-| P1 | `xxxx` | 4, 4, 5, 3 | 31 |
+| P1 | `xz` | 4 | 19 |
+| P2 | `x` | 1 | 13 |
+| P1 | `xxx` | 2, 5, 4 | 30 |
 
-P1 wins on roll 11. For a quick look at a lost basket, start at seed 2453 and press `x` twice.
+P1 wins on roll 12. For a quick look at a lost basket, start at seed 2453 and press `x` twice.
 
 ## Portability
 
