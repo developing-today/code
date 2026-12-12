@@ -2205,6 +2205,15 @@ export function createRocWasmAppElementClass(
       if (this.#state !== "ready" || !this.#sessionId || !this.#pool.has(this.#sessionId)) {
         return;
       }
+      const target = /** @type {Element | null | undefined} */ (event?.target);
+      if (
+        target &&
+        typeof target.closest === "function" &&
+        target.closest("input, textarea, select, button, [contenteditable='true']")
+      ) {
+        if (this.mode === "embed") event?.stopPropagation?.();
+        return;
+      }
       const encoded = encodeKeyEvent(event);
       if (encoded === null) return;
       event?.preventDefault?.();
