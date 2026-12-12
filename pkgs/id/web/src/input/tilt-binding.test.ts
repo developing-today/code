@@ -60,3 +60,36 @@ it("binds opt-in motion to actions without carrying gestures across lost data or
   expect(actions).toEqual(["right", "left"]);
   provider.stop();
 });
+
+it("keeps fresh lifecycle listeners if a discontinuity subscriber reactivates", async () => {
+  const lifecycle = new Set<() => void>();
+  const motion = new Set<(event: BrowserMotionEvent) => void>();
+  const provider = createBrowserTiltProvider({
+    addMotionListener: (listener) => motion.add(listener),
+    removeMotionListener: (listener) => motion.delete(listener),
+    now: () => 0,
+    permission: async () => "granted",
+    addLifecycleListeners: (stop) => {
+      const listener = () => stop();
+      lifecycle.add(listener);
+      return () => { lifecycle.delete(listener); };
+    },
+  });
+
+  // Like two successive visibility events, each installation has a
+  // separate listener identity, even though it calls the same stop.
+  let resume: ReturnType<typeof provider.activate> | undefined;
+  const unsubscribe = provider.subscribeDiscontinuity(() => {
+    unsubscribe();
+    resume = provider.activate();
+  });
+  await provider.activate();
+  expect(lifecycle.size).toBe(1);
+  provider.stop();
+  expect(await resume).toEqual({ status: "active" });
+  expect(lifecycle.size).toBe(1);
+  expect(motion.size).toBe(1);
+  for (const onDeactivate of [...lifecycle]) onDeactivate();
+  expect(lifecycle.size).toBe(0);
+  expect(motion.size).toBe(0);
+});
