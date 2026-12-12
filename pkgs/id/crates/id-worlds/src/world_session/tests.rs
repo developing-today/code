@@ -411,6 +411,7 @@ mod tests {
                             "form": {
                                 "version": 1,
                                 "form_id": "session-form",
+                                "revision": 4,
                                 "title": "Profile",
                                 "fields": [{"kind":"text","id":"name","label":"Name","required":true,"max_length":32}],
                                 "actions": [
