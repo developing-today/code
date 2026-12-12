@@ -78,9 +78,23 @@ func TestAttachedRestartExitReportsStderrAfterEOF(t *testing.T) {
 	}
 	_ = tr1.Close()
 
-	tr2, err := RestartSupervised(opts)
-	if err != nil {
-		t.Fatalf("restart: %v", err)
+	// Close shuts down the client socket; the supervisor observes EOF and
+	// detaches its server side asynchronously. Under race/shuffle load, the
+	// restart handshake can arrive in that short window and be refused as
+	// already attached. Retry that transient refusal, as other restart tests
+	// do, while keeping the wait bounded so a genuinely attached transport
+	// still fails this test.
+	var tr2 *SupervisedTransport
+	restartDeadline := time.Now().Add(5 * time.Second)
+	for {
+		tr2, err = RestartSupervised(opts)
+		if err == nil {
+			break
+		}
+		if !IsSupervisorRefusal(err) || !strings.Contains(err.Error(), "already attached") || !time.Now().Before(restartDeadline) {
+			t.Fatalf("restart: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	defer func() { _ = tr2.Close() }()
 	if tr2.exited {
