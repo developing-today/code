@@ -61,6 +61,7 @@ const APP_CATALOG = [
   },
   { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
   { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
+  { id: "cloud-cobbler", exampleLine: "stitch", name: "Cloud Cobbler", category: "games", wasm: "./apps/cloud-cobbler-web.wasm", subtitle: "Stitch a temporary bridge across a disappearing gap.", controls: "Enter stitch, east, wait, or reset in the command field; the line control also works on touch screens.", caps: ["layout.self"] },
   { id: "cells", name: "Cells", category: "games", wasm: "./apps/cells-web.wasm", subtitle: "Cellular automata playground.", controls: "Space steps generation; arrows move cursor.", caps: ["layout.self", "time.tick"] },
   { id: "chip8", name: "CHIP-8", category: "games", wasm: "./apps/chip8-web.wasm", subtitle: "Pure Roc CHIP-8 virtual machine.", controls: "Hex keypad 0-9 / A-F; Space steps.", caps: ["layout.self", "time.tick"] },
   { id: "colony", name: "Colony", category: "games", wasm: "./apps/colony-web.wasm", subtitle: "Resource and settlement simulation.", controls: "Use semantic actions or command keys.", caps: ["layout.self", "time.tick"] },
