@@ -20,9 +20,15 @@ This PR takes only Basalt Borough; the remaining seven games stay unchecked on t
 
 The first bounded slice implements room-to-room movement in the pure game reducer: the two rooms on one depth share a corridor, a vertical move is refused with `isolated-room` unless the corresponding stair is present, and only room slots in the three-depth map are accepted. The existing failing-first expect covers the missing-stair case; added expects cover corridor movement and a connected stair. This does **not** yet make Basalt Borough a complete or registered playable app.
 
+## Slice 2 — manual stair work orders and basalt ledger
+
+`OrderStair` creates a bounded-domain work order for `stair_01` or `stair_12`, assigning a monotonically increasing insertion ID and recording numeric priority/readiness. Invalid or duplicate stair orders are refused without changing the links or ledger. `ReadyOrder` marks a pending order ready. Each `Step` advances the manual clock once and completes at most one ready order, selected by lowest numeric priority and then lowest insertion ID. A completed stair costs one basalt block; unready and unaffordable orders do not change links or ledger. Roc expects cover first-insertion ties, priority ordering, one-order-per-step, resource conservation, rejected orders, and unready/unaffordable behavior.
+
+Verification status: implementation is in progress; the pinned Roc baseline dispatch is queued. No passing-test claim is made until the exact Fleet run reaches terminal.
+
 ## Remaining before Basalt Borough is complete
 
-Build stair work orders and the basalt ledger, add the manual clock and deterministic priority queue, implement bounded versioned snapshot/restore and result records, add app metadata plus world/browser/stdio hosts and playability smoke, and register the game in the catalog. The eight-game parent checklist remains open.
+Implement bounded versioned snapshot/restore and complete result records, then add app metadata plus world/browser/stdio hosts and playability smoke, and register the game in the catalog. The eight-game parent checklist remains open.
 
 ## Full game verification target
 

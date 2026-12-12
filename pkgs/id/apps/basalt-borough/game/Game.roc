@@ -279,9 +279,9 @@ order_tie_01 = update(order_tie_12, 1, "{\"kind\":\"OrderStair\",\"stair\":\"sta
 tie_step_1 = update(order_tie_01, 1, "{\"kind\":\"Step\"}")
 tie_step_2 = update(tie_step_1, 1, "{\"kind\":\"Step\"}")
 expect order_tie_12.outcome == "order-queued" and order_tie_01.outcome == "order-queued"
-expect tie_step_1.stair_12 == Bool.True and tie_step_1.stair_01 == Bool.False
+expect tie_step_1.stair_12 == Bool.True and tie_step_1.stair_01 == Bool.False and tie_step_1.clock == 1
 expect tie_step_1.basalt_available == 1 and tie_step_1.basalt_spent == 1 and tie_step_1.basalt_available + tie_step_1.basalt_spent == tie_step_1.basalt_initial
-expect tie_step_2.stair_12 == Bool.True and tie_step_2.stair_01 == Bool.True
+expect tie_step_2.stair_12 == Bool.True and tie_step_2.stair_01 == Bool.True and tie_step_2.clock == 2
 expect tie_step_2.basalt_available == 0 and tie_step_2.basalt_spent == 2 and tie_step_2.basalt_available + tie_step_2.basalt_spent == tie_step_2.basalt_initial
 
 # Numeric priority precedes insertion order: a later low-numbered order runs first.
@@ -295,7 +295,7 @@ unready_order = update(initial, 1, "{\"kind\":\"OrderStair\",\"stair\":\"stair_0
 unready_step = update(unready_order, 1, "{\"kind\":\"Step\"}")
 ready_order = update(unready_step, 1, "{\"kind\":\"ReadyOrder\",\"order_id\":0}")
 ready_step = update(ready_order, 1, "{\"kind\":\"Step\"}")
-expect unready_step.stair_01 == Bool.False and unready_step.basalt_available == 2 and unready_step.basalt_spent == 0
+expect unready_step.stair_01 == Bool.False and unready_step.basalt_available == 2 and unready_step.basalt_spent == 0 and unready_step.clock == 1
 expect ready_step.stair_01 == Bool.True and ready_step.basalt_available + ready_step.basalt_spent == ready_step.basalt_initial
 
 # Invalid stair orders and unaffordable ready orders never change links or ledger.
@@ -304,6 +304,7 @@ no_basalt = { ..initial, basalt_available: 0, basalt_spent: 2 }
 unaffordable_order = update(no_basalt, 1, "{\"kind\":\"OrderStair\",\"stair\":\"stair_01\",\"priority\":1,\"ready\":true}")
 unaffordable_step = update(unaffordable_order, 1, "{\"kind\":\"Step\"}")
 expect rejected_order.outcome == "refused" and List.len(rejected_order.work_orders) == 0
+expect rejected_order.stair_01 == Bool.False and rejected_order.stair_12 == Bool.False
 expect rejected_order.basalt_available == 2 and rejected_order.basalt_spent == 0
 expect unaffordable_step.outcome == "unaffordable" and unaffordable_step.stair_01 == Bool.False
 expect unaffordable_step.basalt_available == 0 and unaffordable_step.basalt_spent == 2 and unaffordable_step.basalt_available + unaffordable_step.basalt_spent == unaffordable_step.basalt_initial
