@@ -404,9 +404,28 @@ describe("server boots from fixtures", () => {
     const missingHtml = await missing.text();
     expect(missingHtml).toContain("Not found");
     expect(missingHtml).toContain("no project with id");
+    // #23455: the 404 renders through the page layout, so it carries
+    // the application stylesheet like a known project page.
+    expect(missingHtml).toContain('<link rel="stylesheet" href="/assets/app.css">');
     const known = await fetch(`http://127.0.0.1:${port}/program/id`);
     expect(known.status).toBe(200);
     expect(await known.text()).toContain("id platform");
+  });
+
+  test("unknown service and item pages are styled 404s; item JSON stays structured (#23518)", async () => {
+    const svc = await fetch(`http://127.0.0.1:${port}/quota/service/nope-no-such-service`);
+    expect(svc.status).toBe(404);
+    const svcHtml = await svc.text();
+    expect(svcHtml).toContain("no SaaS service with id");
+    expect(svcHtml).toContain('<link rel="stylesheet" href="/assets/app.css">');
+    const item = await fetch(`http://127.0.0.1:${port}/item/nope-no-such-item`);
+    expect(item.status).toBe(404);
+    const itemHtml = await item.text();
+    expect(itemHtml).toContain("no board item or roadmap row with subject");
+    expect(itemHtml).toContain('<link rel="stylesheet" href="/assets/app.css">');
+    const itemJson = await fetch(`http://127.0.0.1:${port}/api/item/nope-no-such-item.json`);
+    expect(itemJson.status).toBe(404);
+    expect(itemJson.headers.get("content-type") ?? "").toContain("application/json");
   });
 
   test("item drill-down resolves a board card", async () => {

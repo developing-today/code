@@ -15,6 +15,7 @@ package's front door.
 
 ## Features
 
+- [Portable graph collections](scripts/graph/README.md) — share references or verified files, link objects, query with SPARQL and combine Atlas search with graph filters.
 - **P2P File Sharing**: Store and retrieve files using content-addressed hashes over the Iroh network
 - **Named Tags**: Reference files by human-readable names instead of hashes
 - **Metadata Tags**: Attach arbitrary key-value metadata to files with binary-safe keys/values and structured search syntax
@@ -307,6 +308,8 @@ it is — a valid world capability, minted by the host's admin with
 | `setup`         |                                | Create a native ID: key, recovery codes, genesis        |
 | `peers`         |                                | Discover and list known peers                           |
 | `world`         |                                | Mint invites for, and join, multiplayer worlds          |
+| `join`          |                                | Join a world from one `id://ticket` invitation          |
+| `share`         |                                | Mint a signed-release `id://ticket` for a named world   |
 | `gallery`       |                                | Administer a program gallery directory                  |
 | `registry`      |                                | Browse, search and show worlds in registry lists        |
 | `shell-listing` |                                | Publish, inspect and attest signed shell listings       |

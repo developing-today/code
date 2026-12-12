@@ -1,15 +1,40 @@
 #!/usr/bin/env bash
-# Check the owner-approved main-only automatic CI policy (2026-11-13).
-# Registry venues must remain main or manually runnable; all workflows reject
-# PR-derived triggers and push events other than canonical branches: [main].
+# Check the main-only automatic CI policy (2026-11-13), with the named
+# id-docs app-roster PR guard exception. Other workflows reject PR-derived
+# triggers and push events other than canonical branches: [main].
 # Usage: check-ci-policy-agreement.sh [ROOT] (default: repository root).
 set -euo pipefail
 [[ $# -le 1 ]] || {
   echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
   exit 2
 }
+# Argument contract (#3352): an explicitly empty or option-like ROOT
+# is unaccounted for, not a request for the default root: silently
+# substituting the script's own tree would certify a tree the caller
+# never named (#23734).
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
+  echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
+  printf 'check-ci-policy-agreement: usage error: ROOT must be a non-empty directory path, got: %q\n' "$1" >&2
+  exit 2
+fi
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    printf 'check-ci-policy-agreement: usage error: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
+if [[ ! -d $ROOT ]]; then
+  printf 'check-ci-policy-agreement: usage error: ROOT is not a directory: %q\n' "$ROOT" >&2
+  exit 2
+fi
 POLICY="$ROOT/.github/ci-policy.md"
 WF_DIR="$ROOT/.github/workflows"
 
@@ -807,9 +832,13 @@ push_targets_main() {
 
 # Narrow test seam: exercise the YAML-aware verdict parser directly, without
 # the repository-wide canonical-syntax guard obscuring its result.
-if [[ -n ${CI_POLICY_TEST_PUSH_TARGETS_FILE:-} ]]; then
+# Set-but-empty is a usage error too (#23858): treating it as unset
+# silently falls through to the full repository-wide guard and
+# certifies against that instead of the caller's intended fixture.
+# A non-regular file (directory, FIFO) is likewise exit 2.
+if [[ -n ${CI_POLICY_TEST_PUSH_TARGETS_FILE+set} ]]; then
   [[ -f $CI_POLICY_TEST_PUSH_TARGETS_FILE ]] || {
-    echo "test fixture not found: $CI_POLICY_TEST_PUSH_TARGETS_FILE" >&2
+    printf 'test fixture not found: %q\n' "$CI_POLICY_TEST_PUSH_TARGETS_FILE" >&2
     exit 2
   }
   push_targets_main "$CI_POLICY_TEST_PUSH_TARGETS_FILE"
@@ -836,21 +865,25 @@ waived=0
 declare -A SEEN_WAIVER=()
 
 if [ ! -f "$POLICY" ]; then
-  echo "::error::ci-policy agreement: $POLICY not found"
+  printf '::error::ci-policy agreement: %q not found\n' "$POLICY"
   exit 1
 fi
 
-# Owner ruling 2026-11-13: automatic branch pushes are main-only; PR/tag runs are off.
+# Automatic CI remains main-only except for the named id-docs roster guard:
+# its pull_request trigger is restricted by workflow path filters and enforced
+# again by scripts/docs-check/tests/test_workflows.py.
 for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   [ -f "$wf" ] || continue
   if grep -Eq "^[\"']?on[\"']?:.*[{&*]" "$wf"; then
-    echo "::error::Use explicit block-form triggers, not aliases/flow maps: $wf"
+    printf '::error::Use explicit block-form triggers, not aliases/flow maps: %q\n' "$wf"
     fail=1
   fi
   triggers="$(triggers_of "$wf")"
   if printf '%s\n' "$triggers" | grep -Eq '^(pull_request.*|merge_group)$'; then
-    echo "::error::PR-derived trigger forbidden: $wf"
-    fail=1
+    if [ "$(basename "$wf")" != "id-docs.yml" ] || ! printf '%s\n' "$triggers" | grep -qx pull_request || printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' || ! grep -Fq "'pkgs/id/apps/**/app.toml'" "$wf" || ! grep -Fq "'pkgs/id/book/reference/app-roster.md'" "$wf"; then
+      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs roster guard: %q\n' "$wf"
+      fail=1
+    fi
   fi
   if printf '%s\n' "$triggers" | grep -qx push; then
     # Deliberately accept only canonical branches: [main]. Reject broad branches,
@@ -864,7 +897,7 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
     if [ "$sanctioned" -eq 0 ]; then
       block="$(awk '/^  push:/ {p=1;next} p && /^  [a-z_]+:/ {exit} p && /^[^ #]/ {exit} p {print}' "$wf")"
       if ! printf '%s\n' "$block" | grep -Eq '^    branches: \[main\][[:space:]]*(#.*)?$' || printf '%s\n' "$block" | grep -Eq '^    (tags|tags-ignore|branches-ignore):'; then
-        echo "::error::push must target only branches: [main], without tag filters: $wf"
+        printf '::error::push must target only branches: [main], without tag filters: %q\n' "$wf"
         fail=1
       fi
     fi

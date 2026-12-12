@@ -1,7 +1,12 @@
 package org.developingtoday.id
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.Intent
 import android.graphics.Typeface
+import android.nfc.NdefMessage
+import android.nfc.NfcAdapter
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
@@ -19,6 +24,19 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 
+private sealed interface NdefReadOutcome {
+    data class Candidate(val uriText: String) : NdefReadOutcome
+    data class Validated(val canonicalUri: String) : NdefReadOutcome
+    data object Malformed : NdefReadOutcome
+    data object ParserUnavailable : NdefReadOutcome
+    data class UnsupportedPayload(val reason: NdefUriDecoder.Rejection) : NdefReadOutcome
+    data object ReaderUnavailable : NdefReadOutcome
+    data object Denied : NdefReadOutcome
+    data object Canceled : NdefReadOutcome
+    data object Offline : NdefReadOutcome
+    data object Ready : NdefReadOutcome
+}
+
 /** Native shell for an explicit, foreground-only remote-drive session. */
 class MainActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -27,6 +45,10 @@ class MainActivity : Activity() {
     private var poller: Runnable? = null
     private var statusView: TextView? = null
     private var surfaceView: TextView? = null
+    private var ndefStatusView: TextView? = null
+    private var nfcAdapter: NfcAdapter? = null
+    private var foregroundDispatchEnabled = false
+    private var ndefOutcome: NdefReadOutcome = NdefReadOutcome.ReaderUnavailable
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +70,11 @@ class MainActivity : Activity() {
         }
         statusView = status
         surfaceView = surface
+        ndefStatusView = TextView(this).apply {
+            text = "NFC reader unavailable"
+            contentDescription = "NDEF reader status"
+        }
+        nfcAdapter = NfcAdapter.getDefaultAdapter(this)
         // Touch relay (#1831 slices S3c and S3d): every raw touch
         // sample on the live surface is mapped from device pixels to
         // the surface cell under the finger (the text layout's line is
@@ -171,6 +198,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
             addView(status, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(ndefStatusView, LinearLayout.LayoutParams(-1, -2))
             addView(address, LinearLayout.LayoutParams(-1, -2))
             addView(world, LinearLayout.LayoutParams(-1, -2))
             addView(capability, LinearLayout.LayoutParams(-1, -2))
@@ -193,6 +221,118 @@ class MainActivity : Activity() {
             bridge = NativeBridge()
         } catch (error: UnsatisfiedLinkError) {
             status.text = "Native transport unavailable: ${error.message.orEmpty()}"
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNdefIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val adapter = nfcAdapter
+        when {
+            adapter == null -> showNdefOutcome(NdefReadOutcome.ReaderUnavailable)
+            !adapter.isEnabled -> showNdefOutcome(NdefReadOutcome.Offline)
+            else -> {
+                try {
+                    adapter.enableForegroundDispatch(this, ndefDispatchPendingIntent(), ndefIntentFilters(), null)
+                    foregroundDispatchEnabled = true
+                    showNdefOutcome(NdefReadOutcome.Ready)
+                } catch (_: SecurityException) {
+                    showNdefOutcome(NdefReadOutcome.Denied)
+                } catch (_: IllegalStateException) {
+                    showNdefOutcome(NdefReadOutcome.Canceled)
+                } catch (_: UnsupportedOperationException) {
+                    showNdefOutcome(NdefReadOutcome.ReaderUnavailable)
+                }
+            }
+        }
+        // Process an NFC launch only after reader state has been initialized,
+        // so the ready state cannot overwrite its typed result.
+        handleNdefIntent(intent)
+    }
+
+    override fun onPause() {
+        if (foregroundDispatchEnabled) {
+            nfcAdapter?.disableForegroundDispatch(this)
+            foregroundDispatchEnabled = false
+            if (ndefOutcome == NdefReadOutcome.Ready) showNdefOutcome(NdefReadOutcome.Canceled)
+        }
+        super.onPause()
+    }
+
+    private fun ndefDispatchPendingIntent(): PendingIntent {
+        val dispatch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            dispatch,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+        )
+    }
+
+    private fun ndefIntentFilters(): Array<android.content.IntentFilter> = arrayOf(
+        android.content.IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED).apply {
+            addDataScheme("id")
+        },
+    )
+
+    private fun handleNdefIntent(scanIntent: Intent) {
+        if (scanIntent.action != NfcAdapter.ACTION_NDEF_DISCOVERED) return
+        val messages = ndefMessages(scanIntent)
+        if (messages == null) {
+            showNdefOutcome(NdefReadOutcome.UnsupportedPayload(NdefUriDecoder.Rejection.NO_RECORD))
+            setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
+        val records = messages.records.map { record ->
+            NdefUriDecoder.Record(record.tnf, record.type, record.payload)
+        }
+        when (val decoded = NdefUriDecoder.decode(records)) {
+            is NdefUriDecoder.Candidate -> showNdefOutcome(validateNdefCandidate(decoded.uriText()))
+            is NdefUriDecoder.Rejected -> showNdefOutcome(NdefReadOutcome.UnsupportedPayload(decoded.reason()))
+        }
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    private fun validateNdefCandidate(candidate: String): NdefReadOutcome {
+        val native = bridge ?: return NdefReadOutcome.ParserUnavailable
+        return try {
+            native.nativeValidateIdUri(candidate)?.let(NdefReadOutcome::Validated)
+                ?: NdefReadOutcome.Malformed
+        } catch (_: UnsatisfiedLinkError) {
+            NdefReadOutcome.ParserUnavailable
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun ndefMessages(scanIntent: Intent): NdefMessage? {
+        val rawMessages = scanIntent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES) ?: return null
+        if (rawMessages.size != 1) return null
+        return rawMessages.single() as? NdefMessage
+    }
+
+    private fun showNdefOutcome(outcome: NdefReadOutcome) {
+        ndefOutcome = outcome
+        ndefStatusView?.text = when (outcome) {
+            is NdefReadOutcome.Candidate -> "NDEF ID candidate ready (not opened)"
+            is NdefReadOutcome.Validated -> "Valid ID URI candidate (not opened): ${outcome.canonicalUri}"
+            NdefReadOutcome.Malformed -> "Malformed ID URI candidate"
+            NdefReadOutcome.ParserUnavailable -> "ID URI parser unavailable; candidate not opened"
+            is NdefReadOutcome.UnsupportedPayload -> "Unsupported NDEF payload: ${outcome.reason.name}"
+            NdefReadOutcome.ReaderUnavailable -> "NFC reader unavailable"
+            NdefReadOutcome.Denied -> "NFC reader access denied"
+            NdefReadOutcome.Canceled -> "NFC scan canceled"
+            NdefReadOutcome.Offline -> "NFC reader offline"
+            NdefReadOutcome.Ready -> "Ready to scan one NDEF ID record"
         }
     }
 

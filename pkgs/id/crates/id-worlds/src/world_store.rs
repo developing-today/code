@@ -80,6 +80,29 @@ pub const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
 /// enough to cut syncs per input by ~64x where sync latency binds.
 pub const JOURNAL_ACK_BATCH_SIZE: u64 = 64;
 
+/// One materialization of a pinned journal snapshot source: reads the
+/// pinned inode at an explicit position, so concurrent readers of cloned
+/// sources never share a file offset (#24004).
+struct PinnedSnapshotReader {
+    file: Arc<File>,
+    position: u64,
+}
+
+impl Read for PinnedSnapshotReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        #[cfg(unix)]
+        let read = std::os::unix::fs::FileExt::read_at(&*self.file, buf, self.position)?;
+        #[cfg(not(unix))]
+        let read = {
+            let mut file = self.file.try_clone()?;
+            file.seek(SeekFrom::Start(self.position))?;
+            file.read(buf)?
+        };
+        self.position += read as u64;
+        Ok(read)
+    }
+}
+
 /// Append-only JSON-lines journal, synced per its [`JournalAckMode`]
 /// (fsynced per append in the default mode).
 #[derive(Debug)]
@@ -206,6 +229,12 @@ struct JournalPartition {
     version: u32,
     world_id: String,
     jurisdiction: String,
+}
+
+#[derive(serde::Deserialize)]
+struct JournalHeader {
+    entry: String,
+    version: u32,
 }
 
 /// Nearest ancestor of `parent` that already exists (#16131). Snapshotted
@@ -335,6 +364,7 @@ impl FileJournal {
             MAX_JOURNAL_BYTES,
             JournalAckMode::Sync,
             None,
+            crate::world::MAX_JOURNAL_VERSION,
         )
     }
 
@@ -349,7 +379,14 @@ impl FileJournal {
         world_id: &str,
         max_bytes: u64,
     ) -> Result<(Self, Vec<JournalEntry>)> {
-        Self::open_impl(path, world_id, max_bytes, JournalAckMode::Sync, None)
+        Self::open_impl(
+            path,
+            world_id,
+            max_bytes,
+            JournalAckMode::Sync,
+            None,
+            crate::world::MAX_JOURNAL_VERSION,
+        )
     }
 
     /// Open (or create) a journal running the given acknowledgement
@@ -362,7 +399,14 @@ impl FileJournal {
         world_id: &str,
         ack_mode: JournalAckMode,
     ) -> Result<(Self, Vec<JournalEntry>)> {
-        Self::open_impl(path, world_id, MAX_JOURNAL_BYTES, ack_mode, None)
+        Self::open_impl(
+            path,
+            world_id,
+            MAX_JOURNAL_BYTES,
+            ack_mode,
+            None,
+            crate::world::MAX_JOURNAL_VERSION,
+        )
     }
 
     /// Open a journal with an immutable, explicitly supplied jurisdiction.
@@ -396,6 +440,7 @@ impl FileJournal {
             MAX_JOURNAL_BYTES,
             ack_mode,
             Some(jurisdiction),
+            crate::world::MAX_JOURNAL_VERSION,
         )
     }
 
@@ -405,6 +450,7 @@ impl FileJournal {
         max_bytes: u64,
         ack_mode: JournalAckMode,
         jurisdiction: Option<&str>,
+        max_supported_version: u32,
     ) -> Result<(Self, Vec<JournalEntry>)> {
         let parent = path
             .parent()
@@ -444,6 +490,7 @@ impl FileJournal {
             .open(path)
             .with_context(|| format!("open world journal {}", path.display()))?;
 
+        Self::check_header_version(&mut file, max_supported_version)?;
         let (mut entries, good_len, torn) = {
             let mut reader = BufReader::new(&file);
             Self::scan_entries(&mut reader, path)?
@@ -527,6 +574,34 @@ impl FileJournal {
         self.version = new_version;
         Ok(())
     }
+    /// Check the `Created` header before decoding any journal entry. Older
+    /// binaries must reject a newer format at this boundary; otherwise an
+    /// entry variant unknown to that binary can fail during deserialization
+    /// before restore gets a chance to check the version.
+    fn check_header_version(file: &mut File, max_supported_version: u32) -> Result<()> {
+        file.seek(SeekFrom::Start(0))?;
+        let header = {
+            let mut reader = BufReader::new(&*file);
+            let mut line = Vec::new();
+            if reader.read_until(b'\n', &mut line)? == 0 {
+                None
+            } else {
+                serde_json::from_slice::<JournalHeader>(&line)
+                    .ok()
+                    .filter(|header| header.entry == "created")
+            }
+        };
+        file.seek(SeekFrom::Start(0))?;
+        if let Some(header) = header {
+            ensure!(
+                (JOURNAL_VERSION..=max_supported_version).contains(&header.version),
+                "unsupported world journal version {}",
+                header.version
+            );
+        }
+        Ok(())
+    }
+
     /// Scan journal entries from `reader` (the recovery half of
     /// [`FileJournal::open`], split out so tests can drive it with
     /// bounded readers). Returns the entries, the byte length of the
@@ -782,16 +857,25 @@ impl WorldJournal for FileJournal {
         // Open a separate descriptor while the actor still owns the journal.
         // It pins the current inode across compaction, and the captured length
         // excludes appends that happen after the actor returns to its loop.
+        // The source is re-openable: every materialization reads the pinned
+        // inode from its own position, so a reset source cloned to several
+        // subscribers is read independently by each of them (#24004).
         let file = File::open(&self.path)
             .with_context(|| format!("open world journal snapshot {}", self.path.display()))?;
         let byte_len = file
             .metadata()
             .with_context(|| format!("stat world journal snapshot {}", self.path.display()))?
             .len();
-        Ok(crate::world::JournalSnapshotSource::from_reader(
+        let file = Arc::new(file);
+        Ok(crate::world::JournalSnapshotSource::from_opener(
             self.version,
             byte_len,
-            file,
+            move || {
+                Ok(Box::new(PinnedSnapshotReader {
+                    file: Arc::clone(&file),
+                    position: 0,
+                }) as Box<dyn Read + Send>)
+            },
         ))
     }
 
@@ -862,15 +946,19 @@ impl WorldJournal for FileJournal {
                 .open(&tmp)
                 .with_context(|| format!("create {}", tmp.display()))?;
             file.set_len(0)?;
-            let mut encoded = Vec::new();
-            for entry in entries {
-                serde_json::to_writer(&mut encoded, entry).context("encode journal entry")?;
-                encoded.push(b'\n');
+            // Stream the replacement into a fixed-size writer. Flush before
+            // file sync so the rename can never expose unflushed JSON lines.
+            {
+                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
+                for entry in entries {
+                    serde_json::to_writer(&mut writer, entry).context("encode journal entry")?;
+                    writer.write_all(b"\n").context("write journal newline")?;
+                }
+                writer.flush().context("flush compacted journal")?;
             }
-            file.write_all(&encoded)
-                .context("write compacted journal")?;
+            let compacted_bytes = file.metadata().context("stat compacted journal")?.len();
             file.sync_all().context("sync compacted journal")?;
-            Ok((file, encoded.len() as u64))
+            Ok((file, compacted_bytes))
         })();
         let (file, compacted_bytes) = match built {
             Ok(pair) => pair,
@@ -3391,6 +3479,46 @@ mod tests {
         );
     }
 
+    #[test]
+    fn older_reader_refuses_new_header_before_decoding_or_mutating_journal() {
+        // Oracle: an older reader's supported-version ceiling rejects the v2
+        // header before decoding either a real ExecutionProfile entry or the
+        // following malformed payload; the file remains byte-for-byte
+        // unchanged. This drives FileJournal's actual open path with the old
+        // reader's v1 ceiling.
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let mut bytes = journal_line(&JournalEntry::Created {
+            world_id: "w".to_owned(),
+            version: crate::world::JOURNAL_VERSION_EXECUTION_PROFILE,
+        });
+        bytes.extend(journal_line(&JournalEntry::ExecutionProfile {
+            profile: crate::world_limits::WorldExecutionProfile {
+                wasm_fuel: Some(7),
+                ..Default::default()
+            },
+        }));
+        bytes.extend_from_slice(
+            b"{\"entry\":\"execution_profile\",\"profile\":\"not-an-object\"}\n",
+        );
+        std::fs::write(&path, &bytes).unwrap();
+
+        let error = FileJournal::open_impl(
+            &path,
+            "w",
+            MAX_JOURNAL_BYTES,
+            JournalAckMode::Sync,
+            None,
+            JOURNAL_VERSION,
+        )
+        .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("unsupported world journal version 2"),
+            "the header refusal must win over entry decoding: {error:#}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+
     // #8239: a batch containing an entry that needs a header version bump
     // falls back to the per-entry path, whose bump semantics are unchanged.
     #[test]
@@ -4023,7 +4151,8 @@ mod tests {
             second_updates.recv().await.unwrap(),
         ] {
             match update {
-                crate::world::ReplicationUpdate::Reset(snapshot) => {
+                crate::world::ReplicationUpdate::Reset(source) => {
+                    let snapshot = source.read().unwrap();
                     assert_eq!(
                         snapshot.header_version,
                         crate::world::JOURNAL_VERSION_APPEND_STAMP

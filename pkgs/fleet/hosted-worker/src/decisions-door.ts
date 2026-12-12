@@ -644,7 +644,10 @@ export function validateStoredDecisionSet(
       if (q.order !== undefined && (typeof q.order !== "number" || !Number.isFinite(q.order))) {
         return { ok: false, error: `${qAt} order must be a number` };
       }
-      if (q.currentVersion !== undefined && (typeof q.currentVersion !== "number" || !Number.isFinite(q.currentVersion))) {
+      if (
+        q.currentVersion !== undefined &&
+        (typeof q.currentVersion !== "number" || !Number.isFinite(q.currentVersion))
+      ) {
         return { ok: false, error: `${qAt} currentVersion must be a number` };
       }
       if (q.tags !== undefined && !parseTagList(q.tags)) {
@@ -1305,12 +1308,43 @@ export async function handleDecisionsRetire(req: Request, _ctx: CallerContext, d
   return json({ route: DECISIONS_ROUTE_NAME, setId, retired: true, retiredAt: now });
 }
 
+/** One part descriptor of a chunked (parted) import: a set too
+ * large for the Worker's request-body limit is landed in slices,
+ * each slice a full header + a subset of the set's items, carried
+ * in a `{record, part}` envelope. Parts are order-independent by
+ * design: a part is just a create (for an unknown setId) or a
+ * merge-append (for a known one), so any arrival order converges
+ * to the same stored record; `final` marks the part whose arrival
+ * completes the import for reporting purposes — the set.imported
+ * event and the definitions publish happen only on that part. */
+export interface DecisionImportPart {
+  index: number;
+  of: number;
+  final: boolean;
+}
+
+function parseImportPart(raw: unknown): { ok: true; value: DecisionImportPart } | { ok: false; error: string } {
+  if (!isPlainObject(raw)) return { ok: false, error: "import part must be an object {index, of, final}" };
+  const { index, of, final } = raw;
+  if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
+    return { ok: false, error: "import part.index must be a 0-based integer" };
+  }
+  if (typeof of !== "number" || !Number.isInteger(of) || of < 1) {
+    return { ok: false, error: "import part.of must be a positive integer" };
+  }
+  if (index >= of) return { ok: false, error: "import part.index must be less than part.of" };
+  if (typeof final !== "boolean") return { ok: false, error: "import part.final must be a boolean" };
+  return { ok: true, value: { index, of, final } };
+}
+
 /** POST /v1/decisions/import — the full-record import (migration
  * decision 2a, refined 2026-12-10 against the live stores). The
  * body is one StoredDecisionSet record (the laptop store's set
- * shape), bare or in a `{decisionSet}` envelope. A malformed
- * record is refused 400 before anything is stored; content
- * divergence is never refused — it is merged or reported:
+ * shape), bare or in a `{decisionSet}` envelope — or, for a set
+ * too large for the request-body limit, one slice of it in a
+ * `{record, part}` envelope (see DecisionImportPart above). A
+ * malformed record is refused 400 before anything is stored;
+ * content divergence is never refused — it is merged or reported:
  *
  * - No set at the door with this setId: the record is stored
  *   VERBATIM (result "imported") — its own token (existing page
@@ -1336,12 +1370,45 @@ export async function handleDecisionsRetire(req: Request, _ctx: CallerContext, d
  * Each import that stores or merges a record appends a
  * set.imported event carrying the stored record's content hash
  * and counts (merges add their resolutionsCopied/conflicts
- * counts) — never the token. */
+ * counts) — never the token.
+ *
+ * Parted imports (the `{record, part}` envelope) differ from the
+ * unparted rules above in exactly the ways landing a set in
+ * slices requires, and nowhere else:
+ * - A part for an unknown setId creates the record verbatim
+ *   from that part's header fields + items (in the normal flow
+ *   that is part 0; order-independence means whichever part
+ *   arrives first creates it, with its own header).
+ * - A part for an existing setId — including one created by an
+ *   earlier part of the same import — is a MERGE-APPEND: items
+ *   whose ledgerId is absent are appended verbatim (questions
+ *   and resolutions included); items already present get the
+ *   resolution-merge treatment above. The stored record's
+ *   header fields are never changed by a later part.
+ * - The set.imported event and the definitions publish happen
+ *   ONLY on the part marked final:true (an unparted import is
+ *   its own final, as before). A non-final part answers result
+ *   "part" (with a `created` flag when it created the record)
+ *   and records no event; the final part's answer reports the
+ *   whole-set totals as stored after its merge. */
 export async function handleDecisionsImport(req: Request, _ctx: CallerContext, deps: AuthDeps): Promise<Response> {
   const store = requireStore(deps);
   const body = await readJsonBody(req);
   const envelope = isPlainObject(body) ? body : {};
-  const candidate = envelope.decisionSet !== undefined ? envelope.decisionSet : body;
+  let candidate: unknown = body;
+  let part: DecisionImportPart | undefined;
+  if ("record" in envelope || "part" in envelope) {
+    candidate = envelope.record;
+    if (envelope.part !== undefined) {
+      const pv = parseImportPart(envelope.part);
+      if (!pv.ok) {
+        throw new FailClosed(400, "decision_set_import_invalid", pv.error);
+      }
+      part = pv.value;
+    }
+  } else if (envelope.decisionSet !== undefined) {
+    candidate = envelope.decisionSet;
+  }
   const v = validateStoredDecisionSet(candidate);
   if (!v.ok) {
     throw new FailClosed(400, "decision_set_import_invalid", v.error);
@@ -1352,14 +1419,142 @@ export async function handleDecisionsImport(req: Request, _ctx: CallerContext, d
   if (!existing) {
     await store.putSet(incoming);
     const counts = setCounts(incoming);
+    if (part && !part.final) {
+      return json(
+        {
+          route: DECISIONS_ROUTE_NAME,
+          setId: incoming.setId,
+          result: "part",
+          created: true,
+          part,
+          itemsAppended: incoming.items.length,
+          resolutionsCopied: 0,
+          conflicts: [],
+          ...counts,
+        },
+        200,
+      );
+    }
     await store.appendEvent({
       setId: incoming.setId,
       kind: "set.imported",
       at: now,
-      record: { route: DECISIONS_ROUTE_NAME, contentHash: await contentHashHex(incoming), ...counts },
+      record: {
+        route: DECISIONS_ROUTE_NAME,
+        ...(part ? { parted: true, part } : {}),
+        contentHash: await contentHashHex(incoming),
+        ...counts,
+      },
     });
     await publishDefinitions(deps.decisionEvents, store, incoming, now);
-    return json({ route: DECISIONS_ROUTE_NAME, setId: incoming.setId, result: "imported", ...counts }, 201);
+    return json(
+      {
+        route: DECISIONS_ROUTE_NAME,
+        setId: incoming.setId,
+        result: "imported",
+        ...(part ? { created: true, part } : {}),
+        ...counts,
+      },
+      201,
+    );
+  }
+  if (part) {
+    // Merge-append (parted imports only; the unparted path below
+    // keeps its resolution-only merge exactly as before). Parts
+    // are order-independent by design: each part is judged
+    // against whatever the door already holds, so a later part
+    // is just another merge-append.
+    const merged = cloneSet(existing);
+    const doorItems = new Map<string, DecisionItem>();
+    for (const item of merged.items) doorItems.set(item.ledgerId, item);
+    let itemsAppended = 0;
+    let partResolutionsCopied = 0;
+    const partConflicts: { ledgerId: string; qid: string }[] = [];
+    for (const item of incoming.items) {
+      const doorItem = doorItems.get(item.ledgerId);
+      if (!doorItem) {
+        const appended = JSON.parse(JSON.stringify(item)) as DecisionItem;
+        merged.items.push(appended);
+        doorItems.set(appended.ledgerId, appended);
+        itemsAppended++;
+        continue;
+      }
+      const doorQuestions = new Map<string, DecisionQuestion>();
+      for (const q of doorItem.questions) doorQuestions.set(q.qid, q);
+      for (const q of item.questions) {
+        if (!q.resolution) continue;
+        const doorQuestion = doorQuestions.get(q.qid);
+        if (!doorQuestion) {
+          partConflicts.push({ ledgerId: item.ledgerId, qid: q.qid });
+          continue;
+        }
+        if (!doorQuestion.resolution) {
+          doorQuestion.resolution = q.resolution;
+          partResolutionsCopied++;
+          continue;
+        }
+        if (canonicalJson(doorQuestion.resolution) !== canonicalJson(q.resolution)) {
+          partConflicts.push({ ledgerId: item.ledgerId, qid: q.qid });
+        }
+      }
+    }
+    const changed = itemsAppended > 0 || partResolutionsCopied > 0;
+    if (changed) await store.putSet(merged);
+    const counts = setCounts(merged);
+    if (!part.final) {
+      return json({
+        route: DECISIONS_ROUTE_NAME,
+        setId: merged.setId,
+        result: "part",
+        created: false,
+        part,
+        itemsAppended,
+        resolutionsCopied: partResolutionsCopied,
+        conflicts: partConflicts,
+        ...counts,
+      });
+    }
+    if (!changed && partConflicts.length === 0) {
+      return json({
+        route: DECISIONS_ROUTE_NAME,
+        setId: merged.setId,
+        result: "exists",
+        created: false,
+        part,
+        itemsAppended,
+        resolutionsCopied: partResolutionsCopied,
+        conflicts: partConflicts,
+        ...counts,
+      });
+    }
+    if (changed) await publishDefinitions(deps.decisionEvents, store, merged, now);
+    await store.appendEvent({
+      setId: merged.setId,
+      kind: "set.imported",
+      at: now,
+      record: {
+        route: DECISIONS_ROUTE_NAME,
+        parted: true,
+        part,
+        merged: true,
+        itemsAppended,
+        resolutionsCopied: partResolutionsCopied,
+        conflicts: partConflicts.length,
+        contentHash: await contentHashHex(merged),
+        ...counts,
+      },
+    });
+    return json({
+      route: DECISIONS_ROUTE_NAME,
+      setId: merged.setId,
+      result: "merged",
+      created: false,
+      part,
+      itemsAppended,
+      resolutionsCopied: partResolutionsCopied,
+      conflicts: partConflicts,
+      ...counts,
+    });
   }
   if (canonicalJson(existing) === canonicalJson(incoming)) {
     return json({ route: DECISIONS_ROUTE_NAME, setId: incoming.setId, result: "exists", ...setCounts(existing) });

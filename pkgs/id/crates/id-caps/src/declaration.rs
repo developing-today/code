@@ -15,10 +15,9 @@
 //! built-in and a runtime-filed provider are indistinguishable downstream
 //! of admission.
 //!
-//! The two open questions routed to parent #5686 (key-rotation semantics;
-//! federation-scope admission) are NOT answered here: the record's
-//! conservative default holds — a rotated key is a new provider identity
-//! that must be admitted from `excluded` like any other.
+//! Key rotation remains the #5898 conservative default: a rotated key is
+//! a new provider identity with no inherited admission or grants. A
+//! federation intent must be enabled and admitted locally by each registry.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -638,6 +637,8 @@ pub enum DeclarationRefusal {
     /// The record exists but is in the wrong lifecycle state for the
     /// requested transition (D6).
     WrongLifecycleState,
+    /// A federation-scoped declaration was not enabled by this registry's local policy.
+    FederationScopeNotConfigured,
 }
 
 impl DeclarationRefusal {
@@ -655,6 +656,7 @@ impl DeclarationRefusal {
             Self::ExpiredManifest => "declaration.expired",
             Self::UnknownManifest => "declaration.unknown_manifest",
             Self::WrongLifecycleState => "declaration.wrong_lifecycle_state",
+            Self::FederationScopeNotConfigured => "declaration.federation_scope_not_configured",
         }
     }
 }
@@ -666,6 +668,39 @@ impl std::fmt::Display for DeclarationRefusal {
 }
 
 impl std::error::Error for DeclarationRefusal {}
+
+/// Why an opt-in heartbeat activation or update was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeartbeatRefusal {
+    /// A normal lifecycle check failed.
+    Lifecycle(DeclarationRefusal),
+    /// This declaration has no active, nonzero heartbeat interval.
+    NotTracked,
+    /// The supplied monotonic registry clock moved backwards.
+    ClockRegressed,
+    /// The heartbeat interval or the absolute manifest lifetime ended.
+    Expired,
+}
+
+impl From<DeclarationRefusal> for HeartbeatRefusal {
+    fn from(value: DeclarationRefusal) -> Self {
+        Self::Lifecycle(value)
+    }
+}
+
+impl std::fmt::Display for HeartbeatRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let code = match self {
+            Self::Lifecycle(refusal) => refusal.code(),
+            Self::NotTracked => "declaration.heartbeat_not_tracked",
+            Self::ClockRegressed => "declaration.heartbeat_clock_regressed",
+            Self::Expired => "declaration.heartbeat_expired",
+        };
+        formatter.write_str(code)
+    }
+}
+
+impl std::error::Error for HeartbeatRefusal {}
 
 /// The D6 lifecycle: filed → admitted → live → suspended → superseded /
 /// stale → tombstoned. Availability is dynamic state held outside the
@@ -769,6 +804,10 @@ pub struct DeclarationRegistry {
     records: BTreeMap<String, FiledRecord>,
     name_owner: HashMap<String, ProviderIdentity>,
     highest: HashMap<(ProviderIdentity, String), (u64, u64)>,
+    highest_live: HashMap<(ProviderIdentity, String, u64), u64>,
+    heartbeat_at: HashMap<String, u64>,
+    sessions: HashMap<String, String>,
+    federation_scopes: BTreeSet<String>,
 }
 
 impl DeclarationRegistry {
@@ -776,6 +815,20 @@ impl DeclarationRegistry {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enable local admission for one federation intent. This policy is
+    /// stored on this registry only; it does not follow a filed manifest.
+    pub fn allow_federation_scope(
+        &mut self,
+        intent: impl Into<String>,
+    ) -> Result<(), DeclarationRefusal> {
+        let intent = intent.into();
+        if intent.trim().is_empty() {
+            return Err(DeclarationRefusal::ProhibitedContent);
+        }
+        self.federation_scopes.insert(intent);
+        Ok(())
     }
 
     /// Load the compile-time catalog as host-attested declarations
@@ -883,6 +936,11 @@ impl DeclarationRegistry {
         if record.state != LifecycleState::Filed {
             return Err(DeclarationRefusal::WrongLifecycleState);
         }
+        if let DeclarationScope::Federation(intent) = &record.declaration.scope {
+            if !self.federation_scopes.contains(intent) {
+                return Err(DeclarationRefusal::FederationScopeNotConfigured);
+            }
+        }
         let admission = AdmissionRecord {
             manifest_digest: digest.to_owned(),
             admitted_by: admitted_by.to_owned(),
@@ -896,9 +954,10 @@ impl DeclarationRegistry {
 
     /// Move an admitted declaration live (D6). Going live supersedes
     /// every lower `manifest_version` of the same (provider, instance,
-    /// epoch) that is admitted or live (D5: the discovery view updates
+    /// epoch) that is admitted, live, or suspended (D5: the discovery view updates
     /// atomically to the new version; superseded versions stay
-    /// fetchable by digest, I4).
+    /// fetchable by digest, I4). A delayed admission cannot publish a version
+    /// below one already activated in this epoch, even after withdrawal.
     pub fn mark_live(&mut self, digest: &str) -> Result<(), DeclarationRefusal> {
         let (provider, instance, epoch, version) = {
             let record = self
@@ -915,6 +974,10 @@ impl DeclarationRegistry {
                 record.declaration.manifest_version,
             )
         };
+        let live_key = (provider, instance.clone(), epoch);
+        if self.highest_live.get(&live_key).is_some_and(|last| version < *last) {
+            return Err(DeclarationRefusal::RollbackVersion);
+        }
         for record in self.records.values_mut() {
             let d = &record.declaration;
             if d.provider == provider
@@ -923,7 +986,7 @@ impl DeclarationRegistry {
                 && d.manifest_version < version
                 && matches!(
                     record.state,
-                    LifecycleState::Admitted | LifecycleState::Live
+                    LifecycleState::Admitted | LifecycleState::Live | LifecycleState::Suspended
                 )
             {
                 record.state = LifecycleState::Superseded;
@@ -934,7 +997,103 @@ impl DeclarationRegistry {
             .get_mut(digest)
             .ok_or(DeclarationRefusal::UnknownManifest)?;
         record.state = LifecycleState::Live;
+        self.highest_live.insert(live_key, version);
         Ok(())
+    }
+
+    /// Activate a heartbeat declaration and start tracking its interval.
+    ///
+    /// The host supplies trusted, nondecreasing registry time. It is
+    /// responsible for authenticating any later heartbeat before calling
+    /// `refresh_verified_heartbeat`; this is not an authorization API.
+    pub fn mark_live_with_heartbeat_at(
+        &mut self,
+        digest: &str,
+        now: u64,
+    ) -> Result<(), HeartbeatRefusal> {
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
+        let TtlClass::Heartbeat(interval) = record.declaration.ttl_class else {
+            return Err(HeartbeatRefusal::NotTracked);
+        };
+        if interval == 0 {
+            return Err(HeartbeatRefusal::NotTracked);
+        }
+        let admission = record.admission.as_ref().ok_or(DeclarationRefusal::WrongLifecycleState)?;
+        if now < admission.admitted_at {
+            return Err(HeartbeatRefusal::ClockRegressed);
+        }
+        if record.declaration.expires_at.is_some_and(|expiry| expiry <= now) {
+            return Err(HeartbeatRefusal::Expired);
+        }
+        self.mark_live(digest)?;
+        self.heartbeat_at.insert(digest.to_owned(), now);
+        Ok(())
+    }
+
+    /// Renew only a tracked live declaration, strictly before its deadline.
+    ///
+    /// The host must already have authenticated this heartbeat for the exact
+    /// declaration. Neither this update nor ordinary use changes signed expiry.
+    pub fn refresh_verified_heartbeat(
+        &mut self,
+        digest: &str,
+        now: u64,
+    ) -> Result<(), HeartbeatRefusal> {
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
+        if record.state != LifecycleState::Live {
+            return Err(DeclarationRefusal::WrongLifecycleState.into());
+        }
+        let TtlClass::Heartbeat(interval) = record.declaration.ttl_class else {
+            return Err(HeartbeatRefusal::NotTracked);
+        };
+        let last = self.heartbeat_at.get_mut(digest).ok_or(HeartbeatRefusal::NotTracked)?;
+        let elapsed = now.checked_sub(*last).ok_or(HeartbeatRefusal::ClockRegressed)?;
+        if elapsed >= interval || record.declaration.expires_at.is_some_and(|expiry| expiry <= now)
+        {
+            return Err(HeartbeatRefusal::Expired);
+        }
+        *last = now;
+        Ok(())
+    }
+
+    /// Activate a session declaration and bind it to a host-owned session ID.
+    ///
+    /// The host must supply an authenticated, currently open session identity
+    /// that is never reused after closure. This is reference lifetime
+    /// bookkeeping, not session authentication or grant issuance.
+    pub fn mark_live_for_session(
+        &mut self,
+        digest: &str,
+        session: &str,
+    ) -> Result<(), DeclarationRefusal> {
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
+        if record.declaration.ttl_class != TtlClass::Session || session.trim().is_empty() {
+            return Err(DeclarationRefusal::ProhibitedContent);
+        }
+        self.mark_live(digest)?;
+        self.sessions.insert(digest.to_owned(), session.to_owned());
+        Ok(())
+    }
+
+    /// Make the live or suspended declarations for this exact session stale.
+    ///
+    /// A second close is a no-op. Declarations not explicitly bound by
+    /// `mark_live_for_session` and records for other sessions are unchanged.
+    pub fn end_session(&mut self, session: &str) -> usize {
+        let mut expired = 0;
+        self.sessions.retain(|digest, owner| {
+            if owner != session {
+                return true;
+            }
+            if let Some(record) = self.records.get_mut(digest)
+                && matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+            {
+                record.state = LifecycleState::Stale;
+                expired += 1;
+            }
+            false
+        });
+        expired
     }
 
     /// Suspend a live declaration (D5/D6): a registry-side state —
@@ -992,20 +1151,32 @@ impl DeclarationRegistry {
         Ok(())
     }
 
-    /// Advance time (D6): live or admitted declarations past their
-    /// absolute expiry become stale; stale declarations are then
-    /// tombstoned by [`DeclarationRegistry::sweep_tombstones`].
-    /// Expiry is absolute — use never renews it (#5904 §5).
+    /// Advance time (D6). Absolute expiry and opt-in heartbeat expiry make
+    /// a declaration stale, ready for [`DeclarationRegistry::sweep_tombstones`].
+    /// Use never renews either deadline (#5904 §5).
     pub fn tick(&mut self, now: u64) {
-        for record in self.records.values_mut() {
+        for (digest, record) in &mut self.records {
+            let absolute_expired = record.declaration.expires_at.is_some_and(|e| e <= now);
+            let heartbeat_expired = match record.declaration.ttl_class {
+                TtlClass::Heartbeat(interval) => self.heartbeat_at.get(digest)
+                    .and_then(|last| now.checked_sub(*last))
+                    .is_some_and(|elapsed| elapsed >= interval),
+                _ => false,
+            };
             if matches!(
                 record.state,
-                LifecycleState::Live | LifecycleState::Admitted
-            ) && record.declaration.expires_at.is_some_and(|e| e <= now)
+                LifecycleState::Live | LifecycleState::Admitted | LifecycleState::Suspended
+            ) && (absolute_expired || heartbeat_expired)
             {
                 record.state = LifecycleState::Stale;
             }
         }
+        self.heartbeat_at.retain(|digest, _| self.records.get(digest).is_some_and(|record| {
+            matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+        }));
+        self.sessions.retain(|digest, _| self.records.get(digest).is_some_and(|record| {
+            matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+        }));
     }
 
     /// Tombstone every stale record (D6 bookkeeping over expiry).
@@ -1383,6 +1554,71 @@ mod tests {
         );
     }
 
+    /// Oracle: #22114 federation decision — admission policy is local to
+    /// each registry; a home admission does not admit a filed copy.
+    #[test]
+    fn federation_scope_requires_local_configuration_and_admission() {
+        let provider = key(14);
+        let mut declaration = declaration(&provider, "federated.provider", 1);
+        declaration.scope = DeclarationScope::Federation("federation.example".to_owned());
+        let signed = SignedManifest::sign(declaration, &provider);
+
+        let mut invalid_policy = DeclarationRegistry::new();
+        assert_eq!(
+            invalid_policy.allow_federation_scope("  "),
+            Err(DeclarationRefusal::ProhibitedContent)
+        );
+
+        let mut home = DeclarationRegistry::new();
+        home.allow_federation_scope("federation.example")
+            .expect("home policy configures the federation intent");
+        let home_digest = home
+            .file_signed(&signed, 200)
+            .expect("manifest files at home");
+        let home_admission = home
+            .admit(&home_digest, "home-registry", 210)
+            .expect("home registry admits locally");
+        assert_eq!(home_admission.ceiling, DefaultCeiling::Excluded);
+        home.mark_live(&home_digest)
+            .expect("home declaration goes live");
+        assert_eq!(home.declaration_view().len(), 1);
+
+        // Only the signed manifest is copied to the peer registry. Its
+        // independent filing has no admission and remains undiscoverable.
+        let mut peer = DeclarationRegistry::new();
+        let peer_digest = peer
+            .file_signed(&signed, 220)
+            .expect("manifest files at peer");
+        let filed = peer
+            .fetch_by_digest(&peer_digest)
+            .expect("peer filing exists");
+        assert_eq!(filed.state, LifecycleState::Filed);
+        assert!(filed.admission.is_none());
+        assert!(peer.declaration_view().is_empty());
+        assert!(
+            peer.resolve_tuple(&signed.declaration.provider, "echo", 1)
+                .is_none()
+        );
+        assert_eq!(
+            peer.admit(&peer_digest, "peer-registry", 230),
+            Err(DeclarationRefusal::FederationScopeNotConfigured)
+        );
+        assert_eq!(
+            DeclarationRefusal::FederationScopeNotConfigured.code(),
+            "declaration.federation_scope_not_configured"
+        );
+
+        peer.allow_federation_scope("federation.example")
+            .expect("peer policy configures the federation intent independently");
+        let peer_admission = peer
+            .admit(&peer_digest, "peer-registry", 240)
+            .expect("peer registry admits locally");
+        assert_eq!(peer_admission.ceiling, DefaultCeiling::Excluded);
+        peer.mark_live(&peer_digest)
+            .expect("peer declaration goes live");
+        assert_eq!(peer.declaration_view().len(), 1);
+    }
+
     /// Oracle: D2 extensions — an unknown required extension is a
     /// refusal; an unknown optional one is ignored; a prohibited
     /// namespace is refused as prohibited content.
@@ -1454,6 +1690,74 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_suspended_version_stays_historical_when_its_replacement_goes_live() {
+        let provider = key(15);
+        let mut registry = DeclarationRegistry::new();
+        let v1 = SignedManifest::sign(declaration(&provider, "versioned.provider", 1), &provider);
+        let d1 = registry.file_signed(&v1, 200).expect("v1 files");
+        registry.admit(&d1, "registry-1", 200).expect("v1 admitted");
+        registry.mark_live(&d1).expect("v1 live");
+        registry.suspend(&d1).expect("v1 suspended");
+        assert!(registry.declaration_view().is_empty());
+
+        let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
+        let d2 = registry.file_signed(&v2, 300).expect("v2 files");
+        registry.admit(&d2, "registry-1", 300).expect("v2 admitted");
+        assert_eq!(
+            registry.fetch_by_digest(&d1).expect("v1 retained").state,
+            LifecycleState::Suspended
+        );
+        registry.mark_live(&d2).expect("v2 live");
+
+        assert_eq!(
+            registry.resume(&d1),
+            Err(DeclarationRefusal::WrongLifecycleState)
+        );
+        let old = registry.fetch_by_digest(&d1).expect("v1 retained");
+        assert_eq!(old.state, LifecycleState::Superseded);
+        assert_eq!(old.declaration, v1.declaration);
+        let view = registry.declaration_view();
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].digest, d2);
+    }
+
+    #[test]
+    fn late_admission_cannot_publish_an_older_version_after_activation() {
+        let provider = key(15);
+        let identity = ProviderIdentity::from_verifying_key(&provider.verifying_key());
+        let mut registry = DeclarationRegistry::new();
+        let v1 = SignedManifest::sign(declaration(&provider, "versioned.provider", 1), &provider);
+        let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
+        let old = registry.file_signed(&v1, 100).expect("v1 filed");
+        let new = registry.file_signed(&v2, 101).expect("v2 filed");
+        registry.admit(&new, "registry-1", 102).expect("v2 admitted");
+        registry.mark_live(&new).expect("v2 activated");
+
+        registry.admit(&old, "registry-1", 103).expect("v1 late admission");
+        assert_eq!(registry.mark_live(&old), Err(DeclarationRefusal::RollbackVersion));
+        assert_eq!(registry.declaration_view().len(), 1);
+        assert_eq!(registry.declaration_view()[0].digest, new);
+        let withdrawal = SignedWithdrawal::sign(identity, "main".to_owned(), 1, 2, &provider);
+        registry.withdraw(&withdrawal).expect("v2 withdrawn");
+        assert_eq!(registry.mark_live(&old), Err(DeclarationRefusal::RollbackVersion));
+        assert!(registry.declaration_view().is_empty());
+        assert_eq!(registry.fetch_by_digest(&old).expect("audit record").declaration, v1.declaration);
+    }
+
+    #[test]
+    fn a_newer_filing_does_not_preempt_an_admission_that_can_go_live() {
+        let provider = key(15);
+        let mut registry = DeclarationRegistry::new();
+        let v1 = SignedManifest::sign(declaration(&provider, "versioned.provider", 1), &provider);
+        let v2 = SignedManifest::sign(declaration(&provider, "versioned.provider", 2), &provider);
+        let old = registry.file_signed(&v1, 100).expect("v1 filed");
+        registry.file_signed(&v2, 101).expect("v2 filed only");
+        registry.admit(&old, "registry-1", 102).expect("v1 admitted");
+        registry.mark_live(&old).expect("v1 may still activate");
+        assert_eq!(registry.declaration_view()[0].digest, old);
+    }
+
     /// Oracle: D6 — withdrawal is a signed provider act; a forged
     /// withdrawal does nothing, a genuine one tombstones.
     #[test]
@@ -1487,6 +1791,84 @@ mod tests {
                 .state,
             LifecycleState::Tombstoned
         );
+    }
+
+    #[test]
+    fn ending_a_session_only_stales_its_bound_declarations() {
+        fn filed(registry: &mut DeclarationRegistry, seed: u8, name: &str) -> (String, ProviderDeclaration) {
+            let provider = key(seed);
+            let mut offer = declaration(&provider, name, 1);
+            offer.ttl_class = TtlClass::Session;
+            let signed = SignedManifest::sign(offer.clone(), &provider);
+            let digest = registry.file_signed(&signed, 200).unwrap();
+            registry.admit(&digest, "registry", 200).unwrap();
+            (digest, offer)
+        }
+
+        let mut registry = DeclarationRegistry::new();
+        let (live, original) = filed(&mut registry, 26, "session-live.provider");
+        let (suspended, _) = filed(&mut registry, 27, "session-suspended.provider");
+        let (other, _) = filed(&mut registry, 28, "session-other.provider");
+        let (untracked, _) = filed(&mut registry, 29, "session-untracked.provider");
+        assert_eq!(registry.mark_live_for_session(&live, " "), Err(DeclarationRefusal::ProhibitedContent));
+        registry.mark_live_for_session(&live, "first").unwrap();
+        registry.mark_live_for_session(&suspended, "first").unwrap();
+        registry.mark_live_for_session(&other, "second").unwrap();
+        registry.mark_live(&untracked).unwrap();
+        registry.suspend(&suspended).unwrap();
+
+        assert_eq!(registry.end_session("first"), 2);
+        assert_eq!(registry.end_session("first"), 0);
+        assert_eq!(registry.resume(&suspended), Err(DeclarationRefusal::WrongLifecycleState));
+        let retained = registry.fetch_by_digest(&live).unwrap();
+        assert_eq!(retained.declaration, original);
+        assert_eq!(retained.state, LifecycleState::Stale);
+        assert_eq!(registry.fetch_by_digest(&suspended).unwrap().state, LifecycleState::Stale);
+        let visible: BTreeSet<_> = registry.declaration_view().into_iter().map(|card| card.digest).collect();
+        assert_eq!(visible, BTreeSet::from([other, untracked]));
+        registry.sweep_tombstones();
+        assert_eq!(registry.fetch_by_digest(&live).unwrap().state, LifecycleState::Tombstoned);
+    }
+
+    #[test]
+    fn tracked_heartbeat_renews_only_before_the_deadline() {
+        let provider = key(24);
+        let mut offer = declaration(&provider, "heartbeat.provider", 1);
+        offer.ttl_class = TtlClass::Heartbeat(10);
+        let signed = SignedManifest::sign(offer.clone(), &provider);
+        let mut registry = DeclarationRegistry::new();
+        let digest = registry.file_signed(&signed, 200).unwrap();
+        registry.admit(&digest, "registry", 200).unwrap();
+        registry.mark_live_with_heartbeat_at(&digest, 205).unwrap();
+
+        registry.refresh_verified_heartbeat(&digest, 214).unwrap();
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 213), Err(HeartbeatRefusal::ClockRegressed));
+        registry.tick(223);
+        assert_eq!(registry.declaration_view().len(), 1);
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 224), Err(HeartbeatRefusal::Expired));
+        registry.tick(224);
+        assert!(registry.declaration_view().is_empty());
+        let retained = registry.fetch_by_digest(&digest).unwrap();
+        assert_eq!(retained.state, LifecycleState::Stale);
+        assert_eq!(retained.declaration, offer);
+    }
+
+    #[test]
+    fn heartbeat_never_extends_the_signed_expiry() {
+        let provider = key(25);
+        let mut offer = declaration(&provider, "expiring-heartbeat.provider", 1);
+        offer.ttl_class = TtlClass::Heartbeat(10);
+        offer.expires_at = Some(216);
+        let signed = SignedManifest::sign(offer, &provider);
+        let mut registry = DeclarationRegistry::new();
+        let digest = registry.file_signed(&signed, 200).unwrap();
+        registry.admit(&digest, "registry", 200).unwrap();
+        registry.mark_live_with_heartbeat_at(&digest, 205).unwrap();
+        registry.refresh_verified_heartbeat(&digest, 214).unwrap();
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 216), Err(HeartbeatRefusal::Expired));
+        registry.tick(216);
+        registry.sweep_tombstones();
+        assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Tombstoned);
     }
 
     /// Oracle: D6/#5904 §5 — expiry is absolute: an expired live
@@ -1529,6 +1911,43 @@ mod tests {
             registry.file_signed(&late, 10_001),
             Err(DeclarationRefusal::ExpiredManifest)
         );
+    }
+
+    proptest::proptest! {
+        /// Oracle: D2/D6 absolute expiry and I9 immutable availability state.
+        /// Suspension must not extend a signed offer's lifetime, for any
+        /// valid expiry timestamp or later tick (including u64::MAX).
+        #[test]
+        fn test_suspended_declaration_expires_without_changing_manifest(
+            expires_at in 201_u64..=u64::MAX,
+            delay in proptest::num::u64::ANY,
+        ) {
+            let provider = key(20);
+            let mut offer = declaration(&provider, "suspended.provider", 1);
+            offer.expires_at = Some(expires_at);
+            let signed = SignedManifest::sign(offer.clone(), &provider);
+            let mut registry = DeclarationRegistry::new();
+            let digest = registry.file_signed(&signed, 200).expect("files");
+            registry.admit(&digest, "registry-1", 200).expect("admitted");
+            registry.mark_live(&digest).expect("live");
+            registry.suspend(&digest).expect("suspends");
+
+            registry.tick(expires_at - 1);
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Suspended);
+            proptest::prop_assert!(registry.declaration_view().is_empty());
+            registry.tick(expires_at);
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Stale);
+            proptest::prop_assert_eq!(registry.resume(&digest), Err(DeclarationRefusal::WrongLifecycleState));
+            registry.tick(expires_at.saturating_add(delay));
+            proptest::prop_assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Stale);
+            registry.sweep_tombstones();
+            let record = registry.fetch_by_digest(&digest).expect("audit record kept");
+            proptest::prop_assert_eq!(record.state, LifecycleState::Tombstoned);
+            proptest::prop_assert_eq!(&record.declaration, &offer);
+            proptest::prop_assert_eq!(&record.digest, &digest);
+            proptest::prop_assert!(registry.declaration_view().is_empty());
+            proptest::prop_assert_eq!(registry.resume(&digest), Err(DeclarationRefusal::WrongLifecycleState));
+        }
     }
 
     /// Oracle: scope item 1 — the canonical encoding is deterministic,

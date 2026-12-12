@@ -3,12 +3,12 @@
     {
       "case": "pure-positive",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "outcome": "accepted" },
       "import": {
         "hash": "blake3:pure1",
         "name": "pure-parser",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -26,12 +26,12 @@
     {
       "case": "standard-positive",
       "discovered_used": ["records.read"],
+      "discovered_used_certified": true,
       "expected": { "outcome": "accepted" },
       "import": {
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -49,6 +49,7 @@
     {
       "case": "standard-negative-not-on-platform",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["RocCap", "records.read"], "subreason": "not_on_platform" }],
         "outcome": "refused"
@@ -57,7 +58,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -75,12 +75,12 @@
     {
       "case": "standard-negative-not-requested",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "failures": [{ "excess": ["chat.say"], "subreason": "not_requested" }], "outcome": "refused" },
       "import": {
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -98,12 +98,12 @@
     {
       "case": "transitive-negative-not-on-platform",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "failures": [{ "excess": ["chat.say"], "subreason": "not_on_platform" }], "outcome": "refused" },
       "import": {
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -125,12 +125,12 @@
     {
       "case": "scratch-fs-negative",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "failures": [{ "excess": ["fs.read"], "subreason": "unknown_requirement" }], "outcome": "refused" },
       "import": {
         "hash": "blake3:fs1",
         "name": "scratch-notes",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -156,6 +156,7 @@
     {
       "case": "host-read-negative",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["fs.host_read"], "subreason": "unknown_requirement" }],
         "outcome": "refused"
@@ -164,7 +165,6 @@
         "hash": "blake3:hr1",
         "name": "host-reader",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -190,6 +190,7 @@
     {
       "case": "net-negative",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["net.connect"], "subreason": "not_on_platform" }],
         "outcome": "refused"
@@ -198,7 +199,6 @@
         "hash": "blake3:net1",
         "name": "pinger",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -224,6 +224,7 @@
     {
       "case": "url-declared-only-refused",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["records.read"], "subreason": "unverified_provenance" }],
         "outcome": "refused"
@@ -232,7 +233,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": { "url": "https://example.invalid/greeter.roc" },
-        "url_bytes_verified": false,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -250,12 +250,12 @@
     {
       "case": "url-declared-only-allowed",
       "discovered_used": [],
+      "discovered_used_certified": true,
       "expected": { "outcome": "accepted" },
       "import": {
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": { "url": "https://example.invalid/greeter.roc" },
-        "url_bytes_verified": false,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -273,6 +273,7 @@
     {
       "case": "declaration-mismatch",
       "discovered_used": ["records.read", "time.now"],
+      "discovered_used_certified": true,
       "expected": {
         "failures": [{ "excess": ["time.now"], "subreason": "declaration_mismatch" }],
         "outcome": "refused"
@@ -281,7 +282,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -295,6 +295,32 @@
       "platform": { "identity": "roc-world/standard", "surface_from": "standard_surface" },
       "require_checked": false,
       "world_requested": ["records.read", "time.now"]
+    },
+    {
+      "case": "uncertified-empty-used-set",
+      "discovered_used": [],
+      "discovered_used_certified": false,
+      "expected": {
+        "failures": [{ "excess": [], "subreason": "uncertified_used_set" }],
+        "outcome": "refused"
+      },
+      "import": {
+        "hash": "blake3:pure1",
+        "name": "pure-parser",
+        "source": "registry",
+        "version": "0.1.0",
+        "world": "chess-room"
+      },
+      "manifests": [
+        {
+          "depends_on": [],
+          "kdl": "library \"pure-parser\" version=\"0.1.0\" {\n    kind \"source-library\"\n    build-mode \"compile-in\"\n    hash \"blake3:pure1\"\n    license \"MIT\"\n}\n"
+        }
+      ],
+      "matrix": "Capability-certification policy: uncertified/unknown is not certified empty; an empty used set cannot prove no capability use",
+      "platform": { "identity": "roc-world/standard", "surface_from": "standard_surface" },
+      "require_checked": false,
+      "world_requested": []
     }
   ],
   "catalog_version": "2026-11",

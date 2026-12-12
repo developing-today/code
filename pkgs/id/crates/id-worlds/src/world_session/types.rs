@@ -313,6 +313,22 @@ pub(crate) enum ClientFrame {
         /// Continue after this key (exclusive).
         after: Option<String>,
     },
+    /// Read a bounded explicit selection with per-ID authorization outcomes.
+    /// Values come back only for IDs the request-scoped check granted; denial
+    /// and budget outcomes carry no value or metadata.
+    SelectedRecords {
+        capability: String,
+        #[serde(rename = "requestId")]
+        request_id: u64,
+        /// Requested record IDs, unique and in the caller's priority order.
+        ids: Vec<String>,
+        /// Largest number of granted values the caller wants back.
+        #[serde(rename = "maxObjects")]
+        max_objects: usize,
+        /// Largest encoded byte total the caller wants back.
+        #[serde(rename = "maxBytes")]
+        max_bytes: usize,
+    },
     /// Ask for a read-only doc ticket to replicate the records peer-to-peer.
     RecordsTicket {
         capability: String,
@@ -560,6 +576,12 @@ pub(crate) enum ClientFrame {
         presentation_token: String,
         action: String,
         values: serde_json::Map<String, serde_json::Value>,
+        /// Stable browser retry identity, persisted before the first send.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        /// Form definition revision pinned by the presentation token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         /// Stale-decision token; see [`ClientFrame::Chat`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen_revision: Option<u64>,
@@ -754,6 +776,23 @@ pub struct ModuleSignature {
     pub signature: String,
 }
 
+/// Status of one selected-ID authorization check.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SelectedRecordStatus {
+    Granted,
+    Missing,
+    Denied,
+    OverBudget,
+}
+
+/// Per-ID result; deliberately contains no denial metadata.
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct SelectedRecordOutcome {
+    pub(crate) id: String,
+    pub(crate) status: SelectedRecordStatus,
+}
+
 // Install frames are only produced/consumed with the `sandbox` feature.
 #[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Serialize)]
@@ -787,6 +826,10 @@ pub(crate) enum ServerFrame<'a> {
     FormResultStatus {
         form_id: &'a str,
         ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         presentation_token: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -867,6 +910,18 @@ pub(crate) enum ServerFrame<'a> {
         records: crate::world::Records,
         /// Present when more keys follow; pass as `after` to continue.
         next_after: Option<String>,
+    },
+    /// Request-scoped selected-record answer: a status per requested ID in
+    /// request order, and values for granted IDs only. Denied, missing and
+    /// over-budget IDs carry no value, denial reason, or metadata, and IDs the
+    /// request did not name appear nowhere in the frame.
+    SelectedRecords {
+        #[serde(rename = "requestId")]
+        request_id: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sequence: Option<u64>,
+        selection: Vec<SelectedRecordOutcome>,
+        records: crate::world::Records,
     },
     /// A read-only iroh-docs ticket for the records document.
     RecordsTicket {

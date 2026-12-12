@@ -45,6 +45,7 @@
 - [Worlds and capabilities as a library](library/worlds-and-caps.md)
 - [The data crates](library/data-crates.md)
 - [Current packaged app roster](reference/app-roster.md)
+- [Packaged app execution witnesses](reference/app-witnesses.md)
 - [Guest apps and shells as consumers](library/guests-and-shells.md)
 
 - [Tutorial: store, share and fetch a file between two nodes](tutorials/share-a-file.md)
@@ -93,6 +94,8 @@
 
 - [ID research and platform design](research/charter.md)
   - [Current ID issue map](research/current-issue-map.md)
+  - [ID through 2031](research/five-year-roadmap.md)
+  - [Ordered ID pickup list](research/ordered-pickup.md)
   - [Integrated implementation plan](research/implementation-plan.md)
   - [Crate boundaries and library clients](research/crates.md)
   - [Finding commands, frames, capability providers and hosted routes](research/surface-coverage.md)
@@ -136,6 +139,7 @@
   - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
   - [Platforms: declarations, translatability, and pre-flight](research/research-platforms.md)
   - [Platforms: components, specializations, and capability composition](research/research-platform-composition.md)
+  - [One Roc core across native GUIs and simulation engines](research/native-platform-experiments.md)
   - [The research fan-out records: what the nine dated track records add](research/research-fanout-records.md)
   - [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research/research-reflection-memo.md)
   - [Maintaining and publishing the ID book](research/landing.md)

@@ -197,6 +197,36 @@ async function probeAbortedBatch() {
   }
 }
 
+// Two independent connections enqueue the same immutable batch without
+// awaiting one another. A later write makes an erroneous replay observable.
+// This checks connection concurrency, not distinct-tab/process scheduling.
+async function probeConcurrentBatch() {
+  const name = "id-probe-concurrent-batch";
+  await IndexedDbStore.deleteDatabase(name);
+  const first = await IndexedDbStore.open(name, ["notes", "tags"]);
+  let second: IndexedDbStore | undefined;
+  try {
+    second = await IndexedDbStore.open(name, ["notes", "tags"]);
+    const batch = [
+      { namespace: "notes", id: "note", value: "initial" },
+      { namespace: "tags", id: "tag", value: "initial" },
+    ];
+    const outcomes = await Promise.all([
+      first.commitBatch("shared", batch),
+      second.commitBatch("shared", batch),
+    ]);
+    const afterConcurrent = [await first.scan("notes"), await second.scan("tags")];
+    await first.commitBatch("later", batch.map((write) => ({ ...write, value: "later" })));
+    await second.commitBatch("shared", batch);
+    const afterReplay = [await second.scan("notes"), await first.scan("tags")];
+    return { outcomes, afterConcurrent, afterReplay };
+  } finally {
+    first.close();
+    second?.close();
+    await IndexedDbStore.deleteDatabase(name);
+  }
+}
+
 async function probeReopen(): Promise<string | undefined> {
   const dbName = "id-probe-reopen";
   await IndexedDbStore.deleteDatabase(dbName);
@@ -305,7 +335,7 @@ async function probeDraftStore() {
   }
 }
 
-export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise<unknown> {
+export async function observeVectors(fixture: { vectors: FixtureStep[] }) {
   const run1 = await runVectors(fixture, "run1");
   const run2 = await runVectors(fixture, "run2");
   return {
@@ -314,10 +344,17 @@ export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise
     traceRun2: run2.trace,
     finalScans: run1.finalScans,
     report: { ...INDEXEDDB_DESCRIPTOR, status: "active" },
+  };
+}
+
+export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise<unknown> {
+  return {
+    ...(await observeVectors(fixture)),
     probes: {
       transactionLifetime: await probeTransactionLifetime(),
       reopenValue: await probeReopen(),
       abortedBatch: await probeAbortedBatch(),
+      concurrentBatch: await probeConcurrentBatch(),
       upgrade: await probeUpgrade(),
       storage: await probeStorage(),
       metaNamespace: await probeMetaNamespace(),

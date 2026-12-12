@@ -11,11 +11,22 @@ fn pack_rejects_duplicate_entry_paths() {
         "bundle-dup",
         "alice",
         vec![
-            (String::from("docs/a.md"), String::from("text/markdown"), b"one".to_vec()),
-            (String::from("docs/a.md"), String::from("text/markdown"), b"two".to_vec()),
+            (
+                String::from("docs/a.md"),
+                String::from("text/markdown"),
+                b"one".to_vec(),
+            ),
+            (
+                String::from("docs/a.md"),
+                String::from("text/markdown"),
+                b"two".to_vec(),
+            ),
         ],
     )
     .expect_err("duplicate path must fail");
 
-    assert_eq!(err, IdBundleError::DuplicateEntry(String::from("docs/a.md")));
+    assert_eq!(
+        err,
+        IdBundleError::DuplicateEntry(String::from("docs/a.md"))
+    );
 }

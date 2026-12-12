@@ -2,11 +2,11 @@
 
 Source: primary sources are [pkgs/id/src/lib.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/lib.rs), [pkgs/id/Cargo.toml](https://github.com/developing-today/code/blob/main/pkgs/id/Cargo.toml), and [pkgs/id/src/main.rs](https://github.com/developing-today/code/blob/main/pkgs/id/src/main.rs). This chapter is complete without following those links; they record provenance only.
 
-The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 40 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
+The root package `id` (version 0.1.0, edition 2024, rust-version 1.96) is the facade for the workspace described in [The crates](crates.md). It is not a thin re-export shim. `pkgs/id/src/` owns 41 modules of first-party code, and `src/lib.rs` re-exports about 90 modules from ten sub-crates at `id::` paths, plus a curated set of individual types, functions, and constants. A Rust consumer depends on this one package and writes `id::` paths for the whole split family: files, tags, events, sync, directory, worlds, the command layer, and — under the `web` feature — the web server.
 
 One scope note belongs at the front. The crate's self-description once lagged the split: the root `Cargo.toml` description and the `src/lib.rs` title both read "A peer-to-peer file sharing CLI built with Iroh" while the compiled surface also includes a sandboxed world runtime, a home-server directory, group encryption, and a currency registry (disagreement LIB-13), and the `src/lib.rs` doc header presented the pre-split single-crate architecture (disagreement LIB-3). Both are resolved in the source: the description now reads "Peer-to-peer platform and Rust facade built with Iroh", the title is "ID — peer-to-peer platform and Rust facade", and the header's Facade modules section names the workspace crates the facade re-exports and states that the `cli`, `commands` and `repl` paths are provided by `id-cli`. This chapter documents the code as it stands. The header does carry one load-bearing piece of current documentation: the family-wide signing contract ("sign only what receipt would accept", design #6487, audit #6488) with its four decidability classes — (a) intrinsic, (b) signer-relative, (c) seam-extended, (d) receiver-state.
 
-## The facade's own 40 modules
+## The facade's own 41 modules
 
 These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are noted; unmarked modules are unconditional.
 
@@ -37,6 +37,7 @@ These are `pub mod` declarations with code in `pkgs/id/src/`. Feature gates are 
 | `hosted_freeze`          | —       | Source freeze acknowledgement gate: the #3404 write fence — no export without the source's freeze acknowledgement                                                                                                          |
 | `hosted_ingest`          | —       | Hosted ingest                                                                                                                                                                                                              |
 | `hosted_migration`       | —       | Fenced jurisdiction migration control plane: the pure phase state machine behind the #3404 runbook                                                                                                                         |
+| `hosted_registry`        | —       | Trusted HTTP client for the hosted Worker's central account and binding registry (#21818); it sends only public identity, binding, and signature fields and refuses clear-text remote URLs (loopback HTTP is allowed for local tests) |
 | `hosted_transfer`        | —       | Verified resumable user-store transfer and safe source cleanup over the migration control plane (#3402)                                                                                                                    |
 | `hosted_world_partition` | —       | Partition-scoped world routing guard: `(jurisdiction, name)` lookup with no cross-partition existence oracle (#3898)                                                                                                       |
 | `pull_policy`            | —       | Pull policy at its historical path, over `id-events`                                                                                                                                                                       |
@@ -97,38 +98,42 @@ Beyond whole modules, `src/lib.rs` re-exports individual items as the convenienc
 
 Nothing from five crates is available at `id::` paths: `id-config` (a dev-dependency of the facade only), `id-currency-registry` (consumed by the facade-internal `src/currency/gateway_poc.rs` under its own crate path), `id-render`, `id-import-notion`, `id-native-shell`, and `id-hw-shell`. A library consumer who wants those names the crates directly. The facade's role as the only public surface holds for the split family, not for these crates.
 
-One documentation disagreement sits in the facade's own manifest: the `dht` feature comment in the root `Cargo.toml` states that `src/dht.rs` decides per server. No `src/dht.rs` exists in the facade; the module is `crates/id-sync/src/dht.rs`, re-exported as `id::dht` (disagreement LIB-15).
+An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature comment in the root `Cargo.toml` used to state that `src/dht.rs` decides per server. It now states the implementation is in `id-sync` with the command wiring in `id-cli`, and no `src/dht.rs` exists in the facade; the module is `crates/id-sync/src/dht.rs`, re-exported as `id::dht`.
 
 ## Features
 
-- `default = ["sandbox", "world"]`.
-- `sandbox` forwards to `id-core/sandbox`, `id-caps/sandbox`, `id-worlds/sandbox`, and `id-cli/sandbox`, and implies `world`.
-- `world` forwards to `id-core/world` and `id-cli/world`.
-- `ssh` forwards to `id-worlds/ssh` and `id-cli/ssh`.
-- `web` adds the optional `id-web` dependency and forwards to `id-core/web` and `id-cli/web`.
+- `default = ["world-state", "sandbox-exec"]`.
+- `world-state` forwards to `id-core/world-state`, `id-worlds/world-state`, and `id-cli/world-state`, plus `dep:num-bigint`.
+- `sandbox-exec` forwards to `world-state`, `id-core/sandbox-exec`, `id-caps/sandbox`, `id-worlds/sandbox-exec`, and `id-cli/sandbox-exec`.
+- `world` and `sandbox` are compatibility aliases for `world-state` and `sandbox-exec`.
+- `ssh` forwards to `world-state`, `id-worlds/ssh`, and `id-cli/ssh`.
+- `web` forwards to `world-state`, `dep:id-web`, `id-core/web`, and `id-cli/web`.
 - `dht` forwards to `id-sync/dht` and `id-cli/dht`.
 - `currency-poc-tb` adds the optional `tigerbeetle` dependency, the official TigerBeetle Rust client, for the #2289 live-cluster proof of concept.
+- `currency-registry-postgres` forwards to `id-currency-registry/postgres`, explicitly opting in to the durable currency-registry Postgres adapter; ordinary `id` builds keep Postgres out of their dependency graph.
 
 ## Dependents
 
-Two production consumers depend on the facade from outside the split family: `id-native-shell` and `id-hw-shell`, each with `default-features = false, features = ["world"]` (see [Guest apps and shells as consumers](guests-and-shells.md)). Inside the workspace, `id-store` dev-depends on the facade: its `store_traits` tests run against the real `EventStore`, and a comment at `crates/id-store/Cargo.toml` in the `[dev-dependencies]` section states that production code in `id-store` never names the facade. Direct-crate-path use inside the facade's own `src/` runs the other way: mentions of `id_<crate>::` count `id-core` 32, `id-worlds` 23, `id-store` 23, `id-events` 16, `id-currency-registry` 15, `id-directory` 11, `id-cli` 11, `id-sync` 10, `id-groups` 7, and `id-caps` 5.
+Four production consumers depend on the facade from outside the split family: `id-native-shell`, `id-hw-shell`, `id-tui-shell` and `id-firmware`, each with `default-features = false, features = ["world"]` (see [Guest apps and shells as consumers](guests-and-shells.md)). Inside the workspace, `id-store` dev-depends on the facade: its `store_traits` tests run against the real `EventStore`, and a comment at `crates/id-store/Cargo.toml` in the `[dev-dependencies]` section states that production code in `id-store` never names the facade. Direct-crate-path use inside the facade's own `src/` runs the other way: mentions of `id_<crate>::` count `id-core` 32, `id-worlds` 23, `id-store` 23, `id-events` 16, `id-currency-registry` 15, `id-directory` 11, `id-cli` 11, `id-sync` 10, `id-groups` 7, and `id-caps` 5.
 
 ## Embedding examples from real call sites
 
-The shipped binary is the first example. `pkgs/id/src/main.rs:10-13`:
+The shipped binary is the first example. `pkgs/id/src/main.rs:10-16`:
 
 ```rust
 use id::{Cli, Command, PeekOptions, PeersOptions, SearchOptions,
          ServeOptions, cmd_find, cmd_get_multi, cmd_gethash, cmd_id,
          cmd_list, cmd_migrate_tags, cmd_peek, cmd_peers, cmd_put_hash,
-         cmd_put_multi, cmd_search, cmd_serve, cmd_show, cmd_tag, run_repl};
+         cmd_put_multi, cmd_search, cmd_serve_with_protocol, cmd_show,
+         cmd_tag, run_repl,
+         serve_proxy_broker::{SERVE_PROXY_ALPN, ServeProxyProtocol}};
 ```
 
-The same file calls `id::cli::normalize_args(std::env::args_os())` at line 202, reads structured-logging configuration through `id::structured_logging::{LogConfig, LogFormat}` at lines 98–99, and calls the `id-core` discovery module by its direct crate path at line 195: `let provenance = id_core::discovery::defaults_provenance();`.
+The same file calls `id::cli::normalize_args(std::env::args_os())` at line 209, reads structured-logging configuration through `id::structured_logging::{LogConfig, LogFormat}` at lines 99–100, and calls the `id-core` discovery module by its direct crate path at line 195: `let provenance = id_core::discovery::defaults_provenance();`.
 
 The documented quick-start in the `src/lib.rs` header is the embedding form for the store: `open_store(false).await?`, then `store.as_store().blobs().add_bytes(…)` and `store.as_store().tags().set(…)`. All three entry points — `open_store`, `StoreType`, and `load_or_create_keypair` — reach the consumer through the facade's re-exports from `id_store::store`.
 
-A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1597-1600` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
+A world example comes from the facade's own game-post path. `pkgs/id/src/boards.rs:1607-1610` compiles and runs a guest package through the facade's `id::sandbox` re-export of `id_worlds::sandbox`:
 
 ```rust
 let sandbox = crate::sandbox::Sandbox::compile(
@@ -137,4 +142,4 @@ let sandbox = crate::sandbox::Sandbox::compile(
 )?;
 ```
 
-The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 1781 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.
+The integration test `pkgs/id/tests/first_app_poc.rs:33-45` composes three crates through facade paths in one import block — `id::{chain::{sign, ChainExt, Event}, documents::{DocumentRef, DOCUMENT_KIND}, event_store::{EventStore, Ingest}, idset::…, tag_claims::{TagOp, SET_KIND}, waiting::…}` — and builds the counted did-it view from `id-events` and `id-store` parts with no new protocol code. In total, `use id::` occurs 1859 times under `pkgs/id/tests/`, which is the strongest evidence that the re-export list above is the real public API.

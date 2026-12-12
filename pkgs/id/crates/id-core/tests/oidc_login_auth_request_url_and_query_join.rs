@@ -112,4 +112,15 @@ fn authorization_request_url_encodes_params_and_preserves_existing_query() {
             .url()
             .starts_with("https://idp.example/auth?prompt=consent&")
     );
+
+    let req_with_fragment = AuthorizationRequest::new(
+        "https://idp.example/auth#section",
+        "client-3",
+        "https://app.example/cb",
+        &pkce,
+    );
+    let url = req_with_fragment.url();
+    assert!(url.starts_with("https://idp.example/auth?response_type=code&"));
+    assert!(url.ends_with("#section"));
+    assert!(url.find("response_type=code").unwrap() < url.find('#').unwrap());
 }

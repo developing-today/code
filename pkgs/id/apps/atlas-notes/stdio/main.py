@@ -4,8 +4,10 @@
 import argparse
 import http.client
 import json
+import os
 from pathlib import Path
 import sys
+import tempfile
 import tomllib
 import unicodedata
 
@@ -35,9 +37,22 @@ def request(port, app_id, operation, payload):
         response = conn.getresponse()
         if response.status != 200:
             raise ValueError(f"{operation} refused (HTTP {response.status}); search again")
-        return json.loads(response.read())
+        body = response.read()
+        return body if operation == "export" else json.loads(body)
     finally:
         conn.close()
+
+
+def save_export(filename, data):
+    """Publish a complete private file without replacing another export."""
+    path = Path(filename)
+    temporary = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with temporary:
+            temporary.write(data)
+        os.link(temporary.name, path)
+    finally:
+        os.unlink(temporary.name)
 
 
 def explain(hit):
@@ -52,12 +67,33 @@ def explain(hit):
         print("  (none)")
 
 
+def show_quote(result):
+    if result["kind"] == "matched":
+        record = result["citation"]
+        print(f"Passage: {source_label(record['source'])} [{result['start']},{result['end']})")
+        print(display(result["text"]))
+        print("Citation: " + json.dumps(record, separators=(",", ":")))
+    else:
+        print({
+            "ambiguous": 'Ambiguous passage. Try cite N {"exact":"text","prefix":"before ","suffix":" after"}',
+            "missing": "Passage missing. Check the exact text and context.",
+            "unavailable": "Cited revision unavailable for this reader.",
+        }[result["kind"]])
+
+
 def terminal(port, app):
     app_id = app["id"]
     if app_id != "atlas-notes":
         raise ValueError("expected atlas-notes manifest")
     print(display(app["name"]))
-    print("Commands: search WORDS | inspect N | open N | quit")
+    account = "reader-a"
+    initial = request(port, app_id, "session", {"account": account})
+    session = initial["session"]
+    if initial.get("local_notebook"):
+        print("Local notebook with selectable demo accounts. Use non-sensitive notes.")
+        print("Publish a replacement with: publish a TEXT or publish b TEXT")
+    print("ID session: Reader A")
+    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | cite N TEXT | resolve JSON | quit")
     hits = []
     token = None
     while True:
@@ -71,9 +107,45 @@ def terminal(port, app):
         if command == "quit":
             return
         try:
-            if command == "search" and argument:
+            if command == "reader" and argument in ("a", "b"):
+                account = "reader-" + argument
+                session = request(port, app_id, "session", {"account": account})["session"]
                 hits, token = [], None
-                result = request(port, app_id, "search", {"query": argument})
+                print(f"ID session: Reader {argument.upper()}")
+            elif command in ("grant", "revoke") and not argument:
+                if account != "reader-a":
+                    print("Only the current Reader A ID session can change grants.")
+                    continue
+                result = request(port, app_id, command, {"session": session})
+                if command == "grant":
+                    print(
+                        f"Reader B already has the {result['granted']} grant."
+                        if result.get("already_active")
+                        else f"Granted Reader B access to {result['granted']}."
+                    )
+                else:
+                    print(
+                        f"Revoked Reader B's {result['scope']} grant."
+                        if result["revoked"]
+                        else f"Reader B has no active {result['scope']} grant."
+                    )
+            elif command == "publish":
+                fields = {"session": session}
+                if initial.get("local_notebook"):
+                    slot, _, text = argument.partition(" ")
+                    if slot not in ("a", "b") or not text.strip():
+                        print("Use publish a TEXT or publish b TEXT")
+                        continue
+                    fields.update(source="note-" + slot, text=text)
+                elif argument:
+                    print("Start the server with --notebook PATH to publish your own notes.")
+                    continue
+                result = request(port, app_id, "publish", fields)
+                hits, token = [], None
+                print("Created " + " and ".join(display(item) for item in result["published"]))
+            elif command == "search" and argument:
+                hits, token = [], None
+                result = request(port, app_id, "search", {"query": argument, "session": session})
                 response = result["response"]
                 status = response["status"]
                 if status["kind"] == "unavailable":
@@ -88,7 +160,18 @@ def terminal(port, app):
                 if not response["hits"]:
                     print("No matches.")
                 hits, token = response["hits"], result["token"]
-            elif command in ("inspect", "open"):
+            elif command == "resolve" and argument:
+                show_quote(request(port, app_id, "resolve", {
+                    "session": session, "citation": json.loads(argument),
+                }))
+            elif command in ("inspect", "open", "export", "cite"):
+                if command == "cite":
+                    argument, _, passage = argument.partition(" ")
+                if command == "export":
+                    argument, _, filename = argument.partition(" ")
+                    if not filename.strip():
+                        print("Choose a result number and a new filename.")
+                        continue
                 if not argument.isascii() or not argument.isdecimal():
                     print("Choose a numbered result from the latest search.")
                     continue
@@ -97,21 +180,42 @@ def terminal(port, app):
                     print("Choose a numbered result from the latest search.")
                     continue
                 hit = hits[index]
+                if command == "cite":
+                    selector = json.loads(passage) if passage.startswith("{") else {"exact": passage}
+                    if not isinstance(selector, dict):
+                        raise ValueError("expected a quote or selector object")
+                    selector.setdefault("type", "TextQuoteSelector")
+                    show_quote(request(port, app_id, "cite", {
+                        "session": session, "token": token, "index": index, "selector": selector,
+                    }))
+                    continue
                 if command == "inspect":
                     explain(hit)
                     continue
-                opened = request(port, app_id, "open", {"token": token, "index": index})
+                if command == "export":
+                    data = request(port, app_id, "export", {"token": token, "index": index, "session": session})
+                    record = json.loads(data)
+                    if record["source"] != hit["source"] or record["provenance_id"] != hit["provenance_id"]:
+                        raise ValueError("export differs from selected revision")
+                    try:
+                        save_export(filename, data)
+                    except OSError as exc:
+                        print(f"Could not save export: {display(str(exc))}")
+                        continue
+                    print(f"Exported: {source_label(record['source'])} to {display(filename)}")
+                    continue
+                opened = request(port, app_id, "open", {"token": token, "index": index, "session": session})
                 if opened["source"] != hit["source"] or opened["provenance_id"] != hit["provenance_id"]:
                     raise ValueError("opened revision differs from the selected result")
                 print(f"Opened: {source_label(opened['source'])}")
                 for paragraph in opened["text"].split("\n"):
                     print(display(paragraph))
             else:
-                print("Commands: search WORDS | inspect N | open N | quit")
+                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | cite N TEXT | resolve JSON | quit")
         except (OSError, http.client.HTTPException):
             hits, token = [], None
             print("Unavailable: local Atlas Notes service. Start the service and search again.")
-        except (KeyError, IndexError, ValueError, TypeError) as exc:
+        except (KeyError, IndexError, ValueError, TypeError, RecursionError) as exc:
             hits, token = [], None
             print(f"Unable to use result: {display(str(exc))}")
 

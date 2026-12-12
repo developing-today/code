@@ -21,6 +21,12 @@ The [capability catalogue](evidence/capability-catalogue.csv) describes **36 pro
 
 **Keeping it current.** On the authorized laptop, extend the production manifest, executor or explicit unsupported disposition, Roc declaration if applicable, and the two-provider-aware exit proof together. Regenerate from the host macro plus `CLIENT_CATALOG_ENTRIES`, resolve the referenced argument and bound declarations, and compare the ordered names, public kind, class and ceiling against the assembled registry. Reject duplicate rows, new unclassified kinds and missing evidence links. Attach separate test evidence before a per-target cell changes from unverified to supported. Keep discovery, failed execution, successful execution and hardware evidence distinguishable. The proposed cross-host oracle feeds the same request to two equivalent profiles with the same grants and asserts the same protocol disposition, payload contract and visible effect count. The [existing exit proof][exit] and [authority-boundary test][audit] provide independent local expectations. Use the current tracking issue and book identifiers for subsequent additions.
 
+To validate the checked-in snapshot, run
+`python3 -I pkgs/id/scripts/check_capability_catalogue.py` from the repository
+root. This rejects duplicate providers, unclassified kinds, missing source
+URLs and empty target dispositions. It does not regenerate the registry or
+convert an unverified disposition into support evidence.
+
 [reg]: https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-caps/src/world_caps.rs
 [dispatch]: https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-worlds/src/world/actor/execution.rs#L1204
 [sdk]: https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/examples/roc-world/RocCap.roc

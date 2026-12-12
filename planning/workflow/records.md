@@ -228,7 +228,7 @@ The body: what to change and why, with links.
 
 ## Receipts
 
-A receipt records how the receiver handled one note. It is `receipts/<note-id>.md`, created once with `resolve-note --package <dir> --note notes/<note-id>.md --disposition <d> --target <path#anchor> --reason <text>`:
+A receipt records how the receiver handled one note. It is `receipts/<note-id>.md`, created once with `resolve-note --package <dir> --note notes/<note-id>.md --disposition <d> --by <agent-name> --scanned <ref>=<sha> --target <path#anchor> --reason <text>`. Repeat `--scanned` for every ref examined by the reconciliation scan; an empty scan is refused:
 
 ````markdown
 # Receipt for C001__to__C002__4f1c…
@@ -251,7 +251,7 @@ A receipt records how the receiver handled one note. It is `receipts/<note-id>.m
 
 - `by` is the receiver's agent name, or the reconciler's name followed by `for C002` when it acts on the receiver's behalf.
 - `target` is a link inside the package to where the note's content went, or where the answer is.
-- `scanned` lists every ref and SHA that `check --remote-notes` looked at before the receipt was written. A concept that received no notes records the same scan in the `note` of its S3 history entry, with the trunk SHA as `ref`. A note dated after the scan is provably late and reopens S3 for its receiver.
+- `scanned` lists every ref and SHA that `check --remote-notes` looked at before the receipt was written. Pass each pair as `--scanned <ref>=<sha>`; refs must pass `git check-ref-format`, SHAs must be 7–64 lowercase hexadecimal characters, and each ref may appear once. A concept that received no notes records the same scan in the `note` of its S3 history entry, with the trunk SHA as `ref`. A note dated after the scan is provably late and reopens S3 for its receiver.
 - The file is created with `O_EXCL`, so two writers cannot both resolve one note. `resolve-note` accepts only `notes/*.md` files with a valid note block.
 
 ## Decisions
@@ -298,7 +298,7 @@ What `scripts/research_workflow.py` and `scripts/research_workflow_items.py` on 
 - Coverage: by non-blank line, not by segment. There is no `G` bucket, no `G.1` items and no `hint` type; every concept needs source lines.
 - Single concept: the concept is written into `main.md` with an inline change log, instead of a concept file and `changes.md`.
 - Notes: the marker is `<!-- workflow:note -->`, the body is hashed without a formatter pass, and `note` runs a full package check first.
-- Receipts: `resolve-note` appends a `## Note disposition` section to the receiver's concept file (a second writer) and guards with an `O_EXCL` lock file `notes/.<id>.resolved`. `deferred` is accepted with a mandatory `Revisit when:` trigger in the reason (#492), and nothing records `scanned` in a concept-file resolution block.
+- Receipts: `resolve-note` writes `receipts/<note-id>.md` once, requires an agent identity and at least one `--scanned <ref>=<sha>`, validates anchored targets, and coordinates a persistent per-note claim under the shared git common directory. `deferred` requires a `Revisit when:` trigger in the reason (#492).
 - Vocabulary: item statuses and stages are validated. Concept `status`, `priority`, `criticality` and `horizon` are free text, and completion uses a synonym set (`done`, `completed`, `researched`, ...). The relation kinds `supersedes`, `contradicts` and `part-of` are rejected.
 - Scheduling: `ready` and `status` read the working tree, not `origin/<trunk>`. The `waves` view honours `requires` and `shares-files-with`; there are no leases and no live join.
 - IDs: `ids` lists concept, item, segment, note and decision IDs but does not allocate decision IDs.

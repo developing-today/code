@@ -1177,8 +1177,34 @@ const pending = new Map();
 /** Choices ticked on a many-answer question, kept across redraws. */
 const picks = new Map();
 /** Exact submitted words, until the platform or durable outbox accepts
- * the answer. A refused send must not turn reopening into retyping. */
-const answerDrafts = new Map();
+ * the answer. A refused send must not turn reopening or a same-tab
+ * reload into retyping. Storage is recovery only, never a send queue. */
+const ANSWER_DRAFTS_KEY = "pm-console.answer-drafts.v1";
+const answerDrafts = readAnswerDrafts();
+
+function readAnswerDrafts() {
+  const drafts = new Map();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(ANSWER_DRAFTS_KEY));
+    if (saved?.version !== 1 || !Array.isArray(saved.drafts)) return drafts;
+    for (const entry of saved.drafts) {
+      if (Array.isArray(entry) && entry.length === 2 && typeof entry[0] === "string" && typeof entry[1] === "string")
+        drafts.set(entry[0], { text: entry[1] });
+    }
+  } catch {
+    // Storage may be unavailable, full or left over from a broken page.
+    // The in-page map still protects the person's submitted words.
+  }
+  return drafts;
+}
+
+function saveAnswerDrafts() {
+  try {
+    sessionStorage.setItem(ANSWER_DRAFTS_KEY, JSON.stringify({ version: 1, drafts: [...answerDrafts].map(([key, draft]) => [key, draft.text]) }));
+  } catch {
+    // Do not turn a storage failure into an answer failure.
+  }
+}
 
 /** Answer after a short pause, so a slip of the thumb can be undone. */
 function later(key, label, send) {
@@ -1232,7 +1258,10 @@ async function sendAnswer(kind, args, key, said) {
     picks.delete(key);
     // An older send must not erase words submitted while it was away,
     // even if the person submitted the same words twice.
-    if (answerDrafts.get(key) === draft) answerDrafts.delete(key);
+    if (answerDrafts.get(key) === draft) {
+      answerDrafts.delete(key);
+      saveAnswerDrafts();
+    }
     if (docs.questions?.questions) {
       const open = docs.questions.questions.open.filter((q) => `${q.set}|${q.ledger}|${q.qid}` !== key);
       docs.questions.questions.total = open.length;
@@ -1325,6 +1354,7 @@ function questionCard(q) {
             const text = await ask({ title: "Your own answer", text: q.q, label: "Answer", okLabel: "Send", required: true, value: answerDrafts.get(key)?.text, trim: false });
             if (text?.trim()) {
               answerDrafts.set(key, { text });
+              saveAnswerDrafts();
               sendAnswer("question.answer", { ...id, text }, key, "Answer sent");
             }
           },

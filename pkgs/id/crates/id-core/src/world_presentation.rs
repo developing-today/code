@@ -3112,6 +3112,10 @@ mod tests {
             panic!("expected form surface")
         };
         assert_eq!(
+            form.revision, 1,
+            "legacy form documents default to revision 1"
+        );
+        assert_eq!(
             form.text_projection(),
             "Join\n1. Name (text, max 40)\n2. Role (choice: Builder, Guide)\n3. Age (number: 0..120)\n4. Start date (date: 2026-01-01..2027-12-31)\n5. Accept? (confirm)\n1. Continue"
         );
@@ -3152,6 +3156,7 @@ mod tests {
         let oversized = FormSurface {
             version: 1,
             form_id: "join-4".into(),
+            revision: 1,
             presentation_token: None,
             title: "Join".into(),
             fields: vec![FormField::Text {
@@ -3160,6 +3165,7 @@ mod tests {
                 required: false,
                 max_length: 1,
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "cancel".into(),
                 label: "Cancel".into(),
@@ -3167,6 +3173,107 @@ mod tests {
             }],
         };
         assert!(oversized.validate().is_err());
+    }
+
+    #[test]
+    fn optional_form_results_accept_explicit_skip_values() {
+        // The field validator is the oracle: null means skipped only for
+        // optional fields, while required fields remain unsatisfied.
+        let form = FormSurface {
+            version: 1,
+            form_id: "skip-form".into(),
+            revision: 1,
+            presentation_token: None,
+            title: "Field notes".into(),
+            fields: vec![
+                FormField::Text {
+                    id: "comment".into(),
+                    label: "Comment".into(),
+                    required: false,
+                    max_length: 100,
+                },
+                FormField::Confirm {
+                    id: "consent".into(),
+                    label: "Consent".into(),
+                    required: true,
+                },
+            ],
+            branches: vec![],
+            actions: vec![FormAction {
+                id: "submit".into(),
+                label: "Submit".into(),
+                kind: FormActionKind::Submit,
+            }],
+        };
+        let result = FormResult {
+            form_id: "skip-form".into(),
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"comment": null, "consent": true})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(form.validate_result(&result).is_ok());
+
+        let required_skip = FormResult {
+            values: serde_json::json!({"comment": null, "consent": null})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..result
+        };
+        assert!(form.validate_result(&required_skip).is_err());
+    }
+
+    #[test]
+    fn form_revision_and_branch_contract_reject_stale_or_hidden_answers() {
+        // Oracle: a pinned surface accepts answers only for its current host
+        // presentation; branch-hidden fields are neither required nor answerable.
+        let document = serde_json::json!({
+            "kind": "form", "version": 1, "revision": 2,
+            "form_id": "field-notes", "presentation_token": "fedcba9876543210fedcba9876543210",
+            "title": "Field notes",
+            "fields": [
+                {"kind": "confirm", "id": "needs_details", "label": "Add detail?", "required": true},
+                {"kind": "text", "id": "details", "label": "Details", "required": true, "max_length": 120}
+            ],
+            "branches": [{"field_id": "details", "depends_on": "needs_details", "equals": true}],
+            "actions": [{"id": "submit", "label": "Submit"}]
+        });
+        let parsed = parse_surface(&document.to_string()).unwrap().unwrap();
+        let WorldSurface::Form(form) = parsed else {
+            panic!("expected form surface")
+        };
+        let hidden = FormResult {
+            form_id: "field-notes".into(),
+            presentation_token: "fedcba9876543210fedcba9876543210".into(),
+            action: "submit".into(),
+            values: serde_json::json!({"needs_details": false})
+                .as_object()
+                .unwrap()
+                .clone(),
+        };
+        assert!(form.validate_result(&hidden).is_ok());
+
+        let stale_branch_value = FormResult {
+            values: serde_json::json!({"needs_details": false, "details": "stale answer"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..hidden.clone()
+        };
+        assert!(form.validate_result(&stale_branch_value).is_err());
+
+        let old_revision_token = FormResult {
+            presentation_token: "0123456789abcdef0123456789abcdef".into(),
+            values: serde_json::json!({"needs_details": true, "details": "bridge is out"})
+                .as_object()
+                .unwrap()
+                .clone(),
+            ..hidden
+        };
+        assert!(form.validate_result(&old_revision_token).is_err());
     }
 
     #[test]
@@ -3774,6 +3881,7 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "cancel-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Required form".into(),
             fields: vec![FormField::Text {
@@ -3782,6 +3890,7 @@ mod tests {
                 required: true,
                 max_length: 30,
             }],
+            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".into(),
@@ -3829,6 +3938,7 @@ mod tests {
         let encoder_form = FormSurface {
             version: 1,
             form_id: "encoder-form".into(),
+            revision: 1,
             presentation_token: None,
             title: "Choose".into(),
             fields: vec![FormField::Choice {
@@ -3837,6 +3947,7 @@ mod tests {
                 required: true,
                 options: vec!["quiet".into(), "loud".into()],
             }],
+            branches: vec![],
             actions: vec![FormAction {
                 id: "submit".into(),
                 label: "Submit".into(),

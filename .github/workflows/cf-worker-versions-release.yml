@@ -182,7 +182,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          # Printable ASCII excluding space only: an empty-only
+          # check counted NBSP/BOM/ZWSP-only or -padded secrets as
+          # configured, bypassing the clear skip message below and
+          # failing obscurely downstream (#24225).
+          if [[ $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]] && [[ $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -330,10 +334,13 @@ jobs:
         if: steps.secrets.outputs.ready == 'true' && steps.row.outputs.build != ''
         working-directory: ${{ steps.row.outputs.dir }}
         run: ${{ steps.row.outputs.build }}
+      - name: Test PM dispatch bootstrap source metadata contract
+        run: python3 scripts/tests/test_pm_dispatch_bootstrap_metadata.py
       - name: Test the release gate fixtures
         if: steps.secrets.outputs.ready == 'true' && (github.event_name == 'push' || inputs.worker != 'pm-dispatch-hosted')
         run: |
           python3 scripts/tests/test_cf_worker_version_release.py
+          python3 scripts/tests/test_cf_worker_candidate_bindings.py
           python3 scripts/tests/test_record_worker_deploy.py
           python3 scripts/tests/test_fleet_hosted_auto_release.py
           python3 scripts/tests/test_cold_store_auto_release.py
@@ -445,9 +452,14 @@ jobs:
               echo "${WORKER} did not answer its PM bootstrap health gate ($HEALTH_URL)" >&2
               exit 1
             fi
-            echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
-            echo "deployed_commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-            echo "Bootstrapped PM Worker ${WORKER} with its existing health marker." >> "$GITHUB_STEP_SUMMARY"
+            echo "Bootstrapped PM Worker ${WORKER} with its existing health marker; now recording the source SHA in a tagged version." >> "$GITHUB_STEP_SUMMARY"
+            bash "$GITHUB_WORKSPACE/.github/scripts/cf-worker-version-release.sh" \
+              --worker "$WORKER" \
+              --commit "$GITHUB_SHA" \
+              --health-url "$VERSION_URL" \
+              --wrangler-bin "$WRANGLER_BIN" \
+              --curl-bin "$(command -v curl)" \
+              --github-output "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$OPERATION" = "deploy" ]; then

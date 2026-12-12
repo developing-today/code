@@ -372,5 +372,47 @@
         "checkpoint_segment_seq": 0
       }
     ]
+  },
+  "bridge_equivalence": {
+    "oracle": "native EventStore and hosted BridgeStore ingest the same verified bytes with the same bounded waiting policy and fixed causal cut",
+    "now_ms": 1000000,
+    "waiting_limits": { "per_author": 1, "total": 16, "max_age_ms": 60000 },
+    "policy_snapshot": {
+      "waiting_limits": { "per_author": 1, "total": 16, "max_age_ms": 60000 },
+      "now_ms": 1000000
+    },
+    "batch_order": ["B", "A", "B", "invalid_signature_A"],
+    "expected_outcomes": ["waiting", "accepted+released:b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18", "duplicate", "refused:malformed"],
+    "expected_applied": ["eb580de2dd2cd00b0c8f08653ddaacd6fed967e5a6cdcace542c1b23d50f835c", "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18"],
+    "expected_waiting": [],
+    "visible_projection": {
+      "chains": [
+        { "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618", "next_seq": 2, "head": "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18", "frozen": false }
+      ],
+      "applied": [
+        { "author": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618", "ids": ["eb580de2dd2cd00b0c8f08653ddaacd6fed967e5a6cdcace542c1b23d50f835c", "b2eb1da1e7853f66167b2a4c297a65489b44c50cc56462455722745db5b02a18"] }
+      ],
+      "waiting": [],
+      "proofs": []
+    },
+    "invalid_signature_A_hex": "87015820fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f6185840221e2e0f17b524e2dd2a913544ad35aae80406883ca69d694ae2ad90f9093493903fc3f881d964bed54ab8a75aa9d0f45d2f315a4312a5b0fc51f7418dc3930d0d5820af28878b29d0dda236c146c93cd4e0c1375143d70279cfa2bec5e9a00290757d00a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631"
+  },
+  "bridge_fork": {
+    "oracle": "The same TypeScript-signed fork bytes the hosted fork/frozen suite signs at runtime (seed 61, seq 0, bodies fork one / fork two / fork three, plus the seq-1 successor after_fork building on fork_one): the first header is accepted, the second forms the fork, the proof keeps the two lowest ids, the chain freezes at seq 0 with nothing applied, proof-header re-deliveries are duplicates, and a third rival that displaces neither proof header is refused frozen.",
+    "author_hex": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae",
+    "events": [
+      { "name": "fork_one", "bytes_hex": "8701582070df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae58406a5dc629fdd0f182d6ffd69f390df11231b44d2384864a6274dd05f56e0bf0e0406226bcddf95e4e70c60edcbf7411ca1efb53b1be77849f75ceb1a722f26b030858202b4825d86b9482b9fd3021bc1d0f05f67d2db5b07d0e40112db12b48511cc26900a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631", "id_hex": "34639be106a848d8d51eff1739a96026fe93efddabb3737b8f412714cd37e392" },
+      { "name": "fork_two", "bytes_hex": "8701582070df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae5840e546378d7bec0b39e7463f617ad7dc447af16ee165baaf4e25ccec4fc31c57a2c27db864ebfdcb59d140d4b5433b050ac5fa1b54d6d4cb5a58fa32770d0d2b0308582022e85d724c6f57bb50e56eea500cbf6ef4a55fb2fc321f17397808a38d06606400a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631", "id_hex": "80cc2722b0d9c9590bf048e1de8989a966beaab6fe77cabbff8a5ec8fc59df23" },
+      { "name": "fork_three", "bytes_hex": "8701582070df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae58401c7f5efb8491a70973b81767890b44164897aa73ebaf706018f08867d0d29a78406706e59c9856ff6cf8b08b0c9b3d8d1b154b4de0fc03737bcfe777eac7440c0a58208cf5ad5784f6e9caaef40a1e250c6715f42cf50f1542c9e9322e32cf1df73df200a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631", "id_hex": "865d0a2b1a7219822a35897a24fa8ee3ecd58bdcb7c7f471502d4eadeba513b6" },
+      { "name": "after_fork", "bytes_hex": "8801582070df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae5840b632bdbd7be8b453df007f9dc47287e1ff50199a783263a5570536fcc19397dc90ed9a45c8662647b1068ffc5708d3d1a8f2b04977859e1dab4140f53ed8c1060e58203abed5840cc4fd7a9ceae44a90b3f6b20ee8c10f7b71d9fa9eb5fdd9de58700501582034639be106a848d8d51eff1739a96026fe93efddabb3737b8f412714cd37e392a4646b696e64676d657373616765656166746572806567726f7570f666646f6d61696e6c69642e6576656e74732e7631", "id_hex": "8ecdfabcccb741a0980861268b1e735608bebd215614d729a59b3cb33d79b72f" }
+    ],
+    "proof_first_hex": "34639be106a848d8d51eff1739a96026fe93efddabb3737b8f412714cd37e392",
+    "proof_second_hex": "80cc2722b0d9c9590bf048e1de8989a966beaab6fe77cabbff8a5ec8fc59df23",
+    "visible_projection": {
+      "chains": [{ "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae", "next_seq": 0, "head": null, "frozen": true }],
+      "applied": [{ "author": "70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae", "ids": [] }],
+      "waiting": [],
+      "proofs": ["70df9e2279adbec6d12bf2921184c9222eb24ed852005bf640139f52e59cd9ae:0:34639be106a848d8d51eff1739a96026fe93efddabb3737b8f412714cd37e392:80cc2722b0d9c9590bf048e1de8989a966beaab6fe77cabbff8a5ec8fc59df23"]
+    }
   }
 }
