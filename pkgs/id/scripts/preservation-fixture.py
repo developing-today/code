@@ -32,7 +32,10 @@ COMPONENT_FIELDS = {
     "id", "kind", "availability", "required", "rights", "files",
     "locator", "content_id", "fallback",
 }
-FILE_FIELDS = {"path", "size_bytes", "sha256"}
+FILE_FIELDS = {
+    "path", "size_bytes", "sha256",
+    "packaging_transform", "source_git_blob", "source_sha256",
+}
 RIGHTS_FIELDS = {"license", "evidence"}
 FALLBACK_FIELDS = {"mode", "instructions"}
 EXAMPLE_FIELDS = {"input", "output", "oracle"}
