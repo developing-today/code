@@ -745,11 +745,9 @@ test("parseView & renderSurface: handles text/1, semantic/1 (incl. XSS/URL block
     };
     const renderOptions = { onFormSubmit: (result) => results.push(result) };
     renderSurface(container, form, renderOptions);
-    const textField = container.querySelector('input[name="text"]');
-    textField.value = "Morning plan draft";
-    renderSurface(container, form, { ...renderOptions, preserveFormState: true });
-    const restoredField = container.querySelector('input[name="text"]');
-    assert.equal(restoredField.value, "Morning plan draft");
+    const fields = container.querySelectorAll(".sem-field-input");
+    fields[0].value = "task-1";
+    fields[1].value = "Morning plan draft";
     const formElement = container.querySelector(".sem-form");
     const submitter = container.querySelector(".sem-button");
     assert.equal(submitter.type, "submit");

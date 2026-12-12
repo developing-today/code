@@ -1258,13 +1258,17 @@ function buildSemanticNode(docRef, node, opts, depth) {
       );
       /** @type {Record<string, unknown>} */
       const values = Object.create(null);
-      const fields = /** @type {NodeListOf<HTMLInputElement | HTMLSelectElement>} */ (
-        el.querySelectorAll("input[name], select[name]")
+      const fields = /** @type {Array<HTMLInputElement | HTMLSelectElement>} */ (
+        [
+          ...el.querySelectorAll("input"),
+          ...el.querySelectorAll("select"),
+        ]
       );
       for (const field of fields) {
-        const name = field.name;
+        const name = field.getAttribute("name");
         if (!name) continue;
-        values[name] = field.type === "checkbox" || field.type === "radio"
+        const type = field.getAttribute("type");
+        values[name] = type === "checkbox" || type === "radio"
           ? field.checked
           : safeText(field.value, "", true);
       }
