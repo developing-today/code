@@ -1420,20 +1420,19 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
             let fence_at = i + (line.len() - line.trim_start_matches(' ').len());
             let fence_indent = fence_at - i;
             // Fences are recognised at up to 3 spaces of indent.
-            let fence_run =
-                if fence_indent <= 3
-                    && fence_at < line_end
-                    && (bytes[fence_at] == b'`' || bytes[fence_at] == b'~')
-                {
-                    let ch = bytes[fence_at];
-                    let mut n = 0;
-                    while fence_at + n < line_end && bytes[fence_at + n] == ch {
-                        n += 1;
-                    }
-                    if n >= 3 { Some((ch, n)) } else { None }
-                } else {
-                    None
-                };
+            let fence_run = if fence_indent <= 3
+                && fence_at < line_end
+                && (bytes[fence_at] == b'`' || bytes[fence_at] == b'~')
+            {
+                let ch = bytes[fence_at];
+                let mut n = 0;
+                while fence_at + n < line_end && bytes[fence_at + n] == ch {
+                    n += 1;
+                }
+                if n >= 3 { Some((ch, n)) } else { None }
+            } else {
+                None
+            };
             let was_in_fence = fence.is_some();
             match (fence, fence_run) {
                 (None, Some(open)) => fence = Some(open),
@@ -1446,11 +1445,10 @@ pub(crate) fn protect_newline_destinations(markdown: &str) -> (String, Option<St
             // blank line (or at the start, or continuing an indented
             // block). A list paragraph continuation can have four
             // absolute columns without reaching four relative ones.
-            in_indented = relative_indent >= 4
-                && fence.is_none()
-                && (prev_line_blank || prev_line_indented);
-            prev_line_indented = in_indented
-                || (relative_indent >= 4 && line_blank && prev_line_indented);
+            in_indented =
+                relative_indent >= 4 && fence.is_none() && (prev_line_blank || prev_line_indented);
+            prev_line_indented =
+                in_indented || (relative_indent >= 4 && line_blank && prev_line_indented);
             prev_line_blank = line_blank;
             // A blank line is a paragraph break: an inline code span
             // cannot cross it, so any span state ends here and an

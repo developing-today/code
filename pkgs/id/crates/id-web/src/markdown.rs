@@ -3439,8 +3439,7 @@ mod tests {
         );
         let doc = markdown_to_prosemirror(paragraph);
         assert_eq!(
-            doc["content"][0]["content"][0]["content"][0]["content"][0]["marks"][0]
-                ["attrs"]["href"],
+            doc["content"][0]["content"][0]["content"][0]["content"][0]["marks"][0]["attrs"]["href"],
             "a\nb",
             "list paragraph link href lost its newline: {doc}"
         );
