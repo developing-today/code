@@ -13,12 +13,15 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from meeting import calendar, local_text, plan
 from selection import (
     ACTION, CONTENT_TYPE, SELECTION_VERSION, DateSelection,
-    MEETING_PLANNER_HANDLER, create_meeting_draft,
+    MEETING_PLANNER_HANDLER, create_meeting_draft, resolve_handler,
 )
 
 
 ROUTE = "/meeting-planner"
 PORTABLE = ROUTE + "/selection.json"
+REVIEW = ROUTE + "/handoff"
+DRAFT = ROUTE + "/draft"
+SELECTION_ROUTES = (PORTABLE, REVIEW, DRAFT)
 MAX_SELECTION_FILE_BYTES = 4096
 
 
@@ -133,10 +136,33 @@ def selection_page(selection, resolution, draft, origin):
     return page(defaults(), "<section>" + content + download + cancel + "</section>")
 
 
+def handoff_review(selection, resolution, origin):
+    date = selection.selected_date.isoformat()
+    expiry = selection.expires_at.astimezone(UTC).isoformat()
+    portable_query = escape(urlencode({"date": date, "expires_at": expiry}), quote=True)
+    candidates = (resolution.recipient,) if resolution.recipient else resolution.candidates
+    choices = []
+    for candidate in candidates:
+        draft_query = escape(urlencode({
+            "date": date, "expires_at": expiry, "origin": origin, "recipient": candidate.id,
+        }), quote=True)
+        choices.append(f'<li>Destination: {escape(candidate.id)}. '
+                       f'<a href="{DRAFT}?{draft_query}">Open local draft</a></li>')
+    recipients = "<ul>" + "".join(choices) + "</ul>" if choices else "<p>No installed handler.</p>"
+    return page(defaults(), (
+        '<section><h2>Review date handoff</h2>'
+        f'<p>Selected date: {date}</p><p>Expires: {expiry}</p>'
+        '<p>Only the selected calendar date will prefill the draft.</p>'
+        + recipients
+        + f'<p><a href="{PORTABLE}?{portable_query}">Download date selection (JSON)</a></p>'
+        + f'<p><a href="{ROUTE}">Decline handoff</a></p></section>'
+    ))
+
+
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         request = urlsplit(self.path)
-        if request.path not in (ROUTE, ROUTE + "/event.ics", ROUTE + "/draft", PORTABLE):
+        if request.path not in (ROUTE, ROUTE + "/event.ics", *SELECTION_ROUTES):
             self.send_error(404)
             return
         values = defaults()
@@ -145,13 +171,13 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(request.query, keep_blank_values=True, max_num_fields=8)
             if request.path == PORTABLE:
                 allowed = {"date", "expires_at"}
-            elif request.path == ROUTE + "/draft":
+            elif request.path in (REVIEW, DRAFT):
                 allowed = {"date", "expires_at", "recipient", "origin"}
             else:
                 allowed = {*values, "offset"}
             if any(len(items) != 1 or key not in allowed for key, items in query.items()):
                 raise ValueError("Unrecognized or repeated meeting parameter.")
-            if request.path in (ROUTE + "/draft", PORTABLE):
+            if request.path in SELECTION_ROUTES:
                 if "date" not in query or "expires_at" not in query:
                     raise ValueError("Choose a date selection first.")
                 selection = {
@@ -164,6 +190,11 @@ class Handler(BaseHTTPRequestHandler):
                 if request.path == PORTABLE:
                     body = portable_json(selection).encode("utf-8")
                     mime, attachment = "application/json; charset=utf-8", "calendar-date-selection.json"
+                elif request.path == REVIEW:
+                    parsed = DateSelection.parse(selection)
+                    resolution = resolve_handler(parsed, [MEETING_PLANNER_HANDLER],
+                                                 query.get("recipient", [None])[0])
+                    body = handoff_review(parsed, resolution, query.get("origin", ["UTC"])[0])
                 else:
                     origin = query.get("origin", ["UTC"])[0]
                     resolution, draft = create_meeting_draft(
@@ -185,8 +216,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(body)))
-        if request.path == PORTABLE:
+        if request.path in SELECTION_ROUTES:
             self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.end_headers()
