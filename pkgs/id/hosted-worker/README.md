@@ -170,6 +170,40 @@ signing of the manifest (the #5681 manifest authority), and row
 meters (`meters.rows_read`/`rows_written` are reported as null).
 Tests: `test/storage-contract.test.ts`.
 
+### Check attachment availability before a move
+
+A trusted operator can call `attachmentPage` from
+[`src/attachment-availability.ts`](src/attachment-availability.ts) against
+one already resolved tenant or public database with the
+[`content_reference` schema](references/migrations/0001_reference_record.sql).
+Use the same partition as the object plane. Never take a database handle,
+partition or bucket name from a browser. The central directory and legacy
+blob index use different schemas and cannot be used here.
+
+```ts
+const source = { backend: "d1" as const, db: env.TENANT_DB, partition };
+// For an existing Turso store use { backend: "turso" as const, db: libsqlClient, partition }.
+const page = await attachmentPage(source, objectPlane, { limit: 12 });
+if (page.ok) {
+  const { counts, next } = page.value;
+  // Pass { after: next } with the same source and partition to continue if next is non-null.
+}
+```
+
+Each call issues one parameterized read for distinct live content IDs,
+then at most 20 object metadata lookups (each can consult replicas).
+A missing object and a failed metadata lookup are reported separately.
+A database outage returns a typed refusal, never an empty page.
+The report is advisory and can change during paging. It grants no
+access, makes no repairs, and cannot prove integrity or justify
+deletion. Use the existing verified read for bytes. Keep content IDs
+and cursors inside the operator boundary. There is no HTTP route,
+new database, scheduled scan, or change to D1 provisioning defaults.
+
+The R2 adapter uses the Workers [list API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
+for staging cleanup, passing the same partition prefix on every page
+and continuing on `truncated` even when a page is short.
+
 ## Tenancy control plane (component E, #9083)
 
 `tenancy/` holds the central tenancy DB schema — the control plane

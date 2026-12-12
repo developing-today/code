@@ -3991,9 +3991,11 @@ mod form_tests {
         FormSurface {
             version: 1,
             form_id: "form-1".to_owned(),
+            revision: 1,
             presentation_token: None,
             title: "Profile".to_owned(),
             fields,
+            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".to_owned(),

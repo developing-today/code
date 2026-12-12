@@ -1019,6 +1019,7 @@ in
       # configured default — its rewrites must not dirty the repo tree.
       Environment = [
         "OPENCODE_CONFIG_PATH=%h/.local/state/opencode/opencode-runtime.jsonc"
+        "SYNC_MODELS_POLICY_PATH=%h/code/bin/sync-models.policy.json"
       ];
       # #883: run sync-models from the checkout ($HOME/code/bin), not via
       # a ${../../bin} store copy — the home layer is sourced from the

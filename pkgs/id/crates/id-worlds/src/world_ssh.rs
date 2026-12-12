@@ -4344,9 +4344,11 @@ mod tests {
         let mut form = crate::world_presentation::FormSurface {
             version: 1,
             form_id: "form-1".to_owned(),
+            revision: 1,
             presentation_token: Some("T0".to_owned()),
             title: "Profile".to_owned(),
             fields: vec![],
+            branches: vec![],
             actions: vec![],
         };
         assert!(!form_view_is_unchanged(None, &form));
@@ -4356,9 +4358,11 @@ mod tests {
             Some(&crate::world_presentation::FormSurface {
                 version: 1,
                 form_id: "form-1".to_owned(),
+                revision: 1,
                 presentation_token: Some("T0".to_owned()),
                 title: "Profile".to_owned(),
                 fields: vec![],
+                branches: vec![],
                 actions: vec![],
             }),
             &form
@@ -4478,6 +4482,7 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "ssh-form".to_owned(),
+            revision: 1,
             presentation_token: Some("0123456789abcdef0123456789abcdef".to_owned()),
             title: "Profile".to_owned(),
             fields: vec![
@@ -4494,6 +4499,7 @@ mod tests {
                     options: vec!["👩‍💻".to_owned()],
                 },
             ],
+            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".to_owned(),

@@ -236,6 +236,17 @@ pub struct RepeatedPublish {
 }
 
 /// Immutable audit record written as part of a successful promotion.
+///
+/// `generation` is the manifest generation identity (#22811): the
+/// first promotion of a unit id writes generation 1, and when a
+/// unit id is re-registered as a replacement unit and promoted
+/// again, the new record replaces the old one at generation + 1 —
+/// so the durable record for a unit id always describes its latest
+/// promoted staged set, and successive promotions of one id are
+/// distinguishable. A manifest built standalone by
+/// `build_merge_manifest` (not yet written by a promotion) carries
+/// generation 1, the generation a first promotion of that staged
+/// set would record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeManifest {
     pub unit_id: String,
@@ -244,6 +255,7 @@ pub struct MergeManifest {
     pub content_hash: String,
     pub embedding_model: String,
     pub promoted_at: String,
+    pub generation: i64,
 }
 
 // ------------------------------------------------------- provisioning --
@@ -1447,12 +1459,13 @@ impl Registry {
     /// Return the durable promotion record for a unit, if it has been promoted.
     pub fn merge_manifest(&self, unit_id: &str) -> Result<Option<MergeManifest>> {
         self.conn.query_row(
-            "SELECT unit_id, rows_in, rows_promoted, content_hash, embedding_model, promoted_at \
+            "SELECT unit_id, rows_in, rows_promoted, content_hash, embedding_model, promoted_at, generation \
              FROM merge_manifests WHERE unit_id = ?1",
             params![unit_id],
             |r| Ok(MergeManifest {
                 unit_id: r.get(0)?, rows_in: r.get(1)?, rows_promoted: r.get(2)?,
                 content_hash: r.get(3)?, embedding_model: r.get(4)?, promoted_at: r.get(5)?,
+                generation: r.get(6)?,
             }),
         ).optional().map_err(|e| Error::backend(format!("registry: reading merge manifest for {unit_id}: {e}")))
     }
@@ -1480,20 +1493,35 @@ impl Registry {
     /// A promotion that is accepted performs the design's close-out
     /// (#5669 criterion 4, design 4.1):
     ///
-    /// 1. the unit's staging DB is branched by copying a consistent
+    /// 1. the per-unit promotion lock is taken
+    ///    ([`acquire_promotion_lock`]), excluding every other promoter
+    ///    of this unit — in this process or any other — for the rest
+    ///    of the close-out, and the unit's state is re-read under it:
+    ///    a promoter that waited on the lock sees the winner's
+    ///    `merged` state and is refused as already merged, so exactly
+    ///    one promotion of a unit ever lands (#22811);
+    /// 2. the unit's staging DB is branched by copying a consistent
     ///    snapshot beside it as the unit's archive
     ///    ([`branch_staging_db_as_archive`]) — a failing archive is a
     ///    failed promotion, so a `merged` unit always has its archive;
-    /// 2. the [`MergeManifest`] is written and the unit's registry row
-    ///    moves to `merged` in one transaction — the unit is no longer
+    /// 3. the [`MergeManifest`] is built from the archive itself, in
+    ///    one read transaction over that one snapshot — the manifest
+    ///    therefore describes exactly the staged set the archive
+    ///    holds, never a mix of snapshots and never a set the archive
+    ///    cannot reproduce (#22811);
+    /// 4. the manifest is written and the unit's registry row moves
+    ///    to `merged` in one transaction — the unit is no longer
     ///    returned by any active-state query
     ///    ([`Registry::units_in_state`]), while its manifest and
-    ///    archive remain the durable record;
-    /// 3. the corpus watermark (#18630, design #9092 section 5.1)
+    ///    archive remain the durable record. A unit id re-registered
+    ///    as a replacement unit after an earlier promotion promotes
+    ///    again: the write replaces the previous manifest row at the
+    ///    next manifest generation ([`MergeManifest::generation`]);
+    /// 5. the corpus watermark (#18630, design #9092 section 5.1)
     ///    increments by one in that same transaction — this promotion
     ///    lands new chunks in the served corpus, and the watermark is
     ///    the serving path's monotonic record of that fact;
-    /// 4. a census row (#18768, design #9097 section 5) is written in
+    /// 6. a census row (#18768, design #9097 section 5) is written in
     ///    that same transaction, measuring the served corpus the
     ///    promotion leaves behind (per-shard sessions / messages /
     ///    chunks plus totals), so a published corpus number always
@@ -1518,8 +1546,56 @@ impl Registry {
             )));
         }
         assert_unit_embedding_model(&unit)?;
-        let staged = build_merge_manifest(&unit, now)?;
-        branch_staging_db_as_archive(&unit)?;
+        // #22811: the close-out below mutates three stores (the
+        // archive file, the manifest row, the unit's state) that a
+        // second promoter of the same unit — another thread, or
+        // another process over the same registry and staging DBs —
+        // would interleave with: it could publish its archive over
+        // this one's and then fail its own state transition, leaving
+        // an archive that differs from the retained manifest. Take
+        // the per-unit promotion lock first, and re-read the unit
+        // under it, so the state the rest of this method acts on is
+        // the state that is still true when the lock is held.
+        let _promotion_lock = acquire_promotion_lock(&unit)?;
+        let unit = self.lookup(unit_id)?.ok_or_else(|| {
+            Error::fatal(format!("registry: no staging unit {unit_id:?} to promote"))
+        })?;
+        if unit.state == UnitState::Merged {
+            return Err(Error::fatal(format!(
+                "registry: unit {unit_id:?} is already merged"
+            )));
+        }
+        // Branch the archive first, then build the manifest from the
+        // archive itself (#22811): `VACUUM INTO` copies one
+        // consistent snapshot, and a manifest read back from that
+        // snapshot in a single read transaction describes exactly
+        // what the archive holds — the recorded content hash always
+        // recomputes from the archive's own rows. (Before this, the
+        // manifest was hashed from the live staging DB in separate
+        // implicit transactions and the archive was copied from a
+        // different snapshot again, so neither pairing was
+        // guaranteed to agree.)
+        let archive_path = staging_archive_path(&unit.db_uri);
+        let archive_preexisting = archive_path.exists();
+        let archive = branch_staging_db_as_archive(&unit)?;
+        let archived_unit = StagingUnit {
+            db_uri: archive.to_string_lossy().into_owned(),
+            ..unit.clone()
+        };
+        let staged = match build_merge_manifest(&archived_unit, now) {
+            Ok(manifest) => manifest,
+            Err(e) => {
+                // A refused promotion leaves no archive behind when
+                // this call branched a fresh one (the empty-unit
+                // refusal is the standing case); a pre-existing
+                // archive is the previous generation's record and
+                // stays, as a retry would simply refresh it.
+                if !archive_preexisting {
+                    remove_staging_db(&archive);
+                }
+                return Err(e);
+            }
+        };
         // E10 (#18768, design #9097 section 5): measure the corpus
         // this promotion leaves behind — every already-merged unit
         // plus this one — before the transaction opens, so the
@@ -1530,9 +1606,21 @@ impl Registry {
         let tx = self.conn.unchecked_transaction().map_err(|e| {
             Error::backend(format!("registry: beginning promotion for {unit_id}: {e}"))
         })?;
+        // #22811: an upsert, not a plain INSERT. A unit id that was
+        // already promoted and has since been re-registered as a
+        // replacement unit promotes again; its manifest row is
+        // replaced and the generation increments, so the durable
+        // record always describes the latest promoted staged set.
+        // (The plain INSERT failed such a re-promotion on the
+        // primary key and left `merge_manifest` returning the old
+        // unit's record.)
         tx.execute(
-            "INSERT INTO merge_manifests (unit_id, rows_in, rows_promoted, content_hash, embedding_model, promoted_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO merge_manifests (unit_id, rows_in, rows_promoted, content_hash, embedding_model, promoted_at, generation) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1) \
+             ON CONFLICT(unit_id) DO UPDATE SET \
+               rows_in = excluded.rows_in, rows_promoted = excluded.rows_promoted, \
+               content_hash = excluded.content_hash, embedding_model = excluded.embedding_model, \
+               promoted_at = excluded.promoted_at, generation = merge_manifests.generation + 1",
             params![staged.unit_id, staged.rows_in, staged.rows_promoted, staged.content_hash, staged.embedding_model, staged.promoted_at],
         ).map_err(|e| Error::backend(format!("registry: writing merge manifest for {unit_id}: {e}")))?;
         // A4 (#18630, design #9092 section 5.1): the corpus
@@ -1613,6 +1701,78 @@ pub fn staging_archive_path(db_uri: &str) -> PathBuf {
     db.with_file_name(name)
 }
 
+/// The promotion lock file for a unit's staging DB: the DB path
+/// with `.promote.lock` appended, beside the DB and its archive.
+fn promotion_lock_path(db_uri: &str) -> PathBuf {
+    let mut path = PathBuf::from(db_uri);
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| "staging.db".into());
+    name.push(".promote.lock");
+    path.set_file_name(name);
+    path
+}
+
+/// The held promotion lock for one unit (#22811). Dropping the
+/// guard releases the lock; the lock file itself is never deleted
+/// (deleting a lock file other processes may hold open would split
+/// the exclusion), so it persists as an empty sibling of the
+/// staging DB.
+struct PromotionLock {
+    _file: std::fs::File,
+}
+
+/// Take the cross-process promotion lock for a unit: an OS file
+/// lock (`flock` / `LockFile`) on the unit's `.promote.lock` file,
+/// held for the whole of [`Registry::promote`]'s close-out so two
+/// promoters of the same unit — threads in one process, or separate
+/// processes over the same registry — can never interleave their
+/// archive branch, manifest write and state transition. The lock
+/// is released by the OS if the holder dies, so a crashed promoter
+/// never wedges the unit; a live holder is waited on for a bounded
+/// 30 s (a promotion is a seconds-long operation) before the caller
+/// is refused, naming the unit.
+fn acquire_promotion_lock(unit: &StagingUnit) -> Result<PromotionLock> {
+    use std::fs::TryLockError;
+    let path = promotion_lock_path(&unit.db_uri);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(|e| {
+            Error::backend(format!(
+                "registry: opening promotion lock {} for unit {}: {e}",
+                path.display(),
+                unit.unit_id
+            ))
+        })?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(PromotionLock { _file: file }),
+            Err(TryLockError::WouldBlock) => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(Error::fatal(format!(
+                        "registry: refusing to promote unit {}: another promotion of this unit has held the promotion lock {} for over 30s",
+                        unit.unit_id,
+                        path.display()
+                    )));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(TryLockError::Error(e)) => {
+                return Err(Error::backend(format!(
+                    "registry: taking promotion lock {} for unit {}: {e}",
+                    path.display(),
+                    unit.unit_id
+                )));
+            }
+        }
+    }
+}
+
 /// Branch a unit's staging DB as its archive (#5669 criterion 4,
 /// design 4.1: a merged unit is "promoted, archived by a branch,
 /// dropped from active use"): copy the unit's staged set — schema
@@ -1682,10 +1842,25 @@ fn sql_string_literal(value: &str) -> String {
 /// and column order is explicit and rows are ordered by rowid; SQLite
 /// storage classes are tagged so NULL, integers, text and blobs cannot
 /// collide. Each table's row count contributes to the manifest counts.
+///
+/// All four tables are read inside ONE read transaction (#22811):
+/// the manifest describes a single committed snapshot of the staged
+/// set, never a tear across separate implicit transactions (items
+/// from before a concurrent commit, kv from after it). Which
+/// database the snapshot is taken of is the caller's choice —
+/// [`Registry::promote`] passes the unit's freshly branched archive,
+/// so the manifest and the archive are the same snapshot by
+/// construction.
 fn build_merge_manifest(unit: &StagingUnit, now: &str) -> Result<MergeManifest> {
     use rusqlite::types::ValueRef;
     use sha2::{Digest, Sha256};
-    let conn = open(Path::new(&unit.db_uri))?;
+    let mut conn = open(Path::new(&unit.db_uri))?;
+    let tx = conn.transaction().map_err(|e| {
+        Error::backend(format!(
+            "staging: beginning manifest snapshot read of {}: {e}",
+            unit.db_uri
+        ))
+    })?;
     let tables = [
         (
             "items",
@@ -1706,7 +1881,7 @@ fn build_merge_manifest(unit: &StagingUnit, now: &str) -> Result<MergeManifest> 
     for (table, query) in tables {
         hasher.update((table.len() as u64).to_le_bytes());
         hasher.update(table.as_bytes());
-        let mut stmt = conn
+        let mut stmt = tx
             .prepare(query)
             .map_err(|e| Error::backend(format!("staging: preparing {table} for manifest: {e}")))?;
         let columns = stmt.column_count();
@@ -1749,6 +1924,12 @@ fn build_merge_manifest(unit: &StagingUnit, now: &str) -> Result<MergeManifest> 
             }
         }
     }
+    tx.commit().map_err(|e| {
+        Error::backend(format!(
+            "staging: closing manifest snapshot read of {}: {e}",
+            unit.db_uri
+        ))
+    })?;
     if rows_in == 0 {
         return Err(Error::fatal(format!(
             "staging: refusing to promote empty unit {}",
@@ -1767,6 +1948,10 @@ fn build_merge_manifest(unit: &StagingUnit, now: &str) -> Result<MergeManifest> 
         content_hash,
         embedding_model: EMBEDDING_MODEL_ID.to_string(),
         promoted_at: now.to_string(),
+        // A standalone build describes the staged set's first
+        // promotion; `Registry::promote` assigns the durable
+        // generation when it writes the row (see the upsert there).
+        generation: 1,
     })
 }
 
@@ -1927,6 +2112,25 @@ fn ensure_registry(conn: &Connection) -> Result<()> {
          )",
     )
     .map_err(|e| Error::backend(format!("registry: creating corpus_census table: {e}")))?;
+    // #22811 migration: the manifest generation identity.
+    // Pre-#22811 registry databases were created by a DDL without
+    // the `generation` column on merge_manifests; fresh databases
+    // already have it (see the v1 DDL). Existing rows default to
+    // generation 1 — each is, by construction, the first (and until
+    // now only possible) promotion of its unit id.
+    let has_generation: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('merge_manifests') WHERE name = 'generation')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::backend(format!("registry: reading merge_manifests columns: {e}")))?;
+    if !has_generation {
+        conn.execute_batch(
+            "ALTER TABLE merge_manifests ADD COLUMN generation INTEGER NOT NULL DEFAULT 1",
+        )
+        .map_err(|e| Error::backend(format!("registry: adding generation column: {e}")))?;
+    }
     Ok(())
 }
 
@@ -2732,6 +2936,334 @@ mod tests {
         assert!(db.exists(), "the staging DB stays in place");
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// Oracle: the durable manifest record across a replacement
+    /// (#22811 finding 1). A unit id promoted once, then
+    /// re-registered as a replacement unit with a new staging DB
+    /// and promoted again, must promote successfully: the manifest
+    /// write replaces the previous row instead of failing on its
+    /// primary key, `merge_manifest` returns the replacement's
+    /// record (not the old unit's), and the generation identity
+    /// distinguishes the two promotions.
+    #[test]
+    fn repromote_of_a_replaced_unit_id_records_a_new_generation() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-repromote",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::open(&dir.join("registry.db")).expect("registry");
+
+        let stage_item = |db: &Path, unit_id: &str, text: &str| {
+            Connection::open(db)
+                .expect("open staged unit")
+                .execute(
+                    "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES (?1, 'test', ?2, 'internal', 'now')",
+                    params![unit_id, text],
+                )
+                .expect("stage test item");
+        };
+
+        let db1 = provision_unit(&dir, &reg, "unit-x");
+        stamp_embedding_model(&db1, EMBEDDING_MODEL_ID);
+        stage_item(&db1, "unit-x", "payload one");
+        reg.promote("unit-x", "2026-12-11T00:00:00Z")
+            .expect("first promote");
+        let first = reg
+            .merge_manifest("unit-x")
+            .expect("manifest query")
+            .expect("first manifest");
+        assert_eq!(first.generation, 1);
+        assert_eq!(first.rows_in, 1);
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 1);
+
+        // The replacement: same unit id, a new staging DB, new
+        // content — registered over the merged record, which
+        // returns the id to an active state.
+        let db2 = dir.join("unit-x-replacement.db");
+        reg.provision(
+            &db2,
+            "unit-x",
+            "repo-worker-code",
+            Tier::Internal,
+            "2026-12-11T01:00:00Z",
+        )
+        .expect("provision replacement");
+        stamp_embedding_model(&db2, EMBEDDING_MODEL_ID);
+        stage_item(&db2, "unit-x", "payload two");
+        stage_item(&db2, "unit-x", "payload three");
+        reg.promote("unit-x", "2026-12-11T02:00:00Z")
+            .expect("re-promotion of a replaced unit id must succeed");
+
+        let second = reg
+            .merge_manifest("unit-x")
+            .expect("manifest query")
+            .expect("second manifest");
+        assert_eq!(
+            second.generation, 2,
+            "the replacement promotion is the next manifest generation"
+        );
+        assert_eq!(
+            second.rows_in, 2,
+            "the record describes the replacement's staged set, not the old unit's"
+        );
+        assert_ne!(second.content_hash, first.content_hash);
+        assert_eq!(second.promoted_at, "2026-12-11T02:00:00Z");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: exactly one winner (#22811 finding 2). Two promoters
+    /// of the same unit, racing from separate registries over the
+    /// same registry file (the thread stand-in for two processes —
+    /// the promotion lock is an OS file lock, so the exclusion it
+    /// exercises is the same one), produce exactly one success and
+    /// one "already merged" refusal; the watermark moves exactly
+    /// once; and the retained manifest's hash recomputes from the
+    /// archive the winner branched — the loser never published an
+    /// archive over it.
+    #[test]
+    fn concurrent_promotion_of_one_unit_has_exactly_one_winner() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-race",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg_path = dir.join("registry.db");
+        let reg = Registry::open(&reg_path).expect("registry");
+        let db = provision_unit(&dir, &reg, "unit-race");
+        stamp_embedding_model(&db, EMBEDDING_MODEL_ID);
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-race', 'test', 'payload', 'internal', 'now')",
+                [],
+            )
+            .expect("stage test item");
+        drop(reg);
+
+        let reg_a = Registry::open(&reg_path).expect("registry a");
+        let reg_b = Registry::open(&reg_path).expect("registry b");
+        let barrier = std::sync::Barrier::new(2);
+        let barrier_ref = &barrier;
+        // Each registry moves into its promoter thread: a rusqlite
+        // connection is Send but not Sync, so the two promoters
+        // cannot share one by reference — which is exactly the
+        // two-process shape this test stands in for.
+        let results: Vec<std::result::Result<(), String>> = std::thread::scope(|scope| {
+            let ha = scope.spawn(move || {
+                barrier_ref.wait();
+                reg_a
+                    .promote("unit-race", "2026-12-11T00:00:00Z")
+                    .map_err(|e| e.to_string())
+            });
+            let hb = scope.spawn(move || {
+                barrier_ref.wait();
+                reg_b
+                    .promote("unit-race", "2026-12-11T00:00:00Z")
+                    .map_err(|e| e.to_string())
+            });
+            vec![ha.join().expect("promoter a"), hb.join().expect("promoter b")]
+        });
+        let winners = results.iter().filter(|r| r.is_ok()).count();
+        assert_eq!(winners, 1, "exactly one promoter may land: {results:?}");
+        let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+        assert_eq!(errors.len(), 1, "exactly one promoter is refused: {results:?}");
+        assert!(
+            errors[0].contains("already merged"),
+            "the loser is refused as already merged, not with a torn state: {}",
+            errors[0]
+        );
+
+        let reg = Registry::open(&reg_path).expect("registry check");
+        assert_eq!(reg.corpus_watermark().expect("watermark read"), 1);
+        let manifest = reg
+            .merge_manifest("unit-race")
+            .expect("manifest query")
+            .expect("manifest persisted");
+        assert_eq!(manifest.generation, 1);
+        let unit = reg.lookup("unit-race").expect("lookup").expect("unit");
+        let archived = StagingUnit {
+            db_uri: staging_archive_path(&db.to_string_lossy())
+                .to_string_lossy()
+                .into_owned(),
+            ..unit
+        };
+        let recomputed =
+            build_merge_manifest(&archived, "2026-12-11T00:00:00Z").expect("recompute manifest");
+        assert_eq!(
+            recomputed.content_hash, manifest.content_hash,
+            "the retained manifest recomputes from the winner's archive"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: the durable record describes the archive, not the
+    /// live staging DB (#22811 finding 4). After a promotion, a
+    /// late write to the staging DB changes what a manifest built
+    /// from the staging DB says — but the recorded manifest still
+    /// recomputes exactly from the archive, because the promotion
+    /// built it from the archive's snapshot in the first place.
+    #[test]
+    fn manifest_describes_the_archive_not_later_staging_writes() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-archive-manifest",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let reg = Registry::in_memory().expect("registry");
+        let db = provision_unit(&dir, &reg, "unit-snap");
+        stamp_embedding_model(&db, EMBEDDING_MODEL_ID);
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-snap', 'test', 'original', 'internal', 'now')",
+                [],
+            )
+            .expect("stage test item");
+        reg.promote("unit-snap", "2026-12-11T00:00:00Z")
+            .expect("promote");
+        let recorded = reg
+            .merge_manifest("unit-snap")
+            .expect("manifest query")
+            .expect("manifest persisted");
+
+        // A late write lands in the retained staging DB after the
+        // promotion; the durable record must not follow it.
+        Connection::open(&db)
+            .expect("open staged unit")
+            .execute(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-snap', 'test', 'late write', 'internal', 'now')",
+                [],
+            )
+            .expect("late write");
+        let unit = reg.lookup("unit-snap").expect("lookup").expect("unit");
+        let from_staging =
+            build_merge_manifest(&unit, "2026-12-11T01:00:00Z").expect("manifest from staging");
+        assert_eq!(from_staging.rows_in, recorded.rows_in + 1);
+        assert_ne!(from_staging.content_hash, recorded.content_hash);
+
+        let archived = StagingUnit {
+            db_uri: staging_archive_path(&db.to_string_lossy())
+                .to_string_lossy()
+                .into_owned(),
+            ..unit
+        };
+        let from_archive =
+            build_merge_manifest(&archived, "2026-12-11T01:00:00Z").expect("manifest from archive");
+        assert_eq!(from_archive.rows_in, recorded.rows_in);
+        assert_eq!(
+            from_archive.content_hash, recorded.content_hash,
+            "the recorded manifest is the archive's manifest"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Oracle: no torn manifests (#22811 finding 3). A writer flips
+    /// the staged set between two committed states — an items row
+    /// and a kv row changed in ONE transaction — while manifests
+    /// are built from the same database here. Every built
+    /// manifest's hash is one of the two committed states' hashes;
+    /// a build that read its tables in separate implicit
+    /// transactions could straddle a flip and hash a mix that is
+    /// neither state.
+    #[test]
+    fn manifest_build_never_tears_across_tables_under_concurrent_writes() {
+        let dir = std::env::temp_dir().join(format!(
+            "atlas-stage-unit-{}-tear",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let db = dir.join("unit-tear.db");
+        provision_staging_db(&db).expect("provision staging db");
+        Connection::open(&db)
+            .expect("open staging db")
+            .execute_batch(
+                "INSERT INTO items (unit_id, kind, text, sensitivity, created_at) VALUES ('unit-tear', 'test', 'alpha', 'internal', 'now');
+                 INSERT INTO kv (key, value, updated_at) VALUES ('flip', 'alpha', 'now');",
+            )
+            .expect("stage the alpha state");
+        let unit = StagingUnit {
+            unit_id: "unit-tear".to_string(),
+            db_uri: db.to_string_lossy().into_owned(),
+            owner: "repo-worker-code".to_string(),
+            sensitivity: Tier::Internal,
+            state: UnitState::Open,
+            schema_version: STAGE_SCHEMA_VERSION,
+            created_at: "2026-12-11T00:00:00Z".to_string(),
+            updated_at: "2026-12-11T00:00:00Z".to_string(),
+            embedding_model: EMBEDDING_MODEL_ID.to_string(),
+        };
+        let flip = |conn: &mut Connection, value: &str| {
+            let tx = conn.transaction().expect("writer transaction");
+            tx.execute(
+                "UPDATE items SET text = ?1 WHERE unit_id = 'unit-tear'",
+                params![value],
+            )
+            .expect("flip item");
+            tx.execute("UPDATE kv SET value = ?1 WHERE key = 'flip'", params![value])
+                .expect("flip kv");
+            tx.commit().expect("flip commit");
+        };
+        let hash_alpha = build_merge_manifest(&unit, "2026-12-11T00:00:00Z")
+            .expect("hash alpha state")
+            .content_hash;
+        let mut conn = Connection::open(&db).expect("open staging db");
+        flip(&mut conn, "beta");
+        let hash_beta = build_merge_manifest(&unit, "2026-12-11T00:00:00Z")
+            .expect("hash beta state")
+            .content_hash;
+        assert_ne!(hash_alpha, hash_beta, "the two states must hash differently");
+        flip(&mut conn, "alpha");
+        drop(conn);
+
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = {
+            let stop = stop.clone();
+            let db = db.clone();
+            std::thread::spawn(move || {
+                let mut conn = Connection::open(&db).expect("writer connection");
+                conn.busy_timeout(std::time::Duration::from_secs(10))
+                    .expect("writer busy timeout");
+                let mut value = "beta";
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    flip(&mut conn, value);
+                    value = if value == "beta" { "alpha" } else { "beta" };
+                }
+            })
+        };
+        for i in 0..40 {
+            // A build whose snapshot read lands exactly on the
+            // writer's commit can be refused with SQLITE_BUSY (the
+            // reader connections carry no busy timeout); that is a
+            // scheduling artifact, not a torn read — retry it. A
+            // torn hash, by contrast, is never retried away: the
+            // assertion below sees every successful build.
+            let mut built = None;
+            for _ in 0..100 {
+                match build_merge_manifest(&unit, "2026-12-11T00:00:00Z") {
+                    Ok(manifest) => {
+                        built = Some(manifest);
+                        break;
+                    }
+                    Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+                }
+            }
+            let built = built.expect("manifest build under concurrent writes");
+            assert!(
+                built.content_hash == hash_alpha || built.content_hash == hash_beta,
+                "build {i} hashed a torn staged set (neither committed state): {}",
+                built.content_hash
+            );
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().expect("writer thread");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     // ---- #1518: code/config artifact item writer ----
     // Oracle: the staged rows themselves, read back from a real
     // provisioned staging DB -- the items row carries the

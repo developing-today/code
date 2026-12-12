@@ -335,7 +335,7 @@ async function probeDraftStore() {
   }
 }
 
-export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise<unknown> {
+export async function observeVectors(fixture: { vectors: FixtureStep[] }) {
   const run1 = await runVectors(fixture, "run1");
   const run2 = await runVectors(fixture, "run2");
   return {
@@ -344,6 +344,12 @@ export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise
     traceRun2: run2.trace,
     finalScans: run1.finalScans,
     report: { ...INDEXEDDB_DESCRIPTOR, status: "active" },
+  };
+}
+
+export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise<unknown> {
+  return {
+    ...(await observeVectors(fixture)),
     probes: {
       transactionLifetime: await probeTransactionLifetime(),
       reopenValue: await probeReopen(),

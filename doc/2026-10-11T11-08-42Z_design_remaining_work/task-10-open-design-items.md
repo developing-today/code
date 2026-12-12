@@ -23,9 +23,13 @@ A forked chain is frozen (task 02). Recovery: managers remove the author, then r
 
 Keep (default) or hide concurrent content. Documents and tags concurrent with a removal follow this policy, not membership voidness (task 03, task 06).
 
+Decided (IDEA-0285, #22342): keep by default; hiding concurrent content requires an explicit, recorded hide flag, and that flag is independent of membership voidness — a voided membership never hides content by itself. Implemented in the store layer as `removal_visibility` in `pkgs/id/crates/id-store` (lane 1652-D slice): the persisted record carries the content kind, concurrency, membership state and the optional hide directive, and one decision function decides reader visibility.
+
 ## 5. Use-count bounds
 
 Counts do not converge across partitions. Drop them, or keep them as local enforcement by the hosting node. Decide, and document the choice.
+
+Decided (IDEA-0291, #22349): dropped from the protocol; kept only as local enforcement by the hosting node. A capability grant carries no use-count bound and no use counter, so replicas converge on the grant itself; a host that wants a limit keeps its own local policy and counter, which never travel with the grant, and two hosts may admit differently for the same grant without either corrupting protocol state. Implemented in the store layer as `use_count_bounds` in `pkgs/id/crates/id-store` (lane 1737-D slice): the protocol grant record, the host-local policy and enforcer, and the single per-use admission decision.
 
 ## 6. Live editing
 

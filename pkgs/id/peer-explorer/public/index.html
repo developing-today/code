@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compare copies · ID</title>
+  <link rel="stylesheet" href="./view.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <main>
+    <a href="/try/">← Explore ID</a>
+    <h1>Compare copies</h1>
+    <p>What changed between two backups? See which changes they share and recover files. Everything you open stays in this tab.</p>
+    <fieldset id="controls">
+      <legend>Choose a copy</legend>
+      <div class="bar">
+        <button id="sample">Try sample</button>
+        <label>Open copy A<input id="first" type="file" accept=".json"></label>
+        <label>Open copy B<input id="second" type="file" accept=".json"></label>
+        <button class="light" id="reset">Clear</button>
+      </div>
+      <p class="hint">Use an ID bridge export (.json) up to 8 MiB and 2,000 changes. Open A first, then B to compare.</p>
+      <p id="notice" role="status"></p>
+      <section id="comparison" hidden>
+        <h2 id="summary" aria-live="polite"></h2>
+        <p id="counts"></p>
+        <div class="bar">
+          <select id="kind" aria-label="Change type"></select>
+          <button id="save-view" class="light">Save filter</button>
+          <label class="light">Open filter<input id="open-view" type="file" accept=".cbor"></label>
+        </div>
+        <p class="hint">A saved Willow filter remembers what to show. It contains no files and gives no access.</p>
+        <ul id="results"></ul>
+      </section>
+    </fieldset>
+    <details>
+      <summary>What did ID check?</summary>
+      <p>ID checks each p2panda event signature and compares saved files with the fingerprints in the signed changes. Copies can leave changes out. Check who sent the backup before trusting a file.</p>
+      <p>A change is counted once by its signed ID. Two people saving the same file can create different changes. This comparison does not connect to another device or sync your data.</p>
+    </details>
+  </main>
+</body>
+</html>

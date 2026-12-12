@@ -754,10 +754,8 @@
               test-hw-shell = mkCheck "test-hw-shell" "test-hw-shell";
               test-bevy-bridge = mkCheckCargoOnly "test-bevy-bridge" "test-bevy-bridge";
               test-bevy-presenter = mkCheckCargoOnly "test-bevy-presenter" "test-bevy-presenter";
-              # Rust example guests (#7904): plaza-sdk (examples/rust-world)
-              # and rust-counter (examples/rust-counter) are standalone
-              # crates outside the pkgs/id workspace, so no workspace test
-              # check ever ran their unit tests (9 + 2).
+              # Independently built Rust example suites, including the
+              # fixed-step Rapier replay slice for #22773.
               test-rust-examples = mkCheckCargoOnly "test-rust-examples" "test-rust-examples";
               # Rebuild the Rust counter guest from source and run the
               # sandbox tests against the rebuilt module (#7904) -- the

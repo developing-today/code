@@ -52,3 +52,16 @@ At the inspected main revision, the shared record-port fixture contains 25 vecto
 [Browser driver](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/browser/test/browser_driver.ts) · [Record-port contract](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/crates/id-core/src/port.rs) · [Separate benchmark workload](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/fixtures/synthetic-workload.json) · [Workload oracle](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/tests/workload_oracle.rs) · [D1 fake](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/src/adapters/d1.rs) · [R2 fake](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/src/adapters/r2.rs) · [Hosted binding guards](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/hosted-worker/src/routing.ts) · [Live canary gate](https://github.com/developing-today/code/issues/2285)
 
 A measurement record should give the observed metric and unit, denominator, source revision, fixture digest, order of operations, independent oracle, host and process identity, limits, requested/attained population, raw sample count and execution URL. Use the existing result schema where its metric definitions apply. A simulation result with no timing should carry explicit provenance and must never be presented as zero user latency. The morning hold on #13084 was subsequently released and the issue closed with [join benchmark PR #13424](https://github.com/developing-today/code/pull/13424). See the [issue decision](https://github.com/developing-today/code/issues/13084#issuecomment-7105955143) for the authorized result. Neither a successful dispatch request nor a validated experiment design constitutes a completed run. [Existing result schema](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benchmarks/result-v1.schema.json) · [Re-baseline protocol](https://github.com/developing-today/code/blob/7310a95730791e66da98f7b0e13865930058a516/pkgs/id/benches/BASELINES.md)
+
+### Visible-state receipt check
+
+Run `python3 -I pkgs/id/scripts/visible_state_receipt.py receipt.json`
+to check the structure before comparing guest costs. Receipt v1 has a host
+label, one guest SHA-256, and four cells (small/large crossed with short/long).
+Each cell records its history length and three distinct processes using the
+same guest. Each process reports five view/layout pairs: each pair records
+the two output digests, nonnegative guest fuel values and elapsed nanoseconds.
+Hash exact canonical output bytes consistently across runs. Both history
+lengths must produce identical view and layout within each shape, while the
+two shapes must yield distinct outputs. This validates submitted evidence
+shape, not the host, its clock, or any performance conclusion.

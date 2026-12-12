@@ -1,0 +1,58 @@
+"""Regression tests for capability-catalogue snapshot validation."""
+
+import csv
+import runpy
+import tempfile
+import unittest
+from pathlib import Path
+
+validator = runpy.run_path(str(Path(__file__).with_name("check_capability_catalogue.py")))
+validate_catalogue = validator["validate_catalogue"]
+
+
+class CatalogueTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.path = Path(self.temp.name) / "catalogue.csv"
+        self.header = sorted(validator["REQUIRED_COLUMNS"])
+        self.entry = dict.fromkeys(self.header, "explicitly unverified")
+        self.entry.update(dict.fromkeys(validator["SOURCES"], "https://example.com/evidence"))
+        self.entry.update(name="test.provider", kind="Request")
+
+    def write(self, *rows):
+        with self.path.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=self.header)
+            writer.writeheader()
+            writer.writerows(rows)
+
+    def test_checked_in_snapshot(self):
+        self.assertGreater(validate_catalogue(validator["DEFAULT_CATALOGUE"]), 0)
+
+    def test_explicit_unverified_dispositions_are_valid(self):
+        self.write(self.entry)
+        self.assertEqual(validate_catalogue(self.path), 1)
+
+    def test_duplicate_provider_fails(self):
+        self.write(self.entry, self.entry)
+        with self.assertRaisesRegex(ValueError, "duplicate provider test.provider"):
+            validate_catalogue(self.path)
+
+    def test_unknown_kind_fails(self):
+        self.write(self.entry | {"kind": "Unclassified"})
+        with self.assertRaisesRegex(ValueError, "unknown kind"):
+            validate_catalogue(self.path)
+
+    def test_missing_source_url_fails(self):
+        self.write(self.entry | {"signature_url": ""})
+        with self.assertRaisesRegex(ValueError, "signature_url needs a source URL"):
+            validate_catalogue(self.path)
+
+    def test_blank_target_disposition_fails(self):
+        self.write(self.entry | {"web": " "})
+        with self.assertRaisesRegex(ValueError, "web needs an explicit disposition"):
+            validate_catalogue(self.path)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -105,20 +105,26 @@ check_rc "unknown-flag-is-usage-error" 2 $?
 # --- case 8: verified artifacts stage without changing live binaries ----
 FIXTURES="$WORK/fixtures"
 mkdir -p "$FIXTURES/ts/tailscale_1.2.3_amd64" "$FIXTURES/live"
-printf '#!/bin/sh\necho tailscale\n' >"$FIXTURES/ts/tailscale_1.2.3_amd64/tailscale"
-printf '#!/bin/sh\necho tailscaled\n' >"$FIXTURES/ts/tailscale_1.2.3_amd64/tailscaled"
+printf '#!/bin/sh\necho "tailscale 1.2.3"\n' >"$FIXTURES/ts/tailscale_1.2.3_amd64/tailscale"
+printf '#!/bin/sh\necho "tailscaled 1.2.3"\n' >"$FIXTURES/ts/tailscale_1.2.3_amd64/tailscaled"
 tar -czf "$FIXTURES/tailscale_1.2.3_amd64.tgz" -C "$FIXTURES/ts" tailscale_1.2.3_amd64
 python3 - "$FIXTURES/bws-1.2.3.zip" <<'PY'
 import sys
 import zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as archive:
-    archive.writestr("bws-x86_64/bws", "#!/bin/sh\necho bws\n")
+    archive.writestr("bws-x86_64/bws", "#!/bin/sh\necho 'bws 1.2.3'\n")
+PY
+python3 - "$FIXTURES/bws-mismatch.zip" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("bws-x86_64/bws", "#!/bin/sh\necho 'bws 9.9.9'\n")
 PY
 python3 - "$FIXTURES/restic-1.2.3.bz2" <<'PY'
 import bz2
 import sys
 with open(sys.argv[1], "wb") as output:
-    output.write(bz2.compress(b"#!/bin/sh\necho restic\n"))
+    output.write(bz2.compress(b"#!/bin/sh\necho 'restic 1.2.3'\n"))
 PY
 TS_SHA=$(sha256sum "$FIXTURES/tailscale_1.2.3_amd64.tgz" | cut -d' ' -f1)
 BWS_SHA=$(sha256sum "$FIXTURES/bws-1.2.3.zip" | cut -d' ' -f1)
@@ -173,6 +179,18 @@ check_rc "stage-checksum-failure" 1 $?
 partial_stage=0
 [ -e "$WORK/bad-staged" ] && partial_stage=1
 check_rc "checksum-failure-no-partial-directory" 0 "$partial_stage"
+
+# A correctly checksummed artifact that disagrees with its declared version
+# must not be published as a valid stage.
+BWS_MISMATCH_SHA=$(sha256sum "$FIXTURES/bws-mismatch.zip" | cut -d' ' -f1)
+printf 'binary\tversion\turl\tsha256\tformat\tversion_args\n' >"$WORK/version-mismatch.tsv"
+printf 'bws\t1.2.3\thttps://example.invalid/bws-mismatch.zip\t%s\tzip\t--version\n' "$BWS_MISMATCH_SHA" >>"$WORK/version-mismatch.tsv"
+FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" \
+  "$TOOL" --stage --stage-dir "$WORK/version-mismatch-stage" --table "$WORK/version-mismatch.tsv" >/dev/null 2>&1
+check_rc "stage-version-mismatch" 1 $?
+version_mismatch_published=0
+[ -e "$WORK/version-mismatch-stage" ] && version_mismatch_published=1
+check_rc "version-mismatch-no-published-stage" 0 "$version_mismatch_published"
 
 # Existing destinations are never overwritten.
 mkdir "$WORK/existing-stage"

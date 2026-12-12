@@ -75,8 +75,60 @@ def _git_tag_revision(tag: object) -> str | None:
     return revision if revision.startswith(prefix) else None
 
 
-def _active_revision(worker_name: str, account_id: str, api_token: str) -> str:
-    """Read one 100%-active version's release SHA from Cloudflare metadata."""
+def _annotation_diagnostic(result: dict) -> str:
+    """Describe allow-listed annotation shapes without emitting annotation values."""
+    metadata = result.get("metadata")
+    candidates = [
+        ("top-level", result.get("annotations")),
+        (
+            "metadata",
+            metadata.get("annotations") if isinstance(metadata, dict) else None,
+        ),
+    ]
+    present = [(source, value) for source, value in candidates if isinstance(value, dict)]
+    sources = "+".join(source for source, _ in present) or "none"
+
+    message_values = [
+        annotations.get("workers/message") for _, annotations in present
+    ]
+    if any(
+        isinstance(value, str)
+        and re.search(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", value)
+        for value in message_values
+    ):
+        message_shape = "full-sha"
+    elif any(isinstance(value, str) for value in message_values):
+        message_shape = "present-non-sha"
+    elif any("workers/message" in annotations for _, annotations in present):
+        message_shape = "non-string"
+    else:
+        message_shape = "absent"
+
+    tag_values = [annotations.get("workers/tag") for _, annotations in present]
+    tag_shapes: list[str] = []
+    for tag in tag_values:
+        if not isinstance(tag, str):
+            if any("workers/tag" in annotations for _, annotations in present):
+                tag_shapes.append("non-string")
+            continue
+        match = re.fullmatch(r"(git|gha)-([0-9a-fA-F]{12,40})", tag)
+        if not match:
+            tag_shapes.append(
+                "malformed-known-prefix"
+                if tag.startswith(("git-", "gha-"))
+                else "other"
+            )
+            continue
+        provider, prefix = match.groups()
+        tag_shapes.append(f"{provider}-{len(prefix)}-hex")
+    tag_shape = "+".join(dict.fromkeys(tag_shapes)) or "absent"
+    return f"annotations={sources}; message={message_shape}; tag={tag_shape}"
+
+
+def _active_revision_details(
+    worker_name: str, account_id: str, api_token: str
+) -> tuple[str, str]:
+    """Read one active revision and return a redacted shape diagnostic."""
     worker = quote(worker_name, safe="")
     base = f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
     deployments = _cloudflare_json(
@@ -85,31 +137,33 @@ def _active_revision(worker_name: str, account_id: str, api_token: str) -> str:
     result = deployments.get("result")
     deployment_rows = result.get("deployments") if isinstance(result, dict) else None
     if deployments.get("success") is not True or not deployment_rows:
-        return "unreadable"
+        return "unreadable", "active-deployment=unavailable"
     active = deployment_rows[0]
     versions = active.get("versions") if isinstance(active, dict) else None
+    if not isinstance(versions, list) or not versions:
+        return "unreadable", "active-versions=absent"
     if (
-        not isinstance(versions, list)
-        or len(versions) != 1
+        len(versions) != 1
         or not isinstance(versions[0], dict)
         or versions[0].get("percentage") != 100
     ):
-        return "unreadable"
+        return "unreadable", f"active-versions=count-{len(versions)}-or-not-single-100-percent"
     version_id = versions[0].get("version_id")
     if not isinstance(version_id, str) or not re.fullmatch(
         r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
         version_id,
     ):
-        return "unreadable"
+        return "unreadable", "active-version-id=invalid"
     version = _cloudflare_json(
         f"{base}/workers/workers/{worker}/versions/{quote(version_id, safe='')}",
         api_token,
     )
     if version.get("success") is not True:
-        return "unreadable"
+        return "unreadable", "version-metadata=unavailable"
     result = version.get("result")
     if not isinstance(result, dict):
-        return "unreadable"
+        return "unreadable", "version-result=invalid"
+    diagnostic = _annotation_diagnostic(result)
     metadata = result.get("metadata")
     annotations = [
         result.get("annotations"),
@@ -124,19 +178,31 @@ def _active_revision(worker_name: str, account_id: str, api_token: str) -> str:
                 r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", message
             )
             if match:
-                return match.group(0).lower()
+                return match.group(0).lower(), diagnostic
     for candidate in annotations:
         tag = candidate.get("workers/tag") if isinstance(candidate, dict) else None
         revision = _git_tag_revision(tag)
         if revision:
-            return revision
-    return "unreadable"
+            return revision, diagnostic
+    return "unreadable", diagnostic
+
+
+def _active_revision(worker_name: str, account_id: str, api_token: str) -> str:
+    """Read one 100%-active version's release SHA from Cloudflare metadata."""
+    return _active_revision_details(worker_name, account_id, api_token)[0]
 
 
 def observe_workers(
-    workers: list[dict], account_id: str, api_token: str
+    workers: list[dict],
+    account_id: str,
+    api_token: str,
+    diagnostics: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Return active full SHAs; unavailable in-service Workers stay visible."""
+    """Return active full SHAs; unavailable in-service Workers stay visible.
+
+    Optional diagnostics contain only allow-listed field shape classifications,
+    never annotation values or arbitrary metadata keys.
+    """
     observed: dict[str, str] = {}
     for worker in workers:
         if not isinstance(worker, dict) or worker.get("state") != "in service":
@@ -145,12 +211,14 @@ def observe_workers(
         if not isinstance(name, str) or not name:
             raise ValueError("in-service Worker is missing its name")
 
-        version = "unreadable"
         try:
-            version = _active_revision(name, account_id, api_token)
-        except (OSError, TimeoutError, ValueError):
-            pass
+            version, diagnostic = _active_revision_details(name, account_id, api_token)
+        except (OSError, TimeoutError, ValueError) as exc:
+            version = "unreadable"
+            diagnostic = f"probe-error={type(exc).__name__}"
         observed[name] = version
+        if diagnostics is not None:
+            diagnostics[name] = diagnostic
     return observed
 
 
@@ -189,7 +257,10 @@ def main(argv: list[str] | None = None) -> int:
         print("Worker inventory must contain a workers array", file=sys.stderr)
         return 1
 
-    workers = observe_workers(inventory["workers"], account_id, api_token)
+    diagnostics: dict[str, str] = {}
+    workers = observe_workers(
+        inventory["workers"], account_id, api_token, diagnostics=diagnostics
+    )
     if not workers:
         print("Worker inventory has no in-service Cloudflare Workers", file=sys.stderr)
         return 1
@@ -197,6 +268,9 @@ def main(argv: list[str] | None = None) -> int:
     Path(args.output).write_text(json.dumps(fixture, indent=2, sort_keys=True) + "\n")
     readable = sum(value != "unreadable" for value in workers.values())
     print(f"snapshot: {readable}/{len(workers)} in-service Workers have a live revision")
+    for name, revision in sorted(workers.items()):
+        if revision == "unreadable":
+            print(f"unreadable metadata: {name}: {diagnostics[name]}")
     return 0
 
 

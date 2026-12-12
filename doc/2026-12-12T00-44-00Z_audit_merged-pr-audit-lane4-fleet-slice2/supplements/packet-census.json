@@ -1,0 +1,18 @@
+{
+  "queue_task_id": 28228,
+  "lane": "code-g",
+  "repository": "dezren39/fleet",
+  "tracking_issue": "developing-today/code#13879",
+  "umbrella_issue": "developing-today/code#13871",
+  "census_checked_through": "2026-12-11T23:58:12Z",
+  "census_code_main_sha": "be4985d6dd928891828083b64a484d5b963d2523",
+  "packet_batch": 2,
+  "packet_batches": 2,
+  "pr_numbers": [1, 114, 115, 116, 117, 120, 121, 123, 125, 126, 129, 131, 132, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 145, 146, 148],
+  "claim": {
+    "claimed_at": "2026-12-12T00:40:02Z",
+    "worker": "repo-worker-code",
+    "lane": "code-g",
+    "session_id": "ses_e5d98bc8833ffewQfn39oh0Sjx"
+  }
+}

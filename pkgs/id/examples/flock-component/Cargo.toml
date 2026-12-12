@@ -1,0 +1,10 @@
+[package]
+name = "flock-component-contract"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+wasmtime = { version = "=49.0.7", default-features = false, features = ["component-model", "runtime", "std"] }

@@ -119,6 +119,609 @@ pub enum ScheduleError {
     InvalidServiceNoon { date: NaiveDate, timezone: String },
 }
 
+/// Explicit resource bounds for parsing four in-memory GTFS text tables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GtfsFeedLimits {
+    /// Maximum combined bytes across the four tables.
+    pub max_total_bytes: usize,
+    /// Maximum data rows in any one table (the header is not counted).
+    pub max_rows_per_table: usize,
+}
+
+impl Default for GtfsFeedLimits {
+    fn default() -> Self {
+        Self {
+            max_total_bytes: 8 * 1024 * 1024,
+            max_rows_per_table: 100_000,
+        }
+    }
+}
+
+/// A bounded table was malformed or exceeded its declared resource limits.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum GtfsParseError {
+    /// The sum of input table lengths exceeded the configured byte bound.
+    #[error("GTFS tables exceed the {max_bytes}-byte limit")]
+    TooManyBytes { max_bytes: usize },
+    /// A table contained more data rows than its configured row bound.
+    #[error("GTFS {table} exceeds the {max_rows}-row limit")]
+    TooManyRows { table: String, max_rows: usize },
+    /// The input is not valid RFC 4180-style CSV or contains too many columns.
+    #[error("invalid CSV in {table} at row {row}: {reason}")]
+    InvalidCsv {
+        table: String,
+        row: usize,
+        reason: String,
+    },
+    /// The table has no header or is missing a required column.
+    #[error("GTFS {table} is missing required column {column}")]
+    MissingColumn { table: String, column: String },
+    /// A data row does not match its header's field count.
+    #[error("GTFS {table} row {row} has the wrong number of columns")]
+    WrongColumnCount { table: String, row: usize },
+    /// A required field is empty or has invalid syntax.
+    #[error("invalid {column} in GTFS {table} row {row}: {value}")]
+    InvalidField {
+        table: String,
+        row: usize,
+        column: String,
+        value: String,
+    },
+    /// A primary key is repeated within a GTFS table.
+    #[error("duplicate {column} {value} in GTFS {table}")]
+    DuplicateId {
+        table: String,
+        column: String,
+        value: String,
+    },
+}
+
+/// Parse the bounded GTFS core tables into a schedule-query model.
+///
+/// Inputs are already-resident byte slices; the combined byte bound is checked
+/// before parsing or allocating row data. Each table is then capped by its data
+/// row count, and records are limited to 32 columns.
+pub fn parse_gtfs_tables(
+    agency_timezone: Tz,
+    calendar: &[u8],
+    calendar_dates: &[u8],
+    trips: &[u8],
+    stop_times: &[u8],
+    limits: GtfsFeedLimits,
+) -> Result<Schedule, GtfsParseError> {
+    let total_bytes = [calendar, calendar_dates, trips, stop_times]
+        .into_iter()
+        .try_fold(0usize, |sum, table| sum.checked_add(table.len()))
+        .filter(|sum| *sum <= limits.max_total_bytes);
+    if total_bytes.is_none() {
+        return Err(GtfsParseError::TooManyBytes {
+            max_bytes: limits.max_total_bytes,
+        });
+    }
+
+    let calendar_rows = parse_csv_table(calendar, "calendar.txt", limits.max_rows_per_table)?;
+    let calendar_dates_rows = parse_csv_table(
+        calendar_dates,
+        "calendar_dates.txt",
+        limits.max_rows_per_table,
+    )?;
+    let trip_rows = parse_csv_table(trips, "trips.txt", limits.max_rows_per_table)?;
+    let stop_time_rows = parse_csv_table(stop_times, "stop_times.txt", limits.max_rows_per_table)?;
+
+    let mut calendars = Vec::new();
+    let mut service_ids = std::collections::BTreeSet::new();
+    let columns = header_columns(
+        &calendar_rows,
+        "calendar.txt",
+        &[
+            "service_id",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+            "start_date",
+            "end_date",
+        ],
+    )?;
+    for (row_number, row) in calendar_rows.iter().enumerate().skip(1) {
+        check_row_width(row, columns.width, "calendar.txt", row_number + 1)?;
+        let service_id = required_field(
+            row,
+            columns.index("service_id"),
+            "calendar.txt",
+            row_number + 1,
+            "service_id",
+        )?;
+        ensure_unique(&mut service_ids, "calendar.txt", "service_id", service_id)?;
+        let mut weekdays = [false; 7];
+        for (index, name) in [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            weekdays[index] = match required_field(
+                row,
+                columns.index(name),
+                "calendar.txt",
+                row_number + 1,
+                name,
+            )? {
+                "0" => false,
+                "1" => true,
+                value => return Err(invalid_field("calendar.txt", row_number + 1, name, value)),
+            };
+        }
+        let start_date_text = required_field(
+            row,
+            columns.index("start_date"),
+            "calendar.txt",
+            row_number + 1,
+            "start_date",
+        )?;
+        let start_date = parse_gtfs_date(start_date_text).ok_or_else(|| {
+            invalid_field(
+                "calendar.txt",
+                row_number + 1,
+                "start_date",
+                start_date_text,
+            )
+        })?;
+        let end_date_text = required_field(
+            row,
+            columns.index("end_date"),
+            "calendar.txt",
+            row_number + 1,
+            "end_date",
+        )?;
+        let end_date = parse_gtfs_date(end_date_text).ok_or_else(|| {
+            invalid_field("calendar.txt", row_number + 1, "end_date", end_date_text)
+        })?;
+        if start_date > end_date {
+            return Err(invalid_field(
+                "calendar.txt",
+                row_number + 1,
+                "end_date",
+                end_date_text,
+            ));
+        }
+        calendars.push(ServiceCalendar {
+            service_id: service_id.to_owned(),
+            start_date,
+            end_date,
+            weekdays,
+        });
+    }
+
+    let mut exceptions = Vec::new();
+    let mut exception_keys = std::collections::BTreeSet::new();
+    let columns = header_columns(
+        &calendar_dates_rows,
+        "calendar_dates.txt",
+        &["service_id", "date", "exception_type"],
+    )?;
+    for (row_number, row) in calendar_dates_rows.iter().enumerate().skip(1) {
+        check_row_width(row, columns.width, "calendar_dates.txt", row_number + 1)?;
+        let service_id = required_field(
+            row,
+            columns.index("service_id"),
+            "calendar_dates.txt",
+            row_number + 1,
+            "service_id",
+        )?;
+        let date_text = required_field(
+            row,
+            columns.index("date"),
+            "calendar_dates.txt",
+            row_number + 1,
+            "date",
+        )?;
+        let date = parse_gtfs_date(date_text).ok_or_else(|| {
+            invalid_field("calendar_dates.txt", row_number + 1, "date", date_text)
+        })?;
+        if !exception_keys.insert((service_id.to_owned(), date)) {
+            return Err(GtfsParseError::DuplicateId {
+                table: "calendar_dates.txt".to_owned(),
+                column: "service_id/date".to_owned(),
+                value: format!("{service_id}/{date}"),
+            });
+        }
+        let exception = match required_field(
+            row,
+            columns.index("exception_type"),
+            "calendar_dates.txt",
+            row_number + 1,
+            "exception_type",
+        )? {
+            "1" => ExceptionType::Added,
+            "2" => ExceptionType::Removed,
+            value => {
+                return Err(invalid_field(
+                    "calendar_dates.txt",
+                    row_number + 1,
+                    "exception_type",
+                    value,
+                ));
+            }
+        };
+        exceptions.push(CalendarDate {
+            service_id: service_id.to_owned(),
+            date,
+            exception,
+        });
+    }
+
+    let mut parsed_trips = Vec::new();
+    let mut trip_ids = std::collections::BTreeSet::new();
+    let columns = header_columns(
+        &trip_rows,
+        "trips.txt",
+        &["service_id", "trip_id", "route_id"],
+    )?;
+    for (row_number, row) in trip_rows.iter().enumerate().skip(1) {
+        check_row_width(row, columns.width, "trips.txt", row_number + 1)?;
+        let trip_id = required_field(
+            row,
+            columns.index("trip_id"),
+            "trips.txt",
+            row_number + 1,
+            "trip_id",
+        )?;
+        ensure_unique(&mut trip_ids, "trips.txt", "trip_id", trip_id)?;
+        let headsign = columns
+            .optional_index("trip_headsign")
+            .and_then(|index| (!row[index].is_empty()).then(|| row[index].clone()));
+        parsed_trips.push(Trip {
+            trip_id: trip_id.to_owned(),
+            route_id: required_field(
+                row,
+                columns.index("route_id"),
+                "trips.txt",
+                row_number + 1,
+                "route_id",
+            )?
+            .to_owned(),
+            service_id: required_field(
+                row,
+                columns.index("service_id"),
+                "trips.txt",
+                row_number + 1,
+                "service_id",
+            )?
+            .to_owned(),
+            headsign,
+        });
+    }
+
+    let mut parsed_stop_times = Vec::new();
+    let columns = header_columns(
+        &stop_time_rows,
+        "stop_times.txt",
+        &["trip_id", "stop_id", "departure_time", "stop_sequence"],
+    )?;
+    for (row_number, row) in stop_time_rows.iter().enumerate().skip(1) {
+        check_row_width(row, columns.width, "stop_times.txt", row_number + 1)?;
+        let departure_time = required_field(
+            row,
+            columns.index("departure_time"),
+            "stop_times.txt",
+            row_number + 1,
+            "departure_time",
+        )?;
+        parse_gtfs_time(departure_time).map_err(|_| {
+            invalid_field(
+                "stop_times.txt",
+                row_number + 1,
+                "departure_time",
+                departure_time,
+            )
+        })?;
+        let stop_sequence = required_field(
+            row,
+            columns.index("stop_sequence"),
+            "stop_times.txt",
+            row_number + 1,
+            "stop_sequence",
+        )?
+        .parse::<u32>()
+        .map_err(|_| {
+            invalid_field(
+                "stop_times.txt",
+                row_number + 1,
+                "stop_sequence",
+                &row[columns.index("stop_sequence")],
+            )
+        })?;
+        parsed_stop_times.push(StopTime {
+            trip_id: required_field(
+                row,
+                columns.index("trip_id"),
+                "stop_times.txt",
+                row_number + 1,
+                "trip_id",
+            )?
+            .to_owned(),
+            stop_id: required_field(
+                row,
+                columns.index("stop_id"),
+                "stop_times.txt",
+                row_number + 1,
+                "stop_id",
+            )?
+            .to_owned(),
+            departure_time: departure_time.to_owned(),
+            stop_sequence,
+        });
+    }
+
+    Ok(Schedule {
+        agency_timezone,
+        calendars,
+        calendar_dates: exceptions,
+        trips: parsed_trips,
+        stop_times: parsed_stop_times,
+    })
+}
+
+struct HeaderColumns {
+    width: usize,
+    indices: std::collections::BTreeMap<String, usize>,
+}
+
+impl HeaderColumns {
+    fn index(&self, name: &str) -> usize {
+        self.indices[name]
+    }
+
+    fn optional_index(&self, name: &str) -> Option<usize> {
+        self.indices.get(name).copied()
+    }
+}
+
+fn parse_csv_table(
+    input: &[u8],
+    table: &str,
+    max_rows: usize,
+) -> Result<Vec<Vec<String>>, GtfsParseError> {
+    const MAX_COLUMNS: usize = 32;
+
+    let mut rows = Vec::new();
+    let mut row = Vec::new();
+    let mut field = Vec::new();
+    let mut in_quotes = false;
+    let mut after_quote = false;
+    let mut at_field_start = true;
+    let mut offset = 0;
+
+    let finish_field = |field: &mut Vec<u8>, row: &mut Vec<String>, row_number: usize| {
+        if row.len() >= MAX_COLUMNS {
+            return Err(invalid_csv(table, row_number, "more than 32 columns"));
+        }
+        let bytes = std::mem::take(field);
+        let value = String::from_utf8(bytes)
+            .map_err(|_| invalid_csv(table, row_number, "field is not UTF-8"))?;
+        row.push(value);
+        Ok(())
+    };
+    let finish_row = |row: &mut Vec<String>, rows: &mut Vec<Vec<String>>| {
+        if !rows.is_empty() && rows.len() - 1 >= max_rows {
+            return Err(GtfsParseError::TooManyRows {
+                table: table.to_owned(),
+                max_rows,
+            });
+        }
+        rows.push(std::mem::take(row));
+        Ok(())
+    };
+
+    while offset < input.len() {
+        let byte = input[offset];
+        let row_number = rows.len() + 1;
+        if in_quotes {
+            if byte == b'"' {
+                if input.get(offset + 1) == Some(&b'"') {
+                    field.push(b'"');
+                    offset += 2;
+                    continue;
+                }
+                in_quotes = false;
+                after_quote = true;
+                offset += 1;
+                continue;
+            }
+            field.push(byte);
+            offset += 1;
+            continue;
+        }
+
+        if after_quote {
+            match byte {
+                b',' => {
+                    finish_field(&mut field, &mut row, row_number)?;
+                    after_quote = false;
+                    at_field_start = true;
+                }
+                b'\n' => {
+                    finish_field(&mut field, &mut row, row_number)?;
+                    finish_row(&mut row, &mut rows)?;
+                    after_quote = false;
+                    at_field_start = true;
+                }
+                b'\r' if input.get(offset + 1) == Some(&b'\n') => {
+                    finish_field(&mut field, &mut row, row_number)?;
+                    finish_row(&mut row, &mut rows)?;
+                    after_quote = false;
+                    at_field_start = true;
+                    offset += 1;
+                }
+                _ => {
+                    return Err(invalid_csv(
+                        table,
+                        row_number,
+                        "unexpected byte after closing quote",
+                    ));
+                }
+            }
+            offset += 1;
+            continue;
+        }
+
+        match byte {
+            b'"' if at_field_start => {
+                in_quotes = true;
+                at_field_start = false;
+            }
+            b'"' => return Err(invalid_csv(table, row_number, "quote in an unquoted field")),
+            b',' => {
+                finish_field(&mut field, &mut row, row_number)?;
+                at_field_start = true;
+            }
+            b'\n' => {
+                finish_field(&mut field, &mut row, row_number)?;
+                finish_row(&mut row, &mut rows)?;
+                at_field_start = true;
+            }
+            b'\r' if input.get(offset + 1) == Some(&b'\n') => {
+                finish_field(&mut field, &mut row, row_number)?;
+                finish_row(&mut row, &mut rows)?;
+                at_field_start = true;
+                offset += 1;
+            }
+            b'\r' => return Err(invalid_csv(table, row_number, "bare carriage return")),
+            _ => {
+                field.push(byte);
+                at_field_start = false;
+            }
+        }
+        offset += 1;
+    }
+
+    if in_quotes {
+        return Err(invalid_csv(
+            table,
+            rows.len() + 1,
+            "unterminated quoted field",
+        ));
+    }
+    if after_quote || !at_field_start || !row.is_empty() || !field.is_empty() {
+        finish_field(&mut field, &mut row, rows.len() + 1)?;
+        finish_row(&mut row, &mut rows)?;
+    }
+    Ok(rows)
+}
+
+fn header_columns(
+    rows: &[Vec<String>],
+    table: &str,
+    required: &[&str],
+) -> Result<HeaderColumns, GtfsParseError> {
+    let header = rows.first().ok_or_else(|| GtfsParseError::MissingColumn {
+        table: table.to_owned(),
+        column: "header".to_owned(),
+    })?;
+    let mut indices = std::collections::BTreeMap::new();
+    for (index, name) in header.iter().enumerate() {
+        if indices.insert(name.clone(), index).is_some() {
+            return Err(invalid_csv(table, 1, "duplicate header column"));
+        }
+    }
+    for name in required {
+        if !indices.contains_key(*name) {
+            return Err(GtfsParseError::MissingColumn {
+                table: table.to_owned(),
+                column: (*name).to_owned(),
+            });
+        }
+    }
+    Ok(HeaderColumns {
+        width: header.len(),
+        indices,
+    })
+}
+
+fn check_row_width(
+    row: &[String],
+    expected: usize,
+    table: &str,
+    row_number: usize,
+) -> Result<(), GtfsParseError> {
+    if row.len() == expected {
+        Ok(())
+    } else {
+        Err(GtfsParseError::WrongColumnCount {
+            table: table.to_owned(),
+            row: row_number,
+        })
+    }
+}
+
+fn required_field<'a>(
+    row: &'a [String],
+    index: usize,
+    table: &str,
+    row_number: usize,
+    column: &str,
+) -> Result<&'a str, GtfsParseError> {
+    row.get(index)
+        .map(String::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            invalid_field(
+                table,
+                row_number,
+                column,
+                row.get(index).map_or("", String::as_str),
+            )
+        })
+}
+
+fn ensure_unique(
+    seen: &mut std::collections::BTreeSet<String>,
+    table: &str,
+    column: &str,
+    value: &str,
+) -> Result<(), GtfsParseError> {
+    if seen.insert(value.to_owned()) {
+        Ok(())
+    } else {
+        Err(GtfsParseError::DuplicateId {
+            table: table.to_owned(),
+            column: column.to_owned(),
+            value: value.to_owned(),
+        })
+    }
+}
+
+fn parse_gtfs_date(value: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(value, "%Y%m%d").ok()
+}
+
+fn invalid_csv(table: &str, row: usize, reason: &str) -> GtfsParseError {
+    GtfsParseError::InvalidCsv {
+        table: table.to_owned(),
+        row,
+        reason: reason.to_owned(),
+    }
+}
+
+fn invalid_field(table: &str, row: usize, column: &str, value: &str) -> GtfsParseError {
+    GtfsParseError::InvalidField {
+        table: table.to_owned(),
+        row,
+        column: column.to_owned(),
+        value: value.to_owned(),
+    }
+}
+
 impl Schedule {
     /// Return up to `limit` scheduled departures for a stop and local service
     /// date. Results are ordered by their absolute departure instant, then by
@@ -243,7 +846,10 @@ mod tests {
     use chrono::NaiveDate;
     use chrono_tz::America::Los_Angeles;
 
-    use super::{CalendarDate, ExceptionType, Schedule, ServiceCalendar, StopTime, Trip};
+    use super::{
+        CalendarDate, ExceptionType, GtfsFeedLimits, GtfsParseError, Schedule, ServiceCalendar,
+        StopTime, Trip, parse_gtfs_tables,
+    };
 
     // Oracle: exact rows from the named synthetic fixture, not an output
     // copied from the implementation. July 4 removes weekday service and
@@ -368,6 +974,107 @@ mod tests {
             proptest::prop_assert!(result.len() <= limit);
             proptest::prop_assert!(chronological);
         }
+    }
+
+    // Oracle: the synthetic CSV rows below activate one weekday trip on July 3,
+    // remove it on July 4, and add three holiday trips at the extended GTFS
+    // service-day times 25:10, 25:20 and 25:30.
+    fn bounded_gtfs_fixture() -> [&'static [u8]; 4] {
+        [
+            b"service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nweekday,1,1,1,1,1,0,0,20240701,20240731\nholiday,0,0,0,0,0,0,0,20240701,20240731\n",
+            b"service_id,date,exception_type\nweekday,20240704,2\nholiday,20240704,1\n",
+            b"route_id,service_id,trip_id,trip_headsign\nr1,weekday,weekday-trip,Weekday\nr1,holiday,holiday-1,\"Holiday, express\"\nr1,holiday,holiday-2,Holiday\nr1,holiday,holiday-3,Holiday\n",
+            b"trip_id,arrival_time,departure_time,stop_id,stop_sequence\nweekday-trip,08:00:00,08:00:00,stop-a,1\nholiday-1,25:10:00,25:10:00,stop-a,1\nholiday-2,25:20:00,25:20:00,stop-a,1\nholiday-3,25:30:00,25:30:00,stop-a,1\n",
+        ]
+    }
+
+    #[test]
+    fn bounded_feed_parser_queries_weekday_and_holiday_exceptions() {
+        let [calendar, calendar_dates, trips, stop_times] = bounded_gtfs_fixture();
+        let schedule = parse_gtfs_tables(
+            Los_Angeles,
+            calendar,
+            calendar_dates,
+            trips,
+            stop_times,
+            GtfsFeedLimits::default(),
+        )
+        .expect("bounded synthetic GTFS tables are valid");
+
+        let weekday = schedule
+            .next_departures("stop-a", date("2024-07-03"), 3)
+            .expect("weekday schedule is valid");
+        assert_eq!(weekday.len(), 1);
+        assert_eq!(weekday[0].trip_id, "weekday-trip");
+
+        let holiday = schedule
+            .next_departures("stop-a", date("2024-07-04"), 3)
+            .expect("holiday schedule is valid");
+        let oracle = [
+            ("holiday-1", "25:10:00"),
+            ("holiday-2", "25:20:00"),
+            ("holiday-3", "25:30:00"),
+        ];
+        assert_eq!(
+            holiday
+                .iter()
+                .map(|departure| (
+                    departure.trip_id.as_str(),
+                    departure.scheduled_time.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            oracle
+        );
+        assert_eq!(holiday[0].headsign.as_deref(), Some("Holiday, express"));
+    }
+
+    #[test]
+    fn bounded_feed_parser_rejects_malformed_and_over_limit_inputs() {
+        let [calendar, calendar_dates, trips, stop_times] = bounded_gtfs_fixture();
+        let malformed_calendar = b"service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nweekday,yes,1,1,1,1,0,0,20240701,20240731\n";
+        assert!(matches!(
+            parse_gtfs_tables(
+                Los_Angeles,
+                malformed_calendar,
+                calendar_dates,
+                trips,
+                stop_times,
+                GtfsFeedLimits::default(),
+            ),
+            Err(GtfsParseError::InvalidField { column, .. }) if column == "monday"
+        ));
+
+        let tiny_limits = GtfsFeedLimits {
+            max_total_bytes: 8,
+            max_rows_per_table: 1,
+        };
+        assert!(matches!(
+            parse_gtfs_tables(
+                Los_Angeles,
+                calendar,
+                calendar_dates,
+                trips,
+                stop_times,
+                tiny_limits,
+            ),
+            Err(GtfsParseError::TooManyBytes { max_bytes: 8 })
+        ));
+
+        let row_limited = GtfsFeedLimits {
+            max_total_bytes: 16_384,
+            max_rows_per_table: 1,
+        };
+        assert!(matches!(
+            parse_gtfs_tables(
+                Los_Angeles,
+                calendar,
+                calendar_dates,
+                trips,
+                stop_times,
+                row_limited,
+            ),
+            Err(GtfsParseError::TooManyRows { max_rows: 1, .. })
+        ));
     }
 
     fn date(value: &str) -> NaiveDate {

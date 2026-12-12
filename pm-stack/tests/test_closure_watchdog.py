@@ -629,5 +629,110 @@ class RemoveLabelTests(unittest.TestCase):
             )
 
 
+class ListFailingGh(FakeGh):
+    """FakeGh whose recently-closed list call raises for the given
+    repos, as a wedged gh call does after its 30s timeout."""
+
+    def __init__(self, *a, list_fail_repos=(), **kw):
+        super().__init__(*a, **kw)
+        self._list_fail_repos = set(list_fail_repos)
+
+    def recently_closed_issues(self, repo, since_iso):
+        if repo in self._list_fail_repos:
+            raise RuntimeError(
+                "gh api repos/x/issues timed out after 30s (wedged gh call)"
+            )
+        return super().recently_closed_issues(repo, since_iso)
+
+
+class ListCallFailureTests(unittest.TestCase):
+    """#18190 defect 1, repo level: the recently-closed list call is
+    a gh call too. When it wedges, the run must not die — the repo
+    is skipped with its watermark untouched (nothing was examined),
+    the remaining repos are still swept, and the run still reaches
+    its summary.
+
+    Oracle: process_repo returns no actions and the incoming
+    watermark for the failed repo; main() returns 0 and saves the
+    healthy repo's advanced watermark alongside the failed repo's
+    unchanged one.
+    """
+
+    def test_list_failure_skips_repo_watermark_untouched(self):
+        gh = ListFailingGh(
+            issues={REPO: [9106]},
+            timelines={(REPO, 9106): [close_event(BOT, "2026-11-13T03:04:00Z")]},
+            sub_issues={(REPO, 9106): 6},
+            list_fail_repos={REPO},
+        )
+        actions, watermark = wd.process_repo(gh, REPO, "2026-11-01T00:00:00Z")
+        self.assertEqual(actions, [])
+        self.assertEqual(watermark, "2026-11-01T00:00:00Z")
+        self.assertEqual(gh.calls, [])
+
+    def test_list_failure_does_not_block_other_repos(self):
+        import tempfile
+
+        other = "developing-today-forks/opencode"
+        gh = ListFailingGh(
+            issues={other: [9106]},
+            timelines={(other, 9106): [close_event(BOT, "2026-11-13T03:04:00Z")]},
+            sub_issues={(other, 9106): 6},
+            list_fail_repos={REPO},
+        )
+        real_client = wd.GhClient
+        wd.GhClient = lambda: gh
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                state_path = str(Path(td) / "state.json")
+                rc = wd.main(
+                    ["--state", state_path, "--repo", REPO, "--repo", other]
+                )
+                saved = wd.load_state(state_path)
+        finally:
+            wd.GhClient = real_client
+        self.assertEqual(rc, 0)
+        # The healthy repo was swept and its watermark advanced...
+        self.assertEqual(saved.get(other), "2026-11-13T03:04:00Z")
+        self.assertIn(("reopen", other, 9106), gh.calls)
+        # ...while the failed repo kept its (absent) watermark, so
+        # its closes are all re-offered next run.
+        self.assertIsNone(saved.get(REPO))
+
+
+class TimelinePaginationTests(unittest.TestCase):
+    """#18190 defect 2, timeline level: the issue timeline is
+    chronological, so page 1 alone holds the oldest events. On an
+    issue with more than 100 timeline events the close event sits
+    on a later page; reading only page 1 makes latest_close find
+    no close, the issue is silently skipped as unexaminable, and
+    the watermark can still advance past its close on other
+    issues' evidence.
+
+    Oracle: GhClient.timeline reads every page, and the close
+    event from page 2 is visible to latest_close.
+    """
+
+    def test_timeline_reads_every_page(self):
+        pages = []
+        filler = {"event": "labeled", "created_at": "2026-11-13T00:00:00Z"}
+
+        class PagingGh(wd.GhClient):
+            def api(self, path):
+                pages.append(path)
+                params = urllib.parse.parse_qs(path.split("?", 1)[1])
+                if params["page"] == ["1"]:
+                    return [dict(filler) for _ in range(100)]
+                return [close_event(BOT, "2026-11-13T03:04:00Z")]
+
+        events = PagingGh().timeline(REPO, 9106)
+        self.assertEqual(len(pages), 2)
+        self.assertEqual(len(events), 101)
+        close = wd.latest_close(events)
+        self.assertIsNotNone(close)
+        self.assertEqual(close[0], "2026-11-13T03:04:00Z")
+        self.assertEqual(close[1], BOT)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
