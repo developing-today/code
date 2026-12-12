@@ -30,7 +30,9 @@ fn closed_mode_refuses_valid_admin_submission() {
         signature_valid: true,
     };
 
-    let err = adm.submit(sub, policy).expect_err("closed mode must refuse");
+    let err = adm
+        .submit(sub, policy)
+        .expect_err("closed mode must refuse");
     assert_eq!(err, AdmissionError::Closed);
     assert!(adm.accepted().is_empty());
     assert!(adm.pending().is_empty());

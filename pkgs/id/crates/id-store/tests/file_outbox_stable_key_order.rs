@@ -7,7 +7,13 @@ use id_store::admission::{
     Annotation, FileOutboxJournal, HookId, OperationId, OutboxEvent, OutboxJournal, PendingDelivery,
 };
 
-fn sample_pending(event_id: &str, hook: &str, op: &str, attempts: u32, err: &str) -> PendingDelivery {
+fn sample_pending(
+    event_id: &str,
+    hook: &str,
+    op: &str,
+    attempts: u32,
+    err: &str,
+) -> PendingDelivery {
     let payload = b"outbox-payload".to_vec();
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload).unwrap();
     let envelope_id = EnvelopeId::from_content_id(

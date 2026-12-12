@@ -25,8 +25,8 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, Verifying
 use sha2::{Digest as _, Sha256};
 
 use crate::world_caps::{
-    ArgumentSchema, ArgumentType, DefaultCeiling, ProviderBound, ProviderKind, ProviderManifest,
-    ProviderRegistry, ProviderSide, RequiredScope, CLIENT_PROVIDER_NAMESPACE,
+    ArgumentSchema, ArgumentType, CLIENT_PROVIDER_NAMESPACE, DefaultCeiling, ProviderBound,
+    ProviderKind, ProviderManifest, ProviderRegistry, ProviderSide, RequiredScope,
 };
 
 /// The declaration format version this implementation reads and writes.
@@ -1446,9 +1446,10 @@ mod tests {
         assert_eq!(filed.state, LifecycleState::Filed);
         assert!(filed.admission.is_none());
         assert!(peer.declaration_view().is_empty());
-        assert!(peer
-            .resolve_tuple(&signed.declaration.provider, "echo", 1)
-            .is_none());
+        assert!(
+            peer.resolve_tuple(&signed.declaration.provider, "echo", 1)
+                .is_none()
+        );
         assert_eq!(
             peer.admit(&peer_digest, "peer-registry", 230),
             Err(DeclarationRefusal::FederationScopeNotConfigured)
@@ -1492,9 +1493,11 @@ mod tests {
             required: false,
             value: "x".to_owned(),
         }];
-        assert!(registry
-            .file_signed(&SignedManifest::sign(optional, &provider), 200)
-            .is_ok());
+        assert!(
+            registry
+                .file_signed(&SignedManifest::sign(optional, &provider), 200)
+                .is_ok()
+        );
         let mut smuggled = declaration(&provider, "ext.provider", 2);
         smuggled.extensions = vec![ManifestExtension {
             namespace: "secret.store".to_owned(),

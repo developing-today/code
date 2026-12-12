@@ -5,12 +5,20 @@ from pathlib import Path
 import struct
 import subprocess
 
-from atlas_graph import _sha, _unit_vector
+from atlas_graph import _sha, _unit_vector, _utf8
 from collection import decode, encode
 
 MODEL = "Snowflake/snowflake-arctic-embed-m-v2.0@95c2741480856aa9666782eb4afe11959938017f"
 DIM = 768
 VECTOR = struct.Struct("<768f")
+
+
+def _is_bound(key, text):
+    # Surrogate text is unbound, not a leaked UnicodeEncodeError (#23562).
+    try:
+        return key == _sha(text)
+    except UnicodeEncodeError:
+        return False
 
 
 def _checksum(key, raw):
@@ -40,8 +48,9 @@ def _invoke(command, request):
             value = os.fspath(arg)
         except TypeError:
             raise ValueError("expected string helper command arguments") from None
-        if not isinstance(value, str) or not value:
+        if not isinstance(value, str) or not value or "\0" in value:
             raise ValueError("expected string helper command arguments")
+        _utf8(value, "expected string helper command arguments")
         args.append(str(Path(value).resolve()))
     try:
         result = subprocess.run(
@@ -63,10 +72,10 @@ def generate(db, command, texts, query):
             or not callable(getattr(db, "executemany", None)):
         raise ValueError("expected a database connection")
     if not isinstance(query, str) or not query.strip() \
-            or len(query.encode()) > 4096:
+            or len(_utf8(query, "expected a nonempty query up to 4096 bytes")) > 4096:
         raise ValueError("expected a nonempty query up to 4096 bytes")
     if not isinstance(texts, dict) or any(
-            not isinstance(text, str) or key != _sha(text)
+            not isinstance(text, str) or not _is_bound(key, text)
             for key, text in texts.items()):
         raise ValueError("document keys must be the SHA-256 of their text")
     if len(texts) > 1024 or sum(len(t.encode()) for t in texts.values()) > 8 << 20:

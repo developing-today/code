@@ -48,14 +48,23 @@ fn declared_tag_compiles_and_an_undeclared_tag_is_rejected() {
         )
     };
 
-    let (passed, positive) = run_roc(&compiler, &root.join("positive"), &fixture("Req74696D652E6E6F77"));
+    let (passed, positive) = run_roc(
+        &compiler,
+        &root.join("positive"),
+        &fixture("Req74696D652E6E6F77"),
+    );
     println!("Declared request compiler result:\n{positive}");
-    assert!(passed && positive.contains("All (1) tests passed"), "{positive}");
+    assert!(
+        passed && positive.contains("All (1) tests passed"),
+        "{positive}"
+    );
 
     let (passed, negative) = run_roc(&compiler, &root.join("negative"), &fixture("ReqUnlisted"));
     println!("Undeclared request compiler result:\n{negative}");
     assert!(
-        !passed && negative.contains("ReqUnlisted") && negative.to_lowercase().contains("type mismatch"),
+        !passed
+            && negative.contains("ReqUnlisted")
+            && negative.to_lowercase().contains("type mismatch"),
         "{negative}"
     );
 }
@@ -80,10 +89,16 @@ fn optional_integer_request_field_is_type_checked() {
         )
     };
 
-    for (name, count) in [("optional-absent", "Absent"), ("optional-number", "Present(7)")] {
+    for (name, count) in [
+        ("optional-absent", "Absent"),
+        ("optional-number", "Present(7)"),
+    ] {
         let (passed, output) = run_roc(&compiler, &root.join(name), &fixture(count));
         println!("Optional request compiler result ({name}):\n{output}");
-        assert!(passed && output.contains("All (1) tests passed"), "{output}");
+        assert!(
+            passed && output.contains("All (1) tests passed"),
+            "{output}"
+        );
     }
 
     let (passed, output) = run_roc(

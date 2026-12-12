@@ -81,7 +81,10 @@ impl ConformanceReport {
     #[must_use]
     pub const fn all_passed(&self) -> bool {
         let rows = self.results.as_slice();
-        if self.total == 0 || self.failed != 0 || self.passed != self.total || rows.len() != self.total
+        if self.total == 0
+            || self.failed != 0
+            || self.passed != self.total
+            || rows.len() != self.total
         {
             return false;
         }

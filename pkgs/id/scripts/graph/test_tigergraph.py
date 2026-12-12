@@ -25,6 +25,13 @@ class TigerGraphTest(unittest.TestCase):
         self.objects[uid] = obj
         return uid
 
+    def test_overlong_bundle_path_fails_closed(self):
+        # Boundary (BE774): an overlong path is a plain ValueError before
+        # any collection or filesystem work, never OSError ENAMETOOLONG.
+        with self.assertRaises(ValueError):
+            tigergraph.export(self.collection, "x" * 4097)
+        self.collection.objects.assert_not_called()
+
     def test_typed_round_trip_and_incidence(self):
         # Oracle: canonical bytes recover each typed object, while fixed column
         # positions alone recover the two incidences of every directed link.

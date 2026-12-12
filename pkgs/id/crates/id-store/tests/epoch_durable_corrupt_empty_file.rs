@@ -28,7 +28,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -82,5 +88,8 @@ fn empty_epoch_file_reported_as_corrupt() {
     let path = dir.path().join("policy-epoch");
     std::fs::write(&path, "").unwrap();
     let src = FilePolicyEpochSource::new(&path);
-    assert!(matches!(src.current_epoch(), Err(PolicyEpochError::Corrupt { .. })));
+    assert!(matches!(
+        src.current_epoch(),
+        Err(PolicyEpochError::Corrupt { .. })
+    ));
 }

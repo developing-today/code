@@ -75,6 +75,8 @@ def event_expr(event: dict) -> str:
     if not isinstance(event, dict) or set(event) not in ({"unknown"}, {"press"}):
         refuse(f"event must carry exactly one of unknown/press: {event!r}")
     if "unknown" in event:
+        if not isinstance(event["unknown"], str) or not event["unknown"]:
+            refuse(f"unknown payload must be a non-empty string: {event['unknown']!r}")
         return f"EventUnknown({roc_str(event['unknown'])})"
     press = event["press"]
     if not isinstance(press, dict) or set(press) != {"key", "modifiers", "kind"}:
@@ -100,8 +102,8 @@ def event_expr(event: dict) -> str:
 
 
 def expected_expr(events: list) -> str:
-    if not isinstance(events, list):
-        refuse(f"expected must be a list of events: {events!r}")
+    if not isinstance(events, list) or not events:
+        refuse(f"expected must be a non-empty list of events: {events!r}")
     return "[" + ", ".join(event_expr(e) for e in events) + "]"
 
 

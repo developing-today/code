@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -111,17 +111,41 @@ fn world_journal_multi_signer_directory_isolates_principals() {
     );
     let admission = WorldJournalAdmission::durable(tmp.path(), gate, AllowReauth::new(1));
 
-    let ea = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(1)));
-    let eb = carrier(WORLD_JOURNAL_DOMAIN, "bob", &key(22), TENANT_A, entry_payload(&sample_entry(2)));
+    let ea = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(1)),
+    );
+    let eb = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "bob",
+        &key(22),
+        TENANT_A,
+        entry_payload(&sample_entry(2)),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-bad-a"), &ea, &ctx("bob", TENANT_A)).is_err());
-    assert!(admission.admit_append(&mut journal, op("wj-bad-b"), &eb, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-bad-a"), &ea, &ctx("bob", TENANT_A))
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-bad-b"), &eb, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-ok-a"), &ea, &ctx("alice", TENANT_A)).unwrap(),
+        admission
+            .admit_append(&mut journal, op("wj-ok-a"), &ea, &ctx("alice", TENANT_A))
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-ok-b"), &eb, &ctx("bob", TENANT_A)).unwrap(),
+        admission
+            .admit_append(&mut journal, op("wj-ok-b"), &eb, &ctx("bob", TENANT_A))
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
     drop(journal);
