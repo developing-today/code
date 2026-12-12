@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {planMotion} from "../player/club/motion.mjs";
+import {draw as playhouse} from "../player/club/playhouse.mjs";
 
 const frame=(view,...items)=>({view,items});
 const piece=(kind,value,x=12,y=12,selected=false)=>({kind,value,x,y,w:22,h:22,selected});
@@ -46,4 +47,41 @@ test("oracle: map redraw work is bounded and preserves the selected tile",()=>{
   assert.equal(events.length,16);
   assert.equal(events[0].type,"focus");
   assert.ok(events.every(({ms})=>ms>0 && ms<500));
+});
+
+test("playhouse: four-seat boards distinguish drops, flips and captures",()=>{
+  const board=(bottomLeft,bottomRight)=>{
+    const lines=["D to play","",...Array(6).fill(" . ".repeat(7)),
+      " "+bottomLeft+"  "+bottomRight+" "+" . ".repeat(5)];
+    const canvas={midwayFigures:[]};
+    const c=new Proxy({canvas,createLinearGradient:()=>({addColorStop(){}})},
+      {get:(obj,key)=>obj[key] ?? (()=>{})});
+    assert.deepEqual(playhouse(c,"quarry-four",lines),[2,8]);
+    assert.equal(canvas.midwayFigures.length,49);
+    return frame(lines.join("\n"),...canvas.midwayFigures);
+  };
+  const end=board(".","D");
+  const [drop]=planMotion("quarry-four",board(".","."),end);
+  assert.equal(drop.type,"drop");
+  assert.equal(drop.from.x,drop.to.x);
+  assert.ok(drop.from.y<drop.to.y);
+  assert.equal(planMotion("compass-flip",board(".","B"),end)[0].type,"turn");
+  assert.ok(planMotion("citadel-race",board("D","B"),end).some(e=>e.type==="slide" && e.from.x===129));
+});
+
+test("playhouse: an auction handoff cannot replay a formerly exposed bid",()=>{
+  const visible=frame("P1",piece("card","K",240,205,true));
+  const hidden=frame("Pass to P2",piece("card","??",240,212));
+  assert.deepEqual(planMotion("harbor-auction",visible,hidden),[]);
+  assert.equal(planMotion("harbor-auction",hidden,visible).at(-1).type,"flip");
+});
+
+test("playhouse: a hooked throw follows Roc's trace once",()=>{
+  const trace=[piece("track","!",72,22),piece("track","+",51,51),piece("track","+",30,80)];
+  const aim=frame("aim",...trace,piece("pin","O"));
+  const shot=frame("shot",piece("pin","."));
+  assert.equal(planMotion("lantern-lanes",frame("setup"),aim)[0].type,"guide");
+  const roll=planMotion("lantern-lanes",aim,shot).find(e=>e.type==="bowl");
+  assert.deepEqual(roll.route,[...trace].reverse());
+  assert.deepEqual(planMotion("lantern-lanes",aim,frame("spin",...trace)),[]);
 });

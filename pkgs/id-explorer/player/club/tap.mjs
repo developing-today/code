@@ -13,6 +13,34 @@ function buttons(id,figures,view,x,y) {
       move(Math.floor(to/columns)-Math.floor(from/columns),"w","s")+action;
   }
   switch(id) {
+    case "quarry-four":
+    case "compass-flip":
+    case "citadel-race":
+      // Roc enumerates legal choices, including captures. Only the marked
+      // destination is known to be valid without advancing the guest.
+      return target("tile")?.selected?"x":"";
+    case "harbor-auction":
+    case "euchre-table":
+      // Other ranks may be illegal or the A/D keys may be choosing trump.
+      // Don't uncover a shared hand or submit a different player's action.
+      return list("card").some(p=>p.selected && p.y>170 && p.value!=="??" && hit(p))?"x":"";
+    case "lantern-lanes":
+      return target("actor")?.value==="ball"?"x":"";
+    case "burrow-bell":
+    case "rune-caverns":
+    case "volt-vault":
+    case "comet-rally": {
+      const hero=list("actor").find(f=>f.value==="@");
+      if (!hero) return "";
+      const [sx,sy]={
+        "burrow-bell":[38,29], "rune-caverns":[35,30],
+        "volt-vault":[26,40], "comet-rally":[45+hero.y*.134,32]
+      }[id];
+      const dx=Math.round((x-hero.x)/sx), dy=Math.round((y-hero.y)/sy);
+      if (dx===0 && Math.abs(dy)===1) return dy<0?"w":"s";
+      if (dy===0 && Math.abs(dx)===1) return dx<0?"a":"d";
+      return "";
+    }
     case "morris-mill": {
       const stones=list("stone");
       return cursor(stones,stones.findIndex(hit),3);

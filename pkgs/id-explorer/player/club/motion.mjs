@@ -9,8 +9,8 @@ const maxEffects=16;
 // Only the live game requests patches of terrain from underneath its actors.
 export function figure(ctx,kind,value,x,y,w,h=w,selected=false) {
   const item={kind,value,x,y,w,h,selected};
-  if (kind==="actor") ctx.canvas.midwayGround?.(item);
-  ctx.canvas.midwayFigures?.push(item);
+  if (kind==="actor") ctx.canvas?.midwayGround?.(item);
+  ctx.canvas?.midwayFigures?.push(item);
 }
 
 const boards = new Set(["glass-orchard","tide-lines","cairn"]);
@@ -78,12 +78,17 @@ export function planMotion(id,before,after) {
         const travel=Math.hypot(from.x-item.x,from.y-item.y);
         if (travel>5*Math.max(item.w,item.h)) add("burst",item);
         else add("move",item,from,fast.has(id)?86:142);
-      } else if (["switchback","rain-diver","lantern-karts"].includes(id) &&
+      } else if (["switchback","rain-diver","lantern-karts","comet-rally"].includes(id) &&
           before.view.split("\n",1)[0]!==after.view.split("\n",1)[0]) {
         add("wake",item,item,168);
       }
       continue;
     }
+    if (kind==="pin") {
+      if (old?.value==="O" && value===".") add("burst",item);
+      continue;
+    }
+    if (kind==="track") continue;
     if (kind==="die") {
       const held=after.items.some(p=>p.kind==="hold" && p.x===item.x && p.value);
       if (!held && (rolled || value!==old?.value)) add("roll",item,item,245);
@@ -92,10 +97,10 @@ export function planMotion(id,before,after) {
     if (kind==="card") {
       // A hand fans out and recenters as cards leave. A focus nudge
       // isn't another deal. Hidden and removed faces stay hidden.
-      if (value==="--") {
+      if (value==="--" || value==="??") {
         if (old && old.value!==value) add("burst",item);
       } else if (value!==old?.value &&
-          !before.items.some(p=>p.kind==="card" && p.value===value && Math.abs(p.x-item.x)<1 && Math.abs(p.y-item.y)<15)) {
+          !before.items.some(p=>p.kind==="card" && p.value===value && Math.abs(p.x-item.x)<1 && Math.abs(p.y-item.y)<=16)) {
         add("flip",item,item,202);
       }
       continue;
@@ -105,7 +110,11 @@ export function planMotion(id,before,after) {
       if (kind==="slot" && !old) add("burst",item);
       continue;
     }
-    if (kind==="cup" && value>old.value) add("sow",item,focus,273);
+    if (kind==="tile" && id==="quarry-four" && value!==".") {
+      add("drop",item,{...item,y:17},248);
+    } else if (kind==="tile" && id==="compass-flip" && old.value!=="." && value!==".") {
+      add("turn",item,item,218);
+    } else if (kind==="cup" && value>old.value) add("sow",item,focus,273);
     else if (kind==="edge") add("fuse",item,item,222);
     else if (kind==="wheel") add("spin",item,item,460);
     else if (kind==="shutter" && value==="closed") add("shut",item,item,180);
@@ -113,7 +122,7 @@ export function planMotion(id,before,after) {
       const step=n=>({...item,y:item.y-32*(n-1)});
       add("sow",step(value),step(old.value),220);
     } else if ((kind==="stone" && (value==="A" || value==="B")) ||
-        (kind==="tile" && (id==="chess" || id==="checkers") && value!==".")) {
+        (kind==="tile" && ["chess","checkers","citadel-race"].includes(id) && value!==".")) {
       const from=before.items.find(p=>p.kind===kind && p.value===value &&
         after.items.some(q=>q.kind===kind && samePlace(q,p) && q.value!==value));
       add(from?"slide":"burst",item,from,185);
@@ -123,10 +132,22 @@ export function planMotion(id,before,after) {
       else if (value==="!" || value==="X") add("burst",item);
     } else if (kind!=="stone") add("burst",item);
   }
-  if (id==="burrow" || id==="colony" || id==="basalt-borough") {
+  if (id==="lantern-lanes") {
+    // The + signs preview the *next* throw. Trace a changed aim lightly.
+    // On a pinfall, follow the previous shot's path, including its spin.
+    const path=items=>items.filter(p=>p.kind==="track").reverse();
+    const next=path(after.items), prior=path(before.items);
+    const hit=after.items.some(p=>p.kind==="pin" && p.value==="." && previous.get(location(p))?.value==="O");
+    const route=hit?prior:next;
+    if (route.length>1 && (hit || next.length!==prior.length ||
+        next.some((p,i)=>!samePlace(p,prior[i]) || p.value!==prior[i].value))) {
+      effects.push({type:hit?"bowl":"guide",to:route.at(-1),from:route[0],route,ms:hit?340:217});
+    }
+  }
+  if (id==="burrow" || id==="colony" || id==="basalt-borough" || id==="rune-caverns") {
     const remaining=new Set(after.items.map(location));
     for (const item of before.items) {
-      if (item.kind==="tile" && !remaining.has(location(item))) add("burst",item);
+      if ((item.kind==="tile" || item.kind==="foe") && !remaining.has(location(item))) add("burst",item);
     }
   }
   // Large map changes should not displace the actor or the selection cue.
@@ -159,7 +180,33 @@ function draw(c,scene,e,t,sx,sy) {
     value==="B" || value==="amber" || value==="X" || value==="!" ? coral : gold;
   const copy=()=>c.drawImage(scene,(x-w/2)*sx,(y-h/2)*sy,w*sx,h*sy,-w/2,-h/2,w,h);
   c.translate(x,y);
-  if (type==="move" || type==="slide") {
+  if (type==="bowl" || type==="guide") {
+    const n=t*(e.route.length-1), i=Math.floor(n);
+    const a=e.route[i], b=e.route[i+1] || a;
+    c.translate(a.x+(b.x-a.x)*(n-i)-x,a.y+(b.y-a.y)*(n-i)-y);
+    if (type==="guide") {
+      disc(c,0,0,9,ice+"77");
+      disc(c,0,0,4,"white");
+      return;
+    }
+    c.scale(1-0.45*t,1-0.45*t);
+    c.rotate(t*circle*2);
+    disc(c,0,0,15,"#101529");
+    disc(c,0,0,13,ice);
+    for (const [px,py] of [[-4,-4],[3,-4],[0,3]]) disc(c,px,py,2.5,"#101529");
+  } else if (type==="turn" || type==="drop") {
+    c.fillStyle="#101529";
+    c.beginPath();
+    c.arc(0,0,size/2,0,circle);
+    c.fill();
+    if (type==="drop") c.translate(0,(from.y-y)*(1-t*t));
+    else c.scale(Math.max(.03,Math.abs(Math.cos(Math.PI*t))),1);
+    c.beginPath();
+    c.arc(0,0,size/2,0,circle);
+    c.clip();
+    if (type==="turn" && t<.5) disc(c,0,0,size*.45,gold);
+    else copy();
+  } else if (type==="move" || type==="slide") {
     if (to.ground) c.drawImage(to.ground,-w/2,-h/2,w,h);
     // Wake along the path, short enough to identify a fast-moving ball.
     for (let i=4;i>=1;i--) {
