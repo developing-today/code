@@ -153,7 +153,7 @@ async function exercise(browser, width) {
 }
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
-const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || process.env.CHROME_BIN });
 try {
   const full = await exercise(browser, 1200);
   await exercise(browser, 360);
