@@ -37,4 +37,58 @@ def export_collection(snapshot, collection_id, records, documents, *, namespace,
     Missing provenance, identity mismatch, or any non-matched resolution refuses
     the entire export. No source excerpts are written back to the shelf.
     """
-    raise ValueError("export not implemented")
+    for value, ceiling in ((max_items, MAX_ITEMS), (max_bytes, MAX_BYTES)):
+        if type(value) is not int or not 1 <= value <= ceiling:
+            raise ValueError("invalid export limit")
+    Shelf._name(collection_id)
+    collection_iri = local_iri(namespace, "collection", collection_id)
+    if collection_id not in snapshot["collections"]:
+        raise ValueError("unknown collection")
+    ids = sorted(saved for saved, collection in snapshot["memberships"]
+                 if collection == collection_id)
+    if len(ids) > max_items:
+        raise ValueError("collection exceeds item limit")
+    # Materialize once so all records see the same current authority snapshot.
+    documents = tuple(documents)
+    items = []
+    for saved in ids:
+        reference = snapshot["citations"][saved]
+        Shelf._reference(reference)
+        record = records.get(saved)
+        if (not isinstance(record, dict) or "provenance_id" not in reference
+                or record.get("source") != {
+                    "source_id": reference["source_id"],
+                    "revision_id": reference["revision_id"],
+                }
+                or record.get("provenance_id") != reference["provenance_id"]):
+            raise ValueError("citation does not match shelf reference")
+        resolved = citation.resolve(documents, record)
+        if resolved["kind"] != "matched":
+            raise ValueError("citation is not currently available and unique")
+        target_iri = local_iri(namespace, "publication", reference["source_id"],
+                               reference["revision_id"], reference["provenance_id"])
+        tags = sorted(tag for tag, assigned in snapshot["tags"].items() if saved in assigned)
+        items.append({
+            "id": local_iri(namespace, "citation", saved),
+            "type": "Annotation",
+            "body": [{"type": "TextualBody", "purpose": "tagging", "value": tag}
+                     for tag in tags],
+            "target": {"type": "SpecificResource", "source": target_iri,
+                       "selector": resolved["citation"]["selector"]},
+        })
+    collection = {
+        "@context": CONTEXT, "id": collection_iri, "type": "AnnotationCollection",
+        "label": snapshot["collections"][collection_id]["name"], "total": len(items),
+        "first": {"id": collection_iri + ":page:1", "type": "AnnotationPage",
+                  "partOf": collection_iri, "items": items},
+    }
+    chunks = []
+    size = 0
+    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+                               allow_nan=False)
+    for chunk in encoder.iterencode(collection):
+        size += len(chunk.encode("utf-8"))
+        if size > max_bytes:
+            raise ValueError("collection exceeds UTF-8 byte limit")
+        chunks.append(chunk)
+    return "".join(chunks)

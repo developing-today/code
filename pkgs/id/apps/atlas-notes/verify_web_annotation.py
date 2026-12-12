@@ -119,7 +119,7 @@ def main():
     for source in identities:
         for revision in identities:
             iri = wa.local_iri("scope", "publication", source, revision, "pub")
-            assert [unquote(part) for part in iri.split(":")[4:]] == [
+            assert [unquote(part) for part in iri.split(":")[3:]] == [
                 "scope", "publication", source, revision, "pub",
             ]
             assert iri not in iris
