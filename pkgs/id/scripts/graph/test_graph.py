@@ -148,7 +148,8 @@ class PortableTests(unittest.TestCase):
         row = [{"kind": "content", "id": content}, {"kind": "typed", "tag": 5, "hex": "ab"},
                {"kind": "envelope", "id": content}]
         result = {"schema": "id.graph-export/v1", "record": content, "triples": [row, row],
-                  "graph": "a"*64, "key": "b"*64, "signer": "alice", "context": "test"}
+                  "graph": "a"*64, "key": "b"*64, "signer": "alice", "context": "test",
+                  "source_record": None}
         with patch("projection.subprocess.run") as run:
             run.return_value.stdout = json.dumps(result).encode()
             view = project(self.a, verifier="id-graph-export")
@@ -156,10 +157,38 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(len(list(query(view, """
                 SELECT ?a WHERE { ?a id:subject ?s ; id:object ?o . FILTER(?s != ?o) }
             """))), 2)
+            self.assertFalse(query(view, "ASK { ?s id:sourceRecord ?r }"))
+            result["source_record"] = cid(b"evidence")
+            run.return_value.stdout = json.dumps(result).encode()
+            self.assertTrue(query(project(self.a, verifier="id-graph-export"),
+                                  "ASK { ?s id:sourceRecord ?r }"))
             result["record"] = key
             run.return_value.stdout = json.dumps(result).encode()
             with self.assertRaises(ValueError):
                 project(self.a, verifier="id-graph-export")
+
+    def test_two_device_commands(self):
+        # Oracle: the documented repair handshake recovers the original file
+        # using only the exported request and the selected payload pack.
+        def run(device, *args):
+            return subprocess.check_output([
+                sys.executable, str(Path(__file__).with_name("graph.py")),
+                "--store", str(self.root / device), "--inline", "0", *args,
+            ])
+
+        key = run("sender", "add", self.path, "--format", "json").decode().strip()
+        run("sender", "pack", self.pack)
+        run("receiver", "unpack", self.pack)
+        wanted = self.root / "wanted.json"
+        wanted.write_bytes(run("receiver", "missing"))
+        self.assertEqual(json.loads(wanted.read_bytes()), [cid(self.data)])
+        delta = self.root / "repair"
+        run("sender", "pack", delta, "--requested", wanted, "--full")
+        run("receiver", "unpack", delta)
+        self.assertEqual(json.loads(run("receiver", "missing")), [])
+        recovered = self.root / "recovered"
+        run("receiver", "get", key, recovered)
+        self.assertEqual(recovered.read_bytes(), self.data)
 
     def test_cli(self):
         # Oracle: exercise actual commands and parse SPARQL JSON and N-Triples.
