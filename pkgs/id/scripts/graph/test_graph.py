@@ -141,6 +141,29 @@ class PortableTests(unittest.TestCase):
         self.assertFalse(self.pack.exists())
         self.assertEqual(self.a.pack(self.pack, only=cid(self.data)), 1)
 
+    def test_ranked_refuses_malformed_collection_and_arguments(self):
+        # Oracle (#23500): ranked validates its collection, arguments
+        # namespace, and embed_local triple before any file load.
+        import types
+
+        import graph as graph_cli
+
+        def ns(**kw):
+            args = dict(vectors=None, embed_local=None, atlas_binary=None)
+            args.update(kw)
+            return types.SimpleNamespace(**args)
+
+        self.assertEqual(graph_cli.ranked(self.a, ns(), "orchard"), [])
+        for collection, args in (
+                (None, ns()), (object(), ns()), (self.a, None),
+                (self.a, types.SimpleNamespace()),
+                (self.a, ns(embed_local="x")), (self.a, ns(embed_local=[1, 2])),
+                (self.a, ns(embed_local=["a", "", "c"])),
+                (self.a, ns(embed_local=["a", "b", "c", "d"])),
+                (self.a, ns(vectors="/nonexistent", embed_local=["a", "b", "c"]))):
+            with self.assertRaises(ValueError):
+                graph_cli.ranked(collection, args, "orchard")
+
     def test_hash_selection_and_content_dedup(self):
         # Oracle: one exact payload for both labels, no unrelated rows or dangling links.
         x = self.a.add(self.path, "a")
