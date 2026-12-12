@@ -31,3 +31,9 @@ The oracle is the HTTP response produced by the actual `download_handler`: for r
 The ID Web implementation is pushed on `oc-code-05/23716-download-security-impl` at `cc50d1f27b17`. Both editor download variants now use a directory-free sanitized name, an ASCII fallback, RFC 5987 attr-char percent encoding for UTF-8 names, and `X-Content-Type-Options: nosniff`. The handler tests cover raw/JSON responses, control characters, quotes, slash and backslash paths, Unicode, empty fallback, and a 128-case generated invariant.
 
 Verification is pending: the failing-first Fleet handle `fp_05821e1246a0c1fed46161a04158ff31` remains queued without a run ID on its frozen test-only branch at `2a05c7e9788a`. No test result is claimed, and no green follow-up has been dispatched.
+
+---
+
+## 2026-12-12T14-13-31Z Update: review coverage and base synchronization
+
+An independent read-only review noted that the documented ASCII retention oracle needed an explicit handler assertion. The raw-mode handler test now also covers a Windows-style path with an ordinary ASCII basename and extension. The implementation branch merged current `origin/main` at `19ea5fa5bc78` to resolve a documentation-index conflict, retaining both this record's index entry and the concurrent namespace-delegation record. PR #24029 is mergeable and remains draft at head `862e53a564d2`; its focused red-test handle is still queued, so verification remains pending.
