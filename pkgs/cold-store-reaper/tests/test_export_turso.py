@@ -771,6 +771,14 @@ class TestDumpRepairFilter(unittest.TestCase):
     def test_misescaped_schema_insert_outside_writable_schema_passes_unchanged(self):
         self.assertEqual(self.run_filter(BROKEN_SCHEMA_INSERT), BROKEN_SCHEMA_INSERT)
 
+    def test_schema_looking_lines_inside_block_comments_pass_unchanged(self):
+        data = (
+            b"/* dump note begins\n"
+            + BROKEN_SCHEMA_INSERT
+            + b"PRAGMA writable_schema=ON;\n*/\n"
+        )
+        self.assertEqual(self.run_filter(data), data)
+
     def test_quoteless_schema_literal_passes_byte_identical(self):
         data = (
             b"INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql)"
