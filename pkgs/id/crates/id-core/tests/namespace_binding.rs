@@ -44,35 +44,36 @@ fn signed_binding_roundtrips_and_lease_renewal_preserves_the_pinned_target() {
     let binding = pinned_binding(200, None);
     let opened = binding.sign("upstream-publisher", &key).unwrap();
 
-    assert_eq!(opened.envelope.body.domain, NAMESPACE_BINDING_DOMAIN);
-    assert_eq!(opened.envelope.body.context, NAMESPACE_BINDING_SCHEMA);
-    assert_eq!(opened.envelope.body.graph, Some(binding.namespace_id));
-    assert_eq!(opened.binding, binding);
+    assert_eq!(opened.envelope().body.domain, NAMESPACE_BINDING_DOMAIN);
+    assert_eq!(opened.envelope().body.context, NAMESPACE_BINDING_SCHEMA);
+    assert_eq!(opened.envelope().body.graph, Some(binding.namespace_id));
+    assert_eq!(opened.binding(), &binding);
     assert!(opened.is_live(199));
     assert!(!opened.is_live(200));
 
-    let verified = open(opened.envelope.clone(), &ProfileDispatch::default()).unwrap();
-    assert_eq!(verified.id, opened.id);
-    assert_eq!(verified.binding, binding);
+    let verified = open(opened.envelope().clone(), &ProfileDispatch::default()).unwrap();
+    assert_eq!(verified.id(), opened.id());
+    assert_eq!(verified.binding(), &binding);
     assert_eq!(
-        verified.binding.payload_bytes().unwrap(),
+        verified.binding().payload_bytes().unwrap(),
         binding.payload_bytes().unwrap()
     );
 
     let renewed = opened.renew(150, 300, "upstream-publisher", &key).unwrap();
-    assert_eq!(renewed.binding.namespace_id, binding.namespace_id);
-    assert_eq!(renewed.binding.path_components, binding.path_components);
-    assert_eq!(renewed.binding.comparison, binding.comparison);
-    assert_eq!(renewed.binding.target, binding.target);
-    assert_eq!(renewed.binding.mode, binding.mode);
-    assert_eq!(renewed.binding.pinned_version, binding.pinned_version);
-    assert_eq!(renewed.binding.lease_expires_at, 300);
-    assert_eq!(renewed.binding.supersedes, Some(opened.id));
-    assert_eq!(renewed.envelope.body.predecessor, Some(opened.id));
+    assert_eq!(renewed.binding().namespace_id, binding.namespace_id);
+    assert_eq!(renewed.binding().path_components, binding.path_components);
+    assert_eq!(renewed.binding().comparison, binding.comparison);
+    assert_eq!(renewed.binding().target, binding.target);
+    assert_eq!(renewed.binding().mode, binding.mode);
+    assert_eq!(renewed.binding().pinned_version, binding.pinned_version);
+    assert_eq!(renewed.binding().lease_expires_at, 300);
+    assert_eq!(renewed.binding().supersedes, Some(opened.id()));
+    assert_eq!(renewed.envelope().body.predecessor, Some(opened.id()));
     assert!(renewed.is_live(299));
     assert!(!renewed.is_live(300));
     assert_eq!(
-        opened.binding.lease_expires_at, 200,
+        opened.binding().lease_expires_at,
+        200,
         "renewal is append-only"
     );
 }
@@ -136,7 +137,7 @@ fn binding_payload_rejects_unknown_schema_fields_and_tampered_signatures() {
         Err(NamespaceBindingError::UnknownField { field }) if field == "future"
     ));
 
-    let mut tampered = opened.envelope;
+    let mut tampered = opened.envelope().clone();
     tampered.payload[0] ^= 1;
     assert!(matches!(
         open(tampered, &ProfileDispatch::default()),
