@@ -62,7 +62,7 @@ func TestSupervisedBlockedStdinReleasesAttachment(t *testing.T) {
 	go func() {
 		// Larger than supported pipe capacities, so a child that never reads
 		// deterministically blocks this write rather than relying on sleeps.
-		s.pumpStdin(w, bytes.NewReader(bytes.Repeat([]byte("x"), 4<<20)), stdin, 25*time.Millisecond)
+		s.pumpStdin(w, bytes.NewReader(append(bytes.Repeat([]byte("x"), 4<<20), '\n')), stdin, 25*time.Millisecond)
 		close(done)
 	}()
 	select {

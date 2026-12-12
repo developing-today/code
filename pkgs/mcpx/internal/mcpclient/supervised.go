@@ -915,8 +915,41 @@ func (w deadlineStdinWriter) Write(p []byte) (int, error) {
 	return w.stdin.Write(p)
 }
 
+// copyStdinFrames forwards only complete newline-delimited stdio frames. Its
+// pending bytes belong to this attachment alone: a clean EOF discards a final
+// incomplete frame, so the next attachment can never complete an old prefix.
+// The same line limit used by stdio receive bounds attachment-local memory.
+func copyStdinFrames(dst io.Writer, src io.Reader, maxLine int) error {
+	r := bufio.NewReader(src)
+	var pending []byte
+	for {
+		fragment, err := r.ReadSlice('\n')
+		if len(fragment) > maxLine-len(pending) {
+			return errors.New("supervisor stdin frame exceeds stdio line limit")
+		}
+		pending = append(pending, fragment...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil // Never forward an attachment's unterminated suffix.
+			}
+			return err
+		}
+		n, werr := dst.Write(pending)
+		if werr != nil {
+			return werr
+		}
+		if n != len(pending) {
+			return io.ErrShortWrite
+		}
+		pending = pending[:0]
+	}
+}
+
 func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeout time.Duration) {
-	_, err := io.Copy(deadlineStdinWriter{stdin: stdin, timeout: timeout}, r)
+	err := copyStdinFrames(deadlineStdinWriter{stdin: stdin, timeout: timeout}, r, int(defaults.StdioMaxLine))
 	_ = stdin.SetWriteDeadline(time.Time{})
 	s.mu.Lock()
 	// On failure an arbitrary prefix may already be in the child pipe. A
@@ -929,11 +962,10 @@ func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeo
 	s.detach(w)
 }
 
-// This is deliberately not a frame/JSON-RPC attachment boundary yet (#24503):
-// a successful byte copy can still end on a partial frame, and stdout replay
-// can carry old responses or server request IDs across attachments. The dirty
-// guard above only establishes safety after a failed stdin copy; clean raw
-// stream reuse still needs frame and request/response generation isolation.
+// Complete stdin frames are attachment-local, but this is not yet a full
+// JSON-RPC generation boundary (#24503): stdout replay can still carry old
+// responses or server request IDs across attachments. Clean stream reuse still
+// needs response/request generation isolation before that acceptance is met.
 
 // handleTerminate answers a terminate handshake (#9963): it refuses
 // while a daemon is attached (that supervisor is in use, not an
