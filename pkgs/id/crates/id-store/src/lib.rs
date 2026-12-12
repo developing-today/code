@@ -46,6 +46,7 @@ pub mod chat_anchor;
 pub mod content_store;
 pub mod dedup_scope;
 pub mod default_home_store;
+pub mod device_delegations;
 pub mod documents;
 pub mod event_rows;
 pub mod event_types;
