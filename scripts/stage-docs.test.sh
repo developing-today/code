@@ -81,6 +81,21 @@ else
   echo "ok: GIT_INDEX_FILE redirect ignored"
 fi
 
+# Empty mktemp -d result must fail by name (#24109), never enumerate
+# through "/untracked" at the filesystem root.
+mkdir -p "$TMP/shims"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/shims/mktemp"
+chmod +x "$TMP/shims/mktemp"
+rc=0
+PATH="$TMP/shims:$PATH" bash "$CHECK" --dry-run >"$TMP/out" 2>&1 || rc=$?
+if [ "$rc" -ne 1 ]; then
+  note_fail "empty mktemp dry-run should exit 1 (got $rc)"; cat "$TMP/out"
+elif ! grep -q 'mktemp -d failed' "$TMP/out"; then
+  note_fail "empty mktemp dry-run should fail by name"; cat "$TMP/out"
+else
+  echo "ok: empty mktemp fails by name"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "stage-docs.test: $failures failure(s)"
   exit 1
