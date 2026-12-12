@@ -75,9 +75,7 @@ TARGET_REPO_DEFAULT = "developing-today/code"
 # interpolated into gh argv as `--repo <value>` for every mirror
 # mutation, so anything else (empty, padded, control-bearing, extra
 # slashes, a leading dash) must fail before any write, not reach gh.
-TARGET_REPO_RE = re.compile(
-    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+"
-)
+TARGET_REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+")
 
 
 def validate_target_repo(value: object) -> str:
@@ -90,6 +88,8 @@ def validate_target_repo(value: object) -> str:
             f"--target-repo is not a well-formed owner/name: {value!r:.80}"
         )
     return value
+
+
 SOURCE_LABEL = "source/universe"
 CLASSES = ("owned", "fork", "upstream-dependency", "archive-nested")
 DISPOSITION_LABELS = (
@@ -635,9 +635,7 @@ def main(argv: list[str] | None = None) -> int:
         default="~/.local/state/repo-universe-issue-checker",
         action=store_once,
     )
-    parser.add_argument(
-        "--target-repo", default=TARGET_REPO_DEFAULT, action=store_once
-    )
+    parser.add_argument("--target-repo", default=TARGET_REPO_DEFAULT, action=store_once)
     parser.add_argument(
         "--fixture",
         help="JSON fixture replacing GitHub fetches (checker shape)",
@@ -735,8 +733,7 @@ def main(argv: list[str] | None = None) -> int:
         # Lock open failure (#24105): named exit-2 error before any
         # mirror mutation, never a traceback.
         print(
-            f"error: cannot open lock file: {exc}; "
-            "no report or state written",
+            f"error: cannot open lock file: {exc}; no report or state written",
             file=sys.stderr,
         )
         return 2

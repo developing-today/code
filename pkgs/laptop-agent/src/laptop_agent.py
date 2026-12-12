@@ -2666,7 +2666,9 @@ class Handler(BaseHTTPRequestHandler):
         with FILES_PENDING_MODES_LOCK:
             previous_size = FILES_PENDING_SIZES.get(temp_key)
             if previous_size is not None and previous_size != size:
-                return {"error": "declared size conflicts with the in-progress transfer"}
+                return {
+                    "error": "declared size conflicts with the in-progress transfer"
+                }
         parent = temp.parent
         try:
             if not parent.exists():
@@ -2689,7 +2691,9 @@ class Handler(BaseHTTPRequestHandler):
         with FILES_PENDING_MODES_LOCK:
             previous_size = FILES_PENDING_SIZES.get(temp_key)
             if previous_size is not None and previous_size != size:
-                return {"error": "declared size conflicts with the in-progress transfer"}
+                return {
+                    "error": "declared size conflicts with the in-progress transfer"
+                }
             FILES_PENDING_SIZES[temp_key] = size
             if mode is not None:
                 FILES_PENDING_MODES[temp_key] = int(mode)
@@ -2730,7 +2734,9 @@ class Handler(BaseHTTPRequestHandler):
                 if offset > have:
                     return {"error": "offset beyond end of temp"}
                 if have > declared_size:
-                    return {"error": f"existing transfer exceeds declared size {declared_size}"}
+                    return {
+                        "error": f"existing transfer exceeds declared size {declared_size}"
+                    }
                 if offset + len(data) > declared_size:
                     return {"error": f"write exceeds declared size {declared_size}"}
                 # Offset-idempotent: bytes already present must match a

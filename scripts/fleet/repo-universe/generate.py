@@ -96,9 +96,7 @@ class StoreOnce(argparse.Action):
             seen = set()
             namespace._store_once_seen = seen
         if self.dest in seen:
-            parser.error(
-                f"{option_string or self.dest} may be specified only once"
-            )
+            parser.error(f"{option_string or self.dest} may be specified only once")
         seen.add(self.dest)
         # argparse passes [] (not const) to a custom nargs=0 action,
         # unlike store_true; a boolean flag must store its const.
@@ -275,8 +273,7 @@ def parse_census(text: str) -> dict[str, dict]:
             # Enumeration entries and overrides already fail closed
             # on shape (#6814/#23976); census mentions do too.
             raise ValueError(
-                f"census repo name is not a well-formed owner/name: "
-                f"{full!r:.80}"
+                f"census repo name is not a well-formed owner/name: {full!r:.80}"
             )
         # A table row's first cell is the clone path; a clone under
         # /repo-archive/ is a nested clone of the archive repo.
@@ -335,17 +332,14 @@ def parse_overrides(text: str) -> dict[str, dict]:
                 if current.lower() in {k.lower() for k in overrides}:
                     # A repeated override header silently reset the
                     # first entry's class/watch (#23976).
-                    raise ValueError(
-                        f"duplicate overrides entry: {current!r:.80}"
-                    )
+                    raise ValueError(f"duplicate overrides entry: {current!r:.80}")
                 overrides[current] = {}
                 continue
             m = re.match(r"^    (class|watch):\s*(\S+)\s*$", line)
             if m and current is not None:
                 if m.group(1) in overrides[current]:
                     raise ValueError(
-                        f"duplicate overrides {m.group(1)} for "
-                        f"{current!r:.80}"
+                        f"duplicate overrides {m.group(1)} for {current!r:.80}"
                     )
                 overrides[current][m.group(1)] = m.group(2)
     return overrides
@@ -384,9 +378,7 @@ def build(
             # Case-variant duplicate overrides (#24174) would emit
             # two contradictory headers; reject like parse_overrides.
             if name.lower() in seen_override_names:
-                raise ValueError(
-                    f"duplicate overrides entry: {name!r:.80}"
-                )
+                raise ValueError(f"duplicate overrides entry: {name!r:.80}")
             seen_override_names.add(name.lower())
         if (
             not isinstance(name, str)
@@ -394,29 +386,24 @@ def build(
             or name.split("/")[1] in (".", "..")
         ):
             raise ValueError(
-                f"overrides entry name is not a well-formed "
-                f"owner/name: {name!r:.80}"
+                f"overrides entry name is not a well-formed owner/name: {name!r:.80}"
             )
         if not isinstance(override, dict):
             raise ValueError(
-                f"overrides entry for {name} is not a mapping: "
-                f"{override!r:.80}"
+                f"overrides entry for {name} is not a mapping: {override!r:.80}"
             )
         for key, value in override.items():
             if key == "class" and value not in CLASSES:
                 raise ValueError(
-                    f"overrides class for {name} is not one of "
-                    f"{CLASSES}: {value!r:.80}"
+                    f"overrides class for {name} is not one of {CLASSES}: {value!r:.80}"
                 )
             if key == "watch" and value not in WATCHES:
                 raise ValueError(
-                    f"overrides watch for {name} is not one of "
-                    f"{WATCHES}: {value!r:.80}"
+                    f"overrides watch for {name} is not one of {WATCHES}: {value!r:.80}"
                 )
             if key not in ("class", "watch"):
                 raise ValueError(
-                    f"overrides entry for {name} has unknown key: "
-                    f"{key!r:.80}"
+                    f"overrides entry for {name} has unknown key: {key!r:.80}"
                 )
     census = parse_census(census_text)
     gh: dict[str, dict] = {}
@@ -547,7 +534,9 @@ def main(argv: list[str] | None = None) -> int:
         help="fetch the enumeration via gh instead of files",
     )
     ap.add_argument(
-        "--census", required=True, help="path to all-repos-census.md",
+        "--census",
+        required=True,
+        help="path to all-repos-census.md",
         action=StoreOnce,
     )
     ap.add_argument(
@@ -557,7 +546,9 @@ def main(argv: list[str] | None = None) -> int:
         action=StoreOnce,
     )
     ap.add_argument(
-        "--output", required=True, help="artifact path to write",
+        "--output",
+        required=True,
+        help="artifact path to write",
         action=StoreOnce,
     )
     args = ap.parse_args(argv)
@@ -566,7 +557,9 @@ def main(argv: list[str] | None = None) -> int:
         # Ambiguous source of truth: --live fetches via gh, capture
         # flags name files; silently ignoring either could regenerate
         # from the wrong enumeration (#23951).
-        ap.error("--live cannot be combined with --org-json/--forks-org-json/--user-json")
+        ap.error(
+            "--live cannot be combined with --org-json/--forks-org-json/--user-json"
+        )
     try:
         return _run(args, ap)
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:

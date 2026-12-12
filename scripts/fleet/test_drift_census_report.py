@@ -213,7 +213,6 @@ class ArgumentContractTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
 
-
 class MalformedReportTests(unittest.TestCase):
     """#23871: garbled reports crashed or, worse, read as silent."""
 
@@ -225,15 +224,30 @@ class MalformedReportTests(unittest.TestCase):
 
     def test_inconsistent_reports_are_refused(self):
         cases = []
-        report = attention_report(); report["counts"] = "x"; cases.append(report)
-        report = attention_report(); report["rows"] = ["x"]; cases.append(report)
-        report = attention_report(); report["total"] = -3; cases.append(report)
-        report = attention_report(); report["needs_you"] = "restic"; cases.append(report)
-        report = attention_report(); report["silent"] = True; cases.append(report)
-        report = attention_report(); report["counts"]["held"] = 0; cases.append(report)
-        report = attention_report(); report["rows"][1]["lag_s"] = -1; cases.append(report)
         report = attention_report()
-        report["rows"][1]["service"] = "restic\n## forged"; cases.append(report)
+        report["counts"] = "x"
+        cases.append(report)
+        report = attention_report()
+        report["rows"] = ["x"]
+        cases.append(report)
+        report = attention_report()
+        report["total"] = -3
+        cases.append(report)
+        report = attention_report()
+        report["needs_you"] = "restic"
+        cases.append(report)
+        report = attention_report()
+        report["silent"] = True
+        cases.append(report)
+        report = attention_report()
+        report["counts"]["held"] = 0
+        cases.append(report)
+        report = attention_report()
+        report["rows"][1]["lag_s"] = -1
+        cases.append(report)
+        report = attention_report()
+        report["rows"][1]["service"] = "restic\n## forged"
+        cases.append(report)
         for case in cases:
             with self.assertRaises(ValueError, msg=str(case)[:80]):
                 report_mod.load_report(json.dumps(case))
@@ -251,6 +265,7 @@ class MalformedReportTests(unittest.TestCase):
                 code, out = run_main(args)
             self.assertEqual(code, 2, args)
             self.assertEqual(out, "", args)
+
 
 if __name__ == "__main__":
     unittest.main()

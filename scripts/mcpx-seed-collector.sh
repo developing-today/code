@@ -45,7 +45,10 @@ for var in SEED_COLLECTOR_STORE SEED_COLLECTOR_BRANCH \
   fi
 done
 repo="${GITHUB_REPOSITORY:-}"
-[ -n "$repo" ] || { echo "GITHUB_REPOSITORY is not set" >&2; exit 2; }
+[ -n "$repo" ] || {
+  echo "GITHUB_REPOSITORY is not set" >&2
+  exit 2
+}
 store="${SEED_COLLECTOR_STORE:-pkgs/mcpx/testdata/seeds/v1}"
 branch="${SEED_COLLECTOR_BRANCH:-bot/seeds}"
 retention_days="${SEED_COLLECTOR_RETENTION_DAYS:-90}"
@@ -53,7 +56,7 @@ max_pages="${SEED_COLLECTOR_MAX_PAGES:-50}"
 for pair in "SEED_COLLECTOR_RETENTION_DAYS:$retention_days" \
   "SEED_COLLECTOR_MAX_PAGES:$max_pages"; do
   value="${pair#*:}"
-  if ! [[ "$value" =~ ^0*[1-9][0-9]*$ ]]; then
+  if ! [[ $value =~ ^0*[1-9][0-9]*$ ]]; then
     printf '%s must be a positive integer, got: %q\n' "${pair%%:*}" "$value" >&2
     exit 2
   fi
@@ -78,31 +81,31 @@ fi
 # The branch is a git operand, not a refspec (#23952): a colon shape
 # force-pushes onto another ref, a leading dash parses as an option,
 # and the default branch itself must never be the collector branch.
-if ! [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] ||
-  [[ "$branch" == *".."* || "$branch" == *"//"* ||
-     "$branch" == */ || "$branch" == *.lock ||
-     "$branch" == main || "$branch" == master || "$branch" == HEAD ]]; then
+if ! [[ $branch =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] ||
+  [[ $branch == *".."* || $branch == *"//"* ||
+    $branch == */ || $branch == *.lock ||
+    $branch == main || $branch == master || $branch == HEAD ]]; then
   printf 'SEED_COLLECTOR_BRANCH must be a plain non-default branch name, got: %q\n' "$branch" >&2
   exit 2
 fi
 # The store is a repo-relative path and a git pathspec (#23952):
 # absolute, traversing, option-like, or pathspec-magic values would
 # stage/commit outside the seed store.
-if ! [[ "$store" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] ||
-  [[ "$store" == *".."* || "$store" == *"//"* || "$store" == */ ||
-     "$store" == . || "$store" == ./* ]]; then
+if ! [[ $store =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] ||
+  [[ $store == *".."* || $store == *"//"* || $store == */ ||
+    $store == . || $store == ./* ]]; then
   printf 'SEED_COLLECTOR_STORE must be a normalized repo-relative path, got: %q\n' "$store" >&2
   exit 2
 fi
 # The repository is interpolated into gh api URLs (#23952): only an
 # exact owner/name shape may steer those calls.
-if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
-  [[ "$repo" == ./* || "$repo" == ../* || "$repo" == */. || "$repo" == */.. ]]; then
+if ! [[ $repo =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+  [[ $repo == ./* || $repo == ../* || $repo == */. || $repo == */.. ]]; then
   printf 'GITHUB_REPOSITORY must be an owner/name pair, got: %q\n' "$repo" >&2
   exit 2
 fi
 work="$(mktemp -d)"
-if [[ -z "$work" || ! -d "$work" ]]; then
+if [[ -z $work || ! -d $work ]]; then
   echo "mktemp -d failed; refusing to collect" >&2
   exit 2
 fi
@@ -127,25 +130,25 @@ fi
 # runs, the run that validated a PR's merge, and every failing seed
 # from anywhere.
 cutoff="$(date -u -d "$retention_days days ago" +%Y-%m-%dT%H:%M:%SZ)"
-: > "$work/runs.jsonl"
+: >"$work/runs.jsonl"
 page=1
 while [ "$page" -le "$max_pages" ]; do
   gh api "repos/$repo/actions/workflows/mcpx.yml/runs?status=completed&per_page=100&page=$page" \
     --jq '.workflow_runs[] | {databaseId:.id, headSha:.head_sha, headBranch:.head_branch, event:.event, conclusion:.conclusion, url:.html_url, createdAt:.created_at}' \
-    > "$work/page.jsonl"
-  count="$(wc -l < "$work/page.jsonl")"
+    >"$work/page.jsonl"
+  count="$(wc -l <"$work/page.jsonl")"
   [ "$count" -gt 0 ] || break
-  cat "$work/page.jsonl" >> "$work/runs.jsonl"
+  cat "$work/page.jsonl" >>"$work/runs.jsonl"
   oldest="$(tail -n 1 "$work/page.jsonl" | jq -r .createdAt)"
   # Runs arrive newest first; once the page's oldest run predates the
   # artifact-retention window, older pages hold nothing collectable.
-  if [[ "$oldest" < "$cutoff" ]]; then
+  if [[ $oldest < $cutoff ]]; then
     echo "page $page: oldest run $oldest predates $cutoff; stopping"
     break
   fi
   page=$((page + 1))
 done
-echo "enumerated $(wc -l < "$work/runs.jsonl") completed runs"
+echo "enumerated $(wc -l <"$work/runs.jsonl") completed runs"
 
 while read -r run; do
   id="$(jq -r .databaseId <<<"$run")"
@@ -174,14 +177,20 @@ while read -r run; do
     continue
   fi
   seedfile="$(find "$work/dl-$id" -name seed.json -print -quit)"
-  [ -n "$seedfile" ] || { echo "run $id: artifact holds no seed.json; skipping"; continue; }
+  [ -n "$seedfile" ] || {
+    echo "run $id: artifact holds no seed.json; skipping"
+    continue
+  }
 
   seed="$(jq -r '.seed // empty' "$seedfile")"
-  [ -n "$seed" ] || { echo "run $id: seed.json names no seed; skipping"; continue; }
+  [ -n "$seed" ] || {
+    echo "run $id: seed.json names no seed; skipping"
+    continue
+  }
   # The seedstore guard (TestEveryStoredSeedIsValid) accepts only
   # canonical UUIDv7 ids; a run dispatched with a hand-written seed
   # name must not land a record that breaks the mcpx build.
-  if ! [[ "$seed" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]; then
+  if ! [[ $seed =~ ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]; then
     printf 'run %s: seed %q is not a canonical UUIDv7; skipping\n' "$id" "$seed"
     continue
   fi
@@ -190,7 +199,7 @@ while read -r run; do
   # Same reasoning as the seed-id check above: a misshapen date would
   # land a record under garbage YYYY/MM components with an invalid
   # date field, breaking the seedstore guard for the whole batch.
-  if ! [[ "$date" =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]]; then
+  if ! [[ $date =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]]; then
     printf 'run %s: seed date %q is not YYYY-MM-DD; skipping\n' "$id" "$date"
     continue
   fi
@@ -201,15 +210,15 @@ while read -r run; do
   date_month=$((10#${date:5:2}))
   date_day=$((10#${date:8:2}))
   case "$date_month" in
-    4|6|9|11) date_max_day=30 ;;
-    2)
-      if (( (date_year % 4 == 0 && date_year % 100 != 0) || date_year % 400 == 0 )); then
-        date_max_day=29
-      else
-        date_max_day=28
-      fi
-      ;;
-    *) date_max_day=31 ;;
+  4 | 6 | 9 | 11) date_max_day=30 ;;
+  2)
+    if (((date_year % 4 == 0 && date_year % 100 != 0) || date_year % 400 == 0)); then
+      date_max_day=29
+    else
+      date_max_day=28
+    fi
+    ;;
+  *) date_max_day=31 ;;
   esac
   if ((date_day > date_max_day)); then
     echo "run $id: seed date $date is not a real calendar date; skipping"
@@ -238,9 +247,9 @@ while read -r run; do
     --arg generators "$(jq -r '.generators // ""' "$seedfile")" \
     --arg date "$date" \
     '{seed:$seed, commit:$commit, ref:$ref, event:$event, run:$run, attempt:$attempt, result:$result, derivation:$derivation, generators:$generators, date:$date}' \
-    > "$path"
+    >"$path"
   echo "run $id: stored seed $seed"
-done < "$work/runs.jsonl"
+done <"$work/runs.jsonl"
 
 if [ -z "$(git status --porcelain -- "$store")" ]; then
   echo "No new seeds; nothing to do."
@@ -256,7 +265,7 @@ git push --force-with-lease origin "$branch"
 if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[0].number')" ]; then
   gh pr create --head "$branch" --base main \
     --title "chore(mcpx): collected run seeds [skip ci]" \
-    --body "Seed records collected by the mcpx-seed-collector workflow (#1953) from \`test-seed\` run artifacts (#1949). One file per seed under \`pkgs/mcpx/testdata/seeds/v1\`; the seedstore guard test validates every record. Data only — no code changes."
+    --body 'Seed records collected by the mcpx-seed-collector workflow (#1953) from `test-seed` run artifacts (#1949). One file per seed under `pkgs/mcpx/testdata/seeds/v1`; the seedstore guard test validates every record. Data only — no code changes.'
 else
   echo "bot/seeds PR already open; it now carries the new batch."
 fi

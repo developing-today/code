@@ -10,6 +10,7 @@ The test extracts open_tunnel() from the shell script's embedded
 Python (between the PYEOF heredoc markers) with ast, so it exercises
 the shipped function, not a copy.
 """
+
 import ast
 import pathlib
 import sys
@@ -23,7 +24,8 @@ def load_open_tunnel(fake_socket_module, namespace_extra):
     embedded = src.split("<<'PYEOF'\n", 1)[1].split("\nPYEOF", 1)[0]
     tree = ast.parse(embedded)
     fn = next(
-        node for node in tree.body
+        node
+        for node in tree.body
         if isinstance(node, ast.FunctionDef) and node.name == "open_tunnel"
     )
     module = ast.Module(body=[fn], type_ignores=[])
@@ -93,9 +95,7 @@ def main():
     assert b"Proxy-Authorization: Basic dGVzdDp0ZXN0" in fake.sent
 
     # Failure path: non-200 reply -> OSError, socket closed.
-    fake2, _calls2, module2, extra2 = make_env(
-        b"HTTP/1.1 403 Forbidden\r\n\r\n"
-    )
+    fake2, _calls2, module2, extra2 = make_env(b"HTTP/1.1 403 Forbidden\r\n\r\n")
     open_tunnel2 = load_open_tunnel(module2, extra2)
     try:
         open_tunnel2()
@@ -105,8 +105,10 @@ def main():
         raise AssertionError("non-200 CONNECT reply did not raise OSError")
     assert fake2.closed, "failed CONNECT socket was not closed"
 
-    print("push-fleet-feed.test.py: PASS (timeout cleared after CONNECT; "
-          "bounded connect timeout kept; non-200 still fails closed)")
+    print(
+        "push-fleet-feed.test.py: PASS (timeout cleared after CONNECT; "
+        "bounded connect timeout kept; non-200 still fails closed)"
+    )
     return 0
 
 

@@ -202,7 +202,6 @@ expect_invalid "option-like schedule" "option-like schedule '--help'"
 run_resolver $'0 1 * * *\n0 13 * * *' ""
 expect_invalid "newline schedule" "schedule must be a single line"
 
-
 # Non-ASCII/control schedule (#24023): NBSP/BOM/ZWSP-bearing known
 # slots reject atomically instead of missing their mapping and
 # widening to all tasks; unknown ASCII keeps the fallback above.
@@ -220,7 +219,8 @@ expect_invalid "DEL schedule" "schedule contains non-ASCII or control characters
 run_resolver "0 1 * * *" $'bolt\n::error::forged'
 expect_invalid "newline tasks" "task input contains non-ASCII or control characters"
 if grep -Fq '::error::forged' "$TMP/err"; then
-  echo "FAIL: newline tasks error echoes the forged line" >&2; exit 1
+  echo "FAIL: newline tasks error echoes the forged line" >&2
+  exit 1
 fi
 run_resolver "0 1 * * *" "$(printf 'x\rforged')"
 expect_invalid "CR tasks" "task input contains non-ASCII or control characters"

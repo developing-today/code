@@ -53,7 +53,7 @@ failures=0
 fetch() {
   local name="$1" url="$2"
   local target="$OUT_DIR/snapshots/${STAMP}-${name}.html"
-  if [[ -L $target || ( -e $target && ! -f $target ) ]]; then
+  if [[ -L $target || (-e $target && ! -f $target) ]]; then
     echo "FAIL $name (snapshot path is a symlink or not a regular file)"
     failures=$((failures + 1))
     return

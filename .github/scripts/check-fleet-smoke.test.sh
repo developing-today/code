@@ -95,7 +95,6 @@ with open(path, "w") as fh:
 PYEOF
 expect_fail "$MUT" "registry row fleet.smoke not mapped"
 
-
 MUT="$TMP/commented-evidence"
 make_fixture "$MUT"
 sed -i -e 's|.*pkgs/fleet/\*\*.*|# &|' -e 's|.*pkgs/atlas-search/crates.*|# &|' -e 's|.*#fleet-serve.*|# &|' -e 's|.*bash pkgs/fleet/smoke.sh.*|# &|' -e 's|.*passed, 0 failed.*|# &|' -e 's|.*check-fleet-lock.sh.*|# &|' "$MUT/.github/workflows/fleet-smoke.yml"
@@ -175,7 +174,6 @@ if old not in text: sys.exit(f"py_replace: not found in {path}: {old!r}")
 path.write_text(text.replace(old, new, 1))
 PYEOF
 }
-
 
 MUT="$TMP/smoke-or-true"
 make_fixture "$MUT"

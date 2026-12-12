@@ -457,6 +457,5 @@ class KeeperTest(unittest.TestCase):
         self.assertNotIn(f"-p {ASSET} --clobber", self.calls())
 
 
-
 if __name__ == "__main__":
     unittest.main()

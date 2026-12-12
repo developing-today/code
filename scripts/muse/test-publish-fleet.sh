@@ -21,7 +21,10 @@ fi
 trap 'rm -rf "$WORK"' EXIT
 fails=0
 note() { # note <name> <rc>
-  if [ "$2" -eq 0 ]; then echo "PASS $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi
+  if [ "$2" -eq 0 ]; then echo "PASS $1"; else
+    echo "FAIL $1"
+    fails=$((fails + 1))
+  fi
 }
 
 mkdir -p "$WORK/bin" "$WORK/shims"
@@ -47,7 +50,8 @@ chmod +x "$WORK/shims/mktemp"
 : >"$GIT_LOG"
 out="$(PATH="$WORK/shims:$WORK/bin:$PATH" bash "$TOOL" 2>&1)"
 rc=$?
-[ "$rc" -ne 0 ]; note "empty-mktemp-exits-nonzero" $?
+[ "$rc" -ne 0 ]
+note "empty-mktemp-exits-nonzero" $?
 printf '%s' "$out" | grep -q 'mktemp -d failed creating the work directory'
 note "empty-mktemp-fails-by-name" $?
 if grep -q 'worktree add' "$GIT_LOG"; then rc=1; else rc=0; fi
@@ -60,10 +64,12 @@ note "empty-mktemp-no-worktree-add" $?
 : >"$GIT_LOG"
 out="$(GIT_DIR=/tmp/decoy/.git GIT_WORK_TREE=/tmp/decoy GIT_INDEX_FILE=/tmp/decoy/index GIT_OBJECT_DIRECTORY=/tmp/decoy/objects GIT_ALTERNATE_OBJECT_DIRECTORIES=/tmp/decoy/alt GIT_COMMON_DIR=/tmp/decoy/.git PATH="$WORK/shims:$WORK/bin:$PATH" bash "$TOOL" 2>&1)"
 rc=$?
-[ "$rc" -ne 0 ]; note "leaked-git-env-still-fails-by-name" $?
+[ "$rc" -ne 0 ]
+note "leaked-git-env-still-fails-by-name" $?
 if grep -q '^leaked ' "$GIT_LOG"; then rc=1; else rc=0; fi
 note "leaked-git-env-scrubbed-before-git" $?
-grep -q 'rev-parse --show-toplevel' "$GIT_LOG"; note "leaked-git-env-git-was-called" $?
+grep -q 'rev-parse --show-toplevel' "$GIT_LOG"
+note "leaked-git-env-git-was-called" $?
 
 # --- argument contract holds without invoking git ---
 : >"$GIT_LOG"
@@ -72,8 +78,10 @@ rc=$?
 [ "$rc" -eq 0 ] && printf '%s' "$out" | grep -q 'publish-fleet'
 note "help-exits-0" $?
 PATH="$WORK/bin:$PATH" bash "$TOOL" --bogus >/dev/null 2>&1
-[ "$?" -eq 2 ]; note "unknown-flag-is-usage-error" $?
-[ ! -s "$GIT_LOG" ]; note "argument-contract-before-git" $?
+[ "$?" -eq 2 ]
+note "unknown-flag-is-usage-error" $?
+[ ! -s "$GIT_LOG" ]
+note "argument-contract-before-git" $?
 
 if [ "$fails" -eq 0 ]; then
   echo "ALL PASS"

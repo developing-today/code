@@ -93,7 +93,10 @@ expect_fail "$MUT" "toolchain pin drifted from the workflow"
 
 # Argument contract (#23720): empty/extra/non-directory ROOT is usage.
 for args in '"" extra' '"$GOOD" extra' '""' '"/nonexistent-be792"'; do
-  set +e; eval "bash \"$CHECK\" $args" >/dev/null 2>&1; rc=$?; set -e
+  set +e
+  eval "bash \"$CHECK\" $args" >/dev/null 2>&1
+  rc=$?
+  set -e
   [ "$rc" -eq 2 ] || note_fail "bad arguments ($args) should exit 2, got $rc"
 done
 echo "ok: empty/extra/non-directory ROOT refused with exit 2"
@@ -102,7 +105,10 @@ echo "ok: empty/extra/non-directory ROOT refused with exit 2"
 MUT="$TMP/registry-misshapen"
 make_fixture "$MUT"
 printf '{"suites": "nope"}' >"$MUT/.github/test-suite-registry.json"
-set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+set +e
+out="$(bash "$CHECK" "$MUT" 2>&1)"
+rc=$?
+set -e
 [ "$rc" -ne 0 ] || note_fail "misshapen registry should fail"
 case "$out" in *Traceback*) note_fail "misshapen registry leaked a traceback" ;; esac
 case "$out" in *"suites must be a list"*) echo "ok: misshapen registry named" ;; *) note_fail "misshapen registry not named: $out" ;; esac
@@ -110,7 +116,10 @@ case "$out" in *"suites must be a list"*) echo "ok: misshapen registry named" ;;
 MUT="$TMP/registry-bad-json"
 make_fixture "$MUT"
 printf 'not json' >"$MUT/.github/test-suite-registry.json"
-set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+set +e
+out="$(bash "$CHECK" "$MUT" 2>&1)"
+rc=$?
+set -e
 [ "$rc" -ne 0 ] || note_fail "non-JSON registry should fail"
 case "$out" in *Traceback*) note_fail "non-JSON registry leaked a traceback" ;; esac
 

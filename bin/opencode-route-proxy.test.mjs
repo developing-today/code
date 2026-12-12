@@ -474,6 +474,15 @@ const startProxy = async (arg = {}) => {
   db.prepare(
     "INSERT INTO credential (integration_id, label, value, active) VALUES (?,?,?,1)",
   ).run("leafB", "test", JSON.stringify({ key: "key-b", type: "api_key" }));
+  for (const integrationId of arg.credentials || []) {
+    db.prepare(
+      "INSERT INTO credential (integration_id, label, value, active) VALUES (?,?,?,1)",
+    ).run(
+      integrationId,
+      "test-fake",
+      JSON.stringify({ key: "fake-test-key", type: "api_key" }),
+    );
+  }
   // leafNoCred's only credential row is INACTIVE (active = 0), so its
   // credential lookup comes back empty (#3228 fixture).
   db.prepare(
@@ -689,11 +698,49 @@ const startProxy = async (arg = {}) => {
   } else {
     port = await freePort();
   }
+  const fetchLogPath = path.join(tmp, "fetch-calls.jsonl");
+  const fetchStubPath = path.join(tmp, "fetch-stub.mjs");
+  if (arg.stubFetch) {
+    fs.writeFileSync(
+      fetchStubPath,
+      `import fs from "node:fs";
+let calls = 0;
+globalThis.fetch = async (input, init = {}) => {
+  const url = typeof input === "string" ? input : input.url;
+  const body = JSON.parse(init.body || "{}");
+  calls++;
+  fs.appendFileSync(
+    process.env.OPENCODE_ROUTE_PROXY_TEST_FETCH_LOG,
+    JSON.stringify({ url, model: body.model }) + "\\n",
+  );
+  const status = calls % 2 === 1 ? 503 : 200;
+  const result = {
+    id: "chatcmpl-test",
+    object: "chat.completion",
+    created: 1,
+    model: body.model,
+    choices: [
+      {
+        index: 0,
+        finish_reason: "stop",
+        message: { role: "assistant", content: "stubbed" },
+      },
+    ],
+    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+  };
+  return new Response(JSON.stringify(result), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+};\n`,
+    );
+  }
   const env = {
     ...process.env,
     HOME: tmp,
     OPENCODE_ROUTE_PROXY_PORT: String(port),
-    OPENCODE_ROUTE_PROXY_CONFIG: configPath,
+    OPENCODE_ROUTE_PROXY_CONFIG: arg.configPath || configPath,
+    OPENCODE_ROUTE_PROXY_TEST_FETCH_LOG: fetchLogPath,
     OPENCODE_ROUTE_PROXY_DB: dbPath,
     OPENCODE_ROUTE_PROXY_TIMEOUT_MS: timeout,
     ...(leafTimeout !== undefined
@@ -715,7 +762,9 @@ const startProxy = async (arg = {}) => {
         "-e",
         `process.env.LISTEN_PID = String(process.pid); await import(${JSON.stringify(pathToFileURL(proxyPath).href)});`,
       ]
-    : [proxyPath];
+    : arg.stubFetch
+      ? ["--import", fetchStubPath, proxyPath]
+      : [proxyPath];
   if (systemdActivation) env.LISTEN_FDS = "1";
   const child = spawn(
     process.execPath,
@@ -767,7 +816,26 @@ const startProxy = async (arg = {}) => {
     leafA.server.close();
     leafB.server.close();
   };
-  return { base, post, attempts, leafA, leafB, cleanup, dbPath, log: () => log };
+  const fetchCalls = () =>
+    fs.existsSync(fetchLogPath)
+      ? fs
+          .readFileSync(fetchLogPath, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
+  return {
+    base,
+    post,
+    attempts,
+    leafA,
+    leafB,
+    cleanup,
+    dbPath,
+    log: () => log,
+    fetchCalls,
+  };
 };
 
 const MSGS = [
@@ -1639,6 +1707,85 @@ test("empty-shell openai block resolves the built-in endpoint default", async ()
     await p.cleanup();
   }
 });
+
+test(
+  "canonical config resolves GPT plan groups to concrete providers and endpoints offline",
+  async () => {
+    const configPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      for (const [routeId, modelId] of [
+        ["luna-plan", "gpt-6-luna"],
+        ["sol-plan", "gpt-6.1-sol"],
+        ["terra-plan", "gpt-6.1-terra"],
+      ]) {
+        const res = await p.post({
+          model: `opencode-route/${routeId}`,
+          messages: MSGS,
+        });
+        assert.equal(res.status, 200, await res.text());
+        const rows = p.attempts().filter((row) => row.route_id === routeId);
+        assert.deepEqual(
+          rows.map(({ provider_id, model_id }) => [provider_id, model_id]),
+          [["_openai.alt", modelId], ["_openai.main", modelId]],
+        );
+        assert.deepEqual(
+          p.fetchCalls()
+            .filter((call) => call.model === modelId)
+            .map((call) => call.url),
+          [
+            "https://api.openai.com/v1/chat/completions",
+            "https://api.openai.com/v1/chat/completions",
+          ],
+        );
+      }
+    } finally {
+      await p.cleanup();
+    }
+  },
+);
+
+test(
+  "canonical-config validation rejects a broken OpenAI plan group offline",
+  async () => {
+    const canonicalPath = path.join(binDir, "..", ".opencode", "opencode.jsonc");
+    const canonical = fs.readFileSync(canonicalPath, "utf8");
+    const groupMembers = '"providers": ["_openai.alt", "_openai.main"]';
+    assert.equal(canonical.split(groupMembers).length - 1, 1);
+    const broken = canonical.replace(
+      groupMembers,
+      '"providers": ["missing-provider"]',
+    );
+    const tmp = fs.mkdtempSync(
+      path.join(os.tmpdir(), "route-proxy-broken-canonical-"),
+    );
+    const configPath = path.join(tmp, "opencode.jsonc");
+    fs.writeFileSync(configPath, broken);
+    const p = await startProxy({
+      configPath,
+      credentials: ["_openai.alt", "_openai.main"],
+      stubFetch: true,
+    });
+    try {
+      const res = await p.post({
+        model: "opencode-route/luna-plan",
+        messages: MSGS,
+      });
+      assert.equal(res.status, 502);
+      const json = await res.json();
+      assert.match(json.error.message, /no credentialed members/);
+      assert.deepEqual(p.attempts(), []);
+      assert.deepEqual(p.fetchCalls(), []);
+    } finally {
+      await p.cleanup();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
 
 test("credential-less leaves are skipped in a walk (#3228)", async () => {
   const p = await startProxy();
