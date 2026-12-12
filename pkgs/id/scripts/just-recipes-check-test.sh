@@ -134,6 +134,22 @@ printf '{"recipes":{},"aliases":{}}\n' >>"$FRESH"
 check_fail 'multiple JSON values in fresh dump'
 cp "$tmp/pristine.json" "$FRESH"
 check_pass
+# Regression (#23923): wrong-typed projected fields must fail closed
+# even when both sides carry identical garbage (the projection would
+# otherwise compare equal and certify), and on either side alone.
+printf '{"recipes":{"build":{"doc":123,"parameters":"nope","dependencies":{"x":1},"private":"yes"}},"aliases":{"b":{"target":42}}}' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'equal wrong-typed garbage on both sides'
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'wrong-typed garbage committed side'
+cp "$tmp/pristine.json" just-recipes.json
+printf '{"recipes":{"run":{"doc":"run","parameters":[],"dependencies":[{"recipe":7}],"private":false}},"aliases":{}}' >"$FRESH"
+check_fail 'wrong-typed dependency recipe fresh side'
+printf '{"recipes":{"run":{}},"aliases":{}}' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'recipe missing projected fields on both sides'
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
 # Regression (#23921): invoked through a symlink in a decoy tree, the
 # check must certify the script's own tree, not the symlink's.
 cp "$tmp/pristine.json" just-recipes.json
