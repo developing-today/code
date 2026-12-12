@@ -25,7 +25,18 @@
 # Parse drift is a failure too: finding no filters or no ignored tests
 # means the inputs changed shape, and a guard that silently passes on
 # empty input is the failure this script exists to prevent.
+# Usage: check-crash-gate-coverage.sh   (no arguments; the repo root
+# is derived from this script's own location)
 set -euo pipefail
+
+# Argument contract (#3352): this script takes no arguments, so
+# anything on the command line is unaccounted for — a caller passing
+# a root it computed must not silently get its own tree checked
+# instead. Usage error (exit 2) before any file is read (#23715).
+if [[ $# -ne 0 ]]; then
+  echo "Usage: check-crash-gate-coverage.sh" >&2
+  exit 2
+fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 crash_dir="$repo_root/pkgs/id/tests/crash"
