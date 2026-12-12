@@ -26,10 +26,26 @@ import sys
 MIN_CASES = 10
 
 
+def refuse(message: str) -> None:
+    raise SystemExit(f"term-parity-generate: {message}")
+
+
+def require_int(value, field: str, low: int, high: int) -> int:
+    # Fixture numbers are spliced into generated Roc code; only a plain
+    # bounded int may pass (bool is an int subclass and is refused).
+    if type(value) is not int or not low <= value <= high:
+        refuse(f"{field} must be an int in {low}..{high}: {value!r}")
+    return value
+
+
 def roc_str(value: str) -> str:
+    if not isinstance(value, str):
+        refuse(f"expected a string fixture value, found {type(value).__name__}")
     out = []
     for ch in value:
         code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            refuse("fixture string contains a lone surrogate")
         if ch == "\\":
             out.append("\\\\")
         elif ch == '"':
@@ -48,12 +64,26 @@ def roc_str(value: str) -> str:
 
 
 def frame_expr(width: int, height: int, writes: list) -> str:
+    width = require_int(width, "width", 1, 4096)
+    height = require_int(height, "height", 1, 4096)
+    if not isinstance(writes, list):
+        refuse(f"frame writes must be a list: {writes!r}")
     expr = f"Screen.new({width}, {height})"
     for write in writes:
-        bold = "Bool.True" if write.get("bold", False) else "Bool.False"
-        style = f"{{ fg: {write.get('fg', 0)}, bg: {write.get('bg', 0)}, bold: {bold} }}"
+        if not isinstance(write, dict) or not {"x", "y", "text"} <= set(write) \
+                or not set(write) <= {"x", "y", "text", "fg", "bg", "bold"}:
+            refuse(f"write must carry x/y/text and only fg/bg/bold besides: {write!r}")
+        bold_value = write.get("bold", False)
+        if type(bold_value) is not bool:
+            refuse(f"bold must be a bool: {bold_value!r}")
+        bold = "Bool.True" if bold_value else "Bool.False"
+        fg = require_int(write.get("fg", 0), "fg", 0, 255)
+        bg = require_int(write.get("bg", 0), "bg", 0, 255)
+        style = f"{{ fg: {fg}, bg: {bg}, bold: {bold} }}"
+        x = require_int(write["x"], "x", 0, 100000)
+        y = require_int(write["y"], "y", 0, 100000)
         expr = (
-            f"Screen.put_text({expr}, {write['x']}, {write['y']}, "
+            f"Screen.put_text({expr}, {x}, {y}, "
             f"{roc_str(write['text'])}, {style})"
         )
     return expr
@@ -65,6 +95,8 @@ def main() -> None:
     fixtures_path, term_path, out_path = sys.argv[1:4]
     with open(fixtures_path, encoding="utf-8") as fh:
         corpus = json.load(fh)
+    if not isinstance(corpus, dict) or not isinstance(corpus.get("cases"), list):
+        refuse("fixtures must be an object carrying a cases list")
     cases = corpus["cases"]
     if len(cases) < MIN_CASES:
         raise SystemExit(
@@ -73,6 +105,8 @@ def main() -> None:
         )
     lines = []
     for case in cases:
+        if not isinstance(case, dict) or not {"width", "height", "prev", "next", "paint", "full"} <= set(case):
+            refuse(f"case must carry width/height/prev/next/paint/full: {case!r}")
         prev = frame_expr(case["width"], case["height"], case["prev"])
         next_frame = frame_expr(
             case.get("next_width", case["width"]),
