@@ -49,7 +49,11 @@ async fn shutdown_releases_the_journal_before_replying() -> Result<()> {
         result = &mut shutdown => bail!("shutdown returned before actor teardown: {result:?}"),
         result = dropping => result?,
     }
-    ensure!(futures_lite::future::poll_once(&mut shutdown).await.is_none());
+    ensure!(
+        futures_lite::future::poll_once(&mut shutdown)
+            .await
+            .is_none()
+    );
     release.send(())?;
     shutdown.await?;
 
