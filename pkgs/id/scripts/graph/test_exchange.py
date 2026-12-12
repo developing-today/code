@@ -77,6 +77,28 @@ class ExchangeTest(unittest.TestCase):
             pull(self.reader, self.bucket, pin, full="false")
         self.assertEqual(self.reader.objects(), {})
 
+    def test_malformed_collection_or_bucket_refused_before_transfer(self):
+        # Oracle: ValueError before any bucket read/write, never
+        # AttributeError after manifest assembly or fetch.
+        pin = publish(self.sender, self.bucket)
+        before = sorted(p.name for p in self.location.iterdir())
+        for bad_collection in [None, "store", 123, object()]:
+            with self.assertRaises(ValueError):
+                publish(bad_collection, self.bucket)
+            with self.assertRaises(ValueError):
+                publish(bad_collection, self.bucket, full=True)
+            with self.assertRaises(ValueError):
+                pull(bad_collection, self.bucket, pin)
+            with self.assertRaises(ValueError):
+                pull(bad_collection, self.bucket, pin, full=True)
+        for bad_bucket in [None, "bucket", 123, object()]:
+            with self.assertRaises(ValueError):
+                publish(self.sender, bad_bucket)
+            with self.assertRaises(ValueError):
+                pull(self.reader, bad_bucket, pin)
+        self.assertEqual(sorted(p.name for p in self.location.iterdir()), before)
+        self.assertEqual(self.reader.objects(), {})
+
     def test_other_pins_do_not_supply_reference_only_payloads(self):
         publish(self.sender, self.bucket, full=True)
         refs = self.store("refs", 0)

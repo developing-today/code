@@ -121,11 +121,23 @@ def _sizes(objects, full):
     return sizes
 
 
+def _require(obj, methods, what):
+    if any(not callable(getattr(obj, method, None)) for method in methods):
+        raise ValueError(f"expected {what}")
+
+
 def publish(collection, bucket, full=False) -> str:
     """Upload one verified copy per hash when requested, then publish the pin."""
     if type(full) is not bool:
         raise ValueError("full must be a boolean")
+    _require(collection, ("objects", "write_content") if full else ("objects",),
+             "a collection")
+    if full and not hasattr(collection, "bucket"):
+        raise ValueError("expected a collection")
+    _require(bucket, ("put",), "a bucket with put")
     objects = collection.objects()
+    if not isinstance(objects, dict):
+        raise ValueError("expected a mapping of collection objects")
     manifest = _manifest(objects)
     pin = cid(manifest)
     scope = digest(pin)
@@ -171,6 +183,14 @@ def pull(collection, bucket, pin, full=False) -> int:
     """Merge only the pinned snapshot. Stage all missing bytes before committing."""
     if type(full) is not bool:
         raise ValueError("full must be a boolean")
+    methods = ("check_sizes", "insert", "publish")
+    if full:
+        methods += ("write_content", "stage")
+    _require(collection, methods, "a collection")
+    if not hasattr(collection, "db") or not hasattr(collection, "bucket"):
+        raise ValueError("expected a collection")
+    _require(bucket, ("get",), "a bucket with get")
+    digest(pin)
     objects = _fetch_manifest(bucket, pin)
     sizes = _sizes(objects, full)
     collection.check_sizes(sizes)

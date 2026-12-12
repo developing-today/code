@@ -59,7 +59,13 @@ def _invoke(command, request):
 
 def generate(db, command, texts, query):
     """Load exact matches and generate all remaining vectors with one process."""
-    if not isinstance(texts, dict) or not isinstance(query, str) or any(
+    if not callable(getattr(db, "execute", None)) \
+            or not callable(getattr(db, "executemany", None)):
+        raise ValueError("expected a database connection")
+    if not isinstance(query, str) or not query.strip() \
+            or len(query.encode()) > 4096:
+        raise ValueError("expected a nonempty query up to 4096 bytes")
+    if not isinstance(texts, dict) or any(
             not isinstance(text, str) or key != _sha(text)
             for key, text in texts.items()):
         raise ValueError("document keys must be the SHA-256 of their text")
