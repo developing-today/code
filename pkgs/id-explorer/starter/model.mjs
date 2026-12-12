@@ -18,8 +18,17 @@ export function validate(data) {
     return { version: 1, app, bill: decimal(data.bill, 0, 999999.99, 2),
       people: decimal(data.people, 1, 100), tip: decimal(data.tip, 0, 100) };
   }
+  if (app === "unit-price") {
+    return { version: 1, app,
+      priceA: decimal(data.priceA, 0, 999999.99, 2), sizeA: decimal(data.sizeA, 0.001, 999999.999, 3),
+      priceB: decimal(data.priceB, 0, 999999.99, 2), sizeB: decimal(data.sizeB, 0.001, 999999.999, 3) };
+  }
+  if (app === "savings-goal") {
+    return { version: 1, app, goal: decimal(data.goal, 0.01, 999999.99, 2),
+      saved: decimal(data.saved, 0, 999999.99, 2), weeks: decimal(data.weeks, 1, 5200) };
+  }
   if (app !== "recipe-scaler" || !Array.isArray(data.items) || data.items.length < 1 || data.items.length > 32) {
-    throw new Error("Choose a bill or a recipe with 1 to 32 ingredients.");
+    throw new Error("Choose an Everyday apps file with valid inputs.");
   }
   const seen = new Set();
   const items = data.items.map(item => {
@@ -46,9 +55,16 @@ export function parseFile(text) {
 
 export function calculate(module, input) {
   const data = validate(input);
-  const commands = data.app === "bill-split"
-    ? [["split", data.bill, data.people, data.tip]]
-    : data.items.map(({ amount, label }) => ["scale", data.base, data.target, amount, label]);
+  let commands;
+  switch (data.app) {
+    case "bill-split": commands = [["split", data.bill, data.people, data.tip]]; break;
+    case "unit-price": commands = [["compare", data.priceA, data.sizeA, data.priceB, data.sizeB]]; break;
+    case "savings-goal": commands = [["plan", data.goal, data.saved, data.weeks]]; break;
+    case "recipe-scaler":
+      commands = data.items.map(({ amount, label }) => ["scale", data.base, data.target, amount, label]);
+      break;
+    default: throw new Error("Choose a supported calculator.");
+  }
   let records;
   for (const fields of commands) {
     module.update(1, fields.join(" "));

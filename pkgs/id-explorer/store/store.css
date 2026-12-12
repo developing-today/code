@@ -714,3 +714,60 @@ dialog::backdrop {
     min-width: 0;
   }
 }
+
+#shelf {
+  margin: 0 0 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+#shelf div,
+.room {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+#shelf button {
+  font-size: 13px;
+  padding: 8px 10px;
+  min-height: 44px;
+}
+#shelf [aria-pressed="true"] {
+  color: var(--accent);
+  background: #173431;
+  border-color: #387c6a;
+}
+.update {
+  color: #ffce98;
+  margin: 8px 0;
+}
+.room {
+  margin: 16px 0 6px;
+}
+.room label {
+  font-size: 14px;
+  color: var(--muted);
+}
+.room input {
+  flex: 1;
+  width: 10rem;
+  min-width: 6rem;
+}
+.room button,
+#share-room {
+  min-height: 44px;
+}
+@media (max-width: 560px) {
+  .room label {
+    width: 100%;
+  }
+}
+
+.art.sky {
+  background: linear-gradient(#354486, #a396e3 44%, #f8b697);
+}
+.art.sky::before,
+.art.sky::after {
+  display: none;
+}

@@ -177,7 +177,8 @@ jobs:
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
           "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
-          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA:0:12}"
+          # /version feeds the running-revision census; preserve the full source SHA.
+          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA}"
 
   deploy:
     name: "deploy: release the id-explorer Worker"

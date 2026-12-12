@@ -37,6 +37,23 @@
           </svg>
           Recipe Scaler
         </a>
+        <a href="#unit-price">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#ffca71" d="M6 9h19l18 18-16 16L6 22z"/>
+            <circle fill="#fffef9" cx="15" cy="16" r="3"/>
+            <path d="M21 27l7-7m-3 12 7-7"/>
+          </svg>
+          Unit Price
+        </a>
+        <a href="#savings-goal">
+          <svg viewBox="0 0 48 48" aria-hidden="true">
+            <circle fill="#a9dbea" cx="23" cy="25" r="19"/>
+            <circle cx="23" cy="25" r="12"/>
+            <circle fill="#142f2a" cx="23" cy="25" r="3"/>
+            <path d="M23 25L43 5m-7 7V5m0 7h7"/>
+          </svg>
+          Savings Goal
+        </a>
         <a href="./peers/">
           <svg viewBox="0 0 48 48" aria-hidden="true">
             <path d="M10 33L24 9l14 24z" />
@@ -120,6 +137,37 @@
             <button type="button" id="add">+ Ingredient</button>
             <button class="primary">Scale recipe</button>
           </form>
+          <form id="unit-price" hidden>
+            <h2>Compare two packages</h2>
+            <p>Use the same unit for both sizes, such as ounces, grams or rolls.</p>
+            <div class="pair">
+              <label>Price A ($)<input name="priceA" inputmode="decimal" type="number"
+                min="0" max="999999.99" step="0.01" required value="3.75" /></label>
+              <label>Size A<input name="sizeA" inputmode="decimal" type="number"
+                min="0.001" max="999999.999" step="0.001" required value="12" /></label>
+            </div>
+            <div class="pair">
+              <label>Price B ($)<input name="priceB" inputmode="decimal" type="number"
+                min="0" max="999999.99" step="0.01" required value="6.50" /></label>
+              <label>Size B<input name="sizeB" inputmode="decimal" type="number"
+                min="0.001" max="999999.999" step="0.001" required value="24" /></label>
+            </div>
+            <button class="primary">Compare prices</button>
+            <p>Prices display to four decimals. Close matches use the full amounts to choose a winner.</p>
+          </form>
+          <form id="savings-goal" hidden>
+            <h2>Plan weekly savings</h2>
+            <label>Goal ($)<input name="goal" inputmode="decimal" type="number"
+              min="0.01" max="999999.99" step="0.01" required value="500" /></label>
+            <div class="pair">
+              <label>Already saved ($)<input name="saved" inputmode="decimal" type="number"
+                min="0" max="999999.99" step="0.01" required value="125" /></label>
+              <label>Weeks left<input name="weeks" inputmode="numeric" type="number"
+                min="1" max="5200" required value="8" /></label>
+            </div>
+            <button class="primary">Plan deposits</button>
+            <p>Assumes no interest or fees. This calculator never moves money.</p>
+          </form>
           <template id="ingredient">
             <div class="row">
               <label
@@ -169,7 +217,7 @@
         <h2 id="explore">Explore more of ID</h2>
         <p>
           <a href="./everyday.download" download="ID-Everyday.html"
-            >Download both calculators for offline use</a
+            >Download all four calculators for offline use</a
           >. Open the HTML file in a browser or share it with a friend. It
           contains the examples only.
         </p>

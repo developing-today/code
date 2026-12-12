@@ -111,8 +111,25 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
 from **App store** in Explorer. Search by title, namespace, capability or
-alias. Select a release or use the arrow keys and Enter. **Library** saves
-bookmarks in this browser profile. The release build reads every packaged ID app manifest. It fails if a
+alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+in this store. They are private to the account. A browser-only save from an
+earlier version stays local until you choose **Sync this save**. Guest saves
+stay separate. The library follows the publisher's listing even if a default
+alias changes. **Updates** flags a change of version or package digest since
+the last save. **Mark reviewed** records the current release without running
+or downloading it. **My releases** includes group listings you can update.
+
+Open Chat or Forum in the public store, enter a room name and choose **Join
+room**. **Copy room link** shares the store listing and room together. Room
+names are public. Returning from a directory launch restores the old search,
+category and scroll position. On supported games and apps, Save and Restore
+use local browser storage. Those checkpoints are shared by users of the
+browser profile and are never uploaded to the library or the public graph.
+Use **Forget save** to remove a local checkpoint. Apps that support portable files
+show **Save & move** instead. Both types appear in **Saved in this browser**
+in the directory. Midway games keep their own slots.
+
+The release build reads every packaged ID app manifest. It fails if a
 browser target is missing. The two calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
 the session on this device. Atlas Notes uses a sample collection and
@@ -204,22 +221,28 @@ start the container.
 
 - **Bill Split** divides a bill and tip, including leftover cents.
 - **Recipe Scaler** resizes up to 32 ingredients from their original quantities.
+- **Unit Price** compares two prices and package sizes in the same unit.
+- **Savings Goal** turns a remaining balance into weekly amounts that add up exactly.
 - **Compare copies** opens a sample automatically. Open one or two ID bridge
-  exports to compare signed changes and recover cited files. A saved filter
+  exports to compare signed changes and recover cited files. Choose **Missing
+  from A** and download the selection. On the other device open the original
+  as A and the download as B. Choose **All** to save a combined copy. This is
+  a manual transfer of signed p2panda data. It does not start live sync.
+  A saved filter
   is an ID Willow Area, with no access rights. See the
   [comparison contract](../../doc/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer.md).
 - **[Connections](https://id-explorer.developing-today.workers.dev/try/graph/)** opens [portable graph collections](../id/scripts/graph/README.md). Try the field notebook, add your own files, or merge a pack. Select an object to see up to six neighbors, then follow any relationship from the list. Add a link with an optional annotation. Download references or a complete copy before leaving. Reference packs still carry names, sources and annotations. Contents remain in memory in this tab. The editor accepts up to 1,000 objects and 16 MiB including the header.
 - **Flight recorder** lets you follow a bird in the built-in sample or
   inspect a local recording.
 
-**Download both calculators for offline use** produces a self-contained
-HTML file with both Roc modules, the browser runtime and clean examples.
+**Download all four calculators for offline use** produces a self-contained
+HTML file with all four Roc modules, the browser runtime and clean examples.
 It works without a network connection or ID account. The file has no
 account information, saved inputs or links into the private workspace.
 Browser storage for local HTML files varies. Use JSON downloads to
 keep copies across browsers.
 
-Bill and recipe inputs start in memory. **Save here** keeps one copy per app
+Calculator inputs start in memory. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
 the open form alone. **Download file** saves editable inputs as plain JSON.
 Use **Open file** on another device to calculate again. Opening valid inputs
@@ -227,7 +250,22 @@ replaces the open form for that app and leaves the saved copy alone.
 Clearing browser storage can remove saved inputs. Keep a downloaded copy
 for anything important. The tools never upload your inputs or backups.
 
-The Worker authenticates before the static binding for every path under
+In [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/),
+open **Checklist**, add a task and choose **Save & move**. Save one copy here,
+download a file, or send a file through the device share sheet where supported.
+Choose **All apps → Saved in this browser** to find local app and calculator
+copies. The directory checks storage keys only. The **Library** tab holds
+bookmarks. Local copies remain accessible in this browser profile after sign-out.
+
+To restore, open the same app and version and choose **Open saved** or **Open
+file**. The player checks the file size (512 KiB maximum), checksum and exact
+snapshot round trip in a fresh Roc instance before asking to replace the session.
+Files are unencrypted. The checksum detects accidental damage and does not prove
+who made the file. Transfer only trusted copies. Snapshots can include earlier
+edits and deleted items. Finish drafts first. Only local chat and forum data
+travel in these files. Public posts are separate.
+
+The private Worker authenticates before the static binding for every path under
 `/try/`. The page loads the shared WebWasmApp runtime and compiled Roc
 modules on demand. No HTML is interpreted from a calculation or a file.
 The production release contains only selected assets in `built/try`.

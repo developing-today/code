@@ -18,7 +18,7 @@ MAX_LOOKUPS = 100000
 MAX_OUTPUT = 8 << 20
 
 
-class _Reader:
+class DescriptorReader:
     def __init__(self, collection):
         db = getattr(collection, "db", None)
         if db is None or not callable(getattr(db, "execute", None)):
@@ -54,6 +54,13 @@ class _Reader:
         return self.read(self.execute(
             "SELECT id,descriptor FROM objects WHERE id=?", (key,)).fetchone())
 
+    def aliases(self, key):
+        sql = """SELECT id,descriptor FROM objects
+                 WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
+                   AND json_extract(CAST(descriptor AS TEXT), '$.hash')=?"""
+        for row in self.execute(sql, [key]):
+            yield row[0], self.read(row)
+
     def properties(self, subject, name=None):
         sql = """SELECT id,descriptor FROM objects
                  WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
@@ -72,7 +79,7 @@ class _Reader:
 def show(collection, key):
     """One ID, its structural fields and all direct assertions with their IDs."""
     digest(key)
-    reader = _Reader(collection)
+    reader = DescriptorReader(collection)
     result = {"id": key, **reader.get(key)}
     result["properties"] = sorted(reader.properties(key), key=lambda p: (p["key"], p["id"]))
     return result
@@ -242,7 +249,7 @@ def explain(collection, pattern, *, seed=None):
     _validate_pattern(pattern)
     if seed is not None:
         validate_search(pattern, seed)
-    reader = _Reader(collection)
+    reader = DescriptorReader(collection)
     result = []
     for step, known in _plan(pattern, seed):
         variables = _variables(step)
@@ -302,7 +309,7 @@ def match(collection, pattern, *, seed=None, hits=None, via_property=None):
             digest(hit["id"])
     elif seed is not None or via_property is not None:
         raise ValueError("expected ranked search hits")
-    reader = _Reader(collection)
+    reader = DescriptorReader(collection)
     get = lru_cache(maxsize=256)(reader.get)
 
     @lru_cache(maxsize=512)

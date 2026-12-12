@@ -20,8 +20,12 @@ try {
     await page.getByText("Total: $50.15").waitFor({ timeout: 8000 });
     await page.click('a[href="#recipe-scaler"]');
     await page.getByText("2.25 cups flour").waitFor({ timeout: 8000 });
+    await page.click('a[href="#unit-price"]');
+    await page.getByText("B costs less per unit").waitFor({ timeout: 8000 });
+    await page.click('a[href="#savings-goal"]');
+    await page.getByText("$46.88 a week for 4 weeks").waitFor({ timeout: 8000 });
     await page.close();
-    console.log("Verified both calculators in a disconnected file");
+    console.log("Verified all four calculators in a disconnected file");
   } finally {
     await rm(dir, { recursive: true });
   }
@@ -80,6 +84,23 @@ try {
     const box = await page.locator("#notice").boundingBox();
     assert.ok(box && box.width > 0 && box.height > 0, JSON.stringify(box));
     assert.match(await output.innerText(), /3 tbsp oil/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.click('a[href="#unit-price"]');
+    await output.getByText("B costs less per unit").waitFor();
+    await page.fill("[name=sizeB]", "12");
+    await page.click("#unit-price .primary");
+    await output.getByText("A costs less per unit").waitFor();
+    await page.click("#save");
+    await page.goto("https://id.test/try/#savings-goal");
+    await output.getByText("$46.88 a week for 4 weeks").waitFor();
+    assert.ok(await page.isDisabled("#load"));
+    await page.fill("[name=weeks]", "3");
+    await page.click("#savings-goal .primary");
+    await output.getByText("$125.00 a week for 3 weeks").waitFor();
+    await page.click('a[href="#unit-price"]');
+    await page.reload();
+    await page.click("#load");
+    await output.getByText("A costs less per unit").waitFor();
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.click('nav a[href="./peers/"]');
     await page.getByText("4 changes", {exact:true}).waitFor();

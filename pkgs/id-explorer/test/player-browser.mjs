@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { portable } from "../player/saves.mjs";
 import { starterResponse } from "../src/starter.ts";
 
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
@@ -67,11 +68,77 @@ async function exercise() {
   }
   for (const {id} of expected) {
     await open(id);
+    assert.equal(await page.isVisible("#copies"),portable.has(id),id+" save controls");
+    if (portable.has(id)) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForFunction(()=>document.querySelector("#copy-status").textContent);
+      assert.match(await page.textContent("#copy-status"),/Saved in this browser/,id+" save");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" save overflow");
+      page.once("dialog",dialog=>dialog.accept());
+      await page.tap("#copy-clear");
+      await page.waitForSelector("#copy-load:disabled",{state:"attached"});
+    }
     console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
   }
+  // The gallery is a catalog of opening views. Changing categories must
+  // not instantiate a collection of WASM modules in a mobile browser.
+  requests.length=0;
+  await page.goto(base+"?app=midway");
+  await page.waitForSelector('body[data-state="library"]');
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(errors,[]);
+  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.tap('.shelf-tabs [data-family="boards"]');
+  await page.tap(".shelf-duo");
+  assert.ok(await page.locator(".shelf-card:visible").count()>=4);
+  await page.fill(".shelf-search","lantern boxes");
+  assert.equal(await page.locator(".shelf-card:visible").count(),1);
+  await page.tap('.shelf-card[data-game="lantern-boxes"]');
+  await page.waitForSelector('body[data-state="ready"][data-midway="lantern-boxes"]');
+  assert.deepEqual(requests,[base+"apps/lantern-boxes-web.wasm"]);
+  await page.tap('#keys [data-key="x"]');
+  const positionBeforeBrowse=await records();
+  await page.tap("#browse");
+  await page.tap('#game-dialog .shelf-return');
+  assert.deepEqual(await records(),positionBeforeBrowse);
+  await open("shutter-nine");
+  const roll = async()=>{
+    await page.tap('#keys [data-key="x"]');
+    return [await page.textContent("#surface"),await records()];
+  };
+  const link=await page.inputValue("#deal-url");
+  const firstRoll=await roll();
+  await page.goto(link);
+  await page.waitForSelector('body[data-state="ready"]');
+  assert.deepEqual(await roll(),firstRoll);
+  console.log("Midway gallery and deal replay OK");
   // Oracle: the actual 360px touch pad must change the guest's view.
   // No wall-clock assumptions about how far a timed game has progressed.
   for (const [id,key] of Object.entries({
+    "morris-mill":"x",
+    "pebble-sow":"x",
+    "lantern-boxes":"x",
+    "crown-crossing":"x",
+    "orchard-eights":"d",
+    "pyramid-sun":"d",
+    "pairs-parlor":"d",
+    "crest-tricks":"d",
+    "shutter-nine":"d",
+    "pig-picnic":"x",
+    "summit-dice":"a",
+    "fleet-five":"d",
+    "velvet-twenty-one":"x",
+    "moon-wheel":"d",
+    "twin-banco":"d",
+    "gilded-draw":"x",
+    "honey-run":"w",
+    "pinwheel-pier":"s",
+    "rain-diver":"s",
+    "paper-comet":"d",
+    "crank-castle":"a",
+    "glimmer-otter":"d",
     "night-ferryman":"x","dockyard-dash":"w","glass-orchard":"x",
     "tidal-abbey":"d","delta-works":"d","cistern-keep":"d",
     "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
@@ -118,6 +185,42 @@ async function exercise() {
     assert.notEqual(await text(),origin,id+" tap");
     assert.equal(await page.evaluate(()=>document.activeElement.id),"surface");
   }
+  await open("loomdeep");
+  const loomPixels = await page.locator(".ld-cave").evaluate(el=>{
+    const ctx = el.getContext("2d");
+    return new Set(new Uint32Array(ctx.getImageData(0,0,el.width,el.height).data.buffer)).size;
+  });
+  assert.ok(loomPixels > 5);
+  const original = await records();
+  await page.tap("#graphics");
+  assert.ok((await page.textContent("#surface")).includes(original.moss.plan));
+  assert.deepEqual(await records(),original);
+  await page.tap("#graphics");
+  assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  // Oracle: a phone can install a whole program, pick a slot, play
+  // both seats and restore the pending shorter-of-two-orders decision.
+  for (const invalid of ["F","R","MMFFGJMMFFGJF","MMFFGJMMFFG!"]) {
+    await command(invalid);
+    assert.equal(await page.locator("#command").evaluate(input=>input.validity.valid),false);
+    assert.deepEqual(await records(),original);
+  }
+  await command("mmffgjmmffgj");
+  assert.equal((await records()).moss.plan,"MMFFGJMMFFGJ");
+  await page.locator("button.ld-cell").nth(9).tap();
+  assert.equal((await records()).moss.cursor,9);
+  await page.selectOption("#seat","2");
+  await page.tap('#keys [data-key=p]');
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).iris.ready,12);
+  await page.tap("#save");
+  await page.selectOption("#seat","1");
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).day,1);
+  await page.tap("#resume");
+  assert.equal((await records()).iris.ready,12);
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).day,12);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   await open("delta-works");
   const map = async()=>page.locator(".midway-scene").evaluate(el=>el.toDataURL());
   const initialMap = await map();
@@ -170,6 +273,10 @@ async function exercise() {
   }
   await offline.selectOption("#games","faultline");
   await offline.waitForSelector('body[data-midway="faultline"]');
+  await offline.tap("#browse");
+  await offline.waitForSelector("#game-dialog .shelf-card canvas");
+  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size);
+  await offline.tap("#game-dialog .shelf-return");
   await offline.tap('[data-key="d"]');
   await offline.tap("#save");
   await offline.tap('[data-key="d"]');
@@ -213,6 +320,44 @@ async function exercise() {
   await add.locator("button").click();
   assert.match(await page.textContent("#surface"),/Return library books/);
 
+  await page.tap("#copies summary");
+  await page.tap("#copy-save");
+  await page.waitForSelector("#copy-load:enabled");
+  const saved = await records();
+  const [download] = await Promise.all([page.waitForEvent("download"),page.tap("#copy-download")]);
+  assert.equal(download.suggestedFilename(),"checklist.id-save.json");
+  const copy = await readFile(await download.path());
+  await open("checklist");
+  await page.tap("#copies summary");
+  const load = async () => {
+    page.once("dialog",dialog=>dialog.accept());
+    await page.tap("#copy-load");
+    await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  };
+  await load();
+  assert.deepEqual(await records(),saved);
+  page.once("dialog",dialog=>dialog.accept());
+  await page.tap("#copy-clear");
+  await open("checklist");
+  await page.tap("#copies summary");
+  assert.equal(await page.isEnabled("#copy-load"),false);
+  const fresh = await records();
+  assert.notDeepEqual(fresh,saved);
+  const upload = buffer=>page.setInputFiles("#copy-file",{name:"demo.json",mimeType:"application/json",buffer});
+  await upload(Buffer.from(copy.toString().replace("library","garden")));
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("damaged"));
+  assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.dismiss());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("cancelled"));
+  assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.accept());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  assert.deepEqual(await records(),saved);
+  assert.equal(requests.length,1);
+  console.log("Verified checklist recovery across tab reloads, corruption and file transfer");
+
   // Check the actual guest records, not just the view or sent JSON.
   for (const [id,form,values,check] of [
     ["irc","send_chat",{text:"Local hello"},r=>r.messages.at(-1)?.text==="Local hello"],
@@ -227,6 +372,15 @@ async function exercise() {
     for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
     await entry.locator("button").first().tap();
     assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    if (portable.has(id)) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForSelector("#copy-load:enabled");
+      await open(id);
+      await page.tap("#copies summary");
+      await load();
+      assert.ok(check(await records()),id+" restored form · "+await page.textContent("#records"));
+    }
     if (id === "irc") {
       await page.tap(".local-channels button:nth-child(2)");
       assert.equal((await records()).active_channel,"#general");
@@ -267,6 +421,13 @@ async function exercise() {
     }
     console.log("Verified touch",id);
   }
+  // Wait alone at the boundary, then move by keyboard for the falling case.
+  await open("cloud-cobbler");
+  for (const key of ["stitch","wait","wait","wait","wait"])
+    await page.tap('#keys [data-key="'+key+'"]');
+  assert.equal((await records()).outcome,"stitch-expired");
+  await page.press("#surface","ArrowRight");
+  assert.equal((await records()).phase,"fallen");
   await open("jira");
   await page.tap('[data-action="create_issue"]');
   await command("create Plan trip");

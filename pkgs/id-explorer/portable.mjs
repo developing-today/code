@@ -3,6 +3,8 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { everyday } from "./src/everyday.mjs";
+import { offlinePlayer } from "./offline-player.mjs";
 
 if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(process.argv[2])) {
   console.error("usage: node portable.mjs ./starter-stage.<id>/try");
@@ -11,7 +13,7 @@ if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(
 const dir = process.argv[2];
 const read = (name, encoding) => readFile(join(dir, name), encoding);
 const wasm = {};
-for (const name of ["bill-split", "recipe-scaler"]) {
+for (const name of everyday) {
   wasm[name] = await read(name + ".wasm", "base64");
 }
 const bundle = await build({
@@ -22,7 +24,7 @@ const css = await read("style.css", "utf8");
 const page = (await read("index.html", "utf8"))
   .replace(/<link rel="stylesheet" href="\.\/style\.css"\s*\/?>/, () =>
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'wasm-unsafe-eval\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
-    "<style>" + css + "@media(min-width:43rem){nav{grid-template-columns:1fr 1fr}}</style>")
+    "<style>" + css + "@media(min-width:53rem){nav{grid-template-columns:repeat(4,1fr)}}</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Everyday apps</strong>Offline edition</header>")
   .replace(/<a href="\.\/peers\/">[\s\S]*?<\/a\s*>/, "")
@@ -38,17 +40,23 @@ const { midway } = await import("../id/examples/roc-web-wasm/web/midway.mjs");
 const games = JSON.parse(await read("player/catalog.json","utf8")).filter(g=>midway.has(g.id));
 if (games.length !== midway.size) throw new Error("Incomplete Midway catalog");
 const modules = {};
-for (const {id} of games) modules[id] = await read("player/apps/"+id+"-web.wasm","base64");
+// Generate the gallery from real starting positions without loading every
+// game into a phone's memory. Use a fixed seed, never a user's saved state.
+const { WebWasmApp } = await import("../id/examples/roc-web-wasm/web/runtime.mjs");
+const openings = {};
+for (const {id} of games) {
+  const bytes = await read("player/apps/"+id+"-web.wasm");
+  modules[id] = bytes.toString("base64");
+  const guest = await WebWasmApp.instantiate(bytes,0n);
+  openings[id] = id==="loomdeep" ? guest.records() : guest.view();
+}
+await writeFile(join(dir,"player/club/openings.mjs"),"export default "+JSON.stringify(openings)+";\n");
 const arcade = await build({
   entryPoints:[join(dir,"player/player.mjs")], format:"iife", bundle:true, minify:true,
   write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},
 });
 const playerCss = await read("player/player.css","utf8");
-const shell = (await read("player/index.html","utf8"))
-  .replace(/<link rel="stylesheet"[^>]+>/g,"")
-  .replace(/<script type="module"[^>]+><\/script>/,"")
-  .replace(/<aside data-public-room><\/aside>/,"")
-  .replace(/<a id="offline"[^>]*>[^<]*<\/a\s*>/,'<span id="offline" hidden></span>')
+const shell = offlinePlayer(await read("player/index.html","utf8"))
   .replace("</head>",()=>`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
     <style>*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui}
     ${playerCss}</style></head>`)

@@ -37,6 +37,11 @@ test("oracle: only allowlisted humans can publish and only the owner curates",as
   assert.equal((await call({op:"download",id:"bill-split"})).status,503);
   const {listings} = await (await call()).json();
   assert.equal(listings.find(x=>x.id==="bill-split").downloads,0);
+  for (const id of ["bill-split","recipe-scaler","unit-price","savings-goal"]) {
+    const matching = listings.filter(x=>x.id===id);
+    assert.equal(matching.length,1,id);
+    assert.equal(matching[0].launch,"/try/#"+id);
+  }
   const x = listings.find(x=>x.id===id);
   assert.equal(x.featured,false);
   assert.equal(x.asset,undefined);
