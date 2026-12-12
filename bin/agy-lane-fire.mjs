@@ -17,6 +17,7 @@
 //       claim complete so the next tick can launch a fresh lane.
 //   node agy-lane-fire.mjs --status
 //       Print all slot claims.
+// Arguments are parsed strictly before reading state or launching a lane (#3352).
 //
 // Slot state: ~/.local/state/fleet/agy-lanes/slot-<n>.json
 // Fire log:   ~/.local/state/fleet/agy-lane-fire.log
@@ -26,6 +27,70 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+
+const USAGE = "Usage: node agy-lane-fire.mjs --status | --release <slot 0..63> | --slot <slot 0..63> [--prompt-file <path>]";
+const VALUE_OPTIONS = new Set(["--release", "--slot", "--prompt-file"]);
+
+function parseArgs(argv, env = process.env) {
+  const values = {};
+  const seen = new Set();
+  let status = false;
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith("--")) throw new Error(`unexpected argument: ${token}`);
+    const equals = token.indexOf("=");
+    const name = equals < 0 ? token : token.slice(0, equals);
+    const inline = equals < 0 ? null : token.slice(equals + 1);
+    if (seen.has(name)) throw new Error(`${name} was given more than once`);
+    if (name === "--status") {
+      if (inline !== null) throw new Error("--status does not take a value");
+      seen.add(name);
+      status = true;
+      continue;
+    }
+    if (!VALUE_OPTIONS.has(name)) throw new Error(`unrecognised argument: ${token}`);
+    const value = inline === null ? argv[++i] : inline;
+    if (value === undefined || value === "" || value.startsWith("--")) {
+      throw new Error(`${name} needs a value`);
+    }
+    seen.add(name);
+    values[name] = value;
+  }
+
+  const hasRelease = seen.has("--release");
+  const hasSlot = seen.has("--slot");
+  const hasPromptFile = seen.has("--prompt-file");
+  if (status) {
+    if (seen.size !== 1) throw new Error("--status cannot be combined with other options");
+    return { mode: "status" };
+  }
+  if (hasRelease) {
+    if (hasSlot || hasPromptFile) throw new Error("--release cannot be combined with --slot or --prompt-file");
+    return { mode: "release", slot: parseSlot(values["--release"], "--release") };
+  }
+  const rawSlot = hasSlot ? values["--slot"] : env.AGY_LANE_SLOT;
+  if (rawSlot === undefined || rawSlot === "") throw new Error("--slot is required unless AGY_LANE_SLOT is set");
+  return {
+    mode: "launch",
+    slot: parseSlot(rawSlot, hasSlot ? "--slot" : "AGY_LANE_SLOT"),
+    promptFile: values["--prompt-file"] || join(process.cwd(), "prompt.txt"),
+  };
+}
+
+function parseSlot(value, option) {
+  if (!/^\d+$/.test(value)) throw new Error(`${option} must be an integer from 0 through 63`);
+  const slot = Number(value);
+  if (!Number.isSafeInteger(slot) || slot > 63) throw new Error(`${option} must be an integer from 0 through 63`);
+  return slot;
+}
+
+let OPTIONS;
+try {
+  OPTIONS = parseArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`[agy-lane-fire] usage error: ${error.message}\n${USAGE}`);
+  process.exit(2);
+}
 
 const HOME = homedir();
 const STATE_DIR = join(HOME, ".local/state/fleet/agy-lanes");
@@ -48,10 +113,6 @@ function log(...a) {
   } catch {}
 }
 
-function arg(name, def) {
-  const i = process.argv.indexOf(name);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def;
-}
 function cstHHMM() {
   const fmt = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Chicago", hour: "2-digit", minute: "2-digit", hour12: false,
@@ -98,7 +159,7 @@ function slotBusy(slot) {
 }
 
 async function main() {
-  if (process.argv.includes("--status")) {
+  if (OPTIONS.mode === "status") {
     let printed = false;
     for (let n = 0; n < 64; n++) {
       const c = readClaim(n);
@@ -108,9 +169,8 @@ async function main() {
     return;
   }
 
-  const releaseSlot = arg("--release", null);
-  if (releaseSlot !== null) {
-    const slot = parseInt(releaseSlot, 10);
+  if (OPTIONS.mode === "release") {
+    const slot = OPTIONS.slot;
     const claim = readClaim(slot) || { slot, claimedAt: new Date().toISOString() };
     claim.endedAt = new Date().toISOString();
     claim.releasedByLane = true;
@@ -119,9 +179,8 @@ async function main() {
     return;
   }
 
-  const slot = parseInt(arg("--slot", process.env.AGY_LANE_SLOT || ""), 10);
-  if (!Number.isFinite(slot)) { log("ERROR no --slot given"); process.exit(2); }
-  const promptFile = arg("--prompt-file", join(process.cwd(), "prompt.txt"));
+  const slot = OPTIONS.slot;
+  const promptFile = OPTIONS.promptFile;
 
   const busy = slotBusy(slot);
   if (busy) { log(`slot ${slot} busy (${busy}); no launch`); return; }

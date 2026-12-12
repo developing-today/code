@@ -1,0 +1,39 @@
+import world.Viewer
+
+Consumer := {}.{}
+
+# Model-based property: exhaustive pair matrix over boundary representatives.
+# The independent oracle uses fixture IDs, not Viewer equality or inspection.
+# Duplicate identities ensure equality is about values, not list positions.
+identities : List({ id : U64, viewer : Viewer })
+identities = [
+    { id: 0, viewer: Viewer.Seat(0) },
+    { id: 0, viewer: Viewer.Seat(0) },
+    { id: 1, viewer: Viewer.Seat(18446744073709551615) },
+    { id: 2, viewer: Viewer.Role({ pid: 0, role: "" }) },
+    { id: 3, viewer: Viewer.Role({ pid: 0, role: "dealer" }) },
+    { id: 4, viewer: Viewer.Role({ pid: 1, role: "dealer" }) },
+    { id: 5, viewer: Viewer.Role({ pid: 0, role: "Dealer" }) },
+    { id: 6, viewer: Viewer.Role({ pid: 0, role: "観客" }) },
+    { id: 7, viewer: Viewer.Spectator },
+    { id: 7, viewer: Viewer.Spectator },
+    { id: 8, viewer: Viewer.PublicArchive },
+]
+
+expect !List.any(identities, |a| List.any(identities, |b|
+    Viewer.is_eq(a.viewer, b.viewer) != (a.id == b.id),
+))
+
+# Oracle: application policy example, NOT host authorization. A role carrying
+# the owner's participant ID must not silently count as that participant's seat.
+can_see_hand : Viewer -> Bool
+can_see_hand = |viewer| match viewer {
+    Viewer.Seat(pid) => pid == 7
+    _ => Bool.False
+}
+
+expect can_see_hand(Viewer.Seat(7))
+expect !can_see_hand(Viewer.Seat(8))
+expect !can_see_hand(Viewer.Role({ pid: 7, role: "dealer" }))
+expect !can_see_hand(Viewer.Spectator)
+expect !can_see_hand(Viewer.PublicArchive)

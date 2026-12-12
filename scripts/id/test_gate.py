@@ -72,6 +72,43 @@ class BatchCommandTests(unittest.TestCase):
         self.assertIn("cargo check --workspace", command)
         self.assertNotIn("cargo test", command)
 
+    def test_shell_metacharacter_crate_names_are_refused(self) -> None:
+        # Oracle (#23937): crate names reach a shell string, so anything
+        # outside the cargo package-name charset is refused, never run.
+        for evil in (
+            "id-core; echo pwned #",
+            "id-core && echo pwned",
+            "$(echo pwned)",
+            "`echo pwned`",
+            "id core",
+            " id-core",
+            "id-core ",
+            "id-core\n",
+            "",
+            "id/core",
+            "id.core",
+        ):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})
+
+    def test_flag_shaped_and_non_string_crate_names_are_refused(self) -> None:
+        for evil in ("--all", "-p", "--manifest-path=/tmp/x", 42, None, ["id-core"]):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})  # type: ignore[list-item]
+
+    def test_bare_string_affected_value_is_refused(self) -> None:
+        # A bare string would iterate per-character into -p i -p d ...
+        with self.assertRaises(ValueError):
+            gate.batch_command([101], {101: "id-core"})  # type: ignore[dict-item]
+
+    def test_batch_command_validates_prs(self) -> None:
+        for prs in ([], [0], [-1], [101, 101], [True]):
+            with self.subTest(prs=prs):
+                with self.assertRaises(ValueError):
+                    gate.batch_command(prs, {})  # type: ignore[arg-type]
+
 
 class BisectTests(unittest.TestCase):
     def culprits(self, batch: list[int], red: set[int]) -> list[int]:
@@ -258,6 +295,103 @@ class RunBatchTests(unittest.TestCase):
             self.assertEqual(record["probe"], False)
             self.assertEqual(record["consecutive_green"], 1)
 
+    def test_selector_runs_from_origin_main_not_working_tree(self) -> None:
+        # Oracle (#23983, #24051): the affected-crates selector is
+        # operator code, never candidate code — and the operator
+        # working tree is not trusted either (its selector may be
+        # symlinked or carry unmerged edits). The selector that runs
+        # is the one merged on origin/main, materialized outside both
+        # trees, run isolated, with the repo as cwd.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            (repo / "scripts/id").mkdir(parents=True)
+            evil = Path(tmp) / "evil.py"
+            evil.write_text("print('evil')\n")
+            (repo / "scripts/id/affected-crates.py").symlink_to(evil)
+            git_calls: list[list[str]] = []
+
+            def git(args: list[str], **kwargs: object) -> str:
+                git_calls.append(args)
+                if args[:1] == ["diff"]:
+                    return "pkgs/id/crates/id-core/src/lib.rs"
+                if args[:1] == ["show"]:
+                    return "print('id-core')"
+                return ""
+
+            def gh(args: list[str], **kwargs: object) -> str:
+                return '{"headRefOid":"deadbeef"}' if args[:2] == ["pr", "view"] else ""
+
+            seen: dict[str, object] = {}
+
+            def fake_run(argv: list[str], **kwargs: object) -> mock.Mock:
+                seen["argv"] = argv
+                seen["kwargs"] = kwargs
+                seen["selector_text"] = Path(argv[2]).read_text()
+                return mock.Mock(stdout="id-core\n")
+
+            with mock.patch.object(gate.subprocess, "run", fake_run):
+                result = gate.run_batch(
+                    [1],
+                    1,
+                    log_path=Path(tmp) / "gate.jsonl",
+                    repo=repo,
+                    git=git,
+                    shell=lambda command, **kwargs: 0,
+                    gh=gh,
+                )
+            self.assertEqual(result, "green")
+            self.assertIn(
+                ["show", "origin/main:scripts/id/affected-crates.py"], git_calls
+            )
+            argv = seen["argv"]  # type: ignore[assignment]
+            self.assertEqual(argv[1], "-I")
+            self.assertNotEqual(Path(argv[2]), repo / "scripts/id/affected-crates.py")
+            self.assertEqual(seen["selector_text"], "print('id-core')\n")
+            self.assertEqual(seen["kwargs"]["cwd"], repo)  # type: ignore[index]
+
+    def test_operator_env_scrubs_redirects_and_relative_path(self) -> None:
+        # Oracle (#24051): inherited GIT_*/GH_REPO/GH_HOST/LD_* must not
+        # redirect operator git/gh, and empty/relative PATH entries must
+        # not resolve bare tools from the cwd.
+        poisoned = {
+            "GIT_DIR": "/tmp/attacker/.git",
+            "GIT_WORK_TREE": "/tmp/attacker",
+            "GIT_INDEX_FILE": "/tmp/attacker/index",
+            "GIT_CONFIG_COUNT": "1",
+            "GH_REPO": "attacker/repo",
+            "GH_HOST": "attacker.example",
+            "LD_PRELOAD": "/tmp/evil.so",
+            "PATH": ":relative/bin:.:/usr/bin:/bin",
+            "GH_TOKEN": "kept",
+        }
+        with mock.patch.dict(os.environ, poisoned, clear=False):
+            env = gate._operator_env()
+        for key in poisoned:
+            if key not in ("PATH", "GH_TOKEN"):
+                self.assertNotIn(key, env)
+        self.assertEqual(env["PATH"], "/usr/bin:/bin")
+        self.assertEqual(env["GH_TOKEN"], "kept")
+        # The scrubbed env is what operator subprocesses actually get.
+        calls: list[dict[str, object]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> mock.Mock:
+            calls.append(kwargs)
+            return mock.Mock(stdout="ok", returncode=0)
+
+        with (
+            mock.patch.dict(os.environ, poisoned, clear=False),
+            mock.patch.object(gate.subprocess, "run", fake_run),
+        ):
+            gate._run_git(["status"], cwd=Path("/repo"))
+            gate._run_gh(["pr", "view", "1"], cwd=Path("/repo"))
+            gate._run_devshell("cargo check", cwd=Path("/candidate"))
+        self.assertEqual(len(calls), 3)
+        for kwargs in calls:
+            env = kwargs["env"]  # type: ignore[assignment]
+            self.assertNotIn("GIT_DIR", env)
+            self.assertNotIn("GH_REPO", env)
+            self.assertEqual(env["PATH"], "/usr/bin:/bin")
+
     def test_red_batch_bisects_merges_green_and_logs_all_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             shell_calls: list[str] = []
@@ -304,6 +438,110 @@ class RunBatchTests(unittest.TestCase):
             self.assertEqual(gate.consecutive_green(records), 0)
             self.assertTrue(any("merge" in args and "1" in args for args in gh_calls))
             self.assertFalse(any("merge" in args and "2" in args for args in gh_calls))
+
+    def test_changed_head_never_replaces_the_tested_commit(self) -> None:
+        # Oracle: assembly, selection and merge must use one immutable head,
+        # even when the remote PR changes after its first metadata read.
+        with tempfile.TemporaryDirectory() as tmp:
+            calls: list[list[str]] = []
+            views: list[str] = []
+
+            def git(args: list[str], **kwargs: object) -> str:
+                calls.append(args)
+                return "pkgs/id/crates/id-core/src/lib.rs"
+
+            def gh(args: list[str], **kwargs: object) -> str:
+                if args[:2] == ["pr", "view"]:
+                    views.append(args[2])
+                    return json.dumps(
+                        {"headRefOid": "tested" if len(views) == 1 else "changed"}
+                    )
+                calls.append(args)
+                return ""
+
+            with mock.patch.object(
+                gate.subprocess, "run", return_value=mock.Mock(stdout="id-core\n")
+            ):
+                gate.run_batch(
+                    [1],
+                    1,
+                    log_path=Path(tmp) / "gate.jsonl",
+                    repo=Path(tmp),
+                    git=git,
+                    shell=lambda *a, **k: 0,
+                    gh=gh,
+                )
+            self.assertIn(["fetch", "origin", "tested"], calls)
+            self.assertIn(["merge", "--no-ff", "--no-edit", "tested"], calls)
+            self.assertIn(["diff", "--name-only", "origin/main...tested"], calls)
+            self.assertIn(
+                ["pr", "merge", "1", "--merge", "--match-head-commit", "tested"], calls
+            )
+            self.assertEqual(views, ["1"])
+
+    def test_bisect_reuses_original_heads(self) -> None:
+        # Oracle: a PR's tested identity is constant across all evaluations.
+        with tempfile.TemporaryDirectory() as tmp:
+            views: list[str] = []
+
+            def gh(args: list[str], **kwargs: object) -> str:
+                if args[:2] == ["pr", "view"]:
+                    views.append(args[2])
+                    return '{"headRefOid":"tested"}'
+                return ""
+
+            gate.run_batch(
+                [1, 2],
+                1,
+                affected={1: [], 2: []},
+                log_path=Path(tmp) / "gate.jsonl",
+                repo=Path(tmp),
+                git=lambda *a, **k: "",
+                gh=gh,
+                shell=lambda command, *, prs, **k: int(2 in prs),
+            )
+            self.assertEqual(views, ["1", "2"])
+
+    def test_merge_failure_never_counts_green_and_records_partial_landing(self) -> None:
+        # Oracle: successful merge responses are the only landed PRs; a
+        # failed first/second merge must never advance the green streak.
+        for failed_pr in (1, 2):
+            with (
+                self.subTest(failed_pr=failed_pr),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                path = Path(tmp) / "gate.jsonl"
+                gate.append_batch_record(path, 0, [9], "cmd", "green")
+
+                def gh(args: list[str], **kwargs: object) -> str:
+                    if args[:2] == ["pr", "view"]:
+                        return '{"headRefOid":"tested"}'
+                    self.assertEqual(gate.consecutive_green(gate.read_log(path)), 1)
+                    if args[2] == str(failed_pr):
+                        raise gate.subprocess.CalledProcessError(
+                            1, args, stderr="head changed"
+                        )
+                    return ""
+
+                with self.assertRaises(gate.subprocess.CalledProcessError):
+                    gate.run_batch(
+                        [1, 2],
+                        1,
+                        affected={1: [], 2: []},
+                        log_path=path,
+                        repo=Path(tmp),
+                        git=lambda *a, **k: "",
+                        shell=lambda *a, **k: 0,
+                        gh=gh,
+                    )
+                records = gate.read_log(path)
+                self.assertEqual(gate.consecutive_green(records), 0)
+                self.assertEqual(records[-1]["result"], "red")
+                self.assertEqual(records[-1]["merged_prs"], list(range(1, failed_pr)))
+                self.assertEqual(records[-1]["failed_pr"], failed_pr)
+                self.assertEqual(
+                    records[-1]["tested_heads"], {"1": "tested", "2": "tested"}
+                )
 
     def test_gate_off_runs_nothing(self) -> None:
         with mock.patch.dict(os.environ, {"ID_GATE_OFF": "1"}):
@@ -432,6 +670,90 @@ class StatusCommandTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(record["consecutive_green"], 1)
         self.assertEqual(record["probe"], False)
+
+
+class StrictInputTests(unittest.TestCase):
+    """Oracle: #23862 — vacuous/duplicate batches never count."""
+
+    def test_empty_batch_cannot_advance_the_streak(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            rc = gate.main(
+                [
+                    "log",
+                    "--file",
+                    str(path),
+                    "--batch",
+                    "1",
+                    "--prs",
+                    "",
+                    "--command",
+                    "cmd",
+                    "--result",
+                    "green",
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(path.exists())
+        with self.assertRaises(ValueError):
+            gate.log_record(1, [], "cmd", "green", consecutive_green=1)
+
+    def test_plan_rejects_noncanonical_and_duplicate_prs(self) -> None:
+        for text in ("101,101", "-5", "0", "+102", "1_03", "101,,102", "0101"):
+            with self.subTest(text=text):
+                self.assertEqual(gate.main(["plan", "--prs", text]), 2)
+        with self.assertRaises(ValueError):
+            gate.plan_batches([101, 101])
+        with self.assertRaises(ValueError):
+            gate.plan_batches([True])  # type: ignore[list-item]
+
+    def test_negative_batch_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            rc = gate.main(
+                [
+                    "log",
+                    "--file",
+                    str(path),
+                    "--batch",
+                    "-1",
+                    "--prs",
+                    "101",
+                    "--command",
+                    "cmd",
+                    "--result",
+                    "green",
+                ]
+            )
+            self.assertEqual(rc, 2)
+            self.assertFalse(path.exists())
+
+    def test_string_probe_does_not_hide_a_red_batch(self) -> None:
+        records = [
+            {"batch": 1, "prs": [101], "result": "green", "probe": False},
+            {"batch": 2, "prs": [102], "result": "red", "probe": "false"},
+        ]
+        with self.assertRaises(ValueError):
+            gate.consecutive_green(records)  # type: ignore[arg-type]
+
+    def test_read_log_rejects_corrupt_and_non_object_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            for payload in ("not json\n", "[1, 2]\n", '{"result": "blue"}\n'):
+                path.write_text(payload, encoding="utf-8")
+                with self.subTest(payload=payload):
+                    with self.assertRaises(ValueError):
+                        gate.read_log(path)
+                    self.assertEqual(gate.main(["status", "--file", str(path)]), 2)
+
+    def test_read_log_refuses_fifo_instead_of_hanging(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "gate.jsonl"
+            os.mkfifo(path)
+            with self.assertRaises(ValueError):
+                gate.read_log(path)
+            with self.assertRaises(ValueError):
+                gate.append_batch_record(path, 1, [101], "cmd", "green")
 
 
 if __name__ == "__main__":

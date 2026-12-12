@@ -15,8 +15,10 @@
 //!   not a competing spec section.
 //! `plan` renders without touching live points, `verify` checks a
 //! mirror read-only, and `apply_staging` writes public bytes only to
-//! an explicit local staging directory. Live `status` remains deferred
-//! per the #9155 gate map; this module has no network publication path.
+//! an explicit local staging directory. CLI `status` reuses `verify_bundle`
+//! to inspect that directory without writing, even when it is absent.
+//! Live publication/status remain deferred per the #9155 gate map;
+//! this module has no network publication path.
 
 use crate::bundle::load_bundle;
 use crate::chain::Check;

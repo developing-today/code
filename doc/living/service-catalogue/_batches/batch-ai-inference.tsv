@@ -1,0 +1,20 @@
+Modal	ai-inference-and-apis	app-platforms, agents-and-devtools	Starter $0/mo includes $30/month recurring free compute credits (Team $100/mo); credits exclude Model APIs; startup/academic grants up to $10k by application	High
+Fireworks	ai-inference-and-apis		No free tier or signup credit on pricing page; reported one-time $1 starter credit UNVERIFIED	Mixed
+Baseten	ai-inference-and-apis	agents-and-devtools, app-platforms	None found on pricing page; new workspaces reportedly get starting credits of an unpublished amount (UNVERIFIED)	Mixed
+Together AI	ai-inference-and-apis	cloud-and-data, agents-and-devtools	No free trial; minimum $15 first credit purchase; a couple of individual models priced Free	High
+RunPod	ai-inference-and-apis	cloud-and-data	No free tier/trial; start with as little as $10 prepaid credit; referral and startup credits conditional (UNVERIFIED)	High
+Groq	ai-inference-and-apis		Free plan, no card, no signup credit; rate-limited per model (top models 30 RPM, 1,000 req/day, 200K tokens/day)	Mixed
+OpenRouter	ai-inference-and-apis	agents-and-devtools	:free models $0/token at 20 RPM and 50 req/day, rising to 1,000/day after $10 lifetime credit purchases; 5.5% fee on credit purchases	High
+Openference	ai-inference-and-apis	agents-and-devtools	Free plan $0/mo; GLM-5.3-Flash-Free free through 2026-12-04 UTC, DeepSeek-V4.1-Flash-1017-Free and OFL-26B-Uncensored-Free through 2026-12-31 UTC; no-plan accounts need balance >= $1 (gate only, 402 below); free models streaming-only	Mixed
+Novita	ai-inference-and-apis	cloud-and-data, agents-and-devtools	No free tier; referral credit $10 to both sides per referral, up to $500; widely-circulated $0.50 signup credit claim UNVERIFIED	Mixed
+SiliconFlow	ai-inference-and-apis	cloud-and-data	$1 in free credits for new accounts, no minimum commitment; reported $0 free models UNVERIFIED	Mixed
+Nebius	ai-inference-and-apis	cloud-and-data	No standard free tier; bank card plus $25 first payment/minimum top-up required; promo-code credits only (reported trial/startup credits UNVERIFIED)	Mixed
+Parasail	ai-inference-and-apis	cloud-and-data	None found on official pricing page; pay-as-you-go only	Mixed
+Wafer	ai-inference-and-apis	coding-agents, agents-and-devtools	None verified; serverless is prepaid per-token credits, Wafer Pass paid ($10/week Starter); $5-credit/10k-token trial claims UNVERIFIED	Mixed
+Morph	ai-inference-and-apis	coding-agents, agents-and-devtools	Free tier of 200 requests/month plus $10/month free WarpGrep compute	High
+Kilo	ai-inference-and-apis	coding-agents, agents-and-devtools	Agent free/open-source, usable at $0 via free Auto Free models, local models, or BYOK; gateway per-token at provider rates plus 5% credit-purchase fee	High
+DeepRelay	ai-inference-and-apis		No free tier/trial; pay-as-you-go credit or $0.99/mo Base plan; $25 referral credit after a $50 deposit	Mixed
+Offloop	ai-inference-and-apis	agents-and-devtools, app-platforms	30-day free trial, $0 today, with 200,000 credits that never expire; no standing free plan; paid starts at $99/mo	Low
+TokenHarbor	ai-inference-and-apis	agents-and-devtools	Free tier, no card: free allowance on :free models resetting on a rolling 7-day period; no signup credit	Mixed
+OpenInference	ai-inference-and-apis	agents-and-devtools	Fully free — open specification + instrumentation libraries (Apache-2.0); not an inference provider (observability standard)	High
+DeepInfra	ai-inference-and-apis	cloud-and-data	No general free tier or signup credit; DeepStart for qualifying startups ~50B free tokens (~$1,000), valid 1 year; identification as Drew's half-remembered provider is tentative	Mixed

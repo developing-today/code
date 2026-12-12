@@ -49,7 +49,7 @@ from a covered sibling and state the contract in their header comment.
 
 ## Worker Git preflight
 
-At the start of each task, before relying on Git names such as `origin/main`, run `bash "$(git rev-parse --show-toplevel)/scripts/worker-preflight.sh"`. If it reports `refs/heads/origin/main`, stop and escalate; do not delete the branch or alter refs as part of task work. That local branch shadows the remote-tracking ref.
+At task start, run `bash "$(git rev-parse --show-toplevel)/scripts/worker-preflight.sh"`. If it reports `refs/heads/origin/main`, stop and escalate; that local branch shadows the remote-tracking ref and task work must not delete or alter it. It also refuses a conflicted or truncated `.opencode/opencode.jsonc`, which disables routed models.
 
 ## Fleet commands
 

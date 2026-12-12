@@ -66,7 +66,7 @@ pub(super) fn export_world_template(
 }
 
 /// Decode and verify every bundle file before anything is written.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 fn read_bundles(
     paths: &[std::path::PathBuf],
 ) -> Result<Vec<id_worlds::program_bundle::ProgramBundle>> {
@@ -81,8 +81,8 @@ fn read_bundles(
 }
 
 /// Parse `--trust-key` values: each exactly 32 bytes of hex.
-#[cfg(feature = "sandbox")]
-fn parse_trust_keys(keys: &[String]) -> Result<Vec<[u8; 32]>> {
+#[cfg(feature = "sandbox-exec")]
+pub(super) fn parse_trust_keys(keys: &[String]) -> Result<Vec<[u8; 32]>> {
     keys.iter()
         .map(|key| {
             id_worlds::world_session::decode_hex(key)
@@ -97,7 +97,7 @@ fn parse_trust_keys(keys: &[String]) -> Result<Vec<[u8; 32]>> {
 /// Every `--bundle` file is decoded and verified before anything is
 /// written; the template's references resolve against them, and the
 /// world store installs the held ones and records the rest as gaps.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub(super) async fn create_world_from_template_file(
     template: &Path,
     dir: &Path,
@@ -160,7 +160,7 @@ pub(super) async fn create_world_from_template_file(
 
 /// Install the gaps recorded in a template-created world from the
 /// given bundle files, and report what is still missing.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub(super) async fn resume_template_world_dir(
     dir: &Path,
     bundles: &[std::path::PathBuf],
@@ -260,7 +260,7 @@ mod tests {
         assert!(!refused.exists());
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_template_file_and_its_bundle_make_a_world_that_exports_the_same_template() {
         use ed25519_dalek::SigningKey;
@@ -277,6 +277,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &author,
         )
@@ -325,7 +327,7 @@ mod tests {
         assert_eq!(again.manifest.state, source.state);
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_malformed_trust_key_or_world_name_writes_nothing() {
         let dir = world_dir();
@@ -345,7 +347,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_world_created_without_its_bundle_resumes_from_the_bundle_file() {
         use ed25519_dalek::SigningKey;
@@ -363,6 +365,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &author,
         )

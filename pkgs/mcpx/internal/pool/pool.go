@@ -95,6 +95,10 @@ type Instance struct {
 	// started by the pool itself (restart, exec watch, subscription
 	// monitor) has no caller to re-resolve it from.
 	cwd string
+	// owner is the per-user daemon key whose call created this instance,
+	// "" when the daemon owner created it (#21056). Session resume and the
+	// session inventory answer a per-user key only for its own instances.
+	owner string
 	// execStamp and execIdentity identify the executable actually used by
 	// this instance. Scope-rooted relative commands can differ per instance,
 	// so their exec watch cannot use one pool-wide identity.
@@ -273,6 +277,9 @@ type Pool struct {
 	failCount int
 	// cooldownUntil throttles restart storms after repeated start failures.
 	cooldownUntil time.Time
+	// StateDir overrides the state directory supervised transports bind
+	// their sockets under. Empty defaults to mcpclient.StateDir().
+	StateDir string
 }
 
 // New creates an empty pool. No process is started until first use.
@@ -355,6 +362,24 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
+			if !legacy && alreadyAttachedRefusal(err) {
+				// A supervisor can still have the previous transport attached
+				// briefly after its pool entry was retired. That refusal is
+				// transient: retry before recording a pool-wide start failure
+				// and making the next caller trip over restart cooldown.
+				deadline := time.Now().Add(probeRedialBudget)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) {
+					select {
+					case <-ctx.Done():
+					case <-time.After(probeRedialInterval):
+					}
+					if ctx.Err() != nil {
+						err = ctx.Err()
+						break
+					}
+					in, err = p.startLane(ctx, legacy, rs)
+				}
+			}
 
 			p.mu.Lock()
 			p.starting--
@@ -420,6 +445,11 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			return nil, err
 		}
 	}
+}
+
+func alreadyAttachedRefusal(err error) bool {
+	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
+		strings.Contains(err.Error(), "already attached")
 }
 
 // followLegacy reports whether this acquisition should get a legacy-only
@@ -559,6 +589,36 @@ func (p *Pool) ReleaseKey(key string) int {
 	p.forgetUpstreamSession(in)
 	_ = in.Client.Close()
 	return 1
+}
+
+// ResumeKey renews the idle lifetime of an existing live instance without
+// acquiring a holder or spawning a replacement (#1931). The next ordinary
+// call acquires normally, including the exclusive-sharing wait. Retiring and
+// dead instances cannot be resumed.
+func (p *Pool) ResumeKey(key string) int { return p.ResumeKeyFor(key, "") }
+
+// ResumeKeyFor is ResumeKey limited to the instances a per-user daemon key
+// created (#21056). An empty owner is the daemon owner, who may resume any
+// instance; a key never renews another key's instance or the owner's.
+func (p *Pool) ResumeKeyFor(key, owner string) int {
+	if key == "" {
+		return 0
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	now := time.Now()
+	// Both modern and legacy lanes can serve the same scope key.
+	for _, in := range p.instances {
+		if owner != "" && in.owner != owner {
+			continue
+		}
+		if in.key == key && !in.retiring && in.Client.Alive() {
+			in.lastUsed = now
+			n++
+		}
+	}
+	return n
 }
 
 // KillKey ends the instance serving a key even when it is in use (#1931).
@@ -792,7 +852,12 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		// that hears initialize first -- and the cache is what keeps this
 		// from happening on every start.
 		_ = tr.Close()
-		if tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey); err != nil {
+		if eff.Stdio() && eff.Mcpx.SupervisedEnabled() && kind != dialAttachOnly {
+			tr, err = p.redialAfterProbeExit(sctx, eff, rs.Root, supKey)
+		} else {
+			tr, err = p.dialMode(sctx, eff, rs.Root, kind, supKey)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("server %q: %w", p.cfg.Name, err)
 		}
 		opts.Preference, opts.Cached = mcpclient.ForceLegacy, ""
@@ -848,6 +913,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		key:          rs.Key,
 		root:         rs.Root,
 		cwd:          rs.Cwd,
+		owner:        rs.Owner,
 		execStamp:    execStamp,
 		execIdentity: execIdentity,
 		trace:        newTraceID("srv"),
@@ -1107,6 +1173,7 @@ func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, 
 		opts := mcpclient.SupervisedOptions{
 			Name:       eff.Name,
 			Instance:   scopeKey,
+			StateDir:   p.StateDir,
 			Command:    eff.Command,
 			Args:       eff.Args,
 			Env:        overlay(overlay(eff.Env, p.runtimeEnv()), auth.Env),
@@ -1138,6 +1205,52 @@ func (p *Pool) dialMode(ctx context.Context, eff *config.Resolved, root string, 
 		return nil, err
 	}
 	return mcpclient.NewHTTP(ho)
+}
+
+// probeRedialBudget caps how long redialAfterProbeExit retries a transient
+// supervisor detach/closing refusal before giving up or falling back to a
+// fresh supervisor spawn.
+const (
+	probeRedialBudget   = 2 * time.Second
+	probeRedialInterval = 50 * time.Millisecond
+)
+
+// redialAfterProbeExit obtains a fresh supervised transport after a child
+// exited during the era probe (ErrClosedDuringProbe). Closing the previous
+// transport detaches asynchronously and the supervisor may remain listening
+// during its exited-child report grace window (#16797), so calling dialSpawn
+// immediately can re-attach to the exited child. RestartSupervised revives the
+// child inside the live supervisor; if the supervisor has already exited
+// (non-refusal error), we fall back to dialSpawn.
+func (p *Pool) redialAfterProbeExit(ctx context.Context, eff *config.Resolved, root, supKey string) (mcpclient.Transport, error) {
+	deadline := time.Now().Add(probeRedialBudget)
+	for {
+		tr, err := p.dialMode(ctx, eff, root, dialRestart, supKey)
+		if err == nil {
+			return tr, nil
+		}
+		if !mcpclient.IsSupervisorRefusal(err) {
+			return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+		}
+		msg := err.Error()
+		transient := strings.Contains(msg, "already attached") ||
+			strings.Contains(msg, "supervisor in use") ||
+			strings.Contains(msg, "supervisor closing")
+		if !transient {
+			return nil, err
+		}
+		if !time.Now().Before(deadline) {
+			if strings.Contains(msg, "supervisor closing") {
+				return p.dialMode(ctx, eff, root, dialSpawn, supKey)
+			}
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(probeRedialInterval):
+		}
+	}
 }
 
 // variable is the value this server's configuration reads for name: the value
@@ -1823,11 +1936,14 @@ func keyPIDAliveProbed(key string, probe func(int) error) bool {
 
 // InstanceStatus is a diagnostic snapshot.
 type InstanceStatus struct {
-	ID        string `json:"id"`
-	PID       int    `json:"pid,omitempty"`
-	Holders   int    `json:"holders"`
-	Key       string `json:"key,omitempty"`
-	Root      string `json:"root,omitempty"`
+	ID      string `json:"id"`
+	PID     int    `json:"pid,omitempty"`
+	Holders int    `json:"holders"`
+	Key     string `json:"key,omitempty"`
+	Root    string `json:"root,omitempty"`
+	// Owner is the per-user daemon key that created the instance, omitted
+	// for one the daemon owner created (#21056).
+	Owner     string `json:"owner,omitempty"`
 	Calls     int64  `json:"calls"`
 	UptimeSec int    `json:"uptimeSec"`
 	IdleSec   int    `json:"idleSec"`
@@ -1873,6 +1989,7 @@ func (p *Pool) Status() Status {
 			Holders:   in.holders,
 			Key:       in.key,
 			Root:      in.root,
+			Owner:     in.owner,
 			Calls:     in.calls.Load(),
 			UptimeSec: int(now.Sub(in.startedAt).Seconds()),
 			IdleSec:   int(now.Sub(in.lastUsed).Seconds()),
@@ -2049,10 +2166,30 @@ func (p *Pool) Restart(ctx context.Context, lazy bool) RestartResult {
 				// the supervisor and surfaces the real failure. A
 				// live supervisor's refusal stays a failure: spawning
 				// another supervisor would be wrong.
+				//
+				// That non-refusal error is often the restarted child
+				// failing at once, on a transport this lane has just
+				// closed; the close is a detach the supervisor clears
+				// asynchronously, so the spawn dial's plain attach can
+				// race it and be refused "already attached", which
+				// would replace the child's stderr in the report
+				// (#18294). Retry that refusal within the same bounded
+				// budget as the restart dial above.
 				p.mu.Lock()
 				p.starting++
 				p.mu.Unlock()
 				in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				deadline := time.Now().Add(2 * time.Second)
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) && ctx.Err() == nil {
+					select {
+					case <-ctx.Done():
+					case <-time.After(50 * time.Millisecond):
+					}
+					if ctx.Err() != nil {
+						break
+					}
+					in, err = p.startLaneMode(ctx, false, rs, dialSpawn)
+				}
 				p.mu.Lock()
 				p.starting--
 				p.mu.Unlock()

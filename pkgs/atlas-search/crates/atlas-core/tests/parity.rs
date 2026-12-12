@@ -35,6 +35,35 @@ use atlas_core::{
 };
 use serde_json::Value as Json;
 
+/// The Python oracle records per-hit `sensitivity` labels in the legacy
+/// ladder spellings (`shareable`, `personal`, ...). Since #19274 the Rust
+/// envelope emits the canonical rung names (#13506), so the parity diff
+/// maps the recorded labels onto their canonical names. Unknown labels
+/// stay as recorded, as the Rust side keeps them.
+fn canonical_sensitivity(want: &Json) -> Json {
+    match want {
+        Json::Object(map) => Json::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("sensitivity", Json::String(label)) => {
+                            atlas_core::filters::Sensitivity::from_published_name(label)
+                                .map_or_else(
+                                    || value.clone(),
+                                    |rung| Json::String(rung.canonical_name().to_owned()),
+                                )
+                        }
+                        _ => canonical_sensitivity(value),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.iter().map(canonical_sensitivity).collect()),
+        other => other.clone(),
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
@@ -248,14 +277,24 @@ fn local_search_envelopes_match_python() {
     for case in exp["search_cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let (opts, f) = case_request(name);
-        let got =
+        let mut got =
             run_search(&be, &embedder, &f, &opts).unwrap_or_else(|e| panic!("case {name}: {e}"));
+        // The Python oracle predates the query-as-data design
+        // (#18607, section 6.3): every Rust envelope now also
+        // carries the additive `versions` short form, which the
+        // recorded Python envelopes cannot contain. Additive keys
+        // are invisible to readers under the section C doctrine,
+        // so the parity diff ignores it.
+        got.as_object_mut()
+            .expect("envelope is an object")
+            .remove("versions");
+        let want = canonical_sensitivity(&case["envelope"]);
         assert_eq!(
             got,
-            case["envelope"],
+            want,
             "case {name} envelope mismatch\nrust: {}\npython: {}",
             serde_json::to_string_pretty(&got).unwrap(),
-            serde_json::to_string_pretty(&case["envelope"]).unwrap(),
+            serde_json::to_string_pretty(&want).unwrap(),
         );
     }
 }
@@ -307,7 +346,12 @@ fn local_get_chunk_matches_python() {
             other => panic!("unknown case {other}"),
         };
         let got = run_get_chunk(&be, cid, neighbors).expect("get chunk");
-        assert_eq!(got, case["envelope"], "case {}", case["name"]);
+        assert_eq!(
+            got,
+            canonical_sensitivity(&case["envelope"]),
+            "case {}",
+            case["name"]
+        );
     }
 }
 
@@ -559,4 +603,35 @@ fn turso_allowed_ids_and_index_branches_match_python() {
     );
     assert_eq!(got_json, turso["index_fixed"]["result"]);
     assert_eq!(be.transport().recorded(), turso["index_fixed"]["calls"]);
+}
+
+#[test]
+fn explicit_publish_file_keeps_labels_and_vectors_in_the_selected_database() {
+    use atlas_core::SearchBackend;
+
+    let db = build_fixture_db("isolated-service");
+    let sibling = db.with_file_name("atlas-publish-private.db");
+    std::fs::copy(&db, &sibling).expect("plant a differently classified sibling corpus");
+    let writable = rusqlite::Connection::open(&db).unwrap();
+    writable
+        .execute_batch(
+            "DROP TABLE session_labels;
+             ALTER TABLE chunks DROP COLUMN sensitivity;
+             DROP TABLE vec_snowflake_m_v2_768_f32;",
+        )
+        .unwrap();
+    drop(writable);
+
+    let backend = LocalBackend::open_publish_file(db.to_str().unwrap(), DEFAULT_VEC_TABLE).unwrap();
+    assert_eq!(backend.has_vector_store(), Some(false));
+    let (opts, filters) = case_request("fts_default");
+    let embedder = FixedEmbedder { raw: Vec::new() };
+    let envelope = run_search(&backend, &embedder, &filters, &opts).unwrap();
+    assert_eq!(envelope["results"].as_array().unwrap().len(), 0);
+    // The standalone CLI still discovers the sibling classification data.
+    let cli = LocalBackend::new(db.to_str().unwrap(), None, DEFAULT_VEC_TABLE, 0).unwrap();
+    assert!(cli.sens_source.contains("attached publish copy"));
+    drop(backend);
+    drop(cli);
+    std::fs::remove_dir_all(db.parent().unwrap()).unwrap();
 }

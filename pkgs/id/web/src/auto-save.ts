@@ -60,6 +60,21 @@ export class AutoSaveManager {
     }, AUTOSAVE_DEBOUNCE_MS);
   }
 
+  /**
+   * Mark the editor dirty when restoring a saved offline draft (#17070).
+   * Transitions to `"unsaved"` and explicitly enables `#save-btn` without
+   * waiting for another edit.
+   */
+  markDirty(): void {
+    this.editGeneration++;
+    if (this.savedResetTimer !== null) {
+      clearTimeout(this.savedResetTimer);
+      this.savedResetTimer = null;
+    }
+    this.state = "unsaved";
+    this.updateIndicator();
+  }
+
   /** Called when another client saves (NewVersion received) */
   onNewVersion(): void {
     // A pending rate-limit retry means a save of THIS client's newer
@@ -247,17 +262,23 @@ export class AutoSaveManager {
 
   /** Update the save button text/state to reflect current state */
   updateIndicator(): void {
+    if (typeof document === "undefined") return;
     const saveBtn = document.getElementById("save-btn") as HTMLButtonElement | null;
     if (!saveBtn) return;
+
+    const enable = (): void => {
+      saveBtn.disabled = false;
+      saveBtn.removeAttribute("disabled");
+    };
 
     switch (this.state) {
       case "idle":
         saveBtn.textContent = "save";
-        saveBtn.disabled = false;
+        enable();
         break;
       case "unsaved":
         saveBtn.textContent = "save •";
-        saveBtn.disabled = false;
+        enable();
         break;
       case "saving":
         saveBtn.textContent = "saving…";
@@ -265,7 +286,7 @@ export class AutoSaveManager {
         break;
       case "saved":
         saveBtn.textContent = "saved ✓";
-        saveBtn.disabled = false;
+        enable();
         break;
       case "rate-limited":
         saveBtn.textContent = "retry…";
@@ -273,7 +294,7 @@ export class AutoSaveManager {
         break;
       case "error":
         saveBtn.textContent = "error!";
-        saveBtn.disabled = false;
+        enable();
         break;
     }
   }

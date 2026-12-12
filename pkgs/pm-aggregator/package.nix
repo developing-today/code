@@ -124,6 +124,8 @@ stdenvNoCC.mkDerivation {
       --add-flags "run $out/libexec/pm-aggregator/scripts/quota-weekly-review.ts"
     makeWrapper ${lib.getExe bun} $out/bin/pm-aggregator-check-watchdog-heartbeat \
       --add-flags "run $out/libexec/pm-aggregator/scripts/check-watchdog-heartbeat.ts"
+    makeWrapper ${lib.getExe bun} $out/bin/pm-aggregator-refresh-standing-decision-sets \
+      --add-flags "run $out/libexec/pm-aggregator/scripts/refresh-standing-decision-sets.ts"
     runHook postInstall
   '';
 

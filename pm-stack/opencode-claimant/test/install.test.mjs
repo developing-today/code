@@ -86,6 +86,21 @@ async function rejectsBeforeWrites(args, offendingArg) {
   }
 }
 
+// Oracle #20225: refreshing the managed prompt must not change the existing
+// scheduler cursor or trust policy while preserving the task's managed fields.
+test("refresh preserves runtime state and permission policy", () => {
+  const state = { lastRunAt: 123, nextRunAt: 456, lastSessionId: "ses_existing" };
+  const store = { scheduledTasks: [{
+    id: TASK_ID, enabled: true, state,
+    execution: { prompt: "old", permissionAutoAccept: false },
+  }] };
+  const refreshed = mergeTasks(store, buildTask(prompt, { enabled: true })).scheduledTasks[0];
+  expect(refreshed.state).toEqual(state);
+  expect(refreshed.execution.permissionAutoAccept).toBe(false);
+  expect(refreshed.execution.prompt).toBe(prompt);
+  expect(refreshed.enabled).toBe(true);
+});
+
 describe("buildTask", () => {
   test("builds a disabled-by-default OpenChamber scheduled task", () => {
     const task = buildTask(prompt);

@@ -50,6 +50,23 @@ The disclosure contract is per policy. The existing local/remote design assigns 
 
 Use an event envelope binding the codec/version, document, mutation scope, payload digest and justified causal frontier for an adapter. Validate authorization before hydration/import. An opaque batch supports only whole-document authority unless the host can verify each operation's scope and provenance. Document revocation and concurrent-write semantics explicitly; model stale, causally later and genuinely concurrent writes on isolated peers, then reconcile against the approved policy. Never infer authorization from wall-clock timestamp or arrival order. A codec migration starts a new signed epoch with an immutable source checkpoint and semantic comparison. [Loro tree](https://www.loro.dev/docs/tutorial/tree) · [Loro versioning](https://loro.dev/docs/advanced/version_deep_dive) · [Yjs updates](https://docs.yjs.dev/api/document-updates) · [Yrs encodings](https://docs.rs/yrs/latest/yrs/) · [Automerge conflicts](https://automerge.org/docs/reference/documents/conflicts/) · [Local-first access control research](https://www.inkandswitch.com/keyhive/notebook/)
 
+### Verified CRDT fixtures
+
+These isolated Fleet runs cover specific conflict contracts, not a common
+workload or a production comparison. The B14 decision to defer adoption remains.
+
+| Content class and pin | Observed result | Important gap |
+| --- | --- | --- |
+| Shared text, Loro 1.13.3 | Both concurrent same-position inserts survived once through opposite delivery, duplicate replay and snapshot reopen. [Receipt](https://github.com/dezren39/fleet/actions/runs/48939860780/job/150521945875) | No Unicode splice, rich-text, or intention comparison. |
+| Movable outline, Loro 1.13.3 | Opposing offline moves converged to the same acyclic rooted tree and retained all original IDs and labels after replay and reopen. [Receipt](https://github.com/dezren39/fleet/actions/runs/48946910984/job/150544818674) | No sibling-order, delete-versus-move or reconnect policy evidence. |
+| External Yjs text, Yjs 13.6.27 and Yrs WASM (ywasm 0.28.2) | Both v1 update directions preserved two ASCII inserts, duplicates changed nothing, and each binding reopened from the other. [Receipt](https://github.com/dezren39/fleet/actions/runs/48952257297/job/150562053335) | No v2, Unicode offsets, marks, anchors, or transport evidence. |
+| Scalar metadata conflict, Automerge 3.5.0 | Reverse merge and reopen preserved both values. Explicit resolution persisted and left four changes in history. [Receipt](https://github.com/dezren39/fleet/actions/runs/48949588246/job/150553385217) | No performance, application conflict policy, or signed author proof. |
+
+The next acceptance step is a representative, authorized workload with
+documented conflict outcomes and a comparable event-log baseline. None of these
+fixtures establishes grants, revocation behavior, signed provenance, lossless
+codec migration, or suitability of a public graph deployment.
+
 ## Working order and proof
 
 1. For #7612, first check implementation timing, current code, related PRs and last claim. Run one fixture through CLI, script/API and agent surfaces. Compare semantic IDs, edge provenance, order, visible counts, cursor pages, bounded traversal of a cycle and configuration-appropriate withholding. For the internal primitive, reuse the existing independent typed matcher and reconstruction fixtures. [Navigation tracker](https://github.com/developing-today/code/issues/7612) · [Triple-query oracle](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-core/tests/graph_query_reference.rs) · [Index-rebuild oracle](https://github.com/developing-today/code/blob/4cfceaa8afc08cf2cea88b9d733a2ace14c8ad5a/pkgs/id/crates/id-store/tests/graph_index_rebuild.rs)

@@ -61,6 +61,7 @@ pub struct App {
     session: Session,
     keys: Keys,
     capability: String,
+    module: Option<frames::ModuleIdentity>,
     joined: bool,
 }
 
@@ -72,8 +73,38 @@ impl App {
             session: Session::new(),
             keys: Keys::new(capability),
             capability: capability.to_owned(),
+            module: None,
             joined: false,
         }
+    }
+
+    /// A session loop whose every join is bound to `module`, the
+    /// program identity the caller verified. A host with an active
+    /// module admits only joins that name it (#19253).
+    #[must_use]
+    pub fn with_module_identity(capability: &str, module: frames::ModuleIdentity) -> Self {
+        Self {
+            module: Some(module),
+            ..Self::new(capability)
+        }
+    }
+
+    /// Bind the next joins to `module`, or to none. The binary sets
+    /// this from the release preflight before each connection's join.
+    pub fn set_module_identity(&mut self, module: Option<frames::ModuleIdentity>) {
+        self.module = module;
+    }
+
+    /// The capability every join and query presents.
+    #[must_use]
+    pub fn capability(&self) -> &str {
+        &self.capability
+    }
+
+    /// The module identity the next join names, if any.
+    #[must_use]
+    pub const fn module_identity(&self) -> Option<&frames::ModuleIdentity> {
+        self.module.as_ref()
     }
 
     /// The folded session.
@@ -96,14 +127,17 @@ impl App {
     ///
     /// The [`FrameError`] of a capability or token the contract refuses.
     pub fn join_frame(&self) -> Result<Value, FrameError> {
-        if self.joined {
-            frames::join(
-                &self.capability,
+        let (after, resume_token) = if self.joined {
+            (
                 Some(self.session.last_sequence()),
                 self.session.resume_token(),
             )
         } else {
-            frames::join(&self.capability, None, None)
+            (None, None)
+        };
+        match &self.module {
+            Some(module) => frames::join_verified(&self.capability, after, resume_token, module),
+            None => frames::join(&self.capability, after, resume_token),
         }
     }
 

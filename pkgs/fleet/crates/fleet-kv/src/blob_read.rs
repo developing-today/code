@@ -20,6 +20,23 @@ pub trait BlobReader {
     fn open(&self, address: &Address, reference: &KvBlobRefV1) -> central::Result<Box<dyn Read>>;
 }
 
+/// The read side of the blob door for an archive reference (#18773):
+/// opens the published bytes of the blob `reference` names, where
+/// `reference` comes from a survival-archive row, not a key's live
+/// head. The door mints the capability only under the archive row's
+/// own scope: `address` is built from the row's `blob_scope_id` and
+/// `blob_registry_id` and its namespace, and the door derives the
+/// reference from that row — holding a digest is not enough. The
+/// stream is checked by the caller against the reference, exactly as
+/// for a live head.
+pub trait ArchiveBlobReader {
+    fn open_archive(
+        &self,
+        address: &Address,
+        reference: &KvBlobRefV1,
+    ) -> central::Result<Box<dyn Read>>;
+}
+
 /// Why a central value could not be read.
 #[derive(Debug)]
 pub enum ValueError {

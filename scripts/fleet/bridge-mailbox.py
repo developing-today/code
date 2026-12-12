@@ -154,6 +154,22 @@ def main():
     base = os.environ.get("FLEET_BRIDGE_URL", DEFAULT_URL).strip().rstrip("/")
     if not base.startswith("https://"):
         fail(2, "the bridge URL must be https")
+    # Validate every verb-specific usage error that is knowable locally
+    # BEFORE resolving credentials: secret resolution spawns subprocesses
+    # with long timeouts, and a usage error must never be masked by (or
+    # wait on) a credential failure (code#22068).
+    post_text = None
+    post_to = []
+    if args.verb == "post":
+        post_text = text_arg(args.text)
+        post_to = [t.strip() for x in args.to for t in x.split(",") if t.strip()]
+        if args.instruction and not post_to:
+            fail(
+                2, "an instruction needs --to (central and replies take messages only)"
+            )
+    elif args.verb == "ack":
+        if args.up_to is None and not args.ids:
+            fail(2, "ack needs --up-to ID or one or more IDs")
     token = fleet_token()
 
     if args.verb == "hello":
@@ -185,22 +201,15 @@ def main():
                 break
             time.sleep(max(1, min(args.interval, deadline - time.monotonic())))
     elif args.verb == "post":
-        body = {"agent": agent, "body": text_arg(args.text)}
-        to = [t.strip() for x in args.to for t in x.split(",") if t.strip()]
-        if args.instruction and not to:
-            fail(
-                2, "an instruction needs --to (central and replies take messages only)"
-            )
-        if to:
-            body["to"] = to
+        body = {"agent": agent, "body": post_text}
+        if post_to:
+            body["to"] = post_to
         if args.instruction:
             body["kind"] = "instruction"
         if args.reply_to is not None:
             body["reply_to"] = args.reply_to
         out = call(base, token, "POST", "send", body)
     else:
-        if args.up_to is None and not args.ids:
-            fail(2, "ack needs --up-to ID or one or more IDs")
         body = {"agent": agent}
         if args.up_to is not None:
             body["up_to_id"] = args.up_to

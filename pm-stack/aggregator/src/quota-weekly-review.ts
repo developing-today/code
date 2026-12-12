@@ -33,6 +33,7 @@ import {
 } from "./quota-forecast-accuracy.ts";
 import type { AnomalyDetectorId, AnomalyFinding } from "./quota-anomaly.ts";
 import type { EvidenceGap, ReweightRun } from "./quota-reweight.ts";
+import type { ProposalPrDisposition } from "./quota-reweight-pr.ts";
 
 export interface WeekPoolScore {
   pool: string;
@@ -150,7 +151,12 @@ export interface WeeklyReview {
   paceHoldNote: string;
   /** The S6 fold's proposals for this week (empty when the fold
    * produced none or was not evaluated). */
-  proposals: { key: string; title: string; prUrl: string | null }[];
+  proposals: {
+    key: string;
+    title: string;
+    prUrl: string | null;
+    prDisposition: ProposalPrDisposition | "not_attempted";
+  }[];
   gaps: EvidenceGap[];
   examined: string[];
   /** True when the S6 fold ran (a route config was supplied). */
@@ -216,7 +222,7 @@ export function buildWeeklyReview(args: {
   generatedAt: string;
   paceHoldNote?: string;
   reweight?: ReweightRun | null;
-  openedPrs?: readonly { key: string; url: string }[];
+  proposalPrs?: readonly { key: string; branch: string; url: string; disposition: ProposalPrDisposition }[];
 }): WeeklyReview {
   const weekScores = scoreWeekFacts(args.facts, args.weekStartMs, args.weekEndMs);
   const scoreByPool = new Map(weekScores.map((s) => [s.pool, s]));
@@ -242,11 +248,14 @@ export function buildWeeklyReview(args: {
   }
 
   const reweight = args.reweight ?? null;
-  const prByKey = new Map((args.openedPrs ?? []).map((p) => [p.key, p.url]));
-  const proposals = (reweight?.proposals ?? []).map((p) => ({
+  const prByKey = new Map<string, { url: string; disposition: ProposalPrDisposition }>(
+    (args.proposalPrs ?? []).map((p) => [p.key, p]),
+  );
+  const proposals: WeeklyReview["proposals"] = (reweight?.proposals ?? []).map((p) => ({
     key: p.key,
     title: p.title,
-    prUrl: prByKey.get(p.key) ?? null,
+    prUrl: prByKey.get(p.key)?.url ?? null,
+    prDisposition: prByKey.get(p.key)?.disposition ?? ("not_attempted" as const),
   }));
 
   let noChangeFinding: string | null = null;
@@ -365,7 +374,17 @@ export function renderWeeklyReview(review: WeeklyReview): string {
     lines.push("Proposed through the S6 PR mechanism (never edited in place):");
     lines.push("");
     for (const p of review.proposals) {
-      lines.push(`- \`${p.key}\` — ${p.title}${p.prUrl ? ` — ${p.prUrl}` : " (PR not opened by this run)"}`);
+      const prStatus =
+        p.prDisposition === "opened"
+          ? ` — opened ${p.prUrl}`
+          : p.prDisposition === "open"
+            ? ` — existing open PR ${p.prUrl}`
+            : p.prDisposition === "closed_unmerged"
+              ? ` — prior PR closed unmerged (${p.prUrl}); no new proposal PR was opened`
+              : p.prDisposition === "merged"
+                ? ` — proposal already merged (${p.prUrl})`
+                : " (PR not attempted by this run)";
+      lines.push(`- \`${p.key}\` — ${p.title}${prStatus}`);
     }
   } else {
     lines.push("### No-change finding");

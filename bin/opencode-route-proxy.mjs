@@ -60,6 +60,7 @@
 //                                    route window gates — tests and
 //                                    incident replay; unset = wall clock
 import { createServer } from "node:http";
+import { trimTranscriptionWav } from "./opencode-route-wav.mjs";
 import { readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -328,6 +329,58 @@ const openDb = () => {
   const db = new DatabaseSync(DB_PATH);
   db.exec("PRAGMA busy_timeout = 5000");
   return db;
+};
+
+// The attempt ledger is written on the request path, so it gets its own
+// connection, opened once and kept, with a short busy timeout: a ledger
+// held by another writer costs a request at most LEDGER_BUSY_MS and then
+// the attempt is dropped, instead of stalling every request for the
+// reader connections' 5 s (#20507). The ledger is best-effort already.
+const LEDGER_BUSY_MS = parseProxyMillis("OPENCODE_ROUTE_PROXY_LEDGER_BUSY_MS", 250);
+// A missing or not-yet-migrated route_attempt table is looked at again
+// after this long rather than on every write.
+const LEDGER_SCHEMA_RECHECK_MS = 60_000;
+const ledger = { db: null, ino: null, columnsOk: false, columnsCheckedAt: -Infinity };
+
+const fileIdentity = (path) => {
+  try {
+    const st = statSync(path);
+    return `${st.dev}:${st.ino}`;
+  } catch {
+    return null;
+  }
+};
+
+const dropLedger = () => {
+  try {
+    ledger.db?.close();
+  } catch {}
+  ledger.db = null;
+  ledger.ino = null;
+  ledger.columnsOk = false;
+  ledger.columnsCheckedAt = -Infinity;
+};
+
+const ledgerDb = () => {
+  // A store replaced or removed under us is reopened, so a kept handle
+  // never writes into an unlinked file the readers no longer see.
+  if (ledger.db && fileIdentity(DB_PATH) !== ledger.ino) dropLedger();
+  if (!ledger.db) {
+    const db = new DatabaseSync(DB_PATH);
+    db.exec(`PRAGMA busy_timeout = ${LEDGER_BUSY_MS}`);
+    ledger.db = db;
+    ledger.ino = fileIdentity(DB_PATH);
+  }
+  return ledger.db;
+};
+
+const ledgerHasWindowColumns = (db) => {
+  if (ledger.columnsOk) return true;
+  const now = Date.now();
+  if (now - ledger.columnsCheckedAt < LEDGER_SCHEMA_RECHECK_MS) return false;
+  ledger.columnsCheckedAt = now;
+  ledger.columnsOk = ensureAttemptWindowColumns(db);
+  return ledger.columnsOk;
 };
 
 const credCache = new Map(); // providerId -> { key, at }
@@ -982,7 +1035,7 @@ const applyKnownExhaustedGate = (cfg, candidates) => {
 const recordAttempt = (a) => {
   let db = null;
   try {
-    db = openDb();
+    db = ledgerDb();
     // Window context is read at record time from the live config so
     // every attempt carries the switch state without touching the
     // dispatch call sites; the pinned test clock
@@ -993,7 +1046,7 @@ const recordAttempt = (a) => {
     } catch {
       ctx = null;
     }
-    if (ctx && ensureAttemptWindowColumns(db)) {
+    if (ctx && ledgerHasWindowColumns(db)) {
       try {
         insertAttempt(
           db,
@@ -1040,20 +1093,27 @@ const recordAttempt = (a) => {
           ],
         );
         return;
-      } catch {
-        // A shared store can change under us; the legacy shape below
-        // only touches columns OpenCode core has always owned.
+      } catch (err) {
+        // Busy: drop this attempt rather than wait (#20507).
+        if (isBusy(err)) return;
+        // A shared store can change under us; look at the columns again
+        // next time, and use the legacy shape below, which only touches
+        // columns OpenCode core has always owned.
+        ledger.columnsOk = false;
       }
     }
     insertAttemptLegacy(db, a);
   } catch {
-    // The ledger must never fail a completion.
-  } finally {
-    try {
-      db?.close();
-    } catch {}
+    // The ledger must never fail a completion. An unusable connection
+    // is reopened on the next write.
+    dropLedger();
   }
 };
+
+const isBusy = (err) =>
+  /SQLITE_BUSY|SQLITE_LOCKED|database is locked/i.test(
+    `${err?.code ?? ""} ${err?.errcode ?? ""} ${err?.message ?? ""}`,
+  );
 
 // The route_attempt table belongs to OpenCode core, so the proxy never
 // creates it — it only adds the window-context columns it records
@@ -1602,6 +1662,64 @@ const designatedPurposes = (cfg, leaf) => {
   return null;
 };
 
+// A model's designated capabilities, by the same lookup as
+// designatedPurposes (bare model id, falling back to the provider
+// catalog's resolved id). Returns null when the model carries no
+// designation entry at all (legacy unrestricted, as for purposes —
+// the checker's coverage-as-error mode keeps that case out of the
+// tracked config); a designation entry with no capabilities field
+// asserts NO capabilities, so it gates modality requests out.
+const designatedCapabilities = (cfg, leaf) => {
+  const byKey = ownEntry(cfg.designations, leaf.modelKey);
+  if (byKey && typeof byKey === "object")
+    return Array.isArray(byKey.capabilities) ? byKey.capabilities : [];
+  const modelId = providerDef(cfg, leaf.providerId)?.models?.[leaf.modelKey]?.id;
+  if (typeof modelId === "string" && modelId !== leaf.modelKey) {
+    const byId = ownEntry(cfg.designations, modelId);
+    if (byId && typeof byId === "object")
+      return Array.isArray(byId.capabilities) ? byId.capabilities : [];
+  }
+  return null;
+};
+
+// Request-side gating (code#17199 scope 3; design
+// doc/2026-11-30-1253 §3): a request's required capability set is
+// derived from its inputs — an image part requires `visual`, a PDF
+// file part requires `pdf`, an audio part requires `audio-in`. A
+// text-only request requires nothing and is never gated. (A realtime
+// session would require voice + audio-bidir; voice is a purpose, so
+// that requirement is enforced by the purpose guard, not here.)
+const requiredCapabilitiesForChatBody = (body) => {
+  const required = new Set();
+  const scanPart = (part) => {
+    if (!part || typeof part !== "object") return;
+    const type = typeof part.type === "string" ? part.type : "";
+    if (type === "image_url" || type === "input_image" || type === "image")
+      required.add("visual");
+    else if (type === "input_audio" || type === "audio")
+      required.add("audio-in");
+    else if (type === "file" || type === "input_file" || type === "document") {
+      const name = String(
+        part.filename || part.file?.filename || part.file?.name || "",
+      ).toLowerCase();
+      const media = String(
+        part.media_type || part.file?.media_type || part.mime_type || "",
+      ).toLowerCase();
+      const data = String(part.file_data || part.file?.file_data || "");
+      if (media.includes("pdf") || name.endsWith(".pdf") || data.startsWith("data:application/pdf"))
+        required.add("pdf");
+      else if (media.startsWith("image/")) required.add("visual");
+      else if (media.startsWith("audio/")) required.add("audio-in");
+    }
+    if (part.image_url || part.input_image) required.add("visual");
+    if (part.audio || part.input_audio) required.add("audio-in");
+  };
+  if (Array.isArray(body?.messages))
+    for (const m of body.messages)
+      if (Array.isArray(m?.content)) for (const part of m.content) scanPart(part);
+  return [...required];
+};
+
 // Pool-level purpose guard. Returns null when the route may serve
 // the endpoint, else { status, message }. Unknown routes 404 here;
 // the chat handler keeps its legacy 502 for unknown routes and uses
@@ -1620,10 +1738,17 @@ const checkEndpointAccess = (cfg, routeId, purpose) => {
 
 // Shared candidate prep for every endpoint: unknown route, pool
 // purpose, resolution, demotion, the known-exhausted gate, runtime
-// designation enforcement, credential filter. Message-identical to
+// designation enforcement, request-side capability gating
+// (code#17199 scope 3), credential filter. Message-identical to
 // the chat walk's former inline prep, with the designation refusal
 // added between the gate and the credential filter.
-const prepareCandidates = (cfg, routeId, variantIn, requiredPurpose = null) => {
+const prepareCandidates = (
+  cfg,
+  routeId,
+  variantIn,
+  requiredPurpose = null,
+  requiredCapabilities = [],
+) => {
   if (!cfg.routes[routeId])
     throw new LeafError(`unknown route: ${routeId}`, {
       tag: "InvalidRequest",
@@ -1652,6 +1777,30 @@ const prepareCandidates = (cfg, routeId, variantIn, requiredPurpose = null) => {
       `route ${routeId} has no members designated for purpose "${poolPurpose}"`,
       { tag: "UnknownProvider", retryable: 0 },
     );
+  // Request-side capability gating (code#17199 scope 3): after
+  // purpose filtering and BEFORE the credential filter, a leg is
+  // eligible only if its model's designated capabilities cover the
+  // request's required set. This runs on the fully expanded
+  // candidate list — nested-route (class-fallback) expansion happens
+  // inside resolveRoute — so the gate holds at every selection step
+  // including fallback boundaries, and the failover walk, which
+  // iterates this filtered list, stays inside the capability set.
+  // The gate is an independent axis from per-target eligibility
+  // (windows / `limited`-style caps in targetEligible): a leg must
+  // pass both, and neither substitutes for the other. Fail closed:
+  // when no leg covers the set, name the no-capable-leg error
+  // instead of degrading to a leg that would drop the input.
+  if (requiredCapabilities.length) {
+    candidates = candidates.filter((c) => {
+      const caps = designatedCapabilities(cfg, c);
+      return !caps || requiredCapabilities.every((r) => caps.includes(r));
+    });
+    if (!candidates.length)
+      throw new LeafError(
+        `route ${routeId} has no-capable-leg for required capabilities [${requiredCapabilities.join(", ")}]: no member's designated capabilities cover the request's required capability set`,
+        { tag: "UnknownProvider", retryable: 0 },
+      );
+  }
   candidates = candidates.filter((c) => hasCredential(cfg, c.providerId));
   if (!candidates.length)
     throw new LeafError(`route ${routeId} has no credentialed members`, {
@@ -2420,6 +2569,7 @@ const runCompletion = async (routeId, body, clientSignal, hooks = {}) => {
     routeId,
     hooks.variantIn ?? null,
     hooks.requiredPurpose ?? "chat",
+    requiredCapabilitiesForChatBody(body),
   );
   const wantStream = Boolean(body.stream);
   const deadlineCtl = new AbortController();
@@ -2791,8 +2941,9 @@ const runSingleShotJson = async (
   }
 };
 
-// Audio passthrough walk: the client's bytes forward untouched and
-// the leaf's answer (status + content-type + bytes) relays back.
+// Audio walk: only the client's model field changes per leaf; audio
+// bytes and other fields are preserved. The leaf's answer (status +
+// content-type + bytes) relays back.
 // No per-leaf first-response timeout: audio legs stream their
 // answer late by nature; the overall deadline still bounds the run.
 const runAudioPassthrough = async (
@@ -2804,7 +2955,16 @@ const runAudioPassthrough = async (
   variantIn = null,
 ) => {
   const cfg = loadConfig();
-  const { candidates } = prepareCandidates(cfg, routeId, variantIn, purpose);
+  // Transcription is an audio-input request by definition, so its
+  // walk is capability-gated on `audio-in` (code#17199 scope 3);
+  // speech synthesis takes text in, so it carries no input gate.
+  const { candidates } = prepareCandidates(
+    cfg,
+    routeId,
+    variantIn,
+    purpose,
+    purpose === "transcribe" ? ["audio-in"] : [],
+  );
   const usable = candidates.filter((leaf) => {
     try {
       return buildLeafRequest(cfg, leaf, purpose, rawBody, "probe") !== null;
@@ -2836,7 +2996,11 @@ const runAudioPassthrough = async (
       const failedOverTo = next ? `${next.providerId}/${next.modelKey}` : null;
       let built;
       try {
-        built = buildLeafRequest(cfg, leaf, purpose, rawBody, sessionLabel);
+        const leafModel = providerDef(cfg, leaf.providerId)?.models?.[leaf.modelKey]?.id || leaf.modelKey;
+        const payload = purpose === "transcribe"
+          ? rewriteMultipartModel(rawBody, contentType, leafModel)
+          : rawBody;
+        built = buildLeafRequest(cfg, leaf, purpose, payload, sessionLabel);
       } catch (err) {
         lastErr = err;
         continue;
@@ -3573,25 +3737,115 @@ const handleRerank = async (req, res, body) => {
   }
 };
 
-// Extract the `model` form field from a multipart body without a
-// dependency: enough to route the transcription request.
-const multipartModelField = (buf, contentType) => {
-  const m = /boundary=([^;]+)/i.exec(contentType || "");
-  if (!m) return null;
-  const boundary = m[1].trim().replace(/^"|"$/g, "");
-  const text = buf.toString("latin1");
-  const re = new RegExp(
-    `--${boundary.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[\\s\\S]*?name="model"[\\s\\S]*?\r\n\r\n([^\r\n]+)`,
-  );
-  const hit = re.exec(text);
-  return hit ? hit[1].trim() : null;
+// Parse parameters without mistaking semicolons inside quoted values for
+// new parameters. Ambiguous names/dispositions must not select a form field.
+const mimeParameters = (value, kind) => {
+  const parts = [];
+  let start = 0;
+  let quoted = false;
+  for (let i = 0; i < value.length; i++) {
+    if (quoted && value[i] === "\\") { i++; continue; }
+    if (value[i] === '"') quoted = !quoted;
+    if (!quoted && value[i] === ";") { parts.push(value.slice(start, i)); start = i + 1; }
+  }
+  if (quoted) return null;
+  parts.push(value.slice(start));
+  if (parts.shift().trim().toLowerCase() !== kind) return null;
+  const params = new Map();
+  for (const part of parts) {
+    const match = /^\s*([^=\s]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^"\s;]+))\s*$/.exec(part);
+    if (!match) return null;
+    const key = match[1].toLowerCase();
+    if (params.has(key)) return null;
+    params.set(key, match[2] !== undefined ? match[2].replace(/\\(.)/g, "$1") : match[3]);
+  }
+  return params;
+};
+
+const formDisposition = (headers) => {
+  const lines = headers.split("\r\n").filter((line) => /^content-disposition:/i.test(line));
+  if (lines.length !== 1) return null;
+  return mimeParameters(lines[0].slice(lines[0].indexOf(":") + 1), "form-data");
+};
+
+// Locate only a real, non-file model part and the closing delimiter. Offsets
+// stay in bytes: decoding the file as UTF-8 or replacing strings corrupts audio.
+const multipartModelForm = (buf, contentType) => {
+  const boundaryValue = mimeParameters(contentType || "", "multipart/form-data")?.get("boundary");
+  if (!boundaryValue || /[\r\n]/.test(boundaryValue)) return null;
+  const marker = Buffer.from(`--${boundaryValue}`);
+  const nextBoundary = (from) => {
+    let at = from;
+    while ((at = buf.indexOf(marker, at)) !== -1) {
+      const end = at + marker.length;
+      const lineStart = at === 0 || (buf[at - 2] === 13 && buf[at - 1] === 10);
+      const open = buf[end] === 13 && buf[end + 1] === 10;
+      const closed = buf[end] === 45 && buf[end + 1] === 45 &&
+        (end + 2 === buf.length || (buf[end + 2] === 13 && buf[end + 3] === 10));
+      if (lineStart && (open || closed)) return { at, end, closed };
+      at = end;
+    }
+    return null;
+  };
+  let boundary = nextBoundary(0);
+  let model = null;
+  const files = [];
+  while (boundary && !boundary.closed) {
+    const headerStart = boundary.end + 2;
+    const next = nextBoundary(headerStart);
+    if (!next) return null;
+    const headerEnd = buf.indexOf("\r\n\r\n", headerStart);
+    if (headerEnd < 0 || headerEnd >= next.at - 2) return null;
+    const headers = buf.subarray(headerStart, headerEnd).toString("latin1");
+    const disposition = formDisposition(headers);
+    if (!disposition) return null;
+    if (disposition.get("name") === "model" &&
+        !disposition.has("filename") && !disposition.has("filename*")) {
+      if (model) return null; // duplicate model fields are ambiguous
+      model = { start: headerEnd + 4, end: next.at - 2 };
+    }
+    if (disposition.get("name") === "file") {
+      files.push({ start: headerEnd + 4, end: next.at - 2 });
+    }
+    boundary = next;
+  }
+  return boundary?.closed ? { part: model, files, closing: boundary.at, marker } : null;
+};
+
+const rewriteMultipartModel = (buf, contentType, model) => {
+  const form = multipartModelForm(buf, contentType);
+  if (!form) {
+    throw new LeafError("multipart model field must be unambiguous in a valid form", {
+      tag: "InvalidRequest", retryable: 0,
+    });
+  }
+  if (form.part) {
+    return Buffer.concat([buf.subarray(0, form.part.start), Buffer.from(model), buf.subarray(form.part.end)]);
+  }
+  // A query-only model selects the pool; providers still need a form field.
+  return Buffer.concat([
+    buf.subarray(0, form.closing), form.marker,
+    Buffer.from(`\r\nContent-Disposition: form-data; name="model"\r\n\r\n${model}\r\n`),
+    buf.subarray(form.closing),
+  ]);
 };
 
 const handleTranscriptions = async (req, res, raw, contentType) => {
-  const modelRaw =
-    multipartModelField(raw, contentType) ||
-    new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get("model");
+  const form = multipartModelForm(raw, contentType);
+  if (!form) return sendError(res, 400, "malformed or ambiguous multipart form");
+  const modelRaw = form.part
+    ? raw.subarray(form.part.start, form.part.end).toString("utf8").trim()
+    : new URL(req.url, `http://${HOST}:${PORT}`).searchParams.get("model");
   if (!modelRaw) return sendError(res, 400, "multipart model field is required");
+  // Preprocess exactly once, before the attempt loop; every door sees the
+  // same audio. Compressed/unsupported formats remain byte-preserving.
+  if (form.files.length > 1) return sendError(res, 400, "ambiguous multipart file fields");
+  if (form.files.length === 1) {
+    const file = form.files[0];
+    const trimmed = trimTranscriptionWav(raw.subarray(file.start, file.end));
+    if (trimmed?.allSilence) return sendError(res, 400, "no speech detected");
+    if (trimmed) raw = Buffer.concat([raw.subarray(0, file.start), trimmed.audio, raw.subarray(file.end)]);
+  }
   const { routeId, variant: reqVariant } = parseRouteModel(modelRaw);
   const clientCtl = new AbortController();
   res.on("close", () => {
@@ -3629,7 +3883,7 @@ const handleSpeech = async (req, res, body) => {
     const out = await runAudioPassthrough(
       routeId,
       "speak",
-      Buffer.from(JSON.stringify({ ...body, model: body.model }), "utf8"),
+      body,
       "application/json",
       clientCtl.signal,
       reqVariant,

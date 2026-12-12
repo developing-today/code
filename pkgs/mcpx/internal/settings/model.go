@@ -139,5 +139,19 @@ func modelSettings() []Setting {
 				"or silently succeeding. Default false -- the relay " +
 				"behaviour mcpx has always had is unchanged.",
 		},
+		{
+			Path: "elicitation.answerLocally", Scope: ScopeDaemon, Kind: KindBool, Default: "false",
+			Name:  "Answer safe form elicitations locally",
+			Short: "answer upstream non-consent form elicitations with mcpx's configured model provider",
+			Long: "Slice 1 of #1925. When an upstream server sends " +
+				"elicitation/create in form mode, mcpx may answer it with the " +
+				"configured model layer only when the requested schema routes " +
+				"to an agent. Confirmation, credential-like fields and URL mode " +
+				"stay on the existing broker route. Generated JSON is checked " +
+				"against requestedSchema before it reaches the upstream server. " +
+				"If the provider cannot answer or returns invalid data, mcpx " +
+				"falls back to the broker route. Default false preserves the " +
+				"existing human/agent answer flow.",
+		},
 	}
 }

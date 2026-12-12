@@ -16,8 +16,8 @@
  *    and no select/dialog/prompt method on any domain a server plugin
  *    receives. (The `question` tool is a built-in model tool with
  *    `codemode: false`; it is not a plugin surface.)
- *  - The v1 picker (mcpx-tui.tsx) works only because v1 has a separate
- *    TUI plugin realm (`@opencode-ai/plugin/tui`, DialogSelect). The
+ *  - The retired V1 picker (mcpx-tui.tsx) worked only because V1 had a
+ *    separate TUI plugin realm (`@opencode-ai/plugin/tui`, DialogSelect). The
  *    v2 module contract ({ id, setup } / { id, effect }) has no TUI
  *    counterpart in the pin.
  *

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<title>Flight recorder · ID</title>
+<link rel="stylesheet" href="flight.css">
+<script defer src="flight.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <svg class="mark" viewBox="0 0 52 44" aria-hidden="true">
+      <path fill="#76ead7" d="M0 4 30 16 52 1 28 29Z"/>
+      <path fill="#497c93" d="m12 24 16 9 13-6-14 15Z"/>
+    </svg>
+    <div><span class="kicker">ID &nbsp; / &nbsp; SIMULATION</span><h1>Flight recorder</h1></div>
+    <input hidden type="file" id="file">
+    <button id="open" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v13h18V7H3Zm0 0V4h7l3 3"/></svg>Open file</button>
+  </header>
+  <div id="status" aria-live="polite" role="status"></div>
+  <div class="layout">
+    <section aria-label="Flock playback">
+      <div class="field">
+        <canvas id="sky" tabindex="0" aria-label="Flock positions. Tap a bird to track it, or enter a bird number in the inspector. Space toggles playback. Arrow keys step frames."></canvas>
+        <div class="badge" id="badge">Preview</div>
+        <div id="frame"></div>
+        <div class="scale" id="scale"></div>
+      </div>
+      <div class="transport">
+        <button id="play" aria-label="Play" title="Play or pause (Space)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 4 13 8-13 8Z"/></svg>
+        </button>
+        <button id="prev" aria-label="Previous frame" title="Previous frame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14m12-14L9 12l9 7"/></svg></button>
+        <button id="next" aria-label="Next frame" title="Next frame"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M6 5l9 7-9 7"/></svg></button>
+        <input type="range" min="0" max="0" value="0" id="scrub" aria-label="Recording frame">
+        <select id="speed" aria-label="Playback rate">
+          <option value="0.25">¼×</option><option value="0.5">½×</option>
+          <option selected value="1">1×</option><option value="2">2×</option>
+        </select>
+      </div>
+    </section>
+    <aside>
+      <div class="kicker">RECORDING</div>
+      <h2 id="title"></h2>
+      <div class="stats">
+        <div>Birds<strong id="count"></strong></div>
+        <div>Frames<strong id="duration"></strong></div>
+      </div>
+      <div class="rule"><span>World width</span><b id="side"></b></div>
+      <div class="rule"><label for="tail">Flight trails</label>
+        <select id="tail"><option value="0">Off</option><option value="4">Short</option><option value="12" selected>Long</option></select>
+      </div>
+      <hr>
+      <div class="kicker amber">TRACKED BIRD</div>
+      <div class="rule"><label for="bird">Bird number</label><input type="number" id="bird" min="1" step="1" value="1"></div>
+      <div class="stats"><div>X<strong id="x"></strong></div><div>Y<strong id="y"></strong></div></div>
+      <p>Tap a bird or enter its number. The amber line traces its recent path.</p>
+      <button id="demo">Load example flight</button>
+      <p>Drop an IDFLOCK1 file anywhere. Recordings stay on this device.</p>
+    </aside>
+  </div>
+  <footer>Space to play or pause &nbsp; · &nbsp; ← → to step &nbsp; · &nbsp; 1× plays 30 frames per second</footer>
+</main>
+</body>
+</html>

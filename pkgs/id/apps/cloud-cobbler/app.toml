@@ -1,0 +1,21 @@
+[app]
+id = "cloud-cobbler"
+name = "Cloud Cobbler"
+version = "0.1.0"
+description = "A deterministic platform puzzle about stitching a temporary bridge over a vanishing gap."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/cloud-cobbler"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "screen"
+line_mode = true
+wasm_bundle = "web/cloud-cobbler-web.wasm"
+purity = "pure"
+permissions = []

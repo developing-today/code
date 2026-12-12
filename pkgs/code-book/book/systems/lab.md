@@ -68,13 +68,25 @@ HashiCorp tooling. Its state, component by component (Census C):
 
 ## Where its detail lives
 
-- Book: the Lab Book, built under this same programme and published at
-  [developing-today.github.io/code/lab/](https://developing-today.github.io/code/lab/) —
-  sources and chapter map are settled by the Lab Book lane under #13905.
+- Book: the [Lab Book](https://developing-today.github.io/code/lab/) —
+  37 chapters, sources at `pkgs/lab/book/`.
+- Canonical issue map (`2026-11-30T11:28Z`): the Lab Book's [issue
+  map](https://developing-today.github.io/code/lab/roadmap/issue-map.html)
+  tracks **49** live core open issues (`42` `epic/lab-cluster` + `7`
+  non-epic) and flags the `#6073 ↔ #6067/#6068` cycle-inversion warning
+  (flip the inverted native edges before wiring physical build order).
+  `#1084` and `#6078` (Gap 8 verdict) are closed; Gap 9 records the
+  `#1091`/`#4904` OCI stand-down.
+- This programme's slice: the Lab Book's [high-level
+  roadmap](https://developing-today.github.io/code/lab/roadmap/high-level-roadmap.html)
+  carries the Lab's share of the merged list (items 4, 5, 6 and 24 in full).
 - Programme trackers: [#13905](https://github.com/developing-today/code/issues/13905)
-  (this programme), [#1817](https://github.com/developing-today/code/issues/1817)
-  (basement Talos/Cozystack cluster epic), [#1086](https://github.com/developing-today/code/issues/1086)
-  (TALM and Talos bootstrap epic), [#6066](https://github.com/developing-today/code/issues/6066)
+  (book build tracker, closed 2026-11-26),
+  [#1817](https://github.com/developing-today/code/issues/1817)
+  (basement Talos/Cozystack cluster epic),
+  [#1086](https://github.com/developing-today/code/issues/1086)
+  (TALM and Talos bootstrap epic),
+  [#6066](https://github.com/developing-today/code/issues/6066)
   (physical bring-up parent).
 - Merged-list items: 4, 5, 6 and 24 are lab-primary; the lab also carries
   cross-links to items 2, 7, 17 and 30.

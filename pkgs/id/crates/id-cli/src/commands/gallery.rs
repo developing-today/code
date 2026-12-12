@@ -115,6 +115,8 @@ mod tests {
                 licence: None,
                 description: Some("Board game."),
                 categories: &["board"],
+                http_fetch_sources: &[],
+                level: None,
             },
             &ed25519_dalek::SigningKey::from_bytes(&[3; 32]),
         )

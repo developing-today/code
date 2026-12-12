@@ -40,13 +40,13 @@ describe("outbound fetch timeouts (issue #10825)", () => {
     let seen: unknown;
     globalThis.fetch = (async (_url: unknown, init?: unknown) => {
       seen = init;
-      return new Response("null", { status: 200 });
+      return Response.json({ data: [], cursor: {} });
     }) as typeof fetch;
     const dir = mkdtempSync(join(tmpdir(), "dispatch-10825-"));
     const authFile = join(dir, "auth.json");
     writeFileSync(authFile, JSON.stringify({ password: "secret" }));
     const c = new OpenCodeClient("http://127.0.0.1:9", authFile);
-    await c.listSessions();
+    await c.listSessions().next();
     expect((seen as { signal?: unknown }).signal).toBeInstanceOf(AbortSignal);
   });
 

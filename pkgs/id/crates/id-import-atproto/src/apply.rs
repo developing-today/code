@@ -140,6 +140,19 @@ pub fn apply_ingest(
     car_bytes: &[u8],
     previous: Option<&ProvenanceManifest>,
 ) -> Result<ApplyOutcome> {
+    apply_ingest_with_inventory(store, identity, car_bytes, previous, None, &[])
+}
+
+/// File stores keep current CID inventory distinct from verified provenance.
+/// Only `previous` supplies the revision floor; `inventory` supplies the diff.
+pub(crate) fn apply_ingest_with_inventory(
+    store: &mut dyn RecordStore,
+    identity: &ResolvedIdentity,
+    car_bytes: &[u8],
+    previous: Option<&ProvenanceManifest>,
+    inventory: Option<&[ProvenanceRecord]>,
+    repair: &[(String, String)],
+) -> Result<ApplyOutcome> {
     if let Some(prev) = previous {
         if prev.did != identity.did {
             return Err(Error::Store(format!(
@@ -151,10 +164,32 @@ pub fn apply_ingest(
     let prev_rev = previous.map(|m| m.rev.as_str());
     let verified = repo::ingest_car(car_bytes, &identity.did, &identity.repo_key, prev_rev)?;
     let manifest = ProvenanceManifest::from_ingest(identity, &verified);
-    let changes = match previous {
-        Some(prev) => prev.diff(&manifest),
-        None => manifest.records.clone(),
+    let mut changes = if let Some(records) = inventory {
+        // This temporary diff baseline is never persisted as provenance.
+        let mut baseline = manifest.clone();
+        baseline.records = records.to_vec();
+        baseline.diff(&manifest)
+    } else {
+        match previous {
+            Some(prev) => prev.diff(&manifest),
+            None => manifest.records.clone(),
+        }
     };
+
+    // Damaged files require a verified put even when metadata says their CID
+    // is unchanged. Keep the original baseline CIDs for deletion reports.
+    for record in &manifest.records {
+        if repair
+            .iter()
+            .any(|(collection, rkey)| collection == &record.collection && rkey == &record.rkey)
+            && !changes
+                .iter()
+                .any(|change| change.collection == record.collection && change.rkey == record.rkey)
+        {
+            changes.push(record.clone());
+        }
+    }
+    changes.sort_by(|a, b| (&a.collection, &a.rkey).cmp(&(&b.collection, &b.rkey)));
 
     // The CAR was fully verified by ingest_car; re-reading it here only
     // recovers the block bytes behind the verified CIDs.
@@ -386,7 +421,7 @@ mod tests {
         let digest: [u8; 32] = Sha256::digest(unsigned.encode_canonical().unwrap()).into();
         let raw_sig: p256::ecdsa::Signature = sk.sign_prehash(&digest).unwrap();
         // atproto requires low-S signatures; normalise the fixture's.
-        let sig = raw_sig.normalize_s().unwrap_or(raw_sig);
+        let sig = raw_sig.normalize_s();
         let commit = Value::Map(vec![
             ("data".to_string(), Value::Link(node_cid)),
             ("did".to_string(), Value::Text(DID.to_string())),
@@ -404,7 +439,7 @@ mod tests {
 
     fn key_and_signer() -> (AtprotoKey, p256::ecdsa::SigningKey) {
         let sk = p256::ecdsa::SigningKey::from_slice(&[11u8; 32]).unwrap();
-        let compressed = sk.verifying_key().to_encoded_point(true);
+        let compressed = sk.verifying_key().to_sec1_point(true);
         let mut key_bytes = [0u8; 33];
         key_bytes.copy_from_slice(compressed.as_bytes());
         (AtprotoKey::P256(key_bytes), sk)

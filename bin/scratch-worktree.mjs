@@ -75,6 +75,19 @@ export const runId = (now = new Date(), random = randomBytes(4)) => {
 
 export const scratchPath = (root, prefix, id) => path.join(root, `${validatePrefix(prefix)}-${id}`);
 
+// Fetch into a per-run private ref, never the shared remote-tracking ref
+// (#23373): concurrent adds fetching `origin main` raced on updating
+// refs/remotes/origin/main and one died with "cannot lock ref". A private
+// ref per run has no contender, and the fetched value is exactly the base
+// the worktree is created from, even if origin/main moves meanwhile.
+// Fetching by remote NAME would still opportunistically update
+// refs/remotes/origin/main (verified), reintroducing the race, so the
+// fetch goes to the remote's URL with --no-write-fetch-head: the only ref
+// written is the private one.
+export const fetchRef = (id) => `refs/scratch-worktree/${id}`;
+export const fetchRefspec = (branch, id) =>
+  `+${branch === 'HEAD' ? 'HEAD' : `refs/heads/${branch}`}:${fetchRef(id)}`;
+
 const ownerFile = (worktree) => {
   const gitDir = git(['rev-parse', '--absolute-git-dir'], worktree);
   return path.join(gitDir, OWNER_FILE);
@@ -93,7 +106,8 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
     root !== undefined
       ? expandTilde(root, process.env, 'scratch-worktree --root')
       : homePath(process.env, 'scratch-worktree (default --root)', 'git', 'fleet');
-  const target = scratchPath(scratchRoot, prefix, runId(now, random));
+  const id = runId(now, random);
+  const target = scratchPath(scratchRoot, prefix, id);
   if (fs.existsSync(target)) {
     throw new ScratchError(3, `refusing to adopt existing scratch path ${target}`);
   }
@@ -109,11 +123,29 @@ export const add = ({ repo, prefix, root, base = 'origin/main', fetch = true, no
         `--base ${base} has no remote prefix, so it cannot be fetched; pass origin/${base.replace(/^\/+/, '')} (or --no-fetch to use the local ref)`,
       );
     }
-    git(['fetch', '-q', base.slice(0, slash), base.slice(slash + 1)], repo);
+    const remoteUrl = git(['remote', 'get-url', base.slice(0, slash)], repo);
+    git(
+      ['fetch', '-q', '--no-write-fetch-head', remoteUrl, fetchRefspec(base.slice(slash + 1), id)],
+      repo,
+    );
   }
-  const baseSha = git(['rev-parse', '--verify', `${base}^{commit}`], repo);
-  fs.mkdirSync(scratchRoot, { recursive: true });
-  git(['worktree', 'add', '--detach', '-q', target, baseSha], repo);
+  try {
+    const baseSha = git(
+      ['rev-parse', '--verify', `${fetch ? fetchRef(id) : base}^{commit}`],
+      repo,
+    );
+    fs.mkdirSync(scratchRoot, { recursive: true });
+    git(['worktree', 'add', '--detach', '-q', target, baseSha], repo);
+    return finishAdd(target, base, baseSha);
+  } finally {
+    if (fetch) {
+      // The worktree pins the commit; the private ref has served its purpose.
+      spawnSync('git', ['update-ref', '-d', fetchRef(id)], { cwd: repo, encoding: 'utf8' });
+    }
+  }
+};
+
+const finishAdd = (target, base, baseSha) => {
   const head = git(['rev-parse', 'HEAD'], target);
   if (head !== baseSha) {
     throw new ScratchError(4, `worktree ${target} is at ${head}, expected ${base} ${baseSha}`);

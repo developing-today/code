@@ -79,9 +79,9 @@ inventory on #1867 covered 20-odd of them; the seven it never saw now land as:
 | `docs/work-strategies.md`       | 9 Research and findings (lessons learned)                                                      |
 | `docs/research-and-findings.md` | 9 Research and findings (the #1871 chapter: findings by topic, provenance-tagged)              |
 | `docs/audit/` (3 files)         | 9 Research and findings                                                                        |
-| `docs/compare/` (18 files)      | 8 Comparisons and history                                                                      |
-| `docs/decisions/` (5 files)     | 3 Decision records                                                                             |
-| `docs/spec/` (14 files)         | 4 Protocol                                                                                     |
+| `docs/compare/` (35 files)      | 8 Comparisons and history                                                                      |
+| `docs/decisions/` (8 files)     | 3 Decision records                                                                             |
+| `docs/spec/` (13 files)         | 4 Protocol                                                                                     |
 
 ### Explicitly not compendium, and why
 
@@ -91,7 +91,7 @@ complete rather than merely plausible:
 | file(s)                                | why not                                                                                                                                       |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `docs/ideas.md`                        | raw unvetted intake ("some of it is probably wrong"). The proposed chapter publishes the index-of-issues version instead; see open question 3 |
-| `plugin/opencode/skills/**` (12 files) | skill text shipped inside the plugin and rendered as level-2 pages (#148). Restating it in the compendium would make two sources for one text |
+| `plugin/opencode/skills/**` (11 files) | skill text shipped inside the plugin and rendered as level-2 pages (#148). Restating it in the compendium would make two sources for one text |
 | `daemon/README.md`                     | an operational how-to for the systemd user unit: level 2                                                                                      |
 | `internal/mcpspec/schema/README.md`    | a provenance note for vendored schemas; it documents a tree, not a design                                                                     |
 | `TODO.md`                              | a scratch list                                                                                                                                |

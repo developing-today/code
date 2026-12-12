@@ -136,7 +136,7 @@ pub fn now_ms() -> u64 {
 pub fn transport_name(leg: &str) -> String {
     match leg {
         "cloudflare" => "cf".to_string(),
-        "tailscale" => "ts".to_string(),
+        "tailscale" | "tailscale-local" => "ts".to_string(),
         other => other.to_string(),
     }
 }

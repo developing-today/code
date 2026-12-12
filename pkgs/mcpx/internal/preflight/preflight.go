@@ -181,7 +181,11 @@ func writable(path string, info os.FileInfo) bool {
 type TypeCheckMode string
 
 const (
-	TypeCheckOff    TypeCheckMode = "off"
+	TypeCheckOff TypeCheckMode = "off"
+	// TypeCheckSyntax asks only whether the selected runtime can parse
+	// the program (#1911 slice 3). It resolves no imports and checks no
+	// types: see SyntaxCheck.
+	TypeCheckSyntax TypeCheckMode = "syntax"
 	TypeCheckTypes  TypeCheckMode = "types"
 	TypeCheckOn     TypeCheckMode = TypeCheckTypes // legacy name for callers
 	TypeCheckStrict TypeCheckMode = "strict"
@@ -255,6 +259,9 @@ func TypeCheckWithPolicyExplicit(ctx context.Context, runtimeBin, entry string, 
 	r := &Report{}
 	if mode == TypeCheckOff || mode == "" {
 		return r
+	}
+	if mode == TypeCheckSyntax {
+		return SyntaxCheck(ctx, SyntaxRuntime{Kind: RuntimeKindOf(runtimeBin), Bin: runtimeBin}, entry, timeout, execDir, onError, onUnsupported, explicit)
 	}
 	base := filepath.Base(runtimeBin)
 	checker := runtimeBin

@@ -283,7 +283,7 @@ export async function dnsPage(request: Request, io: LedgerPagesIo): Promise<Resp
     .map(
       (e) =>
         `<tr><td>${escapeHtml(e.domain)}</td><td>${escapeHtml(e.registrar)}</td><td>${escapeHtml(e.dnsHost)}</td><td>${escapeHtml(e.renewal)}</td><td>${escapeHtml(e.autoRenew)}</td><td>${
-          e.priceUsd === null ? "—" : `$${e.priceUsd.toFixed(2)}`
+          e.priceUsd == null ? "—" : `$${e.priceUsd.toFixed(2)}`
         }</td><td>${escapeHtml(e.status)}</td></tr>`,
     )
     .join("");

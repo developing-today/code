@@ -174,6 +174,32 @@ class TestCheckNixDepGate(unittest.TestCase):
         finally:
             tmp.cleanup()
 
+    def test_poisoned_git_env_does_not_redirect(self):
+        """#24142: GIT_COMMON_DIR (and friends) must not steer the
+        gate diff to a decoy repo; stale bump still judged."""
+        tmp, repo = make_repo(BASE_FILES)
+        decoy_tmp = tempfile.TemporaryDirectory(prefix="nix-dep-decoy-")
+        try:
+            decoy = Path(decoy_tmp.name)
+            subprocess.run(["git", "init", "-q", "-b", "main", str(decoy)], check=True)
+            (repo / "pkgs/mcpx/go.mod").write_text("module mcpx\n// bump\n")
+            commit_all(repo, "bump go dep")
+            env = dict(
+                os.environ,
+                GIT_DIR=str(decoy / ".git"),
+                GIT_WORK_TREE=str(decoy),
+                GIT_INDEX_FILE=str(decoy / ".git/index"),
+                GIT_OBJECT_DIRECTORY=str(decoy / ".git/objects"),
+                GIT_ALTERNATE_OBJECT_DIRECTORIES=str(decoy / ".git/objects"),
+                GIT_COMMON_DIR=str(decoy / ".git"),
+            )
+            result = run_gate(["--repo", str(repo), "--base", "base"], env=env)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("pkgs/mcpx", result.stderr)
+        finally:
+            decoy_tmp.cleanup()
+            tmp.cleanup()
+
     def test_unknown_option_fails_closed(self):
         result = run_gate(["--bogus"])
         self.assertEqual(result.returncode, 2)

@@ -52,6 +52,9 @@ func (s *Schema) ApplyFile(set *Set, doc map[string]any, path string, rank int) 
 		if err := decl.Writable(); err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
+		if k != decl.Path {
+			set.noteLegacy(LegacySpelling{Spelling: k, Setting: decl.Path, Source: path})
+		}
 		if err := set.Apply(k, flat[k], Origin{
 			Layer: LayerFile, Detail: path, Rank: rank,
 		}); err != nil {
@@ -176,6 +179,34 @@ func (s *Set) CheckRequirements() error {
 
 // Unknown returns keys in configuration files that no setting claims.
 func (s *Set) Unknown() []UnknownKeys { return s.unknown }
+
+// LegacySpelling is one use of an old spelling of a setting: a path alias in
+// a configuration file, or a flag or variable the setting marks as legacy.
+type LegacySpelling struct {
+	// Spelling is what was written: a dotted path, --flag or VARIABLE.
+	Spelling string `json:"spelling"`
+	// Setting is the current path it resolved to.
+	Setting string `json:"setting"`
+	// Source is where it was written: a file path, "environment" or
+	// "command line".
+	Source string `json:"source"`
+}
+
+// Legacy returns each old spelling the resolved configuration used, once
+// each, in the order they were applied. They take effect like the current
+// spelling; this is the record `mcpx doctor` reports, the way it reports
+// unknown keys (#1911).
+func (s *Set) Legacy() []LegacySpelling { return s.legacy }
+
+// noteLegacy records one legacy spelling, once.
+func (s *Set) noteLegacy(l LegacySpelling) {
+	for _, have := range s.legacy {
+		if have == l {
+			return
+		}
+	}
+	s.legacy = append(s.legacy, l)
+}
 
 // Describe renders the whole schema for `mcpx config --schema`.
 func (s *Schema) Describe(includePlumbing bool) string {

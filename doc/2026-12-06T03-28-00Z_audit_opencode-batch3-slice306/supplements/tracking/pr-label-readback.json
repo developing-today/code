@@ -1,0 +1,427 @@
+{
+  "1835": [
+    {
+      "id": 13199050635,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmHiw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:completed-later",
+      "name": "audit:completed-later",
+      "color": "1d76db",
+      "default": false,
+      "description": "Gap completed by later merged PR",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1836": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1837": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1838": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1839": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1840": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1842": [
+    {
+      "id": 12834304486,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_Pvx5g",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/kind/ci",
+      "name": "kind/ci",
+      "color": "fbca04",
+      "default": false,
+      "description": "CI/CD pipelines, workflows, and build automation",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834316533,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_Pwg9Q",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/source/creator",
+      "name": "source/creator",
+      "color": "0e8a16",
+      "default": false,
+      "description": "Filed by the new-issue-creator job",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834319925,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_PwuNQ",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/priority/low",
+      "name": "priority/low",
+      "color": "cfd3d7",
+      "default": false,
+      "description": "Nice to have; do when convenient",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834323697,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_Pw88Q",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/area/ci",
+      "name": "area/ci",
+      "color": "0366d6",
+      "default": false,
+      "description": "CI, workflows, and build infrastructure",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834327210,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_PxKqg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/app/core",
+      "name": "app/core",
+      "color": "ededed",
+      "default": false,
+      "description": "Package: core (pkgs/ or apps/ in this repo)",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834852508,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_QROnA",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/effort/xs",
+      "name": "effort/xs",
+      "color": "c5def5",
+      "default": false,
+      "description": "Trivial: expected under 30 minutes of work",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1843": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1844": [
+    {
+      "id": 13199050635,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmHiw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:completed-later",
+      "name": "audit:completed-later",
+      "color": "1d76db",
+      "default": false,
+      "description": "Gap completed by later merged PR",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1846": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1847": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1850": [
+    {
+      "id": 12834301023,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_PvkXw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/kind/bug",
+      "name": "kind/bug",
+      "color": "ededed",
+      "default": false,
+      "description": "Something isn't working (prefixed form of the classic bug label)",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834316533,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_Pwg9Q",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/source/creator",
+      "name": "source/creator",
+      "color": "0e8a16",
+      "default": false,
+      "description": "Filed by the new-issue-creator job",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834325075,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_PxCUw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/app/ai",
+      "name": "app/ai",
+      "color": "1d76db",
+      "default": false,
+      "description": "Package: ai (pkgs/ or apps/ in this repo)",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1851": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1853": [
+    {
+      "id": 13199050635,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmHiw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:completed-later",
+      "name": "audit:completed-later",
+      "color": "1d76db",
+      "default": false,
+      "description": "Gap completed by later merged PR",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1854": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1856": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1859": [
+    {
+      "id": 12834301023,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_PvkXw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/kind/bug",
+      "name": "kind/bug",
+      "color": "ededed",
+      "default": false,
+      "description": "Something isn't working (prefixed form of the classic bug label)",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834307761,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_Pv-sQ",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/task/small-fix",
+      "name": "task/small-fix",
+      "color": "008672",
+      "default": false,
+      "description": "Queue packet kind: bounded fix with reproduction and targeted tests",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834316533,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_Pwg9Q",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/source/creator",
+      "name": "source/creator",
+      "color": "0e8a16",
+      "default": false,
+      "description": "Filed by the new-issue-creator job",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834319660,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_PwtLA",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/priority/normal",
+      "name": "priority/normal",
+      "color": "ededed",
+      "default": false,
+      "description": "Ordinary priority (the default)",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834325075,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_PxCUw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/app/ai",
+      "name": "app/ai",
+      "color": "1d76db",
+      "default": false,
+      "description": "Package: ai (pkgs/ or apps/ in this repo)",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 12834852508,
+      "node_id": "LA_kwDOVB4e4M8AAAAC_QROnA",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/effort/xs",
+      "name": "effort/xs",
+      "color": "c5def5",
+      "default": false,
+      "description": "Trivial: expected under 30 minutes of work",
+      "archived_at": null,
+      "archived_by": null
+    },
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1860": [
+    {
+      "id": 13199050018,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFIg",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:complete",
+      "name": "audit:complete",
+      "color": "0e8a16",
+      "default": false,
+      "description": "PR fully implemented spawning issue",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1861": [
+    {
+      "id": 13199050187,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmFyw",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:partial",
+      "name": "audit:partial",
+      "color": "d93f0b",
+      "default": false,
+      "description": "PR partially implemented; gap filed",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ],
+  "1863": [
+    {
+      "id": 13199050773,
+      "node_id": "LA_kwDOVB4e4M8AAAADErmIFQ",
+      "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:no-issue",
+      "name": "audit:no-issue",
+      "color": "c5def5",
+      "default": false,
+      "description": "No spawning issue; judged on stated intent",
+      "archived_at": null,
+      "archived_by": null
+    }
+  ]
+}

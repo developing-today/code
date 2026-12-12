@@ -1,0 +1,116 @@
+import lib.Line
+
+## Pure descriptors only. Query bytes and frames must cross the real host
+## capability and schema gates before any live query or subscription.
+Graph := {}.{
+    GraphQuery(row) := {
+        descriptor_bytes : List(U8),
+        decode_row : (List(U8) -> Try(row, [InvalidRow])),
+    }.{}
+
+    GraphFrame := [RowAdded(List(U8)), RowRemoved(Str), Reset].{}
+    GraphDelta(row) := [Added(row), Removed(Str), ResetRequired].{}
+    GraphBatch(row) := [BatchDeltas(List(GraphDelta(row))), BatchResetRequired].{}
+
+    query : List(U8), (List(U8) -> Try(row, [InvalidRow])) -> GraphQuery(row)
+    query = |descriptor_bytes, decode_row| { descriptor_bytes, decode_row }
+
+    ## A reset invalidates the caller's projection; it is not an empty row.
+    ## A removal uses an opaque identifier rather than evaluating raw data.
+    decode_delta : GraphQuery(row), GraphFrame -> Try(GraphDelta(row), [InvalidRow])
+    decode_delta = |descriptor, frame| match frame {
+        RowAdded(bytes) => match (descriptor.decode_row)(bytes) {
+            Ok(row) => Ok(Added(row))
+            Err(InvalidRow) => Err(InvalidRow)
+        }
+        RowRemoved(id) => Ok(Removed(id))
+        Reset => Ok(ResetRequired)
+    }
+
+    ## A reset anywhere invalidates the entire batch; no decoded row
+    ## from this batch should be applied to the caller's former view.
+    decode_batch : GraphQuery(row), List(GraphFrame) -> Try(GraphBatch(row), [InvalidRow])
+    decode_batch = |descriptor, frames| {
+        resets = List.any(frames, |frame| match frame {
+            Reset => Bool.True
+            _ => Bool.False
+        })
+        if resets {
+            Ok(BatchResetRequired)
+        } else {
+            decoded = List.fold(frames, Ok([]), |acc, frame| match acc {
+                Err(InvalidRow) => Err(InvalidRow)
+                Ok(deltas) => match decode_delta(descriptor, frame) {
+                    Ok(delta) => Ok(List.append(deltas, delta))
+                    Err(InvalidRow) => Err(InvalidRow)
+                }
+            })
+            match decoded {
+                Ok(deltas) => Ok(BatchDeltas(deltas))
+                Err(InvalidRow) => Err(InvalidRow)
+            }
+        }
+    }
+
+    ## Pure proposals for id graph. The host checks IDs, object existence,
+    ## field bounds and the caller's authority before applying any proposal.
+    Operation := [
+        Document(Str, Str),
+        Link(Str, Str, Str, Str, Bool),
+        TextProperty(Str, Str, Str),
+        IntProperty(Str, Str, I64),
+        BoolProperty(Str, Str, Bool),
+    ].{}
+
+    ## Distinguish raw descriptor keys from app-local names and id:// URIs.
+    ## This shape check cannot tell whether the object exists or is readable.
+    is_descriptor_id : Str -> Bool
+    is_descriptor_id = |identifier| {
+        prefix = Str.to_utf8("content/raw-blake3-256.")
+        n = List.len(prefix)
+        bytes = Str.to_utf8(identifier)
+        if List.len(bytes) != n + 64 {
+            Bool.False
+        } else {
+            List.sublist(bytes, { start: 0, len: n }) == prefix and
+                List.all(List.drop_first(bytes, n), |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 102))
+        }
+    }
+
+    ## Emit a single JSON request. No path, credentials or implicit execution.
+    plan : List(Operation) -> Try(Str, [TooManyOperations, RequestTooLarge])
+    plan = |operations| {
+        if List.len(operations) > 1024 {
+            Err(TooManyOperations)
+        } else {
+            body = Str.join_with(List.map(operations, encode_operation), ",")
+            bytes = Str.to_utf8("{\"operations\":[${body}]}")
+            if List.len(bytes) > 8388608 {
+                Err(RequestTooLarge)
+            } else {
+                match Str.from_utf8(bytes) {
+                    Ok(json) => Ok(json)
+                    Err(_) => Err(RequestTooLarge)
+                }
+            }
+        }
+    }
+
+    encode_operation : Operation -> Str
+    encode_operation = |op| match op {
+        Document(label, text) =>
+            "{\"op\":\"document\",\"format\":\"text\",\"label\":${Line.json_quote(label)},\"text\":${Line.json_quote(text)}}"
+        Link(source, relation, target, note, undirected) => {
+            shared = if undirected { "true" } else { "false" }
+            "{\"op\":\"link\",\"from\":${Line.json_quote(source)},\"relation\":${Line.json_quote(relation)},\"to\":${Line.json_quote(target)},\"note\":${Line.json_quote(note)},\"undirected\":${shared}}"
+        }
+        TextProperty(subject, key, value) =>
+            "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${Line.json_quote(value)}}"
+        IntProperty(subject, key, value) =>
+            "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${I64.to_str(value)}}"
+        BoolProperty(subject, key, value) => {
+            flag = if value { "true" } else { "false" }
+            "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${flag}}"
+        }
+    }
+}

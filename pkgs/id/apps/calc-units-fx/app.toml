@@ -1,0 +1,21 @@
+[app]
+id = "calc-units-fx"
+name = "Units and currency"
+version = "0.1.0"
+description = "Unit arithmetic with dimension checking (catches meters + seconds), SI and imperial conversion, temperatures, and currency conversion from a pinned ECB reference table with a visible provenance banner."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/calc-units-fx"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/calc-units-fx-web.wasm"
+purity = "pure"
+permissions = []

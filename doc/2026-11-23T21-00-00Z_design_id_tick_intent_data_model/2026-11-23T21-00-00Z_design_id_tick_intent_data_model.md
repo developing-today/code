@@ -103,6 +103,10 @@ Owner: the world (#5955 program). Layers choose how to shape the projection for 
 - Whether `view_version` should be negotiated at subscription time or fixed per world. Recommendation: fixed per world, so every user in a match sees the same schema.
 - The exact field-of-view and line-of-sight geometry is world-specific and is decided by each world, not by this record.
 
+## 2026-12-03T23:50:00Z Implementation note: intent collection and resolution
+
+Steps 1–2 of §1 are implemented as `IntentResolver` in `pkgs/id/crates/id-worlds/src/world_intent.rs`. It takes `IntentDoc` submissions for the open tick through a human or function channel and answers with the §2 `world.intend` errors: `malformed` (does not decode, another `intent_version`, `expires_tick` not equal to `tick`, or a tick not yet open), `late` (a closed tick) and `entity_not_owned` (an unconfigured entity, or a submitter other than its owner). A resubmission in the window replaces its slot. Closing the tick gives each configured entity exactly one effective intent, blended per §4 with the loser logged as `superseded_by_human` or `superseded_by_delegate`, or the §3 fallback: `fallback:repeat` of the last effective action, `fallback:hold` for `on_missing: "hold"`, and `fallback:none` when there is nothing yet to repeat. A repeat does not count as a new effective action. The output, `IntentTick`, is the intents part of the §6 replay record. `IntentResolver::submit_function_tick` feeds a tick of the #5967 mapping (`FunctionTickLog`) into the function channel; a binding that took the default intent submits nothing, so its entity falls back as §3 says a timed-out function does. Not implemented yet: the `world.view` and `world.intend` capabilities in `RocCap.roc`, and the world configuration schema that would set each entity's owner, `blending` and `on_missing` (#5955).
+
 ## References
 
 - Issue [#5968](https://github.com/developing-today/code/issues/5968) and its comments, including the 2026-11-22 decision.

@@ -1,0 +1,21 @@
+[app]
+id = "recipe-scaler"
+name = "Recipe Scaler"
+version = "0.1.0"
+description = "Change the number of servings and resize the whole ingredient list."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/recipe-scaler"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/recipe-scaler-web.wasm"
+purity = "pure"
+permissions = []

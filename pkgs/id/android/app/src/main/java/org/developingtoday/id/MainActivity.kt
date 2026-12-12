@@ -1,11 +1,19 @@
 package org.developingtoday.id
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.Intent
+import android.graphics.Typeface
+import android.nfc.NdefMessage
+import android.nfc.NfcAdapter
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -16,6 +24,19 @@ import android.widget.ScrollView
 import android.widget.TextView
 import org.json.JSONObject
 
+private sealed interface NdefReadOutcome {
+    data class Candidate(val uriText: String) : NdefReadOutcome
+    data class Validated(val canonicalUri: String) : NdefReadOutcome
+    data object Malformed : NdefReadOutcome
+    data object ParserUnavailable : NdefReadOutcome
+    data class UnsupportedPayload(val reason: NdefUriDecoder.Rejection) : NdefReadOutcome
+    data object ReaderUnavailable : NdefReadOutcome
+    data object Denied : NdefReadOutcome
+    data object Canceled : NdefReadOutcome
+    data object Offline : NdefReadOutcome
+    data object Ready : NdefReadOutcome
+}
+
 /** Native shell for an explicit, foreground-only remote-drive session. */
 class MainActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -24,6 +45,10 @@ class MainActivity : Activity() {
     private var poller: Runnable? = null
     private var statusView: TextView? = null
     private var surfaceView: TextView? = null
+    private var ndefStatusView: TextView? = null
+    private var nfcAdapter: NfcAdapter? = null
+    private var foregroundDispatchEnabled = false
+    private var ndefOutcome: NdefReadOutcome = NdefReadOutcome.ReaderUnavailable
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,38 +61,107 @@ class MainActivity : Activity() {
         val surface = TextView(this).apply {
             text = "Remote app surface\n\nConnect to a live app to view its screen."
             textSize = 16f
-            gravity = Gravity.CENTER
+            // A host view is a grid of cells: a monospace face anchored
+            // at the top-left keeps each column and row at a fixed
+            // place, so the cell under a finger is the cell the app drew.
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.START
             setBackgroundColor(0xffeeeeee.toInt())
         }
         statusView = status
         surfaceView = surface
-        // Tap relay (#1831 slice S3c): a tap on the live surface is
-        // mapped from device pixels to the surface cell under the
-        // finger — the text layout's line is the row and the
-        // character offset within the line is the column — and
-        // queued to the native session with its measured hold time.
+        ndefStatusView = TextView(this).apply {
+            text = "NFC reader unavailable"
+            contentDescription = "NDEF reader status"
+        }
+        nfcAdapter = NfcAdapter.getDefaultAdapter(this)
+        // Touch relay (#1831 slices S3c and S3d): every raw touch
+        // sample on the live surface is mapped from device pixels to
+        // the surface cell under the finger (the text layout's line is
+        // the row, the character offset within the line is the
+        // column) and queued to the native session, whose gesture
+        // translator turns the samples into the design's tap, drag,
+        // long press and cancel frames. A second finger is queued too,
+        // so the translator refuses it by name instead of the shell
+        // dropping it.
         var downAtMs = 0L
+        var hadMultipleContacts = false
+        var flingVelocity: Pair<Float, Float>? = null
+        val flingDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent): Boolean = true
+
+            override fun onFling(first: MotionEvent?, last: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (!hadMultipleContacts) flingVelocity = Pair(vx, vy)
+                return true
+            }
+        })
+        // Long-press classification remains exclusively in AndroidGestures.
+        flingDetector.setIsLongpressEnabled(false)
         surface.setOnTouchListener { view, event ->
+            val sessionId = activeSession
+            val native = bridge
+            val layout = (view as TextView).layout
+            if (sessionId == null || native == null || layout == null) {
+                return@setOnTouchListener false
+            }
+            fun cellOf(index: Int): Pair<Int, Int> {
+                val line = layout.getLineForVertical(event.getY(index).toInt())
+                val offset = layout.getOffsetForHorizontal(line, event.getX(index))
+                return Pair(offset - layout.getLineStart(line), line)
+            }
+            fun send(action: Int, index: Int) {
+                val (col, line) = cellOf(index)
+                native.nativeTouch(sessionId, action, event.getPointerId(index), col, line)
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Keep the enclosing ScrollView from taking the
+                    // gesture over, so a drag reaches the app.
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    hadMultipleContacts = false
+                    flingVelocity = null
                     downAtMs = SystemClock.uptimeMillis()
-                    true
+                    send(NativeBridge.TOUCH_DOWN, 0)
                 }
-                MotionEvent.ACTION_UP -> {
-                    val sessionId = activeSession
-                    val native = bridge
-                    val layout = (view as TextView).layout
-                    if (sessionId != null && native != null && layout != null) {
-                        val line = layout.getLineForVertical(event.y.toInt())
-                        val offset = layout.getOffsetForHorizontal(line, event.x)
-                        val col = offset - layout.getLineStart(line)
-                        val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
-                        native.nativeTap(sessionId, col, line, heldMs)
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    hadMultipleContacts = true
+                    send(NativeBridge.TOUCH_DOWN, event.actionIndex)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    for (index in 0 until event.pointerCount) {
+                        send(NativeBridge.TOUCH_MOVE, index)
                     }
-                    true
                 }
-                else -> false
+                MotionEvent.ACTION_POINTER_UP -> send(NativeBridge.TOUCH_UP, event.actionIndex)
+                MotionEvent.ACTION_UP -> {
+                    send(NativeBridge.TOUCH_UP, 0)
+                    val (col, line) = cellOf(0)
+                    val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
+                    // The relay time and the time a new view is first
+                    // shown (below) give the tap-to-view latency.
+                    Log.i(LOG_TAG, "tap relayed col=$col line=$line heldMs=$heldMs uptimeMs=${SystemClock.uptimeMillis()}")
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    for (index in 0 until event.pointerCount) {
+                        native.nativeTouch(sessionId, NativeBridge.TOUCH_CANCEL, event.getPointerId(index), 0, 0)
+                    }
+                }
+                else -> return@setOnTouchListener false
             }
+            // Feed the detector AFTER raw Up: no scroll duplicates a down
+            // contact's drag. Android velocity is pixels/sec; convert to
+            // signed cell deltas (scroll direction opposes finger travel).
+            flingDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP && !hadMultipleContacts) {
+                flingVelocity?.let { (vx, vy) ->
+                    val (col, line) = cellOf(0)
+                    val cellWidth = surface.paint.measureText("M").coerceAtLeast(1f)
+                    val cellHeight = surface.lineHeight.coerceAtLeast(1)
+                    native.nativeFling(sessionId, col, line, -vx.toDouble() / cellWidth, -vy.toDouble() / cellHeight)
+                }
+            }
+            flingVelocity = null
+            true
         }
         val address = EditText(this).apply {
             hint = "Node ID, node-ID@IP:port, or Iroh EndpointAddr JSON"
@@ -104,6 +198,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
             addView(status, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(ndefStatusView, LinearLayout.LayoutParams(-1, -2))
             addView(address, LinearLayout.LayoutParams(-1, -2))
             addView(world, LinearLayout.LayoutParams(-1, -2))
             addView(capability, LinearLayout.LayoutParams(-1, -2))
@@ -112,12 +207,132 @@ class MainActivity : Activity() {
             addView(surface, LinearLayout.LayoutParams(-1, 0, 3f))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        setContentView(ScrollView(this).apply { addView(content) })
+        // Fill the viewport: inside a ScrollView a weighted child is
+        // measured with no height to share, so without this the status
+        // line and the live surface would both be zero pixels tall.
+        setContentView(
+            ScrollView(this).apply {
+                isFillViewport = true
+                addView(content)
+            },
+        )
 
         try {
             bridge = NativeBridge()
         } catch (error: UnsatisfiedLinkError) {
             status.text = "Native transport unavailable: ${error.message.orEmpty()}"
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNdefIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val adapter = nfcAdapter
+        when {
+            adapter == null -> showNdefOutcome(NdefReadOutcome.ReaderUnavailable)
+            !adapter.isEnabled -> showNdefOutcome(NdefReadOutcome.Offline)
+            else -> {
+                try {
+                    adapter.enableForegroundDispatch(this, ndefDispatchPendingIntent(), ndefIntentFilters(), null)
+                    foregroundDispatchEnabled = true
+                    showNdefOutcome(NdefReadOutcome.Ready)
+                } catch (_: SecurityException) {
+                    showNdefOutcome(NdefReadOutcome.Denied)
+                } catch (_: IllegalStateException) {
+                    showNdefOutcome(NdefReadOutcome.Canceled)
+                } catch (_: UnsupportedOperationException) {
+                    showNdefOutcome(NdefReadOutcome.ReaderUnavailable)
+                }
+            }
+        }
+        // Process an NFC launch only after reader state has been initialized,
+        // so the ready state cannot overwrite its typed result.
+        handleNdefIntent(intent)
+    }
+
+    override fun onPause() {
+        if (foregroundDispatchEnabled) {
+            nfcAdapter?.disableForegroundDispatch(this)
+            foregroundDispatchEnabled = false
+            if (ndefOutcome == NdefReadOutcome.Ready) showNdefOutcome(NdefReadOutcome.Canceled)
+        }
+        super.onPause()
+    }
+
+    private fun ndefDispatchPendingIntent(): PendingIntent {
+        val dispatch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val mutabilityFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_MUTABLE
+        } else {
+            0
+        }
+        return PendingIntent.getActivity(
+            this,
+            0,
+            dispatch,
+            PendingIntent.FLAG_UPDATE_CURRENT or mutabilityFlag,
+        )
+    }
+
+    private fun ndefIntentFilters(): Array<android.content.IntentFilter> = arrayOf(
+        android.content.IntentFilter(NfcAdapter.ACTION_NDEF_DISCOVERED).apply {
+            addDataScheme("id")
+        },
+    )
+
+    private fun handleNdefIntent(scanIntent: Intent) {
+        if (scanIntent.action != NfcAdapter.ACTION_NDEF_DISCOVERED) return
+        val messages = ndefMessages(scanIntent)
+        if (messages == null) {
+            showNdefOutcome(NdefReadOutcome.UnsupportedPayload(NdefUriDecoder.Rejection.NO_RECORD))
+            setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
+        val records = messages.records.map { record ->
+            NdefUriDecoder.Record(record.tnf, record.type, record.payload)
+        }
+        when (val decoded = NdefUriDecoder.decode(records)) {
+            is NdefUriDecoder.Candidate -> showNdefOutcome(validateNdefCandidate(decoded.uriText()))
+            is NdefUriDecoder.Rejected -> showNdefOutcome(NdefReadOutcome.UnsupportedPayload(decoded.reason()))
+        }
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    private fun validateNdefCandidate(candidate: String): NdefReadOutcome {
+        val native = bridge ?: return NdefReadOutcome.ParserUnavailable
+        return try {
+            native.nativeValidateIdUri(candidate)?.let(NdefReadOutcome::Validated)
+                ?: NdefReadOutcome.Malformed
+        } catch (_: UnsatisfiedLinkError) {
+            NdefReadOutcome.ParserUnavailable
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun ndefMessages(scanIntent: Intent): NdefMessage? {
+        val rawMessages = scanIntent.getParcelableArrayExtra(NfcAdapter.EXTRA_NDEF_MESSAGES) ?: return null
+        if (rawMessages.size != 1) return null
+        return rawMessages.single() as? NdefMessage
+    }
+
+    private fun showNdefOutcome(outcome: NdefReadOutcome) {
+        ndefOutcome = outcome
+        ndefStatusView?.text = when (outcome) {
+            is NdefReadOutcome.Candidate -> "NDEF ID candidate ready (not opened)"
+            is NdefReadOutcome.Validated -> "Valid ID URI candidate (not opened): ${outcome.canonicalUri}"
+            NdefReadOutcome.Malformed -> "Malformed ID URI candidate"
+            NdefReadOutcome.ParserUnavailable -> "ID URI parser unavailable; candidate not opened"
+            is NdefReadOutcome.UnsupportedPayload -> "Unsupported NDEF payload: ${outcome.reason.name}"
+            NdefReadOutcome.ReaderUnavailable -> "NFC reader unavailable"
+            NdefReadOutcome.Denied -> "NFC reader access denied"
+            NdefReadOutcome.Canceled -> "NFC scan canceled"
+            NdefReadOutcome.Offline -> "NFC reader offline"
+            NdefReadOutcome.Ready -> "Ready to scan one NDEF ID record"
         }
     }
 
@@ -165,10 +380,19 @@ class MainActivity : Activity() {
                     val state = snapshot.optString("status", "error")
                     when (state) {
                         "connected" -> {
-                            status.text = "Connected to live app"
+                            val notice = snapshot.optString("notice", "")
+                            status.text = if (notice.isBlank() || snapshot.isNull("notice")) {
+                                "Connected to live app"
+                            } else {
+                                "Connected to live app ($notice)"
+                            }
                             val view = snapshot.optJSONObject("view")
                             val text = view?.optString("data").orEmpty()
-                            surface.text = if (text.isBlank()) "Remote app returned an empty view." else text
+                            val shown = if (text.isBlank()) "Remote app returned an empty view." else text
+                            if (shown != surface.text.toString()) {
+                                surface.text = shown
+                                Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
+                            }
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         "error" -> {
@@ -214,5 +438,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         stopSession()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val LOG_TAG = "IdRemote"
     }
 }

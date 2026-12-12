@@ -1,13 +1,13 @@
 // Tests for per-run scratch worktrees (#11348).
 // Run: node --test bin/scratch-worktree.test.mjs
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { add, remove, runId, parseArgs, validatePrefix, blockingChanges, ScratchError } from './scratch-worktree.mjs';
+import { add, remove, runId, parseArgs, validatePrefix, blockingChanges, fetchRefspec, ScratchError } from './scratch-worktree.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'scratch-worktree.mjs');
 
@@ -197,4 +197,48 @@ test('the CLI prints JSON and exits with the refusal code', () => {
   const removed = run(['remove', '--path', created, '--token', token]);
   assert.equal(removed.status, 0, removed.stderr);
   assert.equal(JSON.parse(removed.stdout).removed, created);
+});
+
+test('fetch refspecs target a per-run private ref, never origin/main (#23373)', () => {
+  assert.equal(
+    fetchRefspec('main', '20261212T072400Z-deadbeef'),
+    '+refs/heads/main:refs/scratch-worktree/20261212T072400Z-deadbeef',
+  );
+  assert.equal(fetchRefspec('feature/x', 'id1'), '+refs/heads/feature/x:refs/scratch-worktree/id1');
+  assert.equal(fetchRefspec('HEAD', 'id1'), '+HEAD:refs/scratch-worktree/id1');
+});
+
+test('concurrent adds against one checkout all succeed on the fetched base (#23373)', async () => {
+  const { dir, seed, repo, root } = fixture();
+  // Advance origin so every add must fetch a new value — the exact shape
+  // that raced on refs/remotes/origin/main before the private-ref fetch.
+  fs.writeFileSync(path.join(seed, 'README'), 'newer\n');
+  sh(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'newer'], seed);
+  sh(['push', '-q', path.join(dir, 'origin.git'), 'main'], seed);
+  const stale = sh(['rev-parse', 'origin/main'], repo);
+  const run = () =>
+    new Promise((resolve) => {
+      const child = spawn(
+        process.execPath,
+        [script, 'add', '--repo', repo, '--prefix', 'creator', '--root', root],
+        { encoding: 'utf8' },
+      );
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk) => { stdout += chunk; });
+      child.stderr.on('data', (chunk) => { stderr += chunk; });
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+  const results = await Promise.all([run(), run(), run(), run()]);
+  const heads = new Set();
+  for (const result of results) {
+    assert.equal(result.status, 0, result.stderr);
+    const created = JSON.parse(result.stdout);
+    heads.add(created.head);
+    assert.ok(fs.existsSync(created.path), 'PATH-MISSING');
+  }
+  assert.deepEqual([...heads], [sh(['rev-parse', 'HEAD'], seed)], 'HEADS-MISMATCH');
+  // No shared remote-tracking ref was written, and no private ref leaked.
+  assert.equal(sh(['rev-parse', 'origin/main'], repo), stale, 'ORIGIN-MOVED');
+  assert.equal(sh(['for-each-ref', 'refs/scratch-worktree'], repo), '', 'PRIVATE-REF-LEAK');
 });

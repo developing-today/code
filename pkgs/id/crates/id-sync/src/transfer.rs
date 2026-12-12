@@ -20,8 +20,8 @@
 //!   already points at the same hash, the send reports
 //!   [`TransferReceipt::already_present`] without pushing anything.
 //! - Name conflicts refuse by default. Replacement must be explicit
-//!   (`replace`); the new file is staged and then copied onto the
-//!   destination name, and the copy preserves the replaced file under
+//!   (`replace`); a hash-bound server request registers the new content
+//!   directly and preserves the replaced file under
 //!   the file store's canonical `<name>.archive.<unix-ts>` archive name.
 //! - No new transport channel: bytes ride `BLOBS_ALPN`, control and
 //!   registration ride `/iroh-meta/3`, exactly like `id put` to a remote
@@ -35,15 +35,13 @@
 //! exists so the *ordinary* conflict — the name was taken long before the
 //! send started — is refused before any bytes move.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use anyhow::{Context, Result, bail};
 use iroh::{EndpointAddr, endpoint::Endpoint};
 use iroh_base::EndpointId;
 use iroh_blobs::{Hash, api::Store};
 
-use crate::meta_client::push_and_name;
 use crate::meta_client::{expect_ok, request_over};
+use crate::meta_client::{push_and_name, push_and_replace};
 use crate::protocol::META_ALPN;
 use crate::protocol::{MetaRequest, MetaResponse};
 
@@ -64,23 +62,6 @@ pub struct TransferReceipt {
     /// An existing, different file at `dest_name` was archived and replaced
     /// (only possible when the send opted into replacement).
     pub replaced: bool,
-}
-
-/// The staging name a replacement transfer registers on the destination
-/// before copying onto the real destination name. Copying onto an
-/// existing name is the file store's archive behaviour: the old file is
-/// preserved under `<name>.archive.<unix-ts>` and the copy lands
-/// atomically after it, so staging through a copy is what makes a
-/// replacement preserve the old file instead of overwriting it.
-pub fn staging_name_for(name: &str, unix_ts: u64) -> String {
-    format!("{name}.incoming.{unix_ts}")
-}
-
-fn now_unix() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
 }
 
 /// Copy `hash` from this node's `store` to the destination node at `dest`,
@@ -154,56 +135,12 @@ pub async fn send_file(
             .await
             .context("pushing the blob to the destination and registering its name")?;
     } else {
-        // Replacement: register the new file under a staging name first
-        // (same bytes-before-name ordering), then copy it onto the
-        // destination name. The copy archives the existing destination
-        // file under `<dest_name>.archive.<ts>` before landing, so the
-        // old content is preserved by the store's own archive behaviour;
-        // the staging name is deleted once the copy has landed.
-        let staging_name = staging_name_for(dest_name, now_unix());
-        push_and_name(store, endpoint, dest.clone(), &staging_name, hash)
+        // Bytes are confirmed before the server archives and installs this
+        // exact hash. No ordinary filename is borrowed as staging, and there
+        // is no cleanup that can delete another transfer's or user's file.
+        push_and_replace(store, endpoint, dest, dest_name, hash)
             .await
-            .context("pushing the blob to the destination and staging its name")?;
-
-        let meta_conn = id_core::connectivity::connect(endpoint, dest, META_ALPN)
-            .await
-            .context("connecting to the destination to land the replacement")?;
-        let copied = expect_ok(
-            request_over(
-                &meta_conn,
-                &MetaRequest::Copy {
-                    from: staging_name.clone(),
-                    to: dest_name.to_owned(),
-                },
-            )
-            .await?,
-        )?;
-        match copied {
-            MetaResponse::Copy { success: true } => {}
-            MetaResponse::Copy { success: false } => {
-                meta_conn.close(0u32.into(), b"done");
-                bail!("destination refused the replacement copy onto {dest_name:?}");
-            }
-            _ => bail!("unexpected response to the replacement copy"),
-        }
-        // The copy landed and the old file is archived; remove the
-        // staging name. A cleanup failure does not un-send the file, but
-        // it leaves a duplicate name behind, so it is reported as an
-        // error rather than hidden.
-        let cleaned = expect_ok(
-            request_over(
-                &meta_conn,
-                &MetaRequest::Delete {
-                    filename: staging_name.clone(),
-                },
-            )
-            .await?,
-        )?;
-        meta_conn.close(0u32.into(), b"done");
-        match cleaned {
-            MetaResponse::Delete { .. } => {}
-            _ => bail!("unexpected response removing the staging name"),
-        }
+            .context("pushing the blob and committing the hash-bound replacement")?;
     }
 
     Ok(TransferReceipt {

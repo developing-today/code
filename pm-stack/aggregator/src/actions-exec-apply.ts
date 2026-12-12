@@ -41,7 +41,7 @@
 import { createHmac } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { listAnswers, needsDrewAnswerHandle, type NeedsDrewQuestion } from "./needs-drew.ts";
+import { listAnswers, needsUserAnswerHandle, type NeedsUserQuestion } from "./needs-drew.ts";
 import { readBrokerToken } from "./queue.ts";
 import { resolveBwsSecret } from "./secrets.ts";
 
@@ -155,7 +155,7 @@ export function toHouseIso(atMs: number): string {
 /** Map a recorded answer to its approve boolean. Tier-2 offers
  *  deny/approve-now; tier-3 approve/deny. Unknown option shapes are
  *  not an approval — the caller records them `rejected`. */
-export function approveFromAnswer(question: NeedsDrewQuestion): boolean | null {
+export function approveFromAnswer(question: NeedsUserQuestion): boolean | null {
   const optionId = question.answer?.optionId?.trim().toLowerCase() ?? "";
   if (optionId === "approve" || optionId === "approve-now" || optionId === "yes") return true;
   if (optionId === "deny" || optionId === "no") return false;
@@ -168,7 +168,7 @@ export function approveFromAnswer(question: NeedsDrewQuestion): boolean | null {
  *  ledgerId, so one ledgerId yields at most one answer_id; a second
  *  answer for the same handle arrives under a different ledgerId
  *  (extension ordinal) and is superseded, never sent. */
-export function answerIdFor(question: NeedsDrewQuestion): string | null {
+export function answerIdFor(question: NeedsUserQuestion): string | null {
   if (!question.answer) return null;
   return `${question.ledgerId}@${question.answer.at}`;
 }
@@ -270,7 +270,7 @@ export interface ApplierDeps {
   brokerTokenFile: string;
   keyName?: string;
   now?: () => number;
-  listAnswersFn?: (file: string) => Promise<NeedsDrewQuestion[]>;
+  listAnswersFn?: (file: string) => Promise<NeedsUserQuestion[]>;
   readTokenFn?: (file: string) => Promise<string | null>;
   resolveKeyFn?: (name: string) => Promise<string | null>;
   decideFn?: DecideFn;
@@ -375,7 +375,7 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
     alertsPending: 0,
   };
   const answers = await (deps.listAnswersFn ?? listAnswers)(deps.needsDrewFile);
-  const brokered = answers.filter((q) => needsDrewAnswerHandle(q) !== null);
+  const brokered = answers.filter((q) => needsUserAnswerHandle(q) !== null);
   result.checked = brokered.length;
   if (brokered.length === 0) return result;
 
@@ -435,7 +435,7 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
   const pending: ApplyRecord[] = [];
   const alertAttempted = new Set<string>();
   for (const q of brokered) {
-    const handle = needsDrewAnswerHandle(q);
+    const handle = needsUserAnswerHandle(q);
     if (!handle) continue;
     const answerId = answerIdFor(q);
     if (!answerId) continue;

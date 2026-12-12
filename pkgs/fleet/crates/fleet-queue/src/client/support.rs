@@ -202,6 +202,7 @@ Run `repo-queue <verb> --help` for flags:\n\
   checkpoint <task-id> [--worker <id>] [--lane <id>] --stage <s> [--progress <p>] [--progress-file <f>]\n\
   reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\
   resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\
+  manual-only-update <task-id> [--set | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\
   park <task-id> [--worker <id>] [--lane <id>] --reason <text> [--delay-seconds <n>] [--not-before <ts>] [--progress <p>] [--progress-file <f>] [--ready-condition <c>] [--execution <id>] [--required-budget-minutes <n>] [--hands <kind> --action <text>]\n\
   wake <task-id> [--worker <id>] [--reason <text>]\n\
   block <task-id> [--worker <id>] [--lane <id>] --reason-class <c> --blocker <b> [--progress <p>] [--progress-file <f>] [--ledger-id <id>] [--question <text>] [--context <text>] [--options-json <json>] [--links-json <json>] [--blocked-by-pr <n>] [--blocked-by-issue <n>] [--blocked-by-task <id>] [--blocked-by-ci <ref>] [--dep-recheck-seconds <n>] [--dep-max-ttl-seconds <n>] [--hands <kind> --action <text>]\n\
@@ -251,7 +252,7 @@ pub(crate) fn usage(verb: &str) -> &'static str {
             "usage: repo-queue staleness [--queue <name>] [--older-than-seconds <n>] [--lease-cap-seconds <n>] [--limit <n>]\n\nThe stewardship staleness read: one broker query returns actionable tasks whose last task_history transition is older than --older-than-seconds (default 86400), oldest first, plus claimed tasks whose lease expires within --lease-cap-seconds (default 900). Tasks with no history row fall back to their updated_at and report a null last_history_id."
         }
         "lane-share" => {
-            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and the below-floor alert fire dates. --out also writes the document to a file."
+            "usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--out <path>]\n\nThe daily lane-share measurement (#1657): reads the broker's terminal-task lane rows for an inclusive date range (default: --days 8 ending today, UTC), tallies them per day and per queue, and prints the lane-share.json document — rolling 7-day executed share (opencode / (opencode + direct)), exclusions and fallbacks broken out by reason, and below-floor alert dates with the rolling share and miss breakdown attached. --out also writes the document to a file."
         }
         "needs-user" => {
             "usage: repo-queue needs-user [--queue <name>] [--state <s>] [--limit <n>]\n\nThe stewardship needs-user read: blocked/parked tasks carrying a question metadata entry, oldest last transition first, with the question object and a blocked-by count read from the blocked_deps cache (superseded by task_deps counts when Q6 lands)."
@@ -275,7 +276,7 @@ pub(crate) fn usage(verb: &str) -> &'static str {
             "usage: repo-queue checkpoint <task-id> [--worker <id>] [--lane <id>] --stage <s> [--progress <p>] [--progress-file <f>]\n\nRecords a progress checkpoint."
         }
         "reprioritize" => {
-            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (one of 10, 20, 30, 40, 50, 70, 90) and synchronizes its linked issue category."
+            "usage: repo-queue reprioritize <task-id> <priority> [--worker <id>] [--reason <text>]\n\nChanges a live task priority (an integer 1-999, #19177) and synchronizes its linked issue category."
         }
         "resume-update" => {
             "usage: repo-queue resume-update <task-id> [--session <id> | --clear] [--worker <id>] [--bound-session <id>] [--operator] [--reason <text>]\n\nSets, replaces, or clears a live task's resume hint (resume_session_id, #9178 §1). Only the task creator, its bound worker/session, or an operator action with a reason may change it; every change is audit-logged."
@@ -1336,6 +1337,23 @@ pub(super) fn resolve_opencode_base_url(
         }
     }
     "http://127.0.0.1:13420".to_string()
+}
+
+/// Claim identity precedence (#16904): an explicit flag wins unchanged;
+/// otherwise use the first nonblank session exported by the launcher.
+/// Pure so tests never mutate the process environment.
+pub(super) fn resolve_claim_session_id<'a>(
+    explicit: Option<&'a str>,
+    fleet: Option<&'a str>,
+    opencode: Option<&'a str>,
+) -> Option<&'a str> {
+    explicit.or_else(|| {
+        [fleet, opencode]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|id| !id.is_empty())
+    })
 }
 
 /// OpenCode credential file for the claim-stamp lookup (#9409),

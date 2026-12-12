@@ -81,12 +81,51 @@ export type DraftSyncDecision = "none" | "sync" | "conflict";
  * `sync` only when the draft's base version is still current; a
  * missing current hash can never prove that, so it conflicts.
  */
-export function draftSyncDecision(
-  draft: DraftRecord | null,
-  currentHash: string | undefined,
-): DraftSyncDecision {
+export function draftSyncDecision(draft: DraftRecord | null, currentHash: string | undefined): DraftSyncDecision {
   if (draft === null) return "none";
   return draft.baseHash === currentHash ? "sync" : "conflict";
+}
+
+export interface RestoreDraftUiOptions {
+  store: Pick<DraftStore, "loadDraft">;
+  filename: string;
+  currentHash: string | undefined;
+  saveBtn: HTMLButtonElement | null;
+  editorContainer?: HTMLElement | null;
+  onDirty?: (draft: DraftRecord) => void;
+}
+
+export interface RestoreDraftUiResult {
+  decision: DraftSyncDecision;
+  restored: boolean;
+  draft: DraftRecord | null;
+}
+
+/**
+ * Restore a saved offline draft on editor reopen (#17070).
+ *
+ * When a persisted draft matches the server document (`baseHash === currentHash`),
+ * explicitly enables `#save-btn` (clearing both `.disabled` and the HTML `disabled`
+ * attribute) and marks dirty state so the user can immediately save the restored
+ * draft without making another edit first.
+ */
+export async function restoreOfflineDraftState(options: RestoreDraftUiOptions): Promise<RestoreDraftUiResult> {
+  const draft = await options.store.loadDraft(options.filename);
+  const decision = draftSyncDecision(draft, options.currentHash);
+  if (decision !== "sync" || draft === null) {
+    return { decision, restored: false, draft };
+  }
+  if (options.saveBtn) {
+    options.saveBtn.disabled = false;
+    options.saveBtn.removeAttribute("disabled");
+    options.saveBtn.textContent = "save •";
+  }
+  if (options.editorContainer) {
+    options.editorContainer.dataset.dirty = "true";
+    options.editorContainer.dataset.draftRestored = "true";
+  }
+  options.onDirty?.(draft);
+  return { decision, restored: true, draft };
 }
 
 export class DraftStore {
@@ -140,8 +179,6 @@ export class DraftStore {
 
   /** Drop the draft for `name` (a successful save or sync consumed it). */
   async clearDraft(name: string, now = Date.now()): Promise<void> {
-    await this.port.commitBatch(this.opId("clear", name, now), [
-      { namespace: DRAFT_NAMESPACE, id: name, value: null },
-    ]);
+    await this.port.commitBatch(this.opId("clear", name, now), [{ namespace: DRAFT_NAMESPACE, id: name, value: null }]);
   }
 }

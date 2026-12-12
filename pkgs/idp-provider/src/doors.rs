@@ -29,9 +29,7 @@
 //!   relying party. Every outcome — redirect, denial, link — is
 //!   audited; a failed audit write fails the attempt closed.
 
-use crate::flow::{
-    AuthorizeParams, FlowState, denied, err_json, issue_code, validate_authorize_request,
-};
+use crate::flow::{AuthorizeParams, FlowState, denied, err_json, validate_authorize_request};
 use crate::registry::{now_unix, random_b64url, url_encode};
 use crate::upstream::{
     DoorRuntime, exchange_upstream_code, fetch_github_user, fetch_github_verified_email,
@@ -51,16 +49,30 @@ pub const PENDING_TTL_SECS: i64 = 300;
 /// the user is at the upstream door.
 #[derive(Clone)]
 pub struct PendingDoor {
-    pub client_id: String,
-    pub redirect_uri: String,
-    pub code_challenge: String,
-    pub nonce: Option<String>,
-    pub scope: String,
-    pub rp_state: Option<String>,
+    pub continuation: DoorContinuation,
     pub door: String,
     pub upstream_nonce: Option<String>,
     pub pkce_verifier: Option<String>,
+    /// A parked first factor this door login is the second step of
+    /// (#13974), carried from the start link.
+    pub factor_pending: Option<String>,
     pub expires_at: i64,
+}
+
+/// Only server-validated protocol state crosses the upstream round trip.
+#[derive(Clone)]
+pub enum DoorContinuation {
+    Oidc(crate::factors::Continuation),
+    Saml(crate::saml::sso::PendingRequest),
+}
+
+impl DoorContinuation {
+    fn client_id(&self) -> &str {
+        match self {
+            Self::Oidc(request) => &request.client_id,
+            Self::Saml(request) => request.entity_id(),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -128,6 +140,92 @@ pub async fn door_start(
         );
     }
 
+    start_upstream(
+        flow,
+        door,
+        &name,
+        DoorContinuation::Oidc(crate::factors::Continuation {
+            client_id: valid.client_id,
+            redirect_uri: valid.redirect_uri,
+            code_challenge: valid.code_challenge,
+            nonce: p.nonce,
+            scope: valid.scope,
+            rp_state: p.state,
+        }),
+        p.factor_pending,
+        now_unix() + PENDING_TTL_SECS,
+    )
+}
+
+#[derive(Default, Deserialize)]
+pub struct SamlStartParams {
+    handle: Option<String>,
+}
+
+/// The browser selects only a door and an opaque handle, never assertion fields.
+pub async fn saml_door_start(
+    State(st): State<crate::AppState>,
+    Path(name): Path<String>,
+    Query(params): Query<SamlStartParams>,
+) -> Response {
+    let (Some(flow), Some(_)) = (&st.flow, &st.saml_metadata) else {
+        return err_json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "server_error",
+            "SAML SSO is not configured",
+        );
+    };
+    // Do not burn the local request merely for selecting a disabled/unknown door.
+    let Some(door) = find_door(flow, &name).filter(|door| door.enabled()) else {
+        return denied(
+            flow,
+            &endpoint(&name),
+            "door_not_configured",
+            "",
+            "",
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "door unavailable",
+        );
+    };
+    let request = match st
+        .saml_runtime
+        .consume(params.handle.as_deref().unwrap_or(""))
+    {
+        Ok(request) => request,
+        Err(reason) => {
+            return denied(
+                flow,
+                &endpoint(&name),
+                reason,
+                "",
+                "",
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                reason,
+            );
+        }
+    };
+    let expires_at = request.expires_at().min(now_unix() + PENDING_TTL_SECS);
+    start_upstream(
+        flow,
+        door,
+        &name,
+        DoorContinuation::Saml(request),
+        None,
+        expires_at,
+    )
+}
+
+fn start_upstream(
+    flow: &FlowState,
+    door: &DoorRuntime,
+    name: &str,
+    continuation: DoorContinuation,
+    factor_pending: Option<String>,
+    expires_at: i64,
+) -> Response {
+    let client_id = continuation.client_id().to_string();
     let handle = random_b64url(32);
     let is_oidc = door.config.kind == "oidc";
     let upstream_nonce = if is_oidc {
@@ -141,16 +239,12 @@ pub async fn door_start(
         None
     };
     let pending = PendingDoor {
-        client_id: valid.client_id.clone(),
-        redirect_uri: valid.redirect_uri.clone(),
-        code_challenge: valid.code_challenge.clone(),
-        nonce: p.nonce.clone(),
-        scope: valid.scope.clone(),
-        rp_state: p.state.clone(),
-        door: name.clone(),
+        continuation,
+        door: name.to_string(),
         upstream_nonce: upstream_nonce.clone(),
         pkce_verifier: pkce_verifier.clone(),
-        expires_at: now_unix() + PENDING_TTL_SECS,
+        factor_pending,
+        expires_at,
     };
     match flow.pending_doors.lock() {
         Ok(mut map) => {
@@ -240,33 +334,6 @@ pub async fn door_callback(
             );
         }
     };
-    let door = match find_door(flow, &name) {
-        Some(d) => d.clone(),
-        None => {
-            return denied(
-                flow,
-                &endpoint(&name),
-                "unknown_door",
-                "",
-                "",
-                StatusCode::NOT_FOUND,
-                "invalid_request",
-                "unknown door",
-            );
-        }
-    };
-    if cb.error.is_some() {
-        return denied(
-            flow,
-            &endpoint(&name),
-            "upstream_error",
-            "",
-            "",
-            StatusCode::BAD_REQUEST,
-            "access_denied",
-            "the upstream door returned an error",
-        );
-    }
     // Consume the pending request: single-use, whether the login
     // then succeeds or fails.
     let handle = cb.state.clone().unwrap_or_default();
@@ -298,7 +365,35 @@ pub async fn door_callback(
             );
         }
     };
-    let client_id = pending.client_id.clone();
+    let Some(door) = find_door(flow, &name).cloned() else {
+        return denied(
+            flow,
+            &endpoint(&name),
+            "unknown_door",
+            "",
+            "",
+            StatusCode::NOT_FOUND,
+            "invalid_request",
+            "unknown door",
+        );
+    };
+    let client_id = pending.continuation.client_id().to_string();
+    if !door.enabled() || cb.error.is_some() {
+        return denied(
+            flow,
+            &endpoint(&name),
+            if !door.enabled() {
+                "door_not_configured"
+            } else {
+                "upstream_error"
+            },
+            &client_id,
+            "",
+            StatusCode::BAD_REQUEST,
+            "access_denied",
+            "upstream door unavailable or denied",
+        );
+    }
     let code = cb.code.clone().unwrap_or_default();
     if code.is_empty() {
         return denied(
@@ -442,6 +537,19 @@ pub async fn door_callback(
         }
     };
     let identity_key = format!("{}:{}", door.identity_provider(), subject);
+    // Network operations above do not extend either protocol's original TTL.
+    if pending.expires_at < now_unix() {
+        return denied(
+            flow,
+            &endpoint(&name),
+            "unknown_or_expired_state",
+            &client_id,
+            &identity_key,
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "door state expired",
+        );
+    }
 
     // Store-first for known identities (#16749): the link state is
     // read once, up front. When the store already has a row for this
@@ -592,33 +700,50 @@ pub async fn door_callback(
         }
     };
 
-    // Success: mint one of our own codes, bound to the relying
-    // party's original request and to the resolved account, and
-    // hand the user back.
-    let code = match issue_code(
-        flow,
-        &pending.client_id,
-        &pending.redirect_uri,
-        &pending.code_challenge,
-        &account_id,
-        &identity_key,
-        pending.nonce.as_deref(),
-        &pending.scope,
-        &endpoint(&name),
-    ) {
-        Ok(c) => c,
-        Err(resp) => return resp,
-    };
-    let mut location = format!("{}?code={code}", pending.redirect_uri);
-    if let Some(state) = &pending.rp_state {
-        location.push_str(&format!("&state={state}"));
+    // Door login verified: the factor goes through the two-factor
+    // gate (#13974), which mints our code — bound to the relying
+    // party's original request and the resolved account — and the
+    // account session once the account's policy is satisfied.
+    if pending.expires_at < now_unix() {
+        return denied(
+            flow,
+            &endpoint(&name),
+            "unknown_or_expired_state",
+            &client_id,
+            &identity_key,
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "door state expired",
+        );
     }
-    // A completed login with an active identity also establishes
-    // an account-management session (#16655), carried back on the
-    // redirect as a cookie scoped to the account surface.
-    let response = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
-    crate::flow::with_session_cookie(
-        response,
-        flow.establish_session_cookie(&identity_key, &account_id),
-    )
+    match pending.continuation {
+        DoorContinuation::Oidc(continuation) => crate::factors::complete_sign_in(
+            flow,
+            crate::factors::SignIn {
+                continuation,
+                account_id: &account_id,
+                factor: crate::factors::Factor::provider(&name, &subject),
+                identity_key: &identity_key,
+                audit_endpoint: &endpoint(&name),
+                factor_pending: pending.factor_pending.as_deref(),
+            },
+        ),
+        DoorContinuation::Saml(request) => {
+            let Some(signer) = &st.saml_metadata else {
+                return err_json(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "server_error",
+                    "SAML SSO is not configured",
+                );
+            };
+            crate::saml::sso::complete_upstream(
+                flow,
+                signer,
+                request,
+                &account_id,
+                &identity_key,
+                &name,
+            )
+        }
+    }
 }

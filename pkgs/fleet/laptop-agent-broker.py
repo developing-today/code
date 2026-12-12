@@ -7,8 +7,9 @@ The cold cost is the tunnel CONNECT through the DERP hairpin (measured
 Python client startup is ~25 ms — not the problem. So: this broker holds
 a small pool of keep-alive HTTP connections (each over its own CONNECT
 tunnel) and serves the CLI over a Unix socket, exactly like SSH's
-ControlMaster/ControlPersist pattern. The client auto-starts it when the
-socket is missing; it exits after an idle hour.
+ControlMaster/ControlPersist pattern. The ensure paths own its lifecycle
+(teaching the client to auto-start one is what let two implementations
+fight, code#21932); it exits after an idle hour.
 
 Protocol (length-prefixed JSON both ways):
   request  {"method", "path", "body", "port"?, "token_file"?}
@@ -20,7 +21,8 @@ are set per request from the caller's remaining deadline (header
 times out or errors is CLOSED, never returned to the pool — one
 wedged tunnel cannot park or poison later callers. The broker writes
 its pid to broker.pid so a client whose deadline fired while parked
-on the broker socket can restart it for a clean pool.
+on the owning ensure paths can restart it for a clean pool; the client
+never signals a process through this shared pidfile.
 
 `port` (default 4799, the laptop-agent) selects the laptop service —
 the session proxy is the single entry point for all of them

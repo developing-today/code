@@ -233,6 +233,32 @@ test("all candidates stale: store-stale failure document, no sessions, exit 4", 
   assert.match(doc.detail, /may have moved/);
 });
 
+test("zero-session v2 store: store-stale failure document stating no recorded activity, exit 4", async () => {
+  const { home, outDir } = await fakeHome();
+  await makeStore(defaultDb(home), { sessions: [] });
+  const { exitCode, doc } = await run({ home, now: NOW, argv: ["--out-dir", outDir] });
+  assert.equal(exitCode, 4);
+  assert.equal(doc.status, "store-stale");
+  assert.equal(doc.sessions, undefined);
+  assert.match(doc.detail, /no recorded activity/);
+  assert.match(doc.detail, /may have moved/);
+  assert.doesNotMatch(doc.detail, /Invalid time value/);
+});
+
+test("mixed zero-session and stale-with-rows stores: stale detail reports the real newest timestamp", async () => {
+  const { home, outDir } = await fakeHome();
+  await makeStore(defaultDb(home), { sessions: [] });
+  const staleUpdated = NOW - 30 * 24 * HOUR;
+  await makeStore(chamberDb(home), {
+    sessions: [{ id: "ses_stale", updated: staleUpdated, created: NOW - 31 * 24 * HOUR }],
+  });
+  const { exitCode, doc } = await run({ home, now: NOW, argv: ["--out-dir", outDir] });
+  assert.equal(exitCode, 4);
+  assert.equal(doc.status, "store-stale");
+  assert.match(doc.detail, new RegExp(new Date(staleUpdated).toISOString().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(doc.detail, /no recorded activity/);
+});
+
 test("no candidate exists: store-missing failure document, exit 3", async () => {
   const { home, outDir } = await fakeHome();
   const { exitCode, doc } = await run({ home, now: NOW, argv: ["--out-dir", outDir] });

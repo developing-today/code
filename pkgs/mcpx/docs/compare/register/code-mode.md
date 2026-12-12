@@ -19,7 +19,7 @@ the opencode plugin's `mcpx_exec`, pools, credentials) are referred to by that r
 `v1`/`v2` are opencode 1.18.31/2.0.3, `CF` is Cloudflare, and lootbox is the deployed build unless a row says "fork"
 (CODE-01).
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID      | Difference                                                             | Labels                                                              | Where it exists                                                                           | mcpx @ 05c78b2                                                                                                                                                                 | Value          | Effort | Risk |
 | ------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- | ------ | ---- |

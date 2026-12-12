@@ -28,13 +28,12 @@ use anyhow::{Result, anyhow, bail};
 use p2panda_core::Hash;
 
 use super::{LocalEvents, now_ms};
-use crate::event_store::Ingest;
 use id_core::id_shape::ContentId;
 use id_store::chain::{ChainExt, sign};
 use id_store::talk_page::{PostDraft, TALK_POST_KIND, TalkPost};
 
 /// The refusal for an object this node cannot see, whether or not it exists.
-const NOT_VISIBLE: &str = "the object is not visible to this node";
+pub const NOT_VISIBLE: &str = "the object is not visible to this node";
 
 /// One post on an object's talk page, as this node reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,80 +157,79 @@ impl LocalEvents {
             Some(group) => Some(self.read_store(|store| store.roster(&group))?),
             None => None,
         };
-        // One read lock for the walk, so the events and their bodies come from one snapshot.
-        let carried = self.read_store(|store| {
+        let carried = self.carried_talk(|carried| carried == group)?;
+        Ok(talk_entries(object, group, roster.as_deref(), &carried))
+    }
+
+    /// The talk posts on each of `notes` that this node may see, for the navigation graph.
+    /// A note whose talk page this node cannot see contributes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the store cannot be read.
+    pub(super) fn talk_posts_on_notes(
+        &self,
+        notes: &std::collections::BTreeSet<Hash>,
+    ) -> Result<Vec<id_store::note_navigation::TalkPostRef>> {
+        let mut pages = Vec::new();
+        for &note in notes {
+            if let Ok(group) = self.visible_object(note) {
+                pages.push((note, group));
+            }
+        }
+        if pages.is_empty() {
+            return Ok(Vec::new());
+        }
+        // One walk of the store for every page, so the posts come from one snapshot.
+        let carried = self.carried_talk(|_| true)?;
+        let mut rosters = HashMap::new();
+        let mut posts = Vec::new();
+        for (note, group) in pages {
+            let roster = match group {
+                Some(group) => {
+                    if let std::collections::hash_map::Entry::Vacant(entry) = rosters.entry(group) {
+                        entry.insert(self.read_store(|store| store.roster(&group))?);
+                    }
+                    rosters.get(&group).map(Vec::as_slice)
+                }
+                None => None,
+            };
+            posts.extend(
+                talk_entries(note, group, roster, &carried)
+                    .into_iter()
+                    .map(|entry| id_store::note_navigation::TalkPostRef {
+                        event: entry.event,
+                        note,
+                        post_id: entry.post_id,
+                        parent: entry.post.parent_post_id(),
+                        author: *entry.post.author(),
+                    }),
+            );
+        }
+        Ok(posts)
+    }
+
+    /// Every applied talk event whose group `keep` admits, with its group, signer and body,
+    /// read under one lock.
+    fn carried_talk(&self, keep: impl Fn(Option<Hash>) -> bool) -> Result<Vec<CarriedTalk>> {
+        self.read_store(|store| {
             let mut found = Vec::new();
             for (author, _) in store.chains()? {
                 for event in store.applied_events(&author, None, None, usize::MAX)? {
                     let ext = &event.header.extensions;
-                    if ext.kind == TALK_POST_KIND && ext.group == group {
+                    if ext.kind == TALK_POST_KIND && keep(ext.group) {
                         let body = store.stored_body(&event.id)?;
-                        found.push((event, body));
+                        found.push(CarriedTalk {
+                            event: event.id,
+                            group: ext.group,
+                            signer: *event.header.verifying_key.as_bytes(),
+                            body,
+                        });
                     }
                 }
             }
             Ok(found)
-        })?;
-
-        let mut entries = Vec::new();
-        for (event, body) in carried {
-            // A post whose body never arrived, or does not verify, is not on the page.
-            let Some(post) = body.and_then(|body| TalkPost::from_canonical_bytes(&body).ok())
-            else {
-                continue;
-            };
-            let signer = *event.header.verifying_key.as_bytes();
-            if post.object_id() != object.as_bytes() || *post.author() != signer {
-                continue;
-            }
-            if roster
-                .as_ref()
-                .is_some_and(|roster| !roster.contains(&signer))
-            {
-                continue;
-            }
-            let Ok(post_id) = post.post_id() else {
-                continue;
-            };
-            entries.push(TalkEntry {
-                event: event.id,
-                post_id,
-                post,
-                superseded_by: None,
-            });
-        }
-        entries.sort_by(|a, b| {
-            (a.post.authored_at(), a.event.as_bytes())
-                .cmp(&(b.post.authored_at(), b.event.as_bytes()))
-        });
-        // The same signed post carried twice is one post: the first carrier in page order stands.
-        let mut seen = std::collections::HashSet::new();
-        entries.retain(|entry| seen.insert(entry.post_id));
-
-        // A valid supersede marks the earlier post. When several posts supersede one, the
-        // last in page order is the one a display shows in its place.
-        let index: HashMap<ContentId, usize> = entries
-            .iter()
-            .enumerate()
-            .map(|(at, entry)| (entry.post_id, at))
-            .collect();
-        for later in 0..entries.len() {
-            let Some(earlier) = entries[later]
-                .post
-                .supersedes()
-                .and_then(|id| index.get(&id).copied())
-            else {
-                continue;
-            };
-            if entries[later]
-                .post
-                .check_supersedes(&entries[earlier].post)
-                .is_ok()
-            {
-                entries[earlier].superseded_by = Some(entries[later].post_id);
-            }
-        }
-        Ok(entries)
+        })
     }
 
     /// Signs one talk event carrying `body` with the node's key, after a bounded frontier of
@@ -258,11 +256,84 @@ impl LocalEvents {
             thread: None,
         };
         let event = sign(&self.key, chain.next_seq, chain.head, Some(body), ext)?;
-        match self.store.ingest(&event.bytes, Some(body), now_ms())? {
-            Ingest::Accepted { id, .. } => Ok(id),
-            refused => bail!("the store did not apply the {TALK_POST_KIND} event: {refused:?}"),
+        self.admit_local_event(&event, Some(body))
+    }
+}
+
+/// One applied talk event, as read from the store.
+struct CarriedTalk {
+    event: Hash,
+    group: Option<Hash>,
+    signer: [u8; 32],
+    body: Option<Vec<u8>>,
+}
+
+/// Every valid post on `object` among the `carried` talk events of `group` (or of no
+/// group), deduplicated by post ID and marked with what supersedes it. `roster` is the
+/// group's roster when there is a group.
+fn talk_entries(
+    object: Hash,
+    group: Option<Hash>,
+    roster: Option<&[[u8; 32]]>,
+    carried: &[CarriedTalk],
+) -> Vec<TalkEntry> {
+    let mut entries = Vec::new();
+    for carried in carried.iter().filter(|carried| carried.group == group) {
+        // A post whose body never arrived, or does not verify, is not on the page.
+        let Some(post) = carried
+            .body
+            .as_deref()
+            .and_then(|body| TalkPost::from_canonical_bytes(body).ok())
+        else {
+            continue;
+        };
+        if post.object_id() != object.as_bytes() || *post.author() != carried.signer {
+            continue;
+        }
+        if roster.is_some_and(|roster| !roster.contains(&carried.signer)) {
+            continue;
+        }
+        let Ok(post_id) = post.post_id() else {
+            continue;
+        };
+        entries.push(TalkEntry {
+            event: carried.event,
+            post_id,
+            post,
+            superseded_by: None,
+        });
+    }
+    entries.sort_by(|a, b| {
+        (a.post.authored_at(), a.event.as_bytes()).cmp(&(b.post.authored_at(), b.event.as_bytes()))
+    });
+    // The same signed post carried twice is one post: the first carrier in page order stands.
+    let mut seen = std::collections::HashSet::new();
+    entries.retain(|entry| seen.insert(entry.post_id));
+
+    // A valid supersede marks the earlier post. When several posts supersede one, the
+    // last in page order is the one a display shows in its place.
+    let index: HashMap<ContentId, usize> = entries
+        .iter()
+        .enumerate()
+        .map(|(at, entry)| (entry.post_id, at))
+        .collect();
+    for later in 0..entries.len() {
+        let Some(earlier) = entries[later]
+            .post
+            .supersedes()
+            .and_then(|id| index.get(&id).copied())
+        else {
+            continue;
+        };
+        if entries[later]
+            .post
+            .check_supersedes(&entries[earlier].post)
+            .is_ok()
+        {
+            entries[earlier].superseded_by = Some(entries[later].post_id);
         }
     }
+    entries
 }
 
 #[cfg(test)]

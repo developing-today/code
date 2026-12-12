@@ -246,6 +246,40 @@ fn encoder_applies_the_decoders_depth_limit() {
 }
 
 #[test]
+fn non_text_record_keys_reject_whatever_the_spec() {
+    // #21556: an integer-keyed entry can never be matched against a
+    // critical-field name, so it rejects instead of being skipped,
+    // both when the spec names critical fields and when it names none.
+    let record = Value::Map(vec![
+        (Value::UInt(0), text("hidden")),
+        (text("subject"), text("content:abc")),
+    ]);
+    let with_critical = RecordSpec {
+        known_fields: &["subject"],
+        critical_fields: &["subject", "future_proof"],
+    };
+    let without_critical = RecordSpec {
+        known_fields: &["subject"],
+        critical_fields: &[],
+    };
+    for spec in [&with_critical, &without_critical] {
+        assert_eq!(
+            validate_record(&record, spec).unwrap_err(),
+            CborError::NonTextRecordKey
+        );
+    }
+    let negative = Value::Map(vec![(Value::Int(-1), text("hidden"))]);
+    assert_eq!(
+        validate_record(&negative, &without_critical).unwrap_err(),
+        CborError::NonTextRecordKey
+    );
+    // The same record round-trips through the canonical codec: the
+    // codec admits integer map keys, only the record reader refuses.
+    let bytes = encode_canonical(&record).unwrap();
+    assert_eq!(decode_canonical(&bytes).unwrap(), record);
+}
+
+#[test]
 fn unknown_critical_fields_reject_and_others_tolerate() {
     let record = Value::Map(vec![
         (text("subject"), text("content:abc")),

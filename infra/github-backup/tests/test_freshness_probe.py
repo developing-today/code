@@ -10,6 +10,7 @@ issue is created/updated/closed exactly once per state change.
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -73,6 +74,75 @@ class HeadPairTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("a", result["detail"])
         self.assertIn("b", result["detail"])
+
+
+class MirrorPairTests(unittest.TestCase):
+    """#18167 oracle: a mirror head outside the source history is
+    diverged; a mirror head inside it but unequal is merely stale."""
+
+    def test_all_match(self):
+        result = freshness_probe.judge_mirror_pairs([("a", "abc", "abc", False)])
+        self.assertTrue(result["ok"])
+
+    def test_foreign_head_is_diverged_not_stale(self):
+        result = freshness_probe.judge_mirror_pairs([("a", "abc", "xyz", True)])
+        self.assertFalse(result["ok"])
+        self.assertIn("diverged", result["detail"])
+        self.assertIn("xyz", result["detail"])
+
+    def test_in_source_drift_is_stale_not_diverged(self):
+        result = freshness_probe.judge_mirror_pairs([("a", "abc", "xyz", False)])
+        self.assertFalse(result["ok"])
+        self.assertNotIn("diverged", result["detail"])
+        self.assertIn("head xyz != expected abc", result["detail"])
+
+    def test_head_in_source_against_real_mirror(self):
+        with tempfile.TemporaryDirectory() as root:
+            mirror = os.path.join(root, "mirror.git")
+            work = os.path.join(root, "work")
+            subprocess.run(
+                ["git", "init", "-b", "main", "--bare", mirror],
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "init", "-b", "main", work], check=True, capture_output=True
+            )
+            subprocess.run(
+                ["git", "-C", work, "config", "user.name", "Test"],
+                check=True,
+                capture_output=True,
+            )
+            subprocess.run(
+                ["git", "-C", work, "config", "user.email", "test@example.invalid"],
+                check=True,
+                capture_output=True,
+            )
+            with open(os.path.join(work, "README.md"), "w", encoding="utf-8") as f:
+                f.write("source commit\n")
+            subprocess.run(
+                ["git", "-C", work, "add", "README.md"], check=True, capture_output=True
+            )
+            subprocess.run(
+                ["git", "-C", work, "commit", "-m", "source"],
+                check=True,
+                capture_output=True,
+            )
+            source_head = subprocess.run(
+                ["git", "-C", work, "rev-parse", "HEAD"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+            subprocess.run(
+                ["git", "-C", work, "push", mirror, "main"],
+                check=True,
+                capture_output=True,
+            )
+            self.assertTrue(freshness_probe._head_in_source(mirror, source_head))
+            # A well-formed sha the source never had is foreign.
+            self.assertFalse(freshness_probe._head_in_source(mirror, "f" * 40))
+            self.assertFalse(freshness_probe._head_in_source(mirror, None))
 
 
 class BundleHeadTests(unittest.TestCase):
@@ -271,7 +341,11 @@ class MainFlowTests(unittest.TestCase):
             with (
                 mock.patch.object(freshness_probe, "fetch_d1_meta", return_value=meta),
                 mock.patch.object(
-                    freshness_probe, "fetch_mirror_pairs", return_value=pairs
+                    freshness_probe,
+                    "fetch_mirror_pairs",
+                    return_value=[
+                        (repo, local, remote, False) for repo, local, remote in pairs
+                    ],
                 ),
                 mock.patch.object(
                     freshness_probe, "fetch_r2_pairs", return_value=pairs
@@ -301,7 +375,11 @@ class MainFlowTests(unittest.TestCase):
             with (
                 mock.patch.object(freshness_probe, "fetch_d1_meta", return_value=meta),
                 mock.patch.object(
-                    freshness_probe, "fetch_mirror_pairs", return_value=pairs
+                    freshness_probe,
+                    "fetch_mirror_pairs",
+                    return_value=[
+                        (repo, local, remote, False) for repo, local, remote in pairs
+                    ],
                 ),
                 mock.patch.object(
                     freshness_probe, "fetch_r2_pairs", return_value=pairs

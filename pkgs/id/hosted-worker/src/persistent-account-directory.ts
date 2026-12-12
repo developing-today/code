@@ -31,6 +31,13 @@ export interface HostedDirectoryDatabase {
   prepare(query: string): HostedDirectoryStatement;
 }
 
+/** The front door reads only the migration gate. Account and binding
+ * identity remain owned by TENANCY_DB; this projection cannot supply either. */
+export type HostedRoutingMetadata = Pick<
+  HostedAccountRecord,
+  "jurisdiction" | "jurisdictionPending" | "migrationId" | "phase" | "routingEpoch"
+>;
+
 /** A coordinator's hold on one account's migration (#3404). */
 export interface MigrationLease {
   owner: string;
@@ -134,6 +141,33 @@ function fromRow(row: StoredAccountRow): HostedAccountRecord {
   }
 }
 
+function routingMetadataFromRow(row: Record<string, unknown>): HostedRoutingMetadata {
+  try {
+    if (
+      typeof row.jurisdiction !== "string" ||
+      (row.jurisdiction_pending !== null && typeof row.jurisdiction_pending !== "string") ||
+      typeof row.phase !== "string" ||
+      typeof row.routing_epoch !== "number" ||
+      (row.migration_id !== null && typeof row.migration_id !== "string")
+    ) {
+      throw new Error("stored migration routing metadata has the wrong column types");
+    }
+    const record: HostedRoutingMetadata = {
+      jurisdiction: parseJurisdiction(row.jurisdiction),
+      jurisdictionPending: row.jurisdiction_pending === null ? null : parseJurisdiction(row.jurisdiction_pending),
+      migrationId: row.migration_id,
+      phase: row.phase as HostedMigrationPhase,
+      routingEpoch: row.routing_epoch,
+    };
+    if (migrationShapeError({ subjectKey: "projection", bindingId: "a".repeat(32), ...record }) !== null) {
+      throw new Error("stored migration routing metadata is outside the account contract");
+    }
+    return record;
+  } catch {
+    throw new FailClosed(503, "invalid_directory_record", "stored hosted migration routing metadata is invalid; failing closed");
+  }
+}
+
 /**
  * D1-backed signup record operations. The unique indexes are the serialization
  * point: concurrent insertions cannot replace an existing subject or binding.
@@ -177,6 +211,20 @@ export class PersistentHostedAccountDirectory {
       );
     }
     return record;
+  }
+
+  /** Read only the migration gate for a centrally validated binding. The
+   * duplicated subject and binding values in hosted_accounts are not returned
+   * to, or used by, the front door. */
+  async findRoutingMetadataByBindingId(bindingId: string): Promise<HostedRoutingMetadata | undefined> {
+    const validatedBindingId = parseBindingId(bindingId);
+    const row = await this.database
+      .prepare("SELECT jurisdiction, jurisdiction_pending, migration_id, phase, routing_epoch " +
+        "FROM hosted_accounts WHERE binding_id = ?")
+      .bind(validatedBindingId)
+      .first<Record<string, unknown>>();
+    if (!row) return undefined;
+    return routingMetadataFromRow(row);
   }
 
   async signup(input: NewHostedAccount): Promise<HostedAccountRecord> {

@@ -95,6 +95,36 @@ if [ -n "$marker_files" ]; then
   echo "autocommit: CONFLICT MARKERS staged in $d: $(printf '%s\n' "$marker_files" | sort -u | paste -sd, -) — refusing to commit; resolve or restore these paths first (darwin-nix#2353)" >&2
   exit 1
 fi
+# Mass-deletion guard (code#17173; parity with the sandbox
+# hatch-autocommit deletion_guard, hatch-personal#144): refuse to
+# commit a staged diff whose deletions look like absence, not
+# intent. Two triggers: (1) deleted FILE count over
+# HATCH_AUTOCOMMIT_MAX_DELETED_FILES (default 100 — a normal tick
+# deletes a handful of files at most; the 2026-11-28 incident
+# deleted 5,300); (2) deleted LINE count over
+# HATCH_AUTOCOMMIT_MAX_DELETED_LINES (default 10000) AND over
+# HATCH_AUTOCOMMIT_MAX_DELETED_RATIO (default 20) times the added
+# line count (the incident: ~2.19M deleted vs ~59k added). On a
+# hit: fail the cycle loudly (exit 1, offending counts named)
+# BEFORE committing; the staged files stay staged, nothing is
+# committed or pushed. Deliberate large deletions are hand commits
+# or PRs — this guard binds only the sweep path.
+dg_max_files="${HATCH_AUTOCOMMIT_MAX_DELETED_FILES:-100}"
+dg_max_lines="${HATCH_AUTOCOMMIT_MAX_DELETED_LINES:-10000}"
+dg_ratio="${HATCH_AUTOCOMMIT_MAX_DELETED_RATIO:-20}"
+dg_deleted_files="$(git -C "$d" diff --cached --name-only --diff-filter=D 2>/dev/null | wc -l)"
+dg_stats="$(git -C "$d" diff --cached --numstat 2>/dev/null |
+  awk '{a+=$1; d+=$2} END {printf "%d %d", a, d}')"
+dg_added_lines="${dg_stats% *}"
+dg_deleted_lines="${dg_stats#* }"
+if [ "${dg_deleted_files:-0}" -gt "$dg_max_files" ]; then
+  echo "autocommit: MASS DELETION staged in $d: $dg_deleted_files files deleted (limit $dg_max_files), $dg_deleted_lines lines deleted vs $dg_added_lines added — refusing to commit; if this deletion is deliberate, commit it by hand or via PR (code#17173)" >&2
+  exit 1
+fi
+if [ "${dg_deleted_lines:-0}" -gt "$dg_max_lines" ] && [ "${dg_deleted_lines:-0}" -gt $(((dg_added_lines + 1) * dg_ratio)) ]; then
+  echo "autocommit: MASS DELETION staged in $d: $dg_deleted_lines lines deleted vs $dg_added_lines added (>${dg_ratio}x and >$dg_max_lines lines), $dg_deleted_files files deleted — refusing to commit; if this deletion is deliberate, commit it by hand or via PR (code#17173)" >&2
+  exit 1
+fi
 if ! git -C "$d" diff --cached --quiet; then
   if git -C "$d" commit -q -m "autocommit: $(basename "$d") $(date '+%Y-%m-%d %H:%M')"; then
     echo "autocommit: committed tracked changes in $d"

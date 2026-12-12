@@ -66,8 +66,15 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - Automatic CI runs on a nightly `schedule`, not on push (2026-11-16 ruling
   above). The only push triggers left are deploys, and any push trigger is
   still restricted to exactly `branches: [main]`.
-- No `pull_request`, `pull_request_target`, PR review/comment, or `merge_group`
-  triggers. PR-only venues become manual-only, not new deployments on main.
+- `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
+  triggers are forbidden except for the named app-roster guard below. PR-only
+  venues otherwise become manual-only, not new deployments on main.
+- **Narrow exception — `id-docs.yml` app-roster freshness (#22627, 2026-12-12).**
+  Its `pull_request` trigger is path-limited to app manifests, the generated
+  roster, its generator/tests, and the workflow itself. It runs the existing
+  docs and roster freshness checks before merge; it does not deploy. The
+  agreement checker and workflow tests enforce this exception's file and path
+  boundary. All other PR-derived triggers remain forbidden.
 - Tag-push triggers are disabled, including `goreleaser` and `mcpx-release`.
   Their manual snapshot runs remain; automatic tag publication no longer runs.
 - Existing schedules, workflow_dispatch inputs, release-published collectors,
@@ -77,6 +84,31 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 - `main-broken` keeps its `workflow_run` filter `branches: [main]`; no
   completion from an unrelated branch triggers that chain. Its main-failure
   monitoring and schedule/manual entrypoints remain.
+- **Sanctioned exception — `rebuild-flake-lock`** (#12520; recorded
+  2026-12-01 via #17965). This workflow is automation, not CI: it is the
+  receiving half of the laptop repo-keeper handoff — on a push to
+  `rebuild/**` it opens a pull request to main and merges it itself when
+  the diff is flake.lock alone. The branch push is its input mechanism,
+  so its `push` trigger on `branches: [rebuild/**]` is sanctioned here
+  and excepted by name in `check-ci-policy-agreement.sh`. It runs no
+  test CI, and no other non-main push trigger is sanctioned.
+- **Conformance pass, 2026-12-01 (#17965).** The `pull_request` legs
+  that had accumulated on eleven test/deploy workflows
+  (atlas-search-python-tests, d1-gateway-deploy,
+  desktop-commander-worker-tests, fleet-python-tests,
+  fleet-queue-backup-tests, fleet-search-parity-guard,
+  laptop-agent-tests, mcpx-worker-tests, pm-cloudflare-config,
+  queue-backup-tests, transport-adapter-schema) were removed to conform
+  to this contract; each keeps its `push: branches: [main]` leg with
+  its existing path filters (and `workflow_dispatch` where it already
+  had one).
+- **Conformance follow-up, 2026-12-01 (#18187).** The `pull_request`
+  legs that 2fe68467cf had wired into the seven docs workflows
+  (atlas-docs, code-book-docs, fleet-docs, id-docs, lab-docs,
+  mcpx-docs, pm-docs) were removed on the same terms; each keeps its
+  `push: branches: [main]` leg, its nightly schedule, and
+  `workflow_dispatch`. With this, `check-ci-policy-agreement.sh`
+  passes over the full workflow directory again.
 - Do not change Actions enablement, runner/security settings, credentials or
   in-flight runs as part of this trigger policy.
 
@@ -170,7 +202,7 @@ judged by trigger class (verified against the workflow files on main,
 build`, `go modules build`, `identity build`, `map build`, `id bench`):
   an exact-SHA push run when one exists, else the latest push-to-main
   run — a commit outside their paths legitimately never triggered them.
-- Non-push workflows (`nix ci`, schedule/workflow_dispatch only): the
+- Non-push workflows (`nix ci`, `pm-console nightly`, schedule/workflow_dispatch only): the
   latest completed run on main, of any event, whose head SHA is the
   release SHA or an ancestor of it (decision on #1782, 2026-11-13,
   option (b) of issue note 6782949534). The judged code is always
@@ -178,9 +210,14 @@ build`, `go modules build`, `identity build`, `map build`, `id bench`):
   push-only rule would refuse every tag release permanently.
 
 The script keeps its watched-workflow lists in sync with
-`main-broken.yml` and the workflow triggers explicitly; if a watched
+`main-broken.yml` and the workflow triggers explicitly; its
+`--self-test` compares `WATCHED_WORKFLOWS` against
+`main-broken.yml`'s `workflow_run.workflows` list (when that file is
+present in the checkout) and fails when the two disagree; if a watched
 workflow is renamed or its trigger class changes, update both in the
-same change. A failed, cancelled, skipped, or in-progress verdict — or
+same change. The `workflow-lint.yml` `main-broken-contracts` job runs
+`release-gate.sh --self-test`, so list drift fails CI. A failed,
+cancelled, skipped, or in-progress verdict — or
 a workflow with no qualifying runs at all — refuses the release. A tag
 on a stale commit is refused even if its older runs were green. The
 checks use the Actions API and require `actions: read` permission.
@@ -198,3 +235,29 @@ current-main SHA; then remove the exception in a follow-up PR. Never
 add a wildcard or a standing "skip gate" switch. The normal recovery
 path for missing or red checks is to fix forward on main, wait for all
 watched checks to succeed, and tag that green main head.
+
+## Action pinning (2026-12-06, #20540)
+
+Every external GitHub Action referenced from `.github/workflows/` or
+`.github/actions/` is pinned to a full commit SHA, with the version it
+resolves to recorded in a trailing comment:
+
+```yaml
+uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+```
+
+One action name carries exactly one ref across the whole tree. Mutable
+refs (`@v7`, `@v7.1.0`, `@main`, …) are not used for external actions:
+a major tag can be re-pointed upstream, so a tag-pinned workflow does
+not necessarily run the code this repo reviewed, and two forms of the
+same action defeat Dependabot-style reconciliation. When bumping an
+action, change the SHA and the version comment together, everywhere
+that action appears.
+
+Documented exceptions — the ref is not a version pin:
+
+- `dtolnay/rust-toolchain@stable` / `@<version>`: the ref selects the
+  Rust toolchain the action installs; it is an input, not a pin.
+- Local path actions (`./.github/actions/…`, `./.pm-central/…`) and
+  same-repo reusable-workflow refs: they resolve inside this repo, so
+  no external code is fetched by ref.

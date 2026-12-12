@@ -44,18 +44,24 @@
 //! id serve --web
 //! ```
 
+pub mod admission;
 mod app_interface;
 mod assets;
 mod collab;
 mod collab_steps;
 mod content_mode;
+pub mod default_home;
+pub(crate) mod default_home_routes;
 mod explore;
 pub mod gallery;
 mod groups;
 mod home;
 mod identity;
+mod login_http;
 mod markdown;
 pub mod presentation;
+pub mod problem;
+pub mod registry;
 mod routes;
 pub mod runs;
 mod security;
@@ -68,6 +74,7 @@ pub mod world_ws;
 pub mod wss_https;
 
 pub use content_mode::{ContentMode, MediaType, detect_mode, detect_mode_with_content};
+pub use login_http::{MOUNTED_ROUTES as LOGIN_ROUTES, login_router};
 pub use markdown::{
     markdown_to_prosemirror, plain_text_to_prosemirror, prosemirror_to_markdown,
     raw_text_to_prosemirror,
@@ -92,6 +99,7 @@ pub use collab::{
 pub use identity::IdentityStore;
 #[doc(hidden)]
 pub use identity::crash_gate;
+pub use problem::{PROBLEM_CONTENT_TYPE, Problem};
 pub use routes::{create_program_router, create_router, create_router_for_app};
 pub use runs::{RunApps, RunManifest, RunsConfig, runs_routes};
 pub use security::WebSecurity;
@@ -185,18 +193,14 @@ impl SaveRateLimiter {
                 return Err(self.cooldown);
             }
         }
-        if let Err(remaining) = self.check(name).await {
-            let mut flight = self
-                .in_flight
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            flight.remove(name);
-            return Err(remaining);
-        }
-        Ok(SavePermit {
+        // Put the reservation under RAII before the second await, so a
+        // cancelled acquire and a refused recheck both release the name.
+        let permit = SavePermit {
             limiter: self.clone(),
             name: name.to_owned(),
-        })
+        };
+        self.check(name).await?;
+        Ok(permit)
     }
 
     /// Record a successful save for the given filename.
@@ -422,6 +426,7 @@ pub const RESERVED_EXPLORER_ROUTES: &[&str] = &[
     "/peers",
     "/settings",
     "/sw.js",
+    "/talk",
     "/view",
     "/world",
     "/ws",
@@ -658,6 +663,11 @@ pub struct AppState {
     /// this node serves under `/api/gallery` (#10003). `None` unless the
     /// serving process wires one in; every gallery route then answers 404.
     pub gallery: Option<gallery::SharedGallery>,
+    /// The registry lists whose read-only browse, search and detail
+    /// surface this node serves under `/api/registry` (#18467). `None`
+    /// unless the serving process wires lists in; every registry route
+    /// then answers 404.
+    pub registry: Option<registry::SharedRegistry>,
     /// The app manifests `POST /v1/runs` checks app runs against and
     /// `GET /v1/apps/{app}/manifest` serves (#10392 §4.5, #14226).
     /// Empty unless the serving process wires its apps in.
@@ -718,6 +728,9 @@ pub struct AppState {
     /// directory, default window) with the server-config directory
     /// journal and the configured window; see [`SeitanState`].
     pub seitan: SeitanState,
+    /// Shared state for the Default `id` Layout View, host `SessionPool`,
+    /// global interactive stream, `#176` scoped store, and protocol helper APIs.
+    pub default_home: Arc<default_home::DefaultHomeState>,
 }
 
 impl std::fmt::Debug for AppState {
@@ -738,8 +751,10 @@ impl std::fmt::Debug for AppState {
             .field("cookie_secure", &self.cookie_secure)
             .field("groups_log", &self.groups_log)
             .field("seitan", &self.seitan)
+            .field("default_home", &self.default_home)
             .field("transport_ad", &self.transport_ad.is_some())
             .field("gallery", &self.gallery.is_some())
+            .field("registry", &self.registry.is_some())
             .finish()
     }
 }
@@ -787,11 +802,54 @@ impl AppState {
         identity_db_path: std::path::PathBuf,
         local_events: Arc<Mutex<id_events::local_events::LocalEvents>>,
     ) -> anyhow::Result<Self> {
+        Self::build_with_local_events(
+            store,
+            peers,
+            node_id,
+            tag_store,
+            secret_key,
+            identity_db_path,
+            local_events,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn build_with_local_events(
+        store: Store,
+        peers: Option<PeerDiscovery>,
+        node_id: String,
+        tag_store: Arc<TagStore>,
+        secret_key: [u8; 32],
+        identity_db_path: std::path::PathBuf,
+        local_events: Arc<Mutex<id_events::local_events::LocalEvents>>,
+        ephemeral_default_home: bool,
+    ) -> anyhow::Result<Self> {
+        let default_home_db_path =
+            identity_db_path.with_file_name(default_home::DEFAULT_HOME_STORE_FILE_NAME);
+        let identity = IdentityStore::new_with_max_identities(
+            secret_key,
+            identity_db_path,
+            identity::configured_max_identities(),
+        )
+        .await?;
+        let default_home = if ephemeral_default_home {
+            Arc::new(default_home::DefaultHomeState::in_memory(Some(
+                store.clone(),
+            ))?)
+        } else {
+            Arc::new(
+                default_home::DefaultHomeState::open(default_home_db_path, Some(store.clone()))
+                    .await?,
+            )
+        };
         Ok(Self {
             store,
             transfer_endpoint: None,
             transport_ad: None,
             gallery: None,
+            registry: None,
             run_apps: runs::RunApps::default(),
             collab: Arc::new(CollabState::new()),
             assets: load_asset_urls(),
@@ -804,12 +862,7 @@ impl AppState {
                 DEFAULT_REGISTER_WINDOW,
             ),
             upload_name_lock: Arc::new(Mutex::new(())),
-            identity: IdentityStore::new_with_max_identities(
-                secret_key,
-                identity_db_path,
-                identity::configured_max_identities(),
-            )
-            .await?,
+            identity,
             local_events,
             world: None,
             web_route: "/world".to_owned(),
@@ -819,6 +872,7 @@ impl AppState {
             cookie_secure: false,
             groups_log: None,
             seitan: SeitanState::default(),
+            default_home,
         })
     }
 
@@ -846,10 +900,22 @@ impl AppState {
         self.gallery = gallery;
     }
 
+    /// Serve these registry lists' read-only surface under
+    /// `/api/registry` (#18467); see [`AppState::registry`].
+    pub fn set_registry(&mut self, registry: Option<registry::SharedRegistry>) {
+        self.registry = registry;
+    }
+
     /// Check app runs against, and serve, these app manifests; see
     /// [`AppState::run_apps`].
     pub fn set_run_apps(&mut self, apps: runs::RunApps) {
         self.run_apps = apps;
+    }
+
+    /// Replace the shared Default `id` Layout View state; see
+    /// [`AppState::default_home`].
+    pub fn set_default_home(&mut self, default_home: Arc<default_home::DefaultHomeState>) {
+        self.default_home = default_home;
     }
 }
 
@@ -1029,6 +1095,8 @@ pub async fn web_routers(
         None,
         None,
         None,
+        None,
+        false,
     )
     .await?;
     Ok(routers)
@@ -1071,6 +1139,12 @@ impl WebSurfaceFactory {
         self.state.publication_mounts.clone()
     }
 
+    /// Shared Default `id` Layout View state attached to this factory's [`AppState`].
+    #[must_use]
+    pub const fn default_home(&self) -> &Arc<default_home::DefaultHomeState> {
+        &self.state.default_home
+    }
+
     /// The program-only router for `world_name`, finished with
     /// `security` -- exactly the router a configured program
     /// listener for that world would serve (#2146 phase 2), built
@@ -1110,37 +1184,35 @@ pub async fn web_routers_with_surface(
     transfer_endpoint: Option<iroh::endpoint::Endpoint>,
     transport_ad: Option<Arc<id_core::transport_advertisement::AdMinter>>,
     gallery: Option<gallery::SharedGallery>,
+    registry: Option<registry::SharedRegistry>,
     run_apps: Option<runs::RunApps>,
+    ephemeral_default_home: bool,
 ) -> anyhow::Result<(Vec<Router>, WebSurfaceFactory)> {
     let note_snapshot_path = identity_db_path.with_file_name(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
-    let mut state = match local_events {
-        Some(events) => {
-            AppState::with_local_events(
-                store,
-                peers,
-                node_id,
-                tag_store,
-                secret_key,
-                identity_db_path,
-                events,
-            )
-            .await?
-        }
-        None => {
-            AppState::new(
-                store,
-                peers,
-                node_id,
-                tag_store,
-                secret_key,
-                identity_db_path,
-            )
-            .await?
-        }
+    let events = if let Some(events) = local_events {
+        events
+    } else {
+        let events_dir = identity_db_path.with_file_name(id_events::local_events::DIR_NAME);
+        Arc::new(Mutex::new(id_events::local_events::LocalEvents::open(
+            &events_dir,
+            p2panda_core::SigningKey::from_bytes(&secret_key),
+        )?))
     };
+    let mut state = AppState::build_with_local_events(
+        store,
+        peers,
+        node_id,
+        tag_store,
+        secret_key,
+        identity_db_path,
+        events,
+        ephemeral_default_home,
+    )
+    .await?;
     state.set_transfer_endpoint(transfer_endpoint);
     state.set_transport_ad(transport_ad);
     state.set_gallery(gallery);
+    state.set_registry(registry);
     if let Some(apps) = run_apps {
         state.set_run_apps(apps);
     }
@@ -1337,6 +1409,32 @@ mod tests {
             "a failed save strands neither the reservation nor a cooldown"
         );
         assert!(limiter.check("a.txt").await.is_ok(), "nothing was recorded");
+    }
+
+    #[tokio::test]
+    async fn test_save_limiter_cancelled_acquire_releases_reservation() {
+        use std::future::Future as _;
+        use std::task::Context;
+
+        let limiter = SaveRateLimiter::new(Duration::from_secs(5));
+        let cooldown = limiter.last_save.lock().await;
+        let mut acquire = Box::pin(limiter.acquire("a.txt"));
+        let mut hold_recheck = Box::pin(limiter.last_save.lock());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+
+        // FIFO makes acquire's first check run before hold_recheck, then
+        // makes its second check wait behind hold_recheck.
+        assert!(acquire.as_mut().poll(&mut cx).is_pending());
+        assert!(hold_recheck.as_mut().poll(&mut cx).is_pending());
+        drop(cooldown);
+        assert!(acquire.as_mut().poll(&mut cx).is_pending());
+        let cooldown = hold_recheck.await;
+        assert!(limiter.in_flight.lock().unwrap().contains("a.txt"));
+
+        drop(acquire);
+        assert!(!limiter.in_flight.lock().unwrap().contains("a.txt"));
+        drop(cooldown);
+        assert!(limiter.acquire("a.txt").await.is_ok());
     }
 
     #[tokio::test]

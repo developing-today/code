@@ -20,7 +20,7 @@ import (
 	"github.com/go-chi/chi/middleware"
 
 	// ???
-	"github.com/golang-jwt/jwt"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/knadh/koanf"
 	"gopkg.in/go-jose/go-jose.v2"
 

@@ -26,3 +26,16 @@ func TestModelProfilesAreRegisteredThroughOneSettingsSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestRepairModelIsRegisteredAsAnOperationOverride(t *testing.T) {
+	setting, ok := schema(t).Lookup("repair.model")
+	if !ok {
+		t.Fatal("repair.model is not in the settings registry")
+	}
+	if setting.Kind != settings.KindString || setting.Default != "" || setting.Scope != settings.ScopeDaemon {
+		t.Errorf("repair.model = kind %v default %q scope %v", setting.Kind, setting.Default, setting.Scope)
+	}
+	if err := settings.Validate(*setting, setting.Default); err != nil {
+		t.Errorf("repair.model default invalid: %v", err)
+	}
+}

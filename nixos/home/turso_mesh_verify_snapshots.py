@@ -29,7 +29,7 @@ REPOSITORY_VARIABLES = {
 
 def parse_arguments(argv):
     parser = argparse.ArgumentParser(
-        description="Compare the full restic snapshot-ID sets in the backup mesh."
+        description="Compare the full Restic snapshot-lineage sets in the backup mesh."
     )
     parser.allow_abbrev = False
     return parser.parse_args(argv)
@@ -51,7 +51,7 @@ def repositories_from_environment(environ):
     return repositories
 
 
-def _snapshot_ids(restic, label, repository, runner):
+def _snapshot_lineage_ids(restic, label, repository, runner):
     completed = runner(
         [restic, "snapshots", "--json", "--repo", repository],
         capture_output=True,
@@ -70,6 +70,7 @@ def _snapshot_ids(restic, label, repository, runner):
         raise VerificationError(f"{label}: restic JSON must be a snapshot list")
 
     ids = set()
+    lineage_ids = set()
     for index, snapshot in enumerate(snapshots):
         snapshot_id = snapshot.get("id") if isinstance(snapshot, dict) else None
         if not isinstance(snapshot_id, str) or not snapshot_id:
@@ -77,7 +78,21 @@ def _snapshot_ids(restic, label, repository, runner):
         if snapshot_id in ids:
             raise VerificationError(f"{label}: duplicate snapshot id at entry {index}")
         ids.add(snapshot_id)
-    return ids
+        original_id = snapshot.get("original")
+        if original_id is None:
+            lineage_id = snapshot_id
+        elif isinstance(original_id, str) and original_id:
+            lineage_id = original_id
+        else:
+            raise VerificationError(
+                f"{label}: snapshot {index} has an invalid original id"
+            )
+        if lineage_id in lineage_ids:
+            raise VerificationError(
+                f"{label}: duplicate snapshot lineage id at entry {index}"
+            )
+        lineage_ids.add(lineage_id)
+    return lineage_ids
 
 
 def verify_snapshot_sets(restic, repositories, runner=None):
@@ -96,7 +111,7 @@ def verify_snapshot_sets(restic, repositories, runner=None):
         )
 
     snapshot_sets = {
-        label: _snapshot_ids(restic, label, repositories[label], runner)
+        label: _snapshot_lineage_ids(restic, label, repositories[label], runner)
         for label in ("r2", "laptop", "drive")
     }
     source = snapshot_sets["r2"]
@@ -106,7 +121,10 @@ def verify_snapshot_sets(restic, repositories, runner=None):
         missing = sorted(source - target)
         extra = sorted(target - source)
         if missing or extra:
-            divergence[label] = {"missing": missing, "extra": extra}
+            divergence[label] = {
+                "missing_lineage_ids": missing,
+                "extra_lineage_ids": extra,
+            }
     return {
         "status": "equal" if not divergence else "diverged",
         "source": "r2",

@@ -1,0 +1,158 @@
+{
+  "schema": "queue-dependency-repair-evidence/v1",
+  "generated_at_utc": "2026-12-04T06:20:40Z",
+  "generated_by": "ses_e5dc04fde84ffeISSfYbwpNHS4",
+  "route": "opencode-route/workhorse",
+  "worker_requested": "atlas15341-queuefix",
+  "lane_requested": "atlas15341-queuefix",
+  "scope": "four follow-on atlas metadata tasks 27336/27338/27339/27340; parent owns task 15341 and was not touched",
+  "outcome": "no-op-verified",
+  "summary": "By the time this child inspected the queue (06:19-06:20Z), the parent lane (agent-next-20-local, session asg_0eb5190a06554bffdb1d21dc56cb6de5) had already claimed, blocked, and dep-rechecked all four tasks (06:17:40-06:18:54Z). This child's only write attempt was a batch by-id claim which the broker REFUSED because every task was already status=blocked. No claim, block, unblock, dep-recheck, or other mutation was performed by this child.",
+  "supported_mechanism_found": {
+    "claim": "repo-queue claim --tasks <id,id,...> (by-id claim; requires status queued/handed_off, or parked via --manual-override)",
+    "block_with_typed_deps": "repo-queue block <id> --worker <id> --lane <id> --reason-class <c> --blocker <b> --blocked-by-issue owner/repo#N[,owner/repo#N...]",
+    "repeat_semantics": "parse_args_inner_multi accumulates repeated --blocked-by-issue values comma-joined; dep_flags splits comma lists into one dep per ref, so all repeated issue refs are preserved as distinct deps (verified in pkgs/fleet/crates/fleet-queue/src/client/commands_lifecycle.rs dep_flags + crates/fleet-queue/src/turso_queue/core.rs parse_block_deps)",
+    "recheck": "repo-queue dep-recheck --task <id> (broker run_dep_rechecks / dep_recheck_one; also runs from the minute sweep)",
+    "readback": "repo-queue show <id> --json exposes status, blocked_deps, dep_next_recheck_at, dep_blocked_until, dep_recheck_seconds",
+    "gate_fact": "only typed deps (blocked_deps / task_deps) gate the draw; GitHub labels and native blocked_by do not gate the queue",
+    "hard_cap": "API block requires a live claim by its caller. Separately, this task's user instruction forbids the Summit owner session from claiming follow-on tasks; the external orchestrator (distinct asg_ session, same lane label) performed the repair."
+  },
+  "no_supported_no_claim_path": {
+    "exists": false,
+    "detail": "There is no queue verb that sets typed blocked_deps without first holding the claim: verb_block calls claimed_by(task_id, worker, \"block_task\") and refuses unless the row is status=claimed by that worker. queue links (implements/parent/related/...) are relationship records, not gating deps; queue meta writes task metadata, not blocked_deps. So the only supported path is claim-by-id then block, exactly the authorized fallback."
+  },
+  "actions_performed": [
+    {
+      "at_utc": "2026-12-04T06:19:31Z",
+      "command": "fleet queue claim --worker atlas15341-queuefix --lane atlas15341-queuefix --tasks 27336,27338,27339,27340 --lease-seconds 3600 --session-id ses_e5dc04fde84ffeISSfYbwpNHS4",
+      "result": "refused for all four: outcome=failed, reason='not claimable by id: status blocked'; claimed=0 requested=4; exit NO_CLAIM",
+      "mutated": false,
+      "note": "No other mutation was attempted. This attempt did not alter any task."
+    }
+  ],
+  "preexisting_actor": {
+    "lane": "agent-next-20-local",
+    "session": "asg_0eb5190a06554bffdb1d21dc56cb6de5",
+    "claim_window_utc": "2026-12-04T06:17:40Z .. 2026-12-04T06:18:54Z",
+    "evidence_source": "fleet queue timeline <id> --json shows session_bound + claimed events at those timestamps; blocked_deps records carry recorded_by=agent-next-20-local and source=dep_recheck"
+  },
+  "desired_graph_vs_actual": [
+    {
+      "task": 27336,
+      "issue": 19502,
+      "desired_deps": ["issue:developing-today/code#19497"],
+      "actual_deps": ["issue:developing-today/code#19497"],
+      "match": true
+    },
+    {
+      "task": 27338,
+      "issue": 19503,
+      "desired_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19502"],
+      "actual_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19502"],
+      "match": true
+    },
+    {
+      "task": 27339,
+      "issue": 19505,
+      "desired_deps": ["issue:developing-today/code#19503", "issue:developing-today/code#19502"],
+      "actual_deps": ["issue:developing-today/code#19503", "issue:developing-today/code#19502"],
+      "match": true
+    },
+    {
+      "task": 27340,
+      "issue": 19506,
+      "desired_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19503"],
+      "actual_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19503"],
+      "match": true
+    }
+  ],
+  "readback": [
+    {
+      "read_at_utc": "2026-12-04T06:19:58Z",
+      "task": 27336,
+      "status": "blocked",
+      "worker_id": null,
+      "lane_id": "agent-next-20-local",
+      "blocked_deps": ["issue:developing-today/code#19497"],
+      "dep_next_recheck_at": "2026-12-04T06:33:00Z",
+      "dep_blocked_until": "2026-12-07T06:17:41Z",
+      "dep_recheck_seconds": null,
+      "observed_recheck_interval_seconds": 900,
+      "observed_ttl_seconds": 259200,
+      "note_count": 0
+    },
+    {
+      "read_at_utc": "2026-12-04T06:19:58Z",
+      "task": 27338,
+      "status": "blocked",
+      "worker_id": null,
+      "lane_id": "agent-next-20-local",
+      "blocked_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19502"],
+      "dep_next_recheck_at": "2026-12-04T06:34:00Z",
+      "dep_blocked_until": "2026-12-07T06:18:42Z",
+      "dep_recheck_seconds": null,
+      "observed_recheck_interval_seconds": 900,
+      "note_count": 0
+    },
+    {
+      "read_at_utc": "2026-12-04T06:19:58Z",
+      "task": 27339,
+      "status": "blocked",
+      "worker_id": null,
+      "lane_id": "agent-next-20-local",
+      "blocked_deps": ["issue:developing-today/code#19503", "issue:developing-today/code#19502"],
+      "dep_next_recheck_at": "2026-12-04T06:34:00Z",
+      "dep_blocked_until": "2026-12-07T06:18:46Z",
+      "dep_recheck_seconds": null,
+      "observed_recheck_interval_seconds": 900,
+      "note_count": 1
+    },
+    {
+      "read_at_utc": "2026-12-04T06:19:58Z",
+      "task": 27340,
+      "status": "blocked",
+      "worker_id": null,
+      "lane_id": "agent-next-20-local",
+      "blocked_deps": ["issue:developing-today/code#19497", "issue:developing-today/code#19503"],
+      "dep_next_recheck_at": "2026-12-04T06:34:00Z",
+      "dep_blocked_until": "2026-12-07T06:18:54Z",
+      "dep_recheck_seconds": null,
+      "observed_recheck_interval_seconds": 900,
+      "note_count": 1
+    }
+  ],
+  "dependency_reason_class": "dependency (typed issue deps; not a person wait; no owner decision is implied)",
+  "task27339_done_check_payload": {
+    "stale_payload_done_check": "cargo test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core metadata_conformance",
+    "problem": "The older packet text runs `metadata_conformance` as a name filter without `--test`, so it can pass with zero tests executed (no acceptable evidence).",
+    "authoritative_note": "Task note id 30 by agent-next-20-local (2026-12-04T06:13:26Z): run `cargo test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --test metadata_conformance` and assert seven (7) cases execute. #19505 acceptance and the accepted spec use the explicit integration target.",
+    "supported_in_place_payload_correction": false,
+    "limitation": "No supported queue verb rewrites payload.slice.done_check in place: queue repair only re-derives the dedupe stamp; queue meta writes metadata keys, not the payload packet. Editing payload directly would be an unsupported DB write and was not done. The authored task note id 30 remains authoritative for this task.",
+    "no_new_task_created": true,
+    "acceptance_authority_readback": {
+      "authority": "Current issue #19505 acceptance and authored task note 30 override the stale payload.slice.done_check",
+      "payload_done_check_authoritative": false,
+      "effective_done_check": "cargo test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --test metadata_conformance",
+      "required_fixture_cases": 7,
+      "reject_zero_tests": true,
+      "source": "https://github.com/developing-today/code/issues/19505",
+      "no_payload_patch_available": true
+    },
+    "resolution": "Issue #19505 plus note30 and read-back audited acceptance_contract explicitly govern over stale payload; seven cases and nonzero tests mandatory. No unsupported payload write, claim, requeue or cancellation."
+  },
+  "constraints_respected": {
+    "parent_binding_15341_unchanged": true,
+    "no_claim_rebind_of_15341": true,
+    "no_requeue_cancel_or_new_ticket": true,
+    "git_commits": 0,
+    "github_changes": 0,
+    "files_written": ["doc/2026-11-13T00-20-00Z_design_atlas_v1_program/queue-dependency-repair.json"],
+    "fleet_session_id_file_preserved": true
+  },
+  "steering_received": {
+    "at_utc": "2026-12-04T06:20:31Z",
+    "from": "ses_e5dc07cd1baffezTK53SwH71hN",
+    "directive": "STOP all queue mutations; graph already repaired and verified; readback and evidence file only",
+    "compliance": "Complied. Single failed by-id claim at 06:19:31Z was the only write attempt and mutated nothing; no further claim/block/recheck was run."
+  }
+}

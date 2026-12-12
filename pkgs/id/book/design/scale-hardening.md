@@ -51,7 +51,7 @@ at or beyond the current grant/handoff position; renewals do not move that
 ownership boundary. These are library mechanisms, not a deployed host controller:
 `evaluate_spill` has no production callers yet, and real detection/grant/replay
 timings remain an acceptance gap on #7572. See the
-[replay-admission slice record](../../../../doc/2026-11-25T01-38-00Z_design_spill_replay_gate/2026-11-25T01-38-00Z_design_spill_replay_gate.md).
+[replay-admission slice record](https://github.com/developing-today/code/blob/main/doc/2026-11-25T01-38-00Z_design_spill_replay_gate/2026-11-25T01-38-00Z_design_spill_replay_gate.md).
 
 ## The #6304 scale programme and its first measured limits
 

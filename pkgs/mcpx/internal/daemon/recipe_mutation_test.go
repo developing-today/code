@@ -92,6 +92,31 @@ func TestRecipeRemoveDeletesVisibleDefinitionAndNotFoundIs404(t *testing.T) {
 	}
 }
 
+// TestRecipeRemoveRepeatedDeletesTheNextShadowedDefinition pins why
+// recipe_remove does not claim idempotentHint (#21338): the identical
+// request, repeated, removes the definition the first one exposed.
+func TestRecipeRemoveRepeatedDeletesTheNextShadowedDefinition(t *testing.T) {
+	s, first, second := setupRecipeMutation(t)
+	near := filepath.Join(first, "demo.ts")
+	far := filepath.Join(second, "demo.ts")
+	for path, source := range map[string]string{near: "const near = true;", far: "const far = true;"} {
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 2 {
+		if rec := removeRecipeRequest(t, s, "demo"); rec.Code != http.StatusOK {
+			t.Fatalf("remove %d status %d, want 200: %s", i+1, rec.Code, rec.Body)
+		}
+	}
+	if _, err := os.Stat(far); !os.IsNotExist(err) {
+		t.Fatalf("the repeated remove left the shadowed definition: %v", err)
+	}
+	if rec := removeRecipeRequest(t, s, "demo"); rec.Code != http.StatusNotFound {
+		t.Fatalf("third remove status %d, want 404: %s", rec.Code, rec.Body)
+	}
+}
+
 func TestRecipeSaveRejectsSymlinkOverwriteTarget(t *testing.T) {
 	s, first, _ := setupRecipeMutation(t)
 	target := filepath.Join(t.TempDir(), "outside.ts")

@@ -34,6 +34,7 @@ import {
   type GitHubMemory,
   githubMemory,
   type Outward,
+  type QueueWait,
   QUIET_MOST_MS,
   READ_FROM,
 } from "./direct.ts";
@@ -52,9 +53,6 @@ import {
   TREE_DIVERGED_MS,
   ACT_LIMIT,
   HELD_MAX,
-  RESTARTED,
-  ACTS_KEPT,
-  AUDIT_KEPT,
   WATCHING_MS,
   SILENT_MS,
   OWN_CLOCK_MS,
@@ -68,18 +66,16 @@ import {
   SELF_CHECK_AGAIN_MS,
   KEY_FETCH_EVERY_MS,
   ACT_ID,
-  ACTED_KEPT,
-  ACTED_FOR_MS,
-  ACTED_BODY_CHARS,
   ICONS,
   next,
   kvStore,
   HandOver,
+  type Mirror,
   Mirrors,
-  StoredRecords,
   withMachine,
 } from "./edge-shared.ts";
 import { ConfigStore, ownerChanged, settingsRevSaid } from "./config-store.ts";
+import { ActsLog } from "./acts-log.ts";
 import { HeldStore } from "./held.ts";
 import { MachineStore } from "./machines.ts";
 import { Builds } from "./release.ts";
@@ -125,7 +121,9 @@ import {
   sameSiteWrite,
 } from "../../src/http.ts";
 import { plain } from "../../src/plain.ts";
+import { DEFAULT_OPTIONS, type FilingOptions, optionArgs, waiting } from "../../src/filing.ts";
 import type { Later } from "../../src/plan.ts";
+import type { Filed } from "../../src/work.ts";
 import { platformRead } from "../../src/reads.ts";
 import { Notifier, WATCHED as NOTIFIED } from "../../src/notify.ts";
 import {
@@ -149,6 +147,7 @@ import {
 import { timed, unread } from "../../src/timed.ts";
 import { ACT_MS } from "./timings.ts";
 import appFiles from "../../public/files.json";
+import { decisionPage } from "./decision-pages.ts";
 import { createD1LedgerQuery, createLedgerQuery, LEDGER_PAGE_PATHS, ledgerPage } from "./ledger-pages.ts";
 import { DNS_PAGE_PATHS, dnsPage } from "./dns-pages.ts";
 
@@ -161,6 +160,7 @@ export class Edge {
   private now: () => number;
   private fetchImpl: typeof fetch;
   private direct?: EdgeOptions["direct"];
+  private decisionEvents?: EdgeOptions["decisionEvents"];
   private ledgerPages?: EdgeOptions["ledgerPages"];
   private dnsPages?: EdgeOptions["dnsPages"];
   private transport?: EdgeOptions["transport"];
@@ -190,8 +190,6 @@ export class Edge {
    * they are a machine's to read, as they were before this side read
    * anything. */
   private unread = new Map<string, number>();
-  /** Names of actions this object is doing right now. */
-  private doing = new Set<string>();
   /** For each thing a taken action is about, the doing of it: a newer
    * action about the same thing waits for it to end. */
   private busy = new Map<string, Promise<void>>();
@@ -218,14 +216,7 @@ export class Edge {
   private heldStore: HeldStore;
   private relays: Relays;
   private wake: Wake;
-  private ownActs: Act[] | null = null;
-  /** The next audit entry's number, once read: the log is kept one
-   * entry per key under it, so an event writes one entry, never the
-   * whole log (#14960). */
-  private auditNext: number | null = null;
-  /** Its own acts, kept one record per key with a small index (#14960). */
-  private actRecords: StoredRecords<Act>;
-  private hostActs: Act[] = [];
+  private acts: ActsLog;
   /** When a document was last read. The app reads while it is open
    * (every 20 s), far more often than an object lasts once idle, so a
    * new object would always say nobody is looking unless this is kept
@@ -244,6 +235,11 @@ export class Edge {
    * the in-memory side of `mhost:<kid>`, read back in ready() so a new
    * object knows. The first machine's time stays in hostSeen. */
   private machineSeen = new Map<string, number>();
+  /** Each enrolled machine's name as its latest report states it,
+   * keyed by its key id: a report's sections are re-read before the
+   * report's own `mhost:<kid>` record is written, so the name a
+   * machine's sessions are shown under is kept here too (#13491). */
+  private machineNames = new Map<string, string>();
   /** For each section, the content the host last said it has and when
    * it read it: a copy with that content is current as of that read. */
   private confirmed: Record<string, { hash: string; at: number; error: string | null }> = {};
@@ -299,8 +295,9 @@ export class Edge {
       () => this.ready(),
       () => this.confirmed,
     );
-    this.actRecords = new StoredRecords(this.kv, "acts", (id) => `act:${id}`);
+    this.acts = new ActsLog(this.kv, this.now, () => this.docs);
     this.direct = options.direct;
+    this.decisionEvents = options.decisionEvents;
     this.transport = options.transport;
     this.ledgerPages = options.ledgerPages;
     this.dnsPages = options.dnsPages;
@@ -344,6 +341,10 @@ export class Edge {
               // it: said, with this side's last copy if it has one,
               // until a machine's comes.
               const away = this.unread.has(name);
+              // Sessions are every reporting machine's own (#13491):
+              // the shared copy is the first machine's, and each
+              // enrolled machine's own copy joins it, by machine.
+              if (name === "sessions") return this.sessionsStamped(m, away);
               if (!m) throw new Error(away ? REFUSED_READ : "the laptop has not reported this yet");
               if (m.own && away) return new Stamped(m.data, m.at, REFUSED_READ);
               // With the laptop's own word on whether it could still read it.
@@ -455,8 +456,8 @@ export class Edge {
             status: 410,
             body: { error: "This was taken back before a machine took it." },
           } satisfies Acted);
-          await this.actedIndex(gone.id);
-          await this.logAct({
+          await this.acts.actedIndex(gone.id);
+          await this.acts.log({
             id: gone.id,
             kind: gone.kind,
             at: gone.at,
@@ -476,13 +477,13 @@ export class Edge {
       kv: this.kv,
       now: () => this.now(),
       busy: this.busy,
-      logAct: (act) => this.logAct(act),
+      logAct: (act) => this.acts.log(act),
       keep: (mark, went, at) => this.heldStore.keep(mark, went, at),
     });
     this.configStore = new ConfigStore({
       kv: this.kv,
       now: () => this.now(),
-      audit: (entry) => this.audit(entry),
+      audit: (entry) => this.acts.audit(entry),
       onSettingsKept: () => this.showEdge(),
     });
     this.machines = new MachineStore({
@@ -491,7 +492,7 @@ export class Edge {
       direct: this.direct,
       transport: this.transport,
       fetchImpl: this.fetchImpl,
-      audit: (entry) => this.audit(entry),
+      audit: (entry) => this.acts.audit(entry),
       config: () => this.config(),
       mine: (cfg) => this.mine(cfg),
       ready: () => this.ready(),
@@ -503,7 +504,15 @@ export class Edge {
         this.machine = null;
         this.hostSettingsRev = null;
       },
-      onMachineRemoved: (kid) => this.machineSeen.delete(kid),
+      onMachineRemoved: async (kid) => {
+        this.machineSeen.delete(kid);
+        this.machineNames.delete(kid);
+        // A removed machine's own sessions copy goes with it (#13491):
+        // sessions are that machine's live state, not the app's shared
+        // state, so they stop being shown as its.
+        await this.mirrors.forget(`sessions:${kid}`);
+        await this.docs.reread(["sessions"]);
+      },
     });
     this.heldStore = new HeldStore(
       {
@@ -511,26 +520,26 @@ export class Edge {
         now: () => this.now(),
         busy: this.busy,
         busyIds: this.busyIds,
-        doing: this.doing,
+        doing: this.acts.doing,
         ready: () => this.ready(),
         config: () => this.config(),
         primary: (cfg) => this.primary(cfg),
         mine: (cfg) => this.mine(cfg),
         does: (kind) => this.does(kind),
         readyAt: (kind) => this.heldReadyAt(kind),
-        logAct: (act) => this.logAct(act),
-        audit: (entry) => this.audit(entry),
-        actedIndex: (id) => this.actedIndex(id),
+        logAct: (act) => this.acts.log(act),
+        audit: (entry) => this.acts.audit(entry),
+        actedIndex: (id) => this.acts.actedIndex(id),
         onHeldSaved: () => this.showEdge(),
-        once: (id, kind, work) => this.once(id, kind, work),
+        once: (id, kind, work) => this.acts.once(id, kind, work),
         directAct: (kind, args, by, via, id) => this.directAct(kind, args, by, via, id),
         knownMachines: () => this.knownMachines(),
         schedule: (cfg) => this.wake.schedule(cfg),
         reread: (names, cfg) => this.reread(names, cfg),
         take: (sections) => this.take(sections),
         acceptHostActs: async (acts) => {
-          this.hostActs = acts.slice(0, ACTS_KEPT);
-          await this.showActs();
+          this.acts.noteHostActs(acts);
+          await this.acts.show();
         },
       },
       this.relays,
@@ -599,10 +608,81 @@ export class Edge {
     return this.machines.lastQueueTransport();
   }
 
-  /** Sections from the host, taken in; returns the names that changed. */
-  private async take(sections: unknown): Promise<string[]> {
+  /** The sessions section, across machines (#13491): the first
+   * machine's copy is the shared one; every enrolled machine's own
+   * copy (`sessions:<kid>`, kept by `take`) joins it. Each entry is
+   * tagged with the name of the machine it runs on, and `machines`
+   * says how much each machine carries, so the screen can show the
+   * sessions by machine. With no enrolled machine's copy kept, the
+   * shared copy is served exactly as it was reported. */
+  private async sessionsStamped(shared: Mirror | null, away: boolean): Promise<Stamped> {
+    const parts: { name: string; at: number; data: unknown }[] = [];
+    if (shared && !shared.own) {
+      parts.push({ name: this.machine?.name ?? "A machine", at: shared.at, data: shared.data });
+    }
+    for (const enrolled of ((await this.kv.get("machines:index")) as string[] | undefined) ?? []) {
+      const copy = await this.mirrors.mirror(`sessions:${enrolled}`);
+      if (!copy) continue;
+      const kept = (await this.kv.get(`mhost:${enrolled}`)) as MachineHost | undefined;
+      parts.push({
+        name: this.machineNames.get(enrolled) ?? machineReport(kept?.machine)?.name ?? "A machine",
+        at: copy.at,
+        data: copy.data,
+      });
+    }
+    if (parts.length === 0) {
+      if (!shared) throw new Error(away ? REFUSED_READ : "the laptop has not reported this yet");
+      if (shared.own && away) return new Stamped(shared.data, shared.at, REFUSED_READ);
+      return new Stamped(shared.data, shared.at, this.confirmed["sessions"]?.error ?? null);
+    }
+    // One machine reporting: its copy is served exactly as it was
+    // reported — the by-machine shape appears only when a second
+    // machine's sessions join it.
+    if (parts.length === 1) {
+      return new Stamped(parts[0].data, parts[0].at, this.confirmed["sessions"]?.error ?? null);
+    }
+    const moving: Record<string, unknown>[] = [];
+    const waiting: Record<string, unknown>[] = [];
+    const machines: { name: string; moving: number; waiting: number }[] = [];
+    for (const part of parts) {
+      const said = (part.data ?? {}) as { moving?: unknown; waiting?: unknown };
+      const mv = Array.isArray(said.moving) ? said.moving : [];
+      const wt = Array.isArray(said.waiting) ? said.waiting : [];
+      for (const entry of mv)
+        if (entry && typeof entry === "object")
+          moving.push({ ...(entry as Record<string, unknown>), machine: part.name });
+      for (const entry of wt)
+        if (entry && typeof entry === "object")
+          waiting.push({ ...(entry as Record<string, unknown>), machine: part.name });
+      machines.push({ name: part.name, moving: mv.length, waiting: wt.length });
+    }
+    moving.sort((a, b) => String(b.last ?? "").localeCompare(String(a.last ?? "")));
+    machines.sort((a, b) => a.name.localeCompare(b.name));
+    return new Stamped(
+      { moving, waiting, machines },
+      Math.max(...parts.map((p) => p.at)),
+      this.confirmed["sessions"]?.error ?? null,
+    );
+  }
+
+  /** Sections from the host, taken in; returns the names that changed.
+   * `from` says which machine reported them, when the caller knows:
+   * a machine's sessions are kept as that machine's own copy
+   * (`sessions:<kid>`), never in the shared copy, so two machines'
+   * sessions are both kept and shown by machine (#13491). Reports
+   * whose machine is unknown (the relayed-action answer) keep the
+   * shared copies, as before. */
+  private async take(
+    sections: unknown,
+    from?: { kid: string; first: boolean; name?: string | null },
+  ): Promise<string[]> {
     const names: string[] = [];
     if (!Array.isArray(sections)) return names;
+    // The reporter's name as this report states it, kept in memory:
+    // the sections are re-read below, before the report's own record
+    // (`mhost:<kid>`) is written, so the name a machine's sections are
+    // shown under cannot wait for that record.
+    if (from && !from.first && from.name) this.machineNames.set(from.kid, from.name);
     const cfg = await this.config();
     for (const raw of sections as SyncSection[]) {
       if (!raw || typeof raw.name !== "string" || !Object.hasOwn(SECTIONS, raw.name)) continue;
@@ -610,7 +690,8 @@ export class Edge {
       // What this side reads itself is not taken from a machine: two
       // sources for one section would take turns being shown.
       if (this.owns(raw.name, cfg)) continue;
-      const have = await this.mirrors.mirror(raw.name);
+      const keptAs = raw.name === "sessions" && from && !from.first ? `sessions:${from.kid}` : raw.name;
+      const have = await this.mirrors.mirror(keptAs);
       // An older read never replaces a newer one. (A copy this side read
       // itself, while it could, gives way to the machine's whenever it
       // comes: this side is no longer reading it.)
@@ -621,7 +702,7 @@ export class Edge {
       // as current through `confirmed` (see `mirror`), not stored.
       if (have && !have.own && have.hash === raw.hash) continue;
       await this.mirrors.putMirror({
-        name: raw.name,
+        name: keptAs,
         at: Math.min(raw.at, this.now()),
         hash: raw.hash,
         data: raw.data,
@@ -743,62 +824,6 @@ export class Edge {
     this.docs.extra("edge", { held: this.heldStore.heldCount(), primary: this.primary(await this.config()) });
   }
 
-  /** What the owner did lately: this side's own record (what it ran or
-   * is holding) together with the host's, newest first. */
-  private async showActs(): Promise<void> {
-    if (this.ownActs === null) this.ownActs = await this.actRecords.load();
-    const merged = [...this.ownActs, ...this.hostActs.filter((h) => !this.ownActs?.some((o) => o.id === h.id))];
-    merged.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-    this.docs.restoreActs(merged);
-  }
-
-  private async logAct(act: Act): Promise<void> {
-    if (this.ownActs === null) this.ownActs = await this.actRecords.load();
-    this.ownActs = [act, ...this.ownActs.filter((a) => a.id !== act.id)].slice(0, ACTS_KEPT);
-    await this.actRecords.save(this.ownActs);
-    await this.showActs();
-  }
-
-  private async dropAct(id: string): Promise<void> {
-    if (this.ownActs === null) this.ownActs = await this.actRecords.load();
-    this.ownActs = this.ownActs.filter((a) => a.id !== id);
-    await this.actRecords.save(this.ownActs);
-    await this.showActs();
-  }
-
-  /** One entry in the audit log. The log is kept one entry per key
-   * under its number (`audit:<n>`), with the next number kept beside
-   * it: an event writes its entry and the number, and forgets the
-   * entry that fell out of the kept window — never the whole log
-   * (#14960). What an older copy kept as one array under "audit" is
-   * taken in on first use and kept the new way from then on. */
-  private async audit(entry: Record<string, unknown>): Promise<void> {
-    if (this.auditNext === null) this.auditNext = await this.auditStart();
-    const at = this.auditNext;
-    await this.kv.put(`audit:${at}`, entry);
-    await this.kv.put("audit:next", at + 1);
-    this.auditNext = at + 1;
-    const out = at - AUDIT_KEPT;
-    if (out >= 0) await this.kv.delete(`audit:${out}`);
-  }
-
-  /** The number the next audit entry takes: the one kept beside the
-   * entries, or, for a log an older copy kept as one array, the
-   * count of its kept entries once they are kept the new way. */
-  private async auditStart(): Promise<number> {
-    const next = await this.kv.get("audit:next");
-    if (typeof next === "number") return next;
-    const legacy = await this.kv.get("audit");
-    if (Array.isArray(legacy)) {
-      const kept = legacy.slice(-AUDIT_KEPT) as Record<string, unknown>[];
-      for (let i = 0; i < kept.length; i++) await this.kv.put(`audit:${i}`, kept[i]);
-      await this.kv.put("audit:next", kept.length);
-      await this.kv.delete("audit");
-      return kept.length;
-    }
-    return 0;
-  }
-
   private async ready(): Promise<void> {
     // After a restart: the held count and the record of what was done
     // are read back before the first document is built.
@@ -807,7 +832,7 @@ export class Edge {
       await this.showEdge();
     }
     if (!this.heldStore.takenLoaded()) await this.heldStore.recoverTaken();
-    if (this.ownActs === null) await this.showActs();
+    await this.acts.ensureShown();
     if (this.hostSeen === null) {
       const host = (await this.kv.get("host")) as
         | {
@@ -920,9 +945,12 @@ export class Edge {
     return this.kinds().includes(kind);
   }
 
-  /** The switch is on and both tokens are here. */
+  /** The switch is on and queue plus one complete GitHub credential is here. */
   private directCapable(): boolean {
-    return this.direct?.enabled === true && Boolean(this.direct.githubToken) && Boolean(this.direct.queueToken);
+    const githubReady =
+      Boolean(this.direct?.githubToken) ||
+      Boolean(this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId);
+    return this.direct?.enabled === true && githubReady && Boolean(this.direct.queueToken);
   }
 
   /** This side does the core itself: it has the switch and the tokens,
@@ -985,6 +1013,9 @@ export class Edge {
     if (this.kept?.cfg !== cfg) {
       const made = directClasses(cfg, {
         githubToken: this.direct?.githubToken,
+        githubAppId: this.direct?.githubAppId,
+        githubAppPrivateKey: this.direct?.githubAppPrivateKey,
+        githubAppInstallationId: this.direct?.githubAppInstallationId,
         queueToken: this.direct?.queueToken,
         bridgeToken: this.direct?.bridgeToken,
         bridgeFetch: this.direct?.bridgeFetch as never,
@@ -1269,25 +1300,38 @@ export class Edge {
     if (!direct) throw new Error("this cannot be done from here right now");
     const action = direct.table[kind];
     const base = { at: new Date(this.now()).toISOString(), who: by, via, action: kind, args: action.audit(args) };
-    await this.audit({ ...base, phase: "start" });
+    await this.acts.audit({ ...base, phase: "start" });
     // On the record under the name it was sent with, so the device that
     // sent it can find how it came out.
     const entry = { id: id ?? crypto.randomUUID(), kind, at: base.at, by, note: "" };
-    /** The task of a prompt: the packet carries the issue's number, and
-     * the text is the owner's own. */
-    const prompt = async (packet: unknown, intent?: string) => {
-      let queued: { code: number; stdout: string; stderr: string };
+    /** A task is filed here, through the queue's own enqueue verb,
+     * straight into the queue's store. One that cannot be (the store did
+     * not answer, or the work is the native broker's to judge) is held
+     * for a machine, which files it when one is back: a filed issue is
+     * never left without its task, and the answer says which it was. */
+    const fileOrHold = async (packet: unknown, later: Later, wait?: QueueWait): Promise<Filed> => {
+      let queued: Filed;
       try {
-        queued = await direct.queueEnqueue(packet);
+        queued = await direct.queueEnqueue(packet, wait);
       } catch {
-        // A store that cannot be reached is the same as one that refused:
-        // the issue is filed, and its task goes to the machine instead.
+        // A store that cannot be reached is the same as one that refused.
         queued = { code: 1, stdout: "", stderr: "queue store unreachable" };
       }
       if (queued.code === 0) return queued;
-      // Keep the established machine fallback if the direct store is
-      // unavailable; a filed issue must never be left without its task.
-      return this.holdLater(
+      // Said to the owner in plain words; the filer's own are for the log.
+      console.error(`pm-edge: a task is held for a machine: ${queued.stderr.slice(0, 300)}`);
+      const why = /requires (the )?native/.test(queued.stderr)
+        ? "this one is the queue broker's to file"
+        : "the queue's store did not answer";
+      const held = await this.holdLater(later, by);
+      return held.code === 0 ? { ...held, held: why } : held;
+    };
+    /** The task of a prompt: the packet carries the issue's number, and
+     * the text is the owner's own. Held for a machine, it carries what
+     * he chose, so it is filed as he asked. */
+    const prompt = (packet: unknown, intent?: string, options: FilingOptions = DEFAULT_OPTIONS) =>
+      fileOrHold(
+        packet,
         {
           kind: "prompt.enqueue",
           args: {
@@ -1295,21 +1339,21 @@ export class Edge {
             text: String(args.text ?? ""),
             at: new Date(this.now()).toISOString(),
             ...(intent !== undefined && intent !== "task" ? { intent } : {}),
+            ...optionArgs(options, direct.ops.cfg.repo),
           },
         },
-        by,
+        options.blockers.length ? waiting(options.blockers, direct.ops.cfg.repo, new Date(this.now())) : undefined,
       );
-    };
     const from = this.outwardN;
     try {
       let result: unknown;
       if (kind === "ask.send") result = await direct.work.ask(args, prompt);
       else if (kind === "ask.reply") result = await direct.work.askReply(args, prompt);
       else if (kind === "intake.send")
-        result = await direct.plan.intake(args, (_packet, later) => this.holdLater(later, by));
+        result = await direct.plan.intake(args, (packet, later) => fileOrHold(packet, later));
       else result = await action.run(args);
-      await this.audit({ ...base, phase: "done", ok: true });
-      await this.logAct({ ...entry, status: "done" });
+      await this.acts.audit({ ...base, phase: "done", ok: true });
+      await this.acts.log({ ...entry, status: "done" });
       await this.reread(action.touch, cfg);
       if (action.touch.some((n) => WATCHED.includes(n))) await this.tell(cfg).catch(() => {});
       return json({ ok: true, result });
@@ -1321,11 +1365,11 @@ export class Edge {
         // minutes, if it was only calling too often).
         this.refused.set(kind, this.now() + away);
         await this.saveAway().catch((failed) => console.error(`pm-edge: keeping what was refused: ${failed.message}`));
-        await this.audit({ ...base, phase: "done", ok: false, error: "refused here; left to a machine" });
+        await this.acts.audit({ ...base, phase: "done", ok: false, error: "refused here; left to a machine" });
         throw new HandOver((error as Error).message);
       }
-      await this.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
-      await this.logAct({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
+      await this.acts.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
+      await this.acts.log({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
       throw error;
     }
   }
@@ -1437,7 +1481,11 @@ export class Edge {
       told.push({ name, healthChanged: (this.confirmed[name]?.error ?? null) !== error });
       this.confirmed[name] = { hash: theirs.hash, at: Math.min(theirs.at, now), error };
     }
-    const changed = await this.take(msg.sections);
+    const changed = await this.take(msg.sections, {
+      kid,
+      first,
+      name: machineReport(msg.machine)?.name ?? null,
+    });
     await this.phones.devices.mergeLinks(msg.phones);
     // A section that has not changed is not sent again: the copy here is
     // as current as the host says, and as healthy.
@@ -1452,8 +1500,8 @@ export class Edge {
     }
     if (fresher.length > 0) await this.docs.reread(fresher);
     if (Array.isArray((msg as { acts?: unknown }).acts)) {
-      this.hostActs = ((msg as { acts?: Act[] }).acts ?? []).slice(0, ACTS_KEPT);
-      await this.showActs();
+      this.acts.noteHostActs((msg as { acts?: Act[] }).acts ?? []);
+      await this.acts.show();
     }
 
     // What became of the held actions the host was given.
@@ -1478,13 +1526,13 @@ export class Edge {
         forKid: kid,
         for: done.for,
       } satisfies Acted);
-      await this.actedIndex(done.id);
+      await this.acts.actedIndex(done.id);
       settled = true;
       if (ack.ok) {
-        await this.dropAct(done.id); // the host's own record shows it done
+        await this.acts.drop(done.id); // the host's own record shows it done
         did.push(done.kind);
       } else {
-        await this.logAct({
+        await this.acts.log({
           id: done.id,
           kind: done.kind,
           at: done.at,
@@ -1659,7 +1707,7 @@ export class Edge {
         forKid: kid,
         for: command.for,
       } satisfies Acted);
-      await this.actedIndex(command.id);
+      await this.acts.actedIndex(command.id);
     }
     if (bound) await this.heldStore.saveHeld();
     if (marked) await this.heldStore.saveHanded();
@@ -1691,11 +1739,17 @@ export class Edge {
     // From the stateless part of this Worker only: it never passes a
     // request from outside to a path under /internal/.
     if (path.startsWith("/internal/")) {
+      if (path === "/internal/routes" && method === "GET") {
+        return json({ ok: true, routes: await this.configStore.routes() });
+      }
       if (method !== "POST") return json({ error: "not found" }, 404);
       if (path === "/internal/key") return this.machines.enroll(req);
       if (path === "/internal/hold") return this.heldStore.hold(req);
       if (path === "/internal/relayed") return this.heldStore.relayed(req);
       if (path === "/internal/route") return this.configStore.routeFlip(req);
+      if (path === "/internal/deploy-route-flip") return this.configStore.deployRouteFlip(req);
+      if (path === "/internal/route-read-failure") return this.configStore.routeReadFailure(req);
+      if (path === "/internal/route-hosted-success") return this.configStore.routeHostedSuccess(req);
       if (path === "/internal/worker-checks") return this.machines.workerChecksStore(req);
       if (path === "/internal/queue-transport-probe") return this.machines.queueTransportProbe();
       return json({ error: "not found" }, 404);
@@ -1716,7 +1770,9 @@ export class Edge {
         edge: true,
         configured: cfg !== null,
         directEnabled: this.direct?.enabled === true,
-        githubTokenConfigured: Boolean(this.direct?.githubToken),
+        githubTokenConfigured:
+          Boolean(this.direct?.githubToken) ||
+          Boolean(this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId),
         queueTokenConfigured: Boolean(this.direct?.queueToken),
         // This side does the core itself: the switch and the tokens are
         // here, and a machine has said who may sign in. `directReady` is
@@ -1835,7 +1891,7 @@ export class Edge {
     if (path === "/.well-known/assetlinks.json" && method === "GET") return json(assetLinks(cfg));
     // Not behind the sign-in, and checked here instead: a linked phone.
     if (path === `${BASE}/device/link` && method === "POST") {
-      return deviceLink(req, this.phones, (entry) => this.audit(entry));
+      return deviceLink(req, this.phones, (entry) => this.acts.audit(entry));
     }
     if (path === `${BASE}/device/summary` && method === "GET") return deviceSummary(req, this.docs, this.phones);
 
@@ -1854,6 +1910,14 @@ export class Edge {
       return next("relay", { mode: "page" });
     }
     const by = who.email ?? who.certName ?? who.sub ?? who.via;
+    if (this.decisionEvents && (path === "/decisions" || path.startsWith("/decisions/"))) {
+      const response = await decisionPage(req, {
+        secret: this.decisionEvents.secret,
+        read: (upstream) => this.decisionEvents!.fetch(upstream),
+        now: this.now,
+      });
+      if (response) return response;
+    }
     // Hosted ledger surfaces (#14968, CF-5b), when the flag is on: the
     // owner is verified (above), so this side answers from the
     // fleet-platform ledger itself. Off, or for any other path, the
@@ -2195,7 +2259,7 @@ export class Edge {
             }
             if (!clear) return this.heldStore.keep(newer);
             try {
-              return await this.once(id, kind, () =>
+              return await this.acts.once(id, kind, () =>
                 this.directAct(kind, args as Record<string, unknown>, by, who.via, id),
               );
             } catch (error) {
@@ -2206,7 +2270,7 @@ export class Edge {
             }
           } else {
             try {
-              return await this.once(id, kind, () =>
+              return await this.acts.once(id, kind, () =>
                 this.directAct(kind, args as Record<string, unknown>, by, who.via, id),
               );
             } catch (error) {
@@ -2290,7 +2354,7 @@ export class Edge {
             relays: 0,
             ...relayFor,
           } satisfies Acted);
-          await this.actedIndex(id);
+          await this.acts.actedIndex(id);
         }
         // What may be done late goes behind anything already waiting
         // for a machine that is about the same thing. Sent straight to
@@ -2341,7 +2405,7 @@ export class Edge {
           // taken to have set off once already).
           const relays = (record?.state === "given" ? (record.relays ?? 1) : 0) + 1;
           await this.kv.put(`a:${id}`, { at: this.now(), kind, state: "given", relays, ...relayFor } satisfies Acted);
-          await this.actedIndex(id);
+          await this.acts.actedIndex(id);
         }
         const relayId = id ?? crypto.randomUUID();
         const relayToken = crypto.randomUUID();
@@ -2382,89 +2446,10 @@ export class Edge {
           holdable: HOLDABLE.has(kind),
         });
       }
-      return await this.once(id, kind, () => this.own(kind, args as Record<string, unknown>, by, who.via, id));
+      return await this.acts.once(id, kind, () => this.own(kind, args as Record<string, unknown>, by, who.via, id));
     } catch (error) {
-      return this.failed(error, `${method} ${path}`);
+      return this.acts.failed(error, `${method} ${path}`);
     }
-  }
-
-  /** What a thrown error is answered with. */
-  private failed(error: unknown, what: string): Response {
-    if (error instanceof OpError) return json({ ...error.said, error: error.message }, error.status);
-    console.error(`pm-edge: ${what}: ${(error as Error).message}`);
-    return json({ error: "the edge could not do that" }, 500);
-  }
-
-  /** Do something once under the name the device sent it with. A device
-   * that is offline keeps what the owner did and sends it when it is
-   * connected again, and sends it again if it never heard back: the
-   * second arrival is answered from what was written down, not done
-   * again. With no name it is simply done. `work` may hand the action
-   * over to a machine (HandOver): then nothing was done here, nothing
-   * is written down, and the machine keeps its own record under the
-   * same name. */
-  private async once(id: string | null, kind: string, work: () => Promise<Response>): Promise<Response> {
-    if (id === null) return work();
-    // Taken for doing here and now, before anything is waited for: of
-    // two arrivals under one name, only one can take it.
-    if (this.doing.has(id)) return json({ error: "This is still being done.", running: true }, 409);
-    this.doing.add(id);
-    const key = `a:${id}`;
-    try {
-      const before = ((await this.kv.get(key)) as Acted | undefined) ?? null;
-      if (before?.state === "done") return json({ ...before.body, again: true }, before.status ?? 200);
-      if (before?.state === "running") {
-        // Started, and not by this object (it would hold the name):
-        // one that was put away before it ended. Whether it happened
-        // is not known, and doing it again could do it twice.
-        const body = { error: RESTARTED };
-        await this.kv.put(key, { at: this.now(), kind, state: "done", status: 502, body } satisfies Acted);
-        return json({ ...body, again: true }, 502);
-      }
-      await this.kv.put(key, { at: this.now(), kind, state: "running" } satisfies Acted);
-      await this.actedIndex(id);
-      let res: Response;
-      try {
-        res = await work();
-      } catch (error) {
-        if (error instanceof HandOver) {
-          await this.kv.delete(key);
-          throw error;
-        }
-        res = this.failed(error, `${kind} (${id})`);
-      }
-      const body = (await res
-        .clone()
-        .json()
-        .catch(() => null)) as Record<string, unknown> | null;
-      const small = body !== null && JSON.stringify(body).length <= ACTED_BODY_CHARS;
-      await this.kv.put(key, {
-        at: this.now(),
-        kind,
-        state: "done",
-        status: res.status,
-        // An answer too long to keep is kept as how it went, without what it said.
-        body: small ? body : res.ok ? { ok: true, result: null } : { error: "it could not be done" },
-      } satisfies Acted);
-      return res;
-    } finally {
-      this.doing.delete(id);
-    }
-  }
-
-  /** Note a name as used, and forget the ones that are too old or too many. */
-  private async actedIndex(id: string): Promise<void> {
-    const now = this.now();
-    // Once in the list, however often it is noted (a name given to a
-    // machine after this side was turned away is noted twice).
-    const index = (((await this.kv.get("acted")) as { id: string; at: number }[] | undefined) ?? []).filter(
-      (entry) => entry.id !== id,
-    );
-    index.push({ id, at: now });
-    const keep = index.filter((entry) => now - entry.at < ACTED_FOR_MS).slice(-ACTED_KEPT);
-    const kept = new Set(keep.map((entry) => entry.id));
-    for (const entry of index) if (!kept.has(entry.id)) await this.kv.delete(`a:${entry.id}`);
-    await this.kv.put("acted", keep);
   }
 
   /** An action this side runs itself, recorded before and after. */
@@ -2477,12 +2462,12 @@ export class Edge {
   ): Promise<Response> {
     const action = this.table[kind];
     const base = { at: new Date(this.now()).toISOString(), who: by, via, action: kind, args: action.audit(args) };
-    await this.audit({ ...base, phase: "start" });
+    await this.acts.audit({ ...base, phase: "start" });
     const entry = { id: id ?? crypto.randomUUID(), kind, at: base.at, by, note: "" };
     try {
       const result = await action.run(args, by);
-      await this.audit({ ...base, phase: "done", ok: true });
-      await this.logAct({ ...entry, status: "done" });
+      await this.acts.audit({ ...base, phase: "done", ok: true });
+      await this.acts.log({ ...entry, status: "done" });
       const cfg = await this.config();
       // A device has just subscribed: take stock now, so that it is told
       // of what changes from here on and not of what was already there.
@@ -2492,8 +2477,8 @@ export class Edge {
       await this.wake.schedule(cfg).catch(() => {});
       return json({ ok: true, result });
     } catch (error) {
-      await this.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
-      await this.logAct({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
+      await this.acts.audit({ ...base, phase: "done", ok: false, error: (error as Error).message });
+      await this.acts.log({ ...entry, status: "failed", note: (error as Error).message.slice(0, 200) });
       throw error;
     }
   }

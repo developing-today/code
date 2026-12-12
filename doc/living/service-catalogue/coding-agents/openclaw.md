@@ -1,0 +1,1 @@
+../persistent-agents/openclaw.md

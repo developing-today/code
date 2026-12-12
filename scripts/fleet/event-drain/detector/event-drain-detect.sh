@@ -29,7 +29,7 @@ mkdir -p "$(dirname "$state_file")"
 url="${TURSO_QUEUE_URL:-}"
 token="${TURSO_QUEUE_TOKEN:-}"
 if [ -z "$token" ] && [ -n "${EVENT_DRAIN_TOKEN_FILE:-}" ] && [ -f "${EVENT_DRAIN_TOKEN_FILE}" ]; then
-  token="$(tr -d '[:space:]' < "$EVENT_DRAIN_TOKEN_FILE")"
+  token="$(tr -d '[:space:]' <"$EVENT_DRAIN_TOKEN_FILE")"
 fi
 
 if [ -z "$url" ] || [ -z "$token" ]; then
@@ -71,12 +71,12 @@ fi
 
 last=""
 if [ -f "$state_file" ]; then
-  last="$(tr -d '[:space:]' < "$state_file")"
+  last="$(tr -d '[:space:]' <"$state_file")"
 fi
 
 if [ -z "$due" ]; then
   if [ -n "$last" ] && [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then
-    : > "$state_file"
+    : >"$state_file"
   fi
   silent "no kinds due" '{}'
   exit 0
@@ -84,7 +84,7 @@ fi
 
 if [ "$due" != "$last" ]; then
   if [ "${HATCH_HOOK_DRY_RUN:-0}" != "1" ]; then
-    printf '%s' "$due" > "$state_file"
+    printf '%s' "$due" >"$state_file"
   fi
   kinds_json="$(printf '%s' "$due" | python3 -c 'import json,sys; print(json.dumps([k for k in sys.stdin.read().strip().split(",") if k]))')"
   wake "event drain due: $due" "{\"due_kinds\":$kinds_json}"

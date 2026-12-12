@@ -147,6 +147,37 @@ describe("per-item extension sanitizer (#1290)", () => {
     }
   });
 
+  test("an auto delegation survives when whyUser is omitted and falls back to an eligible class", () => {
+    const raw = {
+      ...extendedRaw(),
+      whyUser: undefined,
+      delegation: {
+        mode: "auto",
+        status: "proposal-ready",
+        updatedAt: "2026-10-27T02:00:00.000Z",
+        runId: "orch-published-proposal",
+        proposal: { summary: "Published recommendation", at: "2026-10-27T02:00:00.000Z" },
+      },
+    };
+    const sanitized = sanitizeTierItemExtensions(raw as unknown as TierItem);
+    const out = withUserFallbacks(sanitized, "2026-10-27T03:00:00.000Z", false);
+    expect(out.whyUser).toBe("decision");
+    expect(out.delegation).toEqual({
+      mode: "auto",
+      status: "proposal-ready",
+      updatedAt: "2026-10-27T02:00:00.000Z",
+      runId: "orch-published-proposal",
+      proposal: { summary: "Published recommendation", at: "2026-10-27T02:00:00.000Z" },
+    });
+  });
+
+  test("proposal-ready delegation without a valid runId is dropped", () => {
+    const raw = extendedRaw();
+    const delegation = raw.delegation as Record<string, unknown>;
+    delete delegation.runId;
+    expect(sanitizeTierItemExtensions(raw as unknown as TierItem).delegation).toBeUndefined();
+  });
+
   test("an auto delegation on an access-class item drops; legacy mode 'drew' normalizes to 'user'", () => {
     const access = {
       ...extendedRaw(),

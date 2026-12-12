@@ -19,12 +19,10 @@
 
 import type { RpValidationConfig } from "./jwt.ts";
 import { base64UrlToBytes } from "../../../hosted-primitives/src/encoding.ts";
-import {
-  CompositeTenancyDirectory,
-  parseTenancyFixture,
-  type TenancyDirectory,
-} from "./tenancy.ts";
+import { CompositeTenancyDirectory, parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
+import type { FeedKvNamespaceLike } from "./feed-door.ts";
+import type { KvNamespaceLike } from "./secrets-door.ts";
 import type { R2BucketLike } from "./kv-blobs.ts";
 
 export const HOSTED_VERSION = "0.1.0";
@@ -42,6 +40,18 @@ export interface HostedEnv {
   RP_ISSUER?: string;
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;
+  /** Decision-events publishing (#18231 item 2): the decision-events
+   * Worker's webhook URL (its /events endpoint or base URL — a plain
+   * var, not a secret) and the shared webhook secret. The secret is
+   * resolved BY NAME (`cloudflare.decision-events.webhook-secret`)
+   * and installed as a Worker secret at deploy time; it never lives
+   * in this repo and is never logged. Both must be present for the
+   * decisions door to publish definitions; absent either, it
+   * publishes nothing. The same pair also wires the set.created
+   * push notifier (#18231 item 3), which POSTs to the webhook URL
+   * as-is. */
+  DECISION_EVENTS_WEBHOOK_URL?: string;
+  DECISION_EVENTS_WEBHOOK_SECRET?: string;
   TENANCY_FIXTURE_JSON?: string;
   /** Additive tenancy records (#17074): the same fixture shape as
    * TENANCY_FIXTURE_JSON, consulted after it (the primary wins on a
@@ -50,6 +60,35 @@ export interface HostedEnv {
    * rewriting the primary fixture, whose contents are not readable
    * back from the Worker. Never logged; health reports booleans. */
   TENANCY_EXTRA_JSON?: string;
+  /** Second additive tenancy source (#17141): the same fixture
+   * shape, consulted after TENANCY_EXTRA_JSON (earlier sources win
+   * on a key collision). It exists because the first extra source's
+   * full contents are not recoverable — it carries records issued
+   * by earlier slices, not all of whose hash records were preserved
+   * — so a later issuance must never rewrite it blind. Records
+   * issued from #17141 on are recorded here instead, and revoking
+   * one touches only this source. A secret, set per issuance;
+   * never logged; health reports booleans. */
+  TENANCY_EXTRA_2_JSON?: string;
+  /** Third additive tenancy source (#18224): the same fixture
+   * shape, consulted after TENANCY_EXTRA_2_JSON (earlier sources
+   * win on a key collision). It exists for the same reason as the
+   * second: the earlier extra sources' full contents are not
+   * recoverable, so a new issuance must never rewrite them blind.
+   * Records issued from #18224 on are recorded here instead, and
+   * revoking one touches only this source. A secret, set per
+   * issuance; never logged; health reports booleans. */
+  TENANCY_EXTRA_3_JSON?: string;
+  /** Fourth additive tenancy source (#18229): the same fixture
+   * shape, consulted after TENANCY_EXTRA_3_JSON (earlier sources
+   * win on a key collision). It exists for the same reason as
+   * the second and third: the earlier extra sources' full
+   * contents are not recoverable, so a new issuance must never
+   * rewrite them blind. Records issued from #18229 on are
+   * recorded here instead, and revoking one touches only this
+   * source. A secret, set per issuance; never logged; health
+   * reports booleans. */
+  TENANCY_EXTRA_4_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -143,6 +182,26 @@ export interface HostedEnv {
    *  signal, and it takes precedence over the Turso/libSQL queue
    *  backends in buildDeps. Absent \u2192 those backends, unchanged. */
   QUEUE_D1?: D1DatabaseLike;
+  /** Dedicated authoritative membership/namespace-owner database
+   * (#19904), separate from fleet-config, queue, and KV storage. */
+  TENANCY_D1?: D1DatabaseLike;
+  /** The authoritative fleet-config D1 containing ainventory_sources. */
+  FLEET_CONFIG_D1?: D1DatabaseLike;
+  /** Actions-exec door configuration (#18230): all optional, each
+   *  absence degrading exactly as documented in
+   *  src/actions-exec.ts. The JWKS endpoint override is a plain
+   *  var (absent → GitHub's production JWKS). The apply key is a
+   *  Worker secret — the value of the by-name secret
+   *  pm-aggregator.actions-exec-apply-key, installed at deployment
+   *  (wrangler versions secret put); absent → signed decides
+   *  refuse as unavailable. The alerts intake pair (plain URL var
+   *  + Worker secret holding the by-name
+   *  pm-aggregator.alerts-intake-token) wires the extension-alert
+   *  raise; absent either → no raise. Values are never logged. */
+  ACTIONS_EXEC_JWKS_URL?: string;
+  ACTIONS_EXEC_APPLY_KEY?: string;
+  ACTIONS_EXEC_ALERTS_URL?: string;
+  ACTIONS_EXEC_ALERTS_TOKEN?: string;
   /** The kv blob bucket (#13318): an R2 binding for the blob upload
    * door. Absent → that door fails closed (503). */
   KV_BLOBS?: R2BucketLike;
@@ -155,6 +214,34 @@ export interface HostedEnv {
    * value: present when the deployed shape carries it (wrangler.toml
    * declares it; local dev and tests inject their own or none). */
   BRIDGE?: { fetch(request: Request): Promise<Response> };
+  /** The decision-events Worker, by service binding (#18231): the
+   * decisions door's publishing leg (definitions + the set.created
+   * push) reaches it through this binding when the deployed shape
+   * carries it — a Worker's public fetch to another Worker's
+   * workers.dev URL in the same account is refused at the edge and
+   * never reaches the target Worker, so the public webhook URL
+   * alone cannot carry the door's publishes. A binding, not a
+   * value: wrangler.toml declares it; local dev and tests inject
+   * their own or none (and fall back to public fetch). */
+  DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
+  /** The secrets door's Cloudflare-side store (#17180): a KV
+   * namespace binding holding the by-name secret entries the sync
+   * path keeps current from the vaults. A binding, not a value:
+   * present when the deployed shape carries it (wrangler.toml
+   * declares it in the deployment slice); its presence selects
+   * KvSecretsStore in buildDeps, absent it the fixture store
+   * stands in (local/dev semantics). Entry values are never
+   * logged or reported; health and capabilities name no entry. */
+  SECRETS_KV?: KvNamespaceLike;
+  /** The feed door's Cloudflare-side store (#18229): a KV
+   * namespace binding holding the one published fleet-feed
+   * projection the collector keeps current. A binding, not a
+   * value: present when the deployed shape carries it
+   * (wrangler.toml declares it in the deployment slice); its
+   * presence selects KvFeedStore in buildDeps, absent it the
+   * fixture store stands in (local/dev semantics). Health and
+   * capabilities name no stored content. */
+  FEED_KV?: FeedKvNamespaceLike;
   /** The PM stack's bridge credential (#14373): minted on the bridge
    * for service:pm-stack, held as a Worker secret. A secret,
    * referenced by name only; never logged. Absent or short → the
@@ -272,6 +359,12 @@ export interface HostedConfig {
    * door reports it so the live readback gate can check one
    * public flag instead of reading code. */
   d1Bound: boolean;
+  /** True when the FEED_KV binding is present (#18229):
+   * buildDeps then resolves KvFeedStore over the fixture. A
+   * boolean, never the binding itself — the health door
+   * reports it so the live readback gate can check one public
+   * flag instead of reading code. */
+  feedKvBound: boolean;
 }
 
 /** Stamp key ids name a key inside the stamp_sig value, so they may
@@ -360,12 +453,18 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     : null;
 
   // Tenancy sources in precedence order: the primary fixture, then
-  // the additive extra source (#17074). A malformed source is a
-  // configuration failure for that source only — it contributes no
-  // records; if no source parses, tenancy stays null so auth fails
-  // closed and health shows tenancy unconfigured.
+  // the additive extra sources (#17074, #17141). A malformed source
+  // is a configuration failure for that source only — it
+  // contributes no records; if no source parses, tenancy stays null
+  // so auth fails closed and health shows tenancy unconfigured.
   const tenancyDirs: TenancyDirectory[] = [];
-  for (const raw of [env.TENANCY_FIXTURE_JSON, env.TENANCY_EXTRA_JSON]) {
+  for (const raw of [
+    env.TENANCY_FIXTURE_JSON,
+    env.TENANCY_EXTRA_JSON,
+    env.TENANCY_EXTRA_2_JSON,
+    env.TENANCY_EXTRA_3_JSON,
+    env.TENANCY_EXTRA_4_JSON,
+  ]) {
     if (!raw) continue;
     try {
       tenancyDirs.push(parseTenancyFixture(raw));
@@ -400,6 +499,7 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     kvGroupLibsql: parseKvGroupLibsql(env.KV_GROUP_LIBSQL_URLS, env.KV_GROUP_LIBSQL_AUTH_TOKENS),
     bridge: parseBridgeConfig(env),
     d1Bound: env.QUEUE_D1 != null,
+    feedKvBound: env.FEED_KV != null,
   };
 }
 
@@ -448,9 +548,7 @@ function parseKvGroupLibsql(
     try {
       const parsed: unknown = JSON.parse(raw);
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-      return Object.fromEntries(
-        Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"),
-      );
+      return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
     } catch {
       return {};
     }

@@ -647,6 +647,7 @@ impl TransferCoordinator {
             binding: export.binding.clone(),
             rebind_records: export.rebind_records.clone(),
             service_public_key: export.service_public_key.clone(),
+            state: export.state.clone(),
         };
         verify_import(&rebuilt, confirm_untrusted)?;
         for entry in &mut self.journal.plan.entries {

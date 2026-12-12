@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   advanceHostViewCursor,
   HOST_VIEW_MAX_PAGES,
+  parseGrantPageResponse,
   parseWorldHostViewPage,
   parseWorldInviteResponse,
+  verifyCurrentReleasePayload,
 } from "./world-http";
+import { TEST_RELEASE_IDENTITY, verifiedWorldReleaseFixture } from "./world-test-connect";
 
 // Oracle: the server contracts in pkgs/id/src/web/world_ws.rs —
 // HostViewResponse (all fields always present; snapshot/view/surface/
@@ -100,6 +103,28 @@ describe("parseWorldInviteResponse", () => {
   });
 });
 
+describe("parseGrantPageResponse", () => {
+  it("accepts the fixed-text current permissions and baseline history", () => {
+    const payload = {
+      worlds: [
+        {
+          world_id: "arena",
+          current: [
+            { class: "device.location", message: "Use this device's location.", deniable: true, load_bearing: false },
+          ],
+          history: [{ at: "2026-11-25T08:00:00Z", kind: "accept", message_set: ["device.location"] }],
+        },
+      ],
+    };
+    expect(parseGrantPageResponse(payload)).toEqual(payload);
+  });
+
+  it.each([null, {}, { worlds: [{}] }, { worlds: [{ world_id: "arena", current: [null], history: [] }] }])(
+    "rejects malformed listing data without returning a partial page: %j",
+    (payload) => expect(() => parseGrantPageResponse(payload)).toThrow(/^Grant page unavailable:/),
+  );
+});
+
 describe("advanceHostViewCursor (#9043)", () => {
   it("ends paging on a null cursor (control)", () => {
     expect(advanceHostViewCursor({ previous: null, next: null, page: 1 })).toBeNull();
@@ -122,5 +147,68 @@ describe("advanceHostViewCursor (#9043)", () => {
       /^Host view unavailable: records paging exceeded/,
     );
     expect(advanceHostViewCursor({ previous: "a", next: "b", page: HOST_VIEW_MAX_PAGES - 1 })).toBe("b");
+  });
+});
+
+describe("current release proof", () => {
+  it("verifies signed publisher provenance, the exact payload bytes, and the capability table", async () => {
+    const { proof, moduleBytes } = verifiedWorldReleaseFixture();
+    await expect(verifyCurrentReleasePayload(proof, moduleBytes)).resolves.toEqual({
+      moduleHash: "ab".repeat(32),
+      releaseIdentity: TEST_RELEASE_IDENTITY,
+      publisher: "2b2d6e752cf9ac96bb7372560943765048be42cd581b107051bd8548673218e1",
+      messageSet: [
+        "app.ipc",
+        "chat.read",
+        "chat.write",
+        "device.clipboard.read",
+        "device.clipboard.write",
+        "device.form",
+        "device.keyboard",
+        "device.location",
+        "device.microphone.capture",
+        "device.notify",
+        "device.screen",
+        "device.speaker",
+        "exec.python",
+        "fs.read.selected",
+        "fs.sandbox",
+        "layout.background",
+        "layout.integrate",
+        "net.out",
+        "stream.write",
+        "world.notify",
+        "world.portal",
+        "world.presence",
+        "world.records",
+        "world.schedule",
+        "world.storage",
+      ],
+      tableVersion: 3,
+    });
+  });
+
+  it("holds when active bytes, publisher trust, or the signed capability table is unknown", async () => {
+    const { proof, moduleBytes } = verifiedWorldReleaseFixture();
+    const changedBytes = moduleBytes.slice();
+    changedBytes[0] ^= 1;
+    await expect(verifyCurrentReleasePayload(proof, changedBytes)).rejects.toThrow(/module bytes/);
+
+    const missing = structuredClone(proof) as Record<string, unknown>;
+    missing.active_module_provenance = null;
+    await expect(verifyCurrentReleasePayload(missing, moduleBytes)).rejects.toThrow(/provenance/);
+
+    const unsupported = structuredClone(proof) as Record<string, any>;
+    const build = unsupported.active_module_provenance.build;
+    const manifest = JSON.parse(build.release_manifest);
+    manifest.capability_release.table_version = 99;
+    build.release_manifest = JSON.stringify(manifest);
+    await expect(verifyCurrentReleasePayload(unsupported, moduleBytes)).rejects.toThrow(/unsupported/);
+
+    const underdeclared = structuredClone(proof) as Record<string, any>;
+    const underdeclaredManifest = JSON.parse(underdeclared.active_module_provenance.build.release_manifest);
+    underdeclaredManifest.capability_release.message_set = ["chat.write"];
+    underdeclared.active_module_provenance.build.release_manifest = JSON.stringify(underdeclaredManifest);
+    await expect(verifyCurrentReleasePayload(underdeclared, moduleBytes)).rejects.toThrow(/message set/);
   });
 });

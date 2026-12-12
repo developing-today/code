@@ -153,14 +153,6 @@ async function view(sub, app) {
   const doc = await app.api(app.freshly(`trends?days=${chosen}${ending ? `&end=${ending}` : ""}`));
   const report = reportOf(doc, app.counts());
   const to = (days, last) => `more/reports/${days}${last && last < doc.today ? `/${last}` : ""}`;
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(report.text);
-      app.toast("Copied.");
-    } catch {
-      app.toast("This device would not let it be copied.", true);
-    }
-  };
   const share = navigator.share ? () => navigator.share({ title: report.title, text: report.text }).catch(() => {}) : null;
   const earliest = doc.history.from;
   return [
@@ -175,7 +167,7 @@ async function view(sub, app) {
       h("button", { class: "ghost small", disabled: dayFrom(report.end, -chosen) < earliest, onclick: () => app.go(to(chosen, dayFrom(report.end, -chosen))) }, "‹ Earlier"),
       h("button", { class: "ghost small", disabled: report.today, onclick: () => app.go(to(chosen, dayFrom(report.end, chosen))) }, "Later ›"),
       h("span", { class: "grow" }),
-      h("button", { class: "ghost small", onclick: copy }, "Copy"),
+      app.copyButton(report.text, "Copy", "ghost small"),
       share ? h("button", { class: "small", onclick: share }, "Share") : null,
     ),
     h("div", { class: "card hot" }, h("h3", {}, report.title), h("p", { class: "meta" }, `${report.period} · UTC`), h("p", {}, report.headline)),

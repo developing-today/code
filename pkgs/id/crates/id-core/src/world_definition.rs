@@ -6,8 +6,8 @@
 //! signer says about one definition; this module deliberately does not turn a
 //! valid signature into global trust or server authority.
 //!
-//! The crate-root export belongs to the separate crate-wiring slice.  The
-//! module therefore uses the same `crate::` leaf paths as the other extracted
+//! The crate-root export landed in the crate-wiring slice (#17999).
+//! The module uses the same `crate::` leaf paths as the other extracted
 //! ID slices and can be included by path by its integration test.
 
 use std::fmt;

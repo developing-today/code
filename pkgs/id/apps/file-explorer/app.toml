@@ -1,0 +1,21 @@
+[app]
+id = "file-explorer"
+name = "File Explorer"
+version = "0.1.0"
+description = "Two-pane id-layout File Explorer over the content-addressed ID store and grant-gated local filesystem with BLAKE3 digests, tags, open-with dispatch, and path traversal refusal."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/file-explorer"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/file-explorer-web.wasm"
+purity = "impure"
+permissions = ["client.file.read"]

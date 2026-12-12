@@ -55,6 +55,10 @@ public class LinkActivity extends Activity {
                                         String waiting = Fleet.pendingVerifier(app);
                                         if (result == Fleet.LINKED) {
                                             Toast.makeText(app, R.string.link_done, Toast.LENGTH_LONG).show();
+                                            String deviceId = Fleet.deviceId(app);
+                                            if (deviceId != null) {
+                                                startActivity(Links.open(app, "more/notify", deviceId));
+                                            }
                                         } else if (result == Fleet.WAITING && askWhenWaiting && waiting != null) {
                                             ask(waiting);
                                         } else if (result == Fleet.NONE && askWhenWaiting) {

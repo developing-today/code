@@ -133,7 +133,7 @@ pub fn ingest_muse_root(
     Ok(total)
 }
 
-fn discover_muse_files(root: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn discover_muse_files(root: &Path) -> Result<Vec<PathBuf>> {
     let agents = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -315,13 +315,14 @@ mod tests {
         assert_eq!(items[0].text, "first");
         assert_eq!(items[1].text, "second");
         let first_meta: Value = serde_json::from_str(items[0].meta.as_deref().unwrap()).unwrap();
+        assert_eq!(first_meta["schema_version"], 1);
         assert_eq!(
-            first_meta["sequence"], 0,
+            first_meta["extras"]["sequence"], 0,
             "Python filters roles before enumeration"
         );
-        assert_eq!(first_meta["session_id"], "a");
+        assert_eq!(first_meta["extras"]["session_id"], "a");
         assert_eq!(
-            first_meta["message_id"],
+            first_meta["extras"]["message_id"],
             "54c5d3ceeb778d059a1037580cc72a08608b6aeb77ead5671673ecbc6dd39ce6",
             "message identity matches Python's pre-filter sequence"
         );

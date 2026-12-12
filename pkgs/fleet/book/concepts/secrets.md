@@ -38,6 +38,17 @@ Auth failures are 401. Startup exit codes: 2 for a bad home or a refused
 TTL, 3 for a token-file or bind failure. The broker's own token file is
 `~/.config/secrets-broker/token` (`SECRETS_BROKER_TOKEN_FILE`).
 
+**TLS and trust health.** The TCP leg can present TLS: `SECRETS_BROKER_TLS_CERT_FILE`
+and `SECRETS_BROKER_TLS_KEY_FILE` name a PEM leaf chain and its on-host key;
+configured, the port dual-accepts TLS and Phase 0 plaintext, and unset it
+serves plaintext as before (the serve reference carries the pair's startup
+rules). An authenticated `GET /health` additionally carries
+`trust_bundle_clients` — each known client's peer IP, presented version,
+last-seen time and age — so an operator can see which seats have picked up
+the current trust bundle. The public (unauthenticated) health answer keeps
+its historical payload. "Presented" is client-reported, not a
+server-verified validation claim.
+
 ## The serving gate: 503 until loaded
 
 `serving` is true only once at least one refresh has _succeeded_. Before
@@ -47,6 +58,12 @@ An authenticated `GET /secret/<name>` answers 503 with
 refresh has failed. A live process whose
 `bws` cannot run is _not_ serving, and health says so: not-loaded is a
 distinct, diagnosable state, not a 404. Clients key on this gate.
+
+One qualification since #23333: a broker that restarts with a complete
+last-good cache (below) restores the snapshot's `last_refresh` with the
+set, so it is serving the restored set while its first refresh runs. A
+watermark without the matching cache cannot establish serving — that
+case cold-starts exactly as above.
 
 ## Cache semantics: age and source
 
@@ -123,6 +140,29 @@ run, exit 2, with an error naming the variable, the value, and the minimum
 loop with no sleep at all (measured at roughly 110 full refreshes per
 second).
 
+## The last-good cache and socket self-heal (#23333)
+
+The broker persists its last-good set to
+`~/.config/secrets-broker/cache/last-good-cache.json`
+(`SECRETS_BROKER_CACHE_FILE`; an override must be an absolute path): an
+owner-only, atomically written snapshot of the secret set, its projects
+and its `last_refresh`, ChaCha20-Poly1305 **sealed** under a key derived
+from the broker token — values are never written in the clear. A
+pre-sealing version-1 plaintext snapshot is still read once, for
+migration, and rewritten sealed on the next persist. The snapshot is
+re-persisted after a successful refresh, a read-through install and a
+put. At startup the broker restores it before the first refresh, so a
+restart serves the last-good set immediately instead of sitting at the
+503 gate until `bws` answers; a failed restore is logged and skipped,
+never fatal.
+
+The same durability fix watches the Unix socket this process bound: a
+seat supervisor that restarts the broker can unlink the socket file
+while the process still holds the listening socket, after which every
+socket health check fails against a healthy broker. A watchdog checks
+every 20 seconds and re-binds the file if it has disappeared; if a live
+broker owns the path by then, the watchdog stands down.
+
 ## The client chain: broker-first resolution
 
 `fleet secrets get <name>` takes exactly one name. The value goes to stdout
@@ -143,7 +183,26 @@ The resolution chain (`Resolver::default_chain`):
    transits fleet's own memory on this leg. Exactly one broker leg owns the
    retry budget; when a direct leg exists, the session-broker leg behind it
    gets no retries.
-2. **`bws` fallback.** `bws secret list` + `get` for the one name (the
+2. **Cloudflare door (when configured).** Between the local broker leg
+   and the laptop broker leg sits the secrets door of the fleet-hosted
+   Worker (#17180, wired in #17181): an HTTPS `GET
+/v1/secrets/lookup?name=<name>` answered from the door's
+   Cloudflare-side store, which the sync path keeps current from the
+   vaults. The leg joins the chain only when `[secrets]
+cloudflare_door_token_file` names a token file — the door has no
+   broker to read a file for it, so fleet-secrets reads that file
+   itself and sends the door-scoped service token as a Bearer token,
+   in memory only. The door's base URL is `[secrets]
+cloudflare_door_url`, defaulting to the fleet-hosted Worker. The
+   full order is therefore: local broker -> Cloudflare door -> laptop
+   broker -> `bws` -> `op`. A door answer of `found: false` is a
+   fall-through, not a definitive absence — the Cloudflare store is a
+   synced copy and the sync may lag — and a refused or unreachable
+   door fails the leg in seconds (a 10 s per-attempt ceiling, no
+   retry budget) so the chain moves on. The leg reports its name as
+   `cloudflare-secrets-door`, the route name the door's own answer
+   carries.
+3. **`bws` fallback.** `bws secret list` + `get` for the one name (the
    broker's own refresh, by contrast, fills its cache from the list call
    alone, because the list carries the values). The fallback carries its
    own credential: the `BWS_ACCESS_TOKEN` environment variable when
@@ -155,9 +214,17 @@ The resolution chain (`Resolver::default_chain`):
    and `op` tiers, plus a 5 s probe bound (`PROGRAM_PROBE_TIMEOUT`) on the
    `bws --version` check that gates program resolution (PR #14362). A
    wedged child therefore fails its tier instead of hanging the client.
-3. At library level, a 1Password source exists for seats that keep secrets
-   there; the same names resolve without a broker or a Bitwarden token. It
-   is not part of the `fleet secrets` command's headline chain.
+4. **1Password (`op`) backup.** The `op` source closes the chain, so the
+   Bitwarden legs stay primary and 1Password is the backup path (#17140).
+   Where a vault is named (`FLEET_OP_VAULT` or `[secrets] op_vault`) that
+   vault is read. Where no vault is named but the seat is
+   1Password-provisioned — a service-account token resolves from the
+   seat-local token file — the vault is discovered: a token that can see
+   exactly one vault names it. Zero or several visible vaults name
+   nothing, and the source stays off rather than guessing; a seat with no
+   token spawns no `op` call at all. A resolution that lands here reports
+   `op` as its source, and every `op` failure is a loud `Unavailable`,
+   never a silent not-found.
 
 Retry semantics: a broker leg that cannot answer is retried before the
 chain moves on — the budget is sized to real restart windows (a full switch
@@ -209,6 +276,20 @@ fail its queue, secrets, and shell legs with synthesised transport errors,
 because the three shared files were never provisioned for it. Note that the
 older Bitwarden name `secrets-broker.token` is a _different_ value and is
 never used as the client token.
+
+The 1Password service-account token is a fourth provisioned file, owned
+by a different layer: the seat's Muse `init-ensure` prelude
+(`scripts/muse/init-ensure.sh`, #17140 item 2, PR #18129). When
+`~/.config/op/service-account-token` is missing or empty, the prelude
+fetches the name `onepassword.service-account-token` through the working
+secrets chain and writes it mode 0600 via a temp file plus rename; the
+value is never printed or logged. The per-boot reachability proof then
+runs from that seat-local file only — no broker involvement — so a cold
+seat proves its 1Password route independently of the broker it is meant
+to back up. When a pre-existing file fails the proof (the rotated-token
+case), the prelude re-provisions by name once and retries the proof
+once. A seat is not fully provisioned until both stores answer locally:
+the Bitwarden route and this file's `op vault list`.
 
 What the binary itself provisions at runtime is narrower: `fleet init`
 _spawns_ the sandbox secrets broker (which then reads its own daemon token

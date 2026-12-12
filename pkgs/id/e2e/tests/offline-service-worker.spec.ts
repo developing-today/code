@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
+import { BLOBS_CACHE_NAME, pagesCacheName, shellCacheName } from "../../web/src/sw-policy";
 
 /**
  * Offline service worker E2E (#14774 slice 2, design #13918).
@@ -169,7 +171,7 @@ test.describe("Offline service worker", () => {
     }
   });
 
-  test("a newly installed worker replaces caches from other builds", async ({ page, baseURL }) => {
+  test("a newly installed worker drops old builds but preserves immutable and unrelated caches", async ({ page, baseURL }) => {
     test.skip(!(await openControlled(page, VISITED)), "service workers need a secure context");
     await page.goto(VISITED);
     const visited = new URL(VISITED, baseURL).toString();
@@ -181,14 +183,21 @@ test.describe("Offline service worker", () => {
     // Leave the caches an older build would have left, then install the
     // worker afresh: its activate step must delete them and keep this
     // build's caches.
+    const blobPath = "/blob/RetentionFixture";
+    const unrelatedCache = "offline-e2e-unrelated";
+    const unrelatedPath = "/unrelated-cache-fixture";
     await page.evaluate(
-      async ({ shell, pages }) => {
+      async ({ shell, pages, blobs, blobPath, unrelatedCache, unrelatedPath }) => {
         await (await caches.open(shell)).put("/stale-shell", new Response("old shell"));
         await (await caches.open(pages)).put("/stale-page", new Response("old page"));
+        await (await caches.open(blobs)).put(blobPath, new Response("immutable fixture"));
+        await (await caches.open(unrelatedCache)).put(unrelatedPath, new Response("unrelated fixture"));
       },
-      { shell: STALE_SHELL, pages: STALE_PAGES },
+      { shell: STALE_SHELL, pages: STALE_PAGES, blobs: BLOBS_CACHE_NAME, blobPath, unrelatedCache, unrelatedPath },
     );
-    expect(await cacheNames(page)).toEqual(expect.arrayContaining([STALE_SHELL, STALE_PAGES]));
+    expect(await cacheNames(page)).toEqual(
+      expect.arrayContaining([STALE_SHELL, STALE_PAGES, BLOBS_CACHE_NAME, unrelatedCache]),
+    );
 
     await page.evaluate(async () => {
       for (const registration of await navigator.serviceWorker.getRegistrations()) {
@@ -204,8 +213,113 @@ test.describe("Offline service worker", () => {
       .toEqual([]);
     const after = await cacheNames(page);
     expect(after.some((n) => n.startsWith(SHELL_PREFIX))).toBe(true);
+    expect(after).toEqual(expect.arrayContaining([BLOBS_CACHE_NAME, unrelatedCache]));
+    const retained = await page.evaluate(async ({ blobPath, unrelatedCache, unrelatedPath }) => {
+      // A synthetic blob path with no server record must resolve via the worker.
+      const response = await fetch(blobPath);
+      const unrelated = await caches.match(unrelatedPath, { cacheName: unrelatedCache });
+      return { status: response.status, blob: await response.text(), unrelated: await unrelated?.text() };
+    }, { blobPath, unrelatedCache, unrelatedPath });
+    expect(retained).toEqual({ status: 200, blob: "immutable fixture", unrelated: "unrelated fixture" });
     for (const name of current.filter((n) => n.startsWith(SHELL_PREFIX))) {
       expect(after).toContain(name);
+    }
+  });
+
+  test("a changed worker build clears old pages and keeps immutable bytes", async ({ page, request }) => {
+    const built = await request.get("/sw.js");
+    expect(built.ok()).toBe(true);
+    const source = await built.text();
+    const prefix = /^self\.__ID_SHELL_MANIFEST__=[^\r\n]*\r?\n/;
+    expect(source).toMatch(prefix);
+    const program = source.replace(prefix, "");
+    const from = { "main.js": "main.aaaaaa01.js", "styles.css": "styles.aaaaaa01.css" };
+    const to = { "main.js": "main.bbbbbb02.js", "styles.css": "styles.bbbbbb02.css" };
+    let manifest = from;
+    let serveAssets = true;
+    const originServer = createServer((incoming, outgoing) => {
+      const path = incoming.url ?? "/";
+      outgoing.setHeader("Cache-Control", "no-store");
+      if (path === "/sw.js") {
+        outgoing.setHeader("Content-Type", "application/javascript");
+        outgoing.end(`self.__ID_SHELL_MANIFEST__=${JSON.stringify(manifest)};\n${program}`);
+      } else if (serveAssets && path === `/assets/${manifest["main.js"]}`) {
+        outgoing.setHeader("Content-Type", "application/javascript");
+        outgoing.end(`/* shell fixture ${manifest["main.js"]} */`);
+      } else if (serveAssets && path === `/assets/${manifest["styles.css"]}`) {
+        outgoing.setHeader("Content-Type", "text/css");
+        outgoing.end("body { color: black; }");
+      } else if (path === "/old-page" && manifest === to) {
+        outgoing.destroy();
+      } else if (path === "/" || path === "/old-page") {
+        outgoing.setHeader("Content-Type", "text/html; charset=UTF-8");
+        outgoing.setHeader("Cache-Control", "public, max-age=0");
+        outgoing.end("<!doctype html><h1>Worker update fixture</h1>");
+      } else {
+        outgoing.writeHead(404).end();
+      }
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        originServer.once("error", reject);
+        originServer.listen(0, "127.0.0.1", resolve);
+      });
+      const address = originServer.address();
+      if (!address || typeof address === "string") throw new Error("fixture did not bind");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const oldPage = `${origin}/old-page`;
+      const blobPath = "/blob/RetainedAcrossBuilds";
+      await page.goto(origin);
+      expect(await page.evaluate(() => window.isSecureContext)).toBe(true);
+      await page.evaluate(async () => {
+        await navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" });
+        await navigator.serviceWorker.ready;
+      });
+      await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+      expect((await page.goto(oldPage))?.status()).toBe(200);
+      await expect.poll(() => pageIsCached(page, oldPage)).toBe(true);
+      await page.evaluate(async ({ cache, path }) => {
+        await (await caches.open(cache)).put(path, new Response("retained immutable fixture"));
+      }, { cache: BLOBS_CACHE_NAME, path: blobPath });
+
+      manifest = to;
+      await page.evaluate(async () => {
+        const previous = navigator.serviceWorker.controller;
+        const changed = new Promise<void>((resolve) => {
+          function onChange() {
+            if (navigator.serviceWorker.controller === previous) return;
+            navigator.serviceWorker.removeEventListener("controllerchange", onChange);
+            resolve();
+          }
+          navigator.serviceWorker.addEventListener("controllerchange", onChange);
+        });
+        const registration = await navigator.serviceWorker.ready;
+        await registration.update();
+        await changed;
+      });
+      // Controller handoff can precede completion of activate's waitUntil
+      // work (Chromium). All cache assertions still run after activation.
+      await page.waitForFunction(() => navigator.serviceWorker.controller?.state === "activated");
+      const after = await cacheNames(page);
+      expect(after).toContain(shellCacheName(to));
+      expect(after).not.toContain(shellCacheName(from));
+      expect(after).not.toContain(pagesCacheName(from));
+      expect(await pageIsCached(page, oldPage)).toBe(false);
+
+      serveAssets = false;
+      const cached = await page.evaluate(async ({ asset, blob }) => {
+        const replies = await Promise.all([fetch(asset), fetch(blob)]);
+        return Promise.all(replies.map(async (reply) => [reply.status, await reply.text()]));
+      }, { asset: `/assets/${to["main.js"]}`, blob: blobPath });
+      expect(cached).toEqual([
+        [200, `/* shell fixture ${to["main.js"]} */`],
+        [200, "retained immutable fixture"],
+      ]);
+      expect((await page.goto(oldPage))?.status()).toBe(503);
+      await expect(page.getByRole("heading", { name: "You are offline" })).toBeVisible();
+    } finally {
+      originServer.closeAllConnections();
+      await new Promise<void>((resolve) => originServer.close(() => resolve()));
     }
   });
 });

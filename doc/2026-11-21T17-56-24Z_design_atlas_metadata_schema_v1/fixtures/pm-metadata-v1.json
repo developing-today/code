@@ -5,7 +5,7 @@
   "version_key": "pm_meta",
   "current_version": 1,
   "source_design": "doc/2026-11-21T17-56-24Z_design_atlas_metadata_schema_v1/note.md",
-  "notes": "reader_parse / preserved_keys are the executable expectations asserted by the fleet crate conformance test (pkgs/fleet/crates/fleet/src/gh_metadata.rs). doctrine_projection, where present, is the recorded oracle for the projection behavior specified in design section 7 slice 2; it is not asserted against any current reader.",
+  "notes": "reader_parse / preserved_keys are the executable expectations asserted by the fleet crate conformance test (pkgs/fleet/crates/fleet/src/gh_metadata.rs). doctrine_projection, where present, is the recorded oracle for the projection behavior specified in design section 7 slice 2; expected_projection, where present, is its executable form (#19510) and is asserted by both readers (the fleet crate projection test and the aggregator metadata-store test).",
   "cases": [
     {
       "id": "pm-v1-canonical",
@@ -41,7 +41,22 @@
       "body": "Issue text.\n\n<!-- pm-metadata:start -->\n```json\n{\n  \"pm_meta\": 1,\n  \"direct_parent\": null,\n  \"links\": [],\n  \"lineage\": {\n    \"design\": null,\n    \"roadmap_item\": null,\n    \"priority\": null\n  },\n  \"provenance\": {},\n  \"extras\": {},\n  \"sprint\": \"2026-W47\",\n  \"review\": {\"round\": 2, \"verdict\": \"accept\"}\n}\n```\n<!-- pm-metadata:end -->\n",
       "reader_parse": "ok",
       "preserved_keys": ["pm_meta", "direct_parent", "links", "lineage", "provenance", "extras", "sprint", "review"],
-      "doctrine_projection": "The canonical PM form holds unknown keys in the extras object (design section 2). Relocation into extras is projection behavior (design section 7 slice 2), not a read error; until a projector lands, preservation in place is the conforming reader behavior."
+      "doctrine_projection": "The canonical PM form holds unknown keys in the extras object (design section 2). Relocation into extras is projection behavior (design section 7 slice 2), not a read error; preservation in place remains the conforming reader behavior, and the projector (#19510) is asserted against expected_projection.",
+      "expected_projection": {
+        "metadata": {
+          "pm_meta": 1,
+          "direct_parent": null,
+          "links": [],
+          "lineage": { "design": null, "roadmap_item": null, "priority": null },
+          "provenance": {},
+          "extras": { "sprint": "2026-W47", "review": { "round": 2, "verdict": "accept" } }
+        },
+        "extras": { "sprint": "2026-W47", "review": { "round": 2, "verdict": "accept" } },
+        "relocations": [
+          { "path": "sprint", "reason": "unknown-field" },
+          { "path": "review", "reason": "unknown-field" }
+        ]
+      }
     },
     {
       "id": "pm-v1-populated-extras",
@@ -56,7 +71,16 @@
       "body": "Issue text.\n\n<!-- pm-metadata:start -->\n```json\n{\n  \"pm_meta\": 1,\n  \"links\": {\"relation\": \"parent\", \"target\": {\"repo\": \"developing-today/code\", \"number\": 9060}}\n}\n```\n<!-- pm-metadata:end -->\n",
       "reader_parse": "ok",
       "preserved_keys": ["pm_meta", "links"],
-      "doctrine_projection": "Type-directed handling (design section 3.2): the mismatched value relocates to extras unchanged, the declared links view defaults to [], and the mismatch is reported - never an error, never a silent coercion. Projection behavior is design section 7 slice 2; no current reader projects, so this case's executable expectation is parse-and-preserve only."
+      "doctrine_projection": "Type-directed handling (design section 3.2): the mismatched value relocates to extras unchanged, the declared links view defaults to [], and the mismatch is reported - never an error, never a silent coercion. Projection behavior is design section 7 slice 2; the projector (#19510) is asserted against expected_projection, and this case's reader expectation remains parse-and-preserve.",
+      "expected_projection": {
+        "metadata": {
+          "pm_meta": 1,
+          "links": [],
+          "extras": { "links": { "relation": "parent", "target": { "repo": "developing-today/code", "number": 9060 } } }
+        },
+        "extras": { "links": { "relation": "parent", "target": { "repo": "developing-today/code", "number": 9060 } } },
+        "relocations": [{ "path": "links", "reason": "type-mismatch" }]
+      }
     },
     {
       "id": "pm-no-version",

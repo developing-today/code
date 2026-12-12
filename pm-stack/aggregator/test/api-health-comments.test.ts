@@ -88,6 +88,7 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "live",
       PM_AGG_BUILD_VERSION: "test-build-1150",
       PM_AGG_FEED_FILE: feedFile,

@@ -131,3 +131,74 @@ func TestSamplingLocalRequestConversion(t *testing.T) {
 		t.Error("a non-text content block must fail rather than be dropped silently")
 	}
 }
+
+// #19402: a locally answered sampling request must name a usable
+// maxTokens. Missing, null, zero and negative values are all rejected
+// at conversion time, whether or not a model.budget is configured --
+// the budget caps a valid request, it never substitutes for one. The
+// oracle: no invalid request converts, and a valid request's effective
+// limit is positive and no larger than the budget.
+func TestSamplingLocalRequestRejectsUnusableMaxTokens(t *testing.T) {
+	msg := `"messages":[{"role":"user","content":{"type":"text","text":"hi"}}]`
+	for _, tc := range []struct {
+		name   string
+		params string
+	}{
+		{"missing", `{` + msg + `}`},
+		{"null", `{` + msg + `,"maxTokens":null}`},
+		{"zero", `{` + msg + `,"maxTokens":0}`},
+		{"negative", `{` + msg + `,"maxTokens":-5}`},
+	} {
+		for _, pol := range []ConsumerPolicy{{}, {ModelBudget: 10}} {
+			if _, err := samplingLocalRequest(json.RawMessage(tc.params), pol); err == nil {
+				t.Errorf("%s (budget %d): an unusable maxTokens must be rejected, not treated as unset", tc.name, pol.ModelBudget)
+			}
+		}
+	}
+
+	// A valid request keeps a positive effective limit, capped by the
+	// configured budget and untouched when no budget is configured.
+	req, err := samplingLocalRequest(json.RawMessage(`{`+msg+`,"maxTokens":7}`), ConsumerPolicy{})
+	if err != nil {
+		t.Fatalf("valid request: %v", err)
+	}
+	if req.MaxTokens != 7 {
+		t.Errorf("maxTokens = %d, want the request's own 7 with no budget configured", req.MaxTokens)
+	}
+	req, err = samplingLocalRequest(json.RawMessage(`{`+msg+`,"maxTokens":100}`), ConsumerPolicy{ModelBudget: 10})
+	if err != nil {
+		t.Fatalf("valid request over budget: %v", err)
+	}
+	if req.MaxTokens != 10 {
+		t.Errorf("maxTokens = %d, want model.budget's cap of 10", req.MaxTokens)
+	}
+}
+
+// #19402, end to end: an unusable maxTokens fails as invalid params
+// before the provider is ever called -- the counting server is the
+// oracle (zero hits), not the error text alone.
+func TestSampleLocallyRejectsUnusableMaxTokensBeforeProvider(t *testing.T) {
+	var hits int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"model":"test-model","choices":[{"message":{"role":"assistant","content":"local answer"},"finish_reason":"stop"}]}`)
+	}))
+	defer srv.Close()
+
+	r := &Registry{consumer: ConsumerPolicy{
+		SamplingAnswerLocally: true,
+		ModelProvider:         "openai",
+		ModelBaseURL:          srv.URL,
+		ModelDefault:          "openai/test-model",
+		ModelTimeout:          5 * time.Second,
+	}}
+	_, err := r.answerServer(context.Background(), "demo", "key", "sampling/createMessage",
+		json.RawMessage(`{"messages":[{"role":"user","content":{"type":"text","text":"hi"}}]}`))
+	if err == nil || !strings.Contains(err.Error(), "maxTokens") {
+		t.Fatalf("err = %v, want an invalid-params failure naming maxTokens", err)
+	}
+	if hits != 0 {
+		t.Fatalf("provider received %d calls for an invalid request, want 0", hits)
+	}
+}

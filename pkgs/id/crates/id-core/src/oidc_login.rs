@@ -147,14 +147,21 @@ impl AuthorizationRequest {
             ("code_challenge", self.code_challenge.as_str()),
             ("code_challenge_method", PKCE_METHOD),
         ];
-        let separator = if self.endpoint.contains('?') {
-            '&'
-        } else {
-            '?'
-        };
-        let mut url = self.endpoint.clone();
+        let (endpoint, fragment) = self
+            .endpoint
+            .split_once('#')
+            .map_or((self.endpoint.as_str(), None), |(endpoint, fragment)| {
+                (endpoint, Some(fragment))
+            });
+        let separator = if endpoint.contains('?') { '&' } else { '?' };
+        let mut url = String::with_capacity(self.endpoint.len() + 256);
+        url.push_str(endpoint);
         url.push(separator);
         url.push_str(&form_encode(&params));
+        if let Some(fragment) = fragment {
+            url.push('#');
+            url.push_str(fragment);
+        }
         url
     }
 }

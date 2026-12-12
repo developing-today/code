@@ -23,6 +23,7 @@ import {
   parseBillingBanner,
   parsePaygBalance,
   parseSubscriptionQuota,
+  selectPaygFrame,
   successDocument,
 } from "./meta-quota-export.mjs";
 
@@ -72,6 +73,11 @@ test("parseSubscriptionQuota: shape drift fails closed", () => {
   assert.throws(() => parseSubscriptionQuota({ subscription_quota: { window_weighted_used: "1" } }));
   const zeroLimit = structuredClone(QUOTA);
   zeroLimit.subscription_quota.window_weighted_limit = "0";
+  // A zero limit is unnameable for its own window only; the healthy
+  // sibling still exports (#2490), and a throw comes when no window
+  // survives.
+  assert.deepEqual(parseSubscriptionQuota(zeroLimit).windows.map((window) => window.name), ["weekly"]);
+  zeroLimit.subscription_quota.weekly_weighted_limit = "0";
   assert.throws(() => parseSubscriptionQuota(zeroLimit), /zero limit/);
 });
 
@@ -82,6 +88,44 @@ test("parseSubscriptionQuota: a malformed short-window reset does not discard th
   assert.deepEqual(parseSubscriptionQuota(payload).windows, [
     { name: "weekly", usedPct: 8.83, resetAt: "2026-11-02T00:00:00.000Z" },
   ]);
+});
+
+test("parseSubscriptionQuota: malformed usage or limit drops only its own window", () => {
+  for (const [field, survivor] of [
+    ["window_weighted_used", "weekly"],
+    ["window_weighted_limit", "weekly"],
+    ["weekly_weighted_used", "5h"],
+    ["weekly_weighted_limit", "5h"],
+  ]) {
+    const payload = structuredClone(QUOTA);
+    payload.subscription_quota[field] = "drifted";
+    assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), [survivor], field);
+  }
+
+  for (const prefix of ["window", "weekly"]) {
+    const payload = structuredClone(QUOTA);
+    payload.subscription_quota[`${prefix}_weighted_used`] = "drifted";
+    payload.subscription_quota[`${prefix}_weighted_limit`] = "drifted";
+    const other = prefix === "window" ? "weekly" : "window";
+    payload.subscription_quota[`${other}_weighted_used`] = "drifted";
+    payload.subscription_quota[`${other}_weighted_limit`] = "drifted";
+    assert.throws(() => parseSubscriptionQuota(payload), /not a finite number/);
+  }
+});
+
+test("parseSubscriptionQuota: a bad duration drops only the short window it names", () => {
+  // window_duration_secs names the short window; drift there costs that
+  // window alone (#2490) while the weekly window still exports.
+  for (const bad of ["0", "abc", "1e2"]) {
+    const payload = structuredClone(QUOTA);
+    payload.subscription_quota.window_duration_secs = bad;
+    assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), ["weekly"]);
+  }
+  // With the weekly window unusable too, the duration's own error is preserved.
+  const bothBad = structuredClone(QUOTA);
+  bothBad.subscription_quota.window_duration_secs = "abc";
+  bothBad.subscription_quota.weekly_weighted_used = "abc";
+  assert.throws(() => parseSubscriptionQuota(bothBad), /window_duration_secs|weeklyUsed/);
 });
 
 // The live payloads after the subscription ended (2026-11-21): an empty
@@ -130,6 +174,55 @@ test("parsePaygBalance: reads the iframe text, absence stays null", () => {
   assert.equal(parsePaygBalance("Current balance\n$1,234.56"), 1234.56);
   assert.equal(parsePaygBalance("nothing relevant here"), null);
   assert.equal(parsePaygBalance(undefined), null);
+});
+
+// #23257: the PAYG iframe is selected only when its team_id proves it
+// is the team the quota read used; otherwise the balance stays absent
+// rather than becoming another team's balance.
+const billingFrame = (team, id = "f1") => ({
+  type: "iframe",
+  id,
+  url: `https://billing.dev.meta.ai/billing?team_id=${team}`,
+  webSocketDebuggerUrl: `ws://127.0.0.1:19222/devtools/page/${id}`,
+});
+
+test("selectPaygFrame: a single matching iframe is selected", () => {
+  const targets = [
+    { type: "page", url: "https://dev.meta.ai/?team_id=111", webSocketDebuggerUrl: "ws://x/page" },
+    billingFrame("111"),
+  ];
+  assert.equal(selectPaygFrame(targets, "111")?.id, "f1");
+});
+
+test("selectPaygFrame: a non-matching iframe is never selected", () => {
+  const targets = [billingFrame("222")];
+  assert.equal(selectPaygFrame(targets, "111"), null);
+});
+
+test("selectPaygFrame: two matching iframes are ambiguous, not first-wins", () => {
+  const targets = [billingFrame("111", "f1"), billingFrame("111", "f2")];
+  assert.equal(selectPaygFrame(targets, "111"), null);
+});
+
+test("selectPaygFrame: an iframe with no team_id proves nothing", () => {
+  const targets = [{ type: "iframe", id: "f1", url: "https://billing.dev.meta.ai/billing", webSocketDebuggerUrl: "ws://x/f1" }];
+  assert.equal(selectPaygFrame(targets, "111"), null);
+});
+
+test("selectPaygFrame: one matching frame wins among several billing iframes", () => {
+  const targets = [billingFrame("222", "f1"), billingFrame("111", "f2"), billingFrame("333", "f3")];
+  assert.equal(selectPaygFrame(targets, "111")?.id, "f2");
+});
+
+test("selectPaygFrame: non-billing targets and malformed URLs are ignored", () => {
+  const targets = [
+    { type: "iframe", id: "f0", url: "https://other.example/?team_id=111", webSocketDebuggerUrl: "ws://x/f0" },
+    { type: "iframe", id: "f1", url: "https://billing.dev.meta.ai/billing?team_id=111", webSocketDebuggerUrl: "ws://x/f1" },
+    { type: "iframe", id: "f2", url: "::::not a url", webSocketDebuggerUrl: "ws://x/f2" },
+  ];
+  assert.equal(selectPaygFrame(targets, "111")?.id, "f1");
+  assert.equal(selectPaygFrame(null, "111"), null);
+  assert.equal(selectPaygFrame([], "111"), null);
 });
 
 test("documents: success carries the spec fields; failure carries none", () => {
@@ -394,19 +487,27 @@ test("a /json/list answer that is not an array is cdp-unavailable, not a crash (
 // spellings became real measurements ("" -> 0% window, "0x10" -> 16,
 // "1e2" -> 100). Only plain decimal spellings are accepted now.
 test("parseSubscriptionQuota: non-decimal numeric spellings fail closed", () => {
+  // Each spelling costs its own window only (#2490) — the healthy
+  // sibling still exports — and every window drifted throws.
   for (const bad of ["", "   ", "0x10", "0b101", "0o17", "1e2", "1E2", "abc", "12,000", " 123", "123 ", "1023570000n"]) {
     for (const field of ["window_weighted_used", "window_weighted_limit", "window_duration_secs"]) {
       const payload = structuredClone(QUOTA);
       payload.subscription_quota[field] = bad;
-      assert.throws(() => parseSubscriptionQuota(payload), /not a finite|window_duration_secs/);
+      assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), ["weekly"], `${field}=${JSON.stringify(bad)}`);
     }
   }
-  // The same spellings are rejected on the weekly fields too.
+  // The same spellings are rejected on the weekly fields too: only the
+  // short window survives.
   for (const bad of ["", "0x10", "1e2"]) {
     const payload = structuredClone(QUOTA);
     payload.subscription_quota.weekly_weighted_used = bad;
-    assert.throws(() => parseSubscriptionQuota(payload), /weeklyUsed/);
+    assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), ["5h"]);
   }
+  // Both windows drifted: the export fails closed with the offending field named.
+  const bothBad = structuredClone(QUOTA);
+  bothBad.subscription_quota.window_weighted_used = "0x10";
+  bothBad.subscription_quota.weekly_weighted_used = "1e2";
+  assert.throws(() => parseSubscriptionQuota(bothBad), /windowUsed|weeklyUsed/);
 });
 
 test("parseSubscriptionQuota: empty-string reset on a used window drops only that window", () => {

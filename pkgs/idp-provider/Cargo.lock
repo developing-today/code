@@ -214,7 +214,7 @@ version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "cexpr",
  "clang-sys",
  "itertools",
@@ -1075,7 +1075,9 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
+ "chrono",
  "der",
+ "flate2",
  "pkcs1",
  "pkcs8",
  "proptest",
@@ -1973,7 +1975,7 @@ dependencies = [
  "quick-xml",
  "rand 0.9.5",
  "serde",
- "thiserror",
+ "thiserror 2.0.21",
  "url",
  "uuid",
 ]

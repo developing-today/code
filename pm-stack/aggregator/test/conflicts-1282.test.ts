@@ -117,6 +117,7 @@ describe("detectConflicts (#1282 slice 1)", () => {
     expect(inbox.byClass).toEqual([
       { classId: "project-vs-derived", label: CONFLICT_CLASSES[0].label, count: 1 },
       { classId: "quota-records", label: CONFLICT_CLASSES[1].label, count: 1 },
+      { classId: "kaneo-vs-github", label: CONFLICT_CLASSES[2].label, count: 0 },
     ]);
     // Machine twin: the same projection survives JSON unchanged.
     expect(JSON.parse(JSON.stringify(inbox)).total).toBe(2);

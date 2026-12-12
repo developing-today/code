@@ -33,6 +33,10 @@
 # Usage:
 #   restore-row-count-diff.sh --manifest MANIFEST.tsv --live LIVE.tsv #       [--inventory INVENTORY.txt]
 # Exit: 0 = gate passes, 1 = gate fails, 2 = usage/input error.
+# Input error includes malformed TSV (#22058): a wrong header, a row
+# with missing fields, or a source_count / live_count / allowed_delta
+# that is not a nonnegative integer. Malformed numbers are NEVER
+# coerced to 0 — the gate refuses to run on them (exit 2).
 # The command line is parsed strictly (#3352): a value option with no
 # value, or with a value that is itself an option, is a usage error.
 set -euo pipefail
@@ -96,21 +100,54 @@ fi
 # The whole comparison is one awk pass: manifest and live counts are
 # loaded first, the inventory check runs at END.
 exec awk -v inventory="$inventory" '
-  BEGIN { FS = "\t"; fails = 0; infos = 0 }
+  BEGIN { FS = "\t"; fails = 0; infos = 0; badinput = 0 }
   function fail(msg) { printf "FAIL  %s\n", msg; fails++ }
   function info(msg) { printf "INFO  %s\n", msg; infos++ }
+  function bad(msg) { printf "INPUT ERROR  %s\n", msg > "/dev/stderr"; badinput++ }
+  function is_count(s) { return (s ~ /^[0-9]+$/) }
   # Pass 1: live counts (the first file argument). Identified by
   # filename, not FNR == NR: with an empty first file the counters
   # never diverge and manifest rows would be parsed as live counts.
   FILENAME == ARGV[1] {
-    if (FNR == 1) next
+    if (FNR == 1) {
+      if (!($1 == "table" && $2 == "live_count" && NF == 2)) {
+        bad("live counts header must be exactly: table<TAB>live_count")
+      }
+      next
+    }
+    if (NF != 2 || $1 == "") {
+      bad("live counts line " FNR ": expected exactly table<TAB>live_count")
+      next
+    }
+    if (!is_count($2)) {
+      bad($1 ": live_count is not a nonnegative integer: \"" $2 "\"")
+      next
+    }
     live[$1] = $2 + 0; seen_live[$1] = 1
     next
   }
   # Pass 2: the manifest.
   {
-    if (FNR == 1) next
-    table = $1; src = $2 + 0; disp = $3; allow = $4 + 0; note = $5
+    if (FNR == 1) {
+      if (!($1 == "table" && $2 == "source_count" && $3 == "disposition" && $4 == "allowed_delta")) {
+        bad("manifest header must be: table<TAB>source_count<TAB>disposition<TAB>allowed_delta<TAB>note")
+      }
+      next
+    }
+    if (NF < 4 || $1 == "") {
+      bad("manifest line " FNR ": expected at least table<TAB>source_count<TAB>disposition<TAB>allowed_delta")
+      next
+    }
+    table = $1; disp = $3; note = $5
+    if (!is_count($2)) {
+      bad(table ": source_count is not a nonnegative integer: \"" $2 "\"")
+      next
+    }
+    if (!is_count($4)) {
+      bad(table ": allowed_delta is not a nonnegative integer: \"" $4 "\"")
+      next
+    }
+    src = $2 + 0; allow = $4 + 0
     in_manifest[table] = 1
     if (disp == "archive" || disp == "retire") {
       if (note == "") {
@@ -150,6 +187,10 @@ exec awk -v inventory="$inventory" '
     }
   }
   END {
+    if (badinput > 0) {
+      printf "----\nINPUT ERROR: %d malformed field(s) — gate not run\n", badinput > "/dev/stderr"
+      exit 2
+    }
     if (inventory != "") {
       inv_status = 0
       while ((inv_status = (getline line < inventory)) > 0) {

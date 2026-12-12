@@ -22,9 +22,12 @@ that answers in milliseconds and falls back to the Bitwarden command-line
 tool only when it must — so callers never hold a vault credential of their
 own. The broker stack self-heals on init: the cold test of 2026-11-22 killed
 all five legs (Tailscale daemon, relay, session broker, secrets broker, and
-the GitHub shim) and the init sequence rebuilt every leg, verified. The known
-defect class is recorded as merged-list item 28's work: a partial refresh
-must not silently evict entries (#5504).
+the GitHub shim) and the init sequence rebuilt every leg, verified. The
+partial-refresh eviction defect (`#5504`) closed on 2026-11-24; active
+secrets-plane expansion continues under `#13948` and `#17140–#17142`
+(1Password backup resolution, Cloudflare secrets tier, and multi-source
+check-and-sync, with dual-write `put` `#17143` closed 2026-11-30 via PR
+`#17167`).
 
 ## The fleet CA and the identity provider
 
@@ -42,7 +45,9 @@ identity.
 Today's reach between seats rests on the laptop-agent daemon, the Cloudflare
 tunnel, the Tailscale network and SSH as fallback — one daemon, several
 doors, with automatic fallback between them (#10796). The transport question
-for the whole P2P, ID and fleet stack is merged-list item 3 (#13752, #13779).
+for the whole P2P, ID and fleet stack is merged-list item 3 (`#13752` open;
+`#13779` closed 2026-11-27; multi-transport epic `#13926` / contract
+`#13929`).
 
 Drew recorded the long-term direction on 2026-11-23: **multi-transport
 reach**. The P2P/ID/fleet stack should be reachable over many alternate
@@ -60,9 +65,12 @@ the merged list it rides item 3's line and adds no item of its own.
 The project's hosted data lives in a censused estate: 50 Turso databases and
 22 Cloudflare Workers, live-verified 2026-11-23 in the PM census. Where each
 store lives — Turso, Cloudflare D1, R2, or local — is the storage-placement
-question of item 11, audited under #13844 (audit merged via PR #13845). The
-estate's backup story today is one system's: the laptop's daily Atlas backup
-into the shared R2 bucket. The coherent cross-system set is item 7.
+question of item 11, audited under `#13844` (audit merged via PR `#13845`)
+and actively accelerated by P0 emergency
+[#14866](https://github.com/developing-today/code/issues/14866)
+(Cloudflare-first Workers + D1 cutover). The estate's backup story today is
+one system's: the laptop's daily Atlas backup into the shared R2 bucket. The
+coherent cross-system set is item 7.
 
 ## The docs and books system itself
 

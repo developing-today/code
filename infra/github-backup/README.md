@@ -28,7 +28,7 @@ reconcile-YYYY-MM-DD.md  weekly sweep reports
   This is a design record, not a claim that hosted schedules are live.
 
 - **Scope (config.json):** all non-fork repos + forks under 500 MB across
-  17 owners, plus force-includes; 7 passive giants are excluded by the user's
+  18 owners, plus force-includes; 7 passive giants are excluded by the user's
   ruling 2026-10-31 (upstream is their backup). Edsebooks (HTTP 451) and
   vertexinc (SAML) are recorded gaps, not silent misses.
 - **Pool/dedupe:** forks sharing an upstream are cloned with git

@@ -133,8 +133,7 @@ export interface GitHubCommentSurface {
  * same oversized threads. */
 export const MAX_COMMENT_PAGES = 10;
 
-/** One option of a project single-select field (the Status field
- * is the one the sync vocabulary sets). */
+/** One option of a project single-select field. */
 export interface ProjectFieldOption {
   id: string;
   name: string;
@@ -172,7 +171,8 @@ export interface GitHubProjectState {
 }
 
 /** The GitHub Projects seam for the sync door (#12591; design
- * §7.2): project-reconcile.sh's write set (item adds, Status sets)
+ * §7.2): project-reconcile.sh's write set (item adds, single-select
+ * field sets)
  * as typed surface calls executed over the rotation, replacing
  * per-call `gh project item-add` / `gh project item-edit`
  * invocations. Reads and writes alike go through the rotation's
@@ -333,13 +333,14 @@ export class FixtureGitHubWriter
   }
 
   /** Test seeding (not part of any door contract): record a
-   * project with a Status single-select field and, optionally,
-   * items already on it. Returns the recorded state snapshot. */
+   * project with a Status single-select field and optional extra
+   * single-select fields/items. Returns the recorded state snapshot. */
   seedProject(seed: {
     owner: string;
     number: number;
     projectId?: string;
     statusOptions?: string[];
+    singleSelectFields?: { name: string; options: string[] }[];
     items?: {
       repo: string;
       kind: "issue" | "pr";
@@ -351,11 +352,22 @@ export class FixtureGitHubWriter
       id: `opt_${seed.number}_${i}`,
       name,
     }));
+    const fields: ProjectSelectField[] = [
+      { id: `field_status_${seed.number}`, name: "Status", options },
+      ...(seed.singleSelectFields ?? []).map((field, fieldIndex) => ({
+        id: `field_${fieldIndex}_${seed.number}`,
+        name: field.name,
+        options: field.options.map((name, optionIndex) => ({
+          id: `opt_${fieldIndex}_${seed.number}_${optionIndex}`,
+          name,
+        })),
+      })),
+    ];
     const state: GitHubProjectState = {
       projectId: seed.projectId ?? `PVT_fixture_${seed.number}`,
       owner: seed.owner,
       number: seed.number,
-      fields: [{ id: `field_status_${seed.number}`, name: "Status", options }],
+      fields,
       items: (seed.items ?? []).map((item) => {
         this.projectItemCounter += 1;
         return {

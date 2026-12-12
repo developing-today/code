@@ -1,0 +1,13 @@
+[
+  {
+    "id": 13199050773,
+    "node_id": "LA_kwDOVB4e4M8AAAADErmIFQ",
+    "url": "https://api.github.com/repos/developing-today-forks/opencode/labels/audit:no-issue",
+    "name": "audit:no-issue",
+    "color": "c5def5",
+    "default": false,
+    "description": "No spawning issue; judged on stated intent",
+    "archived_at": null,
+    "archived_by": null
+  }
+]

@@ -1,0 +1,5 @@
+// a comment
+node   1   /* inline */ 2 /-3 {
+  /- skipped
+  child; other
+}

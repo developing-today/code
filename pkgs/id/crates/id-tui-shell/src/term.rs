@@ -29,8 +29,13 @@ fn key_press(key: &KeyEvent) -> Option<Key> {
     match key.code {
         KeyCode::Char('c') if control => Some(Key::CtrlC),
         KeyCode::Char('r') if control => Some(Key::CtrlR),
+        KeyCode::Char('g') if key.modifiers == KeyModifiers::CONTROL => Some(Key::CtrlG),
         KeyCode::Char(_) if control => None,
         KeyCode::Char(c) => Some(Key::Char(c)),
+        KeyCode::Up if key.modifiers.is_empty() => Some(Key::Up),
+        KeyCode::Down if key.modifiers.is_empty() => Some(Key::Down),
+        KeyCode::Left if key.modifiers.is_empty() => Some(Key::Left),
+        KeyCode::Right if key.modifiers.is_empty() => Some(Key::Right),
         KeyCode::Enter => Some(Key::Enter),
         KeyCode::Backspace => Some(Key::Backspace),
         KeyCode::Tab => Some(Key::Tab),

@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developing.today/id/contract/shell-conformance-suite.v1.schema.json",
+  "title": "ID public shell conformance suite",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["suite", "version", "contract", "workflow_evidence", "shells"],
+  "properties": {
+    "suite": { "const": "id-shell-conformance-suite" },
+    "version": { "const": 1 },
+    "contract": { "$ref": "#/$defs/contractPin" },
+    "workflow_evidence": { "type": "string", "minLength": 1 },
+    "shells": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/shell" }
+    }
+  },
+  "$defs": {
+    "contractPin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "revision", "digest"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "revision": { "type": "integer", "minimum": 1 },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "statement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sends", "presents", "workflow"],
+      "properties": {
+        "sends": { "$ref": "#/$defs/nonEmptyNames" },
+        "presents": { "$ref": "#/$defs/nonEmptyNames" },
+        "providers": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "workflow": { "$ref": "#/$defs/nonEmptyNames" }
+      }
+    },
+    "shell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "artifact", "target", "statement", "session"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "artifact": { "$ref": "#/$defs/artifact" },
+        "target": { "type": "string", "minLength": 1 },
+        "statement": { "$ref": "#/$defs/statement" },
+        "exclusions": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+        "session": { "type": ["string", "null"], "minLength": 1 }
+      }
+    },
+    "nonEmptyNames": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
+    "digest": { "type": "string", "pattern": "^blake3:[0-9a-f]{64}$" }
+  }
+}

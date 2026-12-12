@@ -26,8 +26,52 @@ GLOBAL_WORKSPACE_FILES = {
 }
 
 
+_GIT_ESCAPES = {
+    "a": b"\a",
+    "b": b"\b",
+    "f": b"\f",
+    "n": b"\n",
+    "r": b"\r",
+    "t": b"\t",
+    "v": b"\v",
+    "\\": b"\\",
+    '"': b'"',
+}
+
+
+def _unquote_git(path: str) -> str:
+    """Decode a git C-style quoted path ("...\\303\\251...") to text.
+
+    Git quotes paths containing non-ASCII or control characters in
+    --name-only output and patch headers (core.quotePath, on by
+    default). Without decoding, the leading quote makes the path look
+    like it lives outside pkgs/id/ and the change selects nothing.
+    Unquoted paths pass through unchanged.
+    """
+    if len(path) < 2 or not (path.startswith('"') and path.endswith('"')):
+        return path
+    raw = bytearray()
+    body = path[1:-1]
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char != "\\" or index + 1 >= len(body):
+            raw.extend(char.encode("utf-8", "surrogateescape"))
+            index += 1
+        elif body[index + 1] in "01234567":
+            end = index + 1
+            while end < len(body) and end < index + 4 and body[end] in "01234567":
+                end += 1
+            raw.append(int(body[index + 1 : end], 8) & 0xFF)
+            index = end
+        else:
+            raw.extend(_GIT_ESCAPES.get(body[index + 1], body[index + 1].encode()))
+            index += 2
+    return raw.decode("utf-8", "surrogateescape")
+
+
 def _strip_side(path: str) -> str | None:
-    path = path.strip()
+    path = _unquote_git(path.strip())
     if path == "/dev/null":
         return None
     if path.startswith(("a/", "b/")):
@@ -47,12 +91,18 @@ def diff_paths(diff_text: str) -> list[str]:
                 paths.add(parsed)
         elif line.startswith("diff --git "):
             # Also catch binary diffs, which have no ---/+++ file headers.
-            import shlex
+            import re
 
-            try:
-                sides = shlex.split(line[len("diff --git ") :])
-            except ValueError:
-                continue
+            rest = line[len("diff --git ") :]
+            # Tokenise keeping git's C-style quoting intact so quoted
+            # sides reach _unquote_git; plain shlex would strip the
+            # quotes and leave the octal escapes literal.
+            sides = re.findall(r'"(?:[^"\\]|\\.)*"|\S+', rest)
+            if len(sides) != 2:
+                # Unquoted paths containing spaces: split on the
+                # " b/" boundary between the two sides.
+                match = re.fullmatch(r"a/(.*) b/(.*)", rest)
+                sides = [f"a/{match.group(1)}", f"b/{match.group(2)}"] if match else []
             if len(sides) == 2:
                 saw_patch_path = True
                 for side in sides:
@@ -61,7 +111,9 @@ def diff_paths(diff_text: str) -> list[str]:
                         paths.add(parsed)
     if saw_patch_path:
         return sorted(paths)
-    return sorted({line.strip() for line in diff_text.splitlines() if line.strip()})
+    return sorted(
+        {_unquote_git(line.strip()) for line in diff_text.splitlines() if line.strip()}
+    )
 
 
 def _workspace_packages(metadata: dict[str, Any]) -> list[dict[str, Any]]:
@@ -174,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
         if not paths:
             return 0
         affected = select_affected(paths, load_metadata())
-    except (OSError, RuntimeError, json.JSONDecodeError) as error:
+    except (OSError, RuntimeError, UnicodeDecodeError, json.JSONDecodeError) as error:
         print(f"affected-crates: {error}", file=sys.stderr)
         return 1
 

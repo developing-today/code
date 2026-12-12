@@ -1,0 +1,3 @@
+*.wasm
+*.wasm.opt
+*.wasm.s

@@ -20,27 +20,30 @@ the org slash; the source spelling is the operative one).
 
 Client flags with their defaults:
 
-| Flag                                                            | Default                       | Meaning                                                                                             |
-| --------------------------------------------------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------- |
-| `--k N`                                                         | 10                            | Final result count.                                                                                 |
-| `--pool N`                                                      | 100                           | Per-branch candidates; validated 1..=400.                                                           |
-| `--mode MODE`                                                   | `hybrid`                      | `hybrid \| fts \| vector`.                                                                          |
-| `--kind CSV` / `--topic CSV` / `--project CSV` / `--client CSV` | —                             | Classification filters.                                                                             |
-| `--since YYYY-MM-DD` / `--until YYYY-MM-DD`                     | —                             | Sessions created on/after / on/before (inclusive).                                                  |
-| `--max-sensitivity LV`                                          | `personal`                    | `shareable \| personal \| local-only \| secret-bearing`. A _request_; the server clamps it (below). |
-| `--group-by-session`                                            | off                           | Roll chunk hits up to sessions.                                                                     |
-| `--expand N`                                                    | 0                             | Include N neighbouring chunks around each hit.                                                      |
-| `--with-message`                                                | off                           | Include the parent message text.                                                                    |
-| `--no-cache`                                                    | off                           | Bypass service cache _reads_; the fresh result still lands in the cache.                            |
-| `--no-wait`                                                     | off                           | Do not block: print the service job handle and return. (The one-shot default waits for the job.)    |
-| `--hydrate N`                                                   | 0                             | Hydrate the top N results to full content.                                                          |
-| `--raw-rows[=branches]`                                         | —                             | Ungrouped rows: bare = flat fused rows; `=branches` = pre-fusion branch rows.                       |
-| `--text`                                                        | off                           | Human-readable output instead of JSON (JSON is the default).                                        |
-| `--model NAME`                                                  | Snowflake arctic-embed-m-v2.0 | Embedding model.                                                                                    |
-| `--embedder NAME`                                               | `auto`                        | `auto \| fastembed \| st`.                                                                          |
-| `--trunc N`                                                     | 0                             | Truncate vectors to N dims (0 = full).                                                              |
-| `--vector-backend B`                                            | `scan`                        | `scan \| index-fill \| index-fixed`.                                                                |
-| `--service-url URL`                                             | `http://127.0.0.1:18760`      | Service base URL; env `ATLAS_SEARCH_URL`, then fleet.toml `[search] url`, override it.              |
+| Flag                                                            | Default                       | Meaning                                                                                                                                                            |
+| --------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--k N`                                                         | 10                            | Final result count.                                                                                                                                                |
+| `--pool N`                                                      | 100                           | Per-branch candidates; validated 1..=400.                                                                                                                          |
+| `--shard_top_k N`                                               | 100                           | Per-shard vector limit; validated 1..=400.                                                                                                                         |
+| `--global_top_k N`                                              | 100                           | Global vector limit; validated 1..=400.                                                                                                                            |
+| `--rrf_k N`                                                     | 10                            | Reciprocal-rank fusion constant; validated 1..=10000.                                                                                                              |
+| `--mode MODE`                                                   | `hybrid`                      | `hybrid \| fts \| vector`.                                                                                                                                         |
+| `--kind CSV` / `--topic CSV` / `--project CSV` / `--client CSV` | —                             | Classification filters.                                                                                                                                            |
+| `--since YYYY-MM-DD` / `--until YYYY-MM-DD`                     | —                             | Sessions created on/after / on/before (inclusive).                                                                                                                 |
+| `--max-sensitivity LV`                                          | `internal`                    | `public \| internal \| private \| sensitive` (legacy aliases: `shareable \| personal \| local-only \| secret-bearing`). A _request_; the server clamps it (below). |
+| `--group-by-session`                                            | off                           | Roll chunk hits up to sessions.                                                                                                                                    |
+| `--expand N`                                                    | 0                             | Include N neighbouring chunks around each hit.                                                                                                                     |
+| `--with-message`                                                | off                           | Include the parent message text.                                                                                                                                   |
+| `--no-cache`                                                    | off                           | Bypass service cache _reads_; the fresh result still lands in the cache.                                                                                           |
+| `--no-wait`                                                     | off                           | Do not block: print the service job handle and return. (The one-shot default waits for the job.)                                                                   |
+| `--hydrate N`                                                   | 0                             | Hydrate the top N results to full content.                                                                                                                         |
+| `--raw-rows[=branches]`                                         | —                             | Ungrouped rows: bare = flat fused rows; `=branches` = pre-fusion branch rows.                                                                                      |
+| `--text`                                                        | off                           | Human-readable output instead of JSON (JSON is the default).                                                                                                       |
+| `--model NAME`                                                  | Snowflake arctic-embed-m-v2.0 | Embedding model.                                                                                                                                                   |
+| `--embedder NAME`                                               | `auto`                        | `auto \| fastembed \| st`.                                                                                                                                         |
+| `--trunc N`                                                     | 0                             | Truncate vectors to N dims (0 = full).                                                                                                                             |
+| `--vector-backend B`                                            | `scan`                        | `scan \| index-fill \| index-fixed`.                                                                                                                               |
+| `--service-url URL`                                             | `http://127.0.0.1:18760`      | Service base URL; env `ATLAS_SEARCH_URL`, then fleet.toml `[search] url`, override it.                                                                             |
 
 Standalone-only engine knobs (`--backend`, `--db`) are deliberately not part
 of this surface.
@@ -95,18 +98,20 @@ fallback note first.
 ## Sensitivity clamping
 
 Terminology: the ladder's canonical names are
-`public < internal < private < sensitive`. The flag values and identity
-caps in this chapter are spelled as the service spells them today
-(`shareable` / `personal` / `local-only` / `secret-bearing`) until the
-identifier rename (#13506) lands.
+`public < internal < private < sensitive`. Since PR #19298 the CLI flag
+values and identity caps in this chapter use those canonical names; the
+retired spellings (`shareable` / `personal` / `local-only` /
+`secret-bearing`) remain accepted as legacy aliases for the CLI ceiling
+only — stored labels and wire serialization keep their historical
+spellings (#13506).
 
 The via-service client presents a per-seat bearer token — env
 `ATLAS_SEARCH_TOKEN`, else the JSON file at
 **`~/.config/atlas-search/client.json`** (a JSON object with one token
 string field, file mode 0600). Identities are named in the service config,
 and the **server** clamps `--max-sensitivity` to the identity's ceiling:
-identity `drew-cli` → `secret-bearing`; identity `sandbox-scripts` →
-`personal`. The fleet verb adds no ceiling logic of its own — a client can
+identity `drew-cli` → `sensitive`; identity `sandbox-scripts` →
+`internal`. The fleet verb adds no ceiling logic of its own — a client can
 ask for more than its ceiling, and the service silently serves at the
 ceiling. A seat with no `client.json` cannot use the service route and
 falls back to standalone.

@@ -22,8 +22,9 @@
 //! executed by this crate. Resolution is deterministic: the same document
 //! always resolves to the same [`ResolvedConfig`], regardless of the order
 //! overrides or allowlist entries were written in.
-//! The historical `negotiation.rs` file is not declared as a crate module;
-//! it is included by path only from the facade's downgrade integration test.
+//! The `negotiation` module is declared at this crate root (crate-wiring
+//! slice, #17999); the facade's downgrade integration test also includes
+//! it by path.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -33,7 +34,9 @@ use serde::{Deserialize, Serialize};
 pub mod explain;
 pub mod links;
 pub mod namespaces;
+pub mod negotiation;
 pub mod peers;
+pub mod planes;
 pub mod remotes;
 pub mod resolve;
 pub mod rollout;
@@ -50,6 +53,7 @@ pub use namespaces::{
     ResolvedNamespaces,
 };
 pub use peers::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
+pub use planes::{Denial, LinkKind, Plane, PlaneDecision, authorize, carrier, class_allows};
 pub use remotes::FanoutRemote;
 pub use resolve::{LayerOverride, ResolutionInput, ResolveError, ResolvedLayers, resolve};
 pub use rollout::{

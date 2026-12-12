@@ -167,7 +167,8 @@
       "executable": false,
       "doctrine_projection": {
         "fields": {
-          "tags": ["1", "2", "3"]
+          "tags": ["1", "2", "3"],
+          "sensitivity": "secret-bearing"
         },
         "extras": {
           "counts": ["10", "x"]

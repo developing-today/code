@@ -85,3 +85,13 @@ Deferred to the owning designs:
 ## Change log
 
 - 2026-11-08: Initial policy proposal for #6000, based on the live #5958 C2 ruling, #5997, and the current #5998/#6017 inputs.
+
+---
+
+## 2026-12-11T16-48-44Z Update: import gate refuses uncertified used sets
+
+Issue #22110 implements the first narrow enforcement slice: the compile-time import gate receives explicit used-set certification state and refuses `uncertified/unknown`, including when `discovered_used` is empty. The empty set is accepted only when paired with a certified analysis result. This preserves the policy distinction between “proved not to use” and “not proved.”
+
+This slice does not implement exception-record signing or persistence, administrator runtime grants, registry schema ownership (#5958), or analyzer production wiring. Existing gate callers must state certification explicitly; they may not infer it from an empty set.
+
+**Verified when:** a focused unit test and the Roc import-policy fixture assert that uncertified/unknown plus an empty used set is refused, with the fixture's `uncertified_used_set` subreason and no capability excess. The oracle is the policy invariant in §2: uncertified/unknown is not certified empty. The targeted tests run remotely against the pushed PR ref.

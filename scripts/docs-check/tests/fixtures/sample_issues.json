@@ -1,0 +1,45 @@
+{
+  "repo": "developing-today/code",
+  "issues": [
+    {
+      "number": 14866,
+      "title": "Cutover PM stack to Cloudflare Workers + D1",
+      "state": "OPEN",
+      "labels": ["app/pm-stack", "priority/critical", "status/in-progress"],
+      "blocked_by": [],
+      "parent": 1184
+    },
+    {
+      "number": 14942,
+      "title": "Wire D1 gateway schema and fleet queue bridge",
+      "state": "OPEN",
+      "labels": ["app/fleet", "app/pm-stack", "priority/high", "status/blocked"],
+      "blocked_by": [14866],
+      "parent": 1184
+    },
+    {
+      "number": 16561,
+      "title": "Fix mcpx e2e leaked child process | CI failure",
+      "state": "OPEN",
+      "labels": ["app/mcpx", "main-broken", "priority/critical", "status/triaged"],
+      "blocked_by": [],
+      "parent": null
+    },
+    {
+      "number": 17071,
+      "title": "Unified P0-P3 priority playbook (closed sample)",
+      "state": "CLOSED",
+      "labels": ["kind/docs", "priority/high"],
+      "blocked_by": [],
+      "parent": null
+    },
+    {
+      "number": 17168,
+      "title": "Deploy production \"fleet\" worker routes",
+      "state": "OPEN",
+      "labels": ["app/fleet", "priority/normal", "status/blocked"],
+      "blocked_by": [14942, 99999],
+      "parent": 14942
+    }
+  ]
+}

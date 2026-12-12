@@ -135,7 +135,12 @@ describe("applyEdgeAnswers", () => {
         workerEvent({ eventId: "edge-event-2", type: "set.created", payload: {} }),
         workerEvent({ eventId: "edge-event-3", questionRef: "ledger-9#1" }),
         workerEvent({ eventId: "edge-event-4", type: "defer", payload: { kind: "answered", optionId: "yes" } }),
-        workerEvent({ eventId: "edge-event-5", questionRef: "ledger-1#2", type: "defer", payload: { kind: "deferred", lean: "approve" } }),
+        workerEvent({
+          eventId: "edge-event-5",
+          questionRef: "ledger-1#2",
+          type: "defer",
+          payload: { kind: "deferred", lean: "approve" },
+        }),
       ],
     });
     expect(report).toMatchObject({ considered: 1, applied: 1 });
@@ -157,7 +162,9 @@ describe("fetchWorkerSetEvents", () => {
       };
     }) as never;
     const events = await fetchWorkerSetEvents("https://worker.test/events", "pull-secret", "set-edge-1", fetchFn);
-    expect(asked).toEqual([{ url: "https://worker.test/sets/set-edge-1/events?limit=1000", authorization: "Bearer pull-secret" }]);
+    expect(asked).toEqual([
+      { url: "https://worker.test/sets/set-edge-1/events?limit=1000", authorization: "Bearer pull-secret" },
+    ]);
     expect(events).toEqual([workerEvent({})]);
   });
 });

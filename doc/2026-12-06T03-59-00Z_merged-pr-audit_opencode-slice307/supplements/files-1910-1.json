@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "63fd5705cb3117bc536f8cfc7d401254f4e687c5",
+    "filename": "packages/core/src/tool/plugin/question.ts",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 0,
+    "changes": 6,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/57498912f73cbfba8cc4ce40f1dc17d67d30c54b/packages%2Fcore%2Fsrc%2Ftool%2Fplugin%2Fquestion.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/57498912f73cbfba8cc4ce40f1dc17d67d30c54b/packages%2Fcore%2Fsrc%2Ftool%2Fplugin%2Fquestion.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fcore%2Fsrc%2Ftool%2Fplugin%2Fquestion.ts?ref=57498912f73cbfba8cc4ce40f1dc17d67d30c54b",
+    "patch": "@@ -15,6 +15,12 @@ export const description = `Use this tool when you need to ask the user question\n 3. Get decisions on implementation choices as you work\n 4. Offer choices to the user about what direction to take.\n \n+Detached and subsession warning:\n+- Only call this tool when a user is actually watching this session. In detached, background, or subsession contexts there may be no user watching, and the question can sit unseen indefinitely.\n+- Your parent session is NOT notified that you asked. If a parent is waiting on you in the foreground, it blocks until an external actor answers \u2014 a question call can stall both you and your parent silently.\n+- Sessions launched in detached mode may have this tool disabled entirely; its absence from your tool list is deliberate, not an error.\n+- In any detached context, prefer the alternative: record the question in your output or working notes, state the default you chose and why, and keep working.\n+\n Usage notes:\n - A \"Type your own answer\" option is added automatically; don't include a separate option for free form answers\n - Set \\`multiple: true\\` to allow selecting more than one option"
+  }
+]

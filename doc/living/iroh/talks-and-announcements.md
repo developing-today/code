@@ -1,14 +1,14 @@
 ---
 created: 2026-11-23
-last-modified: 2026-11-24
-revision: 1
+last-modified: 2026-12-07
+revision: 2
 ---
 
 # Iroh — Talks, Videos, Releases & Announcements
 
 _Lane IROH-MEDIA, companion to the iroh investigation (developing-today/code#13779). Researched 2026-11-23 from primary sources: n0's blog (iroh.computer/blog), FOSDEM and conference archives, YouTube, podcast archives, Delta Chat, Raspberry Pi, Pubky. Dates are as published by the venue or poster; where a date could not be verified it is marked as such rather than guessed. Drew's brief: "people showing off is good to bring to the forefront" — so demos and production show-and-tell get their own section._
 
-**Counts: 9 talks/videos · 8 written announcements/releases · 6 demos/showcases — 23 items.**
+**Counts: 10 talks/videos · 9 written announcements/releases · 6 demos/showcases — 25 items.**
 
 ---
 
@@ -85,6 +85,14 @@ _Lane IROH-MEDIA, companion to the iroh investigation (developing-today/code#137
 - **Why it matters:** Useful as a baseline: comparing these against the 1.0 material shows how far the scope narrowed and the pitch sharpened.
 - **Links:** https://www.youtube.com/watch?v=RwAt36Xe3UI_ · https://www.youtube.com/watch?v=AkHaIVuFHK4
 
+### 10. Workshop: "Let's write a QUIC protocol" — Rust NYC: The UnConf 2026
+
+- **Who:** Brendan O'Brien (b5, n0 founder)
+- **Venue/date:** Rust NYC: The UnConf 2026, New York, Fri 2026-12-04 (Iroh was also an event sponsor)
+- **What's shown:** A one-hour hands-on workshop writing a QUIC networking protocol from scratch in Rust against a pre-planned repo: what cheap bidirectional streams make possible, building a custom protocol and interoperating live with fellow attendees. No recording was found in the weekly sweep; the event listings are the record.
+- **Why it matters:** n0's founder teaching QUIC protocol-building hands-on to the Rust community — the "you can just build on this" pitch in workshop form, and the week's only new talk-format item.
+- **Links:** https://www.meetup.com/rust-nyc/events/317259308/?eventOrigin=home_logged_out_near_location · https://luma.com/fkm536ya
+
 ---
 
 ## (b) Written announcements & releases
@@ -145,7 +153,14 @@ _Lane IROH-MEDIA, companion to the iroh investigation (developing-today/code#137
 - **Why it matters:** pkarr is the address-lookup layer iroh adopted (see "The road to iroh 1.0") — this is where that piece of the stack came from, and its launch is the moment key-addressable naming went public.
 - **Link:** https://medium.com/pubky/opening-pubky-4bdca7dc4c77
 
-_Release cadence note:_ the 1.0 line kept moving after June — the n0 blog index lists iroh 1.4.2 (security fixes, 2026-11-18) and iroh 1.5.0 "Stream Affinity, Then Heads Down" (2026-11-19) as the latest release posts: https://www.iroh.computer/blog
+### 9. "iroh, the NSA and PQC" — the post-quantum plan
+
+- **Who/where:** n0 blog, 2026-12-03
+- **What's announced:** n0's response to the Dec 2, 2026 NSA advisory (PP-26-4956) and the joint ONCD/NSA/CISA statement: no known practical attack on iroh's Curve25519 cryptography today, but hybrid `X25519MLKEM768` TLS key exchange (RFC 10024) — already implemented and opt-in — will become the default "in the coming weeks," at a measured cost of ~1 KiB larger initial packets and ~107 ms → ~134 ms handshakes on a 100 ms RTT path. The harder half, post-quantum identity to replace Ed25519 `EndpointId`s without losing 32-byte ergonomics, is explicitly undecided.
+- **Why it matters:** The first public post-quantum roadmap for the stack — it sets the next wire-visible change every iroh deployment will have to absorb, and names the identity-design problem the project has not yet solved.
+- **Link:** https://www.iroh.computer/blog/iroh-the-nsa-and-pqc
+
+_Release cadence note:_ the 1.0 line kept moving after June — the n0 blog index lists iroh 1.4.2 (security fixes, 2026-11-18), iroh 1.5.0 "Stream Affinity, Then Heads Down" (2026-11-19) and iroh 1.6.0 "Hardening" (2026-12-02, Relay Protocol v3 + noq 1.6.0) as the latest release posts: https://www.iroh.computer/blog
 
 ---
 
@@ -205,3 +220,4 @@ _Release cadence note:_ the 1.0 line kept moving after June — the n0 blog inde
 ## Change log
 
 - r1 (2026-11-24): Migrated from hatch-personal workspace/iroh-investigation/ under #13877; content unchanged.
+- r2 (2026-12-07): Weekly media sweep append (job `iroh-weekly-news-digest`, week of 2026-11-30 → 2026-12-07): added talk #10 (Rust NYC UnConf workshop, 2026-12-04) and announcement #9 ("iroh, the NSA and PQC", 2026-12-03); release cadence note updated through iroh 1.6.0 (2026-12-02). Counts: 10 · 9 · 6 — 25 items.

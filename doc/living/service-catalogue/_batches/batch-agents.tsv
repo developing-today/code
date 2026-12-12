@@ -1,0 +1,22 @@
+GitHub Copilot	coding-agents		Free $0 tier: 2,000 completions/month, limited features, auto model selection only, for individuals without org access; free for verified students, and teachers/popular-OSS maintainers may get Pro free	High
+Muse	persistent-agents		Free $0 tier with a usage limit that refreshes (exact size unpublished by Meta); no separate paid-plan trial found	Mixed
+OpenClaw	persistent-agents	coding-agents	Software is fully free and open-source with no trial clock; can run at ~$0 with local models, otherwise you pay your own model API/hosting costs	High
+Devin	coding-agents	persistent-agents	Free $0 plan with limited access/light quota for getting started; Devin Review gets a 2-week free trial and stays free for open-source repos	Mixed
+Manus	persistent-agents	coding-agents	Free $0 plan: 300 refresh credits daily, 1 concurrent task (daily credits capped at 1,500/month, Lite model only); reported 7-day trial on $40 Pro tier is UNVERIFIED	Mixed
+Dot	persistent-agents	coding-agents	OpenAI Dots terms UNVERIFIED (lives inside ChatGPT); New Computer's Dot was free-with-limits / $12/mo but shut down Oct 5, 2025; dev-tool namesakes are free open source	Mixed
+Duet	coding-agents	app-platforms	Duet AI is retired; successor Gemini Code Assist's launch trial ended Jul 11, 2024 and any current free tier is UNVERIFIED; duet-cli namesake is free open source	Low
+GroqBot	persistent-agents		7-day usage-based free trial; no free tier — bundled into paid Cursor plans (from $20/mo) / SuperGrok (from $30/mo), weekly usage allowance plus on-demand overage	Mixed
+Hark Pro / Handoff	agent-platforms	persistent-agents	Free tier with all features including Handoff; paid tiers only raise usage — $20/mo (2x), $100/mo (10x)	Mixed
+Claude Tag	coding-agents	persistent-agents	No free trial; Claude Team/Enterprise only (Team seats from $20/mo billed annually) plus usage billed at list price; launch credit expired Oct 1, 2026	High
+Concept	agent-platforms	app-platforms	No verified free tier; TryConcept pricing UNVERIFIED (none on homepage); ConceptAI fixed-fee from $99 per third-party listing	Low
+Hermes / Hermes Cloud	persistent-agents	agent-platforms	Free $0 pay-as-you-go tier (free models only, no cloud hosting); self-hosted agent software free/open source; Cloud deploy needs $2 minimum credits or a subscription	High
+Lindy	agent-platforms	persistent-agents	$50 in free credits, last 7 days, no paid plan required; Slack joiners also get a 7-day seat trial	Mixed
+Emergent	agent-platforms	app-platforms,coding-agents	Free plan $0 with 10 monthly credits and core features	Mixed
+Kitar	dev-infrastructure	agent-platforms	UNIDENTIFIED as spelled; candidate Kitaru: free open-source self-host (Apache 2.0) plus 14-day free trial of Pro Starter ($39/mo), no credit card	Mixed
+boat.dev	dev-infrastructure	cloud-and-data	7-day free trial, card required (25 compute hours, 2 sandboxes at once, no large/xlarge); no $0 free tier	High
+chisystems	dev-infrastructure		None found — no free tier, trial or self-serve signup; contract R&D only (free/trial claims UNVERIFIED)	Low
+boxer.dev	dev-infrastructure	cloud-and-data	None found — no pricing/free tier/trial on site; earlier open-source terms UNVERIFIED	Low
+Freestyle	dev-infrastructure	cloud-and-data	Free $0 forever, never bills: 200 vCPU-hrs, 400 GiB-hrs memory, 60,000 GiB-hrs storage + 50 GB transfer/mo, hard-stop limits	High
+BenchLM	benchmarks/coding	benchmarks/general	Free leaderboards; Free data plan $0 (1,000 reads/mo, current data only), Data Pro $49/mo with 7-day free trial, no card	Mixed
+AA Index (Artificial Analysis Intelligence Index)	benchmarks/general		Free website + Free API $0 (100 req/day, headline indices/prices only); Pro $417/seat/mo, no free trial	High
+Terminal Coder (Terminal-Bench)	benchmarks/terminal-agents	benchmarks/coding	Free public leaderboard, no paywall; open Harbor harness to run it yourself — you pay your own model/compute run costs	High

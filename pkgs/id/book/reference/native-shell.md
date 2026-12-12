@@ -11,8 +11,37 @@ For the terminal equivalent of the same connection, see [World commands: joining
 The usage string, verbatim:
 
 ```text
-usage: id-native-shell [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay]
+usage: id-native-shell [--node <node-id> --capability <cap>] [--world <name>] [--addr <ip:port>]... [--no-relay] or: id-native-shell --suggest-tags <one-file>
 ```
+
+## Local tag suggestions
+
+Tag suggestions are disabled by default. To explicitly select one file for a
+local Ollama request, run `id-native-shell --suggest-tags <file>` in an
+interactive terminal. This is a separate mode and cannot be combined with the
+world-session flags.
+
+The shell starts an ID-managed Ollama process bound to loopback with
+`OLLAMA_NO_CLOUD=1`, then lists the models already installed on the device. It
+never downloads a model or falls back to a remote provider. Before reading the
+file, it shows the selected model, file basename, exact UTF-8 byte count, local
+recipient, and the fact that current ID tags and file text will be sent. Only a
+fresh `y` consent proceeds. The file must be valid UTF-8 and no larger than 32
+KiB; the shell refuses invalid or changed files rather than truncating them.
+
+Returned suggestions stay in memory until the user accepts each one
+individually. An accepted tag is added with `TagStore::set_if_absent`, so an
+existing key is never overwritten. Declining a suggestion or the initial
+consent makes no suggestion-driven tag write. File contents and prompts are
+not written to shell logs, the world capability system, or the world journal.
+
+The mode uses the local ID tag store under the current working directory. If
+`id serve` currently owns that store, close it before invoking this mode. If
+Ollama is absent, has no installed model, cannot bind a loopback port, or
+returns a refusal, timeout, transport error, or invalid response, the shell
+fails closed and makes no suggestion-driven tag write. Rollback is to remove
+the accepted tags with the existing `id tag del <file> <key>` command and stop
+using `--suggest-tags`; normal shell startup remains inference-free.
 
 ## Arguments
 
@@ -23,6 +52,7 @@ usage: id-native-shell [--node <node-id> --capability <cap>] [--world <name>] [-
 | `--world <name>`     | World name        | Selects the world on the node.                                                |
 | `--addr <ip:port>`   | Socket address    | Repeatable. Each occurrence adds a direct address and skips discovery for it. |
 | `--no-relay`         | Flag, no value    | Direct connections only; relay use is disabled.                               |
+| `--suggest-tags <file>` | One selected file | Starts the separate local-only suggestion flow; requires an interactive terminal and fresh consent. |
 
 ### The pairing rule
 
@@ -40,7 +70,7 @@ One environment variable is read by this binary:
 
 ## There is no `--help` and no `--version`
 
-The parser recognises exactly the five arguments above. `--help` is not one of them, and neither is `--version`.
+The parser recognises exactly the arguments above. `--help` is not one of them, and neither is `--version`.
 
 - `id-native-shell --help` is an error: usage text on stderr, exit status `2`.
 - `id-native-shell --version` is an error the same way.

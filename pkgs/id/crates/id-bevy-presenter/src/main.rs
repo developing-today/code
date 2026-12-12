@@ -20,6 +20,8 @@
 //!   `--headless` runs without a window.
 //! - `--join ADDR` makes the window and `script` modes join a world
 //!   served on `ADDR` instead of starting their own host process.
+//! - `id-bevy-presenter focus-tour` opens a synthetic public-only
+//!   projection with D-pad/arrow focus, select/back and a text fallback.
 
 use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
@@ -35,8 +37,8 @@ use id_bevy_presenter::host::ArenaHost;
 use id_bevy_presenter::remote::{serve, spawn_host};
 use id_bevy_presenter::world_host::DEFAULT_CAPACITY;
 use id_bevy_presenter::{
-    EmbeddedHost, HostSettings, PresenterPlugin, RemoteWorld, connect_tcp, join, listen,
-    parse_script, present_hosted, run_script,
+    EmbeddedHost, FocusTourWindowPlugin, HostSettings, PresenterPlugin, RemoteWorld, connect_tcp,
+    join, listen, parse_script, present_hosted, run_script,
 };
 
 /// The headless host's tick interval.
@@ -239,12 +241,26 @@ fn run_world(args: &[String]) -> ExitCode {
     }
 }
 
+fn run_focus_tour() -> ExitCode {
+    let mut app = App::new();
+    app.add_plugins(DefaultPlugins)
+        .add_plugins(FocusTourWindowPlugin)
+        .add_systems(Startup, spawn_camera);
+    let exit = app.run();
+    if exit.is_error() {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("host") => run_host(&args),
         Some("script") => run_scripted(&args),
         Some("world") => run_world(&args),
+        Some("focus-tour") => run_focus_tour(),
         _ => run_window(&args),
     }
 }

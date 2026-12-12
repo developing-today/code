@@ -17,9 +17,17 @@
 //!   * `set <name>` — write a secret (#15433, #10358 S4/D11): the
 //!     value is read from stdin, never argv, the name is mapped by
 //!     the profile's `Scope` exactly as `get` maps it, and the
-//!     write goes through fleet-secrets' `BwsStore`. `--store` /
-//!     `--vault` select the write store for this call; a
-//!     `1password` write exits 3 until an `op` write path exists.
+//!     write goes through fleet-secrets' `BwsStore` (or `OpStore`
+//!     for `--store 1password`, since #17143 added the `op` write
+//!     path). `--store` / `--vault` select the write store for
+//!     this call.
+//!   * `put <name>` — the dual-write put (#13948 S5, #17143): one
+//!     call writes BOTH stores (Bitwarden primary, 1Password
+//!     mirror), each stamped at write time with the sync metadata
+//!     naming the other side as counterpart. A one-sided outcome
+//!     is reported by store name, never claimed as both, and
+//!     leaves a name-only pending record in the store that landed
+//!     for the reconcile to close.
 //!   * `refresh` — force the local broker through its peer/upstream
 //!     legs now (#13948 S5 §5.4) instead of at the next tick, wait
 //!     for it to settle, and report which leg served it (`peer` |
@@ -31,8 +39,8 @@
 
 use fleet_config::Config;
 use fleet_secrets::{
-    BrokerSource, BwsStore, DirectBrokerSource, OpSource, Resolver, Scope, SecretError, StoreKind,
-    StoreSelection,
+    BrokerSource, BwsStore, DirectBrokerSource, OpSource, OpStore, OpTokenRunner, Resolver, Scope,
+    SecretError, SecretStore, StoreKind, StoreSelection, dual_put, pending_record_name,
 };
 
 const EXIT_OK: i32 = 0;
@@ -82,7 +90,10 @@ fn usage() -> i32 {
     );
     eprintln!("  list         List the secrets-broker's cached names");
     eprintln!(
-        "  set <name>   Store a secret in Bitwarden; the value is read from stdin, never argv"
+        "  set <name>   Store a secret in one store (Bitwarden by default); the value is read from stdin, never argv"
+    );
+    eprintln!(
+        "  put <name>   Dual-write a secret to BOTH stores (Bitwarden + 1Password mirror); value from stdin"
     );
     eprintln!("  refresh      Force the local broker to refresh now; report the serving leg");
     eprintln!();
@@ -95,6 +106,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         Some("get") => cmd_get(config, &args[1..]),
         Some("list") => cmd_list(config, &args[1..]),
         Some("set") => cmd_set(config, &args[1..]),
+        Some("put") => cmd_put(config, &args[1..]),
         Some("refresh") => cmd_refresh(config, &args[1..]),
         _ => usage(),
     }
@@ -147,9 +159,45 @@ applies, so a scoped `set` is read back by a scoped `get`.
 
 --store is `bitwarden` (the default) or `1password`; --vault names
 the Bitwarden project to write into, overriding `[secrets]
-bws_project_id` / $FLEET_BWS_PROJECT_ID. The $FLEET_SECRETS_STORE and
-$FLEET_SECRETS_VAULT variables are the flag fallbacks. Writing to
-1password exits 3: no `op` write path exists yet.";
+bws_project_id` / $FLEET_BWS_PROJECT_ID, or the 1Password vault for
+a 1password write. The $FLEET_SECRETS_STORE and $FLEET_SECRETS_VAULT
+variables are the flag fallbacks. For a dual write to both stores
+in one call, use `fleet secrets put`.";
+
+const PUT_USAGE: &str = "\
+Usage: fleet secrets put <name>
+
+Dual-write a secret to BOTH stores in one call (#13948 S5): the
+Bitwarden Secrets project is the primary — its write is the commit
+point — and the 1Password vault is the mirror. The value is read
+from stdin (a single trailing newline is stripped) and never taken
+from argv, printed, or logged.
+
+Each side is stamped at write time with the sync metadata
+(`fleet-sync/1 counterpart=<other-store>:<name> kind=secret
+hash=<anchor>`), so the reconcile can prove both sides hold the
+same write from the stamps alone.
+
+Outcomes are reported by store name, never values:
+
+    put <name>: bitwarden ok, 1password ok
+
+A mirror failure after the primary landed exits 3, reports the
+one-sided state by store name, and leaves a name-only pending
+record (`fleet-sync.pending.<name>`) in the primary for the
+reconcile to close. A primary failure lands nothing and exits 3.
+
+A seat holding only the primary store escalates the put to the
+secrets broker (#18693, #13948 S5 §5.5): the broker seat holds
+both stores and performs the same stamped dual write, answering
+the same name-only outcome (its report lines carry `(via broker
+escalation)`). The value travels in the authenticated request
+body only. A seat missing the primary store exits 3 naming it —
+put never falls back to a silent single-store write.
+
+With a prefix configured ($FLEET_SECRETS_PREFIX, else `[secrets]
+prefix` in fleet.toml), the name is written as `<prefix>.<name>`,
+the same mapping `get` and `set` apply.";
 
 const REFRESH_USAGE: &str = "\
 Usage: fleet secrets refresh
@@ -181,6 +229,7 @@ fn leaf_help_usage(verb: &str, args: &[String]) -> Option<&'static str> {
         "get" => Some(GET_USAGE),
         "list" => Some(LIST_USAGE),
         "set" => Some(SET_USAGE),
+        "put" => Some(PUT_USAGE),
         "refresh" => Some(REFRESH_USAGE),
         _ => None,
     }
@@ -360,14 +409,18 @@ fn parse_set_args(args: &[String]) -> Result<SetArgs, ()> {
 /// Which store a `set` writes to, decided before stdin is read or
 /// any store is contacted. `Err` carries the exit code and a
 /// value-free message: an unknown store is a usage error (exit 2,
-/// #10358 §5), a `1password` write is a clear exit 3 until an `op`
-/// write path exists (#15433), and `--vault` without a store is a
-/// usage error (the D8 rule that a vault needs its store named).
+/// #10358 §5), and `--vault` without a store is a usage error (the
+/// D8 rule that a vault needs its store named). A `1password` write
+/// goes through `OpStore` (#17143 added the `op` write path; before
+/// it, #15433 refused the store outright).
 #[derive(Debug, PartialEq, Eq)]
 enum SetStore {
     /// Bitwarden through `BwsStore`; the vault, when present, is the
     /// project id the write goes into, overriding `bws_project_id`.
     Bitwarden { project: Option<String> },
+    /// 1Password through `OpStore`; the vault, when present, names
+    /// the vault to write into, overriding the configured vault.
+    OnePassword { vault: Option<String> },
 }
 
 fn set_store_choice(store: Option<&str>, vault: Option<&str>) -> Result<SetStore, (i32, String)> {
@@ -386,10 +439,9 @@ fn set_store_choice(store: Option<&str>, vault: Option<&str>) -> Result<SetStore
         Some("bitwarden") => Ok(SetStore::Bitwarden {
             project: vault.map(str::to_string),
         }),
-        Some("1password") => Err((
-            EXIT_UNRESOLVED,
-            "writing to 1password is not supported yet: no `op` write path exists".to_string(),
-        )),
+        Some("1password") => Ok(SetStore::OnePassword {
+            vault: vault.map(str::to_string),
+        }),
         Some(other) => Err((
             EXIT_USAGE,
             format!("unknown secrets store {other:?}: expected \"bitwarden\" or \"1password\""),
@@ -415,6 +467,12 @@ trait SecretWriter {
 }
 
 impl SecretWriter for BwsStore {
+    fn write_secret(&self, name: &str, value: &str) -> Result<(), SecretError> {
+        self.store(name, value)
+    }
+}
+
+impl SecretWriter for OpStore {
     fn write_secret(&self, name: &str, value: &str) -> Result<(), SecretError> {
         self.store(name, value)
     }
@@ -466,7 +524,7 @@ fn cmd_set(config: &Config, args: &[String]) -> i32 {
         .vault
         .as_deref()
         .or_else(|| env_vault.as_deref().filter(|v| !v.is_empty()));
-    let SetStore::Bitwarden { project } = match set_store_choice(store, vault) {
+    let choice = match set_store_choice(store, vault) {
         Ok(choice) => choice,
         Err((code, message)) => {
             eprintln!("fleet secrets: {message}");
@@ -480,26 +538,335 @@ fn cmd_set(config: &Config, args: &[String]) -> i32 {
             return EXIT_USAGE;
         }
     };
-    let writer = match project {
-        Some(project) => BwsStore::new(project),
-        None => match BwsStore::from_config(config) {
-            Some(store) => store,
-            None => {
-                eprintln!(
-                    "fleet secrets: no Bitwarden project is configured for writes: set \
-                     [secrets] bws_project_id or $FLEET_BWS_PROJECT_ID, or pass \
-                     --store bitwarden --vault <project-id>"
-                );
-                return EXIT_UNRESOLVED;
-            }
+    let writer: Box<dyn SecretWriter> = match choice {
+        SetStore::Bitwarden { project } => match project {
+            Some(project) => Box::new(BwsStore::new(project)),
+            None => match BwsStore::from_config(config) {
+                Some(store) => Box::new(store),
+                None => {
+                    eprintln!(
+                        "fleet secrets: no Bitwarden project is configured for writes: set \
+                         [secrets] bws_project_id or $FLEET_BWS_PROJECT_ID, or pass \
+                         --store bitwarden --vault <project-id>"
+                    );
+                    return EXIT_UNRESOLVED;
+                }
+            },
         },
+        SetStore::OnePassword { vault } => {
+            let store = match vault {
+                Some(vault) => OpStore::from_values(
+                    Some(&vault),
+                    None,
+                    Box::new(OpTokenRunner::from_environment()),
+                ),
+                None => OpStore::from_config_or_discovery(config),
+            };
+            match store {
+                Some(store) => Box::new(store),
+                None => {
+                    eprintln!(
+                        "fleet secrets: no 1Password vault is configured for writes: set \
+                         [secrets] op_vault or $FLEET_OP_VAULT, or pass \
+                         --store 1password --vault <vault>"
+                    );
+                    return EXIT_UNRESOLVED;
+                }
+            }
+        }
     };
     let mut raw = String::new();
     if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw) {
         eprintln!("fleet secrets: failed reading the value from stdin: {e}");
         return EXIT_UNRESOLVED;
     }
-    run_set_with_writer(&writer, &scope, &parsed.name, stdin_value(&raw))
+    run_set_with_writer(writer.as_ref(), &scope, &parsed.name, stdin_value(&raw))
+}
+
+/// The parsed arguments of `fleet secrets put` (#17143): exactly
+/// one positional name and no flags — a put is dual by definition,
+/// so a `--store` flag would be a lie about what the verb does.
+/// Anything else is a usage error, including a second positional
+/// (the shape a value-on-argv attempt takes).
+fn parse_put_args(args: &[String]) -> Result<String, ()> {
+    let mut name: Option<String> = None;
+    for arg in args {
+        if arg.starts_with('-') || name.is_some() {
+            return Err(());
+        }
+        name = Some(arg.clone());
+    }
+    name.ok_or(())
+}
+
+/// Run a dual-write put through two stores and render its outcome
+/// as one report line (names and store kinds only, never values).
+/// The seam the `put` tests drive with fake stores. Exit codes
+/// match `set`: 0 when the put landed — for `put` that means BOTH
+/// stores — and 3 for a refused name, a failed primary, or a
+/// one-sided outcome.
+fn run_put_with_stores(
+    primary: &dyn SecretStore,
+    mirror: &dyn SecretStore,
+    scope: &Scope,
+    name: &str,
+    value: &str,
+) -> (i32, String) {
+    let full = match scope.to_full(name) {
+        Ok(full) => full,
+        Err(e) => return (EXIT_UNRESOLVED, format!("fleet secrets: {e}")),
+    };
+    match dual_put(primary, mirror, &full, value) {
+        Ok(report) if report.both_landed() => (
+            EXIT_OK,
+            format!(
+                "put {full}: {} ok, {} ok",
+                primary.store_kind(),
+                mirror.store_kind()
+            ),
+        ),
+        Ok(report) => {
+            let (failed_kind, detail) = report
+                .failed
+                .clone()
+                .unwrap_or_else(|| (mirror.store_kind(), "unknown failure".to_string()));
+            let pending = match &report.pending_record {
+                Some(Ok(())) => format!(
+                    "; pending record {} left in {} for the reconcile",
+                    pending_record_name(&full),
+                    primary.store_kind()
+                ),
+                Some(Err(pe)) => format!("; pending record could not be written: {pe}"),
+                None => String::new(),
+            };
+            (
+                EXIT_UNRESOLVED,
+                format!(
+                    "put {full}: {} ok, {failed_kind} FAILED ({detail}){pending}",
+                    primary.store_kind()
+                ),
+            )
+        }
+        Err(e) => (
+            EXIT_UNRESOLVED,
+            format!(
+                "put {full}: {} FAILED ({e}), {} not attempted",
+                primary.store_kind(),
+                mirror.store_kind()
+            ),
+        ),
+    }
+}
+
+/// The broker escalation a one-store-node `put` rides (#18693):
+/// one `POST /put` exchange, answered as status + JSON body. The
+/// seam the escalation tests drive with a fake exchange.
+trait PutEscalation {
+    fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError>;
+}
+
+impl PutEscalation for fleet_secrets::DirectBrokerSource {
+    fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError> {
+        fleet_secrets::DirectBrokerSource::post_put(self, name, value)
+    }
+}
+
+impl PutEscalation for fleet_secrets::BrokerSource {
+    fn post_put(
+        &self,
+        name: &str,
+        value: &str,
+    ) -> Result<(u16, serde_json::Value), fleet_secrets::SecretError> {
+        let response = fleet_secrets::BrokerSource::post_put(self, name, value)?;
+        Ok((response.status, response.body))
+    }
+}
+
+/// The name-only outcome of a broker-escalated put (#18693), read
+/// from the broker's answer. A body that does not carry the
+/// committed flag is an error, never a report — a put is not
+/// claimed on a shape the broker never sent.
+#[derive(Debug, PartialEq, Eq)]
+enum BrokerPutOutcome {
+    Complete,
+    Pending {
+        failed_store: String,
+        detail: String,
+        pending_record: bool,
+    },
+}
+
+fn broker_put_outcome(status: u16, body: &serde_json::Value) -> Result<BrokerPutOutcome, String> {
+    if status == 401 {
+        return Err("broker refused the put (unauthorized)".to_string());
+    }
+    if status != 200 {
+        let detail = body
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("no detail");
+        return Err(format!("broker answered HTTP {status}: {detail}"));
+    }
+    if body.get("committed").and_then(|v| v.as_bool()) != Some(true) {
+        return Err("broker answered 200 without committing the put".to_string());
+    }
+    match body.get("propagation").and_then(|v| v.as_str()) {
+        Some("complete") => Ok(BrokerPutOutcome::Complete),
+        Some("pending") => Ok(BrokerPutOutcome::Pending {
+            failed_store: body
+                .get("failed_store")
+                .and_then(|v| v.as_str())
+                .unwrap_or("1password")
+                .to_string(),
+            detail: body
+                .get("detail")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown failure")
+                .to_string(),
+            pending_record: body
+                .get("pending_record")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        }),
+        _ => Err("broker answered 200 without a propagation state".to_string()),
+    }
+}
+
+/// Run a put through the broker escalation and render its outcome
+/// as one report line (names and store kinds only, never values).
+/// Exit codes match the local dual write: 0 when both stores
+/// landed, 3 for a one-sided outcome or a refused put.
+fn run_put_with_escalation(
+    escalation: &dyn PutEscalation,
+    scope: &Scope,
+    name: &str,
+    value: &str,
+) -> (i32, String) {
+    let full = match scope.to_full(name) {
+        Ok(full) => full,
+        Err(e) => return (EXIT_UNRESOLVED, format!("fleet secrets: {e}")),
+    };
+    match escalation.post_put(&full, value) {
+        Ok((status, body)) => match broker_put_outcome(status, &body) {
+            Ok(BrokerPutOutcome::Complete) => (
+                EXIT_OK,
+                format!(
+                    "put {full}: {} ok, {} ok (via broker escalation)",
+                    "bitwarden", "1password"
+                ),
+            ),
+            Ok(BrokerPutOutcome::Pending {
+                failed_store,
+                detail,
+                pending_record,
+            }) => {
+                let pending = if pending_record {
+                    format!(
+                        "; pending record {} left in {} for the reconcile",
+                        pending_record_name(&full),
+                        "bitwarden"
+                    )
+                } else {
+                    "; pending record could not be written".to_string()
+                };
+                (
+                    EXIT_UNRESOLVED,
+                    format!(
+                        "put {full}: {} ok, {failed_store} FAILED ({detail}) — committed, \
+                         propagation pending{pending} (via broker escalation)",
+                        "bitwarden"
+                    ),
+                )
+            }
+            Err(detail) => (
+                EXIT_UNRESOLVED,
+                format!("put {full}: escalation failed: {detail}"),
+            ),
+        },
+        Err(e) => (
+            EXIT_UNRESOLVED,
+            format!("put {full}: escalation failed: {e}"),
+        ),
+    }
+}
+
+fn cmd_put(config: &Config, args: &[String]) -> i32 {
+    if let Some(usage_text) = leaf_help_usage("put", args) {
+        println!("{usage_text}");
+        return EXIT_OK;
+    }
+    let name = match parse_put_args(args) {
+        Ok(name) => name,
+        Err(()) => {
+            eprintln!("usage: fleet secrets put <name>");
+            return EXIT_USAGE;
+        }
+    };
+    let scope = match Scope::from_config(config) {
+        Ok(scope) => scope,
+        Err(e) => {
+            eprintln!("fleet secrets: secrets prefix: {e}");
+            return EXIT_USAGE;
+        }
+    };
+    // Both stores must be configured before stdin is read: a put
+    // that cannot dual-write fails here, naming the missing store,
+    // rather than writing one side silently (#17143).
+    let primary = match BwsStore::from_config(config) {
+        Some(store) => store,
+        None => {
+            eprintln!(
+                "fleet secrets: put needs the primary store: no Bitwarden project is \
+                 configured for writes: set [secrets] bws_project_id or $FLEET_BWS_PROJECT_ID"
+            );
+            return EXIT_UNRESOLVED;
+        }
+    };
+    let mirror = OpStore::from_config_or_discovery(config);
+    let mut raw = String::new();
+    if let Err(e) = std::io::Read::read_to_string(&mut std::io::stdin(), &mut raw) {
+        eprintln!("fleet secrets: failed reading the value from stdin: {e}");
+        return EXIT_UNRESOLVED;
+    }
+    // #18693 (#13948 S5 §5.5): a seat holding only the primary
+    // store escalates the put to the broker — the dual-store
+    // writer seat — instead of refusing. The escalation is chosen
+    // only in that one-store shape: with both stores configured
+    // the local dual write below is the path, and with the
+    // primary missing the put already refused above.
+    let Some(mirror) = mirror else {
+        let escalation: Box<dyn PutEscalation> =
+            match fleet_secrets::DirectBrokerSource::from_config(config) {
+                Some(direct) => Box::new(direct),
+                None => Box::new(fleet_secrets::BrokerSource::new(
+                    config.broker_socket(),
+                    config.secrets_token_file(),
+                )),
+            };
+        let (code, line) =
+            run_put_with_escalation(escalation.as_ref(), &scope, &name, stdin_value(&raw));
+        if code == EXIT_OK {
+            println!("{line}");
+        } else {
+            eprintln!("{line}");
+        }
+        return code;
+    };
+    let (code, line) = run_put_with_stores(&primary, &mirror, &scope, &name, stdin_value(&raw));
+    if code == EXIT_OK {
+        println!("{line}");
+    } else {
+        eprintln!("{line}");
+    }
+    code
 }
 
 /// The parsed arguments of `fleet secrets refresh`: none. A
@@ -936,10 +1303,19 @@ mod tests {
                 project: Some("proj-9".to_string())
             }
         );
-        // 1password writes exit 3 with a clear message (#15433).
-        let (code, message) = set_store_choice(Some("1password"), Some("vault")).unwrap_err();
-        assert_eq!(code, EXIT_UNRESOLVED);
-        assert!(message.contains("1password"), "{message}");
+        // 1password + vault: the vault names the write vault
+        // (#17143 — the `op` write path exists now; #15433's refusal
+        // is retired).
+        assert_eq!(
+            set_store_choice(Some("1password"), Some("vault")).unwrap(),
+            SetStore::OnePassword {
+                vault: Some("vault".to_string())
+            }
+        );
+        assert_eq!(
+            set_store_choice(Some("1password"), None).unwrap(),
+            SetStore::OnePassword { vault: None }
+        );
         // Unknown store and vault-without-store are usage errors.
         assert_eq!(
             set_store_choice(Some("vaultwarden"), None).unwrap_err().0,
@@ -949,6 +1325,205 @@ mod tests {
             set_store_choice(None, Some("proj-9")).unwrap_err().0,
             EXIT_USAGE
         );
+    }
+
+    #[test]
+    fn put_help_forms_name_the_put_usage() {
+        assert_eq!(leaf_help_usage("put", &args(&["--help"])), Some(PUT_USAGE));
+    }
+
+    #[test]
+    fn put_args_take_exactly_one_name_and_no_flags() {
+        assert_eq!(parse_put_args(&args(&["alpha"])).unwrap(), "alpha");
+        for form in [
+            args(&[]),
+            args(&["alpha", "the-value-on-argv"]),
+            args(&["--store", "bitwarden", "alpha"]),
+            args(&["-x"]),
+        ] {
+            assert!(parse_put_args(&form).is_err(), "{form:?}");
+        }
+    }
+
+    /// A scripted SecretStore for the `put` tests: records writes,
+    /// fails on demand.
+    struct ScriptedStore {
+        kind: &'static str,
+        writes: std::cell::RefCell<Vec<String>>,
+        fail: bool,
+    }
+
+    impl ScriptedStore {
+        fn new(kind: &'static str, fail: bool) -> ScriptedStore {
+            ScriptedStore {
+                kind,
+                writes: std::cell::RefCell::new(Vec::new()),
+                fail,
+            }
+        }
+    }
+
+    impl SecretStore for ScriptedStore {
+        fn store_kind(&self) -> &'static str {
+            self.kind
+        }
+        fn write_secret(
+            &self,
+            name: &str,
+            _value: &str,
+            _stamp: Option<&str>,
+        ) -> Result<(), SecretError> {
+            self.writes.borrow_mut().push(name.to_string());
+            if self.fail {
+                return Err(SecretError::Unavailable {
+                    source: "fake",
+                    name: name.to_string(),
+                    detail: "scripted failure".to_string(),
+                });
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn put_reports_both_stores_by_name_and_maps_the_scope() {
+        let primary = ScriptedStore::new("bitwarden", false);
+        let mirror = ScriptedStore::new("1password", false);
+        let scope = Scope::prefixed("42").unwrap();
+        let (code, line) = run_put_with_stores(&primary, &mirror, &scope, "alpha", "fixture-value");
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(line, "put 42.alpha: bitwarden ok, 1password ok");
+        assert_eq!(primary.writes.borrow().as_slice(), ["42.alpha"]);
+        assert_eq!(mirror.writes.borrow().as_slice(), ["42.alpha"]);
+    }
+
+    #[test]
+    fn put_one_sided_outcome_exits_3_and_names_the_failed_store() {
+        let primary = ScriptedStore::new("bitwarden", false);
+        let mirror = ScriptedStore::new("1password", true);
+        let (code, line) =
+            run_put_with_stores(&primary, &mirror, &Scope::none(), "alpha", "fixture-value");
+        assert_eq!(code, EXIT_UNRESOLVED);
+        assert!(line.contains("bitwarden ok"), "{line}");
+        assert!(line.contains("1password FAILED"), "{line}");
+        assert!(
+            line.contains("fleet-sync.pending.alpha"),
+            "the pending record is named: {line}"
+        );
+        assert!(
+            !line.contains("fixture-value"),
+            "no value in the report: {line}"
+        );
+    }
+
+    /// A fake broker escalation for the #18693 tests: answers a
+    /// scripted status + body and records the names it was asked
+    /// to put (never asserted on a value).
+    struct ScriptedEscalation {
+        answer: (u16, serde_json::Value),
+        fail_transport: bool,
+        names: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl PutEscalation for ScriptedEscalation {
+        fn post_put(
+            &self,
+            name: &str,
+            _value: &str,
+        ) -> Result<(u16, serde_json::Value), SecretError> {
+            self.names.borrow_mut().push(name.to_string());
+            if self.fail_transport {
+                return Err(SecretError::Unavailable {
+                    source: "secrets-broker",
+                    name: name.to_string(),
+                    detail: "socket missing".to_string(),
+                });
+            }
+            Ok(self.answer.clone())
+        }
+    }
+
+    #[test]
+    fn escalated_put_reports_both_stores_and_maps_the_scope() {
+        // #18693 oracle: a committed/complete broker answer renders
+        // as the local both-landed line plus the escalation mark,
+        // exit 0, under the scoped name.
+        let escalation = ScriptedEscalation {
+            answer: (
+                200,
+                serde_json::json!({"name": "42.alpha", "committed": true, "propagation": "complete"}),
+            ),
+            fail_transport: false,
+            names: std::cell::RefCell::new(Vec::new()),
+        };
+        let scope = Scope::prefixed("42").unwrap();
+        let (code, line) = run_put_with_escalation(&escalation, &scope, "alpha", "fixture-value");
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(
+            line,
+            "put 42.alpha: bitwarden ok, 1password ok (via broker escalation)"
+        );
+        assert_eq!(escalation.names.borrow().as_slice(), ["42.alpha"]);
+        assert!(!line.contains("fixture-value"));
+    }
+
+    #[test]
+    fn escalated_put_pending_exits_3_and_names_the_pending_record() {
+        // #18693 oracle: a committed/pending answer is reported as
+        // committed, propagation pending — never as both-landed —
+        // with the pending record named, exit 3.
+        let escalation = ScriptedEscalation {
+            answer: (
+                200,
+                serde_json::json!({
+                    "name": "alpha",
+                    "committed": true,
+                    "propagation": "pending",
+                    "failed_store": "1password",
+                    "detail": "op exit status",
+                    "pending_record": true,
+                }),
+            ),
+            fail_transport: false,
+            names: std::cell::RefCell::new(Vec::new()),
+        };
+        let (code, line) =
+            run_put_with_escalation(&escalation, &Scope::none(), "alpha", "fixture-value");
+        assert_eq!(code, EXIT_UNRESOLVED);
+        assert!(line.contains("committed, propagation pending"), "{line}");
+        assert!(line.contains("1password FAILED"), "{line}");
+        assert!(line.contains("fleet-sync.pending.alpha"), "{line}");
+        assert!(!line.contains("fixture-value"), "{line}");
+    }
+
+    #[test]
+    fn escalated_put_refusals_exit_3_without_claiming_a_write() {
+        // #18693 oracle: a 401 (refused before either store was
+        // touched), a 503 (no writer on the broker), and a transport
+        // failure each exit 3 with a line that claims no write.
+        for (answer, fail_transport) in [
+            ((401, serde_json::json!({"error": "unauthorized"})), false),
+            (
+                (
+                    503,
+                    serde_json::json!({"error": "put writer not configured on this broker"}),
+                ),
+                false,
+            ),
+            ((200, serde_json::json!({"name": "alpha"})), false),
+            ((0, serde_json::Value::Null), true),
+        ] {
+            let escalation = ScriptedEscalation {
+                answer,
+                fail_transport,
+                names: std::cell::RefCell::new(Vec::new()),
+            };
+            let (code, line) =
+                run_put_with_escalation(&escalation, &Scope::none(), "alpha", "fixture-value");
+            assert_eq!(code, EXIT_UNRESOLVED, "{line}");
+            assert!(line.contains("escalation failed"), "{line}");
+            assert!(!line.contains("ok,"), "no write claimed: {line}");
+        }
     }
 
     #[test]

@@ -1,0 +1,7 @@
+{"from":"client","frame":{"type":"join","capability":"fixture-capability"}}
+{"from":"server","frame":{"type":"snapshot","snapshot":{"world_id":"fixture","current_sequence":1,"participants":[]}}}
+{"from":"server","frame":{"type":"view","sequence":1,"data":"Ready","view_revision":1}}
+{"from":"client","frame":{"type":"records","capability":"fixture-capability","prefix":"room/"}}
+{"from":"server","frame":{"type":"records","sequence":1,"records":{"room/lobby":"Lobby"},"next_after":null}}
+{"from":"client","frame":{"type":"chat","text":"hello"}}
+{"from":"server","frame":{"type":"event","event":{"sequence":2,"participant_id":1,"kind":{"kind":"chat","data":"hello"}}}}

@@ -1,0 +1,33 @@
+Remote verification: https://github.com/dezren39/fleet/actions/runs/48815504261
+Source SHA: 150e9f9af2f46e441db301dde9de40ea476cef08
+Machine: Fleet GitHub Actions Linux (dezren39/fleet), downloaded pinned Roc binary with nix/roc.nix SHA256 verification.
+Command: roc test pkgs/id/packages/id-journal/tests/package.roc
+
+Relevant log excerpts (2026-12-11T15:40:42Z):
+target/fleet-output/roc.tar.gz: OK
+Roc compiler version nightly-2026-10-04-130536d
+
+RED: replace previous_id: handle.latest_id with previous_id: Err(Genesis)
+── ✗ fail ── pkgs/id/packages/id-journal/tests/Consumer.roc:22:1
+expect List.all(cursors, |cursor| check_bytes(cursor, 0))
+── ✗ fail ── pkgs/id/packages/id-journal/tests/Consumer.roc:32:1
+(record entry request has wrong predecessor)
+Ran 3 tests in 24.0 ms.:
+    1 passed
+    2 failed
+    0 compiler errors
+
+GREEN: restore original Journal.roc from saved copy
+All (3) tests passed in 22.0 ms.
+
+Registry check then failed globally:
+check-suite-registry: 668 violation(s)
+First: FAIL venue: suite mcpx.plugin.core is no longer named by its venue .github/workflows/mcpx.yml
+No FAIL line named id-journal. This slice's wildcard covers all its source/test files.
+The overall remote run is FAILURE because of the repository-wide registry check,
+not because of Roc compilation or the green consumer assertions.
+The baseline registry was not rerun separately; unrelated registry violations
+are not repaired or claimed as resolved by this slice.
+
+Earlier runs 48814759635 and 48815205205 used abbreviated SHA refs and failed
+Actions checkout before testing. They are not red or green test evidence.

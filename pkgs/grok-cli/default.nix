@@ -67,7 +67,9 @@ let
       '
     '';
 
-    npmDepsHash = "sha256-bVR7phAFp8EQk3NQgtcFNZHYvys4b6E46gTlJg+4h/s=";
+    # The uuid override needs its packument in the offline npm cache.
+    npmDepsFetcherVersion = 2;
+    npmDepsHash = "sha256-jOnt+mNKJBAjNl3h+qgKGkS1jM9ZsJmLztKtHT1bdwY=";
     npmFlags = [
       "--ignore-scripts"
       "--no-audit"

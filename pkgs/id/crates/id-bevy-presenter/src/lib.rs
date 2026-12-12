@@ -25,6 +25,7 @@
 //! binary's `script` mode and the end-to-end tests both use them.
 
 pub mod app;
+pub mod focus;
 pub mod host;
 pub mod journal_store;
 pub mod provider;
@@ -45,6 +46,7 @@ pub use app::{
     AVATAR, AudioCue, Cue, DrawnEntity, PresentedFrame, PresenterEvent, PresenterLog,
     PresenterPlugin, connect, drawn_sprites, presenter_schema, queued_cues,
 };
+pub use focus::{FocusTarget, FocusTour, FocusTourPlugin, FocusTourWindowPlugin};
 pub use journal_store::{JournalStore, StoreError};
 pub use provider::{Surface, SurfaceGrants, device_manifest};
 pub use remote::{HostedWorld, Listener, RemoteError, RemoteWorld, connect_tcp, listen};

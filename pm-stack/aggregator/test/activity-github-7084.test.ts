@@ -39,6 +39,12 @@ function stores(): {
 }
 
 function hotEvent(seq: number, id: string, repo = "developing-today/code"): GithubHotEvent {
+  // Keep source events inside the activity stream's 30-day hot window.
+  // Fixed 2026-11-08 fixtures silently expired when this suite ran after
+  // 2026-12-08, making successful writes appear absent from the projector
+  // durability oracle.
+  const receivedAt = new Date(Date.now() - 60 * 60 * 1000);
+  const sourceAt = new Date(receivedAt.getTime() + seq * 1000);
   return {
     seq,
     event_id: id,
@@ -49,8 +55,8 @@ function hotEvent(seq: number, id: string, repo = "developing-today/code"): Gith
     ref: `${repo}#${seq}`,
     actor: "dezren39",
     source_url: `https://github.com/${repo}/issues/${seq}`,
-    source_timestamp: `2026-11-08T12:00:${String(seq % 60).padStart(2, "0")}.000Z`,
-    received_at: "2026-11-08T12:01:00.000Z",
+    source_timestamp: sourceAt.toISOString(),
+    received_at: receivedAt.toISOString(),
   };
 }
 

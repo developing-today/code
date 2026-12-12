@@ -1,4 +1,4 @@
-# `fleet orgs`
+# fleet orgs
 
 `fleet orgs` maintains and reads the Turso-backed registry of GitHub Apps,
 organizations and installations. The registry is populated using each

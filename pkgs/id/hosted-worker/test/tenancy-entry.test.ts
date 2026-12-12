@@ -126,7 +126,11 @@ function makeEnv(tenancyDb: TenancyDatabase = registryDb()) {
     },
   };
   const { ns, calls } = tenantOpsNs(tenancyDb);
-  return { env: { USERS: users, TENANCY_DB: tenancyDb, TENANT_OPS: ns, FRONT_DOOR_CALLERS: CALLERS }, calls, usersCalls };
+  return {
+    env: { USERS: users, TENANCY_DB: tenancyDb, TENANT_OPS: ns, FRONT_DOOR_CALLERS: CALLERS },
+    calls,
+    usersCalls,
+  };
 }
 
 // The authenticated caller for binding A (#15479): front() presents

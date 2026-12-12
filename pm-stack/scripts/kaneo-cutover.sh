@@ -27,14 +27,14 @@
 #            and records the evidence, so no configuration can promote
 #            while a second writer is alive.
 #   rollback the gate before reopening the local writer (§5). Requires the
-#            promoted writer FENCED — the DSN flip renames no container,
-#            so the existing writer set proves no writer runs against
-#            either store — then exports the window's writes (pg_dump of
-#            the target) and replays them into the source, demanding exact
-#            table/row parity afterwards. Only then is a rollback receipt
-#            written and ROLLBACK OK printed. --unreachable is refused
-#            here: the writer being fenced is local, not gone.
-#            The driver replays the delta but never flips a DSN or
+#            local source writer and promoted target writer both FENCED.
+#            The target needs its own explicit checker because the default
+#            fence-check.sh observes only the local writer set. Both fences
+#            are checked before snapshot export and again before source
+#            replay, then exact table/row parity is required. Only then is a
+#            rollback receipt written and ROLLBACK OK printed. --unreachable
+#            is refused here: the writer being fenced is local, not gone.
+#            The driver restores the target snapshot but never flips a DSN or
 #            restarts a service: the window operator does that per the
 #            runbook, attaching this receipt to the window record.
 #
@@ -62,7 +62,11 @@
 #   --dump-file FILE           required for presync and rollback; the dump to write
 #   --receipt FILE             write the receipt here (default: stdout only)
 #   --pg-bin-dir DIR           find pg_dump/pg_restore/psql in DIR (tests)
-#   --fence-check PATH         fence checker (default: sibling fence-check.sh)
+#   --fence-check PATH         local source-writer fence checker (default:
+#                              sibling fence-check.sh)
+#   --rollback-target-fence-check PATH  required for rollback; must verify
+#                              the promoted target and report FENCED, receiving
+#                              `--target-host HOST`
 #   --units-dir DIR            passed to fence-check (fixture mode)
 #   --containers-file FILE     passed to fence-check (fixture mode)
 #   --backup-record-file FILE  latest pm-dashboard-backup .last-run.json;
@@ -71,8 +75,8 @@
 #   --kaneo-recovery-record-file FILE  independent Kaneo archive verification
 #                              record; absent/unreadable evidence refuses promote
 #   --unreachable              passed to fence-check: old host unreachable.
-#                              Refused in rollback mode (exit 2): the writer
-#                              being fenced there is local.
+#                              Refused in rollback mode (exit 2): rollback
+#                              requires explicit source and target fence checks.
 #   -h, --help                 usage, exit 0
 #
 # Exit codes: 0 pass, 2 usage, 3 not fenced (promotion/rollback refused),
@@ -88,6 +92,7 @@ DUMP_FILE=""
 RECEIPT=""
 PG_BIN_DIR=""
 FENCE_CHECK=""
+ROLLBACK_TARGET_FENCE_CHECK=""
 UNREACHABLE_FLAG=0
 FENCE_ARGS=()
 BACKUP_RECORD_FILE=""
@@ -106,6 +111,7 @@ usage: kaneo-cutover.sh --mode preflight|presync|promote|rollback --source-dsn-f
                         --target-host HOST [--dump-file FILE]
                         [--receipt FILE] [--pg-bin-dir DIR]
                         [--fence-check PATH] [--units-dir DIR]
+                        [--rollback-target-fence-check PATH]
                         [--containers-file FILE] [--unreachable]
                          [--backup-record-file FILE]
                          [--kaneo-recovery-record-file FILE]
@@ -121,9 +127,10 @@ usage: kaneo-cutover.sh --mode preflight|presync|promote|rollback --source-dsn-f
            source-bound Kaneo recovery archive, the old writer FENCED, and exact
            table/row parity, then write the cutover receipt. Exit: 0 pass,
            2 usage, 3 promotion refused, 4 parity failure, 5 command failure.
-  rollback fence the promoted writer, replay the target delta into the
-           source, require exact parity, write the rollback receipt.
-           --unreachable is refused. Exit codes as promote.
+  rollback fence both source and promoted target writers, snapshot the target,
+           recheck both fences, then replay into the source and require exact
+           parity. --rollback-target-fence-check is required and receives
+           --target-host HOST. --unreachable is refused. Exit codes as promote.
 USAGE
 }
 
@@ -144,7 +151,7 @@ while [ "$#" -gt 0 ]; do
     UNREACHABLE_FLAG=1
     shift
     ;;
-  --mode | --target-home | --target-host | --source-dsn-file | --target-dsn-file | --dump-file | --receipt | --pg-bin-dir | --fence-check | --units-dir | --containers-file | --backup-record-file | --max-backup-age-hours | --kaneo-recovery-record-file)
+  --mode | --target-home | --target-host | --source-dsn-file | --target-dsn-file | --dump-file | --receipt | --pg-bin-dir | --fence-check | --rollback-target-fence-check | --units-dir | --containers-file | --backup-record-file | --max-backup-age-hours | --kaneo-recovery-record-file)
     opt="$1"
     [ "$#" -ge 2 ] || fail_usage "$opt requires a value"
     val="$2"
@@ -159,6 +166,7 @@ while [ "$#" -gt 0 ]; do
     --receipt) RECEIPT="$val" ;;
     --pg-bin-dir) PG_BIN_DIR="$val" ;;
     --fence-check) FENCE_CHECK="$val" ;;
+    --rollback-target-fence-check) ROLLBACK_TARGET_FENCE_CHECK="$val" ;;
     --backup-record-file) BACKUP_RECORD_FILE="$val" ;;
     --kaneo-recovery-record-file) KANEO_RECOVERY_RECORD_FILE="$val" ;;
     --max-backup-age-hours) MAX_BACKUP_AGE_HOURS="$val" ;;
@@ -167,7 +175,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift 2
     ;;
-  --mode=* | --target-home=* | --target-host=* | --source-dsn-file=* | --target-dsn-file=* | --dump-file=* | --receipt=* | --pg-bin-dir=* | --fence-check=* | --units-dir=* | --containers-file=* | --backup-record-file=* | --max-backup-age-hours=* | --kaneo-recovery-record-file=*)
+  --mode=* | --target-home=* | --target-host=* | --source-dsn-file=* | --target-dsn-file=* | --dump-file=* | --receipt=* | --pg-bin-dir=* | --fence-check=* | --rollback-target-fence-check=* | --units-dir=* | --containers-file=* | --backup-record-file=* | --max-backup-age-hours=* | --kaneo-recovery-record-file=*)
     opt="${1%%=*}"
     val="${1#*=}"
     [ -n "$val" ] || fail_usage "$opt requires a non-empty value"
@@ -181,6 +189,7 @@ while [ "$#" -gt 0 ]; do
     --receipt) RECEIPT="$val" ;;
     --pg-bin-dir) PG_BIN_DIR="$val" ;;
     --fence-check) FENCE_CHECK="$val" ;;
+    --rollback-target-fence-check) ROLLBACK_TARGET_FENCE_CHECK="$val" ;;
     --backup-record-file) BACKUP_RECORD_FILE="$val" ;;
     --kaneo-recovery-record-file) KANEO_RECOVERY_RECORD_FILE="$val" ;;
     --max-backup-age-hours) MAX_BACKUP_AGE_HOURS="$val" ;;
@@ -223,7 +232,9 @@ if [ "$MODE" = "promote" ]; then
 fi
 if [ "$MODE" = "rollback" ]; then
   [ -n "$DUMP_FILE" ] || fail_usage "--dump-file is required for rollback"
-  [ "$UNREACHABLE_FLAG" -eq 0 ] || fail_usage "--unreachable is for failover promote only; rollback fences the local promoted writer"
+  [ "$UNREACHABLE_FLAG" -eq 0 ] || fail_usage "--unreachable is for failover promote only; rollback requires both source and promoted-target writers fenced"
+  [ -n "$ROLLBACK_TARGET_FENCE_CHECK" ] || fail_usage "--rollback-target-fence-check is required for rollback"
+  [ -f "$ROLLBACK_TARGET_FENCE_CHECK" ] && [ -x "$ROLLBACK_TARGET_FENCE_CHECK" ] || fail_usage "--rollback-target-fence-check '$ROLLBACK_TARGET_FENCE_CHECK' is not a regular executable file"
 fi
 
 # Argument validation above must finish before any helper subprocess. This
@@ -336,27 +347,54 @@ if [ "$MODE" = "presync" ]; then
   exit 0
 fi
 
-# --- rollback: fence the promoted writer first, then replay the window's
-# writes back into the source. The DSN flip renames no container, so the
-# existing writer set proves no writer runs against either store. The
-# driver replays the delta but never flips a DSN or restarts a service:
+# --- rollback: prove the source and promoted target are both fenced, then
+# snapshot the target and recheck both fences before restoring into source.
+# The target checker is explicit because the sibling fence-check.sh observes
+# only the local writer set. The driver never flips a DSN or restarts a service:
 # the window operator does that per the runbook, attaching the receipt.
 if [ "$MODE" = "rollback" ]; then
   if ! FENCE_OUT="$("$FENCE_CHECK" ${FENCE_ARGS[@]+"${FENCE_ARGS[@]}"} 2>&1)" || [ "${FENCE_OUT%%:*}" != "FENCED" ]; then
-    FENCE_LINE="UNFENCED — ${FENCE_OUT:-fence-check produced no output}"
-    write_receipt "REFUSED — rollback requires the promoted writer fenced"
-    echo "kaneo-cutover: REFUSED — promoted writer not fenced; no rollback, no replay. $FENCE_OUT" >&2
+    FENCE_LINE="source before snapshot: UNFENCED — ${FENCE_OUT:-fence-check produced no output}"
+    write_receipt "REFUSED — rollback requires the local source writer fenced"
+    echo "kaneo-cutover: REFUSED — local source writer not fenced; no rollback or replay. $FENCE_OUT" >&2
     exit 3
   fi
-  FENCE_LINE="$FENCE_OUT"
+  SOURCE_FENCE_OUT="$FENCE_OUT"
 
-  echo "kaneo-cutover: rollback — exporting the target delta to '$DUMP_FILE'"
+  if ! PROMOTED_FENCE_OUT="$("$ROLLBACK_TARGET_FENCE_CHECK" --target-host "$TARGET_HOST" 2>&1)" || [ "${PROMOTED_FENCE_OUT%%:*}" != "FENCED" ]; then
+    FENCE_LINE="source before snapshot: $SOURCE_FENCE_OUT; promoted target before snapshot: UNFENCED — ${PROMOTED_FENCE_OUT:-target fence checker produced no output}"
+    write_receipt "REFUSED — rollback requires both source and promoted target writers fenced"
+    echo "kaneo-cutover: REFUSED — promoted target writer not fenced; no rollback or replay. $PROMOTED_FENCE_OUT" >&2
+    exit 3
+  fi
+  FENCE_LINE="source before snapshot: $SOURCE_FENCE_OUT; promoted target before snapshot: $PROMOTED_FENCE_OUT"
+
+  echo "kaneo-cutover: rollback — exporting the promoted target snapshot to '$DUMP_FILE'"
   "$PG_DUMP" -Fc -f "$DUMP_FILE" -d "$target_dsn" || {
     echo "kaneo-cutover: pg_dump of the target failed" >&2
     exit 5
   }
+
+  if ! PROMOTED_RECHECK_OUT="$("$ROLLBACK_TARGET_FENCE_CHECK" --target-host "$TARGET_HOST" 2>&1)" || [ "${PROMOTED_RECHECK_OUT%%:*}" != "FENCED" ]; then
+    FENCE_LINE="$FENCE_LINE; promoted target before replay: UNFENCED — ${PROMOTED_RECHECK_OUT:-target fence checker produced no output}"
+    write_receipt "REFUSED — promoted target writer became active before rollback replay"
+    echo "kaneo-cutover: REFUSED — promoted target writer not fenced before source replay; target snapshot retained, no replay. $PROMOTED_RECHECK_OUT" >&2
+    exit 3
+  fi
+  FENCE_LINE="$FENCE_LINE; promoted target before replay: $PROMOTED_RECHECK_OUT"
+
+  # The target check may be remote and slow. Check the local manager/timer
+  # last so it cannot restart while the target fence is being verified.
+  if ! SOURCE_RECHECK_OUT="$("$FENCE_CHECK" ${FENCE_ARGS[@]+"${FENCE_ARGS[@]}"} 2>&1)" || [ "${SOURCE_RECHECK_OUT%%:*}" != "FENCED" ]; then
+    FENCE_LINE="$FENCE_LINE; source before replay: UNFENCED — ${SOURCE_RECHECK_OUT:-fence-check produced no output}"
+    write_receipt "REFUSED — local source writer became active before rollback replay"
+    echo "kaneo-cutover: REFUSED — local source writer not fenced before source replay; target snapshot retained, no replay. $SOURCE_RECHECK_OUT" >&2
+    exit 3
+  fi
+  FENCE_LINE="$FENCE_LINE; source before replay: $SOURCE_RECHECK_OUT"
+
   echo "kaneo-cutover: rollback — replaying into the source"
-  "$PG_RESTORE" --no-owner --no-privileges -d "$source_dsn" "$DUMP_FILE" || {
+  "$PG_RESTORE" --single-transaction --clean --if-exists --exit-on-error --no-owner --no-privileges -d "$source_dsn" "$DUMP_FILE" || {
     echo "kaneo-cutover: pg_restore into the source failed" >&2
     exit 5
   }
@@ -369,8 +407,8 @@ if [ "$MODE" = "rollback" ]; then
     exit 4
   fi
 
-  write_receipt "ROLLBACK OK — fenced, delta replayed, source and target both $SRC_COUNTS"
-  echo "kaneo-cutover: ROLLBACK OK — $FENCE_OUT; source and target both $SRC_COUNTS"
+  write_receipt "ROLLBACK OK — source and promoted target fenced, target replayed, source and target both $SRC_COUNTS"
+  echo "kaneo-cutover: ROLLBACK OK — $FENCE_LINE; source and target both $SRC_COUNTS"
   if [ -z "$RECEIPT" ]; then
     printf '\n%s\n' "$RECEIPT_BODY"
   fi

@@ -302,6 +302,7 @@ fn staging_requires_advancing_revision_of_the_same_config() {
         error,
         RolloutError::RevisionNotAdvanced {
             active: 2,
+            highest_committed: 2,
             candidate: 2
         }
     ));
@@ -312,6 +313,7 @@ fn staging_requires_advancing_revision_of_the_same_config() {
         error,
         RolloutError::RevisionNotAdvanced {
             active: 2,
+            highest_committed: 2,
             candidate: 1
         }
     ));
@@ -376,6 +378,158 @@ fn state_machine_guards() {
         rollout.record_effect(effect),
         Err(RolloutError::DuplicateEffect(_))
     ));
+}
+
+/// Oracle: a committed revision names one immutable config for the entire
+/// machine lifetime; rejected staging is a no-op, including effect history.
+#[test]
+fn committed_revision_cannot_be_reused_after_rollback() {
+    for max_hops in [2, 3] {
+        let mut rollout = Rollout::new();
+        activate(&mut rollout, 1);
+        let rev1 = rollout.active().unwrap().clone();
+        activate(&mut rollout, 2);
+        let rev2 = rollout.active().unwrap().clone();
+        let effect_a = ExternalEffect {
+            effect_id: "e".to_owned(),
+            description: "effect under A".to_owned(),
+            reversible: false,
+            compensating_operation: Some("undo-A".to_owned()),
+        };
+        rollout.record_effect(effect_a.clone()).unwrap();
+        let outcome = rollout.rollback().unwrap();
+        assert_eq!(outcome.irreversible_effects, [effect_a.clone()]);
+        assert_eq!(outcome.compensations_required, ["undo-A"]);
+
+        let mut candidate = document(2);
+        candidate.behavior.max_hops = Some(max_hops);
+        assert!(
+            matches!(
+                rollout.stage(&candidate, &capable_set()),
+                Err(RolloutError::RevisionNotAdvanced {
+                    active: 1,
+                    highest_committed: 2,
+                    candidate: 2
+                })
+            ),
+            "neither identical nor changed contents may reuse committed r2"
+        );
+        assert_eq!(rollout.active(), Some(&rev1));
+        assert_eq!(rollout.previous(), Some(&rev2));
+        assert_eq!(rollout.staged(), None);
+        // The retained identity, unlike newly staged r2, is restorable.
+        assert_eq!(rollout.rollback().unwrap().restored, rev2);
+        assert!(matches!(
+            rollout.record_effect(effect_a.clone()),
+            Err(RolloutError::DuplicateEffect(_))
+        ));
+        assert_eq!(rollout.rollback().unwrap().irreversible_effects, [effect_a]);
+
+        activate(&mut rollout, 3);
+        let effect_b = ExternalEffect {
+            effect_id: "e".to_owned(),
+            description: "effect under B".to_owned(),
+            reversible: false,
+            compensating_operation: Some("undo-B".to_owned()),
+        };
+        rollout.record_effect(effect_b.clone()).unwrap();
+        let outcome = rollout.rollback().unwrap();
+        assert_eq!(outcome.irreversible_effects, [effect_b]);
+        assert_eq!(outcome.compensations_required, ["undo-B"]);
+    }
+}
+
+/// Oracle: staging and failed validation never consume a revision; only
+/// commit advances the high-water mark, which survives eviction of both slots.
+#[test]
+fn committed_revision_high_water_survives_slot_eviction() {
+    let mut rollout = Rollout::new();
+    activate(&mut rollout, 1);
+    activate(&mut rollout, 10);
+    rollout.rollback().unwrap(); // active 1, previous 10
+    rollout.stage(&document(11), &capable_set()).unwrap();
+    // Rollback remains legal with a stage pending, but does not commit it.
+    rollout.rollback().unwrap(); // active 10, previous 1, staged 11
+    rollout.abort_staged().unwrap();
+    rollout.rollback().unwrap(); // active 1, previous 10
+    activate(&mut rollout, 11); // active 11, previous 1: 10 is gone
+    rollout.rollback().unwrap(); // active 1, previous 11
+    for revision in 2..=11 {
+        assert!(matches!(
+            rollout.stage(&document(revision), &capable_set()),
+            Err(RolloutError::RevisionNotAdvanced { .. })
+        ));
+        assert_eq!(rollout.active().unwrap().revision(), 1);
+        assert_eq!(rollout.previous().unwrap().revision(), 11);
+        assert_eq!(rollout.staged(), None);
+    }
+    let mut invalid = document(12);
+    invalid.gates.validation = false;
+    assert!(rollout.stage(&invalid, &capable_set()).is_err());
+    let incapable = AdapterSet::new(vec![AdapterCapabilities {
+        protocol_versions: vec![],
+        ..capable_adapter()
+    }]);
+    assert!(rollout.stage(&document(12), &incapable).is_err());
+    rollout.stage(&document(12), &capable_set()).unwrap();
+    rollout.abort_staged().unwrap();
+    activate(&mut rollout, 12);
+    assert_eq!(rollout.active().unwrap().revision(), 12);
+}
+
+/// Oracle: no arithmetic wraparound may reopen the committed identity space.
+#[test]
+fn test_maximum_committed_revision_cannot_be_reused() {
+    let mut rollout = Rollout::new();
+    activate(&mut rollout, 0);
+    activate(&mut rollout, u64::MAX);
+    rollout.rollback().unwrap();
+    for revision in [0, 1, u64::MAX] {
+        assert!(matches!(
+            rollout.stage(&document(revision), &capable_set()),
+            Err(RolloutError::RevisionNotAdvanced {
+                highest_committed: u64::MAX,
+                ..
+            })
+        ));
+    }
+    assert_eq!(rollout.rollback().unwrap().restored.revision(), u64::MAX);
+}
+
+proptest::proptest! {
+    /// Oracle: a reference high-water counter advances only on commit,
+    /// independently of active/previous slot swaps and aborted stages.
+    #[test]
+    fn test_revision_high_water_model(
+        operations in proptest::collection::vec((0_u8..4, proptest::num::u64::ANY), 1..80)
+    ) {
+        let mut rollout = Rollout::new();
+        let mut highest = None;
+        for (operation, revision) in operations {
+            if operation == 0 {
+                let _ = rollout.rollback();
+                continue;
+            }
+            let before = (
+                rollout.active().cloned(),
+                rollout.previous().cloned(),
+                rollout.staged().cloned(),
+            );
+            let result = rollout.stage(&document(revision), &capable_set());
+            if highest.is_some_and(|committed| revision <= committed) {
+                proptest::prop_assert!(matches!(result, Err(RolloutError::RevisionNotAdvanced { .. })), "historical revision must be rejected");
+                proptest::prop_assert_eq!((rollout.active().cloned(), rollout.previous().cloned(), rollout.staged().cloned()), before);
+            } else {
+                proptest::prop_assert!(result.is_ok());
+                if operation == 1 {
+                    rollout.abort_staged();
+                } else {
+                    rollout.commit().unwrap();
+                    highest = Some(revision);
+                }
+            }
+        }
+    }
 }
 
 #[test]

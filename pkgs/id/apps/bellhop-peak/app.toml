@@ -1,0 +1,21 @@
+[app]
+id = "bellhop-peak"
+name = "Bellhop Peak"
+version = "0.1.0"
+description = "Climb a tower in timed jumps. Aim before takeoff, brake in the air and land at the next checkpoint."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/bellhop-peak"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/bellhop-peak-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

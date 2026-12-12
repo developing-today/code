@@ -1,0 +1,21 @@
+[app]
+id = "pacifism"
+name = "Pacifism"
+version = "0.1.0"
+description = "Deterministic fixed-point Geometry Wars Pacifism & Shepard mode arena game."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pacifism"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = false
+wasm_bundle = "web/pacifism-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

@@ -1,0 +1,315 @@
+//! Sustained host and world pressure policy (#19837).
+//!
+//! The controller consumes the existing per-world hotness window and the
+//! bounded host/session snapshot. It deliberately sets no host byte or
+//! participant threshold: the design has not selected one. A non-empty live
+//! outbound queue is a host pressure signal, while only the existing sustained
+//! hotness report changes the pressure level.
+
+use serde::{Deserialize, Serialize};
+
+use super::{HostCapacitySnapshot, HotnessBand, HotnessReport, HotnessSignal};
+
+/// Version of the shared hosted and peer-to-peer overload semantics.
+pub const OVERLOAD_POLICY_VERSION: u16 = 1;
+
+fn current_policy_version() -> u16 {
+    OVERLOAD_POLICY_VERSION
+}
+
+/// Current overload level. Levels describe progressively stronger shedding
+/// actions; they do not change authorization or accepted journal state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverloadLevel {
+    /// No sustained hotness or live outbound backlog is visible.
+    #[default]
+    Healthy,
+    /// Replaceable presentation work may be coalesced.
+    Warning,
+    /// History responses should be bounded and resumable.
+    Critical,
+    /// New guest work is refused before dispatch with a retryable result.
+    RefusingNewWork,
+}
+
+/// A metric that contributed to the current overload decision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OverloadSignal {
+    /// A signal from the existing sustained per-world hotness window.
+    WorldHotness {
+        signal: HotnessSignal,
+        band: HotnessBand,
+    },
+    /// At least one outbound frame is still awaiting transport completion.
+    HostOutboundBacklog,
+}
+
+/// Actions enabled at the current rung of the degradation ladder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverloadActions {
+    /// Coalesce only replaceable ephemeral presence or presentation snapshots.
+    pub coalesce_replaceable_presence: bool,
+    /// Bound history responses and return a cursor that can resume the result.
+    pub bound_history: bool,
+    /// Refuse new guest work before dispatch and report a retryable result.
+    pub refuse_new_guest_work: bool,
+}
+
+impl OverloadLevel {
+    /// Ordered actions enabled by this level.
+    #[must_use]
+    pub const fn actions(self) -> OverloadActions {
+        match self {
+            Self::Healthy => OverloadActions {
+                coalesce_replaceable_presence: false,
+                bound_history: false,
+                refuse_new_guest_work: false,
+            },
+            Self::Warning => OverloadActions {
+                coalesce_replaceable_presence: true,
+                bound_history: false,
+                refuse_new_guest_work: false,
+            },
+            Self::Critical => OverloadActions {
+                coalesce_replaceable_presence: true,
+                bound_history: true,
+                refuse_new_guest_work: false,
+            },
+            Self::RefusingNewWork => OverloadActions {
+                coalesce_replaceable_presence: true,
+                bound_history: true,
+                refuse_new_guest_work: true,
+            },
+        }
+    }
+}
+
+/// One deterministic decision from the current shared metrics snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverloadReport {
+    /// Version of the policy that produced this result.
+    #[serde(default = "current_policy_version")]
+    pub policy_version: u16,
+    /// Active degradation rung.
+    pub level: OverloadLevel,
+    /// Signals that explain the active level.
+    pub signals: Vec<OverloadSignal>,
+    /// Ordered actions enabled by `level`.
+    pub actions: OverloadActions,
+    /// Sample count carried by the existing hotness window.
+    pub hotness_samples: usize,
+}
+
+impl Default for OverloadReport {
+    fn default() -> Self {
+        Self {
+            policy_version: OVERLOAD_POLICY_VERSION,
+            level: OverloadLevel::Healthy,
+            signals: Vec::new(),
+            actions: OverloadActions::default(),
+            hotness_samples: 0,
+        }
+    }
+}
+
+/// Stateful pressure controller. Recovery waits for a complete healthy
+/// hotness window; that window is the existing eight-snapshot evaluator, so
+/// this controller does not create a second timer or sampling interval.
+#[derive(Clone, Debug, Default)]
+pub struct OverloadController {
+    level: OverloadLevel,
+    active_signals: Vec<OverloadSignal>,
+    last: OverloadReport,
+}
+
+impl OverloadController {
+    /// Observe the existing per-world report and one host-wide snapshot.
+    ///
+    /// Entry follows the sustained hotness result immediately. Recovery from
+    /// any degraded rung requires a full healthy hotness window and no live
+    /// outbound backlog. A critical world only refuses new guest work while
+    /// the host also has outbound work waiting for delivery.
+    pub fn observe(
+        &mut self,
+        hotness: &HotnessReport,
+        host: &HostCapacitySnapshot,
+    ) -> OverloadReport {
+        let has_backlog = host.outbound.queued_bytes > 0
+            || host.outbound.queued_frames > 0
+            || host.oldest_session_queued_age_ms > 0;
+        let mut signals = hotness
+            .fired
+            .iter()
+            .map(|fired| OverloadSignal::WorldHotness {
+                signal: fired.signal,
+                band: fired.band,
+            })
+            .collect::<Vec<_>>();
+        if has_backlog {
+            signals.push(OverloadSignal::HostOutboundBacklog);
+        }
+
+        let mut target = match hotness.band {
+            HotnessBand::Healthy => OverloadLevel::Healthy,
+            HotnessBand::Warning => OverloadLevel::Warning,
+            HotnessBand::Critical => OverloadLevel::Critical,
+        };
+        if has_backlog && target == OverloadLevel::Critical {
+            target = OverloadLevel::RefusingNewWork;
+        }
+
+        let mut recovered = false;
+        if target >= self.level {
+            self.level = target;
+            self.active_signals.clone_from(&signals);
+        } else if hotness.samples >= 8 && !has_backlog {
+            // A full healthy window is the recovery hysteresis. The hotness
+            // evaluator already requires sustained samples for entry.
+            self.level = target;
+            self.active_signals.clone_from(&signals);
+            recovered = true;
+        }
+
+        if self.level == target && !recovered {
+            self.active_signals.clone_from(&signals);
+        }
+
+        let report = OverloadReport {
+            policy_version: OVERLOAD_POLICY_VERSION,
+            level: self.level,
+            signals: self.active_signals.clone(),
+            actions: self.level.actions(),
+            hotness_samples: hotness.samples,
+        };
+        self.last.clone_from(&report);
+        report
+    }
+
+    /// Return the most recently observed policy result.
+    #[must_use]
+    pub fn report(&self) -> OverloadReport {
+        self.last.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::FiredSignal;
+
+    fn hotness(band: HotnessBand, samples: usize) -> HotnessReport {
+        let fired = if band == HotnessBand::Healthy {
+            Vec::new()
+        } else {
+            vec![FiredSignal {
+                signal: HotnessSignal::CommandLatency,
+                band,
+            }]
+        };
+        HotnessReport {
+            band,
+            fired,
+            samples,
+        }
+    }
+
+    fn backlog() -> HostCapacitySnapshot {
+        HostCapacitySnapshot {
+            outbound: crate::world::OutboundSnapshot {
+                queued_frames: 1,
+                queued_bytes: 16,
+                ..crate::world::OutboundSnapshot::default()
+            },
+            ..HostCapacitySnapshot::default()
+        }
+    }
+
+    #[test]
+    fn pressure_trace_activates_the_ladder_in_order_and_refuses_before_guest_dispatch() {
+        let mut controller = OverloadController::default();
+        let empty = HostCapacitySnapshot::default();
+
+        let healthy = controller.observe(&hotness(HotnessBand::Healthy, 8), &empty);
+        assert_eq!(healthy.level, OverloadLevel::Healthy);
+        assert_eq!(healthy.actions, OverloadLevel::Healthy.actions());
+
+        let warning = controller.observe(&hotness(HotnessBand::Warning, 3), &empty);
+        assert_eq!(warning.level, OverloadLevel::Warning);
+        assert!(warning.actions.coalesce_replaceable_presence);
+        assert!(!warning.actions.bound_history);
+
+        let critical = controller.observe(&hotness(HotnessBand::Critical, 3), &empty);
+        assert_eq!(critical.level, OverloadLevel::Critical);
+        assert!(critical.actions.bound_history);
+        assert!(!critical.actions.refuse_new_guest_work);
+
+        let refusing = controller.observe(&hotness(HotnessBand::Critical, 8), &backlog());
+        assert_eq!(refusing.level, OverloadLevel::RefusingNewWork);
+        assert!(refusing.actions.refuse_new_guest_work);
+        assert!(
+            refusing
+                .signals
+                .contains(&OverloadSignal::HostOutboundBacklog)
+        );
+    }
+
+    #[test]
+    fn recovery_waits_for_a_full_healthy_window_and_cleared_backlog() {
+        let mut controller = OverloadController::default();
+        let critical = hotness(HotnessBand::Critical, 8);
+        controller.observe(&critical, &backlog());
+        assert_eq!(controller.level, OverloadLevel::RefusingNewWork);
+
+        let short_healthy = controller.observe(
+            &hotness(HotnessBand::Healthy, 3),
+            &HostCapacitySnapshot::default(),
+        );
+        assert_eq!(short_healthy.level, OverloadLevel::RefusingNewWork);
+        assert!(
+            short_healthy
+                .signals
+                .contains(&OverloadSignal::HostOutboundBacklog)
+        );
+
+        let still_queued = controller.observe(&hotness(HotnessBand::Healthy, 8), &backlog());
+        assert_eq!(still_queued.level, OverloadLevel::RefusingNewWork);
+
+        let recovered = controller.observe(
+            &hotness(HotnessBand::Healthy, 8),
+            &HostCapacitySnapshot::default(),
+        );
+        assert_eq!(recovered.level, OverloadLevel::Healthy);
+    }
+
+    #[test]
+    fn host_backlog_is_reported_without_creating_a_second_pressure_window() {
+        let mut controller = OverloadController::default();
+        let mut host = HostCapacitySnapshot::default();
+        host.outbound.queued_bytes = 1;
+        let report = controller.observe(&hotness(HotnessBand::Healthy, 8), &host);
+        assert_eq!(report.level, OverloadLevel::Healthy);
+        assert!(
+            report
+                .signals
+                .contains(&OverloadSignal::HostOutboundBacklog)
+        );
+    }
+
+    #[test]
+    fn overload_report_is_json_stable_and_contains_no_session_identity() {
+        let mut controller = OverloadController::default();
+        let report = controller.observe(
+            &hotness(HotnessBand::Warning, 3),
+            &HostCapacitySnapshot::default(),
+        );
+        let json = serde_json::to_value(report);
+        assert!(json.is_ok());
+        let json = json.unwrap_or_default();
+        assert_eq!(json["level"], "warning");
+        assert_eq!(json["policy_version"], OVERLOAD_POLICY_VERSION);
+        assert_eq!(json["actions"]["coalesce_replaceable_presence"], true);
+        assert!(json.get("session_id").is_none());
+    }
+}

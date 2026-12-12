@@ -10,10 +10,11 @@ again, in the same order. The live table has no duplicate keys, so a
 plain sqlite3 rebuild stops on the second copy's first primary key.
 
 The filter recognises a block as a ``CREATE TABLE [IF NOT EXISTS] <name>``
-statement on one line followed by the ``INSERT INTO <name> VALUES``
-lines right after it. For every table it keeps a running SHA-256 of
-that first block's INSERT lines and their count. When a second
-``CREATE TABLE`` for a table already seen arrives:
+statement followed by the ``INSERT INTO <name> VALUES`` lines right after it.
+It tracks SQL quote and comment state across lines so text inside a multiline
+value cannot be mistaken for a second statement. For every table it keeps a
+running SHA-256 of that first block's INSERT statements and their count. When
+a second ``CREATE TABLE`` for a table already seen arrives:
 
 * the CREATE statement must be byte-identical to the first one, and
 * the INSERT lines that follow are consumed without being written,
@@ -72,15 +73,65 @@ class Block:
     def owns(self, line):
         return line.startswith(self.prefixes)
 
-    def add(self, line):
+    def add(self, line, *, row=False):
         self.digest.update(line)
-        self.count += 1
+        if row:
+            self.count += 1
 
     def same_rows(self, other):
         return (self.count, self.digest.digest()) == (
             other.count,
             other.digest.digest(),
         )
+
+
+class SqlContext:
+    """Track quoted SQL text so data lines are not parsed as statements."""
+
+    def __init__(self):
+        self.quote = None
+        self.block_comment = False
+
+    @property
+    def at_code(self):
+        return self.quote is None and not self.block_comment
+
+    def consume(self, line):
+        i = 0
+        while i < len(line):
+            char = line[i]
+            next_char = line[i + 1] if i + 1 < len(line) else None
+            if self.block_comment:
+                if char == ord("*") and next_char == ord("/"):
+                    self.block_comment = False
+                    i += 2
+                    continue
+                i += 1
+                continue
+            if self.quote is not None:
+                if self.quote == ord("]"):
+                    if char == self.quote:
+                        self.quote = None
+                    i += 1
+                    continue
+                if char == self.quote:
+                    if next_char == self.quote:
+                        i += 2
+                        continue
+                    self.quote = None
+                i += 1
+                continue
+            if char == ord("-") and next_char == ord("-"):
+                break
+            if char == ord("/") and next_char == ord("*"):
+                self.block_comment = True
+                i += 2
+                continue
+            if char in (ord("'"), ord('"'), ord("`")):
+                self.quote = char
+            elif char == ord("["):
+                self.quote = ord("]")
+            i += 1
 
 
 def ends_statement(line):
@@ -110,7 +161,9 @@ def main():
     block = None  # the Block whose CREATE or INSERT lines are being read
     original = None  # set while block is a repeat of this first Block
     in_create = False
+    context = SqlContext()
     for line in sys.stdin.buffer:
+        at_code = context.at_code
         if block is not None:
             if in_create:
                 block.create.append(line)
@@ -126,16 +179,27 @@ def main():
                     )
                 if original is None:
                     out.write(line)
+                context.consume(line)
                 continue
-            if block.owns(line):
+            if context.quote is not None:
+                # A SQLite-quoted value can span lines. Keep the continuation
+                # inside the current table block, even when its text begins
+                # with something that looks like a CREATE TABLE statement.
                 block.add(line)
                 if original is None:
                     out.write(line)
+                context.consume(line)
+                continue
+            if at_code and block.owns(line):
+                block.add(line, row=True)
+                if original is None:
+                    out.write(line)
+                context.consume(line)
                 continue
             if original is not None:
                 finish_repeat(original, block)
             block = original = None
-        match = CREATE.match(line)
+        match = CREATE.match(line) if at_code else None
         if match:
             name = table_name(match.group(1))
             block = Block(name)
@@ -148,9 +212,11 @@ def main():
                         f"table {block.label} is created twice with different "
                         "definitions; not dropping either copy"
                     )
+                context.consume(line)
                 continue  # the repeated CREATE is dropped with its rows
             first[name] = block
         out.write(line)
+        context.consume(line)
     if block is not None and original is not None:
         if in_create:
             fail(

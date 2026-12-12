@@ -9,8 +9,11 @@
 //     OpenCode server's rollup API (GET /api/route/attempts/rollup,
 //     #2795), never by opening opencode.db.
 //   - Sessions, sub-sessions, turns, tool calls, skill use, and the
-//     in-session mcpx subset: session_v2 + session_message in the
-//     OpenCode database. Direct daemon calls come from mcpx's separate,
+//     in-session mcpx subset: session_v2 + session_message, read
+//     through the OpenCode server's session-activity API
+//     (GET /api/experimental/session/activity, opencode#2967) — the
+//     aggregator no longer opens opencode.db for these either
+//     (#17163). Direct daemon calls come from mcpx's separate,
 //     payload-free rotated call ledger (PM_AGG_MCPX_CALL_LEDGER_DIR).
 //   - Fleet binary use per subcommand: RECORDED from the fleet CLI's
 //     own append-only invocation ledger (fleet-invocation/v1 JSONL,
@@ -21,16 +24,15 @@
 //     the aggregator's own usage-snapshot store, via UsageView
 //     .history — dated quota reads, never a model.
 //
-// The OpenCode database is still opened READ-ONLY for the activity
-// counts alone. Any failure (server down, missing file, locked, schema
+// Any failure (server down, missing file, locked, schema
 // drift) degrades the section to an explicit unavailable state — the
 // page never breaks over analytics.
 
-import { Database } from "bun:sqlite";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { QuotaPool, QuotaView, SnapshotRecord, UsageView } from "./model.ts";
 import { credentialKey, fetchRollup, type RollupRow } from "./route-rollup.ts";
+import { fetchSessionActivity, type SessionActivity } from "./session-activity.ts";
 import type { OpenCodeTarget } from "./sources/opencode.ts";
 import {
   projectWindow,
@@ -46,7 +48,10 @@ import {
 } from "./quota-analytics.ts";
 import { requireHome } from "./home.ts";
 
-/** The OpenCode database under HOME; HomeUnresolvedError when HOME is unset or empty (#8220). */
+/** The OpenCode database under HOME; HomeUnresolvedError when HOME is unset or empty (#8220).
+ * Analytics no longer opens this database (#17163 — the session-activity counts ride the
+ * server's read API); the export remains the canonical path default its home-resolution
+ * contract pins. */
 export const opencodeDbDefault = (): string =>
   join(requireHome("the OpenCode database path"), ".local", "share", "opencode", "opencode.db");
 
@@ -165,29 +170,6 @@ export interface QuotaAnalytics {
   /** Null while the first (slow) transcript scan is still running —
    * the section says so instead of blocking the page. */
   activity7d: ActivityCounts | null;
-}
-
-// ---------------------------------------------------------------------------
-// OpenCode DB access (read-only, fail-soft)
-// ---------------------------------------------------------------------------
-
-function openDb(path: string): Database | null {
-  try {
-    if (!existsSync(path)) return null;
-    return new Database(path, { readonly: true });
-  } catch {
-    return null;
-  }
-}
-
-/** One shared read-only handle for the process: the background
- * activity scan runs after the triggering request returns, so the
- * handle must outlive any single build. Read-only + WAL means the
- * running OpenCode server is never disturbed. */
-let sharedDb: { path: string; db: Database | null } | null = null;
-function getDb(path: string): Database | null {
-  if (!sharedDb || sharedDb.path !== path) sharedDb = { path, db: openDb(path) };
-  return sharedDb.db;
 }
 
 interface DayLegRow {
@@ -460,33 +442,27 @@ function dayRange(now: number, daysBack: number): Set<string> {
 }
 
 // ---------------------------------------------------------------------------
-// Activity scan (tool calls / skills / mcpx / fleet) — slow over the
-// transcript store, so it runs on a stale-while-revalidate cache: the
-// first caller gets null + a background computation; later callers
-// get the last computed value.
+// Activity counts (tool calls / skills / mcpx / fleet) — read through
+// the OpenCode server's session-activity API (#17163, opencode#2967)
+// on a stale-while-revalidate cache: the first caller gets null + a
+// background fetch; later callers get the last computed value.
 //
-// #5082 follow-up (2026-11-13): the background computation used to be
-// ONE synchronous block — measured 15.5 s of json_each scans over
-// session_message for the 7d window (tool rows 7.4 s, skill rows
-// 3.8 s, shell rows 4.0 s) — executed in a single setTimeout callback
-// on the server's only event loop. Every request that arrived during
-// the block stalled behind it: the hourly watch measured / at 17.5 s
-// and /today at 9.7 s on its first pass (the no-await / shell has no
-// other way to be slow), clean on the second pass. The computation
-// now runs in 12-hour slices, one query per macrotask (the widest
-// measured slice is ~0.1-0.5 s): range bounds let SQLite use the
-// time_created index per slice, and per-slice counts merge by
-// summation, so the totals are exactly the whole-window counts.
+// History: these counts used to be computed here, over a read-only
+// open of opencode.db. The #5082 follow-up (2026-11-13) measured
+// 15.5 s of json_each scans for the 7d window and chunked the work
+// into 12-hour slices, one query per macrotask, so the aggregator's
+// event loop never stalled behind it. The scans now run in the
+// server, behind GET /api/experimental/session/activity, whose
+// queries mirror the old SQL verbatim — the totals are exactly the
+// whole-window counts the slices summed to. Only the two local file
+// ledgers (mcpx call ledger, fleet invocation ledger) and the fleet
+// subcommand extraction from the served shell commands are still
+// computed here.
 // ---------------------------------------------------------------------------
 
 const ACTIVITY_TTL_MS = 600_000;
-const ACTIVITY_SLICE_MS = 12 * HOUR_MS;
 let activityCache: { at: number; ledgerDir: string; data: ActivityCounts } | null = null;
 let activityComputing = false;
-
-/** Build the chunked activity computation: a list of single-query
- * steps (run one per macrotask by startActivityCompute) plus the
- * assembler that folds the accumulated slices into ActivityCounts. */
 export function readMcpxCallLedger(dir: string, now: number): ActivityCounts["mcpxDaemon"] {
   const cutoff = now - 7 * DAY_MS;
   const counts = new Map<string, number>();
@@ -597,93 +573,32 @@ export function readFleetInvocationLedger(
   };
 }
 
-function activityComputePlan(
-  db: Database,
+/** Fold one session-activity API response plus the two local file
+ * ledgers into ActivityCounts. The fleet subcommand extraction is the
+ * aggregator's own regex over the served shell commands — the same
+ * match the direct-read era ran over the shell rows it selected. */
+function assembleActivity(
+  activity: SessionActivity,
   now: number,
   ledgerDir: string,
   fleetLedgerFile: string,
-): { steps: Array<() => void>; assemble: () => ActivityCounts } {
-  const since = now - 7 * DAY_MS;
-  const until = now + 1;
-  const toolCounts = new Map<string, number>();
-  const skillCounts = new Map<string, number>();
+): ActivityCounts {
+  const toolCounts = new Map(activity.tools.map((r) => [r.name, r.count]));
+  const skillCounts = new Map(activity.skills.map((r) => [r.name, r.count]));
   const fleet = new Map<string, number>();
   let fleetTotal = 0;
-  let sessionRow: { total: number; roots: number; subs: number } = { total: 0, roots: 0, subs: 0 };
-  let turnCount = 0;
-  let mcpxDaemon: ActivityCounts["mcpxDaemon"] = { calls: 0, errors: 0, topTools: [] };
-  const fleetLedger = readFleetInvocationLedger(fleetLedgerFile, now);
-  const steps: Array<() => void> = [];
-  for (const [from, to] of chunkBounds(since, until, ACTIVITY_SLICE_MS)) {
-    steps.push(() => {
-      const rows = db
-        .query(
-          `SELECT json_extract(j.value, '$.name') AS name, COUNT(*) AS c
-             FROM session_message sm, json_each(sm.data, '$.content') j
-            WHERE sm.type = 'assistant' AND sm.time_created >= ? AND sm.time_created < ?
-              AND json_extract(j.value, '$.type') = 'tool'
-            GROUP BY name`,
-        )
-        .all(from, to) as { name: string | null; c: number }[];
-      for (const r of rows) if (r.name) toolCounts.set(r.name, (toolCounts.get(r.name) ?? 0) + r.c);
-    });
-    steps.push(() => {
-      // Skill name rides at state.input.id on live parts (verified
-      // 2026-11-13: {"input":{"id":"diagnosing-bugs"}}); input.name
-      // kept as a fallback for other part generations.
-      const rows = db
-        .query(
-          `SELECT COALESCE(json_extract(j.value, '$.state.input.id'), json_extract(j.value, '$.state.input.name')) AS name, COUNT(*) AS c
-             FROM session_message sm, json_each(sm.data, '$.content') j
-            WHERE sm.type = 'assistant' AND sm.time_created >= ? AND sm.time_created < ?
-              AND json_extract(j.value, '$.type') = 'tool'
-              AND json_extract(j.value, '$.name') = 'skill'
-            GROUP BY name`,
-        )
-        .all(from, to) as { name: string | null; c: number }[];
-      for (const r of rows) if (r.name) skillCounts.set(r.name, (skillCounts.get(r.name) ?? 0) + r.c);
-    });
-    steps.push(() => {
-      // INFERRED fleet use: shell inputs mentioning the fleet binary.
-      const rows = db
-        .query(
-          `SELECT json_extract(j.value, '$.state.input.command') AS command
-             FROM session_message sm, json_each(sm.data, '$.content') j
-            WHERE sm.type = 'assistant' AND sm.time_created >= ? AND sm.time_created < ?
-              AND json_extract(j.value, '$.type') = 'tool'
-              AND json_extract(j.value, '$.name') = 'shell'
-              AND json_extract(j.value, '$.state.input.command') LIKE '%fleet%'`,
-        )
-        .all(from, to) as { command: string | null }[];
-      for (const row of rows) {
-        if (!row.command) continue;
-        for (const m of row.command.matchAll(/(?:^|[\s;|&\/])fleet\s+([a-z][a-z0-9-]*)/g)) {
-          fleet.set(m[1], (fleet.get(m[1]) ?? 0) + 1);
-          fleetTotal++;
-        }
-      }
-    });
+  // INFERRED fleet use: shell inputs mentioning the fleet binary.
+  for (const command of activity.fleetShellCommands) {
+    for (const m of command.matchAll(/(?:^|[\s;|&\/])fleet\s+([a-z][a-z0-9-]*)/g)) {
+      fleet.set(m[1], (fleet.get(m[1]) ?? 0) + 1);
+      fleetTotal++;
+    }
   }
-  steps.push(() => {
-    sessionRow = db
-      .query(
-        `SELECT COUNT(*) AS total,
-                SUM(parent_id IS NULL) AS roots,
-                SUM(parent_id IS NOT NULL) AS subs
-           FROM session_v2 WHERE time_created >= ?`,
-      )
-      .get(since) as { total: number; roots: number; subs: number };
-  });
-  steps.push(() => {
-    mcpxDaemon = readMcpxCallLedger(ledgerDir, now);
-  });
-  steps.push(() => {
-    const row = db
-      .query(`SELECT COUNT(*) AS c FROM session_message WHERE type = 'user' AND time_created >= ?`)
-      .get(since) as { c: number };
-    turnCount = row.c;
-  });
-  const assemble = (): ActivityCounts => {
+  const sessionRow = activity.sessions;
+  const turnCount = activity.userTurns;
+  const mcpxDaemon = readMcpxCallLedger(ledgerDir, now);
+  const fleetLedger = readFleetInvocationLedger(fleetLedgerFile, now);
+  {
     const byName = toolCounts;
     const total = [...byName.values()].reduce((s, c) => s + c, 0);
     const topTools = [...byName.entries()]
@@ -718,42 +633,60 @@ function activityComputePlan(
       fleetRecorded: fleetLedger.byCommand,
       fleetRecordedTotal: fleetLedger.total,
     };
-  };
-  return { steps, assemble };
+  }
 }
 
-function startActivityCompute(db: Database, ledgerDir: string, fleetLedgerFile: string): void {
+const activityCacheKey = (target: OpenCodeTarget, ledgerDir: string, fleetLedgerFile: string): string =>
+  `${target.baseUrl}|${ledgerDir}|${fleetLedgerFile}`;
+
+/** Start a background session-activity fetch if none is in flight and
+ * the cache does not already hold this target+ledgers value (the
+ * primeAttemptAggregates shape, for the activity cache). Returns true
+ * when this call started the fetch; `onSettled` fires either way once
+ * any in-flight fetch lands. */
+export function primeActivityCounts(
+  target: OpenCodeTarget,
+  ledgerDir: string,
+  fleetLedgerFile: string,
+  onSettled?: () => void,
+): boolean {
+  const cacheKey = activityCacheKey(target, ledgerDir, fleetLedgerFile);
+  if (activityCache && activityCache.ledgerDir === cacheKey && Date.now() - activityCache.at < ACTIVITY_TTL_MS) {
+    onSettled?.();
+    return false;
+  }
+  if (activityComputing) return false;
   activityComputing = true;
-  const { steps, assemble } = activityComputePlan(db, Date.now(), ledgerDir, fleetLedgerFile);
-  let idx = 0;
-  const step = (): void => {
-    if (idx >= steps.length) {
-      try {
-        activityCache = { at: Date.now(), ledgerDir: `${ledgerDir}|${fleetLedgerFile}`, data: assemble() };
-      } catch {
-        // fail-soft: leave the cache as-is; a later call retries
-      } finally {
-        activityComputing = false;
-      }
-      return;
-    }
-    const next = steps[idx++];
+  const now = Date.now();
+  void (async () => {
     try {
-      next();
+      const activity = await fetchSessionActivity(target, { since: now - 7 * DAY_MS, until: now + 1 });
+      activityCache = {
+        at: Date.now(),
+        ledgerDir: cacheKey,
+        data: assembleActivity(activity, now, ledgerDir, fleetLedgerFile),
+      };
     } catch {
+      // fail-soft: leave the cache as-is; a later call retries
+    } finally {
       activityComputing = false;
-      return;
+      onSettled?.();
     }
-    setTimeout(step, 0);
-  };
-  setTimeout(step, 0);
+  })();
+  return true;
 }
 
-function loadActivity(db: Database, now: number, ledgerDir: string, fleetLedgerFile: string): ActivityCounts | null {
-  const cacheKey = `${ledgerDir}|${fleetLedgerFile}`;
+function loadActivity(
+  target: OpenCodeTarget | null,
+  now: number,
+  ledgerDir: string,
+  fleetLedgerFile: string,
+): ActivityCounts | null {
+  if (!target) return null;
+  const cacheKey = activityCacheKey(target, ledgerDir, fleetLedgerFile);
   if (activityCache && activityCache.ledgerDir === cacheKey && now - activityCache.at < ACTIVITY_TTL_MS)
     return activityCache.data;
-  if (!activityComputing) startActivityCompute(db, ledgerDir, fleetLedgerFile);
+  primeActivityCounts(target, ledgerDir, fleetLedgerFile);
   return activityCache?.ledgerDir === cacheKey ? activityCache.data : null;
 }
 
@@ -874,11 +807,9 @@ export function buildQuotaAnalytics(args: {
   usage: UsageView;
   quotaCurrentPath: string;
   /** The OpenCode server whose route-attempt rollup feeds burn, models,
-   * efforts, legs and coverage (#2795). Null or absent: unavailable. */
+   * efforts, legs and coverage (#2795) and whose session-activity API
+   * feeds the activity counts (#17163). Null or absent: unavailable. */
   routeApi?: OpenCodeTarget | null;
-  /** opencode.db, still read directly for the session/tool activity
-   * counts only (no server read API covers those yet). */
-  opencodeDbPath?: string;
   mcpxCallLedgerDir?: string;
   fleetInvocationLedgerFile?: string;
   now?: number;
@@ -1068,17 +999,14 @@ export function buildQuotaAnalytics(args: {
       } satisfies PoolAnalytics;
     });
 
-    const db = getDb(args.opencodeDbPath ?? opencodeDbDefault());
-    base.activity7d = db
-      ? loadActivity(
-          db,
-          now,
-          args.mcpxCallLedgerDir ??
-            join(requireHome("PM_AGG_MCPX_CALL_LEDGER_DIR"), ".local", "state", "mcpx", "call-ledger"),
-          args.fleetInvocationLedgerFile ??
-            join(requireHome("PM_AGG_FLEET_INVOCATION_LEDGER_FILE"), ".local", "state", "fleet", "invocations.jsonl"),
-        )
-      : null;
+    base.activity7d = loadActivity(
+      args.routeApi ?? null,
+      now,
+      args.mcpxCallLedgerDir ??
+        join(requireHome("PM_AGG_MCPX_CALL_LEDGER_DIR"), ".local", "state", "mcpx", "call-ledger"),
+      args.fleetInvocationLedgerFile ??
+        join(requireHome("PM_AGG_FLEET_INVOCATION_LEDGER_FILE"), ".local", "state", "fleet", "invocations.jsonl"),
+    );
     return base;
   } catch {
     // A malformed response or schema drift must never break /quota:

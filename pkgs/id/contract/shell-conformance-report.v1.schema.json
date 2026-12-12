@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developing.today/id/contract/shell-conformance-report.v1.schema.json",
+  "title": "ID shell conformance report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "schema_version", "profile", "kit", "contract", "manifest", "checks", "passed"],
+  "properties": {
+    "schema": { "const": "id-shell-conformance-report" },
+    "schema_version": { "const": 1 },
+    "profile": { "enum": ["legacy", "strict-public/v1"] },
+    "kit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "source_digest"],
+      "properties": {
+        "name": { "const": "id-world-contract-checker" },
+        "version": { "type": "string", "minLength": 1 },
+        "source_digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "revision", "digest"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "revision": { "type": "integer", "minimum": 1 },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "digest"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "artifact", "target", "statement", "exclusions", "evidence", "checks"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "artifact": { "type": ["object", "null"] },
+          "target": { "type": ["string", "null"] },
+          "statement": { "type": ["object", "null"] },
+          "exclusions": { "type": ["array", "null"] },
+          "evidence": {
+            "type": ["object", "null"],
+            "properties": {
+              "kind": { "const": "recorded-session" },
+              "path": { "type": "string", "minLength": 1 },
+              "blake3": { "$ref": "#/$defs/hexDigest" },
+              "read_error": { "type": "string" }
+            },
+            "required": ["kind", "path"],
+            "additionalProperties": false
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["id", "outcome", "recorded", "frames", "failures"],
+              "properties": {
+                "id": { "const": "capability-statement-and-session" },
+                "outcome": { "enum": ["pass", "fail", "unrecorded"] },
+                "recorded": { "type": "boolean" },
+                "frames": { "type": "integer", "minimum": 0 },
+                "failures": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "workflow_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "digest", "checks"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "#/$defs/digest" },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "outcome", "expected", "evidence"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "outcome": { "const": "unverified" },
+              "expected": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "evidence": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        }
+      }
+    },
+    "passed": { "type": "boolean" }
+  },
+  "$defs": {
+    "digest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "value"],
+      "properties": {
+        "algorithm": { "const": "blake3" },
+        "value": { "$ref": "#/$defs/hexDigest" }
+      }
+    },
+    "hexDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  }
+}

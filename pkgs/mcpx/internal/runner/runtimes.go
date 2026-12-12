@@ -378,6 +378,17 @@ func (s Setup) lookup(name string) (candidate, error) {
 // skips any runtime that cannot enforce the permissions: falling back to one
 // that would ignore a narrowed profile is the bug decisions/0003 records.
 func Resolve(prefer, permSpec string, s Setup) (*Runtime, error) {
+	return resolve(prefer, permSpec, s, false)
+}
+
+// ResolveForCompile is Resolve for a run that may bundle TypeScript before
+// execution. It lets the runner inspect an older Node's capability and
+// choose the Deno compile path instead of failing during runtime selection.
+func ResolveForCompile(prefer, permSpec string, s Setup) (*Runtime, error) {
+	return resolve(prefer, permSpec, s, true)
+}
+
+func resolve(prefer, permSpec string, s Setup, allowUnsupportedNode bool) (*Runtime, error) {
 	steps, err := parseSpec(permSpec)
 	if err != nil {
 		return nil, err
@@ -393,7 +404,7 @@ func Resolve(prefer, permSpec string, s Setup) (*Runtime, error) {
 	var tried []string
 	for _, name := range names {
 		c, lerr := s.lookup(name)
-		if lerr == nil && c.kind == KindNode {
+		if lerr == nil && c.kind == KindNode && !allowUnsupportedNode {
 			lerr = checkNodeTransformTypes(c.bin)
 		}
 		if lerr != nil {

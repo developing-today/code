@@ -1,0 +1,56 @@
+{
+  "title": "Fix Antigravity retry after an upstream rejects an unexpired keyring access token",
+  "body": "PR #1457 review finding: after a 401, the retry can reuse the same keyring access token while its recorded expiry remains in the future. Implement a bounded refresh-on-rejection path and regression coverage.",
+  "priority": 40,
+  "dedupe_key": "repo-health:v1:fix:developing-today-forks/opencode:issue:3053",
+  "payload": {
+    "schema": "repo-task/v1",
+    "kind": "small_fix",
+    "repo": "developing-today-forks/opencode",
+    "issue": {
+      "number": 3053,
+      "url": "https://github.com/developing-today-forks/opencode/issues/3053",
+      "title": "fix(ai): refresh a rejected Antigravity access token before retry",
+      "state_checked_at": "2026-12-06T04:24:00Z"
+    },
+    "problem": "An upstream 401 for a keyring access token whose stored expiry is more than one minute away clears only the in-memory cache; the retry re-reads the same keyring value and can resend it without invoking refresh().",
+    "evidence": [
+      "PR #1457 review finding https://github.com/developing-today-forks/opencode/pull/1457#discussion_r4448844403",
+      "Current packages/ai/src/providers/antigravity-auth.ts reuses keyring access tokens with more than 60 seconds remaining after invalidate() clears memory.",
+      "Related #2693 / PR #2763 carries OAuth token-endpoint rejection facts for wrong-client classification; it does not force refresh after an upstream provider 401."
+    ],
+    "acceptance": [
+      "The bounded retry after an upstream 401 obtains a refreshed access token instead of resending the rejected keyring token solely because its expiry is in the future.",
+      "A second upstream 401 is returned as failure and does not cause an unbounded retry loop.",
+      "No API-key fallback is introduced; the provider remains plan-backed."
+    ],
+    "scope": {
+      "include": [
+        "Implement a clear rejected-token refresh path in Antigravity auth/retry handling.",
+        "Add tests with a fake keyring and stub OAuth/provider endpoints; the oracle is the sequence of bearer tokens and responses observed by the stub."
+      ],
+      "exclude": [
+        "Do not change the plan-backed credential source or add an API-key fallback.",
+        "Do not remove or weaken #2693 token-endpoint status and OAuth-error propagation."
+      ]
+    },
+    "tests": [
+      "A named test proves an unexpired rejected keyring token is followed by a different refreshed token; oracle: the stub endpoint's observed Authorization headers and returned response sequence.",
+      "A named test proves a second 401 is terminal after one retry; oracle: the provider request count is exactly two."
+    ],
+    "risk": { "level": "low", "flags": [] },
+    "priority_reason": "Priority/normal: a bounded auth-recovery edge case in one provider; no current outage or security exposure is established.",
+    "timebox_minutes": 90,
+    "max_attempts": 1000,
+    "context_refs": [
+      "https://github.com/developing-today-forks/opencode/issues/3053",
+      "https://github.com/developing-today-forks/opencode/issues/1414",
+      "https://github.com/developing-today-forks/opencode/issues/2693",
+      "https://github.com/developing-today-forks/opencode/pull/2763"
+    ],
+    "dedupe": {
+      "checked_at": "2026-12-06T04:24:00Z",
+      "basis": "Current issue searches found no open ticket for rejected unexpired Antigravity keyring tokens; #2693 covers token-endpoint wrong-client facts, a distinct failure path. The OpenCode pilot queue had no queued task matching this finding before issue creation."
+    }
+  }
+}

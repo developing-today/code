@@ -1,0 +1,19 @@
+[Unit]
+Description=turso-mesh: daily class-B Restic cohort backup to restic-turso-mesh (#13456 S7)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+# Four class-B databases can be due on one date. Each export keeps the
+# established three-hour deadline; leave room for the complete cohort and
+# the single retention pass without overlapping the next daily trigger.
+TimeoutStartSec=18h
+# Values remain out of the repository. The file supplies the repository URL,
+# the name of the Restic password variable, and the existing Turso platform
+# API token used by the strict class-B exporter.
+EnvironmentFile=%h/.config/turso-mesh-backup/environment
+# __REPO_DIR__ is substituted at installation. The timer selects the UTC
+# date at invocation; this path does not enable or install the timer.
+ExecStart=/usr/bin/env bash __REPO_DIR__/pkgs/cold-store-reaper/scripts/turso-mesh-restic-class-b-daily.sh --today

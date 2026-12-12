@@ -31,8 +31,9 @@
 //!   accepted as new or reported as a matching replay.
 //!
 //! The DSP-01 webhook ledger in the parent module keeps its key-only
-//! behavior until DSP-04 supplies the work pair for webhook commands
-//! (the record's §3.2 staged step); moving it onto this ledger is the
+//! behavior until DSP-04 supplies the work pair for webhook commands,
+//! and under the record's §3.2 staged step it refuses any command
+//! that carries arguments. Moving it onto this ledger is the
 //! remaining part of the record's §7 delta.
 
 use std::collections::BTreeMap;

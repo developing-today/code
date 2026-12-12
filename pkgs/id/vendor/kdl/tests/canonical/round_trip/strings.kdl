@@ -1,0 +1,6 @@
+s "" "tab\there" "nl\nhere" "esc \\ \" \b \f \r" "nul\u{0}x" "del\u{1}x" "line\u{2028}sep" "😀👨‍👩‍👧"
+multi """
+    one
+      two
+    """
+raw #"has """ inside"#

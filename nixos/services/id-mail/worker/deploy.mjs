@@ -2,7 +2,7 @@
 // Usage: deploy.mjs [--dry-run]. Needs CLOUDFLARE_ACCOUNT_ID and BWS_ACCESS_TOKEN; deploy.sh sets them.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -111,11 +111,26 @@ async function retire(name) {
 }
 
 function wrangler(args, input) {
-  execFileSync("wrangler", [...args, "--config", generatedConfig], {
-    env,
-    input,
-    stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
-  });
+  if (input === undefined) {
+    execFileSync("wrangler", [...args, "--config", generatedConfig], { env, stdio: "inherit" });
+    return;
+  }
+  // Feed stdin from a file, never a pipe (#18312): a pipe write races the
+  // child — a wrangler that exits before reading (the test stub, or a real
+  // fast failure) closes the read end and the write dies with EPIPE even
+  // when the child itself exited 0. A file-backed stdin cannot EPIPE, and
+  // wrangler reads it exactly like a pipe.
+  const inputPath = join(generatedDir, ".wrangler-stdin");
+  writeFileSync(inputPath, input);
+  const fd = openSync(inputPath, "r");
+  try {
+    execFileSync("wrangler", [...args, "--config", generatedConfig], {
+      env,
+      stdio: [fd, "inherit", "inherit"],
+    });
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function requireEnv(name) {

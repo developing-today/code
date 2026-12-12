@@ -18,7 +18,7 @@ the relay works for legacy hosts and for 2026 hosts that keep an `Mcp-Session-Id
 broker does. The 2026 mechanism itself (`InputRequiredResult`, `requestState`, retries, and mcpx as an MRTR client of a
 modern upstream) is registered in [mrtr.md](mrtr.md).
 
-Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../README.md).
+Status column: **mcpx @ 05c78b2**. Legend and citation conventions: [../README.md](../).
 
 | ID     | Difference                                                            | Labels                                                         | Where it exists                                                                          | mcpx @ 05c78b2                                                                                                                                                                                                                                      | Value  | Effort | Risk |
 | ------ | --------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | ------ | ---- |

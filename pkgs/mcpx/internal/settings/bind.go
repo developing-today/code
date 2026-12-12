@@ -193,6 +193,13 @@ func (b *Binding) ApplyTo(s *Set) error {
 
 func (b *Binding) apply(s *Set, path string, given []spelling, layer Layer) error {
 	set, _ := b.schema.Lookup(path)
+	if layer == LayerFlag {
+		for _, g := range given {
+			if containsString(set.LegacyFlags, g.flagName) {
+				s.noteLegacy(LegacySpelling{Spelling: "--" + g.flagName, Setting: set.Path, Source: "command line"})
+			}
+		}
+	}
 	detail := func(g spelling) string {
 		if g.preset != "" {
 			return g.preset + " (--" + g.flagName + ")"
@@ -294,6 +301,13 @@ func (s *Schema) ApplyEnv(set *Set, environ []string) error {
 				return fmt.Errorf("%s set by %s with different values; the environment "+
 					"has no order, so there is nothing to prefer -- unset one",
 					path, strings.Join(names, " and "))
+			}
+		}
+		if decl, ok := s.Lookup(path); ok {
+			for _, h := range hits {
+				if containsString(decl.LegacyEnv, h.name) {
+					set.noteLegacy(LegacySpelling{Spelling: h.name, Setting: decl.Path, Source: "environment"})
+				}
 			}
 		}
 		if err := set.Apply(path, hits[0].val, Origin{

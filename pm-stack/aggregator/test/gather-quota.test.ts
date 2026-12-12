@@ -1123,3 +1123,63 @@ test("the tick posts C4 forecast-alert findings once, then suppresses repeats (#
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("snapshot sink failure publishes a failed embedded and standalone heartbeat", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "gather-quota-snapshot-sink-failure-"));
+
+  try {
+    const currentPath = join(dir, "quota-current.json");
+    const heartbeatPath = join(dir, "quota-gatherer-heartbeat.json");
+    const statePath = join(dir, "quota-gatherer-state.json");
+    const snapshotsDir = join(dir, "snapshots");
+    const outboxPath = join(dir, "snapshots.outbox.jsonl");
+    const subcommandPath = join(dir, "quota-subcommand.mjs");
+    const now = Date.now();
+    const providerResult = {
+      providerId: "opencode",
+      providerName: "OpenCode",
+      ok: true,
+      configured: true,
+      fetchedAt: now,
+      usage: { windows: { weekly: { usedPercent: 42, windowSeconds: 604_800, resetAt: now + 604_800_000 } } },
+    };
+    await mkdir(outboxPath, { recursive: true });
+    await writeFile(subcommandPath, `console.log(${JSON.stringify(JSON.stringify([providerResult]))});\n`, "utf8");
+
+    const result = spawnSync(process.execPath, [GATHERER_SCRIPT], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: 30_000,
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: dir,
+        QUOTA_CURRENT_PATH: currentPath,
+        QUOTA_HEARTBEAT_PATH: heartbeatPath,
+        QUOTA_GATHERER_STATE_PATH: statePath,
+        QUOTA_SNAPSHOTS_DIR: snapshotsDir,
+        USAGE_SNAPSHOT_OUTBOX_PATH: outboxPath,
+        QUOTA_SUBCOMMAND: `${process.execPath} ${subcommandPath}`,
+        QUOTA_SUBCOMMAND_TIMEOUT_MS: "5000",
+        OPENDESIGN_RENEWAL_DISABLED: "1",
+        META_RENEWAL_DISABLED: "1",
+        TURSO_QUOTA_SINK: "0",
+      },
+    });
+
+    expect(result.error).toBeUndefined();
+    expect(result.status).not.toBe(0);
+
+    const current = JSON.parse(await readFile(currentPath, "utf8"));
+    const heartbeat = JSON.parse(await readFile(heartbeatPath, "utf8"));
+    // Oracle: a valid provider read creates a fresh snapshot, but the
+    // outbox path is a directory, so the sink fails with EISDIR. The
+    // tick must report that persistence failure in both published
+    // heartbeats instead of retaining its pre-sink ok:true record.
+    expect(current.heartbeat.ok).toBe(false);
+    expect(heartbeat.ok).toBe(false);
+    expect(current.heartbeat.error).toMatch(/snapshot|outbox|directory|EISDIR/i);
+    expect(heartbeat.error).toBe(current.heartbeat.error);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

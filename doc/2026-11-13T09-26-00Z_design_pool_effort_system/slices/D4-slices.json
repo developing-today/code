@@ -1,0 +1,266 @@
+{
+  "schema": "design-implementation-slices/v1",
+  "program_issue": "developing-today/code#9399",
+  "design": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D4-trials-coverage.md",
+  "status": "D4 implementation children complete; broader D1-D6 work remains under the #9399 epic guard",
+  "version_gates": {
+    "V2": "pre-registered fixed-arm trial records and a human-readable technical report; no config promotion",
+    "V3": "measured low/high recommendations only after at least 14 days of D3 events and D6 outcome labels",
+    "V4": "bandit allocation only inside a reviewed safe set; no autonomous swap/keep decision"
+  },
+  "slices": [
+    {
+      "id": "D4-S1",
+      "title": "Register trials and assign only eligible arms",
+      "tier": "crucial",
+      "goal": "Persist immutable pre-registration revisions, exact D1 arm identities, safe-set decisions, and reproducible root-task assignment before dispatch; descendants inherit one arm.",
+      "source_ids": [
+        "B7.1",
+        "B7.2",
+        "B7.3",
+        "B7.4",
+        "B7.5",
+        "B7.6",
+        "B7.11",
+        "B8.3",
+        "B8.5",
+        "B8.6",
+        "B8.7",
+        "B8.13",
+        "B8.18"
+      ],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-registry.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/src/trial-assignment.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-assignment.test.ts", "state": "new" }
+      ],
+      "oracle": "For fixed seed and strata the assignment model yields balanced, reproducible arms; rejects unsupported or silently remapped D1 identities, policy mismatch, unhealthy/100%-walled endpoints, and over-cap exposure before dispatch; child sessions inherit the root assignment; each assignment is append-only and precedes the attempt.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-assignment.test.ts",
+      "depends_on": [],
+      "dependency_reason": "This establishes the assignment and eligibility boundary consumed by measurement and analysis. It implements only the settled D4/D1 contract; the task's design review must settle the contract before an issue is filed."
+    },
+    {
+      "id": "D4-S2",
+      "title": "Attribute attempts and resource measures to trial arms",
+      "tier": "crucial",
+      "goal": "Join D3 append-only attempts and change markers to trial/revision/arm/stratum, preserving wall, error, retry, variant, token, quota, and cost-basis distinctions.",
+      "source_ids": ["B7.7", "B7.8", "B7.9", "B7.10", "B7.12", "B7.13", "B7.14", "B7.17", "B8.4", "B8.15", "B8.21"],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-attempt-facts.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-attempt-facts.test.ts", "state": "new" }
+      ],
+      "oracle": "Fixture rows retain exact trial arm and model/variant identity; wall skips are not model failures; retries remain linked to the original arm; unknown cost remains unknown; derived-AA and recorded paid cost are never combined as if measured alike; no attempt is dropped from its assigned denominator.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-attempt-facts.test.ts",
+      "depends_on": ["D4-S1"],
+      "dependency_reason": "Arm-level facts require the stable trial/revision/assignment identifiers from S1 and the D3 fact, cost-basis, model-dimension, and change-marker contract."
+    },
+    {
+      "id": "D4-S3",
+      "title": "Evaluate quality, cost, latency, and stopping rules",
+      "tier": "crucial",
+      "goal": "Produce a pre-registered fixed-horizon or approved group-sequential result with sample floors, D6 quality labels, uncertainty, wall exposure, cost-per-success, latency quantiles, and explicit terminal disposition.",
+      "source_ids": [
+        "B7.7",
+        "B7.8",
+        "B7.13",
+        "B7.14",
+        "B7.15",
+        "B7.16",
+        "B7.17",
+        "B7.18",
+        "B8.4",
+        "B8.7",
+        "B8.9",
+        "B8.15",
+        "B8.16",
+        "B8.21"
+      ],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-analysis.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-analysis.test.ts", "state": "new" }
+      ],
+      "oracle": "Known binomial fixtures meet or fail the pre-registered non-inferiority margin with stated confidence bounds; underpowered or missing-D6 cohorts cannot claim quality equivalence; p90/p99.9 below D3 sample floors are unresolved; unknown cost blocks a cost-win claim; safety-boundary fixtures stop treatment and retain control.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-analysis.test.ts",
+      "depends_on": ["D4-S2", "D6 outcome capture and stable labels"],
+      "dependency_reason": "Analysis requires arm-attributed facts from S2 plus D6's outcome meaning/capture. D3 supplies quantile sample floors and cost provenance; R1 supplies the pre-registered power method."
+    },
+    {
+      "id": "D4-S4",
+      "title": "Build provider, effort, model, and variant coverage inventory",
+      "tier": "recommended",
+      "goal": "Enumerate eligible pool/tier/provider/door/model/native-variant cells, keep changing variants separate, and deterministically prioritize safe not-tried or weakly evidenced cells without routing traffic.",
+      "source_ids": [
+        "B7.2",
+        "B7.3",
+        "B7.4",
+        "B7.5",
+        "B7.9",
+        "B7.10",
+        "B7.11",
+        "B7.12",
+        "B7.13",
+        "B7.14",
+        "B8.1",
+        "B8.2",
+        "B8.3",
+        "B8.8",
+        "B8.10",
+        "B8.11",
+        "B8.12",
+        "B8.13",
+        "B8.14",
+        "B8.17",
+        "B8.18",
+        "B8.20"
+      ],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-coverage.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-coverage.test.ts", "state": "new" }
+      ],
+      "oracle": "A catalog fixture yields one coverage row per exact pool/tier/provider/door/model/variant key; ineligible and 100%-walled cells are excluded with reason; DeepSeek and Luna variant changes remain separate; deterministic priority ordering is stable; report generation never mutates route configuration.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-coverage.test.ts",
+      "depends_on": ["D3 Type-2 model dimension and change_marker", "D1 canonical pool/tier/member catalog"],
+      "dependency_reason": "Coverage needs authoritative current D1 cells and D3's versioned variant identities/change markers; the historical aggregate prototype is only an inventory seed, not current catalog truth."
+    },
+    {
+      "id": "D4-S5",
+      "title": "Publish reviewable trial and coverage reports",
+      "tier": "recommended",
+      "goal": "Render arm-level outcomes and eligible-cell coverage with source versions, exclusions, evidence gaps, and a reviewed configuration-change recommendation that preserves the control as rollback target.",
+      "source_ids": ["B7.7", "B7.8", "B7.18", "B8.1", "B8.3", "B8.8", "B8.11", "B8.19", "B8.20", "B8.21"],
+      "owned_paths": [
+        { "path": "pm-stack/aggregator/src/trial-report.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/tests/trial-report.test.ts", "state": "new" },
+        { "path": "pm-stack/aggregator/src/trial-report-view.ts", "state": "new" }
+      ],
+      "oracle": "Report fixture totals reconcile to assigned attempts, arm exclusions, cost bases, outcome coverage, and coverage-cell denominator; inconclusive/stopped trials cannot emit adopt recommendations; a successful result names the exact D1 overlay, trial revision, evidence versions, reviewer action, and rollback mapping.",
+      "done_check": "bun test pm-stack/aggregator/tests/trial-report.test.ts",
+      "depends_on": ["D4-S3", "D4-S4"],
+      "dependency_reason": "The report consumes the settled trial analysis and coverage inventory; publishing earlier would imply conclusions or coverage that those upstream oracles cannot yet support."
+    }
+  ],
+  "source_statement_coverage": {
+    "checked_at": "2026-12-04T19:52:33Z",
+    "source_brief": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/brief.md",
+    "design_table": "doc/2026-11-13T09-26-00Z_design_pool_effort_system/designs/D4-trials-coverage.md#12-source-statement-coverage-t7t8",
+    "expected_t7": 18,
+    "expected_t8": 21,
+    "matched_exact_ids_and_phrases": 39,
+    "missing": 0,
+    "mismatched_phrases": 0,
+    "slice_source_ids": 39,
+    "unreferenced_statements": 0,
+    "invalid_slice_references": 0
+  },
+  "implementation_graph": {
+    "checked_at": "2026-12-05T02:16:15Z",
+    "parent_issue": 9399,
+    "parent_state": "open",
+    "parent_guard": "Keep #9399 open until the broader D1-D6 program is complete.",
+    "children": [
+      {
+        "slice_id": "D4-S1",
+        "issue_number": 19789,
+        "issue_state": "closed",
+        "queue_task_id": 27493,
+        "task_status": "done",
+        "worker_id": "agent-next-20-local",
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-04T20:50:54Z",
+          "merged_prs": [
+            {
+              "number": 19815,
+              "merged_at": "2026-12-04T20:50:52Z",
+              "merge_commit": "3c5f45a328346d2a7a4f465643ff62d621883b1d"
+            }
+          ],
+          "evidence_url": "https://github.com/developing-today/code/issues/19789#issuecomment-7424887042",
+          "note": "Issue closeout reports six focused assignment tests and the focused typecheck passed; the workspace typecheck also found two existing errors in unrelated test files."
+        }
+      },
+      {
+        "slice_id": "D4-S2",
+        "issue_number": 19791,
+        "issue_state": "closed",
+        "queue_task_id": 27495,
+        "task_status": "done",
+        "worker_id": "agent-next-22-local",
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-04T21:21:31Z",
+          "merged_prs": [{ "number": 19839, "merged_at": "2026-12-04T21:20:08Z" }],
+          "closed_unmerged_attempts": [{ "number": 19838, "state": "closed", "merged_at": null }],
+          "evidence_url": "https://github.com/developing-today/code/pull/19839#issuecomment-7424538474",
+          "note": "PR #19839 records 9 passing attempt-facts tests on its exact head via Fleet run 47426414192. Live issue/PR readback identifies #19839 as the merged implementation; #19838 is a closed unmerged attempt and the queue task's old progress still references it."
+        }
+      },
+      {
+        "slice_id": "D4-S3",
+        "issue_number": 19792,
+        "issue_state": "closed",
+        "queue_task_id": 27496,
+        "task_status": "done",
+        "worker_id": "agent-next-23-local",
+        "blocked_by": [],
+        "quality_gate": "Technical-only until D6 outcome labels are available; no quality equivalence or replacement claim.",
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-04T23:47:06Z",
+          "merged_prs": [{ "number": 19858, "merged_at": "2026-12-04T23:36:30Z" }],
+          "evidence_url": "https://github.com/developing-today/code/issues/19792#issuecomment-7427470315",
+          "note": "Issue closeout reports 13/0 trial-analysis tests locally. Fleet handle fp_b070b4e24d956c2cd67290d73010090c remains queued without a run ID; no Fleet pass is claimed. The D6 technical-only quality gate remains."
+        }
+      },
+      {
+        "slice_id": "D4-S4",
+        "issue_number": 19790,
+        "issue_state": "closed",
+        "queue_task_id": 27494,
+        "task_status": "done",
+        "worker_id": "agent-next-25-local",
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-05T00:02:39Z",
+          "merged_prs": [
+            {
+              "number": 19807,
+              "merged_at": "2026-12-05T00:02:37Z",
+              "merge_commit": "9f0f556de8ccfe6b1471e51f28c38005bcdbd4cc"
+            }
+          ],
+          "evidence_url": "https://github.com/developing-today/code/issues/19790#issuecomment-7427798419",
+          "note": "The issue closeout reports the test moved from 3/5 to 5/5 and was reverified from pushed branch bytes before merge. Fleet handle fp_8749502232cb2d328b1c3bcb4dc28390 remains queued without a run ID; no Fleet pass is claimed."
+        }
+      },
+      {
+        "slice_id": "D4-S5",
+        "issue_number": 19793,
+        "issue_state": "closed",
+        "queue_task_id": 27497,
+        "task_status": "done",
+        "worker_id": "agent-next-20-local",
+        "blocked_by": [],
+        "terminal_evidence": {
+          "verdict": "merged_verified",
+          "issue_closed_at": "2026-12-05T00:01:39Z",
+          "merged_prs": [{ "number": 19939, "merged_at": "2026-12-05T00:01:37Z" }],
+          "evidence_url": "https://github.com/developing-today/code/pull/19939",
+          "follow_up_issues": [
+            {
+              "issue_number": 19940,
+              "state": "closed",
+              "closed_at": "2026-12-05T00:06:08Z",
+              "closing_pr": { "number": 19941, "state": "merged", "merged_at": "2026-12-05T00:06:06Z" },
+              "evidence_url": "https://github.com/developing-today/code/issues/19940#issuecomment-7427870878"
+            }
+          ],
+          "note": "PR #19939 reports 13 passing report tests. Follow-on issue #19940 (not a PR) closed via PR #19941, whose issue record reports 16 passing coverage-report tests. A prior wake note mislabeled #19940 as a PR; live readback confirms #19939 closes D4-S5 and #19941 closes follow-on issue #19940."
+        }
+      }
+    ]
+  }
+}

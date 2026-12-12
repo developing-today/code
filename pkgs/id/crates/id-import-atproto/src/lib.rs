@@ -29,15 +29,31 @@
 //!    objects stored records point at, with paths, CIDs and declared
 //!    mime types/sizes — reference-only accounting for what a mirror
 //!    does not yet hold.
+//! 7. **Fetch blobs** ([`blobs::fetch_missing_blobs`], slice 4): pull
+//!    the referenced blobs the store lacks from the account's PDS
+//!    through the injected transport, verifying each blob's bytes hash
+//!    to the CID that referenced it before storing them in a
+//!    [`blobs::BlobStore`] (file-backed in [`store_file`]).
 //!
 //! Unknown lexicons ingest as opaque verbatim records — this crate never
 //! interprets `app.bsky.*` or any other collection's contents.
 //!
-//! Deliberately **not** in these slices (named remainders on #13787):
-//! live follow (`subscribeRepos` / Jetstream) and blob *fetching*.
+//! 8. **Follow live** ([`live`], slice 5): parse relay
+//!    `subscribeRepos` firehose frames and Jetstream JSON events into
+//!    normalized repo ops and apply them into the same store —
+//!    per-account filtered, CID-checked, `rev`/`seq`-monotonic, with
+//!    deletions honoured. Live ops are not commit-signature verified;
+//!    the full CAR ingest remains the verification anchor (see the
+//!    [`live`] module docs for the trust posture). The follow's
+//!    progress — last applied `rev` and resume cursor — is persisted
+//!    per DID in the file store, separately from the verified
+//!    snapshot manifest, so a restarted follow resumes its ordering
+//!    boundary instead of re-accepting older deliveries.
+//!
 //! Transport is injected throughout, so the crate does no network I/O
 //! itself; the binary reads its CAR, PLC-log and DID-document inputs
-//! from files the caller fetched.
+//! from files the caller fetched, and its live frames from a frames
+//! file the caller's websocket transport captured.
 
 pub mod apply;
 pub mod blobs;
@@ -46,6 +62,7 @@ pub mod cbor;
 pub mod cid;
 pub mod did;
 pub mod error;
+pub mod live;
 pub mod manifest;
 pub mod mst;
 pub mod pds;
@@ -55,10 +72,11 @@ pub mod resolve;
 pub mod store_file;
 
 pub use apply::{ApplyOutcome, ApplyReport, MemoryRecordStore, RecordStore, StoredRecord};
-pub use blobs::BlobReference;
+pub use blobs::{BlobFetchReport, BlobReference, BlobStore};
 pub use cid::Cid;
 pub use did::AtprotoKey;
 pub use error::{Error, Result};
+pub use live::{LiveEvent, LiveFollow, LiveFollowProgress, LiveReport};
 pub use manifest::ProvenanceManifest;
 pub use repo::VerifiedRepo;
 pub use resolve::ResolvedIdentity;

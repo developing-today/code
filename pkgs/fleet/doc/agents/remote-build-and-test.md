@@ -36,6 +36,8 @@ fleet queue session result '<OWNER/REPO#RUN_ID>' --json
 fleet queue session list --mine --json
 ```
 
+If every attempted surface rejects dispatch (for example, HTTP 422 “Actions has been disabled for this repository”), the command exits nonzero after recording a terminal `failed` session. The error includes each attempted surface and its original error, plus `fleet queue session status <HANDLE> --json` to inspect the full decision history. No run was placed: do not report this as a successful verification or wait for a queued run. A pinned `--surface` fails after that single attempt; automatic placement still tries eligible alternatives first.
+
 The `--repo` value is the repository to build or test. Fleet chooses the runner repository independently; `fleet queue surfaces` prints the configured placement registry. The runner identity must be able to fetch the target. The public fork pool cannot build private targets.
 
 ## Continue a run and reuse its outputs

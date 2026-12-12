@@ -1,0 +1,61 @@
+{
+  "blockers_open": [
+    "C9135-01 — per-surface store authority inventory (#10187 chain)",
+    "C9133-LOCAL — matched laptop redb/Turso run result",
+    "C9133-CLOUD — approved D1/R2 cloud evidence result (issue #10187)"
+  ],
+  "candidates": [
+    {
+      "authority": "Single-writer: the local SQLite database is the only writer; Litestream ships its WAL to object storage. Replicas/restores are read-only copies of that one authority.",
+      "conflict": "No multi-writer conflict surface: only one process writes the SQLite file, so there is nothing to merge. Concurrent-writer use is out of scope by construction.",
+      "evidence_sources": ["https://litestream.io/how-it-works/"],
+      "limits": "SQLite file/WAL semantics bound throughput; replication is asynchronous, so a crash can lose the unshipped WAL tail; restore is a batch replay, not a live failover.",
+      "measurements": "not measured",
+      "name": "Litestream",
+      "recovery_restore": "Continuous WAL replication to S3-compatible storage; restore replays WAL segments to a chosen point in time. RPO is the replication lag (seconds class, unmeasured here); RTO is restore duration (unmeasured here)."
+    },
+    {
+      "authority": "A libSQL primary is the authority; embedded replicas hold local copies that push/pull against it. The primary's committed state wins on sync.",
+      "conflict": "Last-push-wins: concurrent offline writes to the same rows resolve in favour of the later push, per Turso Sync's documented sync behaviour; no CRDT or merge function is offered.",
+      "evidence_sources": ["https://docs.turso.tech/sync/usage"],
+      "limits": "Requires the Turso/libSQL server as primary; offline divergence is resolved by overwrite, so it suits single-writer-per-dataset workloads, not collaborative multi-writer data.",
+      "measurements": "not measured",
+      "name": "Turso Sync",
+      "recovery_restore": "A replica re-syncs from the primary; a lost local copy is rebuilt by a fresh pull. RPO/RTO depend on sync interval and dataset size (unmeasured here)."
+    },
+    {
+      "authority": "Cloudflare-operated single primary per database; sessions and read replicas derive from it. The primary serialises writes, so it is the sole authority.",
+      "conflict": "No client-side conflict resolution: writes are serialised at the primary. Read replicas are eventually consistent; read-your-writes needs session/bookmark handling.",
+      "evidence_sources": [
+        "https://developers.cloudflare.com/d1/platform/limits/",
+        "https://developers.cloudflare.com/d1/platform/pricing/"
+      ],
+      "limits": "Per-database size, query duration, and rows read/written limits are documented by Cloudflare and bind placement for large or write-heavy surfaces; pricing is per rows read/written plus storage.",
+      "measurements": "not measured",
+      "name": "D1",
+      "recovery_restore": "Time Travel point-in-time restore via bookmarks (retention window per plan), plus export. RPO is bounded by the bookmark granularity; RTO is restore duration (unmeasured here)."
+    },
+    {
+      "authority": "Embedded single-file store: one process holds the write transaction at a time against its own file. There is no server and no built-in replication; any sync layer would be external.",
+      "conflict": "Single-writer ACID transactions inside one file; multi-process/multi-host write conflicts are not addressed by redb itself and would need an external placement/sync design.",
+      "evidence_sources": ["https://docs.rs/redb/4.3.0/redb/"],
+      "limits": "Rust-embedded API (no SQL); durability and crash behaviour are per its documented transactional model; not a network service, so it cannot by itself serve cloud or multi-host surfaces.",
+      "measurements": "not measured",
+      "name": "redb",
+      "recovery_restore": "Restore is file-level: copy/backup of the database file, or application-level export. No point-in-time WAL replay is built in. RPO/RTO are properties of the external backup arrangement (unmeasured here)."
+    }
+  ],
+  "evidence_basis": [
+    "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-c/benchmark-plan.json",
+    "doc/2026-11-13T03-40-00Z_design_id-atlas-summit/part-c/versioned-design.md#9135-store-placement-adapter-s27s29"
+  ],
+  "issue": 10212,
+  "kind": "research-matrix",
+  "parent": 9135,
+  "placement_decision": "none — placement recommendations are prohibited without comparable matched local/cloud evidence (blockers C9133-LOCAL and C9133-CLOUD / issue #10187 remain open)",
+  "placement_winner": null,
+  "schema_version": 1,
+  "slice": "C9135-03",
+  "statements": ["S2.8", "S2.9"],
+  "status": "not measured"
+}

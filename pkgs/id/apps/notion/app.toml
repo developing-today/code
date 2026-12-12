@@ -1,0 +1,21 @@
+[app]
+id = "notion"
+name = "Notion Workspace"
+version = "0.1.0"
+description = "Workspace and structured database pages with typed blocks, filters/rollups, idempotent markdown import, and composable id-layout."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/notion"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/notion-web.wasm"
+purity = "impure"
+permissions = ["notes", "layout.self"]

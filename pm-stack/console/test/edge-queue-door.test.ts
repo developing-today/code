@@ -10,6 +10,7 @@ import { Edge, type KV } from "../edge/src/edge.ts";
 import { forgetPoke, type Io, route } from "../edge/src/entry.ts";
 import { clearJwksCache } from "../src/auth.ts";
 import { readConfig } from "../src/config.ts";
+import { filingOptions } from "../src/filing.ts";
 import { promptPacket } from "../src/work.ts";
 import { asThePlatformFetch, signer } from "./support.ts";
 
@@ -269,14 +270,23 @@ async function setup() {
     },
   };
   const queue = new QueueWire();
-  const github: { method: string; url: string }[] = [];
+  const github: { method: string; url: string; body?: Row }[] = [];
   const outward = async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url),
       method = init?.method ?? "GET";
     if (u === ISSUER.jwksUri) return Response.json({ keys: [access.jwk] });
     if (u.startsWith(cfg.queueDbUrl.replace(/\/+$/, ""))) return queue.answer(String(init?.body));
     if (u.startsWith("https://api.github.com/")) {
-      github.push({ method, url: u });
+      github.push({ method, url: u, ...(init?.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      // One of the owner's prompts, as GitHub answers for it.
+      if (method === "GET" && new URL(u).pathname.endsWith("/issues/7")) {
+        return Response.json({
+          number: 7,
+          title: `Owner: ${TEXT}`,
+          state: "open",
+          labels: [{ name: cfg.promptLabel }],
+        });
+      }
       if (method === "POST" && new URL(u).pathname.endsWith("/issues")) {
         return Response.json(
           { number: 7, title: TEXT, html_url: `https://github.com/${cfg.repo}/issues/7` },
@@ -353,14 +363,30 @@ async function setup() {
 }
 
 const JSON_FIELDS = new Set(["payload", "metadata", "progress", "result", "ready_condition", "blocked_deps"]);
+// The shared engine's TaskRow includes native lifecycle metadata the hosted
+// DO row intentionally does not store. Compare their shared projection.
+const NATIVE_ONLY_TASK_FIELDS = new Set([
+  "resume_session_id",
+  "labels",
+  "labels_synced_at",
+  "resolution",
+  "resolution_category",
+  "resolution_substatus",
+  "resolution_reason",
+  "resolution_ref",
+  "resolved_by",
+  "resolved_at",
+]);
 const normalize = (rows: Row[]) =>
   rows.map((row) =>
     Object.fromEntries(
-      Object.entries(row).map(([name, value]) => {
-        if (name === "manual_only") return [name, value === 1 || value === true];
-        if (JSON_FIELDS.has(name) && typeof value === "string") return [name, JSON.parse(value)];
-        return [name, value];
-      }),
+      Object.entries(row)
+        .filter(([name]) => !NATIVE_ONLY_TASK_FIELDS.has(name))
+        .map(([name, value]) => {
+          if (name === "manual_only") return [name, value === 1 || value === true];
+          if (JSON_FIELDS.has(name) && typeof value === "string") return [name, JSON.parse(value)];
+          return [name, value];
+        }),
     ),
   );
 
@@ -418,7 +444,7 @@ describe("Edge prompt queue door (#13490)", () => {
         }),
       ),
     );
-    expect(rows).toEqual(await oracle.allTasks());
+    expect(normalize(rows)).toEqual(normalize(await oracle.allTasks()));
     expect(rows).toHaveLength(1);
     expect(w.queue.events).toEqual(await oracle.allEvents());
     expect(w.queue.transactions).toEqual(["BEGIN IMMEDIATE", "COMMIT"]);
@@ -462,6 +488,185 @@ describe("Edge prompt queue door (#13490)", () => {
   }
 });
 
+// What the owner chooses when he sends it (src/filing.ts), through the
+// whole Edge. Oracles: the shared verbs run on the same starting state
+// (enqueue for where the task stands, block for a task that waits), the
+// issue as GitHub was handed it, and this side's own unblock on the row
+// it wrote.
+describe("Edge prompt queue door: the owner's choices", () => {
+  const chosen = {
+    text: TEXT,
+    urgency: "today",
+    importance: "high",
+    due: "2026-12-01",
+    blockers: ["#12", "PR #45"],
+    note: "after the docs",
+    metadata: { area: "join" },
+  };
+  const parsed = (row: Row) =>
+    Object.fromEntries(
+      Object.entries(row).map(([name, value]) =>
+        JSON_FIELDS.has(name) && typeof value === "string" ? [name, JSON.parse(value)] : [name, value],
+      ),
+    );
+
+  test("ask.send files the task where he said, already waiting for what he named, with nothing held", async () => {
+    const w = await setup();
+    const response = await w.act("ask.send", chosen);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { result: Row }).result).toEqual({
+      issue: 7,
+      url: `https://github.com/${w.cfg.repo}/issues/7`,
+      priority: 30,
+      queued: true,
+      waiting: true,
+    });
+    expect(w.held()).toEqual([]);
+    expect(w.queue.transactions).toEqual(["BEGIN IMMEDIATE", "COMMIT"]);
+    const filed = w.github.find((call) => call.method === "POST" && call.url.endsWith("/issues"));
+    expect(filed?.body?.labels).toEqual([w.cfg.promptLabel, "priority/high"]);
+    expect(filed?.body?.body).toContain("**Waits for:** #12, pull request #45");
+
+    // The shared verbs on the same packet: enqueued, then blocked on the same things.
+    const options = filingOptions(chosen, w.cfg.repo);
+    const oracle = new FixtureQueueStore();
+    const env = nativeQueueEnv(() => NOW / 1000);
+    await executeQueueVerb(
+      oracle,
+      "enqueue",
+      { queue: w.cfg.queue, packet: promptPacket(w.cfg.repo, w.cfg.queue, 7, TEXT, AT, "task", options) },
+      env,
+    );
+    await executeQueueVerb(oracle, "claim", { worker: "worker-a", queue: w.cfg.queue }, env);
+    const blocked = await executeQueueVerb(
+      oracle,
+      "block",
+      {
+        task_id: 1,
+        worker: "worker-a",
+        blocker: "waits for #12, pull request #45",
+        reason_class: "dependency",
+        deps: options.blockers.map((b) => ({ ...b })),
+        dep_max_ttl_seconds: 604800,
+      },
+      env,
+    );
+    expect(blocked.ok).toBe(true);
+    const theirs = (await oracle.getTask(1)) as unknown as Row;
+    expect(w.queue.tasks).toHaveLength(1);
+    const row = parsed(w.queue.tasks[0]);
+    const bare = (deps: Row[]) => deps.map(({ recorded_by: _by, reason: _why, ...rest }) => rest);
+    for (const name of [
+      "status",
+      "priority",
+      "payload",
+      "dedupe_key",
+      "title",
+      "dep_next_recheck_at",
+      "dep_blocked_until",
+      "dep_recheck_seconds",
+    ]) {
+      expect([name, row[name]]).toEqual([name, theirs[name]]);
+    }
+    expect(bare(row.blocked_deps)).toEqual(bare(theirs.blocked_deps));
+    expect(w.queue.events.map((event) => [event.task_id, event.kind])).toEqual([
+      [1, "enqueued"],
+      [1, "blocked"],
+    ]);
+
+    // He can let it go himself: this side's own unblock frees the row it wrote.
+    const freed = await w.act("task.unblock", { task: 1, reason: "do it now after all" });
+    expect(freed.status).toBe(200);
+    expect([w.queue.tasks[0].status, w.queue.tasks[0].blocked_deps, w.queue.tasks[0].priority]).toEqual([
+      "queued",
+      null,
+      30,
+    ]);
+    await Promise.all(w.later);
+  });
+
+  test("a plain ask.send is filed as it always was: the top of the queue, labelled expedite, nothing said of waiting", async () => {
+    const w = await setup();
+    const result = ((await (await w.send()).json()) as { result: Row }).result;
+    expect(result).toEqual({ issue: 7, url: `https://github.com/${w.cfg.repo}/issues/7`, priority: 10, queued: true });
+    const filed = w.github.find((call) => call.method === "POST" && call.url.endsWith("/issues"));
+    expect(filed?.body?.labels).toEqual([w.cfg.promptLabel, "expedite"]);
+    expect([w.queue.tasks[0].status, w.queue.tasks[0].priority, w.queue.tasks[0].blocked_deps]).toEqual([
+      "queued",
+      10,
+      null,
+    ]);
+    await Promise.all(w.later);
+  });
+
+  test("with the store not answering, the task is held with his choices and the answer says it is not in the queue yet", async () => {
+    const w = await setup();
+    w.queue.failure = "transport";
+    const result = ((await (await w.act("ask.send", chosen)).json()) as { result: Row }).result;
+    expect(result).toEqual({
+      issue: 7,
+      url: `https://github.com/${w.cfg.repo}/issues/7`,
+      priority: 30,
+      queued: true,
+      held: "the queue's store did not answer",
+    });
+    const { text: _text, ...choices } = chosen;
+    expect(w.held()).toMatchObject([{ kind: "prompt.enqueue", args: { issue: 7, text: TEXT, at: AT, ...choices } }]);
+    expect(w.queue.tasks).toEqual([]);
+    await Promise.all(w.later);
+  });
+
+  // A reply on a prompt whose work is finished: the native broker files
+  // a fresh triage task over completed triage (#16349), and so does this
+  // side, by itself. The oracle is the shared verb on the same state.
+  test("a reply on a prompt whose task is done files a fresh task here, linked to the one before", async () => {
+    const w = await setup();
+    await w.send();
+    w.queue.tasks[0].status = "done";
+    w.queue.tasks[0].completed_at = "2026-11-24T11:59:00Z";
+    const reply = await w.act("ask.reply", { issue: 7, text: "One more thing." });
+    expect(((await reply.json()) as { result: Row }).result).toEqual({ issue: 7, queued: true });
+    expect(w.held()).toEqual([]);
+    expect(w.queue.tasks.map((row) => [row.id, row.status])).toEqual([
+      [1, "done"],
+      [2, "queued"],
+    ]);
+    expect(JSON.parse(w.queue.tasks[1].progress).revived_from).toMatchObject({ task_id: 1, status: "done" });
+    expect(w.queue.events.map((event) => [event.task_id, event.kind])).toEqual([
+      [1, "enqueued"],
+      [2, "task_revived"],
+      [1, "revived_by"],
+      [2, "enqueued"],
+    ]);
+    await Promise.all(w.later);
+  });
+
+  // A bug or a note from the app: its issue and its task, both here.
+  // Before, its task always waited for a machine.
+  test("intake files its triage task here, with nothing held", async () => {
+    const w = await setup();
+    const response = await w.act("intake.send", { kind: "bug", text: "the badge is off by one" });
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as { result: Row }).result).toMatchObject({ issue: 7, queued: true });
+    expect(w.held()).toEqual([]);
+    expect(w.queue.tasks.map((row) => [row.status, row.dedupe_key])).toEqual([
+      ["queued", `repo-health:v1:triage:${w.cfg.repo}:issue:7`],
+    ]);
+    await Promise.all(w.later);
+  });
+
+  test("with the store not answering, intake's task is held for a machine as before", async () => {
+    const down = await setup();
+    down.queue.failure = "transport";
+    const response = await down.act("intake.send", { kind: "bug", text: "the badge is off by one" });
+    expect(response.status).toBe(200);
+    expect(down.held()).toMatchObject([{ kind: "triage.enqueue", args: { issue: 7 } }]);
+    expect(down.held()).toHaveLength(1);
+    expect(down.queue.tasks).toEqual([]);
+    await Promise.all(down.later);
+  });
+});
+
 describe("Edge task cancel and unblock door (#13490)", () => {
   const cancel = { task: 1, reason: "owner stopped it" };
   const cancelRequest = { task_id: 1, worker: "pm-console", reason: "owner stopped it" };
@@ -482,7 +687,7 @@ describe("Edge task cancel and unblock door (#13490)", () => {
     expect(await response.json()).toEqual({ ok: true, result: { task: 1, action: "cancel" } });
     expect(w.queue.tasks).toHaveLength(1);
     expect(w.queue.tasks[0]).toMatchObject({ status: "cancelled", worker_id: null, lease_until: null });
-    expect(normalize(w.queue.tasks)).toEqual(await oracle.allTasks());
+    expect(normalize(w.queue.tasks)).toEqual(normalize(await oracle.allTasks()));
     expect(w.queue.events).toEqual(await oracle.allEvents());
     expect(w.queue.events.map((event) => event.kind)).toEqual(["enqueued", "cancelled"]);
     expect(w.queue.transactions).toEqual(["BEGIN IMMEDIATE", "COMMIT"]);
@@ -504,7 +709,7 @@ describe("Edge task cancel and unblock door (#13490)", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ ok: true, result: { task: 1, action: "unblock" } });
     expect(w.queue.tasks[0]).toMatchObject({ status: "queued", blocked_deps: null });
-    expect(normalize(w.queue.tasks)).toEqual(await oracle.allTasks());
+    expect(normalize(w.queue.tasks)).toEqual(normalize(await oracle.allTasks()));
     expect(w.queue.events).toEqual(await oracle.allEvents());
     expect(w.queue.events.map((event) => event.kind)).toEqual(["enqueued", "unblocked"]);
     expect(w.queue.transactions).toEqual(["BEGIN IMMEDIATE", "COMMIT"]);

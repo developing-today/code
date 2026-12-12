@@ -2013,6 +2013,170 @@ pub(crate) fn verb_lane(t: &TursoBackend, req: &Value) -> Value {
     }
 }
 
+/// Reserved `launched_by` markers the claimant's supervision may use
+/// for guarded lane-session recovery (#16066): the old session was
+/// verified deleted while zero-message, verified absent from the
+/// server, or verified error-stopped and deleted — and the task
+/// lease has expired. The recovery branch compare-clears the prior
+/// session id against BOTH the task progress and the lane ledger
+/// before clearing either, records stage `launch_failed`, and
+/// consumes one attempt, so the next fire relaunches the task
+/// through its recorded route. This is the Turso mirror of
+/// pm-stack/opencode-claimant/migration-0027.sql's Postgres branch.
+pub(crate) const RECOVERY_LAUNCHED_BY: [&str; 3] = [
+    "opencode-claimant-recovery:zero-message-deleted",
+    "opencode-claimant-recovery:gone-session",
+    "opencode-claimant-recovery:error-stopped",
+];
+
+fn recovery_reason(launched_by: &str) -> &'static str {
+    match launched_by {
+        "opencode-claimant-recovery:zero-message-deleted" => {
+            "verified zero-message session deleted before recovery"
+        }
+        "opencode-claimant-recovery:error-stopped" => {
+            "verified error-stopped session deleted before recovery"
+        }
+        _ => "bound session verified absent before recovery",
+    }
+}
+
+/// Guarded recovery half of `verb_bind` (#16066). The initial reads
+/// only provide diagnostics; the transaction's task UPDATE rechecks
+/// every guard against BOTH bindings before clearing either. Keep
+/// COMMIT out of the pipeline: Hrana continues after a statement
+/// error, so any error or failed conditional write must roll back.
+fn verb_bind_recovery(
+    t: &TursoBackend,
+    task_id: i64,
+    worker: &str,
+    session_id: &str,
+    launched_by: &str,
+    task: &Value,
+) -> Result<Value, TErr> {
+    if worker != "opencode-claimant" {
+        return Err(
+            "bind_repo_task_lane_session: recovery must be performed by opencode-claimant"
+                .to_string(),
+        );
+    }
+    let Some(ledger) = get_ledger(t, task_id)? else {
+        return Err(format!(
+            "bind_repo_task_lane_session: no lane ledger row for task {task_id}"
+        ));
+    };
+    let now = now_iso();
+    if let Some(lease) = task.get("lease_until").and_then(|v| v.as_str()) {
+        if lease > now.as_str() {
+            return Err(format!(
+                "bind_repo_task_lane_session: recovery for task {task_id} requires an expired lease (lease_until {lease})"
+            ));
+        }
+    }
+    let progress = task.get("progress").cloned().unwrap_or(json!({}));
+    let progress_lane = progress.get("lane").and_then(|v| v.as_str()).unwrap_or("");
+    let progress_session = progress.get("session_id").and_then(|v| v.as_str());
+    let ledger_lane = ledger
+        .get("assigned_lane")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let ledger_session = ledger.get("session_id").and_then(|v| v.as_str());
+    if task.get("status").and_then(|v| v.as_str()) != Some("claimed")
+        || progress_lane != "opencode"
+        || progress_session != Some(session_id)
+        || ledger_lane != "opencode"
+        || ledger_session != Some(session_id)
+    {
+        return Err(format!(
+            "bind_repo_task_lane_session: recovery binding mismatch for task {task_id}"
+        ));
+    }
+    let attempts = task.get("attempts").and_then(|v| v.as_i64()).unwrap_or(0);
+    if let Some(max) = task.get("max_attempts").and_then(|v| v.as_i64()) {
+        if attempts >= max {
+            return Err(format!(
+                "bind_repo_task_lane_session: recovery attempts exhausted for task {task_id}"
+            ));
+        }
+    }
+    let reason = recovery_reason(launched_by);
+    let detail = with_marks(
+        &json!({"session_id": session_id, "reason": reason,
+                "stage": "launch_failed", "via": "bind_repo_task_lane_session_turso"}),
+        task,
+    );
+    // begin_stream takes BEGIN IMMEDIATE and retains the Hrana baton.
+    // Nothing can change either binding between these conditional writes.
+    let tx = t.begin_stream()?;
+    let work = (|| -> Result<Value, TErr> {
+        let results = tx.exec_batch(&[
+            (
+                "UPDATE tasks SET attempts = COALESCE(attempts, 0) + 1, \
+                 progress = json_set(COALESCE(progress, '{}'), \
+                   '$.session_id', NULL, '$.launched_by', NULL, \
+                   '$.stage', 'launch_failed', '$.launch_failed_session_id', ?, \
+                   '$.launch_failed_at', ?, '$.launch_failed_reason', ?), updated_at = ? \
+               WHERE id = ? AND ? = 'opencode-claimant' AND status = 'claimed' \
+                 AND (lease_until IS NULL OR lease_until <= ?) \
+                 AND (max_attempts IS NULL OR COALESCE(attempts, 0) < max_attempts) \
+                 AND json_extract(progress, '$.lane') = 'opencode' \
+                 AND json_extract(progress, '$.session_id') = ? \
+                 AND EXISTS (SELECT 1 FROM repo_task_lane_ledger \
+                   WHERE task_id = tasks.id AND assigned_lane = 'opencode' AND session_id = ?)",
+                vec![
+                    Arg::Text(session_id.to_owned()),
+                    Arg::Text(now.clone()),
+                    Arg::Text(reason.to_owned()),
+                    Arg::Text(now.clone()),
+                    Arg::Int(task_id),
+                    Arg::Text(worker.to_owned()),
+                    Arg::Text(now.clone()),
+                    Arg::Text(session_id.to_owned()),
+                    Arg::Text(session_id.to_owned()),
+                ],
+            ),
+            (
+                "UPDATE repo_task_lane_ledger SET session_id = NULL, updated_at = ? \
+               WHERE changes() = 1 AND task_id = ? \
+                 AND assigned_lane = 'opencode' AND session_id = ?",
+                vec![
+                    Arg::Text(now.clone()),
+                    Arg::Int(task_id),
+                    Arg::Text(session_id.to_owned()),
+                ],
+            ),
+            (
+                "INSERT INTO events (worker_id, task_id, kind, detail, created_at) \
+               SELECT ?, ?, 'lane_session_recovered', ?, ? WHERE changes() = 1",
+                vec![
+                    Arg::Text(worker.to_owned()),
+                    Arg::Int(task_id),
+                    Arg::Text(detail.to_string()),
+                    Arg::Text(now.clone()),
+                ],
+            ),
+        ])?;
+        if results.len() != 3 || results.iter().any(|r| r.affected != 1) {
+            return Err(format!(
+                "bind_repo_task_lane_session: recovery binding, lease or attempts changed for task {task_id}; retry"
+            ));
+        }
+        get_ledger(&tx, task_id)?.ok_or_else(|| {
+            format!("bind_repo_task_lane_session: no lane ledger row for task {task_id}")
+        })
+    })();
+    match work {
+        Ok(row) => {
+            tx.end_stream(true)?;
+            Ok(row)
+        }
+        Err(e) => {
+            let _ = tx.end_stream(false);
+            Err(e)
+        }
+    }
+}
+
 pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
     let worker = req_str(req, "worker").unwrap_or("").to_string();
@@ -2047,6 +2211,13 @@ pub(crate) fn verb_bind(t: &TursoBackend, req: &Value) -> Value {
                 "bind_repo_task_lane_session: task {task_id} does not exist"
             ));
         };
+        // #16066: a reserved recovery marker takes the guarded
+        // compare-and-clear path even though the lease has expired
+        // (that is the point: recovery runs AFTER expiry). The live
+        // guard below still rejects every other expired-lease bind.
+        if RECOVERY_LAUNCHED_BY.contains(&launched_by.as_str()) {
+            return verb_bind_recovery(t, task_id, &worker, &session_id, &launched_by, &task);
+        }
         let now = now_iso();
         let live = task.get("status").and_then(|v| v.as_str()) == Some("claimed")
             && task
@@ -2230,6 +2401,11 @@ pub(crate) fn verb_checkpoint(t: &TursoBackend, req: &Value) -> Value {
 // pending marker) is covered through the rows the verb commits
 // atomically and the broker source pins in queue_broker.rs.
 // ---------------------------------------------------------------------------
+
+#[cfg(test)]
+#[path = "bind_recovery_tests.rs"]
+#[allow(clippy::unwrap_used)]
+mod bind_recovery_tests;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
@@ -2504,8 +2680,8 @@ mod reprioritize_tests {
     fn terminal_tasks_are_refused() {
         let (t, _) = fake_backend();
         for status in ["done", "failed", "cancelled"] {
-            let id = seed_task(&t, status, 90, json!({}), None);
-            let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 20, "worker": "w"}));
+            let id = seed_task(&t, status, 9, json!({}), None);
+            let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 2, "worker": "w"}));
             assert_eq!(out["ok"], false, "{status}: {out}");
             assert!(
                 out["error"].as_str().unwrap_or("").contains("terminal"),
@@ -2515,47 +2691,42 @@ mod reprioritize_tests {
         }
     }
 
-    /// T6b: off-profile targets are refused with the profile error.
-    /// The ratified bands 15/25 are on the profile since #16857 and
-    /// are covered by `ratified_band_targets_round_trip` below.
+    /// T6b: values outside 1..=999 are refused with the profile error.
     #[test]
-    fn off_scale_targets_are_refused() {
+    fn out_of_range_priority_targets_are_refused() {
         let (t, _) = fake_backend();
-        let id = seed_task(&t, "queued", 90, json!({}), None);
-        for bad in [json!(5), json!(99), json!("high")] {
+        let id = seed_task(&t, "queued", 9, json!({}), None);
+        for bad in [json!(0), json!(1000), json!("high")] {
             let out =
                 verb_reprioritize(&t, &json!({"task_id": id, "priority": bad, "worker": "w"}));
             assert_eq!(out["ok"], false, "{bad}: {out}");
             assert!(
-                out["error"]
-                    .as_str()
-                    .unwrap_or("")
-                    .contains("fleet.queue v1 profile"),
+                out["error"].as_str().unwrap_or("").contains("priority"),
                 "{bad}: {out}"
             );
         }
         // The row is untouched by every refusal.
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 90);
+        assert_eq!(row["priority"], 9);
         assert!(events_for(&t, id, "reprioritized").is_empty());
     }
 
-    /// #16857: the ratified bands are settable targets, and the
-    /// sync intent the verb commits projects them faithfully —
-    /// 15 → the `expedite` label, 25 → `next-up`, never
-    /// `priority/high`. The stored row, the packet mirror and the
-    /// outbox label all carry the band the operator asked for.
+    /// #16857: the ratified anchors are settable targets, and the sync
+    /// intent the verb commits projects them faithfully — 15 → `expedite`,
+    /// 25 → `next-up`, never `priority/high`. The stored row, the packet
+    /// mirror and the outbox label all carry the band the operator
+    /// asked for.
     #[test]
     fn ratified_band_targets_round_trip() {
         let (t, _) = fake_backend();
         let id = seed_task(
             &t,
             "queued",
-            40,
-            json!({"priority": 40, "repo": "developing-today/code", "issue": {"number": 7030}}),
+            4,
+            json!({"priority": 4, "repo": "developing-today/code", "issue": {"number": 7030}}),
             None,
         );
-        for (target, label) in [(15, "expedite"), (25, "next-up"), (10, "priority/critical")] {
+        for (target, label) in [(15, "expedite"), (25, "next-up"), (20, "priority/high")] {
             let out = verb_reprioritize(
                 &t,
                 &json!({"task_id": id, "priority": target, "worker": "w"}),
@@ -2584,21 +2755,21 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "queued",
-            90,
+            9,
             json!({"repo": "developing-today/code", "issue": {"number": 1}}),
             None,
         );
         let out = verb_reprioritize(
             &t,
-            &json!({"task_id": id, "priority": 20, "worker": "conductor", "reason": "hot"}),
+            &json!({"task_id": id, "priority": 2, "worker": "conductor", "reason": "hot"}),
         );
         assert_eq!(out["ok"], true, "{out}");
         let evs = events_for(&t, id, "reprioritized");
         assert_eq!(evs.len(), 1, "{evs:?}");
         let detail: Value = serde_json::from_str(evs[0]["detail"].as_str().unwrap()).unwrap();
-        assert_eq!(detail["from"], 90);
-        assert_eq!(detail["to"], 20);
-        assert_eq!(detail["category"], "high");
+        assert_eq!(detail["from"], 9);
+        assert_eq!(detail["to"], 2);
+        assert_eq!(detail["category"], "critical");
         assert_eq!(detail["actor"], "conductor");
         assert_eq!(detail["reason"], "hot");
         assert_eq!(detail["task_id"], id);
@@ -2610,7 +2781,7 @@ mod reprioritize_tests {
     #[test]
     fn claimed_task_changes_priority_only() {
         let (t, _) = fake_backend();
-        let id = seed_task(&t, "claimed", 90, json!({}), Some("holder-1"));
+        let id = seed_task(&t, "claimed", 9, json!({}), Some("holder-1"));
         t.exec(
             "UPDATE tasks SET attempts = 3 WHERE id = ?",
             &[Arg::Int(id)],
@@ -2619,11 +2790,11 @@ mod reprioritize_tests {
         let before = get_task(&t, id).unwrap().unwrap();
         let out = verb_reprioritize(
             &t,
-            &json!({"task_id": id, "priority": 30, "worker": "conductor"}),
+            &json!({"task_id": id, "priority": 3, "worker": "conductor"}),
         );
         assert_eq!(out["ok"], true, "{out}");
         let after = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(after["priority"], 30);
+        assert_eq!(after["priority"], 3);
         for k in ["worker_id", "lease_until", "attempts", "status"] {
             assert_eq!(after[k], before[k], "column {k} moved");
         }
@@ -2637,15 +2808,15 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "queued",
-            90,
-            json!({"priority": 90, "repo": "developing-today/code", "issue": {"number": 2}}),
+            9,
+            json!({"priority": 9, "repo": "developing-today/code", "issue": {"number": 2}}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 40, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 4, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 40);
-        assert_eq!(row["payload"]["priority"], 40);
+        assert_eq!(row["priority"], 4);
+        assert_eq!(row["payload"]["priority"], 4);
         // Claim-guard revalidation: the row priority is on-scale and
         // the packet mirror agrees.
         assert!(crate::validate::PRIORITY_SCALE.contains(&row["priority"].as_i64().unwrap()));
@@ -2653,14 +2824,14 @@ mod reprioritize_tests {
         let bare = seed_task(
             &t,
             "parked",
-            90,
+            9,
             json!({"repo": "developing-today/code"}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 20, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 2, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, bare).unwrap().unwrap();
-        assert_eq!(row["priority"], 20);
+        assert_eq!(row["priority"], 2);
         assert!(row["payload"].get("priority").is_none());
         // Queue-only change notes that no issue is linked.
         let evs = events_for(&t, bare, "reprioritized");
@@ -2674,8 +2845,8 @@ mod reprioritize_tests {
     #[test]
     fn reprioritize_flips_claim_order() {
         let (t, _) = fake_backend();
-        let early = seed_task(&t, "queued", 70, json!({}), None);
-        let late = seed_task(&t, "queued", 90, json!({}), None);
+        let early = seed_task(&t, "queued", 7, json!({}), None);
+        let late = seed_task(&t, "queued", 9, json!({}), None);
         let first_before: Vec<Value> = t
             .query_objs(
                 "SELECT id FROM tasks WHERE status = 'queued' ORDER BY priority ASC, id ASC LIMIT 1",
@@ -2684,7 +2855,7 @@ mod reprioritize_tests {
             )
             .unwrap();
         assert_eq!(first_before[0]["id"], early);
-        let out = verb_reprioritize(&t, &json!({"task_id": late, "priority": 20, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": late, "priority": 2, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let first_after: Vec<Value> = t
             .query_objs(
@@ -2705,16 +2876,16 @@ mod reprioritize_tests {
         let id = seed_task(
             &t,
             "blocked",
-            90,
-            json!({"priority": 90, "repo": "developing-today/code", "issue": {"number": 14100}}),
+            9,
+            json!({"priority": 9, "repo": "developing-today/code", "issue": {"number": 14100}}),
             None,
         );
-        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 10, "worker": "w"}));
+        let out = verb_reprioritize(&t, &json!({"task_id": id, "priority": 1, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         // The row carries the visible pending marker fleet queue show reads.
         // (json_set stores the boolean as 1 — the production readback shape.)
         let row = get_task(&t, id).unwrap().unwrap();
-        assert_eq!(row["priority"], 10);
+        assert_eq!(row["priority"], 1);
         assert!(
             row["progress"]["reprioritize_sync_pending"] == json!(1)
                 || row["progress"]["reprioritize_sync_pending"] == json!(true),
@@ -2733,11 +2904,13 @@ mod reprioritize_tests {
         assert_eq!(rows[0]["repo"], "developing-today/code");
         assert_eq!(rows[0]["issue"], 14100);
         assert_eq!(rows[0]["category"], "critical");
+        // Priority 1 uses its category label; the 15 anchor keeps the
+        // separate expedite label in the dedicated band-projection test.
         assert_eq!(rows[0]["label"], "priority/critical");
         assert_eq!(rows[0]["state"], "pending");
         // Queue-only tasks produce no sync row and no pending marker.
-        let bare = seed_task(&t, "queued", 90, json!({}), None);
-        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 20, "worker": "w"}));
+        let bare = seed_task(&t, "queued", 9, json!({}), None);
+        let out = verb_reprioritize(&t, &json!({"task_id": bare, "priority": 25, "worker": "w"}));
         assert_eq!(out["ok"], true, "{out}");
         let row = get_task(&t, bare).unwrap().unwrap();
         assert!(row["progress"].get("reprioritize_sync_pending").is_none());
@@ -2756,7 +2929,7 @@ mod reprioritize_tests {
     /// Park one claimed task with a caller-supplied ready
     /// condition; returns (task id, park envelope).
     fn park_with_condition(t: &TursoBackend) -> (i64, Value) {
-        let id = seed_task(t, "claimed", 90, json!({}), Some("w"));
+        let id = seed_task(t, "claimed", 9, json!({}), Some("w"));
         let out = verb_park(
             t,
             &json!({
@@ -4998,6 +5171,213 @@ mod task_resolution_tests {
 
     fn row(t: &TursoBackend, id: i64) -> Value {
         get_task(t, id).unwrap().expect("task row")
+    }
+
+    fn triage_packet(number: i64) -> Value {
+        let mut packet = packet(number);
+        packet["dedupe_key"] = json!(format!(
+            "repo-health:v1:triage:developing-today/code:issue:{number}"
+        ));
+        packet["payload"]["kind"] = json!("triage");
+        packet["payload"]["timebox_minutes"] = json!(20);
+        packet
+    }
+
+    fn enqueue_claim_triage(t: &TursoBackend, number: i64) -> i64 {
+        let enq = verb_enqueue(t, &json!({"queue": QUEUE, "packet": triage_packet(number)}));
+        assert_eq!(enq["ok"], true, "{enq}");
+        let id = enq["row"]["id"].as_i64().expect("triage task id");
+        let claimed = verb_claim(
+            t,
+            &json!({
+                "worker": "resolution-worker", "queue": QUEUE, "task_id": id,
+                "lane": "resolution-test", "session_id": "ses_resolution",
+                "model_provider": "anthropic", "model_id": "claude-haiku-5-5",
+                "model_variant": "default"
+            }),
+        );
+        assert_eq!(claimed["ok"], true, "{claimed}");
+        id
+    }
+
+    fn task_count(t: &TursoBackend) -> i64 {
+        t.query_objs("SELECT COUNT(*) AS n FROM tasks", &[], &[])
+            .unwrap()[0]["n"]
+            .as_i64()
+            .expect("task count")
+    }
+
+    fn task_events(t: &TursoBackend, task_id: i64, kind: &str) -> Vec<Value> {
+        t.query_objs(
+            "SELECT id, task_id, kind, detail FROM events WHERE task_id = ? AND kind = ? ORDER BY id",
+            &[Arg::Int(task_id), Arg::Text(kind.to_string())],
+            &[],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn triage_completion_follow_on_routes_to_cross_queue_identity_holder_10627() {
+        // Oracle: the task count is unchanged and the completion
+        // identifies the existing live holder for the same
+        // (repo, issue, kind-family) identity.
+        let (t, _) = fake_backend();
+        let issue = 17627;
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:deadbeef"
+        ));
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": fix}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(
+            complete["work_identity_collision"]["task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(
+            complete["work_identity_collision"]["identity"],
+            json!(format!("developing-today/code#{issue}:fix")),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+        let routed = task_events(&t, triage_id, "triage_follow_on_collision");
+        assert_eq!(routed.len(), 1, "{routed:?}");
+        let detail: Value = serde_json::from_str(routed[0]["detail"].as_str().unwrap()).unwrap();
+        assert_eq!(detail["follow_on_task_id"], json!(holder_id));
+    }
+
+    #[test]
+    fn triage_completion_follow_on_matches_same_queue_dispatch_suffixed_key_20632() {
+        // #20632 oracle (the #13879 pattern): the live work for the
+        // issue sits in the SAME queue under a dispatch-suffixed
+        // dedupe key, so the base-key follow-on must route to it
+        // instead of inserting a duplicate follow-on row.
+        let (t, _) = fake_backend();
+        let issue = 27632;
+        let mut fix = packet(issue);
+        fix["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        let holder = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": fix}));
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        assert_eq!(
+            complete["follow_on_task_id"],
+            json!(holder_id),
+            "{complete}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+        assert_eq!(row(&t, holder_id)["status"], "queued");
+    }
+
+    #[test]
+    fn enqueue_base_key_filing_absorbed_by_dispatch_key_holder_20667() {
+        // #20667 oracle (follow-on to #20632): a live task holds the
+        // work under a dispatch-suffixed dedupe key and its packet
+        // yields no work identity (the documented dedupe exemption —
+        // dispatcher-shaped packets likewise yield none). A base-key
+        // filing of the same work must be absorbed by that holder at
+        // ENQUEUE time: no duplicate row, and the envelope names the
+        // key-variant match.
+        let (t, _) = fake_backend();
+        let issue = 20667;
+        let mut dispatch = packet(issue);
+        dispatch["dedupe_key"] = json!(format!(
+            "repo-health:v1:fix:developing-today/code:issue:{issue}:dispatch:13879c01"
+        ));
+        dispatch["payload"]["dedupe_exempt"] = json!(true);
+        let holder = verb_enqueue(
+            &t,
+            &json!({"queue": "repo-health-opencode-pilot", "packet": dispatch}),
+        );
+        assert_eq!(holder["ok"], true, "{holder}");
+        let holder_id = holder["row"]["id"].as_i64().expect("holder id");
+        let before = task_count(&t);
+
+        let filing = verb_enqueue(&t, &json!({"queue": QUEUE, "packet": packet(issue)}));
+        assert_eq!(filing["ok"], true, "{filing}");
+        assert_eq!(filing["row"]["id"], json!(holder_id), "{filing}");
+        assert_eq!(
+            filing["dedupe_match"]["rule"],
+            json!("dedupe_key_dispatch_variant"),
+            "{filing}"
+        );
+        assert_eq!(task_count(&t), before, "no duplicate row was inserted");
+    }
+
+    #[test]
+    fn triage_completion_follow_on_creates_row_without_identity_holder_10627() {
+        // Oracle: without a live holder, completion increases the
+        // task count by one and links the new small_fix row.
+        let (t, _) = fake_backend();
+        let issue = 17628;
+        let triage_id = enqueue_claim_triage(&t, issue);
+        let before = task_count(&t);
+
+        let complete = verb_complete(
+            &t,
+            &json!({
+                "task_id": triage_id, "worker": "resolution-worker",
+                "result": {"triage_outcome": "follow_on"}
+            }),
+        );
+
+        assert_eq!(complete["ok"], true, "{complete}");
+        let follow_on_id = complete["follow_on_task_id"]
+            .as_i64()
+            .expect("follow-on id");
+        assert_eq!(task_count(&t), before + 1, "one follow-on row was inserted");
+        let follow_on = row(&t, follow_on_id);
+        assert_eq!(follow_on["queue"], QUEUE);
+        assert_eq!(follow_on["status"], "queued");
+        assert_eq!(follow_on["payload"]["kind"], "small_fix");
+        assert_eq!(
+            follow_on["payload"]["triage_follow_on"]["from_task"],
+            json!(triage_id)
+        );
+        assert!(
+            complete.get("work_identity_collision").is_none(),
+            "{complete}"
+        );
+        assert_eq!(task_events(&t, follow_on_id, "enqueued").len(), 1);
+        assert_eq!(
+            task_events(&t, triage_id, "triage_follow_on_enqueued").len(),
+            1
+        );
     }
 
     #[test]

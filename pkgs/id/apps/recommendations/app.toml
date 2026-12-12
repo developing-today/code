@@ -1,0 +1,21 @@
+[app]
+id = "recommendations"
+name = "Recommendations"
+version = "0.1.0"
+description = "Provenance-tracked recommendations and merged sidebar feed with strict read-authority filtering, opt-out control, and search-history privacy isolation."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/recommendations"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/recommendations-web.wasm"
+purity = "pure"
+permissions = []

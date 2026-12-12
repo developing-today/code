@@ -391,7 +391,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
     //    is confirmed secret-bearing regardless of label claims.
     if !ctx.detector_hits.is_empty() {
         return finish(
-            Sensitivity::SecretBearing,
+            Sensitivity::Sensitive,
             None,
             DecisionOutcome::ConfirmedSecret,
             None,
@@ -418,7 +418,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
         || label_sens.is_some_and(|s| Sensitivity::from_published_name(s).is_none())
     {
         return finish(
-            Sensitivity::SecretBearing,
+            Sensitivity::Sensitive,
             None,
             DecisionOutcome::Unresolved,
             Some(REASON_CONTRADICTORY),
@@ -442,7 +442,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
             .any(|t| t == "personal-life" || t == "personal_life");
     if personal_life {
         return finish(
-            Sensitivity::SecretBearing,
+            Sensitivity::Sensitive,
             Some(ClassificationDisposition::ExcludedPersonalLife),
             DecisionOutcome::ExcludedPersonalLife,
             None,
@@ -465,7 +465,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
             .is_some_and(|c| !c.eq_ignore_ascii_case("high"));
         if weak {
             return finish(
-                Sensitivity::SecretBearing,
+                Sensitivity::Sensitive,
                 None,
                 DecisionOutcome::Unresolved,
                 Some(REASON_WEAK_EVIDENCE),
@@ -487,7 +487,7 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
         // 5. No classification evidence at all: the locked
         //    default stands, with the reason on record.
         return finish(
-            Sensitivity::SecretBearing,
+            Sensitivity::Sensitive,
             None,
             DecisionOutcome::Unresolved,
             Some(REASON_NO_CONTEXT),
@@ -495,8 +495,8 @@ pub fn decide(ctx: &CandidateContext) -> Decision {
             Vec::new(),
         );
     };
-    if proposed == Sensitivity::Shareable {
-        proposed = Sensitivity::Personal;
+    if proposed == Sensitivity::Public {
+        proposed = Sensitivity::Internal;
         evidence.push("cap:shareable_requires_per_embed_review".to_string());
     }
     evidence.extend(ctx.associations.iter().cloned());
@@ -1556,7 +1556,7 @@ pub fn review_schema_change(
                         } else {
                             proposals.push(RecordProposal {
                                 action: "change".to_string(),
-                                proposed_sensitivity: Sensitivity::SecretBearing
+                                proposed_sensitivity: Sensitivity::Sensitive
                                     .name()
                                     .to_string(),
                                 lowering: false,

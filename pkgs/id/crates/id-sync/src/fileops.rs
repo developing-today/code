@@ -160,6 +160,10 @@ pub struct FileOps<'a> {
 /// sharing the store would need store-level compare-and-set instead.
 static ARCHIVE_CLAIM_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+// Serialize hash-bound replacement commits, including their archive metadata.
+// This is separate from archive-name allocation (which commits also use).
+static REPLACEMENT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The archive tag for `name` at `ts`, bumped past any archive tag that
 /// already exists: `{name}.archive.{ts}`, then `{name}.archive.{ts + 1}`,
 /// and so on until the name is free.
@@ -431,6 +435,51 @@ impl<'a> FileOps<'a> {
         Ok(())
     }
 
+    /// Install exactly `hash`, preserving different existing content as an archive.
+    ///
+    /// There is no temporary user name to collide with, resolve, or delete.
+    /// Verify bytes before any mutation and serialize replacement commits so
+    /// concurrent transfers preserve each other's installed content in archives.
+    pub async fn put_replacing(&self, name: &str, hash: Hash) -> Result<(), FileOpError> {
+        Self::validate_name(name)?;
+        if !self.blob_present(hash).await? {
+            return Err(FileOpError::BlobMissing(hash));
+        }
+        let _guard = REPLACEMENT_LOCK.lock().await;
+        if self
+            .store
+            .tags()
+            .get(name)
+            .await
+            .map_err(anyhow::Error::from)?
+            .is_some_and(|existing| existing.hash == hash)
+        {
+            return Ok(());
+        }
+        let archived = self.archive_existing(name, now_unix()).await?;
+        self.store
+            .tags()
+            .set(name, hash)
+            .await
+            .map_err(anyhow::Error::from)?;
+        self.stamp(name, true).await;
+        if let Some(archive) = archived
+            && let Err(e) = self
+                .tags
+                .set_tag(
+                    &self.tags.global,
+                    name.as_bytes(),
+                    b"archive.replace",
+                    Some(archive.as_bytes()),
+                    b"",
+                )
+                .await
+        {
+            tracing::warn!("failed to set archive.replace tag on {name}: {e:#}");
+        }
+        Ok(())
+    }
+
     /// Record `created` (if absent or `reset_created`), `modified`, and identity tags.
     ///
     /// Metadata bookkeeping failures are logged, not fatal: the name already
@@ -622,7 +671,10 @@ impl<'a> FileOps<'a> {
     ///
     /// A file already at `to` is archived first. Metadata is duplicated, the
     /// identity tags are refreshed, and the copy gets its own `created` and
-    /// `modified` timestamps.
+    /// `modified` timestamps. Required metadata write failures are returned.
+    /// This operation is not atomic: if a write fails after the destination
+    /// binding or replacement archive has been written, those earlier writes
+    /// remain and the destination may be partial.
     pub async fn copy(&self, from: &str, to: &str) -> Result<CopyOutcome, FileOpError> {
         let to = Self::validate_target(from, to)?;
         let hash = self
@@ -643,8 +695,11 @@ impl<'a> FileOps<'a> {
             .map_err(anyhow::Error::from)?;
 
         let ns = &self.tags.global;
-        if let Err(e) = self
-            .tags
+        // #21713 contract: propagate. A tag-copy, identity-refresh,
+        // or archive.replace failure is an error the caller sees,
+        // never a warn-only clean `Ok` with partial tags.
+        injected_tag_copy_failure()?;
+        self.tags
             .copy_all_tags_except(
                 ns,
                 from.as_bytes(),
@@ -652,16 +707,14 @@ impl<'a> FileOps<'a> {
                 &[b"archive.rename", b"archive.replace", b"archive.owner"],
             )
             .await
-        {
-            tracing::warn!("failed to copy tags {from} -> {to}: {e:#}");
-        }
-        if let Err(e) = self.tags.refresh_identity_tags(ns, to.as_bytes()).await {
-            tracing::warn!("failed to refresh identity tags for {to}: {e:#}");
-        }
+            .with_context(|| format!("failed to copy tags {from} -> {to}"))?;
+        self.tags
+            .refresh_identity_tags(ns, to.as_bytes())
+            .await
+            .with_context(|| format!("failed to refresh identity tags for {to}"))?;
         self.stamp(&to, true).await;
-        if let Some(archive_name) = &archived_replaced
-            && let Err(e) = self
-                .tags
+        if let Some(archive_name) = &archived_replaced {
+            self.tags
                 .set_tag(
                     ns,
                     to.as_bytes(),
@@ -670,8 +723,7 @@ impl<'a> FileOps<'a> {
                     b"",
                 )
                 .await
-        {
-            tracing::warn!("failed to set archive.replace tag on {to}: {e:#}");
+                .with_context(|| format!("failed to set archive.replace tag on {to}"))?;
         }
 
         Ok(CopyOutcome {
@@ -824,6 +876,7 @@ enum OwnerRead {
 #[cfg(test)]
 thread_local! {
     static FAIL_OWNER_READS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FAIL_TAG_COPY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -836,6 +889,19 @@ fn injected_owner_read_failure() -> Result<()> {
 
 #[cfg(not(test))]
 fn injected_owner_read_failure() -> Result<()> {
+    Ok(())
+}
+
+#[cfg(test)]
+fn injected_tag_copy_failure() -> Result<()> {
+    if FAIL_TAG_COPY.with(std::cell::Cell::get) {
+        anyhow::bail!("injected tag-copy failure");
+    }
+    Ok(())
+}
+
+#[cfg(not(test))]
+fn injected_tag_copy_failure() -> Result<()> {
     Ok(())
 }
 
@@ -1027,6 +1093,21 @@ mod archive_owner_read_tests {
         FAIL_OWNER_READS.with(|fail| fail.set(false));
         result.unwrap();
         assert_eq!(owner_values(&env.tags, ARCHIVE).await, [] as [Vec<u8>; 0]);
+    }
+
+    #[tokio::test]
+    async fn copy_propagates_tag_copy_failure() {
+        // Oracle (#21713): a failing tag store surfaces as Err,
+        // never a clean Ok with partial tags.
+        let env = env_with_archive_reference().await;
+        FAIL_TAG_COPY.with(|fail| fail.set(true));
+        let result = FileOps::new(&env.store, &env.tags).copy("a", "c").await;
+        FAIL_TAG_COPY.with(|fail| fail.set(false));
+        let err = result.expect_err("tag-copy failure must propagate");
+        assert!(
+            format!("{err:#}").contains("injected tag-copy failure"),
+            "{err:#}"
+        );
     }
 
     #[tokio::test]
@@ -1250,6 +1331,54 @@ mod archive_owner_read_tests {
 
         assert_eq!(outcome.archives_removed, 0);
         assert!(env.store.tags().get(user_file).await.unwrap().is_some());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod copy_tag_failure_tests {
+    use iroh::endpoint::{Endpoint, RelayMode, presets};
+    use iroh_blobs::{Hash, api::Store, store::mem::MemStore};
+    use iroh_docs::{AuthorId, protocol::Docs};
+    use iroh_gossip::net::Gossip;
+
+    use super::{FileOpError, FileOps};
+    use id_store::tags::TagStore;
+
+    #[tokio::test]
+    async fn copy_returns_error_when_tag_store_rejects_copied_metadata() {
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: Store = MemStore::new().into();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::memory()
+            .spawn(endpoint.clone(), store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let mut tags =
+            TagStore::init_in(&docs, "fileops-copy-failure-test", dir.path().join("meta"))
+                .await
+                .unwrap();
+        store.tags().set("from", Hash::from([1; 32])).await.unwrap();
+        tags.set_tag(&tags.global, b"from", b"label", Some(b"source"), b"")
+            .await
+            .unwrap();
+
+        // An author absent from the Docs store makes the real TagStore write
+        // fail deterministically while leaving reads of the seeded source tag
+        // available. The concrete TagStore has no per-operation write-failure
+        // hook, so this covers tag-copy failure; identity refresh and
+        // archive.replace use the same `?` propagation in `FileOps::copy`.
+        tags.author = AuthorId::from(&[0xff; 32]);
+        let result = FileOps::new(&store, &tags).copy("from", "to").await;
+
+        assert!(matches!(result, Err(FileOpError::Store(_))));
+        assert!(store.tags().get("to").await.unwrap().is_some());
+        endpoint.close().await;
     }
 }
 

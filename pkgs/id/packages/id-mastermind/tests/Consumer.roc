@@ -1,0 +1,26 @@
+import puzzle.Mastermind
+
+Consumer := {}.{}
+
+expect match Mastermind.start([1, 2, 3, 4]) {
+    Err(_) => Bool.False
+    Ok(host) => match Mastermind.reveal(host) {
+        Err(Mastermind.Failure.RevealTooEarly) => match Mastermind.guess_text(host, "1111") {
+            Err(_) => Bool.False
+            Ok(one) => {
+                public : Mastermind.View
+                public = Mastermind.observe(one)
+                early = Mastermind.show(public) == "Playing | Remaining 9\n1111: exact 1, misplaced 0"
+                match Mastermind.guess_text(one, "1234") {
+                    Err(_) => Bool.False
+                    Ok(done) => match Mastermind.reveal(done) {
+                        Err(_) => Bool.False
+                        Ok(solution) => early and solution == [1, 2, 3, 4] and
+                            Str.starts_with(Mastermind.show(Mastermind.observe(done)), "Won | Remaining 8")
+                    }
+                }
+            }
+        }
+        _ => Bool.False
+    }
+}

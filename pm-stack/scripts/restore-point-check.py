@@ -4,9 +4,15 @@
 Oracle: host-health normalization in pm-stack/aggregator/src/host-health.ts
 requires a complete generation, archive identity, and verified local/R2/Drive
 copies. The cutover policy additionally bounds age to 36 hours by default.
+
+Argument contract (#3352): --record FILE [--max-age-hours POSITIVE_INT]
+[--archive FILE], no positionals or abbreviations. Parse before I/O. Optional
+--archive binds the selected bytes to the same parsed record's SHA-256.
+No writes, network, or subprocesses. Exit 0 verified, 1 refused, 2 usage.
 """
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -17,6 +23,7 @@ from pathlib import Path
 def parse_args(argv):
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--record", required=True)
+    parser.add_argument("--archive", type=Path)
     parser.add_argument("--max-age-hours", type=int, default=36)
     args = parser.parse_args(argv)
     if args.max_age_hours <= 0:
@@ -24,12 +31,23 @@ def parse_args(argv):
     return args
 
 
-def check_record(path: Path, max_age_hours: int, now: datetime) -> str:
+def check_record(path: Path, max_age_hours: int, now: datetime, archive=None) -> str:
     try:
         record = json.loads(path.read_text())
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError("record is unreadable or invalid JSON") from exc
-    return check_record_data(record, max_age_hours, now)
+    finished = check_record_data(record, max_age_hours, now)
+    if archive is not None:
+        digest = hashlib.sha256()
+        try:
+            with Path(archive).open("rb") as source:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    digest.update(block)
+        except OSError as exc:
+            raise ValueError("archive is unreadable") from exc
+        if digest.hexdigest() != record["archiveSha256"].lower():
+            raise ValueError("archive SHA-256 does not match verified record")
+    return finished
 
 
 def check_record_data(record, max_age_hours: int, now: datetime) -> str:
@@ -69,7 +87,10 @@ def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     try:
         finished = check_record(
-            Path(args.record), args.max_age_hours, datetime.now(timezone.utc)
+            Path(args.record),
+            args.max_age_hours,
+            datetime.now(timezone.utc),
+            args.archive,
         )
     except ValueError as exc:
         print(f"restore-point-check: unavailable restore point: {exc}", file=sys.stderr)

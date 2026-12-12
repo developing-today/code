@@ -1,0 +1,10 @@
+# Railway
+
+- **Org:** Railway Corporation
+- **Group:** app-platforms
+- **What it is:** A platform-as-a-service that builds and deploys apps, services, and databases straight from a Git repo, Docker image, or template, with per-second usage billing instead of fixed instance sizes. It also includes an AI agent (billed at pass-through model cost) for diagnosing and changing deployments.
+- **Offerings:** Free $0/mo; Hobby $5/mo; Pro $20/mo per workspace (not per seat); Enterprise custom. The plan fee is a minimum that counts as usage credit (Hobby includes $5 of usage, Pro $20). Usage above that is metered: RAM $10/GB/month, CPU $20/vCPU/month, volume storage $0.15/GB/month, network egress $0.05/GB. Hobby allows up to 48 vCPU / 48 GB RAM per service and 5 GB volumes; Pro raises this to 1,000 vCPU / 1 TB RAM and 1 TB volumes.
+- **Free / trial / eval:** Verified on Railway's pricing docs: a permanent Free plan at $0/month with $1 of usage credit per month and no credit card required (small limits: services can sleep when idle, ~1 vCPU / 0.5 GB RAM per service). New accounts also get a 30-day trial; Railway's plans documentation puts the trial grant at a one-time $5 credit, after which the account reverts to the Free plan.
+- **Value today:** High — for solo developers and small production services it is one of the best-value PaaS options going: a $5/month floor that is fully credited against usage, per-workspace (not per-seat) Pro pricing, and very high per-service ceilings. Value drops at sustained scale, where the per-vCPU/RAM rates cost more than a plain VPS or Fly.io-style instances you manage yourself. Best for side projects, APIs, bots, and small apps that need to be always on without ops work.
+- **Watch / caveats:** The plan fee is a floor, not a cap — a busy service bills above it, so set usage alerts. The Free plan's $1/month credit runs out fast and free services sleep. Included usage does not roll over month to month. Railway disclosed a security incident in October 2026 (per third-party coverage) and advised rotating stored environment variables and API keys.
+- **Sources:** https://docs.railway.com/pricing

@@ -60,6 +60,17 @@ beforeAll(async () => {
   };
   const feedFile = join(dir, "fleet-feed.json");
   await writeFile(feedFile, JSON.stringify(feed));
+  // #17579: in live mode the server also starts the pm-core schedulers
+  // (#8570), whose fleet-feed job runs once at boot and publishes a
+  // FRESH feed to FLEET_FEED_OUT — pinned to cfg.feedFile, i.e. this
+  // fixture. Unpaused, the collector overwrites the 2h-old fixture
+  // within the boot window, the registry facet's age (derived from the
+  // loaded feed) collapses to ~0, and watchdog:registry never breaches
+  // — the exact first-response contract this test exists to assert.
+  // The pause file beside the feed is the collector's designed
+  // operator seam (createPmCoreJobs: <feed dir>/fleet-feed.pause);
+  // pausing it keeps the fixture the only feed this process serves.
+  await writeFile(join(dir, "fleet-feed.pause"), "watchdog-priming fixture: collector paused\n");
   const port = 5100 + Math.floor(Math.random() * 800);
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
@@ -67,6 +78,7 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
+      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "live",
       PM_AGG_FEED_FILE: feedFile,
       PM_AGG_REGISTRY_FILE: join(dir, "registry.json"),

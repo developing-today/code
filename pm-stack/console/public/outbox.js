@@ -120,6 +120,9 @@
    * the same thing has not been taken yet. */
   const BEHIND_NOTE = "It goes after an earlier one about the same thing, which has not been taken yet.";
 
+  /** How soon, as said of a kept prompt (ask-options.js URGENCIES). */
+  const WHEN = { today: "today", week: "this week", later: "whenever" };
+
   const short = (text, n = 60) => {
     const t = String(text ?? "")
       .replace(/\s+/g, " ")
@@ -137,9 +140,15 @@
     const a = args ?? {};
     const quoted = (text) => (short(text) ? `: “${short(text)}”` : "");
     switch (kind) {
-      case "ask.send":
-        // A question and a standing instruction are said as what they are.
-        return `${a.intent === "question" ? "Question" : a.intent === "directive" ? "Standing instruction" : "Prompt"}${quoted(a.text)}`;
+      case "ask.send": {
+        // A question and a standing instruction are said as what they are,
+        // and his choices where they are not the top of the queue.
+        const what = a.intent === "question" ? "Question" : a.intent === "directive" ? "Standing instruction" : "Prompt";
+        const how = [WHEN[a.urgency], a.importance ? `${a.importance} importance` : "", a.due ? `by ${a.due}` : ""]
+          .filter(Boolean)
+          .join(", ");
+        return `${what}${how ? ` (${how})` : ""}${quoted(a.text)}`;
+      }
       case "ask.reply":
         return `Reply on #${a.issue}${quoted(a.text)}`;
       case "ask.close":

@@ -27,9 +27,12 @@ runtime-detection layer is
   and execution-mode labels for online, hybrid and physical work.
 - Thirteen detailed tasks,
   [#1094](https://github.com/developing-today/code/issues/1094)
-  through
+  (closed) through
   [#1106](https://github.com/developing-today/code/issues/1106),
-  under epics 1–3.
+  under epics 1–3 — see
+  [Issue map and dependency graph](../roadmap/issue-map.md) for the
+  complete live enumeration and native dependency chains across
+  `#1094–#1106` and `#1810–#1817`.
 - A dashboard visualisation
   ([#1108](https://github.com/developing-today/code/issues/1108))
   is closed.
@@ -38,21 +41,29 @@ runtime-detection layer is
   as code issues in the #1810–#1815 range and elsewhere.
 - Physical bring-up parent:
   [#6066](https://github.com/developing-today/code/issues/6066) —
-  racking, Dell switches ×3, edge routing and mesh Wi-Fi,
-  interconnect, cluster bring-up.
+  racking, Dell switches ×3 (`#6073–#6075`), edge routing (`#6067`)
+  and mesh Wi-Fi (`#6068`), cluster interconnect
+  ([#6077](https://github.com/developing-today/code/issues/6077),
+  native-blocked on `#6073–#6075` and prose-gating `#1086`/`#1087`),
+  and cluster bring-up.
 - A fleet-drafted integration design, `doc/living/lab-integration.md`
   (P9), is a **draft awaiting Drew's ratification**
   ([#8873](https://github.com/developing-today/code/issues/8873),
   open). Nothing in it is decided until he ratifies it, and this
   book cites it only as a draft.
 
-The twelve epics, by subject: #1080 hardware inventory and
-first-node selection · #1081 firmware/BIOS/BMC audit · #1083
-basement power and space · #1084 network fabric · #1085 storage
-assembly · #1086 TALM and Talos bootstrap · #1087 Cozystack
-platform · #1088 platform services · #1090 observability, backup
-and recovery · #1091 cloud extension · #1092 first workload ·
-#1093 the ESP32 wing (see [ESP32](../microcontrollers/esp32.md)).
+The twelve original cluster epics (11 open, 1 closed as of
+`2026-11-30`), by subject: #1080 hardware inventory and first-node
+selection · #1081 firmware/BIOS/BMC audit · #1083 basement power
+and space · #1084 network fabric (**closed `2026-11-10` via PR
+`#7763`**, online addressing/egress plan in
+`doc/network-topology.md`; physical cabling and NIC/switch
+verification continue under `#1080`/`#1097`, with a stale closed
+`blockedBy` edge still on `#1086`) · #1085 storage assembly · #1086
+TALM and Talos bootstrap · #1087 Cozystack platform · #1088
+platform services · #1090 observability, backup and recovery ·
+#1091 cloud extension · #1092 first workload · #1093 the ESP32 wing
+(see [ESP32](../microcontrollers/esp32.md)).
 
 ## Hard rules
 
@@ -137,37 +148,55 @@ CNPG Postgres plus RustFS provide data services.
   and quorum / tie-breaker witness nodes for LINSTOR/DRBD
   split-brain decisions in layouts with only two (or four)
   storage nodes — a Raspberry Pi is the named alternative for the
-  witness role. The SBC question was taken up as
-  [#6078](https://github.com/developing-today/code/issues/6078),
-  which is closed; its body acceptance checkboxes stand unchecked
-  and the census did not extract a verdict from its comments, so
-  the per-role verdict is a gap (gap 8), not a claim in this book.
+  witness role. The SBC question was closed as
+  [#6078](https://github.com/developing-today/code/issues/6078)
+  (`2026-11-08`, `already_solved`); its closing research comments
+  (`6691571266`, `6691880405`, `6719063761`) — checked against the
+  recorded `WRX80E-SAGE` / Threadripper PRO `5995WX` (`~145 W`
+  idle) baseline — conclude: **keep Pis for quorum witness** (Pi 4
+  or 3B+ preferred over Pi 5 for lowest idle draw); **wash between
+  Pi 5 and Intel N100 for lightweight web serving** (retire Pi 3
+  and older); **keep Pi 5s for the ID free sandbox tier** (retire
+  Pi 2/3); and **retire phones and the Fire HD 8** from lab
+  compute. Six physical-session measurements remain open residue —
+  see Gap 8 in
+  [Gaps and open questions](../plans/gaps-and-open-questions.md).
 - **Cloud extension.** Alongside the cluster, an OCI always-free
   maximisation was planned in detail (epic
-  [#1091](https://github.com/developing-today/code/issues/1091);
-  child [#4904](https://github.com/developing-today/code/issues/4904)
-  still open). But the memory of record states plainly that
-  Oracle/OCI is not a backend — stood down 2026-10-31. The
-  epic and child issues remain open on GitHub. This book records
-  both facts and flags the pair as **unreconciled**, in
+  [#1091](https://github.com/developing-today/code/issues/1091),
+  `status/triaged`; child
+  [#4904](https://github.com/developing-today/code/issues/4904),
+  `status/blocked`, `user/escalated`, Oracle support refs
+  `CPCOE-29381` / `261024-000583` / `261026-001280`). Yet the
+  memory of record states plainly that Oracle/OCI is not a backend
+  — stood down `2026-10-31`. Verified live `2026-11-30`, both
+  `#1091` and `#4904` remain open on GitHub. This book records both
+  facts and flags the pair as **unreconciled** awaiting Drew's
+  `user/review` ruling alongside `#5030`, in
   [Gaps and open questions](../plans/gaps-and-open-questions.md) —
   it does not resolve the contradiction by picking a side.
 - **Egress.** The egress strategy for the 2 Gbps home fiber is
   [#5030](https://github.com/developing-today/code/issues/5030)
-  (open, design), with enforcement implementation
+  (open, design, `user/review` after PR `#8399` merged), with
+  measured egress budgets and alerting on
+  [#5203](https://github.com/developing-today/code/issues/5203)
+  (open, `status/blocked` on `#1097` and prose-gated by `#5030`;
+  label corrected live `2026-11-30T09:20Z`) and enforcement
+  implementation
   [#8408](https://github.com/developing-today/code/issues/8408)
-  (open). Direction of record: tunnel or shunt bulk traffic to
-  cheap-or-free-egress services, compress aggressively, and only
-  cross the home link with what must. Falco's unexpected-egress
-  watching is the planned detection side of this strategy — see
+  (open, `status/blocked` on `#5030` and `#5203`). Direction of
+  record: tunnel or shunt bulk traffic to cheap-or-free-egress
+  services, compress aggressively, and only cross the home link
+  with what must. Falco's unexpected-egress watching is the planned
+  detection side of this strategy — see
   [Security: Falco runtime detection](../platform/security-and-falco.md).
   (Budget figures from the record are cost material and are not
   reproduced in this book.)
 - **boats.dev**, a container-hosting service with a free tier —
   not one of the project's domains, corrected 2026-10-25 — is a
-  research item
+  completed research item
   ([#1815](https://github.com/developing-today/code/issues/1815),
-  open). Researched-only.
+  closed `2026-11-24`). Researched-only.
 
 ## What `pkgs/lab-ops-hub` is not
 

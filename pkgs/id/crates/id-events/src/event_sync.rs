@@ -31,6 +31,7 @@
 //! store grows one.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -40,7 +41,8 @@ use iroh::{Endpoint, EndpointAddr};
 use iroh_base::EndpointId;
 use tokio::sync::Mutex;
 
-use crate::event_store::sync::{ALPN, Outcome};
+use crate::event_store::range::Params;
+use crate::event_store::sync::{ALPN, Outcome, sync_over_shared_with_commit_cut};
 use crate::local_events::LocalEvents;
 use crate::pull_policy::{PullGate, PullPolicy};
 use crate::residency_sync::SyncResidency;
@@ -107,6 +109,8 @@ pub struct EventSyncProtocol {
     /// Residency gate (#5529 step 3): when present, a session is
     /// refused before the range flight unless the gate admits it.
     residency: Option<Arc<SyncResidency>>,
+    /// One-shot fault injection for deterministic client-journal tests.
+    test_cut_after_commit: Option<Arc<AtomicBool>>,
 }
 
 impl std::fmt::Debug for EventSyncProtocol {
@@ -125,6 +129,7 @@ impl EventSyncProtocol {
             events,
             gate: open_gate(),
             residency: None,
+            test_cut_after_commit: None,
         }
     }
 
@@ -136,6 +141,7 @@ impl EventSyncProtocol {
             events,
             gate,
             residency: None,
+            test_cut_after_commit: None,
         }
     }
 
@@ -155,7 +161,19 @@ impl EventSyncProtocol {
             events,
             gate,
             residency: Some(residency),
+            test_cut_after_commit: None,
         }
+    }
+
+    /// Test support: commit one received event, then cut the first session
+    /// before the client can receive clean completion. A later reconnect is
+    /// served normally. The destination must also have an event to send so
+    /// the cut has a deterministic point after the commit.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_test_cut_after_commit(mut self) -> Self {
+        self.test_cut_after_commit = Some(Arc::new(AtomicBool::new(true)));
+        self
     }
 }
 
@@ -181,11 +199,28 @@ impl ProtocolHandler for EventSyncProtocol {
         // The lock is held for the whole session: the store takes `&mut`, and the web
         // layer's saves queue behind a session the way they queue behind each other.
         // Sessions are bounded by SESSION_DEADLINE, so the wait is bounded too.
+        let cut_after_commit = self
+            .test_cut_after_commit
+            .as_ref()
+            .is_some_and(|cut| cut.swap(false, Ordering::SeqCst));
         let mut events = self.events.lock().await;
-        let completed = match events
-            .sync_session(&conn, false, SESSION_DEADLINE, &self.gate)
+        let outcome = if cut_after_commit {
+            let mut store = events.shared_store();
+            sync_over_shared_with_commit_cut(
+                &mut store,
+                &conn,
+                Params::default(),
+                now_ms(),
+                SESSION_DEADLINE,
+                &self.gate,
+            )
             .await
-        {
+        } else {
+            events
+                .sync_session(&conn, false, SESSION_DEADLINE, &self.gate)
+                .await
+        };
+        let completed = match outcome {
             Ok(outcome) => {
                 tracing::debug!(
                     "event sync: session with {peer}: sent {} received {} accepted {} duplicates {} waiting {} refused {}",
@@ -215,6 +250,14 @@ impl ProtocolHandler for EventSyncProtocol {
         }
         Ok(())
     }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 /// Dials `peer` and runs one range-sync session over the shared store, as initiator.

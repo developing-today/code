@@ -289,6 +289,40 @@ describe("dispatch worktree cleanup (#12217)", () => {
     expect(existsSync(record.worktree)).toBe(true);
   });
 
+  test("retains a tree occupied by a session yielded after the first 200 global entries", async () => {
+    const record = await registeredTree();
+    const sessions = async function* () {
+      for (let i = 0; i < 200; i++) yield { id: `ses-other-${i}`, directory: join(tmp, "unrelated") };
+      yield { id: "ses-beyond-first-page", directory: join(record.worktree, "sub") };
+    };
+    const result = await cleanupDispatchWorktree({
+      record,
+      registry,
+      getSession: goneSession,
+      listSessions: async () => sessions(),
+      isOccupied: unoccupied,
+    });
+    expect(result.removed).toBe(false);
+    expect(result.reason).toContain("ses-beyond-first-page");
+    expect(existsSync(record.worktree)).toBe(true);
+  });
+
+  test("removes a clean tree after a complete multi-page scan with no occupant", async () => {
+    const record = await registeredTree();
+    const sessions = async function* () {
+      for (let i = 0; i < 250; i++) yield { id: `ses-other-${i}`, directory: join(tmp, "unrelated") };
+    };
+    const result = await cleanupDispatchWorktree({
+      record,
+      registry,
+      getSession: goneSession,
+      listSessions: async () => sessions(),
+      isOccupied: unoccupied,
+    });
+    expect(result.removed).toBe(true);
+    expect(existsSync(record.worktree)).toBe(false);
+  });
+
   test("a corrupt registry produces one retained sweep outcome without touching sessions", async () => {
     const file = join(tmp, "corrupt-registry", "worktrees.json");
     mkdirSync(join(tmp, "corrupt-registry"), { recursive: true });

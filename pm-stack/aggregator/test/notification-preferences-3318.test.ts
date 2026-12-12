@@ -20,6 +20,7 @@ import {
 } from "../src/notifications.ts";
 import { renderNotificationPreferences } from "../src/render.ts";
 import { manifestRouteFor } from "../src/pages.ts";
+import { handleAlertPreferences } from "../src/server-alert-routes.ts";
 import type { Provenance } from "../src/model.ts";
 
 const ORIGIN = "https://amd-6.example.ts.net";
@@ -255,5 +256,11 @@ describe("the preferences page", () => {
 
   test("the page is reachable in the manifest as a sub-route of /alerts", () => {
     expect(manifestRouteFor("/alerts/preferences")).toBe("/alerts");
+  });
+
+  test("the old aggregator preferences URL redirects to the console's canonical screen", async () => {
+    const response = await handleAlertPreferences("/alerts/preferences", () => PROV);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("https://pm.security.cab/console/#more/notify");
   });
 });

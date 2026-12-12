@@ -4,7 +4,10 @@
 //! (`doc/2026-11-08_decision_id5849_semantic_markup_vocabulary_v1.md`):
 //! the element registry of §4 (thirty-two elements in four groups, plus
 //! the `raw` escape region of §3.1), the binding slots of §8, and the
-//! field/preference constraint sets of §4.3.1/§4.4.1.
+//! field/preference constraint sets of §4.3.1/§4.4.1. Seven wire-format
+//! elements (`code`, `pre`, `divider`, `panel`, `split`, `status-bar`,
+//! `embed-slot`) joined in #21535, so the registry's rendered elements
+//! are the same 39 the `semantic/1` wire format accepts.
 //!
 //! Per #5855 invariant 6 ("tables are data"), a vocabulary change is a
 //! change to this table, never a change to parser or validator code.
@@ -34,8 +37,9 @@ pub struct ElementSpec {
     pub enums: &'static [(&'static str, &'static [&'static str])],
 }
 
-/// The full v1 registry: #5849 §4.1–§4.4 plus `raw` (§3.1), and the
-/// `conditional` block of #5854 §5 (see [`CONDITIONAL`]).
+/// The full registry: #5849 §4.1–§4.4, the seven wire elements of
+/// #21535, `raw` (§3.1), and the `conditional` block of #5854 §5 (see
+/// [`CONDITIONAL`]).
 pub const REGISTRY: &[ElementSpec] = &[
     // §4.1 Document and structure.
     ElementSpec {
@@ -324,6 +328,70 @@ pub const REGISTRY: &[ElementSpec] = &[
         required: &[],
         optional: &[],
         enums: &[],
+    },
+    // #21535 slice 4: the seven elements the `semantic/1` wire format
+    // carried before the source registry did. With them, source and
+    // wire name the same 39 elements; `id-platform-html`'s vocabulary
+    // test keeps the two lists equal. Attributes are the ones `Ui.roc`
+    // emits and `lower_semantic` reads.
+    ElementSpec {
+        name: "code",
+        purpose: "Inline program text",
+        role: "code",
+        required: &[],
+        optional: &[],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "pre",
+        purpose: "Block of preformatted text, whitespace kept",
+        role: "generic (preformatted)",
+        required: &[],
+        optional: &[],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "divider",
+        purpose: "Thematic break between blocks",
+        role: "separator",
+        required: &[],
+        optional: &[],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "panel",
+        purpose: "Titled pane of a layout",
+        role: "region with label",
+        required: &[],
+        optional: &["title"],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "split",
+        purpose: "Panes laid side by side (h) or stacked (v)",
+        role: "group",
+        required: &[],
+        optional: &["dir", "weights"],
+        enums: &[("dir", &["h", "v"])],
+    },
+    ElementSpec {
+        name: "status-bar",
+        purpose: "Status line at the edge of a screen",
+        role: "status (live region)",
+        required: &[],
+        optional: &["title"],
+        enums: &[],
+    },
+    ElementSpec {
+        name: "embed-slot",
+        purpose: "Region an app or WASM module fills, with a text fallback",
+        role: "region with label",
+        required: &["app", "slot"],
+        optional: &["kind", "mode", "src", "caps", "fallback"],
+        enums: &[
+            ("kind", &["wasm", "app"]),
+            ("mode", &["embed", "integrate"]),
+        ],
     },
     // #5854 §5 conditional block (issue #7920 slice 3): the one
     // vocabulary addition after v1. It is not a rendered element —

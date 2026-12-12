@@ -54,7 +54,7 @@ use ed25519_dalek::{Signer, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use redb::{Database, DatabaseError, ReadableDatabase, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 use tokio::sync::{RwLock, oneshot};
 
@@ -453,6 +453,24 @@ impl IdentityStore {
         self.verifying_key.to_bytes()
     }
 
+    /// A stable note-authorization key for a registered web identity.
+    /// Web identities are server-issued opaque IDs, not signing keys;
+    /// domain-separate and hash their 16-byte ID into the 32-byte key
+    /// vocabulary used by note policies and grants.
+    pub fn client_author_key(client_id: &str) -> Option<[u8; 32]> {
+        if client_id.len() != 32 || !client_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut id = [0u8; 16];
+        for (index, byte) in id.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&client_id[index * 2..index * 2 + 2], 16).ok()?;
+        }
+        let mut digest = sha2::Sha256::new();
+        digest.update(b"id-web note author v1\0");
+        digest.update(id);
+        Some(digest.finalize().into())
+    }
+
     /// Signs a changelog entry with this server's key (#14272): the
     /// `session` entry a note session ends with is attributed to the
     /// same key its checkpoints are signed under ([`Self::author_key`]).
@@ -615,6 +633,17 @@ impl IdentityStore {
 // =============================================================================
 // Helper Functions
 // =============================================================================
+
+/// Map a server-authenticated web client ID to its stable note-policy
+/// principal. This pseudoprincipal is not a signing key; it lets note
+/// grants distinguish web identities without treating the server signing
+/// key as the caller's authority.
+pub(crate) fn note_author_key_for_client(client_id: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"id-web:note-principal:v1\0");
+    hasher.update(client_id.as_bytes());
+    hasher.finalize().into()
+}
 
 /// Generate a random client ID (16 hex-encoded random bytes = 32 hex chars).
 fn generate_client_id() -> String {

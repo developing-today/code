@@ -152,7 +152,9 @@ export async function runRetentionReport(
     };
     for (const row of results) {
       if (row.class !== rule.class) continue;
-      if (row.written_at_ms > at - rule.window_ms) continue;
+      // A window of 0 is no window (#9099 §4.2, query-archive): the age
+      // trigger never fires for that class.
+      if (rule.window_ms <= 0 || row.written_at_ms > at - rule.window_ms) continue;
       section.triggers.age.count += 1;
       section.triggers.age.bytes += row.bytes;
       if (row.version > row.newest - rule.keep_newest) {

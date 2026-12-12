@@ -1,0 +1,1 @@
+Correction to the evidence link above: the namespace-lowering review finding is https://github.com/developing-today-forks/opencode/pull/1458#discussion_r4448905959. The separate own-property finding is https://github.com/developing-today-forks/opencode/pull/1458#discussion_r4448878935 and was fixed later by PR #1599.

@@ -1,0 +1,21 @@
+[app]
+id = "sticky-didit"
+name = "Sticky Did-It"
+version = "0.1.0"
+description = "Sticky notes with concurrent-head preservation and Did-It habit/expectation tracker with WriterSet trust evaluation and streaks."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/sticky-didit"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/sticky-didit-web.wasm"
+purity = "impure"
+permissions = ["document.put"]

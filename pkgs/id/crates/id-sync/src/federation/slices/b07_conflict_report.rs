@@ -636,6 +636,17 @@ impl ConflictStore {
         before - self.reports.len()
     }
 
+    /// Drop the named reports outright, whatever their status.
+    /// Returns how many were dropped. The persisted node uses this
+    /// on open to honour the expiry tombstones its index carries:
+    /// replay rebuilds every report the version log implies, and a
+    /// report the node already expired must not come back.
+    pub fn drop_reports(&mut self, ids: &BTreeSet<ReportId>) -> usize {
+        let before = self.reports.len();
+        self.reports.retain(|id, _| !ids.contains(id));
+        before - self.reports.len()
+    }
+
     fn owner(&self, event_id: &EventId) -> Option<ObjectId> {
         self.versions
             .get(event_id)

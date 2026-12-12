@@ -9,6 +9,8 @@
 // be done late is handed back to the state to hold.
 import { SECURITY, sameEntity } from "../../src/http.ts";
 import { ACT_MS } from "./timings.ts";
+import { isKnownPagePath, notFoundDocument, targetPagesDocument, targetRouteForPath } from "./route-manifest.ts";
+import { mayAutoFall, type RouteState } from "./route-state.ts";
 
 export { ACT_MS } from "./timings.ts";
 
@@ -36,6 +38,13 @@ export interface Io {
   /** Work that may finish after the response has gone. */
   later: (work: Promise<unknown>) => void;
   now: () => number;
+  /** Persisted per-surface route state; missing state declares no tier. */
+  routes?: () => Promise<RouteState>;
+  /** The hosted service binding for a target route, when one exists. */
+  hosted?: (request: Request, ms: number) => Promise<Response | null>;
+  /** Keep automatic falls and recoveries visible on /health. */
+  recordReadFailure?: (surface: string, method: string, at: number) => Promise<void>;
+  recordHostedSuccess?: (surface: string) => Promise<void>;
 }
 
 /** How long the host is given: a read, an action (the longest is a 60
@@ -83,6 +92,58 @@ const withHeader = (request: Request, name: string, value: string): Request => {
   return new Request(request, { headers });
 };
 
+/** A client cannot assert Tailscale identity through the public edge. The
+ * laptop trusts these headers only when Serve wrote them on its own path. */
+export function stripTailscaleIdentity(request: Request): Request {
+  const headers = new Headers(request.headers);
+  for (const name of [
+    "Tailscale-User-Login",
+    "Tailscale-User-Name",
+    "Tailscale-User-Profile-Pic",
+    "Tailscale-App-Capabilities",
+  ])
+    headers.delete(name);
+  return new Request(request, { headers });
+}
+
+/** A fixed edge-owned M1 page still honors an explicit tunnel flip. If
+ * the hosted renderer breaks, its read falls visibly and retries the
+ * same path through the tunnel; a later hosted success clears the fall. */
+export async function fixedFrontDoorPage(
+  request: Request,
+  io: Io,
+  surface: string,
+  render: () => Response,
+): Promise<Response> {
+  let declared: RouteState[string] | undefined;
+  try {
+    declared = (await io.routes?.())?.[surface];
+  } catch {
+    // Missing route state cannot declare a tunnel tier; keep the fixed
+    // hosted page reachable until state can be read again.
+  }
+  const fromTunnel = async (): Promise<Response> => {
+    try {
+      return (await io.host(request, PAGE_MS)) ?? unreachablePage();
+    } catch {
+      return unreachablePage();
+    }
+  };
+  if (declared?.tier === "tunnel") return fromTunnel();
+
+  let response: Response;
+  try {
+    response = render();
+  } catch {
+    if (declared?.tier === "hosted" && io.recordReadFailure) {
+      await io.recordReadFailure(surface, request.method, io.now()).catch(() => {});
+    }
+    return declared?.tier === "hosted" ? fromTunnel() : unreachablePage();
+  }
+  if (declared?.degraded && io.recordHostedSuccess) await io.recordHostedSuccess(surface).catch(() => {});
+  return response;
+}
+
 export async function route(request: Request, io: Io): Promise<Response> {
   const url = new URL(request.url);
   const routed = url.hostname === io.publicHost;
@@ -101,8 +162,12 @@ export async function route(request: Request, io: Io): Promise<Response> {
     if (!routed) return new Response("not found", { status: 404, headers: SECURITY });
     return (await io.host(request, PAGE_MS)) ?? unreachablePage();
   }
-  if (url.pathname === "/console/health" && request.method === "GET") {
-    const body = (await (await io.state(request)).json()) as Record<string, unknown>;
+  if ((url.pathname === "/console/health" || url.pathname === "/health") && request.method === "GET") {
+    const stateRequest =
+      url.pathname === "/health"
+        ? new Request(new URL("/console/health", url), { method: request.method, headers: request.headers })
+        : request;
+    const body = (await (await io.state(stateRequest)).json()) as Record<string, unknown>;
     // The hostname it is built for is said too: the host's setup script
     // will not put any other hostname behind this Worker.
     const nowMs = io.now();
@@ -113,6 +178,117 @@ export async function route(request: Request, io: Io): Promise<Response> {
     return new Response(JSON.stringify({ ...body, version: io.version, deployedAt, ageSeconds, host: io.publicHost }), {
       headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...SECURITY },
     });
+  }
+
+  if (routed && url.pathname === "/pages" && (request.method === "GET" || request.method === "HEAD")) {
+    return fixedFrontDoorPage(
+      request,
+      io,
+      "pages",
+      () =>
+        new Response(request.method === "HEAD" ? null : targetPagesDocument(), {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            ...SECURITY,
+          },
+        }),
+    );
+  }
+
+  // Projects is the Program page's pool section now (#1497). Keep its
+  // dashboard query contract at the front door so the redirect applies
+  // even when the laptop tunnel is unavailable.
+  if (routed && url.pathname === "/projects" && (request.method === "GET" || request.method === "HEAD")) {
+    return fixedFrontDoorPage(request, io, "projects", () => {
+      const keep = new URLSearchParams();
+      const area = url.searchParams.get("area");
+      if (area) keep.set("area", area);
+      for (const facet of ["status", "kind"]) {
+        const value = url.searchParams.get(facet);
+        if (value) keep.set(facet, value);
+      }
+      for (const [key, value] of url.searchParams) {
+        if (key === "view" || key === "viewer" || key.startsWith("vf.")) keep.set(key, value);
+      }
+      const query = keep.toString();
+      const target = query ? `/program?${query}#projects-pool` : "/program#projects-pool";
+      return new Response(null, { status: 302, headers: { Location: target, ...SECURITY } });
+    });
+  }
+
+  const acceptsHtml = (request.headers.get("accept") ?? "").split(",").some((mediaType) => {
+    const media = mediaType.split(";", 1)[0].trim().toLowerCase();
+    return media === "text/html" || media === "application/xhtml+xml";
+  });
+  const looksLikeFile = /\.[a-z0-9]{1,12}$/i.test(url.pathname);
+  if (
+    routed &&
+    (request.method === "GET" || request.method === "HEAD") &&
+    acceptsHtml &&
+    !looksLikeFile &&
+    !isKnownPagePath(url.pathname)
+  ) {
+    return fixedFrontDoorPage(
+      request,
+      io,
+      "not-found",
+      () =>
+        new Response(request.method === "HEAD" ? null : notFoundDocument(), {
+          status: 404,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            ...SECURITY,
+          },
+        }),
+    );
+  }
+
+  // Only an explicit hosted flip selects a service binding. Missing
+  // route state keeps today's path through the state object and tunnel;
+  // the route table names targets, not current service tiers.
+  const targetRoute = targetRouteForPath(url.pathname);
+  if (routed && targetRoute && io.routes && io.hosted) {
+    let routes: RouteState = {};
+    try {
+      routes = await io.routes();
+    } catch {
+      // A missing state read cannot declare a hosted tier. Continue
+      // through the current host path rather than guessing.
+    }
+    const declared = routes[targetRoute.id];
+    if (declared?.tier === "hosted") {
+      let hosted: Response | null = null;
+      try {
+        hosted = await io.hosted(request.clone() as Request, READ_MS);
+      } catch {
+        hosted = null;
+      }
+      if (hosted !== null && hosted.status < 500) {
+        if (declared.degraded && io.recordHostedSuccess) {
+          await io.recordHostedSuccess(targetRoute.id).catch(() => {});
+        }
+        return hosted;
+      }
+      if (mayAutoFall(request.method)) {
+        if (hosted !== null) await hosted.body?.cancel().catch(() => {});
+        if (io.recordReadFailure) {
+          await io.recordReadFailure(targetRoute.id, request.method, io.now()).catch(() => {});
+        }
+        const tunnel = await io.host(request.clone() as Request, READ_MS);
+        return (
+          tunnel ??
+          (acceptsHtml
+            ? unreachablePage()
+            : offline(`The hosted ${targetRoute.surface} read and tunnel fallback are unavailable.`))
+        );
+      }
+      // Writes stay on their declared authority and are never replayed
+      // against the tunnel tier.
+      return hosted ?? offline(`The hosted ${targetRoute.surface} write path is unavailable.`);
+    }
   }
 
   const forHost = request.clone() as Request;

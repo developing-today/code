@@ -1,0 +1,21 @@
+[app]
+id = "asteroids"
+name = "Asteroids"
+version = "0.1.0"
+description = "Deterministic fixed-point integer Asteroids arcade simulation with toroidal wraparound and rock splitting."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/asteroids"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = false
+wasm_bundle = "web/asteroids-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

@@ -3,17 +3,54 @@
 //! The bridge speaks the existing `/id-world/1` shell session protocol and
 //! stays a client: it never starts a world host or listener.
 
+/// Native Android input conversion and bounded session queue.
+pub mod android_input;
+
 use std::{net::SocketAddr, time::Duration};
 
 use anyhow::{Context, Result, bail};
 use id_worlds::{
     shell_contract::{Phase, ShellContract},
     world_net::WorldClient,
+    world_session::AndroidGestureOutput,
 };
 use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, EndpointId, TransportAddr};
 use serde::Serialize;
 use serde_json::{Value, json};
+
+/// The module the host reports active before the join, which the join
+/// names so admission binds to it (#19253).
+///
+/// The bridge echoes what the host reported; it does not verify the
+/// release signature itself (the web shell's release proof does that).
+/// What it buys is that an install landing between `info` and `join`
+/// refuses the join instead of attaching to a module never reported.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ActiveModule {
+    module_hash: Option<String>,
+    /// SHA-256 of the signed release manifest, present only for a
+    /// module installed from a program bundle that carries one.
+    release_identity: Option<String>,
+}
+
+impl ActiveModule {
+    fn from_module_info(frame: &Value) -> Self {
+        let module_hash = frame
+            .get("active_module_hash")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let provenance = &frame["active_module_provenance"];
+        let release_identity = (provenance["origin"] == "bundle")
+            .then(|| provenance["build"]["release_manifest"].as_str())
+            .flatten()
+            .map(id_worlds::program_bundle::release_manifest_identity);
+        Self {
+            module_hash,
+            release_identity,
+        }
+    }
+}
 
 /// Maximum time the initial join waits for a complete host view.
 pub const INITIAL_VIEW_TIMEOUT: Duration = Duration::from_secs(30);
@@ -105,10 +142,75 @@ pub struct RemoteView {
     pub surface: Option<Value>,
 }
 
+/// A host refusal of one input, not a failure of the session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteInputRefusal {
+    /// The refused event, as named by the shared shell contract.
+    pub event: String,
+    /// The host's named refusal reason.
+    pub reason: String,
+}
+
+impl std::fmt::Display for RemoteInputRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} refused: {}", self.event, self.reason)
+    }
+}
+
+/// A contract-validated update the Android shell can display.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteSessionUpdate {
+    /// A new host view.
+    View(RemoteView),
+    /// One input was refused; the session remains usable.
+    InputRefused(RemoteInputRefusal),
+}
+
+/// Parse a server frame into a displayable session update.
+///
+/// # Errors
+///
+/// Returns the same contract and session errors as [`parse_view_frame`].
+pub fn parse_session_update(frame: &Value) -> Result<Option<RemoteSessionUpdate>> {
+    let contract = ShellContract::embedded().map_err(anyhow::Error::msg)?;
+    let kind = contract
+        .check_server_frame(frame)
+        .map_err(anyhow::Error::msg)?;
+    if kind == "input_refused" {
+        return Ok(Some(RemoteSessionUpdate::InputRefused(
+            RemoteInputRefusal {
+                event: frame["event"]
+                    .as_str()
+                    .context("host refusal has no event")?
+                    .to_owned(),
+                reason: frame["reason"]
+                    .as_str()
+                    .context("host refusal has no reason")?
+                    .to_owned(),
+            },
+        )));
+    }
+    Ok(parse_view_frame(frame)?.map(RemoteSessionUpdate::View))
+}
+
+/// The value a recorded join frame carries in place of the real join
+/// capability (#18570): a capability is a secret, so a recording made
+/// for the shell conformance suite redacts it. The frame's shape —
+/// the only thing the suite checks — is the one `join_world_session`
+/// actually sent.
+pub const RECORDED_CAPABILITY_PLACEHOLDER: &str = "recorded-capability";
+
 /// A connected `/id-world/1` client stream that can read subsequent views.
+///
+/// Every frame the session sends or receives is recorded in shell
+/// suite transcript shape (`{"from": "client"|"server", "frame": …}`),
+/// so a session driven through [`join_world_session`] can be replayed
+/// against the shell conformance suite (#18570). The recording is the
+/// app's actual join and view path, not a hand-written transcript.
 #[derive(Debug)]
 pub struct RemoteWorldSession {
     client: WorldClient,
+    recorded: Vec<Value>,
 }
 
 impl RemoteWorldSession {
@@ -138,7 +240,72 @@ impl RemoteWorldSession {
         self.client
             .send_json(frame)
             .await
-            .context("send pointer frame to world host")
+            .context("send pointer frame to world host")?;
+        self.record("client", frame);
+        Ok(())
+    }
+
+    /// Ask the host which module is active (`info`, answered by
+    /// `module_info`), for the join to name it.
+    async fn active_module(&mut self, capability: &str) -> Result<ActiveModule> {
+        let info_frame = json!({ "type": "info", "capability": capability });
+        self.client
+            .send_json(&info_frame)
+            .await
+            .context("send world-session info")?;
+        self.record("client", &info_frame);
+        loop {
+            let frame = self
+                .client
+                .recv_json()
+                .await
+                .context("receive world-session frame")?
+                .context("world host closed before answering info")?;
+            self.record("server", &frame);
+            match frame.get("type").and_then(Value::as_str) {
+                Some("module_info") => return Ok(ActiveModule::from_module_info(&frame)),
+                Some("error") => bail!(
+                    "world host refused the session: {}",
+                    frame["message"].as_str().unwrap_or("unspecified error")
+                ),
+                _ => {}
+            }
+        }
+    }
+
+    /// Record one frame in suite transcript shape. A join or info
+    /// frame's capability is redacted to
+    /// [`RECORDED_CAPABILITY_PLACEHOLDER`]: recordings are committed
+    /// artifacts and must not carry a secret.
+    fn record(&mut self, from: &str, frame: &Value) {
+        let mut frame = frame.clone();
+        if matches!(
+            frame.get("type").and_then(Value::as_str),
+            Some("join" | "info")
+        ) {
+            frame["capability"] = Value::String(RECORDED_CAPABILITY_PLACEHOLDER.to_owned());
+        }
+        self.recorded.push(json!({ "from": from, "frame": frame }));
+    }
+
+    /// The frames this session has sent and received so far, in order,
+    /// in shell suite transcript shape.
+    #[must_use]
+    pub fn recorded_frames(&self) -> &[Value] {
+        &self.recorded
+    }
+
+    /// The recorded session as JSONL transcript text (one
+    /// `{"from":…,"frame":…}` line per frame), the shape the shell
+    /// conformance suite reads.
+    #[must_use]
+    pub fn recorded_session_jsonl(&self) -> String {
+        let mut out = String::new();
+        for line in &self.recorded {
+            out.push_str(&line.to_string());
+            out.push('\n');
+        }
+        out
     }
 
     /// Relay one Android tap at surface cell (`x`, `y`) through this
@@ -155,15 +322,59 @@ impl RemoteWorldSession {
         Ok(())
     }
 
-    pub async fn next_view(&mut self) -> Result<RemoteView> {
+    /// Relay the output of the Android gesture translator
+    /// ([`id_worlds::world_session::AndroidGestures`]) through this session (#1831 slice S3d):
+    /// every frame, in order, through [`Self::send_pointer_frame`].
+    /// Gestures the v1 subset refuses producer-side are returned as
+    /// `"<gesture> refused: <reason>"` lines for the shell to show,
+    /// never sent and never silently dropped.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::send_pointer_frame`]; frames after a failed one are
+    /// not sent.
+    pub async fn send_gesture_outputs(
+        &mut self,
+        outputs: Vec<AndroidGestureOutput>,
+    ) -> Result<Vec<String>> {
+        let mut refusals = Vec::new();
+        for output in outputs {
+            match output {
+                AndroidGestureOutput::Frame(frame) => self.send_pointer_frame(&frame).await?,
+                AndroidGestureOutput::Refused { gesture, reason } => {
+                    refusals.push(format!("{gesture} refused: {reason}"));
+                }
+            }
+        }
+        Ok(refusals)
+    }
+
+    /// Wait for the host's next view or explicit input refusal.
+    ///
+    /// Refusals are nonfatal and leave the session available for later
+    /// updates. Unknown and malformed frames retain contract validation.
+    pub async fn next_update(&mut self) -> Result<RemoteSessionUpdate> {
         loop {
             let frame = self
                 .client
                 .recv_json()
                 .await
                 .context("receive world-session frame")?
-                .context("world host closed before sending a view")?;
-            if let Some(view) = parse_view_frame(&frame)? {
+                .context("world host closed before sending an update")?;
+            self.record("server", &frame);
+            if let Some(update) = parse_session_update(&frame)? {
+                return Ok(update);
+            }
+        }
+    }
+
+    /// Wait for the host's next view frame and decode it.
+    ///
+    /// Host input refusals are ignored for compatibility with existing
+    /// view-only callers; Android shells should use [`Self::next_update`].
+    pub async fn next_view(&mut self) -> Result<RemoteView> {
+        loop {
+            if let RemoteSessionUpdate::View(view) = self.next_update().await? {
                 return Ok(view);
             }
         }
@@ -246,16 +457,36 @@ pub async fn join_world_session(
         .await
         .context("connect to world host")?;
     client = client.with_world(world.filter(|name| !name.trim().is_empty()));
-    client
-        .send_json(&json!({
-            "type": "join",
-            "capability": capability,
-            "after": null,
-        }))
+    let mut session = RemoteWorldSession {
+        client,
+        recorded: Vec::new(),
+    };
+    // The host admits a join only for the module the client names
+    // (#19253): it binds a verified release preflight to admission, so
+    // a join that names no module is refused once one is active. The
+    // bridge asks which module is active with `info` and joins that
+    // one; if an install lands in between, the join is refused rather
+    // than attached to a module the bridge never saw.
+    let active = tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.active_module(capability))
+        .await
+        .context("timed out waiting for the host's module info")??;
+    let mut join_frame = json!({
+        "type": "join",
+        "capability": capability,
+        "after": null,
+    });
+    if let Some(hash) = active.module_hash {
+        join_frame["expected_module_hash"] = Value::String(hash);
+    }
+    if let Some(identity) = active.release_identity {
+        join_frame["expected_release_identity"] = Value::String(identity);
+    }
+    session
+        .client
+        .send_json(&join_frame)
         .await
         .context("send world-session join")?;
-
-    let mut session = RemoteWorldSession { client };
+    session.record("client", &join_frame);
     let first_view = tokio::time::timeout(INITIAL_VIEW_TIMEOUT, session.next_view())
         .await
         .context("timed out waiting for the initial host view")??;
@@ -307,9 +538,80 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
+        ActiveModule, RemoteView, TAP_CLICK_THRESHOLD_MS, check_client_frame, parse_endpoint_addr,
         parse_view_frame, tap_pointer_frames,
     };
+
+    #[test]
+    fn host_input_refusal_is_a_nonfatal_update_before_the_next_view() {
+        // Oracle: shell-contract.v1.json input_refused + Android design
+        // §4/§10.5: a refusal names the event/reason, never disappears.
+        let refused = json!({
+            "type": "input_refused", "event": "secondary_press",
+            "environment": "android", "reason": "no_secondary_button",
+        });
+        let view = json!({
+            "type": "view", "sequence": 7, "view_revision": 1,
+            "data": "still connected",
+        });
+        let updates = [&refused, &view]
+            .map(|frame| super::parse_session_update(frame).expect("contract-valid update"));
+        assert_eq!(
+            updates[0],
+            Some(super::RemoteSessionUpdate::InputRefused(
+                super::RemoteInputRefusal {
+                    event: "secondary_press".to_owned(),
+                    reason: "no_secondary_button".to_owned(),
+                }
+            ))
+        );
+        assert!(
+            matches!(&updates[1], Some(super::RemoteSessionUpdate::View(view))
+            if view.data == "still connected")
+        );
+        // View-only callers retain their old behavior; malformed and
+        // unknown server frames remain contract errors.
+        assert_eq!(parse_view_frame(&refused).unwrap(), None);
+        let malformed = json!({
+            "type": "input_refused", "event": "secondary_press",
+            "reason": "not_a_contract_reason",
+        });
+        assert!(super::parse_session_update(&malformed).is_err());
+        assert!(super::parse_session_update(&json!({"type": "future_frame"})).is_err());
+    }
+
+    #[test]
+    fn active_module_names_the_release_only_for_a_signed_bundle() {
+        // Oracle: #19253 / release-identity admission — the join names
+        // SHA-256 of the exact signed manifest bytes, and only a bundle
+        // install that carries a manifest has one.
+        let artifact = ActiveModule::from_module_info(&json!({
+            "type": "module_info",
+            "active_module_hash": "ab",
+            "active_module_provenance": {"origin": "artifact"},
+        }));
+        assert_eq!(artifact.module_hash.as_deref(), Some("ab"));
+        assert_eq!(artifact.release_identity, None);
+
+        let manifest = "signed manifest bytes";
+        let bundle = ActiveModule::from_module_info(&json!({
+            "type": "module_info",
+            "active_module_hash": "cd",
+            "active_module_provenance": {
+                "origin": "bundle",
+                "build": {"release_manifest": manifest},
+            },
+        }));
+        assert_eq!(
+            bundle.release_identity,
+            Some(id_worlds::program_bundle::release_manifest_identity(
+                manifest
+            ))
+        );
+
+        let empty = ActiveModule::from_module_info(&json!({"type": "module_info"}));
+        assert_eq!(empty, ActiveModule::default());
+    }
 
     #[test]
     fn compact_node_and_socket_address_parses_to_direct_endpoint_address() {

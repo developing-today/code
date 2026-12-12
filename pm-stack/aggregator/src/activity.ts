@@ -35,6 +35,7 @@
 // describes exactly what that bounded source can and cannot represent.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { esc } from "./esc.ts";
 import { type EventsStore, MAX_SOURCE_LINK_LENGTH } from "./events.ts";
 import type { TierItem } from "./model.ts";
 import { isIsoDate, isNonNegative } from "./validate.ts";
@@ -887,14 +888,6 @@ export function createWatchdogGapSyncQueue(): (
 }
 
 // -- rendering ---------------------------------------------------------------
-
-function esc(s: unknown): string {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
 
 /** Render gap records for the /events page: a gap is a hole in the
  *  history, stated as one — never smoothed into apparent coverage. */

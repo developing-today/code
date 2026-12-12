@@ -1,0 +1,62 @@
+{
+  "title": "test(files): complete the services/files regression matrix promised by #1646",
+  "body": "The current services/files suite omits several pre-existing behavior cases explicitly required by #1646: plain HEAD, matching and non-matching If-Range, malformed and missing keys, and unsupported methods. This is a regression-coverage gap; no current runtime defect is asserted.",
+  "priority": 70,
+  "max_attempts": 1000,
+  "dedupe_key": "repo-health:v1:fix:developing-today-forks/opencode:issue:3045",
+  "payload": {
+    "schema": "repo-task/v1",
+    "kind": "small_fix",
+    "repo": "developing-today-forks/opencode",
+    "issue": {
+      "number": 3045,
+      "title": "test(files): complete the services/files regression matrix promised by #1646",
+      "url": "https://github.com/developing-today-forks/opencode/issues/3045",
+      "state_checked_at": "2026-12-06T02:12:00Z"
+    },
+    "problem": "The current services/files suite omits several pre-existing behavior cases explicitly required by #1646: plain HEAD, matching and non-matching If-Range, malformed and missing keys, and unsupported methods. This is a regression-coverage gap; no current runtime defect is asserted.",
+    "scope": {
+      "include": [
+        "Add tests for full-object HEAD status, headers, and empty body.",
+        "Add matching and non-matching If-Range tests with the expected partial or full response.",
+        "Add malformed-key 400, missing-key 404, and unsupported-method 405 tests."
+      ],
+      "exclude": [
+        "Changing byte-range behavior already fixed by PR #1649.",
+        "Changing cache behavior already covered by PR #2786 unless a new test exposes a defect.",
+        "Other services or production behavior unrelated to the missing #1646 cases."
+      ]
+    },
+    "acceptance": [
+      "The remaining #1646 regression cases are pinned by tests: plain HEAD, matching and non-matching If-Range, malformed key, missing key, and unsupported method.",
+      "Existing range and cache-conditional tests remain in place.",
+      "bun test in services/files and bun typecheck pass; the package test script remains discoverable by the repository test workflow."
+    ],
+    "tests": [
+      "bun test in services/files",
+      "bun typecheck in services/files",
+      "Verify the repository test workflow discovers the services/files package script."
+    ],
+    "evidence": [
+      "Current main services/files/src/index.test.ts has 15 tests: the original 10 from PR #1649 plus five cache-conditional cases; none covers plain HEAD, If-Range, malformed key, missing key, or wrong method.",
+      "PR #1649 source issue #1646 acceptance requires those cases: https://github.com/developing-today-forks/opencode/issues/1646",
+      "Later PR #2786 added cache-hit conditional tests but did not cover the remaining cases: https://github.com/developing-today-forks/opencode/commit/7eab1763ed"
+    ],
+    "context_refs": [
+      "https://github.com/developing-today-forks/opencode/issues/1646",
+      "https://github.com/developing-today-forks/opencode/pull/1649",
+      "https://github.com/developing-today-forks/opencode/blob/main/services/files/src/index.test.ts"
+    ],
+    "dedupe": {
+      "checked_at": "2026-12-06T02:12:00Z",
+      "basis": "Searched open and closed services/files issues and the live repo-health-opencode-pilot queues; #1646 is closed and #2786 covers cache-hit conditionals only. No existing item covers this remaining test matrix."
+    },
+    "risk": {
+      "flags": [],
+      "level": "low"
+    },
+    "priority_reason": "Low-priority regression coverage follow-up: the implementation is present, but the regression suite does not pin several existing public worker response paths required by #1646.",
+    "timebox_minutes": 20,
+    "max_attempts": 1000
+  }
+}

@@ -16,16 +16,21 @@
       "completion_after_finalize_cut": 1,
       "completion_before_finalize_cut": 1,
       "completion_blocked_dependency_prepare_rejected": 1,
-      "completion_cancel_after_send_preserves_remote_effect": 1,
+      "completion_cancel_after_send_preserves_remote_effect": 2,
+      "completion_completing_state_allows_verified_finalize": 1,
+      "completion_correct_finalize_operation_allows_completion": 1,
       "completion_crash_cut_converges_or_remains_unknown": 9,
       "completion_crash_cut_serialized_reload": 9,
       "completion_duplicate_webhook_no_extra_effect": 1,
       "completion_expired_receipt_scoped": 1,
       "completion_finalize_unverified_rejected": 1,
       "completion_fixture_declares_negative_preconditions": 1,
-      "completion_hold_prevents_finalize": 1,
+      "completion_hold_prevents_finalize": 2,
+      "completion_hold_release_allows_verified_finalize": 1,
       "completion_model_explicitly_scoped_to_idempotent_fake": 1,
       "completion_negative_prepare_no_mutation": 1,
+      "completion_newer_work_cleared_allows_verified_finalize": 1,
+      "completion_newer_work_prevents_finalize": 2,
       "completion_partial_required_effect_no_false_complete": 1,
       "completion_prepare_valid": 1,
       "completion_readback_confirms_only_same_operation": 1,
@@ -39,7 +44,9 @@
       "completion_stale_prepare_rejected": 1,
       "completion_unauthorized_prepare_rejected": 1,
       "completion_verified_finalize": 1,
+      "completion_wrong_finalize_operation_prevents_completion": 2,
       "completion_wrong_operation_receipt_no_finalize": 1,
+      "completion_wrong_state_prevents_finalize": 2,
       "exploration_decimal_oracle_tolerance": 18,
       "exploration_density_uses_unique_ids": 1,
       "exploration_exact_tiny_inclusion_normalizes": 1,
@@ -69,7 +76,7 @@
       "requirements_default_true": 1
     },
     "completion_crash_cuts": 10,
-    "named_oracle_checks": 289539,
+    "named_oracle_checks": 289551,
     "random_graph_cases": 5000,
     "statistical_draws": 50000
   },
@@ -151,7 +158,7 @@
   "result": "pass",
   "runtime": {
     "prng": "SHA-256 counter, pmo-experiment-v1 domain separator, 53-bit uniform grid; algorithm independent of Python random module",
-    "python": "3.14.10"
+    "python": "3.12.3"
   },
   "schema": "pmo-offline-experiment/v1",
   "small_population": {

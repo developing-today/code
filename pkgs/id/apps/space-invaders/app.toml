@@ -11,3 +11,11 @@ source = "program/"
 [interfaces.web]
 mode = "adapter"
 route = "/space-invaders"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "screen"
+line_mode = false
+wasm_bundle = "web/space-invaders-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

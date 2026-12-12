@@ -31,7 +31,8 @@
 //
 // Usage:
 //   node agy-lane-launch.mjs --slot <n> --letter <L> --key <HHMM-L>
-//        --effort <medium|low> [--failure-lane] [--probe] [--dry-run]
+//        --effort <medium|low> [--worktree <path>] [--failure-lane]
+//        [--probe] [--dry-run]. Parse strictly before side effects (#3352).
 // Runs on the laptop. Zero dependencies. Node >= 18.
 import { spawn, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
@@ -48,19 +49,70 @@ const PROMPT_CAP_MS = Number(process.env.AGY_LANE_PROMPT_CAP_MS || 2 * 3600 * 10
 const TOTAL_CAP_MS = 12 * 3600 * 1000;
 const HOLD_FILE = join(STATE_DIR, "credits-hold.json");
 const CREDITS_RE = /AI credits balance is too low/i;
-const DRY = process.argv.includes("--dry-run");
 
-function argVal(name, def) {
-  const i = process.argv.indexOf(name);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def;
+const USAGE = "Usage: node agy-lane-launch.mjs --slot <n> --letter <A..Z> --key <id> --effort <medium|low> [--worktree <path>] [--failure-lane] [--probe] [--dry-run]";
+const VALUE_OPTIONS = new Set(["--slot", "--letter", "--key", "--effort", "--worktree"]);
+const BOOLEAN_OPTIONS = new Set(["--failure-lane", "--probe", "--dry-run"]);
+
+function parseArgs(argv) {
+  const values = {};
+  const seen = new Set();
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith("--")) throw new Error(`unexpected argument: ${token}`);
+    const equals = token.indexOf("=");
+    const name = equals < 0 ? token : token.slice(0, equals);
+    const inline = equals < 0 ? null : token.slice(equals + 1);
+    if (seen.has(name)) throw new Error(`${name} was given more than once`);
+    if (BOOLEAN_OPTIONS.has(name)) {
+      if (inline !== null) throw new Error(`${name} does not take a value`);
+      seen.add(name);
+      values[name] = true;
+      continue;
+    }
+    if (!VALUE_OPTIONS.has(name)) throw new Error(`unrecognised argument: ${token}`);
+    const value = inline === null ? argv[++i] : inline;
+    if (value === undefined || value === "" || value.startsWith("--")) {
+      throw new Error(`${name} needs a value`);
+    }
+    seen.add(name);
+    values[name] = value;
+  }
+
+  for (const required of ["--slot", "--letter", "--key", "--effort"]) {
+    if (!seen.has(required)) throw new Error(`${required} is required`);
+  }
+  if (!/^\d+$/.test(values["--slot"]) || !Number.isSafeInteger(Number(values["--slot"]))) {
+    throw new Error("--slot must be a non-negative integer");
+  }
+  if (!/^[A-Z]$/.test(values["--letter"])) throw new Error("--letter must be one uppercase letter A-Z");
+  if (!values["--key"].trim()) throw new Error("--key must not be empty");
+  if (!["medium", "low"].includes(values["--effort"])) throw new Error("--effort must be medium or low");
+
+  return {
+    slot: Number(values["--slot"]),
+    letter: values["--letter"],
+    key: values["--key"],
+    effort: values["--effort"],
+    worktree: values["--worktree"] || join(HOME, "git", `wt-agy-lane-${values["--letter"].toLowerCase()}`),
+    failureLane: Boolean(values["--failure-lane"]),
+    probe: Boolean(values["--probe"]),
+    dryRun: Boolean(values["--dry-run"]),
+  };
 }
-const SLOT = parseInt(argVal("--slot", "0"), 10);
-const LETTER = argVal("--letter", String.fromCharCode(65 + (SLOT % 26)));
-const KEY = argVal("--key", `AGY-${LETTER}`);
-const EFFORT = argVal("--effort", "medium");
-const FAILURE_LANE = process.argv.includes("--failure-lane");
-const PROBE = process.argv.includes("--probe");
-const WORKTREE = argVal("--worktree", join(HOME, "git", `wt-agy-lane-${LETTER.toLowerCase()}`));
+
+let OPTIONS;
+try {
+  OPTIONS = parseArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`[agy-lane-launch] usage error: ${error.message}\n${USAGE}`);
+  process.exit(2);
+}
+
+const { slot: SLOT, letter: LETTER, key: KEY, effort: EFFORT, worktree: WORKTREE } = OPTIONS;
+const FAILURE_LANE = OPTIONS.failureLane;
+const PROBE = OPTIONS.probe;
+const DRY = OPTIONS.dryRun;
 const STATE_FILE = join(STATE_DIR, `${KEY}.json`);
 const LOG_FILE = join(STATE_DIR, `${KEY}.log`);
 
@@ -258,6 +310,13 @@ class AcpLane {
 }
 
 async function main() {
+  // A dry run may read the brief template, but it must not create a
+  // worktree or state/log files, even when the worktree is absent.
+  if (DRY) {
+    const brief = buildBrief();
+    console.log(`[agy-lane-launch ${KEY}] dry-run: brief built ${brief.length} chars; not launching or writing state`);
+    return;
+  }
   if (!existsSync(WORKTREE)) {
     execFileSync("git", ["-C", join(HOME, "git/code"), "worktree", "add", WORKTREE, "origin/main"], { stdio: "pipe" });
     log("created worktree", WORKTREE);
@@ -269,7 +328,6 @@ async function main() {
     worktree: WORKTREE, pid: process.pid,
     startedAt: new Date().toISOString(), status: "running", prompts: 0,
   });
-  if (DRY) { log("dry-run: brief built", brief.length, "chars; not launching"); writeState({ status: "dry-run" }); return; }
 
   const lane = new AcpLane();
   const started = Date.now();

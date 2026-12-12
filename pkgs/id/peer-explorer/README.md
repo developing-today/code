@@ -1,0 +1,50 @@
+# Move changes between ID copies
+
+Open **Compare copies** from Everyday apps. The sample opens automatically.
+Choose **Missing from A**, check the list, and download the selected changes.
+The JSON includes signed event bytes and the files those changes cite.
+Use a trusted transfer method. There is no encryption in the downloaded file.
+
+To bring two real copies together on another device, open its bridge export
+as A and the transferred JSON as B. Select **All locations** and **All changes**
+to see the union. Download it to keep both sets together. Opening that download
+as A and the same transfer as B should now show nothing missing from A.
+The viewer always writes a separate file and leaves the originals alone.
+
+Narrow the selection by type, then by signing key and individual change.
+A saved Willow filter carries that path but no changes or files.
+Missing-from and shared status depend on the two current copies and stay
+local. The filter and the transfer have different file formats.
+
+## Contract
+
+Only the data-plane object and blob sets travel. The viewer recomputes
+the canonical digest and citation list with the same producer as the hosted
+Worker and verifies the generated set before download. Files are deduplicated
+by hash and every cited file is included, even if the other copy already has
+its bytes. Selection is by signed change ID. Conflicting changes with the
+same author and sequence cannot share a download. A narrow selection can
+omit earlier changes. This is an inspection and recovery file, not authority
+to import a history, proof of chain completeness or a full account backup.
+The transfer never includes account state, credentials or server watermarks.
+Each input and output is limited to 8 MiB and 2,000 changes.
+
+## Verification on Fleet
+
+Run `node --experimental-transform-types --test pkgs/id/peer-explorer/view.test.ts`
+with Node 24 from the repository root. The browser test in this folder uses the
+existing ID Explorer build and browser tools.
+
+Run the browser scenario on a Fleet runner from `pkgs/id-explorer`:
+
+```sh
+nix-shell starter-tools.nix --arg browser true --run '
+  set -eu
+  npm install --no-save --no-audit --no-fund playwright-core@1.63.0
+  CHROME_BIN="$(command -v chromium)" node ../id/peer-explorer/browser.mjs
+'
+```
+
+The scenario serves only the three viewer assets and rejects other requests.
+It transfers the missing sample change, recombines it with the shared set,
+and checks an exact filter round trip at phone and desktop widths.

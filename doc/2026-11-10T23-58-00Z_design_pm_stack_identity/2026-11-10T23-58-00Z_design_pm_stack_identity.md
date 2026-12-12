@@ -10,7 +10,8 @@
   - #941 (aggregator comment API accepts self-asserted author identity,
     open): the defect this design removes. The migration in §5 is
     written against the comment/registry records #941 describes.
-- **Status:** design record. No implementation in this document's PR.
+- **Status:** design record; its implementation splits are filed
+  (§8). No implementation in this document's PR.
   Open questions that are Drew's are named in §7 and are _not_ decided
   here.
 
@@ -161,7 +162,12 @@ When Access or the IdP is down, the stack must not choose between
 
 ## 8. Implementation splits (for the follow-on filing)
 
-To be filed as sub-issues of #1184 when this record lands:
+Filed as sub-issues of #1184. State as of 2026-12-02, one issue per
+split in the order below: #9603 (closed), #9604 (closed), #9605 (open),
+#9606 (closed), #9607 (closed), #9608 (closed). The aggregator's IdP
+token validation and server-side role gate, which this design names in
+§2 and §3, landed for #13798 in PR #17054. Split 3 (#9605) is the one
+implementation still open, and the §7 questions stay Drew's.
 
 1. Aggregator: Access JWT validation middleware + default-deny role
    check on every write route (closes the server-side half of #941).

@@ -226,6 +226,16 @@ export const PAGES: PageDef[] = [
     nav: "dropdown",
   },
   {
+    id: "outcomes",
+    title: "Outcomes",
+    route: "/outcomes",
+    api: "/api/outcomes.json",
+    blurb:
+      "Outcome facts rolled up by job, model and session, with quality links and drill-through to the exact facts.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
     id: "comments-queue",
     title: "Comments queue",
     route: "/comments",
@@ -242,6 +252,16 @@ export const PAGES: PageDef[] = [
     api: "/api/prompt/threads",
     blurb:
       "The prompt chat/session surface (#10035): every prompt submission in its thread — reply, cross-references, archive — plus the unread count behind the nav badge.",
+    group: "work",
+    nav: "dropdown",
+  },
+  {
+    id: "ask",
+    title: "Ask",
+    route: "/ask",
+    api: "/api/ask.json",
+    blurb:
+      "The grounded conversational surface (#1255 v1 slice 1, #18557): read-only answers from registered aggregator sources only, every factual item carrying its canonical citation plus observedAt/freshness; no action can be submitted from here.",
     group: "work",
     nav: "dropdown",
   },
@@ -346,6 +366,10 @@ export const SUBROUTE_PARENTS: { name: string; prefix: string; parent: string }[
   // on /alerts (threshold-meeting health-hook incidents link there);
   // the pages also cross-link each other from Related incidents.
   { name: "reports-incident", prefix: "/reports/incident/", parent: "/alerts" },
+  // #17449 (book gap D8): each decision set's own page is reached
+  // from the /decisions index rows. Without this entry its renders
+  // sat outside the #1147 render registry /api/health reports.
+  { name: "decisions-detail", prefix: "/decisions/", parent: "/decisions" },
 ];
 
 /**

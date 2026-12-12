@@ -8,10 +8,12 @@ import {
   deriveSoleDoorPoolIds,
   nextNotificationDigestAt,
   NOTIFICATION_CLASS_DEFAULTS,
+  NOTIFICATION_CLASSES,
   normalizeSendTimestamp,
   repairLegacySendRow,
   rollupNotificationSends,
   sendTimestamp,
+  type ConsoleNotificationCandidate,
   type NotificationCandidate,
   type NotificationSnapshot,
 } from "../src/notifications.ts";
@@ -33,6 +35,24 @@ function snapshot(overrides: Partial<NotificationSnapshot> = {}): NotificationSn
 }
 
 describe("dashboard notification candidate derivation", () => {
+  test("console trouble candidate enters the unified candidate pipeline", () => {
+    const consoleCandidate: ConsoleNotificationCandidate = {
+      class: "trouble",
+      objectRef: "console:trouble:unit-pm-aggregator.service",
+      stateFingerprint: "failed:since:1733250000000",
+      title: "A unit keeps failing",
+      body: "pm-aggregator.service has stayed failed for five minutes.",
+      url: "/console/#more/services",
+      observedAt: new Date(TASK_NOW).toISOString(),
+      breakthrough: true,
+    };
+    const input = snapshot({ consoleCandidates: [consoleCandidate] });
+
+    expect(buildNotificationCandidates(input, TASK_NOW)).toEqual([consoleCandidate]);
+    expect(NOTIFICATION_CLASS_DEFAULTS.trouble).toBe(true);
+    expect(NOTIFICATION_CLASSES.some((entry) => entry.id === "trouble")).toBe(true);
+  });
+
   test("includes non-session needs-drew items and emits the 48-hour breakthrough step", () => {
     const item = {
       id: "developing-today/code#3317",
@@ -548,6 +568,28 @@ describe("#7193 Codex regression fixes", () => {
     state: "ok",
     windows: [],
     ...over,
+  });
+
+  test("decision-set push candidates link to the canonical credential-free page — oracle: candidate URL", () => {
+    const candidates = buildNotificationCandidates(
+      snapshot({
+        decisionSets: [
+          {
+            setId: "set/with space?&",
+            title: "A decision",
+            token: "must-not-appear",
+            createdAt: "2026-11-03T17:00:00Z",
+            source: "test",
+            items: [{ ledgerId: "item-1", title: "Item", group: "G", links: [], questions: [{}] }],
+          } as unknown as NonNullable<NotificationSnapshot["decisionSets"]>[number],
+        ],
+      }),
+      TASK_NOW,
+    );
+
+    expect(candidates.find((candidate) => candidate.objectRef === "decision-set:set/with space?&")?.url).toBe(
+      "https://pm.security.cab/decisions?set=set%2Fwith%20space%3F%26",
+    );
   });
 
   test("stale and errored quota reads never produce wall candidates", () => {

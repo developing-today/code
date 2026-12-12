@@ -117,7 +117,7 @@ test("read through the fleet binary: the repository's list, with the last deploy
   const answers: Record<string, () => unknown> = {
     "repos/developing-today/code/contents/pm-stack/platform/workers.json": () => ({
       // As GitHub sends a file: encoded, and wrapped in lines.
-      content: (btoa(file).match(/.{1,60}/g) ?? []).join("\n"),
+      content: (btoa(String.fromCharCode(...new TextEncoder().encode(file))).match(/.{1,60}/g) ?? []).join("\n"),
     }),
     "repos/developing-today/code/actions/workflows/pm-console-edge-deploy.yml/runs?branch=main&per_page=1": () => ({
       workflow_runs: [

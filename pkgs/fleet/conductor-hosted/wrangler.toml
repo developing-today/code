@@ -1,0 +1,63 @@
+# fleet-conductor-hosted (#16851, programme #14866): the hosted fleet
+# conductor control plane — driver slice: health + version, the
+# authenticated lease/cycle doors (driver read, claim/release under
+# the single-driver handover rule, cycle record/read), and the Cron
+# Trigger as the hosted driver cycle. The hosted plane is the
+# default driver; any other driver (the laptop programme included)
+# claims the same lease through the door, and launch arms stay in
+# their session homes (the exempt unit).
+#
+# Deployed only through the CF-1 versions standard
+# (.github/workflows/cf-worker-versions-release.yml, worker row
+# "fleet-conductor-hosted"): versions upload, versions deploy, health
+# gate on /health. The workflow stamps the VERSION var per deploy
+# (#15793); /health and /version report it.
+#
+# Secrets and caller provisioning are managed separately; values
+# never belong in this file:
+#   CALLER_TOKEN_SHA256  a secret text binding installed at deploy
+#                        time (wrangler versions secret put, the
+#                        versions-model route): { "<sha256hex>":
+#                        { "label": "...", "routes": ["driver:read",
+#                        "driver:write", "cycles:read", "cycles:write"],
+#                        "active": true } } — service-token records
+#                        keyed by SHA-256 (fleet-hosted tenancy
+#                        style). ABSENT in this file on purpose: an
+#                        unconfigured deployment fails closed (503 on
+#                        every authenticated route) until the
+#                        coordinator provisions callers.
+name = "fleet-conductor-hosted"
+main = "src/index.ts"
+compatibility_date = "2025-09-15"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# The deployed version's metadata, reported by /health when no
+# VERSION var was stamped (the d1-gateway pattern).
+[version_metadata]
+binding = "CF_VERSION_METADATA"
+
+# The conductor's own state store: the dedicated fleet-conductor D1
+# database provisioned by the #16851 coordinator pass (2026-11-29,
+# recorded on the issue) — bound directly, because this Worker is the
+# fleet plane's own control plane. The coordinator's tables
+# (conductor_driver et al.) already exist in it; this Worker's
+# migrations/ holds only its own additive conductor_hosted_meta.
+[[d1_databases]]
+binding = "DB"
+database_name = "fleet-conductor"
+database_id = "2b1edc83-5c7f-4bbe-ae87-589a8f06bdb8"
+migrations_dir = "migrations"
+
+# The conductor wake cadence: each tick is one hosted driver cycle —
+# it claims the lease as "hosted" (lease = now + 2x this cadence),
+# records one conductor_cycles row, and heartbeats; under another
+# driver's live lease it stands down and records only the observed
+# holder. The cadence decision for the driver slice keeps the
+# scaffold's */15 (the lease arithmetic and the claim default both
+# read it as CADENCE_MINUTES in src/index.ts). Registered in
+# doc/fleet-schedule-registry.md.
+[triggers]
+crons = ["*/15 * * * *"]

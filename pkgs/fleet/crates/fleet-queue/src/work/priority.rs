@@ -10,12 +10,11 @@
 //!
 //! What this module fixes, stated once:
 //!
-//! * **Ratified values are exact.** Drew's #7030 bands
-//!   (`expedite = 15`, `next-up = 25`) are first-class members of the
-//!   queue profile. A value is either a member of its profile or a
-//!   typed [`PriorityError::OffProfile`] — it is never snapped to the
-//!   nearest scale value (the adapter defect the design names:
-//!   `15 → 10`, `25 → 20`).
+//! * **Queue priorities are free integers.** Every `fleet.queue` value
+//!   from 1 through 999 is valid and stored unchanged. Drew's #7030
+//!   anchors (`expedite = 15`, `next-up = 25`) are named projections;
+//!   they do not restrict other integers. Custom profiles may still be
+//!   discrete, and values are never snapped to another anchor.
 //! * **Profiles are versioned and never compared across.** A
 //!   [`PriorityValue`] carries its profile identity and version;
 //!   comparing values from different profiles is a typed
@@ -104,6 +103,7 @@ pub const QUEUE_PROFILE_VERSION: &str = "1";
 pub const EXPEDITE_VALUE: i64 = 15;
 /// #7030 ratified stored band for the `next-up` label.
 pub const NEXT_UP_VALUE: i64 = 25;
+
 /// Wire schema identifier of a temporary opportunity boost.
 pub const OPPORTUNITY_BOOST_SCHEMA_VERSION: &str = "fleet.priority-opportunity-boost/v1";
 /// The most scale steps one opportunity boost may move an item.
@@ -286,9 +286,10 @@ pub struct ProfileEntry {
     pub evidence_refs: Vec<String>,
 }
 
-/// A versioned priority profile (`fleet.priority-profile/v1`): the
-/// closed set of values a producer may store and a consumer must
-/// read back unchanged. Lower values claim sooner.
+/// A versioned priority profile (`fleet.priority-profile/v1`) and its
+/// named anchors. `fleet.queue` accepts every integer from 1 through
+/// 999; other profiles may restrict values to their entries. Lower
+/// values claim sooner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PriorityProfile {
     /// `fleet.priority-profile/v1`.
@@ -337,10 +338,9 @@ impl PriorityValue {
 }
 
 impl PriorityProfile {
-    /// The current queue/dispatch profile: the stated scale
-    /// `[10, 20, 30, 40, 50, 70, 90]` (names from
-    /// `pm-stack/dispatch/src/validate.ts`) plus #7030's ratified
-    /// `expedite = 15` and `next-up = 25` bands. Default `normal`.
+    /// The current queue/dispatch profile's named anchors plus #7030's
+    /// ratified `expedite = 15` and `next-up = 25` anchors. Every integer
+    /// from 1 through 999 is valid for this profile. Default `normal`.
     pub fn queue_v1() -> PriorityProfile {
         let scale = |value: i64, name: &str| ProfileEntry {
             value,
@@ -461,10 +461,13 @@ impl PriorityProfile {
         self.entries.iter().find(|entry| entry.value == value)
     }
 
-    /// Validate an exact stored or requested value. A member passes
-    /// through unchanged; anything else is
-    /// [`PriorityError::OffProfile`] — never snapped.
+    /// Validate an exact stored or requested value. Every queue value in
+    /// 1..=999 passes through unchanged; custom profiles still require an
+    /// exact member. Values are never snapped.
     pub fn validate_value(&self, value: i64) -> Result<PriorityValue, PriorityError> {
+        if self.profile_id == QUEUE_PROFILE_ID && (1..=999).contains(&value) {
+            return Ok(self.tag(value));
+        }
         match self.entry(value) {
             Some(_) => Ok(self.tag(value)),
             None => Err(PriorityError::OffProfile {
@@ -822,8 +825,8 @@ pub fn check_priority_write(
     }
 }
 
-/// Golden ordering of the queue profile, value → name, for fixtures
-/// and adapters that must agree on the exact member set.
+/// Golden ordering of the queue profile's named anchors, value → name,
+/// for fixtures and adapters that need the shared label projections.
 pub fn queue_v1_golden() -> BTreeMap<i64, &'static str> {
     BTreeMap::from([
         (10, "critical"),
@@ -1641,10 +1644,13 @@ fn scale_index(profile: &PriorityProfile, value: i64) -> Option<usize> {
         .position(|e| e.value == value)
 }
 
-/// Signed scale-step distance (negative raises urgency). A ratified
-/// band sits between its neighbours, so it is measured from the next
-/// less urgent scale value.
+/// Signed scale-step distance (negative raises urgency). Queue priorities
+/// are free integers, so one queue step is one integer. Custom profiles
+/// retain their named scale-step behavior.
 fn scale_steps(profile: &PriorityProfile, from: i64, to: i64) -> i64 {
+    if profile.profile_id == QUEUE_PROFILE_ID {
+        return to - from;
+    }
     let position = |value: i64| -> i64 {
         scale_index(profile, value).map_or_else(
             || {
@@ -1758,7 +1764,9 @@ pub fn evaluate_hysteresis(
     };
     let now = proposed.proposed_at;
     let steps = scale_steps(profile, proposed.from.value, proposed.to.value);
-    if scale_index(profile, proposed.to.value).is_none() || steps.abs() != 1 {
+    let to_is_on_scale =
+        profile.profile_id == QUEUE_PROFILE_ID || scale_index(profile, proposed.to.value).is_some();
+    if !to_is_on_scale || steps.abs() != 1 {
         return suppress(HysteresisHold::OneStepOnly, now);
     }
     if proposed.confidence_pct < policy.min_confidence_pct {
@@ -2380,13 +2388,28 @@ mod tests {
             assert!(!entry.evidence_refs.is_empty());
         }
 
-        // Off-profile values are typed errors, never snapped.
-        for off in [0, 11, 12, 14, 16, 24, 26, 35, 45, 60, 80, 100] {
+        // Every value in the range is accepted unchanged, including values
+        // that are not named anchors.
+        for value in 1..=999 {
+            assert_eq!(profile.validate_value(value).unwrap().value, value);
+        }
+        for value in [16, 42, 99, 999] {
+            assert_eq!(
+                profile
+                    .resolve_request(Some(&value.to_string()))
+                    .unwrap()
+                    .value,
+                value
+            );
+        }
+
+        // Values outside the free-integer range remain typed errors.
+        for off in [0, 1000, -1] {
             let err = profile.validate_value(off).unwrap_err();
             assert_eq!(err.code(), "off_profile_value", "value {off}");
         }
         assert_eq!(
-            profile.resolve_request(Some("12")).unwrap_err().code(),
+            profile.resolve_request(Some("1000")).unwrap_err().code(),
             "off_profile_value"
         );
 
@@ -3405,11 +3428,11 @@ mod tests {
         let agent = principal("principal:agent");
 
         // A confident one-step automatic move with no history passes.
-        let step = proposed("700", 40, 30, MoveOrigin::Automatic, 80);
+        let step = proposed("700", 40, 39, MoveOrigin::Automatic, 80);
         assert_eq!(decide(&step, &[], None).unwrap(), allow);
 
         // Low confidence is held for one cooldown.
-        let weak = proposed("700", 40, 30, MoveOrigin::Automatic, 50);
+        let weak = proposed("700", 40, 39, MoveOrigin::Automatic, 50);
         assert_eq!(
             hold_of(decide(&weak, &[], None).unwrap()),
             (HysteresisHold::LowConfidence, NOW + DAY)
@@ -3450,10 +3473,10 @@ mod tests {
         );
         // Oscillation nets out: a raise then a lower is no drift.
         let wobble = [
-            applied("700", 50, 40, MoveOrigin::Automatic, NOW - 20 * DAY),
-            applied("700", 40, 50, MoveOrigin::Automatic, NOW - 10 * DAY),
+            applied("700", 50, 49, MoveOrigin::Automatic, NOW - 20 * DAY),
+            applied("700", 49, 50, MoveOrigin::Automatic, NOW - 10 * DAY),
         ];
-        let lower = proposed("700", 50, 40, MoveOrigin::Automatic, 90);
+        let lower = proposed("700", 50, 49, MoveOrigin::Automatic, 90);
         assert_eq!(decide(&lower, &wobble, None).unwrap(), allow);
         // Moves outside the window no longer count.
         let old = [
@@ -3905,9 +3928,13 @@ mod tests {
         assert_eq!(untriaged.intrinsic, None);
         assert_eq!(untriaged.effective, None);
 
-        // An off-profile stored value is an error, never snapped.
+        // A non-anchor queue value is accepted and preserved exactly.
+        let free_integer = explain("702", Some(16), None, None, &[], pinned()).unwrap();
+        assert_eq!(free_integer.intrinsic.as_ref().unwrap().value, 16);
+
+        // An out-of-range stored value remains an error.
         assert_eq!(
-            explain("702", Some(16), None, None, &[], pinned())
+            explain("702", Some(1000), None, None, &[], pinned())
                 .unwrap_err()
                 .code(),
             "off_profile_value"
@@ -3940,7 +3967,7 @@ mod tests {
             full.factors,
             vec![PressureFactor {
                 kind: PressureFactorKind::OpportunityBoost,
-                steps: -2,
+                steps: -30,
                 source_ref: "boost:conf".to_string(),
                 evidence_refs: vec!["evidence:boost:conf".to_string()],
             }]

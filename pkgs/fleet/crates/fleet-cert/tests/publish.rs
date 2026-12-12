@@ -264,6 +264,164 @@ fn cli_refuses_live_endpoint_target_before_filesystem_effects() {
     assert!(!target.exists());
 }
 
+fn publish_args(verb: &str, bundle: &Path, staging: &Path) -> Vec<String> {
+    vec![
+        "publish".into(),
+        verb.into(),
+        "--bundle".into(),
+        bundle.display().to_string(),
+        "--staging-dir".into(),
+        staging.display().to_string(),
+    ]
+}
+
+/// Snapshot names, bytes and modification times, not access times (reads may update those).
+fn snapshot_tree(root: &Path) -> Vec<(PathBuf, Vec<u8>, std::time::SystemTime)> {
+    fn visit(root: &Path, path: &Path, out: &mut Vec<(PathBuf, Vec<u8>, std::time::SystemTime)>) {
+        let meta = std::fs::symlink_metadata(path).unwrap();
+        let bytes = if meta.is_file() {
+            std::fs::read(path).unwrap()
+        } else {
+            Vec::new()
+        };
+        out.push((
+            path.strip_prefix(root).unwrap().into(),
+            bytes,
+            meta.modified().unwrap(),
+        ));
+        if meta.is_dir() {
+            let mut children: Vec<_> = std::fs::read_dir(path)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .collect();
+            children.sort();
+            for child in children {
+                visit(root, &child, out);
+            }
+        }
+    }
+    let mut snapshot = Vec::new();
+    visit(root, root, &mut snapshot);
+    snapshot
+}
+
+#[test]
+fn status_sha256_manifest_oracle_clean_tampered_and_missing_is_read_only() {
+    // Oracle: §7.1 SHA-256 manifest index; clean=0, tampered/missing=1.
+    // The complete filesystem snapshot is the no-write oracle for every status call.
+    let tmp = TempDir::new("status");
+    let bundle = root_bundle(&tmp);
+    let staging = tmp.path().join("stage");
+    assert_eq!(
+        fleet_cert::run(&publish_args("apply", &bundle, &staging)),
+        0
+    );
+    let args = publish_args("status", &bundle, &staging);
+    let before = snapshot_tree(tmp.path());
+    assert_eq!(fleet_cert::run(&args), 0);
+    assert_eq!(snapshot_tree(tmp.path()), before);
+
+    let manifest = fleet_cert::bundle::load_bundle(&bundle).unwrap();
+    let file = manifest
+        .manifest
+        .files
+        .iter()
+        .find(|f| f.visibility == "public")
+        .unwrap();
+    let target = staging.join(file.path.strip_prefix("public/").unwrap_or(&file.path));
+    let mut bytes = std::fs::read(&target).unwrap();
+    bytes[0] ^= 0xff; // Same size: status must check the digest, not just length.
+    std::fs::write(&target, bytes).unwrap();
+    let before = snapshot_tree(tmp.path());
+    let mut json_args = args.clone();
+    json_args.push("--json".into());
+    assert_eq!(fleet_cert::run(&json_args), 1);
+    assert_eq!(snapshot_tree(tmp.path()), before);
+
+    std::fs::remove_file(&target).unwrap();
+    let before = snapshot_tree(tmp.path());
+    assert_eq!(fleet_cert::run(&args), 1);
+    assert_eq!(snapshot_tree(tmp.path()), before);
+}
+
+#[test]
+fn status_sha256_manifest_oracle_absent_staging_stays_absent() {
+    // Oracle: absent public files violate the SHA-256 manifest; inspection never creates paths.
+    let tmp = TempDir::new("status-absent");
+    let bundle = root_bundle(&tmp);
+    let staging = tmp.path().join("absent").join("stage");
+    let before = snapshot_tree(tmp.path());
+    assert_eq!(
+        fleet_cert::run(&publish_args("status", &bundle, &staging)),
+        1
+    );
+    assert!(!staging.parent().unwrap().exists());
+    assert_eq!(snapshot_tree(tmp.path()), before);
+}
+
+#[test]
+fn status_usage_contract_rejects_invalid_args_before_filesystem_effects() {
+    // Oracle: declared flags only, exactly one nonempty value per required flag,
+    // no positionals; usage=2 even when the bundle does not exist. Snapshot pins no writes.
+    let tmp = TempDir::new("status-usage");
+    let bundle = tmp.path().join("missing-bundle");
+    let staging = tmp.path().join("missing-stage");
+    let valid = publish_args("status", &bundle, &staging);
+    let mut cases = vec![
+        vec!["publish".into(), "status".into()],
+        valid[..4].to_vec(),
+        vec![
+            "publish".into(),
+            "status".into(),
+            "--staging-dir".into(),
+            staging.display().to_string(),
+        ],
+    ];
+    for suffix in [
+        vec!["https://production.example.test"],
+        vec!["--endpoint", "https://production.example.test"],
+        vec!["--published-dir", "other"],
+        vec!["--out", "output.json"],
+        vec!["--unknown"],
+        vec!["--json=true"],
+        vec!["--bundle", "duplicate"],
+        vec!["--staging-dir", "duplicate"],
+    ] {
+        let mut args = valid.clone();
+        args.extend(suffix.into_iter().map(String::from));
+        cases.push(args);
+    }
+    for flag in ["--bundle", "--staging-dir"] {
+        cases.push(vec!["publish".into(), "status".into(), flag.into()]);
+        let mut args = valid.clone();
+        let i = args.iter().position(|s| s == flag).unwrap() + 1;
+        args[i] = String::new();
+        cases.push(args);
+    }
+    // A following flag is not a missing flag's value.
+    cases.push(vec![
+        "publish".into(),
+        "status".into(),
+        "--staging-dir".into(),
+        staging.display().to_string(),
+        "--bundle".into(),
+        "--json".into(),
+    ]);
+    let before = snapshot_tree(tmp.path());
+    for args in cases {
+        assert_eq!(fleet_cert::run(&args), 2, "{args:?}");
+        assert_eq!(snapshot_tree(tmp.path()), before, "{args:?}");
+    }
+}
+
+#[test]
+fn status_does_not_enable_live_publication_verbs() {
+    // Oracle: #9155 gate map keeps live publication verbs policy failures (1).
+    for verb in ["stage", "check", "commit", "rollback", "render"] {
+        assert_eq!(fleet_cert::run(&["publish".into(), verb.into()]), 1);
+    }
+}
+
 #[test]
 fn verify_accepts_mirror_and_reports_mismatch() {
     // Oracle: §7.1 checksum index — tamper/missing must fail.

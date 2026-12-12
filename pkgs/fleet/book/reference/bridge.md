@@ -10,12 +10,12 @@ Each verb has its own help: `fleet bridge <command> --help` prints that verb's u
 
 Two token families, both resolved **by name** through fleet-secrets; values are never printed, logged, or put in argv:
 
-| Family                      | Secret name                                                               | Opens                                                                                                                  | URL shape                                    |
-| --------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| Owner token (central verbs) | `message-bridge.access-token` (renamable via `[bridge] owner_token_name`) | `send`, `offer`, `offers`, `agents`, `log`                                                                             | `/api/<owner-token>/fleet/…`                 |
-| Fleet token (agent verbs)   | `message-bridge.fleet-token`                                              | `hello`, `inbox`, `post`, `ack`, `work` — agent routes only; it cannot send commands                                   | `/fleet/<fleet-token>/…`                     |
-| Per-agent credential        | `bridge.<agent>-fleet-token` (the name the agent profile records)         | The same agent routes, as that one agent only; its groups are the ones bound when the owner minted its bootstrap token | `/fleet/<credential>/…`                      |
-| Notes token (notes family)  | `bridge.<agent>-token` (renamable via `[bridge] notes_token_name`)        | `notes send`, `notes inbox`, `notes ack`, `notes watch` for the token's class/name identity                            | `Authorization: Bearer` header on `/notes/…` |
+| Family                      | Secret name                                                               | Opens                                                                                                                                                                          | URL shape                                    |
+| --------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------- |
+| Owner token (central verbs) | `message-bridge.access-token` (renamable via `[bridge] owner_token_name`) | `send`, `offer`, `offers`, `agents`, `log`, `pipeline`, `directory`, `credentials`, `revoke`, `mint-enroll`, `enroll-tokens`, `revoke-enroll`, `wake-hooks`, `mint-credential` | `/api/<owner-token>/fleet/…`                 |
+| Fleet token (agent verbs)   | `message-bridge.fleet-token`                                              | `hello`, `inbox`, `post`, `ack`, `work` — agent routes only; it cannot send commands                                                                                           | `/fleet/<fleet-token>/…`                     |
+| Per-agent credential        | `bridge.<agent>-fleet-token` (the name the agent profile records)         | The same agent routes, as that one agent only; its groups are the ones bound when the owner minted its bootstrap token                                                         | `/fleet/<credential>/…`                      |
+| Notes token (notes family)  | `bridge.<agent>-token` (renamable via `[bridge] notes_token_name`)        | `notes send`, `notes inbox`, `notes ack`, `notes watch` for the token's class/name identity                                                                                    | `Authorization: Bearer` header on `/notes/…` |
 
 Tokens travel **in the URL path**, so every error string is scrubbed of token values (`<token>`) before it is printed, and a 404 is reported as "a wrong token, an old bridge without fleet mailboxes, or a wrong URL". Plain `http` URLs are accepted only to this machine; anything else must be `https`, because tokens ride the path.
 
@@ -181,6 +181,121 @@ $ fleet bridge log --kind command --limit 5
 ```
 
 Shows the five most recent commands in the central log.
+
+## fleet bridge pipeline
+
+```
+fleet bridge pipeline [--kind K] [--sender S] [--receiver R] [--surface S] [--batch B] [--unread] [--work-state W] [--since-id N] [--before-id N] [--limit N] [--order asc|desc]
+```
+
+| Flag           | Argument    | Default        | Meaning                           |
+| -------------- | ----------- | -------------- | --------------------------------- |
+| `--kind`       | `K`         | —              | Filter by message kind.           |
+| `--sender`     | `S`         | —              | Filter to one sender.             |
+| `--receiver`   | `R`         | —              | Filter to one receiver.           |
+| `--surface`    | `S`         | —              | Filter to one surface.            |
+| `--batch`      | `B`         | —              | Filter to one distribution batch. |
+| `--unread`     | —           | off            | Only unread rows.                 |
+| `--work-state` | `W`         | —              | Filter by work-item state.        |
+| `--since-id`   | `N`         | —              | Only rows after this id.          |
+| `--before-id`  | `N`         | —              | Only rows before this id.         |
+| `--limit`      | `N`         | bridge default | Maximum rows.                     |
+| `--order`      | `asc\|desc` | bridge default | Row order.                        |
+
+### Behaviour
+
+Central verb (owner token). The unified owner feed over connector messages, fleet mailboxes and notes, with real senders shown — one stream across the surfaces that `log`, `inbox` and `notes inbox` each show only a part of. Route: `GET /api/<owner-token>/pipeline?…` with the filters as query parameters.
+
+### Exit codes
+
+`0` ok · `2` usage · `3` transport or credentials · `4` the bridge refused the request.
+
+### Example
+
+```console
+$ fleet bridge pipeline --unread --limit 10
+```
+
+Shows the ten most recent unread rows across every surface.
+
+## fleet bridge directory
+
+```
+fleet bridge directory
+```
+
+| Flag | Argument | Default | Meaning                          |
+| ---- | -------- | ------- | -------------------------------- |
+| —    | —        | —       | Takes no arguments and no flags. |
+
+### Behaviour
+
+Central verb (owner token). The unified agents list: the fleet registry and the note identities in one answer, each row marked by which surface it came from. Where `agents` lists only the agents that have said `hello`, the directory also covers notes identities that have no mailbox. Route: `GET /api/<owner-token>/agents`.
+
+### Exit codes
+
+`0` ok · `2` usage · `3` transport or credentials · `4` the bridge refused the request.
+
+### Example
+
+```console
+$ fleet bridge directory
+```
+
+Prints the unified agents list as the bridge's JSON.
+
+## fleet bridge credentials
+
+```
+fleet bridge credentials
+```
+
+| Flag | Argument | Default | Meaning                          |
+| ---- | -------- | ------- | -------------------------------- |
+| —    | —        | —       | Takes no arguments and no flags. |
+
+### Behaviour
+
+Central verb (owner token). Lists per-agent credential state: for each agent, whether its credential is active or revoked, with its live scopes. Hashes are never shown. Route: `GET /api/<owner-token>/fleet/credentials`.
+
+### Exit codes
+
+`0` ok · `2` usage · `3` transport or credentials · `4` the bridge refused the request.
+
+### Example
+
+```console
+$ fleet bridge credentials
+```
+
+Prints every agent's credential state as the bridge's JSON.
+
+## fleet bridge revoke
+
+```
+fleet bridge revoke (--agent A | --identity I)
+```
+
+| Flag         | Argument | Default | Meaning                                                                  |
+| ------------ | -------- | ------- | ------------------------------------------------------------------------ |
+| `--agent`    | `A`      | —       | Revoke this agent's fleet credentials.                                   |
+| `--identity` | `I`      | —       | Revoke this notes identity's tokens. Exactly one of the two is required. |
+
+### Behaviour
+
+Central verb (owner token). The owner's kill switch (#14368). With `--agent`, revokes an agent's fleet credentials: `POST /api/<owner-token>/fleet/credentials/revoke`. With `--identity`, revokes a notes identity's tokens: `POST /api/<owner-token>/notes-tokens/revoke`. The exactly-one-of check runs before any credential is resolved, so a call with both or neither is a usage error even on a seat with no tokens.
+
+### Exit codes
+
+`0` ok · `2` usage · `3` transport or credentials · `4` the bridge refused the request.
+
+### Example
+
+```console
+$ fleet bridge revoke --agent scout-2
+```
+
+Revokes `scout-2`'s fleet credentials.
 
 ## fleet bridge mint-enroll
 

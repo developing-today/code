@@ -618,7 +618,7 @@ impl Engine for RedbTuple {
     fn metadata(&self) -> Json {
         json!({
             "engine": "redb",
-            "engine_version": "5.0.0",
+            "engine_version": "5.0.1",
             "schema": "tables spo and pos: TableDefinition<&[u8], ()>; key = id_core::tuple bytes(s).bytes(p).bytes(o) (pos: p, o, s) over canonical term bytes",
             "indexes": ["spo tuple-key table", "pos tuple-key table"],
             "query_plans": {

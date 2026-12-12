@@ -28,6 +28,60 @@
 //! - `session_fanout` — one committed chat event delivered to K session
 //!   subscribers through the actor's broadcast channel: spawn a world,
 //!   subscribe K receivers, publish, drain all K.
+//! - `journal_replay_long` — cliff 3 of the six-cliff programme (#18847):
+//!   journal validation and replay at long history. The fixture journal
+//!   (header + issuance + N committed input events) is built ahead of the
+//!   timed phases; restore and replay are timed separately, restore is
+//!   also timed over 1% / 10% journal prefixes (the tail-length axis a
+//!   checkpoint cadence decides), and one `profile journal_replay_long`
+//!   line records the phases, the counting-guest total, and the replay
+//!   digest oracle (`hash_equal`). Sizes are parameterizable via
+//!   `ID_BENCH_REPLAY_ENTRIES` (default 1,000,000; `--quick` runs 2,000).
+//! - `namespace_resolution` — cliff 5 of #18847: search plus layer
+//!   arbitration over a synthetic namespace in three registry layers,
+//!   all up and with the first layer failed; one `profile` line per size.
+//! - `graph_query_fanout` — cliff 2 of #18847: point, two-hop, path and
+//!   hot-object queries through `id_core::graph::query::run` over a
+//!   generated graph at growing sizes, under the deployment step budget
+//!   and without it; one `profile` line per size, shape and profile.
+//! - `blob_gc_partition` — cliff 4 of #18847: the real reference-generation
+//!   collector on two hosts plus the backstop, one host offline for half
+//!   the run, a GC pass mid-partition; one `profile` line per grace setting
+//!   counts referenced blobs that lost their last copy.
+//! - `hot_world_sustained` — cliff 1 of the six-cliff programme (#18847):
+//!   one hot world with N subscribed members under a sustained chat
+//!   input stream at a stated rate for a stated duration. Inputs rotate
+//!   across several sender participants so the per-participant chat
+//!   abuse cap (50 messages / 10 s window) never refuses the stream —
+//!   the sender count is recorded in the profile line, because a run
+//!   that silently eats refusals measures the abuse evaluator, not the
+//!   fan-out curve. Pacing is enforced by the target: the loadgen
+//!   core's scheduler is closed-loop in this step (open-loop pacing is
+//!   its later step), so the target sleeps to the next input slot
+//!   before each send and the measured latency starts after the sleep.
+//!   Prints one `profile hot_world_sustained ...` line: per-input
+//!   fan-out percentiles (send → delivered to every member), the
+//!   world's journal-append histogram on the batched path, requested
+//!   vs attained inputs, and `hash_equal` — every member's received
+//!   event stream (FNV-1a over sequence, participant, and kind)
+//!   identical to the acknowledged stream's hash. Sizes are
+//!   parameterizable via `ID_BENCH_HWS_MEMBERS`, `ID_BENCH_HWS_SENDERS`,
+//!   `ID_BENCH_HWS_INPUTS_PER_SECOND`, and `ID_BENCH_HWS_DURATION_SECS`;
+//!   `--quick` runs 4 members for 1 s. The world is journaled through a
+//!   `FileJournal` in the bench directory, in the ack mode named by
+//!   `ID_BENCH_HWS_JOURNAL_ACK_MODE` (`batched` default, `sync`,
+//!   `async`), and the mode is printed as `journal_ack_mode=`.
+//! - `capacity_profile` — repeats the sustained in-process fan-out at 32,
+//!   256 and 320 recipients. Each profile line includes the host class,
+//!   p50/p95/p99 delivery latency, per-session and total backlog high-water
+//!   bytes, queue age, and an explicit observed capacity wall. Set
+//!   `ID_BENCH_MACHINE_CLASS` to name the runner class; each line explicitly
+//!   labels the measurement as `in_process_broadcast` and the backlog model
+//!   as encoded event bytes multiplied by recipient count.
+//! - `capacity_transport_iroh` — repeats the same 32/256/320 fan-out sizes
+//!   over real loopback Iroh client sessions, not the in-process broadcast
+//!   adapter. It reports client-observed and server-send latency, backlog,
+//!   refusals, thread count and host class separately from `capacity_profile`.
 //! - `many_worlds` — 1,000 durable idle worlds plus 100 leased worlds at
 //!   20 counter inputs/s each; report command latency percentiles and verify
 //!   recent checkpoints plus records/sequence across idle eviction and reopen.
@@ -38,7 +92,9 @@
 //!   the tier being run; defaults are the committed full size), and
 //!   `ID_BENCH_MW_MAX_SESSIONS` (the hub's session ceiling, sized to the
 //!   tier being run — the 100x tier holds more concurrent active leases
-//!   than the 1,024 default; see #16266). After the
+//!   than the 1,024 default; see #16266), and
+//!   `ID_BENCH_MW_GUEST_BURN_CONCURRENCY` (the guest burn bound; unset
+//!   keeps the auto-sized default; see #19350). After the
 //!   timed load it also
 //!   prints one `profile many_worlds ...` line aggregating the world
 //!   actors' own metrics (journal-append and command latency histograms,
@@ -46,7 +102,12 @@
 //!   attributes its latency without external tooling. Setup and load
 //!   phases also emit `progress many_worlds ...` heartbeat lines on
 //!   stderr at a bounded rate, so a long tier run stays observable
-//!   while it runs instead of silent (#16266, #15056).
+//!   while it runs instead of silent (#16266, #15056). The load phase
+//!   additionally emits `progress many_worlds phase=load_inputs ...`
+//!   lines counting individually acknowledged inputs, because the
+//!   2026-11-30 100x re-run's load-task heartbeat could only report
+//!   whole tasks (0/10,000 in 39 minutes) and could not distinguish
+//!   slow per-input progress from a stall (#13088).
 //! - `fuel_spin_isolation` — F12.10's exit-criterion measurement (#1067): one
 //!   victim world accepts inputs in a calm phase and again while hostile Wasm
 //!   worlds spin until their fuel budget is exhausted. Prints each phase's
@@ -92,6 +153,12 @@
 //!   beside the generator, but a `harness = false` bench target
 //!   never builds with `--test`, so this dispatch is how they
 //!   execute; it prints one `selfcheck ... ok` line per oracle.
+//! - `ticker_selfcheck` — the precise-ticker oracle checks (#15577):
+//!   the ticker delivers exactly the scheduled deadlines in order
+//!   and stops promptly when the driver drops the receiver. Same
+//!   shape as `stress_selfcheck`: check fns beside the ticker,
+//!   thin `#[tokio::test]` wrappers, and this dispatch is how they
+//!   execute on the `harness = false` bench target.
 //! - `frame_cost` — the scale program's frame-cost slice (#13085):
 //!   view (and layout) fuel and wall time for the Territory-class
 //!   guest at the stress tiers' hot-world event counts (10k / 100k /
@@ -142,7 +209,20 @@
 //! is the loadgen `in_process` surface; the shell-contract transport IDs
 //! (`iroh`, `websocket`, `ssh-exec`) have no adapter in this harness, so
 //! their cells are recorded explicitly as `unsupported` with a reason —
-//! never silently omitted and never represented as zero. The legacy
+//! never silently omitted and never represented as zero. The first
+//! transport adapter lands with the `session_roundtrip` workload
+//! (#18726, slice of #18619): it serves the real WebSocket bridge on a
+//! loopback port and measures chat round trips, so its `websocket`
+//! cell is `measured` in web-feature builds. Its `iroh` cell is
+//! `measured` in every build: the same hub is served over the real
+//! `/id-world/1` protocol on a loopback iroh endpoint with relays
+//! disabled (#18619). Its `ssh-exec` cell is `measured` in
+//! ssh-feature builds: the same hub is served by the world SSH server
+//! on a loopback port and dialled over an exec channel carrying the
+//! same frames (#18619). The `iroh` interface also carries a second
+//! configuration, `standard-relay-local`: the same session through an
+//! in-process local relay with IP transports cleared, so the path
+//! stays relayed (#18619). The legacy
 //! `bench` lines remain the compatibility view; the JSONL bundle is the
 //! source of truth for matrix consumers (#5897's comparator keys on the
 //! full matrix identity). The two async workloads (`many_worlds`,
@@ -153,16 +233,18 @@
 use std::hint::black_box;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
-use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode};
+use id::bench_ack_mode::{journal_ack_mode_name, mw_journal_ack_mode, parse_journal_ack_mode};
+use id::bench_only_filter::{UNKNOWN_ONLY_EXIT_CODE, only_rejection};
 use id::guest_burn::GuestBurnBudget;
 use id::sandbox::{GuestCall, Sandbox, SandboxLimits};
 use id::world::{
-    CapabilityBounds, JoinCapability, JournalEntry, Participant, RestoredWorld, WorldCore,
-    WorldEvent, WorldEventKind, WorldHandle, WorldJournal, WorldLimits, WorldProgram, WorldScopes,
+    CapabilityBounds, EmptyWorldProgram, JoinCapability, JournalAckMode, JournalEntry, Participant,
+    RestoredWorld, SessionQueueMetrics, WorldCore, WorldEvent, WorldEventKind, WorldHandle,
+    WorldJournal, WorldLimits, WorldProgram, WorldScopes,
 };
 use id::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id::world_limits::RuntimeLimits;
@@ -189,6 +271,9 @@ mod stress_output;
 #[path = "world_bench/stress.rs"]
 mod stress;
 
+#[path = "world_bench/chat_pacing.rs"]
+mod chat_pacing;
+
 /// The fixed seed of every bench run on the core: a bench run must
 /// be replayable from its spec (#5891, determinism before realism).
 const BENCH_SEED: u64 = 0x5891;
@@ -214,17 +299,16 @@ impl WorldOpener for DurableBenchOpener {
             }
 
             let blobs = self.blobs.clone();
-            let (service, _) = open_world(
-                &dir,
-                name,
-                self.limits.clone(),
-                self.runtime,
-                move |handle| {
+            let runtime = self.runtime;
+            let (service, _) =
+                open_world(&dir, name, self.limits.clone(), runtime, move |handle| {
+                    // The serve path hands the same limits to the service,
+                    // so installs run under the bench's burn bound too.
                     WorldService::new(handle, Some(MANY_WORLDS_ADMIN.to_owned()))
                         .with_blob_store(blobs)
-                },
-            )
-            .await?;
+                        .with_runtime_limits(runtime)
+                })
+                .await?;
 
             // Idle worlds need only durable headers. Active worlds run the
             // checked-in counter guest so inputs, records, checkpoints, and
@@ -275,6 +359,21 @@ struct ManyWorldsConfig {
     events_per_second: usize,
     duration_secs: u64,
     checkpoint_every: u64,
+}
+
+/// Guest burn admissions, waits and quantum yields summed over every
+/// key, for the `profile many_worlds_burn` line (#19350).
+fn burn_totals(snapshot: &id::guest_burn::GuestBurnSnapshot) -> (u64, u64, u64) {
+    snapshot
+        .keys
+        .values()
+        .fold((0, 0, 0), |(admitted, waits, yields), key| {
+            (
+                admitted + key.admitted,
+                waits + key.waits,
+                yields + key.yields,
+            )
+        })
 }
 
 /// One `ID_BENCH_MW_*` profiling override, falling back to the committed
@@ -518,7 +617,14 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     limits.journal_ack_mode = mw_journal_ack_mode();
     let ack_mode_name = journal_ack_mode_name(limits.journal_ack_mode);
     let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
-    let runtime = RuntimeLimits::default();
+    let mut runtime = RuntimeLimits::default();
+    // Profiling override for the guest burn bound (#19350); unset keeps
+    // the production default (0, the auto-sized shared budget).
+    runtime.guest_burn_concurrency = mw_env(
+        "ID_BENCH_MW_GUEST_BURN_CONCURRENCY",
+        runtime.guest_burn_concurrency,
+    );
+    let burn_budget = GuestBurnBudget::shared_for(runtime.guest_burn_concurrency);
     let opener = Arc::new(DurableBenchOpener {
         root: root.to_owned(),
         limits,
@@ -592,11 +698,20 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     // combined percentile.
     let ticks = config.events_per_second as u64 * config.duration_secs;
     let mut pending = tokio::task::JoinSet::new();
+    let burn_before = burn_totals(&burn_budget.snapshot());
     let load_started = Instant::now();
     let interval_nanos = 1_000_000_000 / config.events_per_second as u64;
+    // Per-input load progress (#13088): the load-task heartbeat alone
+    // cannot distinguish slow inputs from a stall — a task only ticks
+    // when all of its inputs are acked. Every acked input increments
+    // this shared counter, and the heartbeat task below reports it at
+    // the same bounded 5-second cadence as `PhaseProgress`.
+    let expected_commands = ticks as usize * config.active_worlds;
+    let inputs_acked = Arc::new(AtomicUsize::new(0));
     for (index, world) in active.iter().enumerate() {
         let handle = world.lease.service().world().clone();
         let token = world.token.clone();
+        let inputs_acked = Arc::clone(&inputs_acked);
         let phase_nanos = index as u64 * interval_nanos / config.active_worlds as u64;
         pending.spawn(async move {
             let mut samples = Vec::with_capacity(ticks as usize);
@@ -607,13 +722,30 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
                 let input_started = Instant::now();
                 let wake_lateness = input_started.saturating_duration_since(deadline);
                 handle.input(token.clone(), b"inc".to_vec()).await?;
+                inputs_acked.fetch_add(1, Ordering::Relaxed);
                 samples.push((deadline.elapsed(), wake_lateness, input_started.elapsed()));
             }
             Ok::<Vec<(Duration, Duration, Duration)>, anyhow::Error>(samples)
         });
     }
+    let load_inputs_heartbeat = {
+        let inputs_acked = Arc::clone(&inputs_acked);
+        tokio::spawn(async move {
+            eprintln!(
+                "progress many_worlds phase=load_inputs done=0/{expected_commands} elapsed_secs=0.0"
+            );
+            loop {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                eprintln!(
+                    "progress many_worlds phase=load_inputs done={}/{} elapsed_secs={:.1}",
+                    inputs_acked.load(Ordering::Relaxed),
+                    expected_commands,
+                    load_started.elapsed().as_secs_f64()
+                );
+            }
+        })
+    };
 
-    let expected_commands = ticks as usize * config.active_worlds;
     let mut latencies = Vec::with_capacity(expected_commands);
     let mut wake_lateness = Vec::with_capacity(expected_commands);
     let mut input_ack = Vec::with_capacity(expected_commands);
@@ -628,6 +760,13 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         completed_tasks += 1;
         load_progress.tick(completed_tasks);
     }
+    load_inputs_heartbeat.abort();
+    eprintln!(
+        "progress many_worlds phase=load_inputs done={}/{} elapsed_secs={:.1}",
+        inputs_acked.load(Ordering::Relaxed),
+        expected_commands,
+        load_started.elapsed().as_secs_f64()
+    );
     let load_elapsed_secs = load_started.elapsed().as_secs_f64();
     ensure!(
         latencies.len() == expected_commands,
@@ -654,8 +793,12 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     }
     let journal_histogram = merge_histograms(&journal_histograms);
     let command_histogram = merge_histograms(&command_histograms);
+    let host_capacity = hub.capacity_metrics();
+    let machine_class =
+        std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     println!(
-        "profile many_worlds journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={}",
+        "profile many_worlds host_class={} journal_appends={} journal_append_mean_us={} journal_append_p50_us={} journal_append_p95_us={} journal_append_p99_us={} commands={} command_mean_us={} command_p50_us={} command_p95_us={} command_p99_us={} queue_depth_max={} checkpoints_during_load={} host_active_worlds={} host_sessions={} host_durable_appends={} host_append_p50_us={} host_append_p95_us={} host_append_p99_us={} host_outbound_queued_bytes={} host_outbound_delivered_bytes={} host_outbound_refused_frames={} host_outbound_sessions={} max_session_queued_bytes={} oldest_session_queue_age_ms={}",
+        machine_class,
         journal_histogram.count,
         histogram_mean_us(&journal_histogram),
         histogram_percentile_field(&journal_histogram, 0.50),
@@ -668,6 +811,28 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         histogram_percentile_field(&command_histogram, 0.99),
         queue_depth_max,
         checkpoints_during_load,
+        host_capacity.active_worlds,
+        host_capacity.sessions,
+        host_capacity.durable_appends_total,
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.50),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.95),
+        histogram_percentile_field(&host_capacity.durable_append_latency, 0.99),
+        host_capacity.outbound.queued_bytes,
+        host_capacity.outbound.delivered_bytes,
+        host_capacity.outbound.refused_frames,
+        host_capacity.outbound_sessions_count,
+        host_capacity.max_session_queued_bytes,
+        host_capacity.oldest_session_queued_age_ms,
+    );
+    let burn = burn_budget.snapshot();
+    let burn_after = burn_totals(&burn);
+    println!(
+        "profile many_worlds_burn max_concurrent={} in_flight_max={} admitted={} waits={} yields={}",
+        burn.max_concurrent,
+        burn.in_flight_max,
+        burn_after.0.saturating_sub(burn_before.0),
+        burn_after.1.saturating_sub(burn_before.1),
+        burn_after.2.saturating_sub(burn_before.2),
     );
 
     // Force one verified checkpoint per active world after the timed load.
@@ -1044,6 +1209,49 @@ async fn spin_worlds(
     Ok(spins)
 }
 
+/// A victim-input tick schedule kept by a dedicated OS thread (#15577,
+/// slice 2).
+///
+/// The fuel-spin driver used to wake on `tokio::time::sleep_until`,
+/// whose wakeups ride the runtime's epoll-based park: on the AMD
+/// reference host those wakeups land ~1-2 ms late (p50 ~1.1 ms in a
+/// bare epoll probe, while a plain blocking sleep lands in ~0.1 ms),
+/// so the driver's own wake lateness — not the guest scheduler —
+/// dominates the victim end-to-end p99 and its run-to-run noise fails
+/// runs at the 1.10x bar. A dedicated thread sleeping with
+/// `std::thread::sleep` (nanosleep, ~0.1 ms on the same host) keeps
+/// the schedule instead; the async driver only awaits the tick
+/// channel, so wake lateness is now the channel handoff, not the
+/// epoll timer. The tick still carries its absolute deadline, the
+/// input path is unchanged, and the sample triple keeps its meaning.
+fn spawn_precise_ticker(
+    start: Instant,
+    ticks: u64,
+    interval_nanos: u64,
+) -> Result<(
+    tokio::sync::mpsc::UnboundedReceiver<Instant>,
+    std::thread::JoinHandle<()>,
+)> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let handle = std::thread::Builder::new()
+        .name("fuel-spin-ticker".to_owned())
+        .spawn(move || {
+            for tick in 0..ticks {
+                let deadline = start + Duration::from_nanos(tick * interval_nanos);
+                let now = Instant::now();
+                if deadline > now {
+                    std::thread::sleep(deadline - now);
+                }
+                if tx.send(deadline).is_err() {
+                    // The driver is gone (error path); stop ticking.
+                    break;
+                }
+            }
+        })
+        .map_err(|error| anyhow::anyhow!("spawn fuel-spin ticker thread: {error}"))?;
+    Ok((rx, handle))
+}
+
 /// Submit `ticks` victim inputs on absolute deadlines. Each sample is the
 /// triple the `many_worlds` driver records — (deadline-to-acknowledgement,
 /// wake lateness, input acknowledgement wait) — so a late acknowledgement
@@ -1051,6 +1259,12 @@ async fn spin_worlds(
 /// profile can separate the driver's own scheduling delay from the wait
 /// for the world to acknowledge. The two component percentiles are
 /// diagnostic and must not be added to estimate a combined percentile.
+///
+/// Ticks come from [`spawn_precise_ticker`], a dedicated thread keeping
+/// the schedule with a blocking sleep, instead of the runtime timer:
+/// the runtime's epoll-based wakeups land ~1-2 ms late on the reference
+/// host and that harness noise — not the guest scheduler — was failing
+/// runs at the 1.10x bar (#15577, slice 2).
 async fn drive_victim(
     victim: &BenchWorld,
     start: Instant,
@@ -1058,17 +1272,28 @@ async fn drive_victim(
     interval_nanos: u64,
 ) -> Result<Vec<(Duration, Duration, Duration)>> {
     let mut samples = Vec::with_capacity(usize::try_from(ticks)?);
-    for tick in 0..ticks {
-        let deadline = start + Duration::from_nanos(tick * interval_nanos);
-        tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
+    let (mut rx, ticker) = spawn_precise_ticker(start, ticks, interval_nanos)?;
+    let mut outcome = Ok(());
+    for _ in 0..ticks {
+        let Some(deadline) = rx.recv().await else {
+            outcome = Err(anyhow::anyhow!("fuel-spin ticker ended early"));
+            break;
+        };
         let input_started = Instant::now();
         let wake_lateness = input_started.saturating_duration_since(deadline);
-        victim
+        if let Err(error) = victim
             .handle
             .input(victim.token.clone(), b"inc".to_vec())
-            .await?;
+            .await
+        {
+            outcome = Err(error);
+            break;
+        }
         samples.push((deadline.elapsed(), wake_lateness, input_started.elapsed()));
     }
+    drop(rx);
+    let _ = ticker.join();
+    outcome?;
     Ok(samples)
 }
 
@@ -1293,8 +1518,41 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
         .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
         .map(|(_, charge)| charge.settled_fuel)
         .sum();
+    let spinner_yields: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.yields)
+        .sum();
+    let spinner_waits: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.waits)
+        .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
+    let spinner_max_turn_fuel_spent = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim")
+        .map(|(_, charge)| charge.max_turn_fuel_spent)
+        .max()
+        .unwrap_or(0);
+    let spinner_long_keys = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, charge)| {
+            key.starts_with("fuel-spin-") && key.as_str() != "fuel-spin-victim" && charge.long_call
+        })
+        .count();
+    let victim_charge = burn_snapshot.keys.get("fuel-spin-victim");
     println!(
-        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={}",
+        "profile fuel_spin_isolation calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} victim_turn_checks={} victim_turn_yields={} victim_max_turn_fuel_spent={} victim_long_call={} victim_settled_fuel={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_max_turn_fuel_spent={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1315,15 +1573,19 @@ async fn bench_fuel_spin_isolation(worker_threads: usize, quick: bool) -> Result
             .saturating_sub(metrics_start.checkpoints_total),
         burn_snapshot.max_concurrent,
         burn_snapshot.in_flight_max,
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.admitted),
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.admitted),
+        victim_charge.map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.turn_checks),
+        victim_charge.map_or(0, |charge| charge.yields),
+        victim_charge.map_or(0, |charge| charge.max_turn_fuel_spent),
+        victim_charge.is_some_and(|charge| charge.long_call),
+        victim_charge.map_or(0, |charge| charge.settled_fuel),
         spinner_settled_fuel,
+        spinner_yields,
+        spinner_waits,
+        spinner_turn_checks,
+        spinner_max_turn_fuel_spent,
+        spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
     Ok(())
@@ -1432,11 +1694,61 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
     let spinner_settled_fuel: u64 = burn_snapshot
         .keys
         .iter()
-        .filter(|(key, _)| key.starts_with("fuel-spin-persistent-"))
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
         .map(|(_, charge)| charge.settled_fuel)
         .sum();
+    let spinner_yields: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.yields)
+        .sum();
+    let spinner_waits: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.waits)
+        .sum();
+    let spinner_turn_checks: u64 = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.turn_checks)
+        .sum();
+    let spinner_max_turn_fuel_spent = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, _)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+        })
+        .map(|(_, charge)| charge.max_turn_fuel_spent)
+        .max()
+        .unwrap_or(0);
+    let spinner_long_keys = burn_snapshot
+        .keys
+        .iter()
+        .filter(|(key, charge)| {
+            key.starts_with("fuel-spin-persistent-")
+                && key.as_str() != "fuel-spin-persistent-victim"
+                && charge.long_call
+        })
+        .count();
+    let victim_charge = burn_snapshot.keys.get("fuel-spin-persistent-victim");
     println!(
-        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} spinner_settled_fuel={}",
+        "profile fuel_spin_persistent calm_wake_p99_ms={:.3} calm_input_ack_p99_ms={:.3} spinning_wake_p99_ms={:.3} spinning_input_ack_p99_ms={:.3} calm_journal_appends={} calm_journal_append_mean_us={} calm_journal_append_p99_us={} spinning_journal_appends={} spinning_journal_append_mean_us={} spinning_journal_append_p99_us={} calm_command_mean_us={} calm_command_p99_us={} spinning_command_mean_us={} spinning_command_p99_us={} victim_queue_depth_max={} victim_checkpoints={} guest_burn_max_concurrent={} guest_burn_in_flight_max={} victim_burn_admitted={} victim_burn_waits={} victim_turn_checks={} victim_turn_yields={} victim_max_turn_fuel_spent={} victim_long_call={} victim_settled_fuel={} spinner_settled_fuel={} spinner_yields={} spinner_waits={} spinner_turn_checks={} spinner_max_turn_fuel_spent={} spinner_long_keys={}",
         percentile(&calm_wake, 0.99),
         percentile(&calm_ack, 0.99),
         percentile(&spinning_wake, 0.99),
@@ -1457,15 +1769,19 @@ async fn bench_fuel_spin_persistent(worker_threads: usize, quick: bool) -> Resul
             .saturating_sub(metrics_start.checkpoints_total),
         burn_snapshot.max_concurrent,
         burn_snapshot.in_flight_max,
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.admitted),
-        burn_snapshot
-            .keys
-            .get("fuel-spin-victim")
-            .map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.admitted),
+        victim_charge.map_or(0, |charge| charge.waits),
+        victim_charge.map_or(0, |charge| charge.turn_checks),
+        victim_charge.map_or(0, |charge| charge.yields),
+        victim_charge.map_or(0, |charge| charge.max_turn_fuel_spent),
+        victim_charge.is_some_and(|charge| charge.long_call),
+        victim_charge.map_or(0, |charge| charge.settled_fuel),
         spinner_settled_fuel,
+        spinner_yields,
+        spinner_waits,
+        spinner_turn_checks,
+        spinner_max_turn_fuel_spent,
+        spinner_long_keys,
     );
     let _ = victim.handle.shutdown().await;
     Ok(())
@@ -1505,6 +1821,31 @@ fn median(mut samples: Vec<f64>) -> f64 {
     samples[samples.len() / 2]
 }
 
+/// A refused chat is a server frame, not a transport close. Surface it
+/// immediately so a benchmark failure names the limiting policy instead
+/// of waiting for the session idle timeout.
+fn reject_roundtrip_server_error(
+    transport: &str,
+    kind: &str,
+    needle: &str,
+    frame: &serde_json::Value,
+) -> Result<()> {
+    if frame.get("type").and_then(serde_json::Value::as_str) != Some("error") {
+        return Ok(());
+    }
+    let code = frame
+        .get("code")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("unspecified");
+    let message = frame
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("server error frame omitted its message");
+    anyhow::bail!(
+        "{transport} server returned error {code:?} while waiting for {kind} frame containing {needle:?}: {message}"
+    );
+}
+
 fn report(name: &str, unit: &str, samples: Vec<f64>, cells: &mut Vec<MatrixCell>) {
     let med = median(samples.clone());
     let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
@@ -1520,6 +1861,7 @@ fn report(name: &str, unit: &str, samples: Vec<f64>, cells: &mut Vec<MatrixCell>
 struct MatrixCell {
     workload_id: String,
     interface_id: String,
+    configuration_id: &'static str,
     status: &'static str,
     reason: Option<String>,
     unit: Option<String>,
@@ -1538,12 +1880,20 @@ const MATRIX_INTERFACES: [&str; 4] = ["in_process", "iroh", "websocket", "ssh-ex
 /// on each cell as provenance; `--quick` smoke sizes are not a scale.
 const MATRIX_CONFIGURATION: &str = "standard-default";
 
+/// A second configuration for the `iroh` interface: the same session
+/// carried through an in-process local relay, with IP transports
+/// cleared on both endpoints so the path cannot upgrade to direct
+/// (#18619). Kept apart from `standard-default` so consumers never
+/// compare a relayed round trip with a direct one.
+const RELAY_CONFIGURATION: &str = "standard-relay-local";
+
 fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<MatrixCell>) {
     for interface in MATRIX_INTERFACES {
         if interface == "in_process" {
             cells.push(MatrixCell {
                 workload_id: name.to_owned(),
                 interface_id: interface.to_owned(),
+                configuration_id: MATRIX_CONFIGURATION,
                 status: "measured",
                 reason: None,
                 unit: Some(unit.to_owned()),
@@ -1553,6 +1903,7 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
             cells.push(MatrixCell {
                 workload_id: name.to_owned(),
                 interface_id: interface.to_owned(),
+                configuration_id: MATRIX_CONFIGURATION,
                 status: "unsupported",
                 reason: Some(format!(
                     "no {interface} transport adapter in the world_bench harness: \
@@ -1564,6 +1915,94 @@ fn record_matrix_cells(name: &str, unit: &str, samples: &[f64], cells: &mut Vec<
                 samples: Vec::new(),
             });
         }
+    }
+}
+
+/// The `session_roundtrip` workload's matrix cells (#18726, slice of
+/// #18619): the workload is defined over a real transport, so the
+/// `iroh` and `websocket` cells carry the measured samples and the
+/// other interfaces stay unsupported with named reasons — `in_process`
+/// is what the four loadgen workloads already measure. The `iroh`
+/// interface gets a second cell under `standard-relay-local` for the
+/// relayed run. The `ssh-exec` cell is measured too in ssh-feature
+/// builds. Without the
+/// `web` (or `ssh`) feature the bench cannot serve that carrier, so its
+/// cell degrades to unsupported with that reason instead of failing
+/// the build (the bench target declares no required-features).
+fn record_roundtrip_cells(
+    iroh_samples: Vec<f64>,
+    iroh_relay_samples: Vec<f64>,
+    ws_samples: Option<Vec<f64>>,
+    ssh_samples: Option<Vec<f64>>,
+    cells: &mut Vec<MatrixCell>,
+) {
+    let unsupported = |interface: &str, reason: String| MatrixCell {
+        workload_id: "session_roundtrip".to_owned(),
+        interface_id: interface.to_owned(),
+        configuration_id: MATRIX_CONFIGURATION,
+        status: "unsupported",
+        reason: Some(reason),
+        unit: None,
+        samples: Vec::new(),
+    };
+    cells.push(unsupported(
+        "in_process",
+        "session_roundtrip is defined over a real transport; the in_process \
+         surface is measured by the loadgen workloads"
+            .to_owned(),
+    ));
+    cells.push(MatrixCell {
+        workload_id: "session_roundtrip".to_owned(),
+        interface_id: "iroh".to_owned(),
+        configuration_id: MATRIX_CONFIGURATION,
+        status: "measured",
+        reason: None,
+        unit: Some("us_per_roundtrip".to_owned()),
+        samples: iroh_samples,
+    });
+    cells.push(MatrixCell {
+        workload_id: "session_roundtrip".to_owned(),
+        interface_id: "iroh".to_owned(),
+        configuration_id: RELAY_CONFIGURATION,
+        status: "measured",
+        reason: None,
+        unit: Some("us_per_roundtrip".to_owned()),
+        samples: iroh_relay_samples,
+    });
+    match ws_samples {
+        Some(samples) => cells.push(MatrixCell {
+            workload_id: "session_roundtrip".to_owned(),
+            interface_id: "websocket".to_owned(),
+            configuration_id: MATRIX_CONFIGURATION,
+            status: "measured",
+            reason: None,
+            unit: Some("us_per_roundtrip".to_owned()),
+            samples,
+        }),
+        None => cells.push(unsupported(
+            "websocket",
+            "world_bench built without the web feature: the WebSocket \
+             transport adapter needs id-web (run with --features web)"
+                .to_owned(),
+        )),
+    }
+    match ssh_samples {
+        Some(samples) => cells.push(MatrixCell {
+            workload_id: "session_roundtrip".to_owned(),
+            interface_id: "ssh-exec".to_owned(),
+            configuration_id: MATRIX_CONFIGURATION,
+            status: "measured",
+            reason: None,
+            unit: Some("us_per_roundtrip".to_owned()),
+            samples,
+        }),
+        None => cells.push(unsupported(
+            "ssh-exec",
+            "world_bench built without the ssh feature: the ssh-exec \
+             transport adapter needs the world SSH server (run with \
+             --features ssh)"
+                .to_owned(),
+        )),
     }
 }
 
@@ -1614,10 +2053,10 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let run_id = format!("{}-{}", started, std::process::id());
-    // The canonical machine classes are #5894's: `fleet-laptop` (the
-    // reference class of BASELINES.md) and `ci-runner` (relative-only
-    // series). The workflow sets ci-runner explicitly; a bare local
-    // run is on the reference machine by fleet convention.
+    // The standard matrix classes are #5894's `fleet-laptop` (reference)
+    // and `ci-runner` (relative-only). #13088 also records the design-defined
+    // `server-class` for 100x feasibility runs; class labels are never
+    // compared across machines.
     let machine_class =
         std::env::var("ID_BENCH_MACHINE_CLASS").unwrap_or_else(|_| "fleet-laptop".to_owned());
     let git_sha = std::env::var("ID_BENCH_GIT_SHA")
@@ -1653,7 +2092,7 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
             json_escape(&run_id),
             json_escape(&cell.workload_id),
             json_escape(&cell.interface_id),
-            MATRIX_CONFIGURATION,
+            cell.configuration_id,
             scale,
             cell.status,
         );
@@ -1700,463 +2139,36 @@ fn write_results_jsonl(cells: &[MatrixCell], quick: bool) -> Result<()> {
     Ok(())
 }
 
-/// The `journal_append_fsync` workload on the loadgen core (#5891
-/// step 1): one actor, a single-family journal-append mix, the
-/// `InProcess` surface as direct `FileJournal` calls.
-struct AppendTarget {
-    dir: PathBuf,
-    rep: usize,
-}
+/// The `session_roundtrip` transport adapters (split from this file).
+#[path = "world_bench/roundtrip.rs"]
+mod roundtrip;
 
-struct AppendSession {
-    journal: FileJournal,
-    seq: u64,
-}
+#[cfg(feature = "ssh")]
+use roundtrip::bench_session_roundtrip_ssh;
+#[cfg(feature = "web")]
+use roundtrip::bench_session_roundtrip_ws;
+use roundtrip::{bench_capacity_transport_iroh, bench_session_roundtrip_iroh, wan};
 
-impl loadgen::Target<AppendSession> for AppendTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<AppendSession, loadgen::OpError> {
-        let path = self.dir.join(format!("append-{}.jsonl", self.rep));
-        self.rep += 1;
-        let (journal, _) = FileJournal::open(&path, "bench-append")
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        Ok(AppendSession { journal, seq: 0 })
-    }
+/// Cliff 5 of #18847: namespace resolution across registry layers.
+#[path = "world_bench/namespace_resolution.rs"]
+mod namespace_resolution;
 
-    fn execute(
-        &mut self,
-        session: &mut AppendSession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::JournalAppend => {
-                session.seq += 1;
-                let start = Instant::now();
-                session
-                    .journal
-                    .append(&JournalEntry::Committed {
-                        event: chat_event(session.seq, "benchmark chat payload"),
-                    })
-                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                Ok(start.elapsed())
-            }
-            other => Err(loadgen::OpError::Unsupported(other)),
-        }
-    }
+/// Cliff 2 of #18847: graph query cost by graph size and query shape.
+#[path = "world_bench/graph_query_fanout.rs"]
+mod graph_query_fanout;
 
-    fn disconnect(&mut self, session: AppendSession) -> Result<(), loadgen::OpError> {
-        black_box(session.journal);
-        Ok(())
-    }
-}
+/// Cliff 4 of #18847: blob GC safety under partition.
+#[path = "world_bench/blob_gc_partition.rs"]
+mod blob_gc_partition;
 
-fn bench_journal_append(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<f64>> {
-    let mut target = AppendTarget {
-        dir: dir.clone(),
-        rep: 0,
-    };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "journal_append_fsync".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalAppend),
-                    ops_per_actor: entries,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::JournalAppend);
-        samples.push(stats.total().as_secs_f64() * 1e6 / entries as f64);
-    }
-    Ok(samples)
-}
+/// Loadgen-core workloads (split from this file, #19013 S5).
+#[path = "world_bench/load_workloads.rs"]
+mod load_workloads;
 
-/// The `checkpoint_compaction` workload on the loadgen core: the
-/// journal fill is session setup (untimed, as before); the measured
-/// operation is the single compaction.
-struct CompactTarget {
-    dir: PathBuf,
-    entries: u64,
-    rep: usize,
-}
-
-struct CompactSession {
-    journal: FileJournal,
-    compacted: Vec<JournalEntry>,
-}
-
-impl loadgen::Target<CompactSession> for CompactTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<CompactSession, loadgen::OpError> {
-        let path = self.dir.join(format!("compact-{}.jsonl", self.rep));
-        self.rep += 1;
-        let (mut journal, _) = FileJournal::open(&path, "bench-compact")
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        for seq in 1..=self.entries {
-            journal
-                .append(&JournalEntry::Committed {
-                    event: chat_event(seq, "benchmark chat payload"),
-                })
-                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        }
-        // The set a real compaction writes: header + participants +
-        // checkpoint, far smaller than the journal it replaces. 64
-        // stand-in entries keep the payload honest without building
-        // a full checkpoint state here.
-        let compacted: Vec<JournalEntry> = (1..=64)
-            .map(|seq| JournalEntry::Committed {
-                event: chat_event(seq, "checkpoint stand-in payload"),
-            })
-            .collect();
-        Ok(CompactSession { journal, compacted })
-    }
-
-    fn execute(
-        &mut self,
-        session: &mut CompactSession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::JournalCompact => {
-                let start = Instant::now();
-                session
-                    .journal
-                    .compact(&session.compacted)
-                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                Ok(start.elapsed())
-            }
-            other => Err(loadgen::OpError::Unsupported(other)),
-        }
-    }
-
-    fn disconnect(&mut self, session: CompactSession) -> Result<(), loadgen::OpError> {
-        black_box(session.journal);
-        Ok(())
-    }
-}
-
-fn bench_compaction(dir: &PathBuf, entries: u64, reps: usize) -> Result<Vec<f64>> {
-    let mut target = CompactTarget {
-        dir: dir.clone(),
-        entries,
-        rep: 0,
-    };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "checkpoint_compaction".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalCompact),
-                    ops_per_actor: 1,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::JournalCompact);
-        samples.push(stats.total().as_secs_f64() * 1e6);
-    }
-    Ok(samples)
-}
-
-/// The `guest_replay` workload on the loadgen core: building the
-/// journal is session setup; the measured operation is one
-/// restore + replay of the whole journal (a journal read).
-struct ReplayTarget {
-    events: u64,
-}
-
-struct ReplaySession {
-    journal: Vec<JournalEntry>,
-    events: u64,
-}
-
-impl loadgen::Target<ReplaySession> for ReplayTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<ReplaySession, loadgen::OpError> {
-        // Build the journal once: world created, one participant
-        // issued, then N committed input events — the committed
-        // kind restore() actually puts in the replay list after a
-        // restart. (Committed chat is applied to core state
-        // directly and never replayed, which is how the slice-2
-        // baseline came to measure an empty guest pass; #1403.)
-        let mut core = WorldCore::new("bench-replay", WorldLimits::default())
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let (participant, _token) = core
-            .issue_capability(
-                "bench",
-                WorldScopes::GUEST,
-                CapabilityBounds {
-                    expires_at: None,
-                    uses: None,
-                },
-            )
-            .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-        let mut journal: Vec<JournalEntry> = vec![JournalEntry::Created {
-            world_id: "bench-replay".to_owned(),
-            version: 1,
-        }];
-        // Rebuild the Issued entry from the minted participant via
-        // restore's own expectations: committed events only need a
-        // participant id that exists, and restore validates the
-        // header + ordering + each event kind against the
-        // participant's scopes, so the participant is issued the
-        // guest set (JOIN|CHAT|INPUT): an INPUT-less Issued entry
-        // makes restore refuse the first committed input event
-        // (#8316). Issue the capability in the restored core's
-        // place by using participant 1 events after an Issued entry
-        // we construct from the scratch participant's public fields.
-        journal.push(JournalEntry::Issued {
-            participant,
-            digest: "0".repeat(64),
-            scopes: WorldScopes::GUEST.bits(),
-            parent: None,
-            expires_at: None,
-            uses: None,
-            used: 0,
-            subject: None,
-            issued_at: None,
-        });
-        for seq in 1..=self.events {
-            journal.push(JournalEntry::Committed {
-                event: input_event(seq, "replay me"),
-            });
-        }
-        Ok(ReplaySession {
-            journal,
-            events: self.events,
-        })
-    }
-
-    fn execute(
-        &mut self,
-        session: &mut ReplaySession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::JournalRead => {
-                let start = Instant::now();
-                let restored = WorldCore::restore(
-                    "bench-replay",
-                    WorldLimits::default(),
-                    session.journal.clone(),
-                )
-                .map_err(|e| loadgen::OpError::Failed(format!("restore: {e:#}")))?;
-                let mut guest = CountingProgram::default();
-                for event in &restored.replay {
-                    guest
-                        .update(event)
-                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                }
-                // The guest must have seen every committed event: an
-                // empty or short replay is a harness bug (#1403
-                // shipped a baseline whose guest saw zero events),
-                // never a timing to record.
-                if guest.seen != session.events {
-                    return Err(loadgen::OpError::Failed(format!(
-                        "guest replay saw {} of {} committed events",
-                        guest.seen, session.events
-                    )));
-                }
-                let elapsed = start.elapsed();
-                black_box(guest.seen);
-                black_box(restored.replay.len());
-                Ok(elapsed)
-            }
-            other => Err(loadgen::OpError::Unsupported(other)),
-        }
-    }
-
-    fn disconnect(&mut self, _session: ReplaySession) -> Result<(), loadgen::OpError> {
-        Ok(())
-    }
-}
-
-fn bench_guest_replay(events: u64, reps: usize) -> Result<Vec<f64>> {
-    let mut target = ReplayTarget { events };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "guest_replay".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::JournalRead),
-                    ops_per_actor: 1,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::JournalRead);
-        samples.push(stats.total().as_secs_f64() * 1e6 / events as f64);
-    }
-    Ok(samples)
-}
-
-/// The `session_fanout` workload on the loadgen core: session setup
-/// spawns the world and subscribes every client; the measured
-/// operation is one chat round delivered to all of them (a sync
-/// round).
-struct FanoutTarget {
-    runtime: tokio::runtime::Runtime,
-    clients: usize,
-}
-
-struct FanoutSession {
-    handle: WorldHandle,
-    tokens: Vec<JoinCapability>,
-    receivers: Vec<tokio::sync::broadcast::Receiver<WorldEvent>>,
-    round: u64,
-}
-
-impl loadgen::Target<FanoutSession> for FanoutTarget {
-    fn connect(
-        &mut self,
-        _seed: u64,
-        _actor: &loadgen::Actor,
-    ) -> Result<FanoutSession, loadgen::OpError> {
-        // WorldHandle::spawn starts the world's task on the runtime,
-        // so session setup runs inside block_on, as the pre-core
-        // bench did for the whole workload.
-        let clients = self.clients;
-        self.runtime.block_on(async move {
-            let mut core = WorldCore::new("bench-fanout", WorldLimits::default())
-                .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-            // Rotate across several senders: the per-participant chat
-            // rate limit (50 messages / 10 s window) would otherwise
-            // refuse the full-size workload (100 rounds from one sender)
-            // partway through. Four senders x 25 rounds stay under the
-            // burst cap while measuring the same delivery path.
-            let mut tokens = Vec::new();
-            for sender in ["bench-0", "bench-1", "bench-2", "bench-3"] {
-                let (_participant, token) = core
-                    .issue_capability(
-                        sender,
-                        WorldScopes::JOIN.union(WorldScopes::CHAT),
-                        CapabilityBounds {
-                            expires_at: None,
-                            uses: None,
-                        },
-                    )
-                    .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                tokens.push(token);
-            }
-            let handle = WorldHandle::spawn(core);
-            let receivers: Vec<_> = (0..clients).map(|_| handle.subscribe()).collect();
-            Ok(FanoutSession {
-                handle,
-                tokens,
-                receivers,
-                round: 0,
-            })
-        })
-    }
-
-    fn execute(
-        &mut self,
-        session: &mut FanoutSession,
-        op: loadgen::OpKind,
-        _payload: &[u8],
-    ) -> Result<Duration, loadgen::OpError> {
-        match op {
-            loadgen::OpKind::WorldSync => {
-                let round = session.round;
-                session.round += 1;
-                let start = Instant::now();
-                self.runtime.block_on(async {
-                    let token = session.tokens[(round as usize) % session.tokens.len()].clone();
-                    session
-                        .handle
-                        .chat(token, format!("fanout {round}"))
-                        .await
-                        .map_err(|e| loadgen::OpError::Failed(format!("{e:#}")))?;
-                    for receiver in &mut session.receivers {
-                        let event = receiver
-                            .recv()
-                            .await
-                            .map_err(|e| loadgen::OpError::Failed(format!("fanout recv: {e}")))?;
-                        black_box(event.sequence);
-                    }
-                    Ok::<(), loadgen::OpError>(())
-                })?;
-                Ok(start.elapsed())
-            }
-            other => Err(loadgen::OpError::Unsupported(other)),
-        }
-    }
-
-    fn disconnect(&mut self, _session: FanoutSession) -> Result<(), loadgen::OpError> {
-        Ok(())
-    }
-}
-
-fn bench_fanout(clients: usize, rounds: u64, reps: usize) -> Result<Vec<f64>> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let mut target = FanoutTarget { runtime, clients };
-    let mut samples = Vec::new();
-    for _ in 0..reps {
-        let summary = loadgen::run(
-            &mut target,
-            &loadgen::RunSpec {
-                seed: BENCH_SEED,
-                workload: loadgen::Workload {
-                    name: "session_fanout".to_owned(),
-                    mix: loadgen::MixTable::single(loadgen::OpKind::WorldSync),
-                    ops_per_actor: rounds,
-                    warm_up_ops: 0,
-                    payload_bytes: 0,
-                },
-                profile: loadgen::Profile::honest("bench"),
-                scale: "S0".to_owned(),
-                surface: loadgen::Surface::InProcess,
-                actors: 1,
-            },
-        )
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let stats = summary.stats(loadgen::OpKind::WorldSync);
-        samples.push(stats.total().as_secs_f64() * 1e6 / (rounds * clients as u64) as f64);
-    }
-    Ok(samples)
-}
+use load_workloads::{
+    bench_capacity_profile, bench_compaction, bench_fanout, bench_guest_replay,
+    bench_hot_world_sustained, bench_journal_append, bench_journal_replay_long,
+};
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -2176,26 +2188,9 @@ fn main() -> Result<()> {
     let dir = std::env::temp_dir().join(format!("id-bench-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
 
-    const BENCHMARKS: [&str; 12] = [
-        "journal_append_fsync",
-        "checkpoint_compaction",
-        "guest_replay",
-        "session_fanout",
-        "many_worlds",
-        "fuel_spin_isolation",
-        "fuel_spin_persistent",
-        "stress_gen",
-        "stress_selfcheck",
-        "stress_mem",
-        "stress_join",
-        "frame_cost",
-    ];
-    if let Some(name) = only
-        && !BENCHMARKS.contains(&name)
-    {
-        eprintln!("error: unknown benchmark '{name}' in --only");
-        eprintln!("valid benchmark names: {}", BENCHMARKS.join(", "));
-        std::process::exit(2);
+    if let Some(message) = only_rejection(only) {
+        eprintln!("{message}");
+        std::process::exit(UNKNOWN_ONLY_EXIT_CODE);
     }
 
     let run = |name: &str| only.is_none() || only == Some(name);
@@ -2228,12 +2223,144 @@ fn main() -> Result<()> {
             &mut cells,
         );
     }
+    if run("journal_replay_long") {
+        bench_journal_replay_long(quick)?;
+    }
+    if run("namespace_resolution") {
+        namespace_resolution::bench_namespace_resolution(quick)?;
+    }
+    if run("graph_query_fanout") {
+        graph_query_fanout::bench_graph_query_fanout(quick)?;
+    }
+    if run("blob_gc_partition") {
+        blob_gc_partition::bench_blob_gc_partition(quick)?;
+    }
     if run("session_fanout") {
         report(
             "session_fanout",
             "us_per_delivery",
             bench_fanout(clients, rounds, reps)?,
             &mut cells,
+        );
+    }
+    if run("hot_world_sustained") {
+        bench_hot_world_sustained(&dir, quick)?;
+    }
+    if run("capacity_profile") {
+        bench_capacity_profile(&dir, quick)?;
+    }
+    if run("capacity_transport_iroh") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(bench_capacity_transport_iroh(
+            &dir.join("capacity-transport-iroh"),
+        ))?;
+    }
+    if run("session_roundtrip") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        // The iroh transport adapter (#18619): loopback, relays off.
+        let iroh_samples = runtime.block_on(bench_session_roundtrip_iroh(
+            &dir.join("roundtrip-iroh"),
+            rounds,
+            reps,
+            false,
+        ))?;
+        let med = median(iroh_samples.clone());
+        let min = iroh_samples.iter().copied().fold(f64::INFINITY, f64::min);
+        println!(
+            "bench session_roundtrip_iroh unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+            iroh_samples.len()
+        );
+        // The same session through an in-process local relay, IP
+        // transports cleared (#18619): its own matrix configuration.
+        let iroh_relay_samples = runtime.block_on(bench_session_roundtrip_iroh(
+            &dir.join("roundtrip-iroh-relay"),
+            rounds,
+            reps,
+            true,
+        ))?;
+        let med = median(iroh_relay_samples.clone());
+        let min = iroh_relay_samples
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        println!(
+            "bench session_roundtrip_iroh_relay unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+            iroh_relay_samples.len()
+        );
+        // The WebSocket transport adapter (#18726): measured only in
+        // a web-feature build; otherwise the cell records why not.
+        #[cfg(feature = "web")]
+        let ws_samples = {
+            let samples = runtime.block_on(bench_session_roundtrip_ws(
+                &dir.join("roundtrip"),
+                rounds,
+                reps,
+            ))?;
+            let med = median(samples.clone());
+            let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
+            println!(
+                "bench session_roundtrip unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+                samples.len()
+            );
+            Some(samples)
+        };
+        #[cfg(not(feature = "web"))]
+        let ws_samples = None;
+        // The ssh-exec transport adapter (#18619): measured only in an
+        // ssh-feature build; otherwise the cell records why not.
+        #[cfg(feature = "ssh")]
+        let ssh_samples = {
+            let samples = runtime.block_on(bench_session_roundtrip_ssh(
+                &dir.join("roundtrip-ssh"),
+                rounds,
+                reps,
+            ))?;
+            let med = median(samples.clone());
+            let min = samples.iter().copied().fold(f64::INFINITY, f64::min);
+            println!(
+                "bench session_roundtrip_ssh unit=us_per_roundtrip median={med:.3} min={min:.3} reps={}",
+                samples.len()
+            );
+            Some(samples)
+        };
+        #[cfg(not(feature = "ssh"))]
+        let ssh_samples = None;
+        record_roundtrip_cells(
+            iroh_samples,
+            iroh_relay_samples,
+            ws_samples,
+            ssh_samples,
+            &mut cells,
+        );
+    }
+    // The two-machine run (#18619): one role per invocation, never
+    // part of a plain run, because each needs the other machine.
+    if only == Some("session_roundtrip_wan_host") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        runtime.block_on(wan::host(&dir.join("roundtrip-wan"), reps))?;
+    }
+    if only == Some("session_roundtrip_wan_client") {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let samples = runtime.block_on(wan::client(rounds))?;
+        let mut sorted = samples.clone();
+        sorted.sort_by(f64::total_cmp);
+        let p95 = sorted
+            .get((sorted.len() * 95).div_ceil(100).saturating_sub(1))
+            .copied()
+            .unwrap_or(f64::NAN);
+        let med = median(samples.clone());
+        let min = sorted.first().copied().unwrap_or(f64::NAN);
+        println!(
+            "bench session_roundtrip_iroh_wan unit=us_per_roundtrip median={med:.3} min={min:.3} p95={p95:.3} reps={}",
+            samples.len()
         );
     }
     if run("many_worlds") {
@@ -2273,6 +2400,10 @@ fn main() -> Result<()> {
         stress::bench_stress_selfcheck()?;
     }
 
+    if run("ticker_selfcheck") {
+        bench_ticker_selfcheck()?;
+    }
+
     if run("stress_mem") {
         stress::bench_stress_mem(quick)?;
     }
@@ -2291,4 +2422,80 @@ fn main() -> Result<()> {
 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
+}
+
+/// Oracle: the precise ticker delivers exactly the scheduled
+/// deadlines, in schedule order, each kept by the blocking sleep —
+/// never early, and late by at most a generous bound (a broken
+/// ticker that slept the whole phase at once would breach it).
+async fn check_precise_ticker_delivers_the_schedule_in_order() {
+    let ticks = 10_u64;
+    let interval_nanos = 2_000_000_u64;
+    let start = Instant::now() + Duration::from_millis(5);
+    let (mut rx, ticker) =
+        spawn_precise_ticker(start, ticks, interval_nanos).expect("spawn ticker");
+    let mut received = Vec::new();
+    while let Some(deadline) = rx.recv().await {
+        let lateness = Instant::now().saturating_duration_since(deadline);
+        received.push((deadline, lateness));
+    }
+    let _ = ticker.join();
+    assert_eq!(received.len(), ticks as usize);
+    for (index, (deadline, lateness)) in received.iter().enumerate() {
+        let expected = start + Duration::from_nanos(index as u64 * interval_nanos);
+        assert_eq!(*deadline, expected);
+        assert!(
+            *lateness < Duration::from_millis(50),
+            "tick {index} late by {lateness:?}"
+        );
+    }
+    // Deadlines are strictly increasing by exactly one interval.
+    for window in received.windows(2) {
+        assert_eq!(
+            window[1].0 - window[0].0,
+            Duration::from_nanos(interval_nanos)
+        );
+    }
+}
+
+/// Oracle: dropping the receiver ends the ticker thread promptly
+/// instead of letting it sleep out the whole schedule.
+async fn check_precise_ticker_stops_when_the_driver_is_gone() {
+    let start = Instant::now() + Duration::from_millis(5);
+    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000).expect("spawn ticker");
+    drop(rx);
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(ticker.is_finished());
+    let _ = ticker.join();
+}
+
+/// Run the precise-ticker oracles as a bench dispatch
+/// (`--only ticker_selfcheck`): a `harness = false` bench target
+/// never builds with `--test`, so this is how they execute; it prints
+/// one `selfcheck ... ok` line per oracle.
+fn bench_ticker_selfcheck() -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order());
+    println!("selfcheck precise_ticker_delivers_the_schedule_in_order ... ok");
+    runtime.block_on(check_precise_ticker_stops_when_the_driver_is_gone());
+    println!("selfcheck precise_ticker_stops_when_the_driver_is_gone ... ok");
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn precise_ticker_delivers_the_schedule_in_order() {
+        check_precise_ticker_delivers_the_schedule_in_order().await;
+    }
+
+    #[tokio::test]
+    async fn precise_ticker_stops_when_the_driver_is_gone() {
+        check_precise_ticker_stops_when_the_driver_is_gone().await;
+    }
 }

@@ -59,7 +59,8 @@
       "dispatch_id_input": true,
       "sticky_queue_threshold": 2,
       "selection_priority": 10,
-      "container_input": true
+      "container_input": true,
+      "laptop_tiers_input": true
     },
     {
       "app_installation": null,
@@ -119,7 +120,8 @@
       "dispatch_id_input": true,
       "sticky_queue_threshold": 2,
       "selection_priority": 10,
-      "container_input": true
+      "container_input": true,
+      "laptop_tiers_input": true
     },
     {
       "app_installation": null,

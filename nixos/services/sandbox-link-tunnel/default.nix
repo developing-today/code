@@ -25,9 +25,13 @@
 #     (the stock iroh relay from the code#10391 probes; a policy
 #     choice, kept on this tunnel's config — do not drop the row
 #     when editing ingress.)
+#   pkarr.security.cab        -> http://localhost:8080
+#     (self-hosted iroh-dns-server DoH + pkarr HTTP origin for #14719;
+#     it stores only signed public packets.)
 #   (catch-all)               -> http_status:404
 # DNS: CNAME sandbox-link.security.cab ->
 # 722f72ba-...cfargotunnel.com (proxied) in the security.cab zone.
+#      CNAME pkarr.security.cab -> the same tunnel (proxied).
 #
 # Runtime state + the secret stay on the machine, never in this repo:
 # ~/.cloudflared-sandbox-link/tunnel.token (mode 600) carries the raw

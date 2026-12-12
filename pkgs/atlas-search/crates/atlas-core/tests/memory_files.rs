@@ -97,14 +97,20 @@ fn staged_memory_files_carry_the_design_provenance_set() {
 
     let meta: serde_json::Value =
         serde_json::from_str(items[0].meta.as_deref().expect("meta recorded")).unwrap();
-    assert_eq!(meta["corpus"], "fleet-memory");
-    assert!(meta["agent"].is_null(), "the tree records no author");
-    assert_eq!(meta["source_ref"], "memory-file:MEMORY.md");
-    assert_eq!(meta["sensitivity"], "internal");
-    assert_eq!(meta["zone"], "fleet");
-    assert_eq!(meta["rel_path"], "MEMORY.md");
+    assert_eq!(meta["schema_version"], 1);
+    assert_eq!(meta["fields"]["kind"], "prose");
+    assert_eq!(meta["fields"]["sensitivity"], "personal");
+    assert_eq!(meta["extras"]["corpus"], "fleet-memory");
     assert!(
-        meta["updated_at"].is_string(),
+        meta["extras"]["agent"].is_null(),
+        "the tree records no author"
+    );
+    assert_eq!(meta["extras"]["source_ref"], "memory-file:MEMORY.md");
+    assert_eq!(meta["extras"]["sensitivity"], "internal");
+    assert_eq!(meta["extras"]["zone"], "fleet");
+    assert_eq!(meta["extras"]["rel_path"], "MEMORY.md");
+    assert!(
+        meta["extras"]["updated_at"].is_string(),
         "mtime-backed updated_at: {meta}"
     );
 }

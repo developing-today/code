@@ -87,6 +87,17 @@ pub enum Error {
     /// previous manifest does not belong to the DID being applied.
     #[error("store error: {0}")]
     Store(String),
+    /// A blob fetch or blob store operation failed (slice 4): fetched
+    /// bytes that do not hash to the CID that referenced them, or a
+    /// blob backend failure.
+    #[error("blob error: {0}")]
+    Blob(String),
+    /// A live-follow event (slice 5) was malformed or could not be
+    /// applied: a `tooBig` commit, a create/update op missing its
+    /// record or CID, record bytes that do not hash to the op's CID,
+    /// or a relay sequence regression.
+    #[error("live follow error: {0}")]
+    Live(String),
 }
 
 /// Result alias for this crate.

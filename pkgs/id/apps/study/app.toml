@@ -1,0 +1,21 @@
+[app]
+id = "study"
+name = "Study Cards"
+version = "0.1.0"
+description = "Portable local-first study cards with a deterministic box schedule and separate private review progress."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/study"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/study-web.wasm"
+purity = "pure"
+permissions = []

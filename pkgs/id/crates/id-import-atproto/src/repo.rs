@@ -131,7 +131,10 @@ pub fn ingest_car(
 ) -> Result<VerifiedRepo> {
     let car = CarArchive::read(car_bytes)?;
 
-    // 1. Every block hashes to the CID it is filed under.
+    // 1. Every block hashes to the CID it is filed under. Repository
+    // blocks are dag-cbor by definition: `Cid::for_bytes` computes the
+    // dag-cbor CID, and codec-aware equality means a raw blob CID can
+    // never match a block here even when the digest coincides.
     for (cid, block) in &car.blocks {
         if Cid::for_bytes(block) != *cid {
             return Err(Error::Car(format!(
@@ -220,7 +223,7 @@ mod tests {
     /// commit signed by the repo key.
     fn fixture() -> Fixture {
         let sk = p256::ecdsa::SigningKey::from_slice(&[11u8; 32]).unwrap();
-        let compressed = sk.verifying_key().to_encoded_point(true);
+        let compressed = sk.verifying_key().to_sec1_point(true);
         let mut key_bytes = [0u8; 33];
         key_bytes.copy_from_slice(compressed.as_bytes());
         let key = AtprotoKey::P256(key_bytes);
@@ -361,7 +364,7 @@ mod tests {
             Err(Error::Commit(_))
         ));
         let other_sk = p256::ecdsa::SigningKey::from_slice(&[12u8; 32]).unwrap();
-        let compressed = other_sk.verifying_key().to_encoded_point(true);
+        let compressed = other_sk.verifying_key().to_sec1_point(true);
         let mut kb = [0u8; 33];
         kb.copy_from_slice(compressed.as_bytes());
         assert!(matches!(

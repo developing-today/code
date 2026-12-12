@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "fa8222cc1d54170ba6b10bb1830447533e7595a8",
+    "filename": "packages/ai/src/protocols/utils/tool-schema.ts",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 0,
+    "changes": 6,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/bd60fed2b807a251513c0dd868eaa1b33c1ea40e/packages%2Fai%2Fsrc%2Fprotocols%2Futils%2Ftool-schema.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/bd60fed2b807a251513c0dd868eaa1b33c1ea40e/packages%2Fai%2Fsrc%2Fprotocols%2Futils%2Ftool-schema.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fprotocols%2Futils%2Ftool-schema.ts?ref=bd60fed2b807a251513c0dd868eaa1b33c1ea40e",
+    "patch": "@@ -24,10 +24,16 @@ const moonshotNode = (schema: unknown): unknown => {\n   if (!isRecord(schema)) return schema\n   if (typeof schema.$ref === \"string\") return { $ref: schema.$ref }\n   const type = schema.type === undefined && Array.isArray(schema.enum) ? enumType(schema.enum) : undefined\n+  // With both present (the 2020-12 tuple form), the prefix positions fold\n+  // together with the trailing `items` schema into one anyOf (#1574);\n+  // dropping the prefix would let `items` contradict position 0.\n+  const prefixItems =\n+    Array.isArray(schema.prefixItems) && schema.prefixItems.length > 0 ? schema.prefixItems : undefined\n   return Object.fromEntries([\n     ...(type === undefined ? [] : [[\"type\", type]]),\n     ...Object.entries(schema).flatMap(([key, value]) => {\n       if (key === \"items\" && Array.isArray(value)) return [[key, tupleItemsSchema(value)]]\n+      if (key === \"items\" && prefixItems) return [[key, tupleItemsSchema([...prefixItems, value])]]\n       if (key === \"prefixItems\") {\n         if (\"items\" in schema) return []\n         return [[\"items\", tupleItemsSchema(Array.isArray(value) ? value : [])]]"
+  },
+  {
+    "sha": "81089250006706fc51e2a3c66fa73d2f360617f7",
+    "filename": "packages/ai/test/tool-schema-projection.test.ts",
+    "status": "modified",
+    "additions": 25,
+    "deletions": 0,
+    "changes": 25,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/bd60fed2b807a251513c0dd868eaa1b33c1ea40e/packages%2Fai%2Ftest%2Ftool-schema-projection.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/bd60fed2b807a251513c0dd868eaa1b33c1ea40e/packages%2Fai%2Ftest%2Ftool-schema-projection.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Ftool-schema-projection.test.ts?ref=bd60fed2b807a251513c0dd868eaa1b33c1ea40e",
+    "patch": "@@ -216,6 +216,31 @@ describe(\"tool schema projections\", () => {\n     })\n   })\n \n+  test(\"moonshot keeps prefix constraints when prefixItems and items are both present (#1574)\", () => {\n+    expect(\n+      ToolSchemaProjection.moonshot({\n+        type: \"object\",\n+        properties: {\n+          pair: { type: \"array\", prefixItems: [{ type: \"string\" }], items: { type: \"integer\" } },\n+          triple: {\n+            type: \"array\",\n+            prefixItems: [{ type: \"string\" }, { type: \"boolean\" }],\n+            items: { type: \"integer\" },\n+          },\n+        },\n+      }),\n+    ).toEqual({\n+      type: \"object\",\n+      properties: {\n+        pair: { type: \"array\", items: { anyOf: [{ type: \"string\" }, { type: \"integer\" }] } },\n+        triple: {\n+          type: \"array\",\n+          items: { anyOf: [{ type: \"string\" }, { type: \"boolean\" }, { type: \"integer\" }] },\n+        },\n+      },\n+    })\n+  })\n+\n   test(\"moonshot derives a type for untyped enums\", () => {\n     expect(\n       ToolSchemaProjection.moonshot({"
+  }
+]

@@ -1,0 +1,1 @@
+../model-labs/command.md

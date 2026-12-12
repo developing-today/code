@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the queue bindings + pool exporter every 15 minutes — code#18127
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=20
+Persistent=true
+Unit=queue-bindings-export.service
+
+[Install]
+WantedBy=timers.target

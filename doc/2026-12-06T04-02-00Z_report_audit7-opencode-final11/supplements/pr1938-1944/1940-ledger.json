@@ -1,0 +1,70 @@
+{
+  "pr": 1940,
+  "spawning_issue": 1917,
+  "verdict": "audit:complete",
+  "reason": "parseBucket now returns null before constructing any window whenever remainingFraction has no usable numeric figure. This eliminates reset-only windows at their common source, so transformSummary groups and matched transformModels models cannot inherit them. The complete diff pins reset-only parsing, figure-less groups, matched-model inheritance, and a real 0.5 fraction control, and updates the two superseded null-window expectations. Existing label/collision code and the explicitly separate #1912 fallback path are not modified. Recorded quota verification is 137 passing tests, with five failures in the negative control.",
+  "acceptance": [
+    {
+      "criterion": "no usable figure means no bucket/window",
+      "evidence": "antigravity.ts early remainingFraction === null return null"
+    },
+    {
+      "criterion": "groups and matched models inherit no figure-less windows",
+      "evidence": "new summary-group and matched-model tests; adjusted weekly inheritance expectation"
+    },
+    {
+      "criterion": "real figure preserves labels and collision behavior",
+      "evidence": "new 50%-used/50%-remaining control; only early guard/comment changes in implementation"
+    },
+    {
+      "criterion": "quota tests green and #1912 fallback unchanged",
+      "evidence": "PR body and issue completion notes record 137/0 and five negative-control failures; complete diff does not touch fallback"
+    }
+  ],
+  "links": [
+    "https://github.com/developing-today-forks/opencode/pull/1940",
+    "https://github.com/developing-today-forks/opencode/pull/1940/files",
+    "https://github.com/developing-today-forks/opencode/issues/1917",
+    "https://github.com/developing-today-forks/opencode/issues/1917#issuecomment-6705599924",
+    "https://github.com/developing-today-forks/opencode/issues/1917#issuecomment-6705604216"
+  ],
+  "remainders": [],
+  "uncertainty": [
+    "Tests were not rerun; reported baseline typecheck failures are documented but not independently reproduced."
+  ],
+  "repository": "developing-today-forks/opencode",
+  "audited_at": "2026-12-06T03:56:20.912429+00:00",
+  "merge_commit_sha": "05702ca18d4380326d8c0c10a10a2b100f39a6ee",
+  "merged_at": "2026-11-07T10:25:25Z",
+  "scope": "Read-only exact-set audit: 1938,1940,1944. No mutations. No census or other PR audits.",
+  "evidence_completeness": {
+    "pr_body_read": true,
+    "files_expected": 2,
+    "files_read": 2,
+    "patch_checks": [
+      {
+        "path": "packages/ai/src/quota/providers/antigravity.ts",
+        "patch_complete": true,
+        "additions": 6,
+        "deletions": 2
+      },
+      {
+        "path": "packages/ai/test/quota.test.ts",
+        "patch_complete": true,
+        "additions": 42,
+        "deletions": 7
+      }
+    ],
+    "raw_diff_fallback_required": false,
+    "issue_comments_expected": 7,
+    "issue_comments_read": 7,
+    "pr_comments_expected": 0,
+    "pr_comments_read": 0,
+    "review_comments_expected": 0,
+    "review_comments_read": 0,
+    "reviews_read": 0,
+    "pagination": "Each collection has fewer than100 items; file/comment counts matched metadata. No missing/truncated patches; no subsequent pages/raw fallback required."
+  },
+  "duplicate_gap_check": "No gap or bug suggested, so no later-work search or duplicate filing necessary.",
+  "mutations": []
+}

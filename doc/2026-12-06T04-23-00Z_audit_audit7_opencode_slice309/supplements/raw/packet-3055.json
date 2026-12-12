@@ -1,0 +1,56 @@
+{
+  "title": "Preserve caller tool names across namespaced Muse attestation aliases",
+  "body": "PR #1458 review finding: aliasing a namespaced shell/bash leaf before provider flattening can change the caller-visible name or collapse colliding tools. Plan and reverse aliases in the same lowered naming domain.",
+  "priority": 40,
+  "dedupe_key": "repo-health:v1:fix:developing-today-forks/opencode:issue:3055",
+  "payload": {
+    "schema": "repo-task/v1",
+    "kind": "small_fix",
+    "repo": "developing-today-forks/opencode",
+    "issue": {
+      "number": 3055,
+      "url": "https://github.com/developing-today-forks/opencode/issues/3055",
+      "title": "fix(core): preserve namespaced tool names through muse attestation aliasing",
+      "state_checked_at": "2026-12-06T04:32:00Z"
+    },
+    "problem": "Muse attestation builds its forward/reverse alias map from leaf names before provider namespace flattening. A namespaced shell/bash tool can be sent as a prefixed run_command/terminal name that the reverse map does not recognize; a colliding flattened name can also be dropped.",
+    "evidence": [
+      "PR #1458 namespace-lowering review finding https://github.com/developing-today-forks/opencode/pull/1458#discussion_r4448905959",
+      "Current packages/core/src/muse-attestation.ts recursively aliases namespace children, but its reverse map is keyed by unqualified aliases; provider flattening applies the namespace prefix later.",
+      "PR #1599 fixed the separate own-property alias lookup finding, not namespace lowering; its evidence is preserved in the source archive."
+    ],
+    "acceptance": [
+      "Forward and reverse alias planning use the same lowered names as provider tool flattening.",
+      "Namespaced shell/bash tools round-trip to the exact caller-visible names in streaming and non-streaming responses.",
+      "A collision after flattening does not silently discard either tool."
+    ],
+    "scope": {
+      "include": [
+        "Change Muse attestation alias planning/reverse mapping and focused tests.",
+        "Test a namespaced shell/bash request and a lowered-name collision; oracle: exact upstream and caller tool names and retained tool count."
+      ],
+      "exclude": [
+        "Preserve PR #1599's own-property guard and existing flat-name behavior.",
+        "Do not change the accepted no-CLI-fallback decision recorded on #1443."
+      ]
+    },
+    "tests": [
+      "A named test proves a namespaced tool's flattened upstream alias is restored to the original caller name; oracle: exact tool-call name equality.",
+      "A named test proves a colliding lowered alias retains both tools or rejects the collision explicitly; oracle: exact flattened tool inventory."
+    ],
+    "risk": { "level": "low", "flags": [] },
+    "priority_reason": "Priority/normal: a bounded edge case in the merged Muse alias adapter; no current broad outage is established.",
+    "timebox_minutes": 45,
+    "max_attempts": 1000,
+    "context_refs": [
+      "https://github.com/developing-today-forks/opencode/issues/3055",
+      "https://github.com/developing-today-forks/opencode/issues/1443",
+      "https://github.com/developing-today-forks/opencode/pull/1458#discussion_r4448905959",
+      "https://github.com/developing-today-forks/opencode/pull/1599"
+    ],
+    "dedupe": {
+      "checked_at": "2026-12-06T04:32:00Z",
+      "basis": "Open issue search for namespaced shell/bash attestation aliasing found no tracked issue; PR #1599 fixes only own-property reads. The OpenCode pilot queue had no queued task for this namespace-lowering finding."
+    }
+  }
+}

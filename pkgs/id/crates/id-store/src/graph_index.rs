@@ -433,6 +433,21 @@ impl GraphIndex {
         })
     }
 
+    /// Reads the index's recorded state without walking its rows.
+    ///
+    /// The returned digest is the anchor used by query cursors. Call
+    /// [`GraphIndex::verify`] at trust boundaries that need to validate
+    /// every materialized row against that metadata.
+    ///
+    /// # Errors
+    ///
+    /// [`IndexError::Unavailable`], [`IndexError::UnsupportedSchema`] or
+    /// [`IndexError::Storage`].
+    pub fn state(&self) -> Result<IndexState, IndexError> {
+        let txn = self.db.begin_read().map_err(storage)?;
+        Self::meta(&txn)
+    }
+
     /// Replaces the whole index with `assertions`, in one transaction.
     /// Duplicate assertions are indexed once.
     ///

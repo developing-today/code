@@ -15,4 +15,9 @@ Environment=QUOTA_CURRENT_PATH=%h/.local/state/pm-aggregator/quota-current.json
 Environment=QUOTA_HEARTBEAT_PATH=%h/.local/state/pm-aggregator/quota-gatherer-heartbeat.json
 Environment=QUOTA_GATHERER_STATE_PATH=%h/.local/state/pm-aggregator/quota-gatherer-state.json
 Environment=QUOTA_SNAPSHOTS_DIR=%h/.local/state/pm-aggregator/snapshots
+# Meta pool retired 2026-11-30 (Drew, direct order): the Meta session
+# keeper (src/meta-renewal.ts) stays defined but does not run —
+# META_RENEWAL_DISABLED is its own switch in gather-quota.ts.
+# Delete this line to re-enable the pool's quota read path.
+Environment=META_RENEWAL_DISABLED=1
 ExecStart=/run/current-system/sw/bin/bun run %h/git/code/pm-stack/aggregator/scripts/gather-quota.ts

@@ -1,0 +1,8 @@
+.{
+    .name = .roc_stdio_host,
+    .version = "0.0.1",
+    .minimum_zig_version = "0.16.0",
+    .dependencies = .{},
+    .fingerprint = 0x108fb41fff2cb74a,
+    .paths = .{ "build.zig", "build.zig.zon", "src" },
+}

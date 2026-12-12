@@ -1,0 +1,565 @@
+// Run on Fleet after build-starter.sh, using starter-tools.nix with browser=true.
+// Oracle: all packaged Roc apps have one staged module and a real browser view.
+// Interactions are checked against the apps' own documented fixture results.
+import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { portable } from "../player/saves.mjs";
+import { starterResponse } from "../src/starter.ts";
+
+import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
+
+// Optional --midway runs the same tests against the focused staging tree.
+const focused = process.argv[2] === "--midway";
+if (process.argv.length !== (focused ? 3 : 2)) throw new Error("usage: player-browser.mjs [--midway]");
+const root = focused ? process.env.MIDWAY_STAGE : "built";
+const base = "https://id.test/try/player/";
+const dir = root+"/try/player";
+const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)));
+assert.ok(expected.length);
+assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
+assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
+  expected.map(x=>x.id+"-web.wasm").sort());
+const assets = {
+  async fetch(req) {
+    assert.ok(req.url.startsWith(base),req.url);
+    const path = new URL(req.url).pathname;
+    const file = root + (path.endsWith("/") ? path+"index.html" : path);
+    const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
+    return new Response(await readFile(file),{headers:{"content-type":mime[file.split(".").pop()]}});
+  },
+};
+
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
+async function exercise() {
+  const page = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
+  page.setDefaultTimeout(8000);
+  const requests = [], errors = [];
+  page.on("pageerror",err=>errors.push(err.message));
+  await page.route("**/*",async route=>{
+    const url = route.request().url();
+    try {
+      if (url.endsWith(".wasm")) requests.push(url);
+      const res = await starterResponse(new Request(url),assets);
+      await route.fulfill({status:res.status,headers:Object.fromEntries(res.headers),body:Buffer.from(await res.arrayBuffer())});
+    } catch(error) {
+      errors.push(url+" · "+error.message);
+      await route.abort();
+    }
+  });
+  const records = async()=>JSON.parse(await page.textContent("#records"));
+  const command = async text=>{
+    await page.fill("#command",text);
+    await page.press("#command","Enter");
+  };
+  async function open(id) {
+    requests.length = 0;
+    await page.goto(base+"?app="+encodeURIComponent(id));
+    await page.waitForSelector("body[data-state]");
+    const state = await page.getAttribute("body","data-state");
+    assert.equal(state,"ready",id+" · "+await page.textContent("#status"));
+    assert.deepEqual(requests,[base+"apps/"+id+"-web.wasm"]);
+    assert.equal(await page.textContent("#title"),expected.find(x=>x.id===id).title,id);
+    assert.ok(await page.locator("#surface > *").count(),id+" empty surface");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" viewport overflow");
+    assert.deepEqual(errors,[],id+" browser errors: "+errors.join(", "));
+  }
+  for (const {id} of expected) {
+    await open(id);
+    assert.equal(await page.isVisible("#copies"),portable.has(id),id+" save controls");
+    if (portable.has(id)) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForFunction(()=>document.querySelector("#copy-status").textContent);
+      assert.match(await page.textContent("#copy-status"),/Saved in this browser/,id+" save");
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" save overflow");
+      page.once("dialog",dialog=>dialog.accept());
+      await page.tap("#copy-clear");
+      await page.waitForSelector("#copy-load:disabled",{state:"attached"});
+    }
+    console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
+  }
+  // The gallery is a catalog of opening views. Changing categories must
+  // not instantiate a collection of WASM modules in a mobile browser.
+  requests.length=0;
+  await page.goto(base+"?app=midway");
+  await page.waitForSelector('body[data-state="library"]');
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(errors,[]);
+  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.tap('.shelf-tabs [data-family="boards"]');
+  await page.tap(".shelf-duo");
+  assert.ok(await page.locator(".shelf-card:visible").count()>=4);
+  await page.fill(".shelf-search","lantern boxes");
+  assert.equal(await page.locator(".shelf-card:visible").count(),1);
+  await page.tap('.shelf-card[data-game="lantern-boxes"]');
+  await page.waitForSelector('body[data-state="ready"][data-midway="lantern-boxes"]');
+  assert.deepEqual(requests,[base+"apps/lantern-boxes-web.wasm"]);
+  await page.tap('#keys [data-key="x"]');
+  const positionBeforeBrowse=await records();
+  await page.tap("#browse");
+  await page.tap('#game-dialog .shelf-return');
+  assert.deepEqual(await records(),positionBeforeBrowse);
+  await open("shutter-nine");
+  const roll = async()=>{
+    await page.tap('#keys [data-key="x"]');
+    return [await page.textContent("#surface"),await records()];
+  };
+  const link=await page.inputValue("#deal-url");
+  const firstRoll=await roll();
+  await page.goto(link);
+  await page.waitForSelector('body[data-state="ready"]');
+  assert.deepEqual(await roll(),firstRoll);
+  // Oracle: two unrelated deals survive a cold reload. A damaged slot
+  // cannot reset the live table or change its starting deal.
+  const checkpoint = async button=>{
+    await page.tap(button);
+    await page.waitForSelector("#slot:enabled");
+  };
+  await checkpoint("#save");
+  await page.goto(base+"?app=shutter-nine&seed=4321");
+  await page.waitForSelector('body[data-state="ready"]');
+  const secondDeal = await page.inputValue("#deal-url");
+  const secondRoll = await roll();
+  await page.selectOption("#slot","B");
+  await checkpoint("#save");
+  await open("shutter-nine");
+  await checkpoint("#resume");
+  assert.equal(await page.inputValue("#deal-url"),link);
+  assert.deepEqual(await records(),firstRoll[1]);
+  await page.selectOption("#slot","B");
+  await checkpoint("#resume");
+  assert.equal(await page.inputValue("#deal-url"),secondDeal);
+  assert.deepEqual(await records(),secondRoll[1]);
+  await page.evaluate(()=>{
+    const b = Object.keys(localStorage).find(k=>k.startsWith("id-midway/v2/shutter-nine/") && k.endsWith("/B"));
+    localStorage.setItem(b,JSON.stringify({state:"bad",seed:"999"}));
+  });
+  await checkpoint("#resume");
+  assert.match(await page.textContent("#status"),/unchanged/);
+  assert.equal(await page.inputValue("#deal-url"),secondDeal);
+  assert.deepEqual(await records(),secondRoll[1]);
+
+  // Oracle: the pad and board fit side by side in landscape. A real
+  // captured pointer moves the cursor, then releases without a final click.
+  await open("delta-works");
+  await page.setViewportSize({width:760,height:360});
+  await page.tap("#focus-game");
+  const bounds = await page.locator("#keys").boundingBox();
+  const board = await page.locator("#surface").boundingBox();
+  assert.ok(bounds.x>board.x+board.width && bounds.y+bounds.height<=360);
+  const right = page.locator('#keys [data-key="d"]');
+  const box = await right.boundingBox();
+  const beforeHold = await records();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();
+  const once = await records();
+  assert.notDeepEqual(once,beforeHold);
+  await page.waitForFunction(value=>document.getElementById("records").textContent!==value,await page.textContent("#records"));
+  await page.mouse.up();
+  const stopped = await records();
+  await page.waitForTimeout(380);
+  assert.deepEqual(await records(),stopped);
+  await page.tap("#focus-game");
+  await page.setViewportSize({width:360,height:820});
+  console.log("Verified independent checkpoints, deal replay and held controls");
+  // Oracle: the actual 360px touch pad must change the guest's view.
+  // No wall-clock assumptions about how far a timed game has progressed.
+  for (const [id,key] of Object.entries({
+    "morris-mill":"x",
+    "pebble-sow":"x",
+    "lantern-boxes":"x",
+    "crown-crossing":"x",
+    "orchard-eights":"d",
+    "pyramid-sun":"d",
+    "pairs-parlor":"d",
+    "crest-tricks":"d",
+    "shutter-nine":"d",
+    "pig-picnic":"x",
+    "summit-dice":"a",
+    "fleet-five":"d",
+    "velvet-twenty-one":"x",
+    "moon-wheel":"d",
+    "twin-banco":"d",
+    "gilded-draw":"x",
+    "honey-run":"w",
+    "pinwheel-pier":"s",
+    "rain-diver":"s",
+    "paper-comet":"d",
+    "crank-castle":"a",
+    "glimmer-otter":"d",
+    "night-ferryman":"x","dockyard-dash":"w","glass-orchard":"x",
+    "tidal-abbey":"d","delta-works":"d","cistern-keep":"d",
+    "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
+    "emberhold":"d","bellhop-peak":"a","switchback":"w",
+    "lantern-karts":"w","drift-salvage":"d",
+  })) {
+    await open(id);
+    const surface = page.locator("#surface");
+    const before = await surface.textContent();
+    assert.ok(await surface.locator(".midway-title").count(),id+" title");
+    const canvas = surface.locator("canvas.midway-scene");
+    // A real drawing must include foreground, terrain and contrasting cues.
+    const pixels = await canvas.evaluate(el=>{
+      const ctx = el.getContext("2d");
+      return new Set(new Uint32Array(ctx.getImageData(0,0,el.width,el.height).data.buffer)).size;
+    });
+    assert.ok(pixels>5,id+" blank or flat scene");
+    await page.tap("#graphics");
+    assert.equal(await surface.textContent(),before,id+" text differs from accessible board");
+    assert.equal(await canvas.count(),0);
+    assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1),id+" text scroll");
+    await page.tap("#graphics");
+    assert.equal(await canvas.count(),1);
+    await page.tap('#keys [data-key="'+key+'"]');
+    await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
+    assert.equal((await records()).app_result.app_id,id);
+    assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
+    assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
+    console.log("Midway touch OK",id);
+  }
+  // Tap a cell on the illustrated board. The guest must receive the
+  // same cursor moves as a keyboard player, without spending a turn.
+  for (const id of ["glass-orchard","delta-works","prism-quay","cistern-keep","tide-lines","cairn"]) {
+    await open(id);
+    const canvas = page.locator(".midway-scene.selectable");
+    const text = ()=>page.textContent("#surface");
+    const origin = await text();
+    const position = await canvas.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      const scale=Math.min(r.width/el.width,r.height/el.height);
+      return {x:r.width/2+scale*el.width*0.17,y:r.height/2+scale*el.height*0.17};
+    });
+    await canvas.tap({position});
+    assert.notEqual(await text(),origin,id+" tap");
+    assert.equal(await page.evaluate(()=>document.activeElement.id),"surface");
+  }
+  await open("loomdeep");
+  const loomPixels = await page.locator(".ld-cave").evaluate(el=>{
+    const ctx = el.getContext("2d");
+    return new Set(new Uint32Array(ctx.getImageData(0,0,el.width,el.height).data.buffer)).size;
+  });
+  assert.ok(loomPixels > 5);
+  const original = await records();
+  await page.tap("#graphics");
+  assert.ok((await page.textContent("#surface")).includes(original.moss.plan));
+  assert.deepEqual(await records(),original);
+  await page.tap("#graphics");
+  assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  // Oracle: a phone can install a whole program, pick a slot, play
+  // both seats and restore the pending shorter-of-two-orders decision.
+  for (const invalid of ["F","R","MMFFGJMMFFGJF","MMFFGJMMFFG!"]) {
+    await command(invalid);
+    assert.equal(await page.locator("#command").evaluate(input=>input.validity.valid),false);
+    assert.deepEqual(await records(),original);
+  }
+  await command("mmffgjmmffgj");
+  assert.equal((await records()).moss.plan,"MMFFGJMMFFGJ");
+  await page.locator("button.ld-cell").nth(9).tap();
+  assert.equal((await records()).moss.cursor,9);
+  await page.selectOption("#seat","2");
+  await page.tap('#keys [data-key=p]');
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).iris.ready,12);
+  await page.tap("#save");
+  await page.selectOption("#seat","1");
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).day,1);
+  await checkpoint("#resume");
+  assert.equal((await records()).iris.ready,12);
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).day,12);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+  await open("delta-works");
+  const map = async()=>page.locator(".midway-scene").evaluate(el=>el.toDataURL());
+  const initialMap = await map();
+  await page.tap('[data-key="d"]');
+  assert.notEqual(await map(),initialMap);
+  await page.tap('[data-key="a"]');
+  assert.equal(await map(),initialMap);
+  await open("glass-orchard");
+  await command("1x0");
+  await command("2z0");
+  await command("1x0");
+  assert.equal((await records()).plays,2);
+  for (const game of ["tide-lines","glass-orchard"]) {
+    await open(game);
+    await page.tap('#keys [data-key=p]');
+    await page.selectOption("#seat","2");
+    await page.tap('#keys [data-key=p]');
+    await page.tap('#keys [data-key=x]');
+    assert.equal((await records()).plays,0);
+    await page.selectOption("#seat","1");
+    await page.tap('#keys [data-key=x]');
+    assert.equal((await records()).plays,1);
+  }
+
+  // Oracle: a single static document plays without fetching any module,
+  // supports all selections and restores a checkpoint on demand.
+  const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
+  offline.setDefaultTimeout(7000);
+  const documentUrl = "https://offline.test/ID-Midway.html";
+  const extra = [];
+  const file = await readFile(root+"/try/midway.download");
+  offline.on("pageerror", err=>extra.push(err.message));
+  await offline.route("**/*",async route=>{
+    if (route.request().url().split("#")[0] === documentUrl) {
+      await route.fulfill({contentType:"text/html",body:file});
+    } else {
+      extra.push(route.request().url());
+      await route.abort();
+    }
+  });
+  await offline.goto(documentUrl);
+  await offline.waitForSelector('body[data-state="ready"]');
+  const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
+  assert.deepEqual(choices.slice().sort(),[...midway.keys()].sort());
+  for (const choice of choices) {
+    await offline.selectOption("#games",choice);
+    await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');
+    assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
+    assert.equal(await offline.locator("canvas.midway-scene").count(),1,choice);
+  }
+  await offline.selectOption("#games","faultline");
+  await offline.waitForSelector('body[data-midway="faultline"]');
+  await offline.tap("#browse");
+  await offline.waitForSelector("#game-dialog .shelf-card canvas");
+  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size);
+  await offline.tap("#game-dialog .shelf-return");
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#save");
+  await offline.tap('[data-key="d"]');
+  await offline.tap("#resume");
+  await offline.waitForSelector("#slot:enabled");
+  assert.equal(JSON.parse(await offline.textContent("#records")).turns,1);
+  assert.deepEqual(extra,[]);
+  console.log("Offline anthology OK",file.length,"bytes");
+  await offline.close();
+
+  if (focused) {
+    assert.deepEqual(errors,[]);
+    return;
+  }
+
+  // Oracle: the reference route visits the first two seams as needed,
+  // builds both stairs, lights all targets, and reaches each gate at par.
+  await open("basalt-borough");
+  const go = key=>page.tap('[data-key="'+key+'"]');
+  const walk = async (row,col)=>{
+    // Tapping the occupied room is an action. A zero-length route must
+    // not accidentally light the beacon before the explicit Light step.
+    const {worker} = await records();
+    if (worker.depth!==row || worker.slot!==col) await page.tap('[data-room="'+row+'-'+col+'"]');
+  };
+  await walk(2,1);
+  assert.equal((await records()).moves,0);
+  for (const key of ["stair-01","step","stair-12","step"]) await go(key);
+  await walk(2,1);
+  assert.equal((await records()).clear,true);
+  await go("descend");
+  await walk(0,1);
+  await go("harvest");
+  const mined = await records();
+  assert.equal(mined.basalt_available,3);
+  await page.tap("#copies summary");
+  await page.tap("#copy-save");
+  await page.getByText("Saved in this browser.",{exact:true}).waitFor();
+  await open("basalt-borough");
+  await page.tap("#copies summary");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.tap("#copy-load");
+  await page.getByText(/Opened in this tab/).waitFor();
+  assert.deepEqual(await records(),mined);
+  page.once("dialog",dialog=>dialog.accept());
+  await go("retry");
+  assert.equal((await records()).stars,2);
+  await page.tap("#focus-game");
+  for(let stage=2;stage<=12;stage++) {
+    const r = await records();
+    console.log("Walking district",r.stage,"par",r.par);
+    assert.equal(r.stage,stage);
+    assert.equal(r.stars,2*(stage-1));
+    assert.equal(r.moves,0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    for(let d=0;d<3;d++) {
+      if (d<Math.min(2,r.beacons)) { await walk(d,r.mines[d]); await go("harvest"); }
+      if (d<r.beacons) { await walk(d,r.targets[d]); await go("light"); }
+      if (d<2) {
+        await go(d===0?"stair-01":"stair-12");
+        await go("step");
+        await go("down");
+      }
+    }
+    await walk(2,r.exit);
+    const end = await records();
+    assert.ok(end.clear);
+    assert.equal(end.moves,end.par);
+    assert.equal(end.basalt_spent,2+r.beacons);
+    if (stage<12) await go("descend");
+  }
+  assert.match(await page.textContent(".district-guide"),/24 of 24/);
+  console.log("Verified twelve districts, 24 stars and a cold portable restore");
+
+  // Unknown IDs must not trigger any module fetch, including valid-looking names.
+  for (const bad of ["unknown-package", "../store/launchpad"]) {
+    requests.length = 0;
+    await page.goto(base+"?app="+encodeURIComponent(bad));
+    await page.waitForSelector('body[data-state="error"]');
+    assert.deepEqual(requests,[]);
+  }
+  await open("tic-tac-toe");
+  for (const cell of [0,3,1,4,2]) await page.locator(".ttt-cell").nth(cell).click();
+  assert.equal((await records()).winner,"X");
+  await open("connect-four");
+  await page.click('[data-key="3"]');
+  assert.equal((await records()).board[38],"X");
+  await page.press("#surface","2");
+  assert.equal((await records()).plays,2);
+
+  await open("calc-basic");
+  await command("0.1 + 0.2");
+  assert.match(await page.textContent("#surface"),/0\.1 \+ 0\.2 = 0\.3/);
+  await page.click('[data-action="m+"]');
+  assert.match(await page.textContent("#surface"),/Memory: 0\.3/);
+
+  await open("checklist");
+  const add = page.locator('form[data-form-id="add_task"]');
+  await add.locator('[name="id"]').fill("one");
+  await add.locator('[name="text"]').fill("Return library books");
+  await add.locator("button").click();
+  assert.match(await page.textContent("#surface"),/Return library books/);
+
+  await page.tap("#copies summary");
+  await page.tap("#copy-save");
+  await page.waitForSelector("#copy-load:enabled");
+  const saved = await records();
+  const [download] = await Promise.all([page.waitForEvent("download"),page.tap("#copy-download")]);
+  assert.equal(download.suggestedFilename(),"checklist.id-save.json");
+  const copy = await readFile(await download.path());
+  await open("checklist");
+  await page.tap("#copies summary");
+  const load = async () => {
+    page.once("dialog",dialog=>dialog.accept());
+    await page.tap("#copy-load");
+    await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  };
+  await load();
+  assert.deepEqual(await records(),saved);
+  page.once("dialog",dialog=>dialog.accept());
+  await page.tap("#copy-clear");
+  await open("checklist");
+  await page.tap("#copies summary");
+  assert.equal(await page.isEnabled("#copy-load"),false);
+  const fresh = await records();
+  assert.notDeepEqual(fresh,saved);
+  const upload = buffer=>page.setInputFiles("#copy-file",{name:"demo.json",mimeType:"application/json",buffer});
+  await upload(Buffer.from(copy.toString().replace("library","garden")));
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("damaged"));
+  assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.dismiss());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("cancelled"));
+  assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.accept());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
+  assert.deepEqual(await records(),saved);
+  assert.equal(requests.length,1);
+  console.log("Verified checklist recovery across tab reloads, corruption and file transfer");
+
+  // Check the actual guest records, not just the view or sent JSON.
+  for (const [id,form,values,check] of [
+    ["irc","send_chat",{text:"Local hello"},r=>r.messages.at(-1)?.text==="Local hello"],
+    ["phpbb","create_topic",{title:"Weekend",body:"Let's meet"},r=>r.topics.at(-1)?.body==="Let's meet" && r.topics.at(-1).title==="Weekend"],
+    ["instagram","add_caption",{caption:"Garden"},r=>r.media.at(-1)?.caption==="Garden"],
+    ["twitter","compose_post",{body:"Good day"},r=>r.posts.at(-1)?.body==="Good day"],
+    ["obsidian","save_note",{name:"Plan",content:"Shopping"},r=>r.active_note==="Plan"],
+    ["sheets","set_cell",{cell:"A2",expr:"40"},r=>r.last_reply==="SET_OK A2=40"],
+  ]) {
+    await open(id);
+    const entry = page.locator('form[data-form-id="'+form+'"]');
+    for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
+    await entry.locator("button").first().tap();
+    assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    if (portable.has(id)) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForSelector("#copy-load:enabled");
+      await open(id);
+      await page.tap("#copies summary");
+      await load();
+      assert.ok(check(await records()),id+" restored form · "+await page.textContent("#records"));
+    }
+    if (id === "irc") {
+      await page.tap(".local-channels button:nth-child(2)");
+      assert.equal((await records()).active_channel,"#general");
+      await page.tap(".local-channels button:first-child");
+      assert.match(await page.textContent("#surface"),/Local hello/);
+    }
+    if (id === "phpbb") {
+      assert.match(await page.textContent("#surface"),/Let's meet/);
+      await page.getByText("Reply locally").tap();
+      assert.equal(await page.inputValue("#command"),"reply t1 ");
+      await command("reply t1 Count me in");
+      assert.equal((await records()).posts.at(-1).body,"Count me in");
+    }
+    console.log("Verified form",id);
+  }
+  for (const [id,keys,check] of [
+    // Oracle: both stair builds consume the initial two blocks and enable
+    // reaching the isolated chamber, crossing an unbuilt stair is refused.
+    ["basalt-borough",["down"],r=>r.outcome==="isolated-room" && r.worker.depth===0],
+    ["basalt-borough",["stair-01","step","down","stair-12","step","down","right"],
+      r=>r.worker.depth===2 && r.worker.slot===1 && r.basalt_available===0 && r.clock===2],
+    ["cells",["step"],r=>r.generation===1],
+    // A loose stitch expires on tick five. Restarting must clear the fallen state.
+    ["cloud-cobbler",["stitch","wait","wait","wait","east"],r=>r.tick===5 && r.phase==="fallen"],
+    ["cloud-cobbler",["east","reset","stitch","east","east","east"],r=>r.tick===4 && r.player_x===5 && r.phase==="complete"],
+    ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
+    ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
+    ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
+    ["chip8",["frame"],r=>r.cycles===9 && r.v[0]===5],
+  ]) {
+    await open(id);
+    for (const key of keys) await page.tap('[data-key="'+key+'"]');
+    assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
+    console.log("Verified touch",id);
+  }
+  // Wait alone at the boundary, then move by keyboard for the falling case.
+  await open("cloud-cobbler");
+  for (const key of ["stitch","wait","wait","wait","wait"])
+    await page.tap('#keys [data-key="'+key+'"]');
+  assert.equal((await records()).outcome,"stitch-expired");
+  await page.press("#surface","ArrowRight");
+  assert.equal((await records()).phase,"fallen");
+  await open("jira");
+  await page.tap('[data-action="create_issue"]');
+  await command("create Plan trip");
+  assert.equal((await records()).issues.at(-1).title,"Plan trip");
+  await open("notes-wall");
+  await command("add Lunch");
+  assert.equal((await records()).count,1);
+  await open("timers");
+  await command("start tea 1s");
+  await page.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).rang===1);
+  await page.setViewportSize({width:1200,height:900});
+  await open("chess");
+  await page.selectOption("#seat","2");
+  assert.match(await page.textContent("#records"),/"p2"/);
+  await open("bricks");
+  await page.click("#pause");
+  const before = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);
+  await page.click("#step");
+  const after = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);
+  assert.equal(after,before+1);
+  assert.deepEqual(errors,[]);
+  console.log("Verified",expected.length,"Roc launches plus touch, keyboard, seat, clock and form input");
+}
+try {
+  await exercise();
+} finally {
+  await browser.close();
+}

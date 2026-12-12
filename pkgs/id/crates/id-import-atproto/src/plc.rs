@@ -411,7 +411,7 @@ mod tests {
 
     fn key_material(seed: u8) -> KeyMaterial {
         let sk = p256::ecdsa::SigningKey::from_slice(&[seed; 32]).unwrap();
-        let compressed = sk.verifying_key().to_encoded_point(true);
+        let compressed = sk.verifying_key().to_sec1_point(true);
         let mut bytes = [0u8; 33];
         bytes.copy_from_slice(compressed.as_bytes());
         KeyMaterial {
@@ -447,7 +447,7 @@ mod tests {
         // fixture signs the way a real client would — a raw high-S
         // signature is rejected at the signer's own entry, before the
         // chain property under test is ever reached.
-        let sig = sig.normalize_s().unwrap_or(sig);
+        let sig = sig.normalize_s();
         op["sig"] = Json::String(data_encoding::BASE64URL_NOPAD.encode(&sig.to_bytes()));
         op
     }

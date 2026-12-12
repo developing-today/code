@@ -391,6 +391,179 @@ describe("hosted collector (#12826)", () => {
     expect(findings[0]?.summary).toContain("forks-main");
   });
 
+  test("oracle: commit-before-cursor invariant retries failed landing and isolates other boards", async () => {
+    const sql = await migratedDb();
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
+    // A transaction failure must leave the committed cursor untouched, not
+    // merely restore it after publication (which leaves a crash window).
+    let rejectLanding = true;
+    h.deps.db = {
+      ...sql,
+      transaction: (body) =>
+        sql.transaction(() => {
+          body();
+          if (rejectLanding) {
+            rejectLanding = false;
+            const state = h.storages.get("devtoday-main")?.snapshot()["ingest-state"] as IngestState;
+            expect(state.etag).toBeNull();
+            expect(state.lastSnapshotId).toBeNull();
+            throw new Error("forced landing rollback");
+          }
+        }),
+    };
+    const report = await runHostedCollector(h.deps);
+    expect(report.failedBoardIds).toEqual(["devtoday-main"]);
+    expect(report.landedBoardIds).toEqual(["forks-main"]);
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'devtoday-main'")).toBe(0);
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'forks-main'")).toBe(1);
+    const state = await h.deps.ingestDoFor("devtoday-main").state();
+    expect(state.etag).toBeNull();
+    expect(state.lastSnapshotId).toBeNull();
+    expect(state.lastOutcome).toBe("failed");
+    h.setNow(T2);
+    h.requests.length = 0;
+    h.setHandler("devtoday-main", (etag) =>
+      etag
+        ? new Response(null, { status: 304 })
+        : new Response(JSON.stringify(gqlPage(BOARDS[0]!, MAIN_ITEMS)), { headers: { etag: '"retry"' } }),
+    );
+    const retry = await runHostedCollector(h.deps);
+    expect(h.requests[0]?.ifNoneMatch).toBeNull();
+    expect(retry.landedBoardIds).toContain("devtoday-main");
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_items WHERE board_id = 'devtoday-main'")).toBe(2);
+  });
+
+  test("oracle: cursor persistence failure after DB commit reports landed, retains retry cursor, and isolates other boards", async () => {
+    const sql = await migratedDb();
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
+    class RejectCommitCursorStorage extends MemoryIngestStorage {
+      reject = true;
+      override async put<T>(key: string, value: T): Promise<void> {
+        if (this.reject && (value as IngestState).lastSnapshotId !== null) {
+          this.reject = false;
+          // Oracle: data commit precedes cursor publication, even when
+          // the storage layer rejects that publication.
+          expect(count(sql, "SELECT COUNT(*) AS n FROM pm_snapshots WHERE board_id = 'devtoday-main'")).toBe(1);
+          throw new Error("cursor storage unavailable");
+        }
+        return super.put(key, value);
+      }
+    }
+    const storage = new RejectCommitCursorStorage();
+    const main = new IngestDO(storage);
+    h.storages.set("devtoday-main", storage);
+    const baseFor = h.deps.ingestDoFor;
+    h.deps.ingestDoFor = (id) => (id === "devtoday-main" ? main : baseFor(id));
+    const report = await runHostedCollector(h.deps);
+    expect(report.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);
+    expect(report.failedBoardIds).toEqual([]);
+    expect(report.boards[0]).toMatchObject({ outcome: "landed", cursorError: "cursor storage unavailable" });
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_snapshots")).toBe(2);
+    expect((await main.state()).etag).toBeNull();
+    expect((await main.state()).lastSnapshotId).toBeNull();
+    expect(h.notifications.map((n) => n.boardId)).toEqual(["devtoday-main", "forks-main"]);
+    h.setNow(T2);
+    h.requests.length = 0;
+    const retry = await runHostedCollector(h.deps);
+    expect(h.requests[0]?.ifNoneMatch).toBeNull();
+    expect(retry.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);
+    expect((await main.state()).lastSnapshotAt).toBe(T2);
+  });
+
+  test("oracle: concurrent run model never replaces newer committed rows or cursors with an older candidate", async () => {
+    const sql = await migratedDb();
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
+    let release!: () => void;
+    let paused!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const ready = new Promise<void>((resolve) => {
+      paused = resolve;
+    });
+    let first = true;
+    const mint = h.deps.tokens;
+    h.deps.tokens = async (org) => {
+      if (org === "developing-today-forks" && first) {
+        first = false;
+        paused();
+        await gate;
+      }
+      return mint(org);
+    };
+    const older = runHostedCollector(h.deps);
+    await ready;
+    h.setNow(T2);
+    // The later run can fetch main, but forks is serialized behind the
+    // earlier fetch. Release forks only after the newer main fetch is done.
+    let newerMainFetched!: () => void;
+    const fetched = new Promise<void>((resolve) => {
+      newerMainFetched = resolve;
+    });
+    const fetch = h.deps.fetchFn;
+    h.deps.fetchFn = async (input, init) => {
+      const response = await fetch(input, init);
+      if (JSON.parse(String(init?.body)).variables.id === BOARDS[0]!.nodeId) newerMainFetched();
+      return response;
+    };
+    const newer = runHostedCollector(h.deps);
+    await fetched;
+    release();
+    await Promise.all([older, newer]);
+    for (const board of BOARDS) {
+      const state = await h.deps.ingestDoFor(board.id).state();
+      expect(state.lastSnapshotAt).toBe(T2);
+      expect(state.lastSnapshotId).toBe(`snap-${board.id}-${T2}`);
+      expect(
+        sql.all<{ snapshot_id: string }>("SELECT DISTINCT snapshot_id FROM pm_items WHERE board_id = ?", [board.id]),
+      ).toEqual([{ snapshot_id: `snap-${board.id}-${T2}` }]);
+    }
+  });
+
+  test("oracle: notification failure cannot undo committed landing or abort another board", async () => {
+    const sql = await migratedDb();
+    const h = harness(
+      sql,
+      new Map([
+        ["devtoday-main", MAIN_ITEMS],
+        ["forks-main", FORKS_ITEMS],
+      ]),
+    );
+    const notify = h.deps.boardDoFor;
+    h.deps.boardDoFor = (id) =>
+      id === "devtoday-main"
+        ? {
+            snapshotLanded: async () => {
+              throw new Error("notification unavailable");
+            },
+          }
+        : notify(id);
+    const report = await runHostedCollector(h.deps);
+    expect(report.failedBoardIds).toEqual([]);
+    expect(report.landedBoardIds).toEqual(["devtoday-main", "forks-main"]);
+    expect(count(sql, "SELECT COUNT(*) AS n FROM pm_snapshots")).toBe(2);
+    expect((await h.deps.ingestDoFor("devtoday-main").state()).lastSnapshotId).toBe(`snap-devtoday-main-${T1}`);
+    expect(h.notifications.map((n) => n.boardId)).toEqual(["forks-main"]);
+  });
+
   test("ingest cursors make a second run incremental: a 304 ends the board's run with no re-fetch and no writes", async () => {
     const sql = await migratedDb();
     const h = harness(

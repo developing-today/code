@@ -439,6 +439,64 @@ fn a_stale_frontier_blocks_writes_and_marks_reads() {
     );
 }
 
+fn exposure_grant(lifetime_secs: u64, permissions: Permissions) -> Grant {
+    let mut spec = GrantSpec::new(0, 1, None);
+    spec.window = (1_000, 1_000 + lifetime_secs);
+    spec.scope = scope(&[&[7, 9]]);
+    spec.perms = permissions;
+    spec.grant()
+}
+
+#[test]
+fn offline_exposure_is_reported_per_permission_and_scope() {
+    // Oracle: the signed validity interval bounds every permission; the
+    // existing stale-frontier rule additionally bounds non-read actions.
+    let grant = exposure_grant(
+        30,
+        Permissions::of(&[Permission::Read, Permission::Append, Permission::Delegate]),
+    );
+    let profile = Profile {
+        max_revocation_staleness_secs: 20,
+        ..Profile::INITIAL
+    };
+    let bounds = grant.offline_exposure_bounds(&profile);
+    assert_eq!(bounds.len(), 3);
+    assert_eq!(bounds[0].permission, Permission::Read);
+    assert_eq!(bounds[0].max_after_revocation_secs, 30);
+    assert_eq!(bounds[1].permission, Permission::Append);
+    assert_eq!(bounds[1].max_after_revocation_secs, 20);
+    assert_eq!(bounds[2].permission, Permission::Delegate);
+    assert_eq!(bounds[2].max_after_revocation_secs, 20);
+    assert!(bounds.iter().all(|bound| bound.scope == grant.scope));
+}
+
+proptest! {
+    #[test]
+    fn offline_exposure_bounds_match_the_independent_cap_oracle(
+        lease_secs in 1u64..1_000_000,
+        stale_secs in 0u64..1_000_000,
+    ) {
+        let all = Permissions::from_bits(Permissions::ALL_BITS).unwrap();
+        let grant = exposure_grant(lease_secs, all);
+        let profile = Profile {
+            max_revocation_staleness_secs: stale_secs,
+            ..Profile::INITIAL
+        };
+        let bounds = grant.offline_exposure_bounds(&profile);
+        prop_assert_eq!(bounds.len(), 5);
+        for bound in bounds {
+            let expected = if bound.permission == Permission::Read {
+                lease_secs
+            } else {
+                lease_secs.min(stale_secs)
+            };
+            prop_assert_eq!(bound.max_after_revocation_secs, expected);
+            prop_assert!(bound.max_after_revocation_secs <= lease_secs);
+            prop_assert_eq!(bound.scope, grant.scope.clone());
+        }
+    }
+}
+
 #[test]
 fn nonces_replay_idempotently_and_conflict_otherwise() {
     let mut set = DelegationSet::new();

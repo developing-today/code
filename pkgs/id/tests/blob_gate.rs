@@ -15,9 +15,10 @@ use common::within;
 use futures_lite::StreamExt;
 use id::{
     access::AccessPolicy,
-    blob_gate::{BlobPolicy, WorldAccess, blob_events},
+    blob_gate::{BlobPolicy, WorldAccess, blob_events, blob_events_with_blocks_and_range_budgets},
     commands::put::add_raw,
 };
+use id_core::abuse::{BudgetLimit, BudgetPolicy};
 use iroh::{
     Endpoint, EndpointAddr,
     endpoint::{RelayMode, presets},
@@ -125,6 +126,36 @@ where
 
 /// A provider whose gate also trusts `local` as local readers (the operator's
 /// own keys), as `id serve` wires it.
+async fn provider_with_range_budgets<A>(
+    store: &Store,
+    access: Arc<A>,
+    policy: BlobPolicy,
+    budgets: BudgetPolicy,
+) -> (Router, EndpointAddr)
+where
+    A: WorldAccess + Send + Sync + 'static,
+{
+    let endpoint = Endpoint::builder(presets::Minimal)
+        .relay_mode(RelayMode::Disabled)
+        .secret_key(SecretKey::from_bytes(&[201; 32]))
+        .bind()
+        .await
+        .unwrap();
+    let addr = endpoint.addr();
+    let events = blob_events_with_blocks_and_range_budgets(
+        access,
+        policy,
+        AccessPolicy::restricted([]),
+        None,
+        std::collections::BTreeSet::new(),
+        budgets,
+    );
+    let router = Router::builder(endpoint)
+        .accept(iroh_blobs::ALPN, BlobsProtocol::new(store, Some(events)))
+        .spawn();
+    (router, addr)
+}
+
 async fn provider_with_local<A>(
     store: &Store,
     access: Arc<A>,
@@ -217,6 +248,40 @@ async fn a_non_member_is_refused_fetch_and_observe() {
     assert!(!stranger.store.blobs().has(docs).await.unwrap());
 
     router.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn range_budget_refusal_is_clean_and_another_holder_can_serve() {
+    let limited_store = server_store();
+    let fallback_store = server_store();
+    let (docs, _limited_tag) = put(&limited_store, DOCS_BODY).await;
+    let (fallback_hash, _fallback_tag) = put(&fallback_store, DOCS_BODY).await;
+    assert_eq!(docs, fallback_hash);
+    let member = peer(9).await;
+    let graph = Arc::new(Graph {
+        members: vec![("docs", member.id)],
+        refs: vec![(docs, "docs")],
+    });
+    let mut budgets = BudgetPolicy::default();
+    budgets.per_world = vec![BudgetLimit::bytes(3_600_000, 1)];
+    let (limited_router, limited_addr) = provider_with_range_budgets(
+        &limited_store,
+        Arc::clone(&graph),
+        BlobPolicy::default(),
+        budgets,
+    )
+    .await;
+    let (fallback_router, fallback_addr) =
+        provider_with_access(&fallback_store, graph, BlobPolicy::default()).await;
+
+    assert!(fetch(&member, &limited_addr, docs).await.is_err());
+    assert_eq!(
+        fetch(&member, &fallback_addr, docs).await.unwrap(),
+        DOCS_BODY
+    );
+
+    limited_router.shutdown().await.unwrap();
+    fallback_router.shutdown().await.unwrap();
 }
 
 #[tokio::test]

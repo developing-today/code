@@ -1,0 +1,10 @@
+# Runway
+
+- **Org:** Runway AI, Inc.
+- **Group:** frontier-models
+- **What it is:** A generative media platform best known for AI video (Gen-4.5 text/image-to-video, Aleph 2.0 video editing, Act-Two performance capture), plus image, music, voice and sound generation, a developer API, and — since 2026 — robotics, via its Praxis-1 world action model (see praxis-1.md).
+- **Offerings:** Credit-based plans (checked against Runway's pricing page in late November 2026): Free $0; Standard $15/mo ($12 billed yearly) with 625 credits/mo; Pro $35/mo ($28 yearly) with 2,250 credits/mo; Max $95/mo ($76 yearly) with 9,500 credits/mo; Team from $69/seat/mo; Enterprise custom. Gen-4.5 costs 12 credits/second, Gen-4 Turbo ~5–6 credits/second; top-up credits are $0.01 each (minimum 1,000). Credits also buy hosted third-party models (e.g. Kling, Veo) in the same workspace. The legacy Unlimited plan closed to new subscribers in June 2026.
+- **Free / trial / eval:** Free plan: **125 one-time credits** that never expire but never renew, no card required — roughly 25 seconds of Gen-4 Turbo. All free-plan output is watermarked, and Gen-4.5 requires a paid plan. Separately, Praxis-1's weights are free under Apache 2.0.
+- **Value today:** Mixed — output quality is top of the category (Gen-4.5 and Aleph are reference tools for AI film work) and the free 125 credits are a real, no-card trial. But the credit math is punishing at volume: Standard's 625 credits buy about 52 seconds of Gen-4.5 a month, credits don't roll over on Standard/Pro, and re-rolls drain budgets fast — working creators land on Pro or Max quickly.
+- **Watch / caveats:** Plan names and prices have churned repeatedly in 2026 (Unlimited retired, Max introduced) — re-check the pricing page before budgeting. Free-plan output carries a watermark and no commercial license. Rights in uploaded footage/likenesses remain your problem.
+- **Sources:** https://professionalstoolkit.com/articles/runway-ai-pricing ; https://www.theaihunter.com/t/runway-ml/ ; https://smartremotegigs.com/software/runway-ml/

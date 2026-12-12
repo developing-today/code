@@ -190,6 +190,8 @@ func TestIdempotentHintIsTrue(t *testing.T) {
 		"restart": false, "refresh": false, "exec": false, "call": false,
 		"artifact_delete": true, "shutdown": true, "task_cancel": true,
 		"settings_set": true, "status": true,
+		// A repeated remove deletes the next shadowed recipe (#21338).
+		"recipe_remove": false,
 	}
 	for _, op := range api.Ops() {
 		w, ok := want[op.Name]

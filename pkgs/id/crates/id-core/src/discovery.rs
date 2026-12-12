@@ -490,11 +490,16 @@ impl PeerDiscovery {
     ///   may replace stored state.
     /// - **Ordering.** An announcement older than the stored one for
     ///   the same node is dropped: out-of-order delivery never
-    ///   regresses the table. Equal timestamps are a tie, broken
-    ///   deterministically — the most recent arrival wins.
+    ///   regresses the table. Equal timestamps are a content tie, broken
+    ///   deterministically — the most recent arrival wins — but do not
+    ///   advance local liveness. Only a strictly newer timestamp refreshes
+    ///   `last_seen`, so replaying an equal-stamped announcement cannot keep
+    ///   a departed peer live.
     ///
-    /// An announcement that passes both checks replaces the stored one
-    /// (or inserts a new peer), stamped with the local arrival time. The table
+    /// An announcement that passes both checks replaces the stored content
+    /// (or inserts a new peer). Inserts and strictly newer announcements
+    /// receive the local arrival time; an equal-timestamp replacement keeps
+    /// the previous liveness time. The table
     /// retains at most [`MAX_PEERS`]: a new identity may replace the oldest
     /// stale entry (ties break by endpoint-ID bytes); if every entry is fresh,
     /// the new identity is refused. Names longer than [`MAX_PEER_NAME_BYTES`]
@@ -524,6 +529,12 @@ impl PeerDiscovery {
             }
 
             let now = Instant::now();
+            let last_seen = peers
+                .get(&node_id)
+                .filter(|existing| {
+                    announcement.timestamp_secs == existing.announcement.timestamp_secs
+                })
+                .map_or(now, |existing| existing.last_seen);
             if !peers.contains_key(&node_id) && peers.len() >= MAX_PEERS {
                 let victim = peers
                     .iter()
@@ -544,7 +555,7 @@ impl PeerDiscovery {
                 node_id,
                 PeerInfo {
                     announcement,
-                    last_seen: now,
+                    last_seen,
                 },
             );
         }
@@ -753,6 +764,38 @@ mod tests {
         let peers = discovery.peers();
         assert_eq!(peers[0].announcement.name, Some("tie".to_owned()));
         assert_eq!(peers[0].announcement.blob_count, 3);
+    }
+
+    #[test]
+    fn test_equal_timestamp_replay_does_not_refresh_peer_liveness() {
+        let discovery = PeerDiscovery::new();
+        let node_id = make_node_id(1);
+        let timestamp = now_secs();
+        discovery.update(make_announcement_at(1, Some("first"), 1, timestamp));
+
+        // Put the peer past its local liveness threshold without changing the
+        // signed wall-clock timestamp, so this test is deterministic and does
+        // not wait for the production 120-second threshold.
+        {
+            let mut peers = discovery.peers.write().unwrap();
+            peers.get_mut(&node_id).unwrap().last_seen =
+                Instant::now() - STALE_THRESHOLD - Duration::from_secs(1);
+        }
+
+        // Equal timestamps still use the content tie rule, but a captured
+        // replay cannot make the already-stale peer live again.
+        discovery.update(make_announcement_at(1, Some("tie"), 2, timestamp));
+        assert_eq!(
+            discovery.all_peers()[0].announcement.name,
+            Some("tie".to_owned())
+        );
+        assert!(discovery.peers().is_empty());
+        assert_eq!(discovery.stale_peers().len(), 1);
+
+        // A strictly newer signed observation is allowed to refresh liveness.
+        discovery.update(make_announcement_at(1, Some("newer"), 3, timestamp + 1));
+        assert_eq!(discovery.peers().len(), 1);
+        assert!(discovery.stale_peers().is_empty());
     }
 
     #[test]

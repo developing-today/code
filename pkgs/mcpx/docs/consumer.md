@@ -232,12 +232,13 @@ diagnostics) and `hooks.autonomy` (whether configured script hooks run).
 ## Running a script from the daemon
 
 `recipe_run` and `intent` in run mode need to execute something, and the
-daemon has never run scripts. `Server.execScript` calls `internal/runner`
-directly, against the daemon's own endpoint. **This is a seam, not a design.**
-`POST /v1/exec` has since landed, with its own options and permission model
-(`internal/api/ops_exec.go`, `internal/daemon/routes_exec.go`), but
-`execScript` (`internal/daemon/consumer.go:517`) has not yet been rerouted
-through it. It is one function, marked, for exactly that reason.
+daemon runs them through the same `ExecService` as `POST /v1/exec`
+(`internal/daemon/routes_exec.go`). The service generates the client from
+the daemon's registry without an HTTP loopback call, carries the caller's
+session, endpoint, bearer token and run timeout, and applies the daemon's
+execution settings. `Server.execScript` keeps its legacy `ExecResult`
+shape by capturing raw stderr alongside the service's bounded stdout result;
+the public `/v1/exec` request and response schema are unchanged.
 
 ## The concerns from the issue, and what was decided
 

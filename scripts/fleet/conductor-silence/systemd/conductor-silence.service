@@ -5,9 +5,12 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-# Reads only the conductor's own cycle log: the 2026-11-24 silence
-# happened because no schedule existed for the conductor at all, so
-# scheduler state is never evidence of conductor health.
+# Reads only the conductor's own cycle record — the hosted conductor
+# door's GET /cycles (code#16851 repoint; before it, the laptop-local
+# conductor log): the 2026-11-24 silence happened because no schedule
+# existed for the conductor at all, so scheduler state is never
+# evidence of conductor health. The door caller token is read from
+# ~/.config/fleet/conductor-door-token (0600) by the probe.
 #
 # Observe-only until ~/.config/conductor-silence/mode reads "apply";
 # then it files/comments on GitHub with the gh login of this user.
@@ -16,6 +19,5 @@ ExecStart=/usr/bin/env bash -c ' \
   if [ "$(cat "$HOME/.config/conductor-silence/mode" 2>/dev/null)" = "apply" ]; then \
     flag="--apply"; \
   fi; \
-  exec /usr/bin/env python3 %h/git/code/scripts/fleet/conductor-silence/check_conductor.py \
-    --log-file %h/workspace/goals/keep-the-four-repos-healthy/hidden_files/conductor-log.md $flag'
+  exec /usr/bin/env python3 %h/git/code/scripts/fleet/conductor-silence/check_conductor.py $flag'
 WorkingDirectory=%h/git/code

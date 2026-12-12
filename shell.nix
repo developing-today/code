@@ -16,8 +16,19 @@ let
 
   # Extract locked versions from flake.lock. nixpkgs is aliased to
   # nixpkgs-unstable in flake.nix, so both shells use the same tree as the
-  # system and the id sub-flake.
-  nixpkgsLock = flakeLock.nodes.nixpkgs-unstable.locked;
+  # system and the id sub-flake. nixpkgs-unstable is a `follows` input
+  # (currently ["fleet" "nixpkgs"]), so the lock has no node by that name:
+  # resolve the input through the lock's follows chain to the locked node.
+  resolveInput =
+    nodeName: inputName:
+    let
+      value = flakeLock.nodes.${nodeName}.inputs.${inputName};
+    in
+    if builtins.isList value then
+      builtins.foldl' (current: name: resolveInput current name) "root" value
+    else
+      value;
+  nixpkgsLock = flakeLock.nodes.${resolveInput "root" "nixpkgs-unstable"}.locked;
   rustOverlayLock = flakeLock.nodes.id-rust-overlay.locked;
 
   # Fetch nixpkgs with exact hash from flake.lock

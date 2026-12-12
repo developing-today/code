@@ -314,3 +314,40 @@ fn colliding_export_identities_are_refused() {
     ]);
     assert!(export_only_manifest("workspace-alpha".into(), &archive).is_err());
 }
+
+#[test]
+fn hash_in_csv_basename_and_ancestor_directory_survive_export_only() {
+    // #22489: a legal `#` in a CSV basename or an ancestor directory must
+    // not break export-only manifest generation: the row suffix is
+    // `#row<n>` at the very end of the entry path, so the CSV path is
+    // recovered by stripping that suffix, not by splitting at the
+    // first `#`.
+    let archive = files(&[
+        ("Tasks #1.csv", "Name,Status\nRow A,open\n"),
+        ("Dir #9/Jobs.csv", "Name,Status\nRow B,done\n"),
+    ]);
+    let manifest = export_only_manifest("workspace-hash".into(), &archive).unwrap();
+
+    for (csv_path, row_title) in [("Tasks #1.csv", "Row A"), ("Dir #9/Jobs.csv", "Row B")] {
+        let db_id = manifest.export_matches[csv_path]
+            .inventory_id
+            .clone()
+            .unwrap();
+        assert_eq!(manifest.inventory.objects[&db_id].kind, "database");
+        let row_path = format!("{csv_path}#row1");
+        let (row_id, identity) = manifest
+            .degraded_identities
+            .iter()
+            .find(|(_, d)| d.rel_path == row_path)
+            .unwrap_or_else(|| panic!("no degraded identity for {row_path}"));
+        assert_eq!(
+            manifest.inventory.objects[row_id].parent_id.as_deref(),
+            Some(db_id.as_str()),
+            "{row_title} row keeps its database parent"
+        );
+        // The row's content hash is over its CSV fields, so it differs
+        // from a hash of the (missing) file bytes: generation succeeding
+        // at all proves entry_bytes read the right CSV.
+        assert!(!identity.content_hash.is_empty());
+    }
+}

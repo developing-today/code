@@ -18,6 +18,7 @@
 //! complete one.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -27,8 +28,11 @@ use serde_json::json;
 use crate::cli::{HostedCommand, HostedTarget};
 use crate::commands::writer_set::open_store;
 use crate::{KEY_FILE, load_or_create_keypair};
+use id_events::local_events::DIR_NAME;
+use id_sync::admission::BridgeBatchAdmission;
 use id_sync::bridge::Head;
 use id_sync::bridge_http::{BridgeHttpClient, ReqwestHttp, TransferReport, pull_all, push_all};
+use id_sync::federation::slices::b02_key_revocation::RevocationRegistry;
 
 /// Loads the ID key the binding names. A missing key file is an error,
 /// never a fresh key: a new key could not prove the binding.
@@ -149,6 +153,15 @@ pub async fn cmd_hosted(
             finish_transfer("push", &report, json)
         }
         HostedCommand::Pull { .. } => {
+            let admission_dir = event_store
+                .clone()
+                .unwrap_or_else(|| PathBuf::from(DIR_NAME));
+            let admission = Arc::new(BridgeBatchAdmission::durable(
+                admission_dir,
+                binding.clone(),
+                Arc::new(Mutex::new(RevocationRegistry::new())),
+            ));
+            let client = client.with_admission(admission);
             let mut store = open_store(event_store)?;
             let report = pull_all(&client, &mut http, &mut store, now_ms())
                 .await

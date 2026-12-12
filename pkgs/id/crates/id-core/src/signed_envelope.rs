@@ -78,6 +78,15 @@ impl PayloadId {
         ContentId::of_bytes(profile, raw_payload).map(Self)
     }
 
+    /// Wraps a payload ID read from a signed reference or a
+    /// durable record (the [`EnvelopeId::from_content_id`]
+    /// analogue; issue #17179's ledger adapter reads payload IDs
+    /// back from its record this way).
+    #[must_use]
+    pub const fn from_content_id(id: ContentId) -> Self {
+        Self(id)
+    }
+
     /// The underlying content ID.
     #[must_use]
     pub const fn content_id(&self) -> &ContentId {
@@ -137,7 +146,8 @@ pub struct Body {
     pub graph: Option<LogicalGraphId>,
     /// The envelope this record supersedes or follows.
     pub predecessor: Option<EnvelopeId>,
-    /// Who signed, as the signer names itself.
+    /// Who signed, as the signer names itself. Non-empty and at most
+    /// [`MAX_LABEL_BYTES`] bytes, enforced at Stage 1.
     pub signer_id: String,
     /// The signer's Ed25519 public key.
     pub key: [u8; 32],
@@ -278,11 +288,12 @@ impl Body {
     ///
     /// # Errors
     ///
-    /// [`EnvelopeError::Field`] when the domain or context is empty or
-    /// over [`MAX_LABEL_BYTES`].
+    /// [`EnvelopeError::Field`] when the domain, context, or signer ID
+    /// is empty or over [`MAX_LABEL_BYTES`].
     pub fn to_value(&self) -> Result<Value, EnvelopeError> {
         check_label("domain", &self.domain)?;
         check_label("context", &self.context)?;
+        check_label("signer_id", &self.signer_id)?;
         let mut entries = vec![
             ("v", Value::UInt(BODY_VERSION)),
             ("domain", text(&self.domain)),
@@ -346,6 +357,8 @@ impl Body {
         let context = fields.text("context")?;
         check_label("domain", &domain)?;
         check_label("context", &context)?;
+        let signer_id = fields.text("signer_id")?;
+        check_label("signer_id", &signer_id)?;
         Ok(Self {
             domain,
             context,
@@ -361,7 +374,7 @@ impl Body {
                 .optional("predecessor")
                 .map(|v| content_id_from(v, "predecessor").map(EnvelopeId))
                 .transpose()?,
-            signer_id: fields.text("signer_id")?,
+            signer_id,
             key: fixed_bytes(fields.required("key")?, "key")?,
             suite: fields.text("suite")?,
             payload_id: PayloadId(content_id_from(
@@ -612,19 +625,55 @@ impl Envelope {
         )?))
     }
 
+    /// Verifies the envelope suite, payload length, and payload content digest
+    /// without running Ed25519 signature verification.
+    ///
+    /// Used by batch verifiers ([`crate::graph::journal_batch`]) so metadata
+    /// and payload framing checks are never duplicated.
+    ///
+    /// # Errors
+    ///
+    /// [`EnvelopeError`] on unsupported suite, payload length mismatch, or
+    /// payload digest mismatch.
+    pub fn verify_metadata_and_payload(
+        &self,
+        dispatch: &ProfileDispatch,
+    ) -> Result<(), EnvelopeError> {
+        check_suite(&self.body)?;
+        check_payload(&self.body, &self.payload, dispatch)
+    }
+
+    /// Returns the exact domain-separated canonical signature preimage bytes
+    /// verified against [`Body::key`].
+    ///
+    /// # Errors
+    ///
+    /// [`EnvelopeError`] if canonical CBOR encoding of the body fails.
+    pub fn signature_preimage_bytes(&self) -> Result<Vec<u8>, EnvelopeError> {
+        signature_preimage(&self.body)
+    }
+
     /// Verifies the payload against the body's payload ID and length,
-    /// and the signature against the body's key.
+    /// rejects non-canonical, weak (small-order), or non-torsion-free Ed25519
+    /// public keys, and strictly verifies the signature against the body's key.
     ///
     /// # Errors
     ///
     /// [`EnvelopeError`], classed by [`EnvelopeError::class`].
     pub fn verify(&self, dispatch: &ProfileDispatch) -> Result<(), EnvelopeError> {
-        check_suite(&self.body)?;
-        check_payload(&self.body, &self.payload, dispatch)?;
+        self.verify_metadata_and_payload(dispatch)?;
         let key =
             VerifyingKey::from_bytes(&self.body.key).map_err(|_error| EnvelopeError::BadKey)?;
+        let a_point = key.to_edwards();
+        if a_point.compress().to_bytes() != self.body.key
+            || key.is_weak()
+            || a_point.is_small_order()
+            || !a_point.is_torsion_free()
+        {
+            return Err(EnvelopeError::BadKey);
+        }
         key.verify_strict(
-            &signature_preimage(&self.body)?,
+            &self.signature_preimage_bytes()?,
             &Signature::from_bytes(&self.signature),
         )
         .map_err(|_error| EnvelopeError::BadSignature)

@@ -1,0 +1,21 @@
+[app]
+id = "poll"
+name = "Poll"
+version = "0.1.0"
+description = "Standalone poll with one ballot per participant and plurality, approval or ranked-choice (instant runoff) counting, open and close, and anonymous counts."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/poll"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/poll-web.wasm"
+purity = "pure"
+permissions = []

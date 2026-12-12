@@ -72,7 +72,7 @@ impl ClassificationRecord {
             .as_ref()
             .and_then(Json::as_str)
             .and_then(Sensitivity::from_published_name)
-            .unwrap_or(Sensitivity::SecretBearing);
+            .unwrap_or(Sensitivity::Sensitive);
         let invalid_sensitivity = raw_sensitivity.as_ref().is_some_and(|v| {
             v.as_str()
                 .and_then(Sensitivity::from_published_name)
@@ -201,7 +201,7 @@ impl EffectiveClassification {
 
     pub fn compose<'a>(records: impl IntoIterator<Item = &'a ClassificationRecord>) -> Self {
         let mut result = Self {
-            sensitivity: Sensitivity::Shareable,
+            sensitivity: Sensitivity::Public,
             excluded: false,
         };
         for record in records {
@@ -246,14 +246,14 @@ mod tests {
     #[test]
     fn published_sensitivity_values_dual_read_without_coercion() {
         for (name, expected) in [
-            ("shareable", Sensitivity::Shareable),
-            ("public", Sensitivity::Shareable),
-            ("personal", Sensitivity::Personal),
-            ("internal", Sensitivity::Personal),
-            ("local-only", Sensitivity::LocalOnly),
-            ("private", Sensitivity::LocalOnly),
-            ("secret-bearing", Sensitivity::SecretBearing),
-            ("sensitive", Sensitivity::SecretBearing),
+            ("shareable", Sensitivity::Public),
+            ("public", Sensitivity::Public),
+            ("personal", Sensitivity::Internal),
+            ("internal", Sensitivity::Internal),
+            ("local-only", Sensitivity::Private),
+            ("private", Sensitivity::Private),
+            ("secret-bearing", Sensitivity::Sensitive),
+            ("sensitive", Sensitivity::Sensitive),
         ] {
             assert_eq!(record(name, "embed-1").sensitivity, expected, "{name}");
         }
@@ -272,7 +272,7 @@ mod tests {
             }
         }))
         .expect("unknown safety values remain readable");
-        assert_eq!(unknown.sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(unknown.sensitivity, Sensitivity::Sensitive);
         assert_eq!(unknown.extras.get("sensitivity"), Some(&json!("Shareable")));
     }
 
@@ -292,7 +292,7 @@ mod tests {
             }
         }))
         .expect("legacy record remains readable");
-        assert_eq!(missing.sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(missing.sensitivity, Sensitivity::Sensitive);
 
         let wrong_type = ClassificationRecord::parse(json!({
             "schema_version": 1,
@@ -309,7 +309,7 @@ mod tests {
             }
         }))
         .expect("wrong-typed safety values remain readable");
-        assert_eq!(wrong_type.sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(wrong_type.sensitivity, Sensitivity::Sensitive);
         assert_eq!(
             wrong_type.extras.get("sensitivity"),
             Some(&json!(["shareable"]))
@@ -324,7 +324,7 @@ mod tests {
 
         let effective =
             EffectiveClassification::compose([&embed, &source_version, &recipient_raise]);
-        assert_eq!(effective.sensitivity, Sensitivity::SecretBearing);
+        assert_eq!(effective.sensitivity, Sensitivity::Sensitive);
 
         let excluded = ClassificationRecord::parse(json!({
             "schema_version": 1,
@@ -388,10 +388,10 @@ mod tests {
 
     fn sensitivity_strategy() -> impl Strategy<Value = Sensitivity> {
         prop_oneof![
-            Just(Sensitivity::Shareable),
-            Just(Sensitivity::Personal),
-            Just(Sensitivity::LocalOnly),
-            Just(Sensitivity::SecretBearing),
+            Just(Sensitivity::Public),
+            Just(Sensitivity::Internal),
+            Just(Sensitivity::Private),
+            Just(Sensitivity::Sensitive),
         ]
     }
 
@@ -409,10 +409,10 @@ mod tests {
         embed_id: usize,
     ) -> ClassificationRecord {
         let name = match sensitivity {
-            Sensitivity::Shareable => "shareable",
-            Sensitivity::Personal => "personal",
-            Sensitivity::LocalOnly => "local-only",
-            Sensitivity::SecretBearing => "secret-bearing",
+            Sensitivity::Public => "shareable",
+            Sensitivity::Internal => "personal",
+            Sensitivity::Private => "local-only",
+            Sensitivity::Sensitive => "secret-bearing",
         };
         let disposition = disposition.map(ClassificationDisposition::name);
         let mut value = json!({
@@ -445,7 +445,7 @@ mod tests {
             let records: Vec<_> = fields.into_iter().enumerate()
                 .map(|(i, (sensitivity, disposition))| record_for_properties(sensitivity, disposition, i))
                 .collect();
-            let expected_sensitivity = records.iter().map(|record| record.sensitivity).max().unwrap_or(Sensitivity::Shareable);
+            let expected_sensitivity = records.iter().map(|record| record.sensitivity).max().unwrap_or(Sensitivity::Public);
             let expected_excluded = records.iter().any(|record| record.disposition == Some(ClassificationDisposition::ExcludedPersonalLife));
             let forward = EffectiveClassification::compose(records.iter());
             let backward = EffectiveClassification::compose(records.iter().rev());
@@ -490,7 +490,7 @@ mod tests {
             });
             value["sensitivity"] = malformed;
             let parsed = ClassificationRecord::parse(value.clone()).expect("well-formed envelope remains readable");
-            prop_assert_eq!(parsed.sensitivity, Sensitivity::SecretBearing);
+            prop_assert_eq!(parsed.sensitivity, Sensitivity::Sensitive);
             prop_assert_eq!(parsed.to_json(), value);
         }
     }

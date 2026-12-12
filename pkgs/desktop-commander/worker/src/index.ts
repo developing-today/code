@@ -28,6 +28,7 @@ import {
   isValidAccessToken,
   protectedResourceMetadata,
   registerClient,
+  ISSUER,
   timingSafeEqual,
   tokenEndpoint,
   type OAuthEnv,
@@ -38,7 +39,7 @@ export interface Env extends OAuthEnv {
   ACCESS_CLIENT_ID: string;
   ACCESS_CLIENT_SECRET: string;
   // Bearer for the owner's machine clients (mcpx, curl): a Worker
-  // secret staged by the publish workflow from the GitHub environment
+  // secret staged by the automatic release workflow from the environment
   // secret of the same name; canonical value in fleet secrets as
   // desktop-commander.machine-bearer.
   MACHINE_BEARER: string;
@@ -77,6 +78,14 @@ async function isAuthorizedMcpCaller(request: Request, env: Env): Promise<boolea
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // The public Worker door is the OAuth issuer. Route admission is based
+    // on the request URL origin, never caller-controlled Host/forwarding
+    // headers; reject aliases before route handling or any KV/upstream work.
+    if (url.origin !== ISSUER) {
+      return json({ error: "misdirected request" }, 421);
+    }
+
     const path = url.pathname;
 
     // #15793 criterion 1: unauthenticated, ahead of every other

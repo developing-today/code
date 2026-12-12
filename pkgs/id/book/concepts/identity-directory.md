@@ -32,7 +32,7 @@ Guardians are the recovery path. A guardian set with a threshold is recorded by 
 - `id keyset recovery status <REQUEST> --relay <FILE>` — read the request state.
 - `id keyset recovery complete <REQUEST> --relay <FILE>` — finish the recovery.
 
-The library code is in `id-directory`: `keyset`, `keyset_file`, `recovery`, `recovery_flow`, `recovery_relay`, `recovery_view` and `restored_key`. The fuller ceremony designs — guardian social recovery record formats and successor-key authority (#2382), the keyset authorization log ADR (#2380), and the delegation and cross-signing ceremony — are design records carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
+The library code is in `id-directory`: `keyset`, `keyset_explain`, `keyset_file`, `recovery`, `recovery_flow`, `recovery_relay`, `recovery_view` and `restored_key`. The fuller ceremony designs — guardian social recovery record formats and successor-key authority (#2382), the keyset authorization log ADR (#2380), and the delegation and cross-signing ceremony — are design records carried in [Design: identity, directory, groups and delegation](../design/identity-directory-groups.md).
 
 ## The directory
 
@@ -45,6 +45,20 @@ Supporting types are fixed. A directory `Member` is one of two kinds, tagged `ac
 Admission to a directory runs through seitan, in `id-directory` (modules `seitan` with accept, admit, derive, freshness and token parts). The seitan V2 admission protocol derives invites with HMAC-SHA512 and a scrypt stretch. Invite records carry the magic `IDINV` (V2). The web surface exposes the same flow at `POST /api/seitan/invite` and `POST /api/seitan/admit`. World invites are a separate minting path with their own shape: `id world invite <NODE> --name <NAME>` requires the participant display name, takes `--role` from `spectator`, `observer`, `player`, `guest`, `delegator`, `builder`, `moderator` (documented default `guest`), `--expires-in` (documented default 7 days, maximum 30 days) and `--uses <N>` (at least 1; omitted means unlimited).
 
 Operator provisioning writes directory state at serve startup. The `--server-config` TOML names `[[users]]` entries (a key name, a 64-hex Ed25519 public key as `id`, an optional alias) and `[[groups]]` entries (key, name, a creator user key who becomes Admin, optional alias, and `[[groups.members]]` rows with roles from `pull`, `read`, `write`, `manage`, `admin`). Provisioning is idempotent. The full key list is in [Configuration and environment](../reference/configuration.md).
+
+## Namespace resolution context
+
+`id-store::namespace_registry::RegistryState::resolve_context` resolves a currently defined namespace and returns an owned `NamespaceResolutionContext`. Its equality key includes the normalized server authority supplied by the caller, local `RegistryId`, namespace ID, handler token, handler schema version and captured registry generation. A captured context does not change when the registry mutates; callers needing freshness compare it with a newly resolved context. This is a resolution snapshot, not a cache integration, authorization decision or write-policy enforcement. The method follows `resolve` definition-presence semantics; time-aware reads continue to use `resolve_live`, where expired leases are absent.
+
+## Graph-native upstream name bindings
+
+`id_core::graph::namespace_binding::NamespaceBinding` is the signed `id.ns.binding/v1` payload for an upstream name opinion. It binds an upstream namespace graph and original path components to an opaque stable `LogicalObjectId`, with an explicit comparison mode, `FollowCurrent` or `Pinned` version policy, and required `lease_expires_at`. `open` verifies canonical payload bytes, the envelope signature and domain/context, that the envelope graph matches the namespace, and that the envelope predecessor matches `supersedes`. A verified publisher key is not by itself an authorization decision: the selected upstream's signer policy must admit it.
+
+Time is caller-supplied Unix seconds; a binding is live exactly when `now < lease_expires_at`. `OpenedNamespaceBinding::renew` appends a successor from the same publisher key before expiry, extends the prior expiry, and preserves path, target and pinned version. Expiry changes whether the name is live, never the identity of an existing logical-object bookmark.
+
+`id-store::namespace_binding_resolution` composes these verified records with ordered priority and k-of-n quorum. Callers supply the requested namespace graph, a `NamePath`, `now`, and an explicit publisher-key allowlist for every upstream. Only live bindings with the matching namespace/path/profile and an allowed envelope signer enter the policy; the selector returns every collision from the first matching priority upstream or every candidate for a quorum-winning target. This is a pure selection layer, not network retrieval, persistent caching, curation, dispute trails or target-rebind UI.
+
+`id_core::graph::namespace_delegation::NamespaceDelegation` is the graph-native signed `id.ns.delegation/v1` record. It grants one delegate publisher key a finite, renewable lease over a non-empty component prefix in one namespace graph and comparison profile. `OpenedNamespaceDelegation::covers_binding` requires both records to be live at caller-supplied `now`, graph and comparison-profile equality, the binding publisher key to equal the delegate key, and component-wise prefix containment under the selected comparison profile. The prefix check compares typed components (NFKC then Unicode lowercase for `NfkcCaseFold`), never string prefixes. Only the delegator key may append a renewal, and the namespace binding consumer remains responsible for authorizing the delegator itself.
 
 ## Event-log groups
 

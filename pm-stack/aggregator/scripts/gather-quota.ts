@@ -202,6 +202,8 @@ import {
   poolExhaustionSubjectKey,
   type PoolExhaustionCalibration,
 } from "../src/quota-pool-exhaustion.ts";
+import { arrivalSubjectKey, buildArrivalLedgerRows, deriveArrivalRecords } from "../src/quota-arrival.ts";
+import type { AnomalyFinding } from "../src/quota-anomaly.ts";
 import { buildDayTypeShadowRecords, dayTypeShadowSubjectKey } from "../src/quota-daytype-adjustment.ts";
 import { buildShadowPlacement } from "../src/quota-shadow-placement.ts";
 import {
@@ -1365,17 +1367,6 @@ export async function main(): Promise<number> {
     providers: entries,
     providerAuth,
   };
-  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
-  await writeHeartbeat(heartbeat);
-
-  // #1338: project this tick's readings into the babysitter's
-  // pool-state.json (src/pool-state.ts). Fail-soft, after the file:
-  // quota-current.json is already written, and a missing feed reads
-  // as "unread" on the claimant side, never as a false all-clear.
-  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
-    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
-  );
-
   // Snapshot records: append only what moved, to the aggregator's
   // store directly (or the writers' outbox when explicitly routed).
   const lastAppended = await readState();
@@ -1389,24 +1380,62 @@ export async function main(): Promise<number> {
     seen.add(k);
     return true;
   });
-  if (fresh.length) {
-    if (outboxPath) {
-      await mkdir(dirname(outboxPath), { recursive: true });
-      await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-    } else {
-      await new SnapshotStore(snapshotsDir).append(fresh);
+  try {
+    if (fresh.length) {
+      if (outboxPath) {
+        await mkdir(dirname(outboxPath), { recursive: true });
+        await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      } else {
+        await new SnapshotStore(snapshotsDir).append(fresh);
+      }
+      for (const [k, v] of appended) lastAppended.set(k, v);
+      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+      );
     }
-    for (const [k, v] of appended) lastAppended.set(k, v);
-    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+
+    if (!fresh.length && claudeMemoryDirty) {
+      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+      );
+    }
+  } catch (err) {
+    // Snapshot history is part of a successful tick's observable
+    // result, not a fail-soft side sink. Publish the freshly collected
+    // quota rows with a failed heartbeat and stop before downstream
+    // projections can report this tick as successful.
+    const detail = safeProviderReason(err instanceof Error ? err.message : String(err));
+    const failedHeartbeat: QuotaGatherHeartbeat = {
+      ...heartbeat,
+      ok: false,
+      durationMs: Date.now() - started,
+      error: `snapshot persistence failed: ${detail}`,
+    };
+    file.heartbeat = failedHeartbeat;
+    await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n").catch((writeErr) =>
+      console.error(
+        `quota-gatherer: failed to publish quota-current failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
+      ),
     );
+    await writeHeartbeat(failedHeartbeat).catch((writeErr) =>
+      console.error(
+        `quota-gatherer: failed to publish standalone failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
+      ),
+    );
+    console.error(`quota-gatherer: ${failedHeartbeat.error}`);
+    return 1;
   }
 
-  if (!fresh.length && claudeMemoryDirty) {
-    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
-    );
-  }
+  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
+  await writeHeartbeat(heartbeat);
+
+  // #1338: project this tick's readings into the babysitter's
+  // pool-state.json (src/pool-state.ts). Fail-soft, after the current
+  // and heartbeat files are written; a missing feed reads as "unread"
+  // on the claimant side, never as a false all-clear.
+  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
+    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
+  );
 
   // Turso: the same readings land in agent_quota_records on the
   // same tick (Drew's regular-basis rule). Fail-soft, after the file.
@@ -1686,6 +1715,64 @@ export async function main(): Promise<number> {
   // inside runAnomalyDetectors; the tick's own result never
   // depends on it.
   await runAnomalyDetectors({ entries, fresh, tickAt });
+
+  // C4.4 (#13260, component of #9572; C4 design §1/§7): the
+  // model_plan_arrival prediction records — derived by
+  // src/quota-arrival.ts per watched pool from the S5 plan-change
+  // findings in the anomaly history (this tick's included: the
+  // detectors above run first), appended to the same C4
+  // prediction log and mirrored into the Turso ledger under
+  // source "quota-prediction". No vendor cadence is recorded
+  // anywhere yet, so pools without detector history honestly
+  // publish their no_basis / insufficient_history record — the
+  // expected common state, never a speculative date. Advisory
+  // only; fail-soft like the downtime block. The supersedes
+  // link reads the log's tail for the last arrival record per
+  // pool; a missing or torn log just starts the chain over.
+  try {
+    const previous = new Map<string, string>();
+    const existing = await readFile(predictionsPath, "utf8").catch(() => "");
+    for (const line of existing.split("\n").slice(-500)) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as {
+          kind?: string;
+          id?: string;
+          subject?: { pool?: string; plan_or_model?: string };
+        };
+        if (parsed.kind === "model_plan_arrival" && parsed.id && parsed.subject?.pool) {
+          previous.set(arrivalSubjectKey(parsed.subject.pool, parsed.subject.plan_or_model), parsed.id);
+        }
+      } catch {
+        // A torn last line is not fatal.
+      }
+    }
+    const findings: AnomalyFinding[] = [];
+    const historyText = await readFile(anomalyHistoryPath, "utf8").catch(() => "");
+    for (const line of historyText.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as AnomalyFinding & { kind?: string };
+        if (parsed.detector && parsed.at) findings.push(parsed);
+      } catch {
+        // A torn line carries no finding.
+      }
+    }
+    const pools = [...new Set(entries.map((e) => e.providerId).filter((p): p is string => Boolean(p)))];
+    const records = deriveArrivalRecords({ pools, detectorFindings: findings, issuedAt: tickAt, previous });
+    if (records.length) {
+      await mkdir(dirname(predictionsPath), { recursive: true });
+      await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+      await writeTursoForecastRecords(buildArrivalLedgerRows(records, tickAt), tickAt);
+    }
+    console.log(
+      `quota-gatherer: arrival predictions ${records.map((r) => `${r.subject.pool}:${r.state}`).join(",") || "none"} -> ${predictionsPath}`,
+    );
+  } catch (err) {
+    console.error(
+      `quota-gatherer: arrival failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
+    );
+  }
 
   const okCount = runs.filter((r) => r.state === "ok").length;
   console.log(

@@ -418,7 +418,7 @@ mod tests {
     fn p256_keypair() -> (p256::ecdsa::SigningKey, AtprotoKey) {
         let sk = p256::ecdsa::SigningKey::from_slice(&[7u8; 32]).unwrap();
         let vk = sk.verifying_key();
-        let compressed = vk.to_encoded_point(true);
+        let compressed = vk.to_sec1_point(true);
         let mut bytes = [0u8; 33];
         bytes.copy_from_slice(compressed.as_bytes());
         (sk, AtprotoKey::P256(bytes))
@@ -427,7 +427,7 @@ mod tests {
     fn secp_keypair() -> (k256::ecdsa::SigningKey, AtprotoKey) {
         let sk = k256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap();
         let vk = sk.verifying_key();
-        let compressed = vk.to_encoded_point(true);
+        let compressed = vk.to_sec1_point(true);
         let mut bytes = [0u8; 33];
         bytes.copy_from_slice(compressed.as_bytes());
         (sk, AtprotoKey::Secp256k1(bytes))

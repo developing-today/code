@@ -205,6 +205,69 @@ export async function produceExportSets(
   };
 }
 
+/** Where an export reads its signed events from (#15538): the
+ * Durable Object while the tenant's log is DO-resident, the
+ * tenant's D1 database once the registry records it D1-resident.
+ * Either store answers `appliedEvents` the same way. */
+export interface ExportEventSource {
+  residency: "do" | "d1";
+  appliedEvents(): HeldEvent[] | Promise<HeldEvent[]>;
+}
+
+/** The two watermarks a two-source export stamps (#15482 §3.5,
+ * #15538): the event store's, and the Durable Object's state
+ * watermark (its committed mutation seq, the #5863 head). The event
+ * watermark is the number of applied chain events the export read;
+ * stored chain events are append-only, so it only grows, and an
+ * import has replayed the event half completely when it has applied
+ * that many. An import is complete only when both halves replay. */
+export interface ExportWatermarks {
+  events: { residency: "do" | "d1"; watermark: number };
+  state: number;
+}
+
+/** Format tag of the v1 state payload (#15538 state-payload design
+ * §6): the same tag the Rust verifier's `HOSTED_STATE_FORMAT_V1`
+ * reads, its digest domain and its manifest extension. */
+export const HOSTED_STATE_FORMAT_V1 = "hosted-state/v1";
+
+/** The state half of a two-source full snapshot, in the serde shape
+ * of `ExportState` in hosted_export.rs: every UserDO `kv` row, sorted
+ * by key bytes, read at `watermark` (the same DO head as
+ * `watermarks.state`). No `meta` row travels. */
+export interface ExportStatePayload {
+  format: typeof HOSTED_STATE_FORMAT_V1;
+  watermark: number;
+  kv: { key: string; value: string }[];
+}
+
+/** Produce a two-source export: the §6 sets from the event source,
+ * the blobs from the DO's reference table and R2, and both
+ * watermarks. `stateWatermark` is the DO head the KV/meta half was
+ * read at. */
+export async function produceTwoSourceExport(
+  source: ExportEventSource,
+  stateWatermark: number,
+  blobRefs: { hash: string }[],
+  fetchBlob: (hash: string) => Promise<Uint8Array | null>,
+): Promise<ExportSets & { watermarks: ExportWatermarks }> {
+  if (source.residency !== "do" && source.residency !== "d1") {
+    throw new ExportProductionError("", `unknown event-log residency ${JSON.stringify(source.residency)}`);
+  }
+  if (!Number.isSafeInteger(stateWatermark) || stateWatermark < 0) {
+    throw new ExportProductionError("", "the DO state watermark must be a non-negative integer");
+  }
+  const events = await source.appliedEvents();
+  const sets = await produceExportSets(events, blobRefs, fetchBlob);
+  return {
+    ...sets,
+    watermarks: {
+      events: { residency: source.residency, watermark: events.length },
+      state: stateWatermark,
+    },
+  };
+}
+
 /** The JSON wire form of the sets: byte fields as number arrays,
  * exactly the serde shape of `ExportObject` / `ExportBlob` in
  * hosted_export.rs, so the binding-service side can feed the sets

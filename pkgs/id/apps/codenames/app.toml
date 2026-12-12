@@ -1,0 +1,24 @@
+[app]
+id = "codenames"
+name = "Codenames"
+version = "0.1.0"
+description = "Two-team word deduction with hidden spymaster keys, deterministic board commitment, and post-game reveal."
+
+[interfaces.cli]
+commands = ["as", "clue", "guess", "end", "reveal"]
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/codenames"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/codenames-web.wasm"
+purity = "pure"
+permissions = []

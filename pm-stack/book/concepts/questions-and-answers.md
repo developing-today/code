@@ -24,7 +24,7 @@ Aging (#14064, PR #14413): the index defaults to the `recent` view — sets rais
 
 Producers: `scripts/raise-decision-set.ts` posts a set through the alert throat (`POST /api/alerts`, `decisionSet` extension) and produces one push for the whole set. `scripts/submit-decision-set.ts` posts through `POST /api/decision-sets` and supports `--refresh` for standing ledger-mirror sets, including the standing open-questions set.
 
-Two registry facts belong to this surface. The page manifest gives the `decisions` entry no API twin, yet the server implements the full decisions write API in this section (D7). And `/decisions/\<setId\>` is missing from the manifest's `SUBROUTE_PARENTS` map, so decision-page renders sit outside the render registry that `/api/health` reports (D8). The page exists; the health accounting does not cover it.
+Two registry facts belong to this surface. The page manifest gives the `decisions` entry no API twin, yet the server implements the full decisions write API in this section (D7). And `/decisions/\<setId\>` was missing from the manifest's `SUBROUTE_PARENTS` map, so decision-page renders sat outside the render registry that `/api/health` reports (D8; fixed 2026-11-30, #17449 — they now count toward `/decisions`).
 
 ## F2. Needs-Drew single questions
 
@@ -43,6 +43,8 @@ The census vocabulary in this section is the shipped vocabulary. The 2026-10-26 
 ## F4. Prompt and chat questions
 
 The aggregator prompt surface (`/chat`) is a threaded question channel. Routes: `POST /api/prompt`, `GET /api/prompt/threads`, `GET /api/prompt/thread/\<id\>`, attachments under `/api/prompt/\<id\>/attachments/…`, `PATCH /api/prompt/\<id\>`, `GET /api/prompt/unread-count`, and a WebSocket at `/ws/prompt/\<id\>`. A prompt submitted with notifications on produces a `prompt`-class push when it is answered or fails.
+
+When `PM_AGG_PROMPT_QUEUE` names a fleet queue, each submission is also enqueued as a `kind: prompt` task whose payload carries the prompt (`payload.prompt.id`, text, target, mode) and its answer route. The lane that claims the task runs the prompt and writes the outcome back with `bun run scripts/prompt-answer.ts <prompt-id> --answer-file <path>` (or `--answer <text>`, or `--error <reason>` when it cannot be answered) from `pm-stack/aggregator`. The script sends the `PATCH /api/prompt/<id>`, which fires the completion push and releases a waiting sync request, and exits non-zero unless the prompt reads back as answered or failed.
 
 The console `#ask` view is the owner-facing form of the same idea, built on GitHub and the queue instead of the aggregator store. `ask.send` files an issue and enqueues a top-band (priority 10) triage packet, marked `<!-- owner-prompt:v1 -->`. Replies are read back from the issue. `ask.reply` and `ask.close` complete the action set.
 

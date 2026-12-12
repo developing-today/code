@@ -5,7 +5,8 @@ This chapter carries the v4 open-discovery design (issue #6290, core topic
 central index. The design record is
 `doc/2026-11-28T06-10-00Z_design_id6290_open_discovery_v4/` (merged in PR
 #16496); this chapter is its book coverage, beside the v1/v2 registry and
-endpoint coverage elsewhere in this book. It is a design record only — no
+endpoint coverage elsewhere in this book (the public window itself is
+described in [the public registry endpoint](registry-endpoint.md)). It is a design record only — no
 protocol or client behaviour changes are described as shipped.
 
 The governing floor is unchanged from v1–v3: curation adds signal, never a
@@ -125,20 +126,28 @@ practice around it:
   verifies; its invite links keep working everywhere. "Deplatformed from
   open discovery" is not a state the protocol can express.
 
+- **The quiet exit (#18855).** A tombstone may name only a world that was
+  listed by that curator — its key was already public by its own signed
+  announcement. A world leaving discovery for privacy is never tombstoned:
+  it exits silently, either by letting its announcement expire (publication
+  drops expired announcements without a tombstone) or by the curator's
+  `Registry::retire_quietly`, which removes the entry and records nothing.
+  A delist reason must never state a privacy transition.
+
 ## Curated-default vs fresh-self-host settings
 
 The hosted instance is the public backstop, never a requirement. The only
 differences between the hosted curated default and a fresh self-host are
 settings:
 
-| Setting | Hosted curated default | Fresh self-host |
-| --- | --- | --- |
-| Default registry subscriptions | Subscribes to our curated registry list by default | Follows none — inherits no subscriptions (`fresh_self_host` follows none) |
-| Subscription budgets | Budgets set by the hosted operator (per-key velocity, per-list size cap) | No inherited budgets; the operator sets their own |
-| Attestations published | Publishes its own curator-signed attestations | Publishes none by default |
-| Reputation scores | Serves scores computed by its published method; traffic-derived signals excluded | No inherited scores; computes only over lists it subscribes to, if it curates at all |
-| Delist transparency log | Commits to a publicly readable delist log (key, reason, timestamp, signing curator key) with a named appeal channel | Not required; may adopt the same shape voluntarily |
-| Appeals | Re-lists accepted appeals as new includes under its own key | Decides its own appeal practice; protocol adjudicates none |
+| Setting                        | Hosted curated default                                                                                              | Fresh self-host                                                                      |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Default registry subscriptions | Subscribes to our curated registry list by default                                                                  | Follows none — inherits no subscriptions (`fresh_self_host` follows none)            |
+| Subscription budgets           | Budgets set by the hosted operator (per-key velocity, per-list size cap)                                            | No inherited budgets; the operator sets their own                                    |
+| Attestations published         | Publishes its own curator-signed attestations                                                                       | Publishes none by default                                                            |
+| Reputation scores              | Serves scores computed by its published method; traffic-derived signals excluded                                    | No inherited scores; computes only over lists it subscribes to, if it curates at all |
+| Delist transparency log        | Commits to a publicly readable delist log (key, reason, timestamp, signing curator key) with a named appeal channel | Not required; may adopt the same shape voluntarily                                   |
+| Appeals                        | Re-lists accepted appeals as new includes under its own key                                                         | Decides its own appeal practice; protocol adjudicates none                           |
 
 Curation must work with the backstop offline: two self-hosts holding each
 other's registry keys curate for themselves fully. The concrete default

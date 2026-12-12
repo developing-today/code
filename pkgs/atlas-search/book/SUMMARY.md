@@ -68,6 +68,7 @@
 - [Keeping this book current](development/keeping-this-book-current.md)
 
 - [Running the service and the Worker](operations/services.md)
+- [#17146 four-surface identity issuance and probe runbook](operations/four-surface-identity-17146.md)
 - [Backup, restore and the census](operations/backup-and-census.md)
 - [Troubleshooting](operations/troubleshooting.md)
 - [Deploying this book](operations/deploying-this-book.md)

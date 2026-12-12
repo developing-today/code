@@ -23,7 +23,7 @@ owner does every day; everything else is under More.
 | Now      | Tasks in progress with their next step, sessions that are moving, and what the owner did lately                                                                         |
 | Next     | The queue in the order it will be claimed; move a task first, sooner or later; why tasks are blocked                                                                    |
 | Needs me | Open questions (one tap to answer, undo for a few seconds), things only hands can do, reviews                                                                           |
-| Ask      | Say what you want in your own words (typed or dictated). It becomes an issue and a top-of-queue task in one pass                                                        |
+| Ask      | Say what you want in your own words (typed or dictated). It becomes an issue and a queue task in one pass, at the top of the queue unless you choose otherwise          |
 | More     | The plan (roadmaps, bugs, intake), queue by state, pull requests, ranked issues, agents, messages, services, notifications, phones, releases, and the dashboard's pages |
 
 The page never waits on a live fan-out. The server keeps three documents
@@ -35,7 +35,7 @@ the table in `src/actions.ts`.
 
 | Source                                    | Read by                                 | Written by                                            |
 | ----------------------------------------- | --------------------------------------- | ----------------------------------------------------- |
-| The queue store                           | `src/work.ts` (one round trip)          | `fleet queue`; one priority update for "move"         |
+| The queue store                           | `src/work.ts` (one round trip)          | `fleet queue`; "move"; a filed task left waiting      |
 | GitHub issues and pull requests           | `fleet gh`                              | `fleet gh`                                            |
 | The dashboard's questions and needs lists | the dashboard's own JSON and store file | the dashboard's submit endpoint, with the set's token |
 | Agents and messages                       | `fleet agent`, `fleet bridge`           | `fleet bridge`                                        |
@@ -180,6 +180,56 @@ Set `PM_CONSOLE_EDGE_URL` to turn the reporting on; `scripts/expose.py`
 does that when it sends the hostname through the Worker. Without it this
 service reports to nobody and serves the app itself, as before.
 
+### What he chooses when he sends something
+
+A prompt becomes an issue and a task in the fleet's queue at once.
+Cloudflare files the task itself, through the queue's own enqueue verb
+(`edge/src/direct.ts`, `queueEnqueue`), with no machine; a machine's
+service files it through the fleet binary. Left alone, it goes in at the
+top: now and critical, queue priority 10, its issue labelled `expedite`.
+Under the box he can choose (`src/filing.ts`):
+
+| In sight            | Choices                         | What it does                                                   |
+| ------------------- | ------------------------------- | -------------------------------------------------------------- |
+| How soon            | Now, Today, This week, Whenever | Each step moves it one place down the queue's scale (10 to 90) |
+| How much it matters | Critical, High, Normal, Low     | Likewise; the two together are the queue's one claim number    |
+| Wanted by           | a day                           | On the issue and on the task, for whoever takes it             |
+
+| Folded away (More) | What it does                                                                                                                            |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Waits for          | `#123`, `PR #45`, `owner/repo#6`, `task 6789` or a link, one per line: the task is filed already waiting for them, for up to seven days |
+| Note               | Words for whoever takes it                                                                                                              |
+| Names and values   | Up to 12 of his own, on the issue and the task                                                                                          |
+
+Only what he changed is sent, so a plain send is what it always was.
+Anything but the top of the queue is labelled with the queue's own
+label for its priority (`priority/high` and so on) and not `expedite`,
+because the queue moves a task whose issue carries `expedite` to the
+expedite band whatever was chosen.
+
+A task that waits is filed as the queue's `block` leaves one (status
+blocked, the dependencies on the row, a `blocked` event), so the queue's
+own recheck frees it when they close, merge or finish; he can free it
+himself from the queue's list. Cloudflare files it that way in the one
+write, so it is never queued in between. After the fleet binary, which
+files it queued, a machine leaves it waiting by one guarded change
+(`Ops.holdFiled`): only the task just filed, and only while nobody has
+it. `test/queue-door.test.ts` holds the row to the one the shared verb's
+own block leaves, and runs the shared verb's recheck on it.
+
+The app checks his choices the way the server does
+(`public/ask-options.js`, held to `src/filing.ts` by
+`test/ask-options.test.ts`), so a prompt kept offline is never refused
+when it is finally sent. The answer says where the task went in, whether
+it waits, or that a machine will put it in the queue (when the queue's
+store did not answer Cloudflare, the task is held with his choices and a
+machine files it as he chose).
+
+A bug or a note from intake has its task filed by Cloudflare the same
+way. So does a reply on a prompt whose work is finished: the native
+broker files a fresh triage task over completed triage, and the edge now
+does that itself and no longer hands it to a machine.
+
 ### Machines
 
 This host is a machine, and the platform treats it as one of however
@@ -219,10 +269,21 @@ quiet or coming back, or something new waiting, draws it again.
 The edge answers that screen itself, so it is there with every machine
 away. Served straight from a machine, the machine answers with itself.
 
-One machine can report today: the one the tunnel leads to, whose key is
-the only one the edge takes reports under. Enrolling another under its
-own key, and sending each action to a machine that can do it, are not
-built.
+The machine the tunnel leads to reports first: the edge learns its key
+through the tunnel. Another machine is enrolled from the screen:
+**Enroll another machine** mints a code, used once and good for fifteen
+minutes, and shows the settings to start that machine's console with
+(`PM_CONSOLE_EDGE_URL` and `PM_CONSOLE_ENROLL_CODE`). Started with them,
+the console enrolls its own key with the code before its first report,
+and from then on the edge takes its reports under that key and lists it
+by name. Up to eight machines may be enrolled beside the first. Each
+machine has **Remove**: its reports are turned away from then on and
+nothing more is sent to it; enrolling it again takes a new code.
+
+An action goes only to a machine that says it can do it. The tunnel
+machine is asked directly; another takes what waits for it with its
+next report. When no machine says it can do a kind, the edge says so at
+once.
 
 ### Platform
 
@@ -265,7 +326,8 @@ How it is made, for adding to it:
 - Each choice is **one attribute on the root element** (`data-theme`,
   `data-font`, `data-size`, `data-space`, `data-corners`, `data-motion`),
   put there by `public/look.js`. Nothing writes a style, so the page's
-  content policy stays `default-src 'self'`.
+  content policy stays `default-src 'self'` (with one more origin for
+  reads only: the laptop's tailnet name, for the read fallback).
 - **A new theme** is a block of thirteen colours in `public/themes.css`
   and a line in `THEMES` in `public/look.js`. The tests hold every theme
   to the contrast rules written at the top of `themes.css`, so one that
@@ -278,6 +340,16 @@ How it is made, for adding to it:
   and gaps through `--space`, corners through `--round`, edges through
   `--edge`. A rule that writes its own colour or a bare pixel padding
   fails a test.
+- **The look sweep** (`scripts/look-sweep.mjs`) draws every route at 412
+  and 1280 wide in Black, High contrast dark, Paper and Slate, at the
+  smallest text with the tightest spacing and the largest with the
+  airiest, and measures each render: the page wider than the window,
+  anything past the edge, text cut off, text below WCAG AA, a row that
+  scrolls sideways with things out of sight, a control something covers,
+  and console errors. Run it against `bun run scripts/demo.ts 4950`; it
+  writes `look-sweep.json`. `PLANT=1` and `OLDSEG=1` plant defects so you
+  can see the checks fail. Rows of choices (`.seg`) wrap and never
+  scroll, because a scrolling row hid its last choices.
 
 ### Trends
 
@@ -574,22 +646,23 @@ the route if the console does not come up with its sign-in settings.
 
 ## Configuration
 
-| Variable                                                  | Default                                            | Meaning                                               |
-| --------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------- |
-| `PM_CONSOLE_PORT`, `PM_CONSOLE_BIND`                      | `4872`, `127.0.0.1`                                | Listener; the address must be loopback                |
-| `PM_CONSOLE_OWNER_EMAILS`                                 | none (nobody)                                      | Comma-separated owner addresses                       |
-| `PM_CONSOLE_ACCESS_TEAM_DOMAIN`, `PM_CONSOLE_ACCESS_AUD`  | unset                                              | The Access issuer; set together                       |
-| `PM_CONSOLE_ISSUERS_FILE`                                 | unset                                              | JSON list of further issuers                          |
-| `PM_CONSOLE_CERT_NAMES`                                   | none                                               | Certificate common names that are the owner           |
-| `PM_CONSOLE_DASHBOARD_URL`                                | `http://127.0.0.1:4870`                            | The dashboard behind the gate; loopback, or empty     |
-| `PM_CONSOLE_UNITS`, `PM_CONSOLE_PROTECTED_UNITS`          | the stack's units                                  | Units the console manages; units it will not stop     |
-| `PM_CONSOLE_ANDROID_PACKAGE`, `PM_CONSOLE_ANDROID_SHA256` | `today.developing.pmconsole`, none                 | The Android app's identity in the asset-links file    |
-| `PM_CONSOLE_ANDROID_APK`                                  | `~/.local/state/pm-console/android/pm-console.apk` | The signed build the console hands to the owner       |
-| `PM_CONSOLE_DEVICES_FILE`                                 | `~/.local/state/pm-console/devices.json`           | Linked phones (hashes of their tokens)                |
-| `PM_CONSOLE_EDGE_URL`                                     | unset (reports to nobody)                          | The public address the edge answers on, `https://`    |
-| `PM_CONSOLE_EDGE_KEY_FILE`, `PM_CONSOLE_EDGE_DONE_FILE`   | `edge-key.json`, `edge-done.json` in the state dir | This host's signing key; what it ran for the edge     |
-| `PM_CONSOLE_MACHINE`                                      | the host's own name                                | What this machine is called where machines are listed |
-| `PM_CONSOLE_REPO`, `PM_CONSOLE_QUEUE`                     | `developing-today/code`, `repo-health-code-pilot`  | What it operates on                                   |
+| Variable                                                  | Default                                            | Meaning                                                 |
+| --------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------- |
+| `PM_CONSOLE_PORT`, `PM_CONSOLE_BIND`                      | `4872`, `127.0.0.1`                                | Listener; the address must be loopback                  |
+| `PM_CONSOLE_OWNER_EMAILS`                                 | none (nobody)                                      | Comma-separated owner addresses                         |
+| `PM_CONSOLE_ACCESS_TEAM_DOMAIN`, `PM_CONSOLE_ACCESS_AUD`  | unset                                              | The Access issuer; set together                         |
+| `PM_CONSOLE_ISSUERS_FILE`                                 | unset                                              | JSON list of further issuers                            |
+| `PM_CONSOLE_CERT_NAMES`                                   | none                                               | Certificate common names that are the owner             |
+| `PM_CONSOLE_DASHBOARD_URL`                                | `http://127.0.0.1:4870`                            | The dashboard behind the gate; loopback, or empty       |
+| `PM_CONSOLE_UNITS`, `PM_CONSOLE_PROTECTED_UNITS`          | the stack's units                                  | Units the console manages; units it will not stop       |
+| `PM_CONSOLE_ANDROID_PACKAGE`, `PM_CONSOLE_ANDROID_SHA256` | `today.developing.pmconsole`, none                 | The Android app's identity in the asset-links file      |
+| `PM_CONSOLE_ANDROID_APK`                                  | `~/.local/state/pm-console/android/pm-console.apk` | The signed build the console hands to the owner         |
+| `PM_CONSOLE_DEVICES_FILE`                                 | `~/.local/state/pm-console/devices.json`           | Linked phones (hashes of their tokens)                  |
+| `PM_CONSOLE_EDGE_URL`                                     | unset (reports to nobody)                          | The public address the edge answers on, `https://`      |
+| `PM_CONSOLE_EDGE_KEY_FILE`, `PM_CONSOLE_EDGE_DONE_FILE`   | `edge-key.json`, `edge-done.json` in the state dir | This host's signing key; what it ran for the edge       |
+| `PM_CONSOLE_ENROLL_CODE`                                  | unset                                              | A code from Machines, to enroll this machine's key once |
+| `PM_CONSOLE_MACHINE`                                      | the host's own name                                | What this machine is called where machines are listed   |
+| `PM_CONSOLE_REPO`, `PM_CONSOLE_QUEUE`                     | `developing-today/code`, `repo-health-code-pilot`  | What it operates on                                     |
 
 A malformed port, a listen address or dashboard address that is not
 loopback, an edge address that is not plain `https://host`, or a

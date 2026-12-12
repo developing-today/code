@@ -39,10 +39,10 @@ serve recipes are `just serve-lib` (which runs
 The two Nix packages in `pkgs/id/flake.nix` install the same single `id`
 binary under two feature sets:
 
-| Nix package                    | Features                                             | Web UI | World SSH serving |
-| ------------------------------ | ---------------------------------------------------- | ------ | ----------------- |
-| `id-web` (the default package) | `web`, `sandbox`, `ssh`, `world`                     | yes    | yes               |
-| `id-lib`                       | `sandbox`, `world` (built with default features off) | no     | no                |
+| Nix package                    | Features                                                                                         | Web UI | World SSH serving |
+| ------------------------------ | ------------------------------------------------------------------------------------------------ | ------ | ----------------- |
+| `id-web` (the default package) | `web`, `sandbox` (alias `sandbox-exec`), `ssh`, `world` (alias `world-state`)                    | yes    | yes               |
+| `id-lib`                       | `sandbox` (alias `sandbox-exec`), `world` (alias `world-state`; built with default features off) | no     | no                |
 
 Build them with `just build-nix` (the web variant) and
 `just build-nix-lib` (which runs `nix build .#id-lib`).
@@ -50,7 +50,7 @@ Build them with `just build-nix` (the web variant) and
 ## Build with Cargo
 
 ```bash
-# Default build: sandbox and world, no web UI
+# Default build: world state and sandbox execution, no web UI
 cargo build
 
 # Web UI build: build the frontend assets first, then enable the feature
@@ -60,11 +60,12 @@ cargo build --features web
 
 The root package's feature table is the authority:
 
-- `default = [sandbox, world]`. A plain `cargo build` therefore includes
-  the wasmtime world sandbox (`sandbox`, which itself implies `world`)
-  and every world command, and excludes the web UI and world SSH serving.
+- `default = [world-state, sandbox-exec]`. A plain `cargo build` therefore
+  includes durable world state and the Wasmtime/native execution path, and
+  excludes the web UI and world SSH serving. Legacy feature aliases `world`
+  and `sandbox` remain available for downstream builds.
 - `web` is a separate opt-in feature. It is not part of the default set.
-- `ssh = [world, …]` adds world serving over SSH.
+- `ssh = [world-state, …]` adds world serving over SSH.
 - `dht` adds mainline DHT address lookup. It is off in the default build.
 - `currency-poc-tb` adds the TigerBeetle client for the currency proof of
   concept. It adds no CLI surface.
@@ -79,21 +80,24 @@ cargo build --no-default-features
 ```
 
 The source disagrees with the old framing, and this book follows the source.
-Because `default = [sandbox, world]`, `--no-default-features` removes
-`sandbox` and `world` as well as leaving `web` off. The concrete losses
-in a `--no-default-features` build are:
+Because `default = [world-state, sandbox-exec]`, `--no-default-features`
+removes both capabilities and leaves `web` off. The concrete losses in a
+`--no-default-features` build are:
 
-- `id match-audit` and the four sandbox world commands — `id world dev`,
-  `id world measure`, `id world replay`, `id world verify` — still parse
-  and print their `--help`, but fail at dispatch with the error
-  `this build has no sandbox support`.
+- `id match-audit` remains visible but fails with `this build has no
+sandbox-exec support`.
 - Every other `id world …` command still parses and still prints its full
-  `--help` tree, but fails at runtime with the error
-  `this build has no world support`.
+  `--help` tree, but fails with `this build has no world-state support`.
+- A build with `world-state` but without `sandbox-exec` keeps journal
+  inspection/backup, state rendering and receipt surfaces. Execution commands such as `world
+template-create`, `program`, `dev`, `measure`, `replay` and `verify`
+  remain visible and return an explicit execution-unavailable error.
 - `id serve --web` fails at startup with an error stating the binary was
   built without the `web` feature.
 - `id serve --server-config <FILE>` fails at startup with an error
-  stating the binary was built without the `world` feature.
+  stating the binary was built without the `world-state` feature.
+- `id serve --world-module <FILE>` fails at startup unless
+  `sandbox-exec` is enabled.
 
 What a `--no-default-features` build keeps: the file commands, `tag`,
 `group`, `delegate`, `revoke`, `doc`, `claim`, `writer-sets`, `walk`,
@@ -101,13 +105,12 @@ What a `--no-default-features` build keeps: the file commands, `tag`,
 feature-gated anywhere and works in every build.
 
 The Nix `id-lib` package is the build the old README command intended: it is
-built with default features off and then re-adds exactly the two features
-the old README command left out — `buildNoDefaultFeatures = true` with
-`buildFeatures = [sandbox, world]`. If you want the `id-lib` feature set
-from Cargo directly, the equivalent is:
+built with default features off and then re-adds the two legacy aliases —
+`buildNoDefaultFeatures = true` with `buildFeatures = [sandbox, world]`.
+For the same feature set with canonical names, use:
 
 ```bash
-cargo build --no-default-features --features sandbox,world
+cargo build --no-default-features --features world-state,sandbox-exec
 ```
 
 ## Provision a data directory

@@ -17,9 +17,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_currency_registry::{
-    AccountKind, AllocError, Allocator, CURRENCY_RANGE_START, CurrencyStatus, InMemoryStore,
-    LedgerKind, MIGRATION_0001_UP, RegisterAccount, RegisterCurrency, Registry, RegistryError,
-    SYSTEM_RANGE_END, StoreError, SupplyPolicy,
+    AccountKind, AllocError, Allocator, CURRENCY_RANGE_START, CurrencyRecord, CurrencyStatus,
+    InMemoryStore, IssuerGrant, IssuerRole, LedgerKind, MIGRATION_0001_UP, RegisterAccount,
+    RegisterCurrency, Registry, RegistryError, SYSTEM_RANGE_END, Store as _, StoreError,
+    SupplyPolicy, store::Allocation,
 };
 
 fn register_input(currency_id: &str, issuer_id: &str, symbol: &str) -> RegisterCurrency {
@@ -138,6 +139,140 @@ fn duplicate_currency_id_is_rejected() {
 }
 
 #[test]
+fn duplicate_currency_ledger_is_rejected_without_corrupting_freeze_target() {
+    // Oracle: the migration's currency.ledger_id primary key admits one
+    // currency per ledger; rejecting B must preserve every index for A.
+    let ledger_id = CURRENCY_RANGE_START;
+    let mut store = InMemoryStore::new();
+    store
+        .insert_allocation(Allocation {
+            ledger_id,
+            kind: LedgerKind::Currency,
+            owner_ref: "currency-a".to_owned(),
+        })
+        .unwrap();
+    let record = |currency_id: &str, issuer_id: &str, symbol: &str| CurrencyRecord {
+        ledger_id,
+        currency_id: currency_id.to_owned(),
+        name: format!("{symbol} token"),
+        symbol: symbol.to_owned(),
+        scale: 2,
+        issuer_id: issuer_id.to_owned(),
+        supply_policy: SupplyPolicy {
+            mintable: true,
+            cap: None,
+            policy_uri: None,
+        },
+        status: CurrencyStatus::Active,
+        graph_object_id: Some(format!("graph-{currency_id}")),
+    };
+    store
+        .insert_currency(record("currency-a", "alice", "AAA"))
+        .unwrap();
+
+    // The duplicate ledger must be a typed constraint refusal, rather
+    // than accepted and overwriting the ledger-to-currency index.
+    assert_eq!(
+        store.insert_currency(record("currency-b", "bob", "BBB")),
+        Err(StoreError::DuplicateCurrencyLedger(ledger_id))
+    );
+    assert_eq!(
+        store
+            .currency_by_id("currency-a")
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+    assert!(store.currency_by_id("currency-b").is_none());
+    assert_eq!(
+        store
+            .currency_by_ledger(ledger_id)
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+
+    let mut registry = Registry::new(store);
+    let frozen = registry.freeze_currency("currency-a", "alice").unwrap();
+    assert_eq!(frozen.status, CurrencyStatus::Frozen);
+    assert_eq!(
+        registry
+            .store()
+            .currency_by_id("currency-a")
+            .map(|c| c.status),
+        Some(CurrencyStatus::Frozen)
+    );
+    assert!(registry.store().currency_by_id("currency-b").is_none());
+    assert_eq!(
+        registry
+            .store()
+            .currency_by_ledger(ledger_id)
+            .map(|c| c.currency_id.as_str()),
+        Some("currency-a")
+    );
+}
+
+#[test]
+fn currency_ledger_lookup_preserves_the_admitted_one_to_one_model() {
+    // Model oracle: each allocated ledger maps to exactly the first
+    // admitted currency; conflicting later admissions cannot alter it.
+    let mut store = InMemoryStore::new();
+    let mut admitted = std::collections::BTreeMap::new();
+    for index in 0..16u32 {
+        let ledger_id = CURRENCY_RANGE_START + index;
+        store
+            .insert_allocation(Allocation {
+                ledger_id,
+                kind: LedgerKind::Currency,
+                owner_ref: format!("currency-{index}"),
+            })
+            .unwrap();
+    }
+    // Fixed-seed generated admission traces interleave new and occupied
+    // ledgers. Distinct ids/issuers/symbols isolate the SQL primary-key rule.
+    let mut seed = 20296_u64;
+    for index in 0..256u32 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        let ledger_id = CURRENCY_RANGE_START + ((seed >> 32) % 16) as u32;
+        let currency_id = format!("currency-{index}");
+        let record = CurrencyRecord {
+            ledger_id,
+            currency_id: currency_id.clone(),
+            name: format!("Currency {index}"),
+            symbol: format!("SYM{index}"),
+            scale: 2,
+            issuer_id: format!("issuer-{index}"),
+            supply_policy: SupplyPolicy {
+                mintable: true,
+                cap: None,
+                policy_uri: None,
+            },
+            status: CurrencyStatus::Active,
+            graph_object_id: None,
+        };
+        let result = store.insert_currency(record);
+        if admitted.contains_key(&ledger_id) {
+            assert_eq!(result, Err(StoreError::DuplicateCurrencyLedger(ledger_id)));
+            assert!(store.currency_by_id(&currency_id).is_none());
+        } else {
+            assert_eq!(result, Ok(()));
+            admitted.insert(ledger_id, currency_id);
+        }
+        // Check both indexes after every accepted or rejected operation.
+        for (&ledger, id) in &admitted {
+            assert_eq!(
+                store.currency_by_id(id).map(|row| row.ledger_id),
+                Some(ledger)
+            );
+            assert_eq!(
+                store
+                    .currency_by_ledger(ledger)
+                    .map(|row| row.currency_id.as_str()),
+                Some(id.as_str())
+            );
+        }
+    }
+}
+
+#[test]
 fn duplicate_symbol_for_the_same_issuer_is_rejected() {
     let mut registry = Registry::new(InMemoryStore::new());
     registry
@@ -186,6 +321,90 @@ fn only_the_issuer_can_grant_minters() {
             account_id: "mallory".to_owned()
         }
     );
+}
+
+#[test]
+fn grants_read_back_from_the_store() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    registry
+        .register_currency(register_input("def", "bob", "DEF"))
+        .unwrap();
+    registry.grant_minter("abc", "alice-ops", "alice").unwrap();
+    registry
+        .grant_minter("abc", "alice-batch", "alice")
+        .unwrap();
+    registry.grant_minter("def", "bob-ops", "bob").unwrap();
+
+    let grants = registry.grants("abc");
+    let ledger = registry.resolve("abc").unwrap().ledger_id;
+    assert_eq!(
+        grants,
+        vec![
+            IssuerGrant {
+                ledger_id: ledger,
+                account_id: "alice".to_owned(),
+                role: IssuerRole::Issuer,
+                granted_by: None,
+            },
+            IssuerGrant {
+                ledger_id: ledger,
+                account_id: "alice-ops".to_owned(),
+                role: IssuerRole::Minter,
+                granted_by: Some("alice".to_owned()),
+            },
+            IssuerGrant {
+                ledger_id: ledger,
+                account_id: "alice-batch".to_owned(),
+                role: IssuerRole::Minter,
+                granted_by: Some("alice".to_owned()),
+            },
+        ]
+    );
+    // Minters only, in grant order; another currency's grants never leak in.
+    assert_eq!(registry.minters("abc"), ["alice-ops", "alice-batch"]);
+    assert_eq!(registry.minters("def"), ["bob-ops"]);
+    // The store answers the same rows directly.
+    assert_eq!(registry.store().grants_for_ledger(ledger), grants);
+}
+
+#[test]
+fn grants_of_an_unknown_currency_are_empty() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    assert_eq!(registry.grants("nope"), Vec::<IssuerGrant>::new());
+    assert_eq!(registry.minters("nope"), Vec::<String>::new());
+    // A registered currency with no minter grants lists no minters,
+    // though its issuer row is there.
+    assert_eq!(registry.minters("abc"), Vec::<String>::new());
+    assert_eq!(registry.grants("abc").len(), 1);
+    assert_eq!(
+        registry.store().grants_for_ledger(0),
+        Vec::<IssuerGrant>::new()
+    );
+}
+
+#[test]
+fn a_refused_grant_is_not_read_back() {
+    let mut registry = Registry::new(InMemoryStore::new());
+    registry
+        .register_currency(register_input("abc", "alice", "ABC"))
+        .unwrap();
+    registry.grant_minter("abc", "alice-ops", "alice").unwrap();
+    registry
+        .grant_minter("abc", "mallory", "mallory")
+        .unwrap_err();
+    assert_eq!(
+        registry
+            .grant_minter("abc", "alice-ops", "alice")
+            .unwrap_err(),
+        RegistryError::Store(StoreError::DuplicateGrant)
+    );
+    assert_eq!(registry.minters("abc"), ["alice-ops"]);
 }
 
 #[test]

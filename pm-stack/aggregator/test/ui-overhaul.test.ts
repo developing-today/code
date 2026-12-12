@@ -100,10 +100,16 @@ describe("stylesheet pipeline (Phase C)", () => {
   });
 
   test("the legacy rules the suite pins moved with the stylesheet, verbatim key lines", () => {
+    // Phase C kept the historic dark palette; the color values now come
+    // from the explicit theme variables (--bg/--text, dark by default)
+    // instead of being hardcoded in the body rule. Assert the shape of the
+    // rule plus the concrete palette values it resolves to.
     expect(uiCss).toContain(
-      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: #0e1117; color: #e6edf3; }",
+      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }",
     );
-    expect(uiCss).toContain("@media (prefers-color-scheme: light)");
+    expect(uiCss).toContain("--bg: #0e1117;");
+    expect(uiCss).toContain("--text: #e6edf3;");
+    expect(uiCss).toContain('html[data-theme="light"]');
   });
 });
 
