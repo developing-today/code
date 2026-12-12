@@ -440,6 +440,12 @@ func (s *supervisor) closeListener() {
 // behaviour without waiting 10s.
 var exitReportGrace = 10 * time.Second
 
+// liveExitReportGrace is the shorter reconnect window after a daemon that was
+// already attached observes EOF. SupervisedTransport retries for two seconds;
+// keep a small scheduling margin without making every completed supervisor
+// linger for the first-attach grace.
+const liveExitReportGrace = 3 * time.Second
+
 // onFinishGraceStart, when non-nil, is invoked by finishWhenDone right after it
 // starts the report-grace timer for a child generation. Package variable so
 // in-package tests can synchronize deterministically on grace entry without
@@ -665,7 +671,7 @@ func (s *supervisor) spawnChild() error {
 	s.mu.Unlock()
 	go func() {
 		defer close(errDone)
-		defer errR.Close()
+		defer func() { _ = errR.Close() }()
 		_, _ = io.Copy(s.stderr, errR)
 	}()
 	return nil
@@ -1136,10 +1142,23 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		s.onGraceStart(gen)
 	}
 	graceExpired := false
+	var liveReconnectGrace *time.Timer
+	liveReconnectExpired := false
 	for {
 		s.mu.Lock()
 		if gen != s.generation {
 			s.mu.Unlock()
+			return
+		}
+		if liveReconnectExpired {
+			attached := s.attached
+			s.attached = nil
+			s.closing = true
+			s.mu.Unlock()
+			if attached != nil {
+				attached.closeAfterFlush()
+			}
+			s.closeListener()
 			return
 		}
 		attached := s.attached
@@ -1152,11 +1171,20 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 			// finish on the detach alone — the report stays
 			// servable for the rest of the grace (#16797, see the
 			// doc comment above).
-			select {
-			case <-s.stateChanged:
-				continue
-			case <-grace.C:
-				graceExpired = true
+			if liveReconnectGrace != nil {
+				select {
+				case <-s.stateChanged:
+					continue
+				case <-liveReconnectGrace.C:
+					liveReconnectExpired = true
+				}
+			} else {
+				select {
+				case <-s.stateChanged:
+					continue
+				case <-grace.C:
+					graceExpired = true
+				}
 			}
 			s.mu.Lock()
 			if gen != s.generation {
@@ -1175,9 +1203,12 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		}
 		if attached != nil && ever {
 			// The exit reaches the attached daemon as EOF after the
-			// drain. Keep the listener up for the report grace as well:
-			// the daemon reconnects after EOF to collect the child's
-			// exit status and stderr tail.
+			// drain. Keep the listener up for the shorter live reconnect
+			// window so the daemon can collect the child's exit status
+			// and stderr tail after EOF.
+			if liveReconnectGrace == nil {
+				liveReconnectGrace = time.NewTimer(liveExitReportGrace)
+			}
 			attached.closeAfterFlush()
 			s.mu.Lock()
 			if gen != s.generation {
@@ -1190,21 +1221,18 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 			s.mu.Unlock()
 			continue
 		}
+		if liveReconnectGrace != nil {
+			select {
+			case <-s.stateChanged:
+			case <-liveReconnectGrace.C:
+				liveReconnectExpired = true
+			}
+			continue
+		}
 		if reported && !graceExpired {
 			// The exit has been reported and the reporter is gone,
 			// but the grace has not run out: keep the listener up
 			// for a racing attacher until it does (#16797).
-			select {
-			case <-s.stateChanged:
-			case <-grace.C:
-				graceExpired = true
-			}
-			continue
-		}
-		if ever && !reported && !graceExpired {
-			// An attached daemon got EOF but may reconnect to retrieve
-			// the exit report. Give it the same bounded reporting window
-			// as a daemon whose initial attach raced the child exit.
 			select {
 			case <-s.stateChanged:
 			case <-grace.C:
