@@ -12,6 +12,7 @@ from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsF
 
 import atlas_graph
 import exchange
+import local_vectors
 from collection import Collection, decode, exclusive_output
 from names import resolve
 from projection import add_hits, project, query, searchable
@@ -63,7 +64,10 @@ def parser():
     sparql.add_argument("--search", help="join temporary search ranks to this SPARQL query")
     for target in (search, sparql):
         target.add_argument("--atlas-binary")
-        target.add_argument("--vectors", help="trusted local embedding JSON")
+        mode = target.add_mutually_exclusive_group()
+        mode.add_argument("--vectors", help="trusted local embedding JSON")
+        mode.add_argument("--embed-local", nargs=3, metavar=("HELPER", "MODEL_DIR", "ORT_LIB"),
+                          help="embed locally with atlas-graph-embed and cache document vectors")
     return p
 
 
@@ -77,7 +81,11 @@ def load(path, limit):
 
 def ranked(c, a, text):
     vectors = load(a.vectors, 96 << 20) if a.vectors is not None else None
-    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors)
+    def embed(texts, query_text):
+        return local_vectors.generate(c.db, a.embed_local, texts, query_text)
+
+    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors,
+                              embed=embed if a.embed_local else None)
 
 
 def run(c, a):
@@ -140,9 +148,9 @@ def main():
     p = parser()
     args = p.parse_args()
     if args.action == "query" and args.search is None and (
-        args.vectors is not None or args.atlas_binary is not None
+        args.vectors is not None or args.atlas_binary is not None or args.embed_local is not None
     ):
-        p.error("--vectors and --atlas-binary require --search")
+        p.error("--vectors, --embed-local and --atlas-binary require --search")
     try:
         with closing(Collection(args.store, args.inline)) as collection:
             run(collection, args)

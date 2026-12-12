@@ -141,6 +141,14 @@
       "status": "mapped"
     },
     {
+      "id": "id.scripts.portable-graph",
+      "paths": ["pkgs/id/scripts/graph/test_*.py"],
+      "invocation": "cd pkgs/id/scripts/graph && python3 -m pip install -r requirements.txt && python3 -m unittest discover -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Run on demand via Fleet in a python:3.12-trixie container with pinned BLAKE3 and Oxigraph wheels. The nightly ID guard has no Python package installation step. The graph README documents separate native interoperability checks."
+    },
+    {
       "id": "id.scripts.bagit-snapshot",
       "paths": ["pkgs/id/scripts/test_bagit_snapshot.py"],
       "invocation": "python3 pkgs/id/scripts/test_bagit_snapshot.py -v",
