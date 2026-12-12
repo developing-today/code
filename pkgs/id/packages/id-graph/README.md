@@ -19,3 +19,40 @@ no requests and does not test a live graph.
 row returns an error without a partial result. A reset anywhere in the list
 wins over all other frames and asks the consumer for a new authorized
 projection. This helper does not accumulate snapshots or manage a connection.
+
+## Propose native graph changes
+
+Roc programs on any platform can import `graph.Graph` by adding the path
+to `packages/id-graph/package.roc` under `graph` in their package dependencies.
+Use raw **descriptor** IDs from a host-approved view. File content hashes,
+display names, signed record IDs and app-local keys do not identify those
+descriptors. `Graph.is_descriptor_id` checks spelling only.
+
+```roc
+plan = Graph.plan([
+    Link(child, "parent", parent, "", Bool.False),
+    TextProperty(child, "category", "field note"),
+    IntProperty(child, "confidence", 95),
+    BoolProperty(child, "reviewed", Bool.True),
+])
+```
+
+`Link` takes source, relation, target, note and a flag for a single
+undirected fact. Any descriptor, including a link, can be the subject
+of a property or either endpoint. Integer property values must fit the
+portable safe-integer range. `Graph.plan` returns `Ok(json)` or an error
+for more than 1,024 operations or more than 8 MiB of JSON. It emits a
+proposal and performs no I/O. The native host checks the actual descriptor
+IDs, value domains and references.
+
+For a pure preview, supply the authorized descriptor map in the JSON
+`objects` field alongside `operations` and pass the document to
+`id graph eval` on stdin. For persistent changes, a trusted operator
+can inspect the proposal and run
+`id graph --store PATH apply < proposal.json` against a collection that
+already contains the referenced descriptors. A sandboxed app cannot name
+the store through this protocol. Never automatically apply proposals from
+an untrusted app. The host must authorize writes separately.
+
+See [Core Graph](../../apps/core-graph/README.md) for a pure projection
+of public parent relationships.

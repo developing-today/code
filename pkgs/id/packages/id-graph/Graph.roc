@@ -1,3 +1,5 @@
+import lib.Line
+
 ## Pure descriptors only. Query bytes and frames must cross the real host
 ## capability and schema gates before any live query or subscription.
 Graph := {}.{
@@ -47,6 +49,65 @@ Graph := {}.{
                 Ok(deltas) => Ok(BatchDeltas(deltas))
                 Err(InvalidRow) => Err(InvalidRow)
             }
+        }
+    }
+
+    ## Pure proposals for id graph. The host checks IDs, object existence,
+    ## field bounds and the caller's authority before applying any proposal.
+    Operation := [
+        Link(Str, Str, Str, Str, Bool),
+        TextProperty(Str, Str, Str),
+        IntProperty(Str, Str, I64),
+        BoolProperty(Str, Str, Bool),
+    ].{}
+
+    ## Distinguish raw descriptor keys from app-local names and id:// URIs.
+    ## This shape check cannot tell whether the object exists or is readable.
+    is_descriptor_id : Str -> Bool
+    is_descriptor_id = |identifier| {
+        prefix = Str.to_utf8("content/raw-blake3-256.")
+        n = List.len(prefix)
+        bytes = Str.to_utf8(identifier)
+        if List.len(bytes) != n + 64 {
+            Bool.False
+        } else {
+            List.sublist(bytes, { start: 0, len: n }) == prefix and
+                List.all(List.drop_first(bytes, n), |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 102))
+        }
+    }
+
+    ## Emit a single JSON request. No path, credentials or implicit execution.
+    plan : List(Operation) -> Try(Str, [TooManyOperations, RequestTooLarge])
+    plan = |operations| {
+        if List.len(operations) > 1024 {
+            Err(TooManyOperations)
+        } else {
+            body = Str.join_with(List.map(operations, encode_operation), ",")
+            bytes = Str.to_utf8("{\"operations\":[${body}]}")
+            if List.len(bytes) > 8388608 {
+                Err(RequestTooLarge)
+            } else {
+                match Str.from_utf8(bytes) {
+                    Ok(json) => Ok(json)
+                    Err(_) => Err(RequestTooLarge)
+                }
+            }
+        }
+    }
+
+    encode_operation : Operation -> Str
+    encode_operation = |op| match op {
+        Link(source, relation, target, note, undirected) => {
+            shared = if undirected { "true" } else { "false" }
+            "{\"op\":\"link\",\"from\":${Line.json_quote(source)},\"relation\":${Line.json_quote(relation)},\"to\":${Line.json_quote(target)},\"note\":${Line.json_quote(note)},\"undirected\":${shared}}"
+        }
+        TextProperty(subject, key, value) =>
+            "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${Line.json_quote(value)}}"
+        IntProperty(subject, key, value) =>
+            "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${I64.to_str(value)}}"
+        BoolProperty(subject, key, value) => {
+            flag = if value { "true" } else { "false" }
+            "{\"op\":\"property\",\"subject\":${Line.json_quote(subject)},\"key\":${Line.json_quote(key)},\"value\":${flag}}"
         }
     }
 }
