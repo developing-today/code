@@ -197,6 +197,22 @@ else
   note_fail "symlinked invocation should check the script tree"
 fi
 
+# Empty mktemp output (#24242): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp, not as "cannot list
+# root" with a bare redirect error.
+mkdir -p "$TMP/mktemp-bin"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/mktemp-bin/mktemp"
+chmod +x "$TMP/mktemp-bin/mktemp"
+rc=0
+out=$(PATH="$TMP/mktemp-bin:$PATH" bash "$CHECK" "$CLEAN" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ]; then
+  note_fail "empty mktemp output should fail closed"
+elif ! printf '%s' "$out" | grep -q 'mktemp failed'; then
+  note_fail "empty mktemp output should name mktemp, got: $out"
+else
+  echo "ok: empty mktemp output fails closed naming mktemp"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-root-status-files.test: $failures failure(s)"
   exit 1
