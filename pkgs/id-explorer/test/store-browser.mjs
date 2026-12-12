@@ -155,8 +155,10 @@ async function exercise(browser, width) {
     await page.fill("#alias", "daily");
     await command("alias", "#assign");
     assert.equal((await read()).aliases.daily, item.id);
-    await page.reload();
-    await page.locator("#title").waitFor();
+    for (const query of ["alias=daily", new URLSearchParams({ namespace:group, name }).toString()]) {
+      await page.goto(home+"?"+query);
+      await page.locator("#title").filter({ hasText: name }).waitFor();
+    }
     await page.click('[data-tab="featured"]');
     await page.locator("#cards button").filter({ hasText: name }).first().waitFor();
     assert.deepEqual(errors, []);

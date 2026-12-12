@@ -9,12 +9,14 @@ const member = "artist@example.org";
 const input = {kind:"app",name:"棋 / Board",description:"Play together",platforms:["Web"],version:"1",topology:"local"};
 
 test("oracle: only allowlisted humans can publish and only the owner curates",async t=>{
-  assert.equal(await storeActor(undefined, owner),null);
-  assert.equal(await storeActor(member, owner),null);
-  assert.equal((await storeActor(owner, owner)).admin,true);
-  const actor = await storeActor(member, owner, member);
-  assert.deepEqual(await storeActor(member.toUpperCase(), owner, member),actor);
+  assert.equal(await storeActor("issuer/subject", undefined, owner),null);
+  assert.equal(await storeActor("issuer/subject", member, owner),null);
+  assert.equal((await storeActor("issuer/subject", owner, owner)).admin,true);
+  const actor = await storeActor("issuer/subject", member, owner, member);
+  assert.deepEqual(await storeActor("issuer/subject", member.toUpperCase(), owner, member),actor);
   assert.equal(actor.admin,false);
+  assert.equal(await storeActor(null, member, owner, member), null);
+  assert.notEqual((await storeActor("issuer/other", member, owner, member)).id, actor.id);
   const db = catalogDb();
   t.after(db.close);
   const call = (c,source=origin) => storeResponse(new Request(origin+"/try/store/api",c ? {

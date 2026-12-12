@@ -21,12 +21,12 @@ function check(ok, message, status = 400) {
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
   b => b.toString(16).padStart(2,"0")).join("");
 
-export async function storeActor(email, owner, members = "") {
-  if (!email) return null;
+export async function storeActor(subject, email, owner, members = "") {
+  if (!subject || !email) return null;
   const key = email.toLowerCase();
   const admin = key === owner;
   if (!admin && !members.toLowerCase().split(",").map(x=>x.trim()).includes(key)) return null;
-  return {id:"u-" + await digest(new TextEncoder().encode("id-explorer/store/v1\n" + key)), admin};
+  return {id:"u-" + await digest(new TextEncoder().encode("id-explorer/store/v1\n" + subject)), admin};
 }
 
 function text(value, size, label, required = false) {

@@ -22,7 +22,7 @@ test("only a read of the bare asset path reaches the asset binding", async () =>
   }
 });
 test("canonical folders resolve relative links and leave other routes alone", async () => {
-  for (const path of ["/try", "/try/flight", "/try/peers"]) {
+  for (const path of ["/try", "/try/flight", "/try/peers", "/try/store"]) {
     const url = "https://example.org" + path;
     assert.equal((await starterResponse(new Request(url))).headers.get("location"), url + "/");
   }
@@ -39,6 +39,7 @@ test("oracle: one starter link in each hosted navigation, including phone and no
       handler.element({ prepend(value, options) {
         assert.equal(options.html, true);
         assert.match(value, /href="\/try\/"/);
+        assert.ok(value.includes('href="/try/store/"'));
         links.push(selector);
       } });
       return this;
@@ -58,4 +59,17 @@ test("offline edition downloads as HTML without executing in the workspace", asy
     { fetch: () => new Response("example") });
   assert.equal(res.headers.get("content-disposition"), 'attachment; filename="ID-Everyday.html"');
   assert.equal(res.headers.get("content-type"), "application/octet-stream");
+});
+
+test("oracle: store links retain the alias and embedded apps are restricted to this origin", async () => {
+  const base = "https://example.org/try/store";
+  const url = new URL(base);
+  url.searchParams.set("alias","Chess / 棋");
+  const canonical = await starterResponse(new Request(url));
+  assert.equal(canonical.headers.get("location"),base + "/" + url.search);
+  for (const path of ["/try/store/","/try/flight/","/try/peers/","/try/"]) {
+    const response = await starterResponse(new Request(new URL(path,base)),{fetch:()=>new Response("app")});
+    const csp = response.headers.get("content-security-policy");
+    assert.match(csp,path === "/try/store/" ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);
+  }
 });

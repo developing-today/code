@@ -31,7 +31,7 @@ function report(error) {
 }
 async function api(command) {
   const res = await fetch("./api", command ? {
-    method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
+    method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave",
   } : {cache:"no-store"});
   if (!res.ok) throw new Error((await res.json()).error || "Store unavailable");
@@ -132,6 +132,9 @@ function markdown(page) {
   }
   return box;
 }
+function storageAvailable() {
+  try { return !!window.localStorage; } catch { return false; }
+}
 function facts(rows,cls="facts") {
   const dl = el("dl",null,cls);
   for (const [name,value] of rows) {
@@ -184,12 +187,23 @@ function show() {
   }
   if (x.video) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
+  names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
   body.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
   body.append(el("h2","Compatibility"),facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ]));
+  const features = new Map([
+    ["webassembly",typeof WebAssembly === "object"],["webgpu",!!navigator.gpu],
+    ["canvas",!!document.createElement("canvas").getContext("2d")],
+    ["audio",!!window.AudioContext],["webgl2",typeof WebGL2RenderingContext !== "undefined"],
+    ["local storage",storageAvailable()],
+  ]);
+  for (const [needs,reason] of [[x.required,"Missing requirement"],[x.optional,"Reduced functionality"]]) {
+    const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
+    if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
+  }
   if (x.degraded) body.append(el("p",x.degraded));
   body.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Mode",x.topology],["Shards",x.shards],
@@ -319,8 +333,12 @@ async function start() {
   try { saved = new Set(JSON.parse(localStorage.getItem(key()) || "[]")); } catch {}
   $("#notice").textContent = "";
   const alias = params.get("alias")?.normalize("NFC");
-  const id = alias ? (Object.hasOwn(data.aliases,alias) ? data.aliases[alias] : "") : params.get("id");
-  if ((alias || id) && !data.listings.some(x=>x.id === id)) $("#notice").textContent = "Listing not found. Showing the full catalog.";
+  const byName = data.listings.find(x=>x.namespace === params.get("namespace") &&
+    x.name === params.get("name")?.normalize("NFC"));
+  const id = byName?.id ?? (alias ? (Object.hasOwn(data.aliases,alias) ? data.aliases[alias] : "") : params.get("id"));
+  if ((alias || id || params.has("namespace")) && !data.listings.some(x=>x.id === id)) {
+    $("#notice").textContent = "Listing not found. Choose a release from the catalog.";
+  }
   $("#identity").textContent = "My ID · "+short(data.actor.id);
   $("#copy").hidden = false;
   $("#copy").onclick = async ()=>{
@@ -346,6 +364,19 @@ async function start() {
   });
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
   browse(id);
+  // Refresh the counters in place, preserving the current form or selection.
+  setInterval(async ()=>{
+    if (document.hidden || $("dialog[open]")) return;
+    const x = selected();
+    if (!x) return;
+    try {
+      const latest = (await api()).listings.find(row=>row.id === x.id);
+      if (latest && selected() === x) {
+        for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
+        $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
+      }
+    } catch(e) { report(e); }
+  },60000);
   document.addEventListener("visibilitychange",()=>{
     if (document.visibilityState === "visible" && !$("dialog[open]")) refresh().catch(report);
   });

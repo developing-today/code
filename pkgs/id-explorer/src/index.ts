@@ -88,6 +88,7 @@ const json = (data: unknown, status = 200) =>
 interface AccessIdentity {
   // Set for a user login (the email the IdP vouched for).
   email?: string;
+  subject?: string;
   // Set for an Access service token (its common name). Service tokens
   // are operator-issued and only authenticate while an Access policy
   // names them, so a verified service identity is admitted as-is.
@@ -168,7 +169,10 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
   }
 
   if (typeof payload.email === "string" && payload.email !== "") {
-    return { email: payload.email };
+    return {
+      email: payload.email,
+      subject: typeof payload.sub === "string" && payload.sub ? payload.iss + "/" + payload.sub : undefined,
+    };
   }
   // Service-token JWTs carry the token's Client ID as `common_name`
   // (Cloudflare's documented claim name); `cn` is accepted as an
@@ -235,7 +239,7 @@ export default {
       return json({ error: "invalid cloudflare access identity" }, 403);
     }
     if (pathname === "/try/store" || pathname.startsWith("/try/store/")) {
-      const actor = await storeActor(identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS);
+      const actor = await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS);
       if (!actor) return json({ error: "store membership required" }, 403);
       if (pathname !== "/try/store/api") return starterResponse(request, env.STARTER);
       const headers = new Headers({
@@ -248,6 +252,11 @@ export default {
       }));
     }
     if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL) {
+      // Store members can open bundled apps, never the private container.
+      if ((pathname === "/try" || pathname.startsWith("/try/")) &&
+          await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS)) {
+        return starterResponse(request, env.STARTER);
+      }
       return json({ error: "access identity is not authorized for this app" }, 403);
     }
 
