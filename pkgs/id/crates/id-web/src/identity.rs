@@ -458,7 +458,13 @@ impl IdentityStore {
     /// domain-separate and hash their 16-byte ID into the 32-byte key
     /// vocabulary used by note policies and grants.
     pub fn client_author_key(client_id: &str) -> Option<[u8; 32]> {
-        let id: [u8; 16] = hex::decode(client_id).ok()?.try_into().ok()?;
+        if client_id.len() != 32 || !client_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let mut id = [0u8; 16];
+        for (index, byte) in id.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&client_id[index * 2..index * 2 + 2], 16).ok()?;
+        }
         let mut digest = sha2::Sha256::new();
         digest.update(b"id-web note author v1\0");
         digest.update(id);
