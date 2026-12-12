@@ -22,6 +22,16 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Boundary (#23685): refuse extra/empty arguments instead of silently
+# certifying the first or default manifest.
+if [ "$#" -gt 1 ]; then
+  echo "::error::fleet lock guard: expected at most one MANIFEST argument" >&2
+  exit 2
+fi
+if [ "$#" -eq 1 ] && [ -z "$1" ]; then
+  echo "::error::fleet lock guard: MANIFEST argument must not be empty" >&2
+  exit 2
+fi
 MANIFEST="${1:-$ROOT/pkgs/fleet/Cargo.toml}"
 
 if [ ! -f "$MANIFEST" ]; then
