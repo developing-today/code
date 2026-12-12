@@ -1,0 +1,86 @@
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+import unittest
+
+from selection import (
+    ACTION,
+    CONTENT_TYPE,
+    DateSelection,
+    Handler,
+    MEETING_PLANNER_HANDLER,
+    create_meeting_draft,
+    resolve_handler,
+)
+
+
+NOW = datetime(2026, 3, 8, 12, 0, tzinfo=UTC)
+FIXTURE = Path(__file__).parents[2] / "contract" / "examples" / "calendar-date-selection.v1.json"
+
+
+def fixture():
+    return json.loads(FIXTURE.read_text())
+
+
+class SelectionTests(unittest.TestCase):
+    def test_fixture_is_minimal_and_resolves_into_dst_day_local_draft(self):
+        value = fixture()
+        original = json.loads(json.dumps(value))
+        resolution, draft = create_meeting_draft(
+            value, [MEETING_PLANNER_HANDLER], origin="America/Chicago", now=NOW)
+
+        self.assertEqual(resolution.status, "ready")
+        self.assertEqual(draft.selected_date.isoformat(), "2026-03-08")
+        self.assertEqual(draft.meeting.start.astimezone(draft.meeting.zones[0]).date().isoformat(), "2026-03-08")
+        self.assertEqual(value, original)
+        self.assertEqual(set(value), {"version", "content_type", "action", "selection", "expires_at"})
+        self.assertEqual(value["selection"], {"date": "2026-03-08"})
+
+    def test_no_handler_offers_portable_selection_without_draft(self):
+        resolution, draft = create_meeting_draft(fixture(), [], now=NOW)
+        self.assertEqual(resolution.status, "portable")
+        self.assertIsNone(draft)
+
+    def test_one_handler_is_selected_and_two_require_explicit_recipient(self):
+        one = [MEETING_PLANNER_HANDLER]
+        two = one + [Handler("calendar-copy", (CONTENT_TYPE,), (ACTION,))]
+        selection = DateSelection.parse(fixture(), now=NOW)
+
+        self.assertEqual(resolve_handler(selection, one).recipient, MEETING_PLANNER_HANDLER)
+        unresolved = resolve_handler(selection, two)
+        self.assertEqual(unresolved.status, "choose-recipient")
+        self.assertIsNone(unresolved.recipient)
+        chosen = resolve_handler(selection, two, "calendar-copy")
+        self.assertEqual(chosen.recipient.id, "calendar-copy")
+
+    def test_cancel_closes_only_local_draft_and_keeps_source_selection(self):
+        value = fixture()
+        original = json.loads(json.dumps(value))
+        _, draft = create_meeting_draft(value, [MEETING_PLANNER_HANDLER], now=NOW)
+        cancelled = draft.cancel()
+
+        self.assertEqual(cancelled.status, "cancelled")
+        self.assertEqual(draft.status, "draft")
+        self.assertEqual(value, original)
+
+    def test_unknown_version_extra_source_data_and_expiry_cannot_create_draft(self):
+        for mutate in (
+            lambda value: value.update(version=2),
+            lambda value: value.update(note_body="private source text"),
+            lambda value: value.update(expires_at="2026-03-08T12:00:00Z"),
+        ):
+            value = fixture()
+            mutate(value)
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                create_meeting_draft(value, [MEETING_PLANNER_HANDLER], now=NOW)
+            self.assertNotIn("draft", value)
+
+    def test_expiry_requires_timezone(self):
+        value = fixture()
+        value["expires_at"] = "2026-03-08T18:00:00"
+        with self.assertRaisesRegex(ValueError, "time zone"):
+            DateSelection.parse(value, now=NOW)
+
+
+if __name__ == "__main__":
+    unittest.main()

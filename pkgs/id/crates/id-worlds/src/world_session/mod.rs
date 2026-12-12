@@ -80,6 +80,8 @@ mod documents;
 /// Producer-side Android gesture translation (#1831 slice S3a), used by
 /// the Android shell bridge through [`AndroidGestures`] (slice S3d).
 mod gesture;
+/// Local graph viewport zoom gestures; never part of the remote input protocol.
+pub mod graph_zoom;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
 /// Module upload and install sessions (split from this module, #16255).
@@ -92,6 +94,8 @@ mod read_only;
 mod session_sends;
 use session_sends::*;
 mod signing;
+/// Transient sensor input contracts shared by browser and native adapters.
+mod tilt;
 /// View state and view sending (split from this module, #8594).
 mod view;
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
@@ -101,6 +105,7 @@ pub(crate) use install::{
     install_module_session_joined,
 };
 pub(crate) use read_only::ReadOnlyIo;
+pub use tilt::{AngularRateSample, AngularRateSampleError};
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;
