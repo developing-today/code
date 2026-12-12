@@ -612,5 +612,36 @@ class CensusNameValidationTests24107(unittest.TestCase):
         )
 
 
+class DuplicateFullNameTests24141(unittest.TestCase):
+    """#24141: build() silently last-won duplicate full_name
+    entries, flipping fork/class/watch."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_duplicate_full_name_rejected(self):
+        owned = repo("acme/widgets")
+        fork = repo("acme/widgets", fork=True)
+        case_variant = repo("Acme/Widgets", fork=True)
+        for org, user in (
+            ([owned, fork], []),
+            ([], [owned, fork]),
+            ([owned], [fork]),
+            ([owned, case_variant], []),
+        ):
+            with self.assertRaises(ValueError, msg=repr((org, user))):
+                self.gen.build(org, user, CENSUS, "lbl", {})
+
+    def test_distinct_repos_still_build(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [repo("acme/gadgets")],
+            CENSUS, "lbl", {},
+        )
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("- name: acme/gadgets", artifact)
+
+
 if __name__ == "__main__":
     unittest.main()

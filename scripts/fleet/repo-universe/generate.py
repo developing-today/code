@@ -398,13 +398,23 @@ def build(
     gh: dict[str, dict] = {}
     # build re-indexes by full_name, so it validates entries itself:
     # a caller that bypassed decode_pages/merge_repos gets the same
-    # named error, not a bare KeyError (#6716).
-    for i, repo in enumerate(org_repos):
-        repo = validate_entry(repo, "build org_repos", i)
-        gh[repo["full_name"]] = repo
-    for i, repo in enumerate(user_repos):
-        repo = validate_entry(repo, "build user_repos", i)
-        gh[repo["full_name"]] = repo
+    # named error, not a bare KeyError (#6716). Duplicate full_name
+    # entries are rejected (#24141): plain assignment was silently
+    # last-won, so a duplicated capture entry could flip the fork
+    # flag and thus the class/watch. GitHub names are
+    # case-insensitive, so A/B duplicates a/b. (merge_repos still
+    # dedupes the two org captures first-wins before build, #5615.)
+    seen: set[str] = set()
+    for label, group in (("org_repos", org_repos), ("user_repos", user_repos)):
+        for i, repo in enumerate(group):
+            repo = validate_entry(repo, f"build {label}", i)
+            if repo["full_name"].lower() in seen:
+                raise ValueError(
+                    f"duplicate full_name in build {label} entry {i}: "
+                    f"{repo['full_name']!r:.80}"
+                )
+            seen.add(repo["full_name"].lower())
+            gh[repo["full_name"]] = repo
 
     names = sorted(set(gh) | set(census), key=str.lower)
     lines: list[str] = []
