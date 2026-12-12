@@ -29,6 +29,8 @@ async function openSession(account) {
   const attempt = {};
   sessionAttempt = attempt;
   session = undefined;
+  study.hidden = true;
+  forgetStudy();
   activeToken = undefined;
   list.replaceChildren();
   results.hidden = true;
@@ -40,6 +42,7 @@ async function openSession(account) {
   session = result.session;
   const local = result.local_notebook === true;
   publish.hidden = local;
+  study.hidden = !local;
   author.hidden = !local;
   editor.hidden = account !== "reader-a";
   draft.value = "";
@@ -107,6 +110,7 @@ revoke.addEventListener("click", async () => {
   status.textContent = "Revoking Reader B access…";
   try {
     const result = await post("revoke", { session });
+    if (result.revoked) clearStudy();
     status.textContent = result.revoked
       ? "Revoked Reader B's " + result.scope + " grant."
       : "Reader B has no active " + result.scope + " grant.";
@@ -127,6 +131,7 @@ publish.addEventListener("click", async () => {
 });
 
 function clearQuote() {
+  clearStudy();
   quoteRequest?.abort();
   passage.textContent = "";
   info.textContent = "";
@@ -333,6 +338,164 @@ search.addEventListener("submit", async (event) => {
     status.textContent = "Search unavailable. Try again when the provider is online.";
   }
 });
+
+
+// Keep questions and answers out of browser storage, history and URL parameters.
+const study = document.querySelector("#study");
+const studyStatus = document.querySelector("#study-status");
+const question = document.querySelector("#question");
+const handoff = document.querySelector("#handoff");
+const review = document.querySelector("#study-review");
+const reviewText = document.querySelector("#review-text");
+const cardList = document.querySelector("#card-list");
+const answer = document.querySelector("#answer");
+const hideAnswer = document.querySelector("#hide-answer");
+let previewID;
+let cardRequest;
+let expiry;
+
+function clearStudy() {
+  cardRequest?.abort();
+  clearTimeout(expiry);
+  previewID = undefined;
+  review.hidden = true;
+  reviewText.textContent = "";
+  answer.textContent = "";
+  hideAnswer.hidden = true;
+  studyStatus.textContent = "";
+}
+
+function forgetStudy() {
+  clearStudy();
+  cardList.replaceChildren();
+  question.value = "";
+  handoff.value = "";
+}
+
+function saveStudyFile(deck, name) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(deck)], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function studyAction(op, fields = {}, download = false) {
+  if (!session || study.hidden) return;
+  clearStudy();
+  const active = session;
+  cardRequest = new AbortController();
+  const { signal } = cardRequest;
+  try {
+    const data = await post("study", { session, op, ...fields }, signal);
+    if (signal.aborted || active !== session) return;
+    switch (data.kind) {
+      case "preview": {
+        previewID = data.id;
+        handoff.value = previewID;
+        const { prefix, exact, suffix } = data.selector;
+        reviewText.textContent = [
+          "Study Cards · " + revisionLabel(data.source),
+          data.question, "Before: " + (prefix || ""), "Answer: " + exact, "After: " + (suffix || ""),
+          "Reference only. Expires in " + data.expires_in + " seconds.",
+        ].join("\n");
+        review.hidden = false;
+        expiry = setTimeout(() => {
+          clearStudy();
+          studyStatus.textContent = "Preview expired. Start again from the citation.";
+        }, data.expires_in * 1000);
+        document.querySelector("#confirm-card").focus();
+        break;
+      }
+      case "saved":
+        question.value = "";
+        handoff.value = "";
+        cardList.replaceChildren();
+        studyStatus.textContent = "Saved reference " + data.id + ". List your cards to review.";
+        break;
+      case "forgotten":
+        cardList.replaceChildren();
+        studyStatus.textContent = "Reference removed. Your exported files are unchanged.";
+        break;
+      case "cancelled":
+        question.value = "";
+        handoff.value = "";
+        studyStatus.textContent = "Preview cancelled. No card saved.";
+        break;
+      case "revealed":
+        answer.textContent = data.text;
+        hideAnswer.hidden = false;
+        studyStatus.textContent = "Answer opened with current access.";
+        break;
+      case "full":
+        studyStatus.textContent = "Limit reached. Cancel a preview or remove a saved reference.";
+        break;
+      case "answer_in_question":
+        studyStatus.textContent = "Keep the selected answer out of the question.";
+        break;
+      case "unavailable":
+        studyStatus.textContent = "Card, preview or source unavailable for this reader.";
+        break;
+      default:
+        if (data.v !== 2 || !Array.isArray(data.cards)) throw new Error("Invalid deck");
+        if (download) {
+          saveStudyFile(data, op === "copy" ? "study-plaintext.json" : "study-references.json");
+          studyStatus.textContent = op === "copy" ? "Downloaded one plaintext answer." : "Downloaded reference deck.";
+          return;
+        }
+        cardList.replaceChildren();
+        for (const card of data.cards) {
+          const row = document.createElement("li");
+          addText(row, "p", card.front);
+          const reveal = addText(row, "button", "Reveal with current access");
+          reveal.addEventListener("click", () => studyAction("reveal", { id: card.id }));
+          const copy = addText(row, "button", "Download with answer");
+          copy.addEventListener("click", () => {
+            if (window.confirm("Save a separate card with the answer in plaintext? Revoking the source cannot remove this copy.")) {
+              studyAction("copy", { id: card.id }, true);
+            }
+          });
+          const forget = addText(row, "button", "Remove reference");
+          forget.addEventListener("click", () => {
+            if (window.confirm("Remove this saved question and reference from this notebook?")) {
+              studyAction("forget", { id: card.id });
+            }
+          });
+          cardList.append(row);
+        }
+        studyStatus.textContent = data.cards.length + " saved of 16.";
+    }
+  } catch {
+    if (!signal.aborted && active === session) {
+      studyStatus.textContent = op === "confirm"
+        ? "Save response unavailable. Check your card list before retrying."
+        : "Check the citation, question, handoff ID and local service.";
+    }
+  }
+}
+
+document.querySelector("#study-form").addEventListener("submit", event => {
+  event.preventDefault();
+  try {
+    studyAction("preview", { citation: JSON.parse(citation.value), question: question.value });
+  } catch {
+    clearStudy();
+    studyStatus.textContent = "Create or paste a citation first.";
+  }
+});
+document.querySelector("#study-open").addEventListener("submit", event => {
+  event.preventDefault();
+  studyAction("review", { id: handoff.value.trim() });
+});
+document.querySelector("#confirm-card").addEventListener("click", () => studyAction("confirm", { id: previewID }));
+document.querySelector("#cancel-card").addEventListener("click", () => studyAction("cancel", { id: previewID }));
+document.querySelector("#show-cards").addEventListener("click", () => studyAction("deck"));
+document.querySelector("#save-deck").addEventListener("click", () => studyAction("deck", {}, true));
+hideAnswer.addEventListener("click", clearStudy);
+question.addEventListener("input", clearStudy);
+handoff.addEventListener("input", clearStudy);
+window.addEventListener("pagehide", forgetStudy);
 
 openSession(reader.value).then(() => {
   status.textContent = author.hidden

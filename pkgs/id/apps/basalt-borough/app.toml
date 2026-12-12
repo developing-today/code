@@ -1,8 +1,8 @@
 [app]
 id = "basalt-borough"
 name = "Basalt Borough"
-version = "0.1.0"
-description = "A browser preview of a three-level settlement. Queue stair projects, spend two basalt blocks and reach the deep chamber."
+version = "0.2.0"
+description = "Lead an expedition through twelve districts. Mine basalt, build stairs and light beacons on a route to the deep chamber."
 
 [program]
 kind = "roc-web-wasm"
