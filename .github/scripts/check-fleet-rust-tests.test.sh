@@ -120,6 +120,48 @@ make_fixture "$MUT"
 printf 'channel = "1.50"\n' >>"$MUT/pkgs/fleet/rust-toolchain.toml"
 expect_fail "$MUT" "duplicate toolchain channel"
 
+# Duplicate registry JSON keys fail instead of last-wins (#23870):
+# a row/venue/top level that contradicts itself must not certify.
+MUT="$TMP/registry-duplicate-row"
+make_fixture "$MUT"
+printf '%s' '{"suites":[{"id":"fleet.rust","status":"unmapped","status":"mapped","venue":{"workflow":"other.yml","workflow":".github/workflows/fleet-rust-tests.yml"}}]}' >"$MUT/.github/test-suite-registry.json"
+expect_fail "$MUT" "registry with duplicate status/workflow keys"
+
+MUT="$TMP/registry-duplicate-top"
+make_fixture "$MUT"
+printf '%s' '{"suites":[],"suites":[{"id":"fleet.rust","status":"mapped","venue":{"workflow":".github/workflows/fleet-rust-tests.yml"}}]}' >"$MUT/.github/test-suite-registry.json"
+expect_fail "$MUT" "registry with duplicate top-level suites key"
+
+# The locked command surviving only in a shell comment runs no
+# tests and must fail (#23870).
+MUT="$TMP/commented-cargo"
+make_fixture "$MUT"
+sed -i 's|run: cargo \(.*--workspace --all-targets --locked\)|run: echo hi # cargo \1|' "$MUT/.github/workflows/fleet-rust-tests.yml"
+expect_fail "$MUT" "locked cargo command only in a comment"
+
+# A ci-policy mention outside the tier table row (here an HTML
+# comment after the row is deleted) must not certify the row (#23870).
+MUT="$TMP/policy-comment-only"
+make_fixture "$MUT"
+sed -i '/^| fleet-rust-tests /d' "$MUT/.github/ci-policy.md"
+printf '\n<!-- fleet-rust-tests -->\n' >>"$MUT/.github/ci-policy.md"
+expect_fail "$MUT" "ci-policy tier row replaced by a comment mention"
+
+# Symlink-decoy anchor (#24089): invoking through a symlink in a
+# decoy tree (no required files) with no ROOT argument must judge
+# the script's own (good) tree, not the symlink's tree.
+SYM_GOOD="$TMP/symlink-good"
+make_fixture "$SYM_GOOD"
+cp "$CHECK" "$SYM_GOOD/.github/scripts/check-fleet-rust-tests.sh"
+mkdir -p "$TMP/decoy/.github/scripts"
+ln -s "$SYM_GOOD/.github/scripts/check-fleet-rust-tests.sh" \
+  "$TMP/decoy/.github/scripts/check-fleet-rust-tests.sh"
+if bash "$TMP/decoy/.github/scripts/check-fleet-rust-tests.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation judges script tree, not decoy"
+else
+  note_fail "symlinked invocation should judge script tree, not decoy"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-rust-tests.test: $failures failure(s)"
   exit 1

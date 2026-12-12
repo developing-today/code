@@ -199,6 +199,38 @@ class RefGuardTest(unittest.TestCase):
                 self.assertEqual(proc.stdout.strip(), "")
         self.assertEqual(self.call_lines(), [])
 
+    def test_duplicate_keys_and_control_chars_exit_2_without_lookup(self):
+        # #23873: duplicate JSON keys used to collapse last-wins in jq
+        # before validation (an abbreviated-SHA ref overwritten by
+        # "main" passed silently), and a newline-bearing repo split the
+        # tab-separated intermediate so ls-remote ran against a repo
+        # named after the ref. Both are misshapen: exit 2, no lookup.
+        cases = [
+            '[{"mode":"single","repo":"developing-today/code",'
+            '"ref":"deadbee","ref":"main"}]',
+            '[{"mode":"together","mode":"single",'
+            '"repo":"developing-today/code","ref":"main"}]',
+            '[{"mode":"together","checkouts":'
+            '[{"repo":"developing-today/code","ref":"deadbee",'
+            '"ref":"main"}]}]',
+            json.dumps([{"mode": "single",
+                         "repo": "developing-today/code\n",
+                         "ref": "deadbee"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "deadbee\n"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "deadbee\r"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "main branch"}]),
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                proc = self.run_guard_raw(raw)
+                self.assertEqual(proc.returncode, 2, proc.stdout)
+                self.assertIn("org-run-ref-guard:", proc.stderr)
+                self.assertEqual(proc.stdout.strip(), "")
+        self.assertEqual(self.call_lines(), [])
+
     def test_extra_argument_exits_2(self):
         proc = self.run_guard_raw(json.dumps(single(CODE, "main")),
                                    args=("extra",))
@@ -210,6 +242,21 @@ class RefGuardTest(unittest.TestCase):
         proc = self.run_guard(single(CODE, "deadbeef"), fail_ls_remote=True)
         self.assertEqual(proc.returncode, 2)
         self.assertIn("ls-remote failed", proc.stderr)
+
+
+    def test_newline_argument_cannot_forge_log_lines(self):
+        # #24206: unexpected arguments are %q-quoted; a
+        # newline-bearing argument must not forge ::error::
+        # workflow-command lines.
+        proc = self.run_guard_raw(
+            json.dumps(single(CODE, "main")),
+            args=("x\n::error::forged\nPASS: forged",))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("unexpected argument", proc.stderr)
+        for line in (proc.stdout + proc.stderr).splitlines():
+            self.assertFalse(line.startswith("::error::"), line)
+            self.assertFalse(line.startswith("PASS:"), line)
+        self.assertEqual(self.call_lines(), [])
 
 
 if __name__ == "__main__":

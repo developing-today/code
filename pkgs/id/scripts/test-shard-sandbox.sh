@@ -63,11 +63,32 @@ count=$((10#${count}))
 targets=()
 shopt -s nullglob
 for f in tests/*.rs; do
+  # Boundary (#23834): a symlinked entry silently imports a target
+  # from outside the tree; refuse it by name before cargo runs.
+  if [[ -L $f ]]; then
+    printf '%s: symlinked test target entry: %s\n' "$(basename "$0")" "$f" >&2
+    exit 1
+  fi
   targets+=("$(basename "$f" .rs)")
 done
 for d in tests/*/; do
   if [ -f "$d/main.rs" ]; then
+    if [[ -L ${d%/} || -L "$d/main.rs" ]]; then
+      printf '%s: symlinked test target entry: %s\n' "$(basename "$0")" "$d" >&2
+      exit 1
+    fi
     targets+=("$(basename "$d")")
+  fi
+done
+# Boundary (#23834): target names are dealt through a newline-joined
+# sort, so a name carrying a newline/control character (or any
+# character outside the cargo target charset) splits into forged
+# targets that break the exactly-one-shard partition. Refuse any
+# name cargo itself would not accept as a target name.
+for target in "${targets[@]}"; do
+  if [[ ! $target =~ ^[A-Za-z0-9_-]+$ ]]; then
+    printf '%s: invalid test target name: %q\n' "$(basename "$0")" "$target" >&2
+    exit 1
   fi
 done
 if ((${#targets[@]} == 0)); then
@@ -80,6 +101,15 @@ if ((${#targets[@]} == 0)); then
   exit 1
 fi
 mapfile -t targets < <(printf '%s\n' "${targets[@]}" | sort)
+# Boundary (#23834): tests/foo.rs plus tests/foo/main.rs yield the
+# same target twice; dealing both breaks the partition (the target
+# runs twice, another slot is consumed). Refuse duplicates.
+for ((i = 1; i < ${#targets[@]}; i++)); do
+  if [[ ${targets[i]} == "${targets[i - 1]}" ]]; then
+    printf '%s: duplicate test target: %s\n' "$(basename "$0")" "${targets[i]}" >&2
+    exit 1
+  fi
+done
 
 args=()
 for i in "${!targets[@]}"; do

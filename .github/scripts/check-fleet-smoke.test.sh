@@ -112,6 +112,122 @@ make_fixture "$MUT"
 printf 'x-custom:\n  pull_request:\n' >>"$MUT/.github/workflows/fleet-smoke.yml"
 expect_pass "$MUT" "pull_request key outside on: is not a trigger (#23805)"
 
+# Branch filter, trailing comments, duplicate keys (#23945): the push
+# trigger must be scoped to exactly main, evidence in a trailing
+# comment certifies nothing, and a duplicate registry key must not
+# last-win its way to "mapped".
+MUT="$TMP/branches-dev"
+make_fixture "$MUT"
+sed -i 's/branches: \[main\]/branches: [dev]/' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "push branches [dev] instead of [main] (#23945)"
+
+MUT="$TMP/branches-ignore-main"
+make_fixture "$MUT"
+sed -i 's/branches: \[main\]/branches-ignore: [main]/' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "push branches-ignore [main] (#23945)"
+
+MUT="$TMP/no-branches"
+make_fixture "$MUT"
+sed -i '/branches: \[main\]/d' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "push trigger with no branches filter (#23945)"
+
+MUT="$TMP/branches-block-list"
+make_fixture "$MUT"
+python3 - "$MUT/.github/workflows/fleet-smoke.yml" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+text = text.replace("    branches: [main]", "    branches:\n      - main")
+open(path, "w").write(text)
+PYEOF
+expect_pass "$MUT" "push branches block list naming only main (#23945)"
+
+MUT="$TMP/trailing-comment-evidence"
+make_fixture "$MUT"
+sed -i 's|.*bash pkgs/fleet/smoke.sh.*|      - run: echo hi # bash pkgs/fleet/smoke.sh|' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "suite invocation only in a trailing comment (#23945)"
+
+MUT="$TMP/registry-duplicate-status"
+make_fixture "$MUT"
+python3 - "$MUT/.github/test-suite-registry.json" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+row = text.find('"fleet.smoke"')
+status = text.find('"status": "mapped"', row)
+assert row >= 0 and status >= 0
+text = text[:status] + '"status": "uncovered", ' + text[status:]
+open(path, "w").write(text)
+PYEOF
+expect_fail "$MUT" "registry row with duplicate status keys (#23945)"
+
+# Masked, disabled, and misplaced evidence (#23978): substring
+# presence used to certify invocations that cannot fail the job.
+WF_REL=".github/workflows/fleet-smoke.yml"
+
+# py_replace FILE OLD NEW — literal first-occurrence replace, fail if absent
+py_replace() {
+  OLD=$2 NEW=$3 python3 - "$1" <<'PYEOF'
+import os, pathlib, sys
+path = pathlib.Path(sys.argv[1]); text = path.read_text()
+old, new = os.environ["OLD"], os.environ["NEW"]
+if old not in text: sys.exit(f"py_replace: not found in {path}: {old!r}")
+path.write_text(text.replace(old, new, 1))
+PYEOF
+}
+
+
+MUT="$TMP/smoke-or-true"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'bash pkgs/fleet/smoke.sh \' 'bash pkgs/fleet/smoke.sh || true # \'
+expect_fail "$MUT" "smoke suite masked with || true (#23978)"
+
+MUT="$TMP/lock-or-true"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'bash .github/scripts/check-fleet-lock.sh' 'bash .github/scripts/check-fleet-lock.sh || true'
+expect_fail "$MUT" "lock guard masked with || true (#23978)"
+
+MUT="$TMP/summary-or-true"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" "passed, 0 failed$' smoke.log" "passed, 0 failed$' smoke.log || true"
+expect_fail "$MUT" "summary assertion masked with || true (#23978)"
+
+MUT="$TMP/echo-evidence"
+make_fixture "$MUT"
+sed -i 's|bash pkgs/fleet/smoke.sh \\|echo bash pkgs/fleet/smoke.sh # \\|' "$MUT/$WF_REL"
+expect_fail "$MUT" "suite invocation only echoed (#23978)"
+
+MUT="$TMP/extra-output"
+make_fixture "$MUT"
+sed -i 's|.#fleet-connect-static)|.#fleet-connect-static .#extra)|' "$MUT/$WF_REL"
+expect_fail "$MUT" "fifth flake output beside the pinned four (#23978)"
+
+MUT="$TMP/paths-ignore"
+make_fixture "$MUT"
+sed -i 's|^    paths:|    paths-ignore:|' "$MUT/$WF_REL"
+expect_fail "$MUT" "paths-ignore inverting the path filter (#23978)"
+
+MUT="$TMP/paths-elsewhere"
+make_fixture "$MUT"
+sed -i 's|- "pkgs/fleet/\*\*"|- "pkgs/other/**"|' "$MUT/$WF_REL"
+printf 'x-custom: "pkgs/fleet/**"\n' >>"$MUT/$WF_REL"
+expect_fail "$MUT" "fleet path string outside the push filter (#23978)"
+
+MUT="$TMP/job-if-false"
+make_fixture "$MUT"
+sed -i 's|^    runs-on: ubuntu-latest|    if: false\n    runs-on: ubuntu-latest|' "$MUT/$WF_REL"
+expect_fail "$MUT" "job disabled with if: false (#23978)"
+
+MUT="$TMP/smoke-step-continue-on-error"
+make_fixture "$MUT"
+sed -i 's|      - name: Run the per-variant smoke suite|      - name: Run the per-variant smoke suite\n        continue-on-error: true|' "$MUT/$WF_REL"
+expect_fail "$MUT" "smoke step with continue-on-error (#23978)"
+
+MUT="$TMP/policy-mention"
+make_fixture "$MUT"
+printf 'fleet-smoke was removed\n' >"$MUT/.github/ci-policy.md"
+expect_fail "$MUT" "policy mention instead of the tier row (#23978)"
+
 # Argument contract: empty/extra/non-directory/option-like ROOT is a
 # usage error (exit 2), never a silent default or an ignored argument.
 expect_usage_error() { # expect_usage_error <label> [args...]
@@ -129,6 +245,21 @@ expect_usage_error "empty ROOT" ""
 expect_usage_error "extra argument" "$GOOD" extra
 expect_usage_error "non-directory ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like ROOT" --root
+
+# Symlink anchor (#24080): invoking a symlinked copy with no ROOT
+# must check the script's own tree, not the decoy tree beside the
+# symlink (which has none of the contract files).
+ANCHOR_REAL="$TMP/anchor-real"
+make_fixture "$ANCHOR_REAL"
+cp "$CHECK" "$ANCHOR_REAL/.github/scripts/check-fleet-smoke.sh"
+mkdir -p "$TMP/anchor-decoy/.github/scripts"
+ln -s "$ANCHOR_REAL/.github/scripts/check-fleet-smoke.sh" \
+  "$TMP/anchor-decoy/.github/scripts/check-fleet-smoke.sh"
+if bash "$TMP/anchor-decoy/.github/scripts/check-fleet-smoke.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-smoke.test: $failures failure(s)"

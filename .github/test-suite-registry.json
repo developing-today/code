@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 15,
+  "uncovered_count": 12,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -164,25 +164,81 @@
       "id": "id.scripts.board-games-two-player",
       "paths": ["pkgs/id/scripts/test_board_games_two_player.py"],
       "invocation": "python3 -I pkgs/id/scripts/test_board_games_two_player.py -v",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); run on demand via Fleet. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run board-games two-player unit tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); wired into scripts-test.yml by #24217. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
     },
     {
       "id": "id.scripts.parity-generators",
       "paths": ["pkgs/id/scripts/test_parity_generators.py"],
       "invocation": "python3 -I pkgs/id/scripts/test_parity_generators.py -v",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); run on demand via Fleet. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run parity-generators unit tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); wired into scripts-test.yml by #24217. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
     },
     {
       "id": "id.scripts.variant-features",
       "paths": ["pkgs/id/scripts/variant-features-test.sh"],
       "invocation": "bash pkgs/id/scripts/variant-features-test.sh",
-      "venue": null,
-      "status": "uncovered",
-      "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); run on demand via Fleet."
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run variant-features boundary tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); wired into scripts-test.yml by #24217."
+    },
+    {
+      "id": "id.scripts.build-midway",
+      "paths": ["pkgs/id/scripts/build-midway-test.sh"],
+      "invocation": "bash pkgs/id/scripts/build-midway-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run build-midway boundary tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24217
+      ],
+      "reason": "Boundary tests for build-midway.sh path anchoring (#23896); wired into scripts-test.yml by #24217."
+    },
+    {
+      "id": "scripts.update-nixpkgs-inputs-wrapper",
+      "paths": ["scripts/update-nixpkgs-inputs-wrapper-test.sh"],
+      "invocation": "bash scripts/update-nixpkgs-inputs-wrapper-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run update-nixpkgs-inputs wrapper boundary tests (#24223)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24223
+      ],
+      "reason": "Boundary tests for both update-nixpkgs-inputs.sh wrappers (#23897); wired into scripts-test.yml by #24223."
     },
     {
       "id": "id.scripts.preservation-fixture",
@@ -3309,6 +3365,12 @@
       "paths": [
         ".github/scripts/fleet-sync-probe.test.sh",
         ".github/scripts/check-workflows.test.sh",
+        ".github/scripts/pm-console-edge-cf-release-secrets.test.sh",
+        ".github/scripts/pm-console-edge-deploy-secrets.test.sh",
+        ".github/scripts/worker-deploy-secrets.test.sh",
+        ".github/scripts/kv-nonprod-decision-release-secrets.test.sh",
+        ".github/scripts/deploy-ready-gate-secrets.test.sh",
+        ".github/scripts/auto-release-secrets.test.sh",
         ".github/scripts/check-workflows.sh",
         ".github/scripts/pm-dispatch-queue-post.test.sh",
         ".github/scripts/check-ci-policy-agreement.test.sh",
@@ -3523,6 +3585,96 @@
         17739
       ],
       "reason": "Truthed by #17739: scripts-test.yml is active and names each of the three suites in its own step; the disabled_manually note was stale registry state."
+    },
+    {
+      "id": "pkgs-id.update-nixpkgs-hydra-gate",
+      "paths": [
+        "pkgs/id/scripts/test_update_nixpkgs_inputs.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24154
+      ],
+      "reason": "Registered by #24154: the 14-test Hydra cache-gate unit suite beside the pkgs/id copy of update-nixpkgs-inputs.py had no registry entry and no CI step; only the scripts/tests cross-copy contract suite ran."
+    },
+    {
+      "id": "pkgs-id.check-research-book",
+      "paths": [
+        "pkgs/id/scripts/test_check_research_book.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_check_research_book.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run research-book checker unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 14-test research-book checker unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.key-parity-generate",
+      "paths": [
+        "pkgs/id/scripts/test_key_parity_generate.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_key_parity_generate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run key-parity generator unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 13-test key-parity generator unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.term-parity-generate",
+      "paths": [
+        "pkgs/id/scripts/test_term_parity_generate.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_term_parity_generate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run term-parity generator unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 8-test term-parity generator unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.visible-state-receipt",
+      "paths": [
+        "pkgs/id/scripts/test_visible_state_receipt.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_visible_state_receipt.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run visible-state receipt unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 13-test visible-state receipt unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
     },
     {
       "id": "scripts.nix-dep-gate",
@@ -4585,12 +4737,13 @@
       "id": "id.android-shell.structure",
       "paths": [
         "pkgs/id/android/check-android-shell.sh",
+        ".github/scripts/id-android-guards.test.sh",
         "pkgs/id/android/app/src/main/AndroidManifest.xml",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/MainActivity.kt",
         "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
         "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
       ],
-      "invocation": "bash pkgs/id/android/check-android-shell.sh",
+      "invocation": "bash pkgs/id/android/check-android-shell.sh; bash .github/scripts/id-android-guards.test.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "Run id Android shell structural tests (#17917)",
@@ -4754,6 +4907,7 @@
         "pkgs/id/crates/id-core/tests/location_ref.rs",
         "pkgs/id/crates/id-core/tests/namespace_definition.rs",
         "pkgs/id/crates/id-core/tests/namespace_binding.rs",
+        "pkgs/id/crates/id-core/tests/namespace_delegation.rs",
         "pkgs/id/crates/id-core/tests/numeric_order_prop.rs",
         "pkgs/id/crates/id-core/tests/numeric_value_prop.rs",
         "pkgs/id/crates/id-core/tests/signed_envelope_identity.rs",
@@ -4969,6 +5123,7 @@
         "pkgs/id/crates/id-store/tests/location_index_model.rs",
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
+        "pkgs/id/crates/id-store/tests/namespace_binding_resolution.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
         "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
@@ -5512,6 +5667,25 @@
         18344
       ],
       "notes": "Stubbed pin-table validator/drift oracle. Runs in a pristine checkout, with an explicit executable-bit assertion so packaging regressions cannot hide behind a local chmod. Registration records configuration, not a completed run."
+    },
+    {
+      "id": "scripts.muse-publish-fleet",
+      "paths": [
+        "scripts/muse/test-publish-fleet.sh",
+        "scripts/muse/publish-fleet.sh"
+      ],
+      "invocation": "bash scripts/muse/test-publish-fleet.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Muse publish-fleet contract tests (#24179)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24179
+      ],
+      "notes": "Stubbed git argv oracle plus empty-exit-0 mktemp shim: an empty mktemp -d result must fail by name before any worktree/build step (#24179). Registration records configuration, not a completed run."
     },
     {
       "id": "scripts.muse-bootstrap-pins",

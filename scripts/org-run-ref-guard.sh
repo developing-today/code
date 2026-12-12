@@ -16,57 +16,147 @@
 # leg whose mode is neither "single" nor "together", a missing/empty/
 # non-string repo or ref, or an empty/misshapen checkouts list must
 # never be certified as "no bad refs", and no ls-remote may run for a
-# matrix that failed validation. The guard takes no arguments.
+# matrix that failed validation. Duplicate JSON keys at any level and
+# whitespace/control characters in a repo or ref are likewise
+# misshapen (#23873): duplicate keys used to collapse last-wins in jq
+# before validation (an abbreviated-SHA ref overwritten by "main"
+# passed silently), and a newline-bearing repo split the tab-separated
+# intermediate so ls-remote ran against a repo named after the ref.
+# The guard takes no arguments.
 set -euo pipefail
+
+# Caller-set git redirection variables would make the ls-remote below
+# run in the caller's repository context (its config, e.g.
+# url.insteadOf rewrites, applying to the lookup) instead of resolving
+# against github.com/${repo} (#24161, the #23879 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 if [ "$#" -ne 0 ]; then
   echo "usage: org-run-ref-guard.sh < matrix.json" >&2
-  echo "org-run-ref-guard: unexpected argument(s): $*" >&2
+  # %q-quote each argument (#24206): a newline-bearing argument must
+  # not forge log/workflow-command lines, the #23873 rule applied to
+  # the command line as well as the matrix.
+  printf 'org-run-ref-guard: unexpected argument(s):' >&2
+  for arg in "$@"; do printf ' %q' "$arg" >&2; done
+  printf '\n' >&2
   exit 2
 fi
 
-# Slurp stdin so empty input and multiple JSON values are visible, and
-# emit either one "ERROR<tab>reason" line or the tab-separated
-# repo/ref pairs to resolve. Validating repo as owner/name also keeps
+# Validate stdin and emit either one "ERROR<tab>reason" line or the
+# tab-separated repo/ref pairs to resolve. Validating repo as
+# owner/name and rejecting whitespace/control in repo/ref also keeps
 # tab/newline-bearing values out of the tab-separated intermediate,
 # where an empty repo field used to collapse and shift the ref into
-# the repo slot.
-if ! validated=$(jq -sr '
-  def repo_ok: type == "string"
-    and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
-    and (split("/") | all(. != "." and . != ".."));
-  def checkout_error:
-    if type != "object" then "each checkout must be an object"
-    elif (.repo | repo_ok | not) then "checkout repo must be an owner/name string"
-    elif (.ref | type != "string") then "checkout ref must be a string"
-    else empty end;
-  def leg_error:
-    if type != "object" then "each leg must be an object"
-    elif .mode == "single" then
-      if (.repo | repo_ok | not) then "single leg repo must be an owner/name string"
-      elif (.ref | type != "string") then "single leg ref must be a string"
-      else empty end
-    elif .mode == "together" then
-      if (.checkouts | type != "array" or length == 0)
-      then "together leg checkouts must be a non-empty array"
-      else (.checkouts[] | checkout_error) end
-    else "leg mode must be \"single\" or \"together\"" end;
-  if length != 1 then "ERROR\tstdin must contain exactly one JSON matrix"
-  elif (.[0] | type != "array") then "ERROR\tmatrix must be a JSON array of legs"
-  elif (.[0] | length == 0) then "ERROR\tmatrix must contain at least one leg"
-  else
-    (.[0] | ([.[] | leg_error] | first) as $err
-     | if $err then "ERROR\t\($err)"
-       else
-         [ .[] |
-           if .mode == "together" then
-             .checkouts[] | select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)\t\(.ref)"
-           else
-             select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)\t\(.ref)"
-           end
-         ] | unique | join("\n")
-       end)
-  end' 2>/dev/null); then
+# the repo slot. Python (not jq) parses the matrix so duplicate keys
+# are visible instead of collapsing last-wins (#23873).
+if ! validated=$(python3 /dev/fd/3 3<<'PYEOF'
+import json
+import re
+import sys
+
+
+class DuplicateKey(Exception):
+    pass
+
+
+def no_duplicate_keys(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise DuplicateKey(key)
+        obj[key] = value
+    return obj
+
+
+def reject_constant(name):
+    raise ValueError(f"invalid JSON constant {name}")
+
+
+try:
+    raw = sys.stdin.buffer.read().decode("utf-8")
+    matrix = json.loads(
+        raw,
+        object_pairs_hook=no_duplicate_keys,
+        parse_constant=reject_constant,
+    )
+except DuplicateKey as exc:
+    print(f"ERROR\tduplicate key {exc.args[0]!r} in matrix JSON")
+    sys.exit(0)
+except (ValueError, RecursionError):
+    sys.exit(1)
+
+REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+HEX_RE = re.compile(r"[0-9a-fA-F]{7,39}")
+
+
+def repo_ok(value):
+    return (
+        isinstance(value, str)
+        and REPO_RE.fullmatch(value) is not None
+        and all(part not in (".", "..") for part in value.split("/"))
+    )
+
+
+def ref_ok(value):
+    # Empty ref is allowed (default branch); whitespace/control can
+    # never appear in a git ref and would forge output lines or split
+    # the tab-separated intermediate (#23873).
+    return isinstance(value, str) and all(
+        ord(ch) > 32 and ord(ch) != 127 for ch in value
+    )
+
+
+def checkout_error(checkout):
+    if not isinstance(checkout, dict):
+        return "each checkout must be an object"
+    if not repo_ok(checkout.get("repo")):
+        return "checkout repo must be an owner/name string"
+    if not ref_ok(checkout.get("ref")):
+        return "checkout ref must be a string without whitespace/control"
+    return None
+
+
+def leg_error(leg):
+    if not isinstance(leg, dict):
+        return "each leg must be an object"
+    if leg.get("mode") == "single":
+        if not repo_ok(leg.get("repo")):
+            return "single leg repo must be an owner/name string"
+        if not ref_ok(leg.get("ref")):
+            return "single leg ref must be a string without whitespace/control"
+        return None
+    if leg.get("mode") == "together":
+        checkouts = leg.get("checkouts")
+        if not isinstance(checkouts, list) or not checkouts:
+            return "together leg checkouts must be a non-empty array"
+        for checkout in checkouts:
+            error = checkout_error(checkout)
+            if error:
+                return error
+        return None
+    return 'leg mode must be "single" or "together"'
+
+
+if not isinstance(matrix, list):
+    print("ERROR\tmatrix must be a JSON array of legs")
+elif not matrix:
+    print("ERROR\tmatrix must contain at least one leg")
+else:
+    error = next((e for e in map(leg_error, matrix) if e), None)
+    if error:
+        print(f"ERROR\t{error}")
+    else:
+        pairs = set()
+        for leg in matrix:
+            checkouts = leg["checkouts"] if leg["mode"] == "together" else [leg]
+            for checkout in checkouts:
+                if HEX_RE.fullmatch(checkout["ref"]):
+                    pairs.add((checkout["repo"], checkout["ref"]))
+        for repo, ref in sorted(pairs):
+            print(f"{repo}\t{ref}")
+PYEOF
+); then
   echo "org-run-ref-guard: stdin is not valid JSON" >&2
   exit 2
 fi

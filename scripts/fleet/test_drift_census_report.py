@@ -60,7 +60,7 @@ def converged_report() -> dict:
 def attention_report() -> dict:
     return {
         "total": 3,
-        "counts": {"converged": 1, "pending": 1, "held": 1, "drifted": 1},
+        "counts": {"converged": 1, "pending": 0, "held": 1, "drifted": 1},
         "silent": False,
         "needs_you": ["restic", "pm-aggregator"],
         "rows": [
@@ -127,7 +127,7 @@ class FormattingTests(unittest.TestCase):
 
     def test_full_counts_line_covers_quiet_rows(self):
         body = report_mod.render_markdown(attention_report(), None)
-        self.assertIn("converged=1, pending=1, held=1, drifted=1", body)
+        self.assertIn("converged=1, pending=0, held=1, drifted=1", body)
 
 
 class SilenceTests(unittest.TestCase):
@@ -212,6 +212,45 @@ class ArgumentContractTests(unittest.TestCase):
                 report_mod.main([])
         self.assertEqual(raised.exception.code, 2)
 
+
+
+class MalformedReportTests(unittest.TestCase):
+    """#23871: garbled reports crashed or, worse, read as silent."""
+
+    def test_silent_string_is_a_report_error_not_silence(self):
+        report = attention_report()
+        report["silent"] = "false"
+        with self.assertRaises(ValueError):
+            report_mod.load_report(json.dumps(report))
+
+    def test_inconsistent_reports_are_refused(self):
+        cases = []
+        report = attention_report(); report["counts"] = "x"; cases.append(report)
+        report = attention_report(); report["rows"] = ["x"]; cases.append(report)
+        report = attention_report(); report["total"] = -3; cases.append(report)
+        report = attention_report(); report["needs_you"] = "restic"; cases.append(report)
+        report = attention_report(); report["silent"] = True; cases.append(report)
+        report = attention_report(); report["counts"]["held"] = 0; cases.append(report)
+        report = attention_report(); report["rows"][1]["lag_s"] = -1; cases.append(report)
+        report = attention_report()
+        report["rows"][1]["service"] = "restic\n## forged"; cases.append(report)
+        for case in cases:
+            with self.assertRaises(ValueError, msg=str(case)[:80]):
+                report_mod.load_report(json.dumps(case))
+
+    def test_forged_run_url_and_negative_issue_are_usage_errors(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(attention_report(), f)
+            path = f.name
+        for args in (
+            ["--report", path, "--run-url", "u\n## forged"],
+            ["--report", path, "--issue", "-5"],
+        ):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code, out = run_main(args)
+            self.assertEqual(code, 2, args)
+            self.assertEqual(out, "", args)
 
 if __name__ == "__main__":
     unittest.main()

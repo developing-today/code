@@ -40,24 +40,43 @@ if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
   usage_error
 fi
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Symlink anchor (#24080): resolve the script file before anchoring
+# the default ROOT, or a symlinked invocation certifies the decoy
+# tree beside the symlink. An explicit ROOT is unchanged.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path || ! -f $script_path ]]; then
+    echo "check-root-status-files: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 
 if [ ! -d "$ROOT" ]; then
-  echo "::error::root status guard: root not found: $ROOT"
+  printf '::error::root status guard: root not found: %q\n' "$ROOT"
   exit 1
 fi
 
 # Capture the listing with find's exit status checked: inside a
 # process substitution a failed find (unreadable root) is invisible
 # and the guard would pass having checked zero files (#23670).
-listing="$(mktemp)"
+# Guard the mktemp result before use (#24242): an empty result
+# would make the redirect below fail as a misleading "cannot list
+# root", and a nonzero mktemp exit would die unnamed under set -e.
+listing="$(mktemp)" || listing=""
+if [[ -z $listing || ! -f $listing ]]; then
+  echo "check-root-status-files: mktemp failed" >&2
+  exit 1
+fi
 trap 'rm -f "$listing"' EXIT
 # Every entry type counts (#23801): restricting the scan to regular
 # files/symlinks let the banned names evade the guard as a directory
 # or FIFO.
 if ! find "$ROOT" -mindepth 1 -maxdepth 1 -print0 |
   sort -z >"$listing"; then
-  echo "::error::root status guard: cannot list root: $ROOT"
+  printf '::error::root status guard: cannot list root: %q\n' "$ROOT"
   exit 1
 fi
 
@@ -73,7 +92,9 @@ while IFS= read -r -d '' file; do
   fi
   case "$lower" in
   *complete* | *summary*)
-    echo "::error::ROOT STATUS FILE $base: root files named *COMPLETE* / *SUMMARY* are one-shot status documents that go stale on landing (#12136). Record the status in the issue tracker or under doc/ instead."
+    # %q-quote the basename (#23914): a newline/CR in the name must
+    # not forge a verdict line in the log.
+    printf '::error::ROOT STATUS FILE %q: root files named *COMPLETE* / *SUMMARY* are one-shot status documents that go stale on landing (#12136). Record the status in the issue tracker or under doc/ instead.\n' "$base"
     fail=1
     ;;
   esac
@@ -88,7 +109,7 @@ fi
 # mistyped tree, not a clean repo root. A root holding only
 # directories/FIFOs is likewise not a tree this guard can certify.
 if [ "$checked_files" -eq 0 ]; then
-  echo "::error::root status guard: no root files checked under $ROOT — refusing to certify an empty tree"
+  printf '::error::root status guard: no root files checked under %q — refusing to certify an empty tree\n' "$ROOT"
   exit 1
 fi
 echo "root-status-guard: OK"

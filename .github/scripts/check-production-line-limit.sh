@@ -51,18 +51,30 @@ if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
 fi
 
 LIMIT=2500
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path ]]; then
+    printf 'check-production-line-limit: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 
 # A ROOT that is not a directory containing pkgs/ cannot be the
 # tree this guard certifies: every scanned root below is skipped
 # when absent, so a mistyped ROOT would pass having checked zero
 # files (#23696).
 if [[ ! -d $ROOT ]]; then
-  echo "::error::production-line-guard: root not found: $ROOT"
+  printf '::error::production-line-guard: root not found: %q\n' "$ROOT"
   exit 1
 fi
 if [[ ! -d $ROOT/pkgs ]]; then
-  echo "::error::production-line-guard: no pkgs/ under root: $ROOT"
+  printf '::error::production-line-guard: no pkgs/ under root: %q\n' "$ROOT"
   exit 1
 fi
 
@@ -240,7 +252,7 @@ for base in pkgs apps; do
     case "$(basename "$file")" in
     tests.rs) continue ;;
     esac
-    echo "::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: $rel"
+    printf '::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: %q\n' "$rel"
     fail=1
   done < <(find "$ROOT/$base" -type d -name target -prune -o -name "*.rs" ! -type f ! -type d -print0 | sort -z)
 done
@@ -257,7 +269,7 @@ if [ -d "$ROOT/pm-stack" ]; then
     case "$(basename "$file")" in
     *.test.ts | *.d.ts) continue ;;
     esac
-    echo "::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: $rel"
+    printf '::error::production-line-guard: non-regular production source file (symlink/FIFO/other) not counted: %q\n' "$rel"
     fail=1
   done < <(find "$ROOT/pm-stack" -type d \( -name node_modules -o -name dist -o -name target \) -prune -o -name "*.ts" ! -type f ! -type d -print0 | sort -z)
 fi
@@ -269,9 +281,9 @@ check_count() {
   checked=$((checked + 1))
   if [ "$prod" -gt "$LIMIT" ]; then
     if [ -n "${GRANDFATHERED[$rel]:-}" ]; then
-      echo "::warning::GRANDFATHERED $rel: $prod production lines (limit $LIMIT) - split tracked by ${GRANDFATHERED[$rel]}"
+      printf '::warning::GRANDFATHERED %q: %s production lines (limit %s) - split tracked by %s\n' "$rel" "$prod" "$LIMIT" "${GRANDFATHERED[$rel]}"
     else
-      echo "::error::OVER LIMIT $rel: $prod production lines (limit $LIMIT) - split the module or, if it predates this guard, grandfather it with a linked split issue (#1411)"
+      printf '::error::OVER LIMIT %q: %s production lines (limit %s) - split the module or, if it predates this guard, grandfather it with a linked split issue (#1411)\n' "$rel" "$prod" "$LIMIT"
       fail=1
     fi
   fi
@@ -313,7 +325,7 @@ ts_checked=$((checked - rs_checked))
 
 echo "production-line-guard: checked $rs_checked production .rs files and $ts_checked production .ts files, limit $LIMIT"
 if [ "$checked" -eq 0 ]; then
-  echo "::error::production-line-guard: checked zero production files under $ROOT - refusing to pass vacuously (#23696)"
+  printf '::error::production-line-guard: checked zero production files under %q - refusing to pass vacuously (#23696)\n' "$ROOT"
   exit 1
 fi
 if [ "$fail" -ne 0 ]; then

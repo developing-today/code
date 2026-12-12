@@ -71,6 +71,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_issues  # noqa: E402  (sibling module: diff/state semantics)
 
 TARGET_REPO_DEFAULT = "developing-today/code"
+# The GitHub shape of an owner/name target (#23976): --target-repo is
+# interpolated into gh argv as `--repo <value>` for every mirror
+# mutation, so anything else (empty, padded, control-bearing, extra
+# slashes, a leading dash) must fail before any write, not reach gh.
+TARGET_REPO_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+"
+)
+
+
+def validate_target_repo(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not TARGET_REPO_RE.fullmatch(value)
+        or value.split("/")[1] in (".", "..")
+    ):
+        raise ValueError(
+            f"--target-repo is not a well-formed owner/name: {value!r:.80}"
+        )
+    return value
 SOURCE_LABEL = "source/universe"
 CLASSES = ("owned", "fork", "upstream-dependency", "archive-nested")
 DISPOSITION_LABELS = (
@@ -115,7 +134,10 @@ def class_label(repo_class: str) -> str:
 
 
 def source_key(repo: str, number: int) -> str:
-    return f"{repo}#{number}"
+    # Canonical lower case (#24199): GitHub names are
+    # case-insensitive, so the dedupe identity must not change when
+    # the inventory spelling's case does.
+    return f"{repo.lower()}#{number}"
 
 
 def marker_for(repo: str, number: int) -> str:
@@ -159,41 +181,16 @@ def parse_inventory_classes(text: str) -> list[dict]:
     effective `class` alongside its name: the class decides the
     mirror's class label. Returns [{"name": ..., "class": ...}]
     for repos whose effective watch is `issues`, in file order.
+    Parsing/validation is shared with the checker (#24104), so a
+    bogus override class/watch or a duplicate override is a named
+    FetchError here too, never a `universe/<bogus>` label.
     """
-    overrides: dict[str, dict] = {}
-    repos: list[dict] = []
-    section = None
-    current: dict | None = None
-    override_name: str | None = None
-    for raw in text.splitlines():
-        if raw.startswith("overrides:"):
-            section = "overrides"
-            continue
-        if raw.startswith("repos:"):
-            section = "repos"
-            continue
-        if section == "overrides":
-            m = re.match(r"^  ([\w.-]+/[\w.-]+):\s*$", raw)
-            if m:
-                override_name = m.group(1)
-                overrides.setdefault(override_name, {})
-                continue
-            m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
-            if m and override_name:
-                overrides[override_name][m.group(1)] = m.group(2)
-            continue
-        if section == "repos":
-            m = re.match(r"^  - name:\s*(\S+)\s*$", raw)
-            if m:
-                current = {"name": m.group(1)}
-                repos.append(current)
-                continue
-            m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
-            if m and current is not None:
-                current[m.group(1)] = m.group(2)
+    overrides, repos = check_issues.parse_inventory_sections(text)
+    # Case-mismatched override still applies (#24174).
+    overrides_by_lower = {k.lower(): v for k, v in overrides.items()}
     watched = []
     for repo in repos:
-        over = overrides.get(repo["name"], {})
+        over = overrides_by_lower.get(repo["name"].lower(), {})
         if over.get("watch", repo.get("watch")) == "issues":
             watched.append(
                 {
@@ -217,7 +214,7 @@ class GhMirrorStore:
     """
 
     def __init__(self, target_repo: str):
-        self.target_repo = target_repo
+        self.target_repo = validate_target_repo(target_repo)
 
     def _gh(self, args: list[str], ok_codes=(0,)) -> subprocess.CompletedProcess:
         try:
@@ -256,7 +253,7 @@ class GhMirrorStore:
             raise MirrorError("unparseable gh issue list output") from exc
         for cand in candidates:
             m = MARKER_RE.search(cand.get("body") or "")
-            if m and m.group(1) == key:
+            if m and m.group(1).lower() == key.lower():
                 return {
                     "number": cand["number"],
                     "title": cand["title"],
@@ -349,7 +346,7 @@ class FixtureMirrorStore:
     def find_mirror(self, key: str) -> dict | None:
         for mirror in self.mirrors:
             m = MARKER_RE.search(mirror.get("body") or "")
-            if m and m.group(1) == key:
+            if m and m.group(1).lower() == key.lower():
                 return mirror
         return None
 
@@ -389,7 +386,15 @@ class FixtureMirrorStore:
 
     @classmethod
     def load(cls, path: Path) -> "FixtureMirrorStore":
-        return cls(json.loads(path.read_text()))
+        data = json.loads(path.read_text())
+        if not isinstance(data, list) or not all(
+            isinstance(m, dict) and isinstance(m.get("number"), int) for m in data
+        ):
+            raise ValueError(
+                f"fixture mirrors {path} is not a JSON list of mirror "
+                "objects with integer numbers"
+            )
+        return cls(data)
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(self.mirrors, indent=1) + "\n")
@@ -450,6 +455,12 @@ def run_pull_in(
     human-readable action strings, in the order taken.
     """
     repos = parse_inventory_classes(inventory_text)
+    if not repos:
+        # A truncated/wrong inventory must not masquerade as a
+        # healthy vacuous pull-in (#23950; twin of #23925).
+        raise check_issues.FetchError(
+            "inventory watches zero repos; refusing vacuous pull-in"
+        )
     if not isinstance(state, dict):
         raise check_issues.FetchError("persisted state is not a JSON object")
     prior_repos = state.get("repos", {})
@@ -461,7 +472,18 @@ def run_pull_in(
     actions: list[str] = []
     for repo_info in repos:
         repo, repo_class = repo_info["name"], repo_info["class"]
-        prior_entry = prior_repos.get(repo)
+        prior_key, prior_entry, ambiguous = check_issues.lookup_prior_entry(
+            prior_repos, repo
+        )
+        if ambiguous:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(
+                "- ERROR: persisted state holds case-variant duplicate "
+                "entries for this repo; repo skipped, state left untouched"
+            )
+            lines.append("")
+            continue
         if prior_entry is not None and not check_issues._valid_prior_entry(prior_entry):
             had_error = True
             lines.append(f"## {repo}")
@@ -478,15 +500,25 @@ def run_pull_in(
             lines.append(f"- ERROR: fetch failed: {exc}")
             lines.append("")
             continue
-        result = check_issues.diff_repo(
-            prior_entry["issues"] if prior_entry else None, issues
-        )
+        try:
+            result = check_issues.diff_repo(
+                prior_entry["issues"] if prior_entry else None, issues
+            )
+        except check_issues.FetchError as exc:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(f"- ERROR: {exc}; repo skipped, state left untouched")
+            lines.append("")
+            continue
         entry = {
             "watermark": max((i["updated_at"] or "" for i in issues), default=None),
             "issues": result["state"],
         }
         if prior_entry and prior_entry.get("issues") == result["state"]:
             entry["watermark"] = prior_entry.get("watermark")
+        # Migrate a case-changed spelling (#24195), as in the checker.
+        if prior_key is not None and prior_key != repo:
+            new_repos.pop(prior_key, None)
         new_repos[repo] = entry
         lines.append(f"## {repo}")
         if result["baseline"]:
@@ -497,7 +529,7 @@ def run_pull_in(
             )
             lines.append("")
             continue
-        if repo == target_repo:
+        if repo.lower() == target_repo.lower():  # case-insensitive (#24197)
             lines.append("- target repo: its issues live here already; never mirrored")
             lines.append("")
             continue
@@ -591,53 +623,124 @@ def _resolve(store, existing: dict, key: str, issue: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--inventory", default="doc/fleet/repo-universe.yaml")
-    parser.add_argument(
-        "--state-dir", default="~/.local/state/repo-universe-issue-checker"
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
     )
-    parser.add_argument("--target-repo", default=TARGET_REPO_DEFAULT)
+    store_once = check_issues.StoreOnce
     parser.add_argument(
-        "--fixture", help="JSON fixture replacing GitHub fetches (checker shape)"
+        "--inventory", default="doc/fleet/repo-universe.yaml", action=store_once
+    )
+    parser.add_argument(
+        "--state-dir",
+        default="~/.local/state/repo-universe-issue-checker",
+        action=store_once,
+    )
+    parser.add_argument(
+        "--target-repo", default=TARGET_REPO_DEFAULT, action=store_once
+    )
+    parser.add_argument(
+        "--fixture",
+        help="JSON fixture replacing GitHub fetches (checker shape)",
+        action=store_once,
     )
     parser.add_argument(
         "--fixture-mirrors",
         help="JSON file used as the mirror store instead of live GitHub",
+        action=store_once,
     )
     parser.add_argument(
         "--dry-run",
-        action="store_true",
+        action=store_once,
+        nargs=0,
+        const=True,
+        default=False,
         help="plan actions against the store without mutating it",
     )
-    parser.add_argument("--now", help="ISO-8601 run timestamp (default: now, UTC)")
-    args = parser.parse_args(argv)
-
-    now = args.now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    state_dir = Path(args.state_dir).expanduser()
-    state_dir.mkdir(parents=True, exist_ok=True)
-    state_path = state_dir / "state.json"
-    state = (
-        json.loads(state_path.read_text())
-        if state_path.exists()
-        else {"version": 1, "repos": {}}
+    parser.add_argument(
+        "--now",
+        help="ISO-8601 run timestamp (default: now, UTC)",
+        action=store_once,
     )
-    inventory_text = Path(args.inventory).read_text()
+    args = parser.parse_args(argv)
+    try:
+        validate_target_repo(args.target_repo)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    # Validate and read every input before any write or mutation
+    # (#23950, the write-side twin of check_issues #23925): a bad
+    # --now, unreadable inventory/fixture/mirrors, or corrupt state
+    # is a named exit-2 error, never a traceback, a forged report,
+    # or a half-loaded run that still touches mirror issues.
+    try:
+        now = check_issues.validate_now(
+            args.now
+            if args.now is not None
+            else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        inventory_text = Path(args.inventory).read_text()
+        if not parse_inventory_classes(inventory_text):
+            raise check_issues.FetchError(
+                "inventory watches zero repos; refusing vacuous pull-in"
+            )
+        fixture = (
+            check_issues.load_fixture(Path(args.fixture)) if args.fixture else None
+        )
+        fixture_store = (
+            FixtureMirrorStore.load(Path(args.fixture_mirrors))
+            if args.fixture_mirrors
+            else None
+        )
+        state_dir = Path(args.state_dir).expanduser()
+        state_path = state_dir / "state.json"
+        state = (
+            json.loads(state_path.read_text())
+            if state_path.exists()
+            else {"version": 1, "repos": {}}
+        )
+    except check_issues.FetchError as exc:
+        print(f"error: {exc}; no report or state written", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(
+            f"error: cannot load inputs: {exc}; no report or state written",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(
+            f"error: cannot create state dir: {exc}; no report or state written",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.fixture:
-        fixture = check_issues.load_fixture(Path(args.fixture))
         fetch = lambda repo: check_issues.fetch_issues_fixture(repo, fixture)  # noqa: E731
     else:
         fetch = check_issues.fetch_issues_gh
 
     if args.fixture_mirrors:
-        store = FixtureMirrorStore.load(Path(args.fixture_mirrors))
+        store = fixture_store
     else:
         store = GhMirrorStore(args.target_repo)
     if args.dry_run:
         store = DryRunStore(store)
 
     lock_path = state_dir / "pull-in.lock"
-    with open(lock_path, "w") as lock:
+    try:
+        lock_file = open(lock_path, "w")
+    except OSError as exc:
+        # Lock open failure (#24105): named exit-2 error before any
+        # mirror mutation, never a traceback.
+        print(
+            f"error: cannot open lock file: {exc}; "
+            "no report or state written",
+            file=sys.stderr,
+        )
+        return 2
+    with lock_file as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for name, (color, description) in LABEL_DEFINITIONS.items():
             store.ensure_label(name, color, description)
@@ -654,10 +757,24 @@ def main(argv: list[str] | None = None) -> int:
         while report_path.exists():
             suffix += 1
             report_path = state_dir / f"pull-in-{date}-{suffix}.md"
-        report_path.write_text("\n".join(lines) + "\n")
-        state_path.write_text(json.dumps(new_state, indent=1, sort_keys=True) + "\n")
-        if args.fixture_mirrors and not args.dry_run:
-            store.save(Path(args.fixture_mirrors))
+        try:
+            report_path.write_text("\n".join(lines) + "\n")
+            state_path.write_text(
+                json.dumps(new_state, indent=1, sort_keys=True) + "\n"
+            )
+            if args.fixture_mirrors and not args.dry_run:
+                store.save(Path(args.fixture_mirrors))
+        except OSError as exc:
+            # Write failure after mirror mutations (#24105): named
+            # error stating GitHub may already be mutated, never a
+            # bare traceback with no report/state.
+            print(
+                f"error: cannot write report/state: {exc}; "
+                "mirror issues may already have been mutated and "
+                "state was not updated",
+                file=sys.stderr,
+            )
+            return 2
     for action in actions:
         print(f"action: {action}")
     if isinstance(store, DryRunStore):

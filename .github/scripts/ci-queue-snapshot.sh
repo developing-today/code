@@ -175,6 +175,12 @@ iso8601_epoch() {
 }
 
 TMP="$(mktemp -d)"
+# Guard the mktemp result before use (#23882): an empty result would
+# turn every "$TMP/..." path into a root-relative write.
+if [[ -z $TMP || ! -d $TMP ]]; then
+  echo "ci-queue-snapshot: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 if [[ -z $NOW ]]; then
@@ -193,8 +199,11 @@ if [[ -n $QUEUED_JSON ]]; then
   cp "$QUEUED_JSON" "$TMP/queued.json"
 else
   [[ -n $REPO ]] || REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
+  # Merge pages preserving the API total_count so the truncation
+  # check below can compare it against the merged array (#23882).
   gh api "repos/$REPO/actions/runs?status=queued&per_page=100" --paginate \
-    --jq '{total_count: ([.workflow_runs] | length), workflow_runs: ([.workflow_runs] | add // [])}' >"$TMP/queued.json"
+    | jq -s '{total_count: (map(.total_count) | max // 0),
+              workflow_runs: (map(.workflow_runs) | add // [])}' >"$TMP/queued.json"
 fi
 
 if [[ -n $INPROGRESS_JSON ]]; then
@@ -206,19 +215,33 @@ if [[ -n $INPROGRESS_JSON ]]; then
 else
   [[ -n $REPO ]] || REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
   gh api "repos/$REPO/actions/runs?status=in_progress&per_page=100" --paginate \
-    --jq '{total_count: ([.workflow_runs] | length), workflow_runs: ([.workflow_runs] | add // [])}' >"$TMP/in_progress.json"
+    | jq -s '{total_count: (map(.total_count) | max // 0),
+              workflow_runs: (map(.workflow_runs) | add // [])}' >"$TMP/in_progress.json"
 fi
 
 # Validate both inputs before summarizing: a misshapen document is a
 # named input error, never a raw jq/date failure or a vacuous summary.
 for snapshot in queued in_progress; do
+  expected_status="$snapshot"
   # id/event are printed into the greppable key=value summary, so their
   # shape is part of the contract: a newline in event would forge a
   # summary line and a space in id would shift oldest_queued's fields.
-  if ! jq -e 'type == "object" and (.workflow_runs | type == "array")
+  # total_count must match the array (truncated page, #23882), ids
+  # must be positive, exactly representable, and unique, and a run
+  # carrying a status must belong to this snapshot kind. An absent
+  # total_count/status is the fixture shape; a present-but-null one
+  # is misshapen, never absent (#23988).
+  if ! jq -e --arg expected "$expected_status" 'type == "object"
+      and (.workflow_runs | type == "array")
+      and ((has("total_count") | not)
+           or ((.total_count | type == "number" and . == floor and . >= 0)
+               and (.total_count == (.workflow_runs | length))))
+      and (([.workflow_runs[].id] | unique | length) == (.workflow_runs | length))
       and all(.workflow_runs[]; type == "object"
         and (.created_at | type == "string")
-        and (.id | type == "number" and . == floor)
+        and (.id | type == "number" and . == floor and . > 0
+             and . <= 9007199254740991)
+        and ((has("status") | not) or (.status == $expected))
         and (.event | type == "string" and test("^[A-Za-z0-9_.-]+$")))' \
       "$TMP/$snapshot.json" >/dev/null 2>&1; then
     echo "ci-queue-snapshot: $snapshot input is not an object with a workflow_runs array of runs with created_at" >&2
@@ -236,6 +259,14 @@ for snapshot in queued in_progress; do
   done < <(jq -r '.workflow_runs[].created_at' "$TMP/$snapshot.json")
 done
 
+# A run cannot be both queued and in progress (#23882).
+if ! jq -e -n --slurpfile q "$TMP/queued.json" --slurpfile p "$TMP/in_progress.json" \
+    '([$q[0].workflow_runs[].id] - [$p[0].workflow_runs[].id] | length)
+     == ($q[0].workflow_runs | length)' >/dev/null 2>&1; then
+  echo "ci-queue-snapshot: a run id appears in both queued and in-progress inputs" >&2
+  exit 1
+fi
+
 # Totals come from the run arrays (paginate-safe), not the page's total_count.
 queued_total="$(jq -r '.workflow_runs | length' "$TMP/queued.json")"
 inprogress_total="$(jq -r '.workflow_runs | length' "$TMP/in_progress.json")"
@@ -244,10 +275,26 @@ inprogress_total="$(jq -r '.workflow_runs | length' "$TMP/in_progress.json")"
 queued_by_event="$(jq -r '.workflow_runs | group_by(.event) | map("\(.[0].event)=\(length)") | sort | join(" ")' "$TMP/queued.json")"
 [[ -n $queued_by_event ]] || queued_by_event="(none)"
 
-oldest_line="$(jq -r '.workflow_runs | sort_by(.created_at) | .[0] | "\(.id) \(.created_at)"' "$TMP/queued.json")"
-if [[ $oldest_line == "null null" || -z $oldest_line ]]; then
-  oldest_line="none"
-fi
+# Oldest by instant, not by string (#23988): created_at may carry a
+# numeric UTC offset, where lexical order is not chronological
+# (12:00+05:00 = 07:00Z is older than 08:00Z). Ties break by
+# smallest id so the pick never depends on input order.
+oldest_line="none"
+oldest_epoch=""
+oldest_id=""
+while IFS=$'\t' read -r run_id created; do
+  [[ -n $run_id ]] || continue
+  created_epoch="$(iso8601_epoch "$created")" || {
+    echo "ci-queue-snapshot: invalid created_at in queued input: $created" >&2
+    exit 1
+  }
+  if [[ -z $oldest_epoch || $created_epoch -lt $oldest_epoch ]] ||
+    { [[ $created_epoch -eq $oldest_epoch ]] && [[ $run_id -lt $oldest_id ]]; }; then
+    oldest_epoch="$created_epoch"
+    oldest_id="$run_id"
+    oldest_line="$run_id $created"
+  fi
+done < <(jq -r '.workflow_runs[] | "\(.id)\t\(.created_at)"' "$TMP/queued.json")
 
 fresh_in_progress=0
 while IFS= read -r created; do

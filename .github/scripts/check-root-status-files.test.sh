@@ -155,6 +155,64 @@ else
   echo "ok: a directory-only root fails closed"
 fi
 
+# Newline forging (#23914): a newline-bearing basename or ROOT must
+# not emit a forged root-status-guard OK verdict line.
+NL="$TMP/newline"
+mkdir -p "$NL"
+: >"$NL/README.md"
+: >"$(printf '%s/COMPLETE\nroot-status-guard: OK' "$NL")"
+rc=0
+out=$(bash "$CHECK" "$NL" 2>&1) || rc=$?
+if [ "$rc" -ne 1 ]; then
+  note_fail "a newline COMPLETE basename should exit 1, got $rc"
+elif printf '%s\n' "$out" | grep -q '^root-status-guard: OK'; then
+  note_fail "a newline basename forged an OK verdict line"
+else
+  echo "ok: a newline basename cannot forge an OK verdict line"
+fi
+rc=0
+out=$(bash "$CHECK" "$(printf '/nonexistent\nroot-status-guard: OK')" 2>&1) || rc=$?
+if [ "$rc" -ne 1 ]; then
+  note_fail "a newline ROOT should exit 1, got $rc"
+elif printf '%s\n' "$out" | grep -qx 'root-status-guard: OK'; then
+  note_fail "a newline ROOT forged an OK verdict line"
+else
+  echo "ok: a newline ROOT cannot forge an OK verdict line"
+fi
+
+# Symlink anchor (#24080): invoking a symlinked copy with no ROOT
+# must check the script's own (clean) tree, not the decoy tree
+# beside the symlink (which carries a banned root file).
+ANCHOR_REAL="$TMP/anchor-real"
+mkdir -p "$ANCHOR_REAL/.github/scripts"
+: >"$ANCHOR_REAL/README.md"
+cp "$CHECK" "$ANCHOR_REAL/.github/scripts/check-root-status-files.sh"
+mkdir -p "$TMP/anchor-decoy/.github/scripts"
+: >"$TMP/anchor-decoy/TASK_COMPLETE.md"
+ln -s "$ANCHOR_REAL/.github/scripts/check-root-status-files.sh" \
+  "$TMP/anchor-decoy/.github/scripts/check-root-status-files.sh"
+if bash "$TMP/anchor-decoy/.github/scripts/check-root-status-files.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
+
+# Empty mktemp output (#24242): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp, not as "cannot list
+# root" with a bare redirect error.
+mkdir -p "$TMP/mktemp-bin"
+printf '#!/bin/sh\nexit 0\n' >"$TMP/mktemp-bin/mktemp"
+chmod +x "$TMP/mktemp-bin/mktemp"
+rc=0
+out=$(PATH="$TMP/mktemp-bin:$PATH" bash "$CHECK" "$CLEAN" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ]; then
+  note_fail "empty mktemp output should fail closed"
+elif ! printf '%s' "$out" | grep -q 'mktemp failed'; then
+  note_fail "empty mktemp output should name mktemp, got: $out"
+else
+  echo "ok: empty mktemp output fails closed naming mktemp"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-root-status-files.test: $failures failure(s)"
   exit 1

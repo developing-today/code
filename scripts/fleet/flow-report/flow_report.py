@@ -32,7 +32,9 @@ import argparse
 import collections
 import datetime as dt
 import json
+import os
 import re
+import stat
 import statistics
 import subprocess
 import sys
@@ -136,21 +138,98 @@ def percent(part: int, whole: int) -> float | None:
     return round(100 * part / whole, 1) if whole else None
 
 
+def _row_stamp(row: dict, key: str, where: str, *, required: bool) -> dt.datetime | None:
+    value = row.get(key)
+    if value is None:
+        if required:
+            raise ToolError(f"{where}: {key!r} is missing")
+        return None
+    if not isinstance(value, str) or value != value.strip() or not value:
+        raise ToolError(f"{where}: {key!r} is not a timestamp string")
+    try:
+        return parse_time(value)
+    except (ValueError, ToolError) as error:
+        raise ToolError(f"{where}: {key!r} is not a usable timestamp ({error})") from error
+
+
+def validate_row(row, where: str) -> dict:
+    """One fetched row, shape-checked (#23867).
+
+    The scoreboard counts whatever it is handed, so a garbled row must
+    fail closed here: a string "false" for `pr` counted an issue as a
+    PR, a negative comment count printed as a negative total, and a
+    row missing keys crashed with a traceback instead of exit 3.
+    """
+    if not isinstance(row, dict):
+        raise ToolError(f"{where}: row is not a JSON object")
+    for key in ("n", "t", "s", "pr", "merged", "c", "x", "u", "l", "a", "cm"):
+        if key not in row:
+            raise ToolError(f"{where}: row is missing {key!r}")
+    if type(row["n"]) is not int or row["n"] <= 0:
+        raise ToolError(f"{where}: 'n' is not a positive issue number")
+    if not isinstance(row["t"], str):
+        raise ToolError(f"{where}: 't' is not a title string")
+    if row["s"] not in ("open", "closed"):
+        raise ToolError(f"{where}: 's' is not open/closed")
+    if type(row["pr"]) is not bool:
+        raise ToolError(f"{where}: 'pr' is not a boolean")
+    if "d" in row and type(row["d"]) is not bool:
+        raise ToolError(f"{where}: 'd' is not a boolean")
+    if "sr" in row and row["sr"] is not None and not isinstance(row["sr"], str):
+        raise ToolError(f"{where}: 'sr' is not a string or null")
+    if not isinstance(row["l"], list) or any(
+        not isinstance(label, str) or not label for label in row["l"]
+    ):
+        raise ToolError(f"{where}: 'l' is not a list of label strings")
+    if len(set(row["l"])) != len(row["l"]):
+        raise ToolError(f"{where}: 'l' contains duplicate labels")
+    if not isinstance(row["a"], str) or not row["a"] or row["a"] != row["a"].strip():
+        raise ToolError(f"{where}: 'a' is not an author login")
+    if type(row["cm"]) is not int or row["cm"] < 0:
+        raise ToolError(f"{where}: 'cm' is not a non-negative comment count")
+    created = _row_stamp(row, "c", where, required=True)
+    _row_stamp(row, "u", where, required=True)
+    closed = _row_stamp(row, "x", where, required=False)
+    merged = _row_stamp(row, "merged", where, required=False)
+    if merged is not None and not row["pr"]:
+        raise ToolError(f"{where}: non-PR row carries a merge stamp")
+    if merged is not None and merged < created:
+        raise ToolError(f"{where}: merged before it was created")
+    if closed is not None and closed < created:
+        raise ToolError(f"{where}: closed before it was created")
+    return row
+
+
 def load_rows(path: Path) -> list[dict]:
     rows = []
+    try:
+        mode = path.stat().st_mode
+    except OSError as error:
+        raise ToolError(f"cannot read {path}: {error.strerror}") from error
+    if not stat.S_ISREG(mode):
+        raise ToolError(f"cannot read {path}: not a regular file")
     try:
         handle = path.open(encoding="utf-8")
     except OSError as error:
         raise ToolError(f"cannot read {path}: {error.strerror}") from error
+    seen: set[int] = set()
     with handle:
         for number, line in enumerate(handle, 1):
             line = line.strip()
             if not line:
                 continue
             try:
-                rows.append(json.loads(line))
+                row = json.loads(line)
             except json.JSONDecodeError as error:
                 raise ToolError(f"{path}:{number}: not JSON ({error})") from error
+            row = validate_row(row, f"{path}:{number}")
+            if row["n"] in seen:
+                raise ToolError(
+                    f"{path}:{number}: duplicate row for #{row['n']}; "
+                    "refusing to double-count it"
+                )
+            seen.add(row["n"])
+            rows.append(row)
     if not rows:
         raise ToolError(f"{path}: no rows; refusing to print an all-zero scoreboard")
     return rows
@@ -184,8 +263,29 @@ def read_mainline(git_dir: Path, rev: str, since: str | None) -> list[dict]:
     if since:
         command.append(f"--since={since}")
     command.append(rev)
+    # Caller-set git redirection variables would read some other repo
+    # than git_dir: -C does not override GIT_DIR (#24211, the #24071
+    # pattern; cf. scripts/id/gate.py _operator_env).
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        not in {
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+        }
+    }
     result = subprocess.run(
-        command, capture_output=True, text=True, errors="replace", check=False
+        command,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+        env=env,
     )
     if result.returncode != 0:
         raise ToolError(f"git log failed: {result.stderr.strip()[:300]}")
@@ -452,6 +552,7 @@ def issue_fetch_started_at(rows: list[dict]) -> str | None:
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
+    checked_repo(args.repo)
     endpoint = (
         f"repos/{args.repo}/issues?state=all&per_page=100&sort=created&direction=asc"
     )
@@ -475,14 +576,24 @@ def cmd_fetch(args: argparse.Namespace) -> int:
                 f"gh api returned an invalid issue row on line {number}"
             ) from error
         lines.append(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
-    args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as error:
+        raise ToolError(f"cannot write {args.out}: {error.strerror}") from error
     print(f"{args.out}: {len(lines)} rows from {args.repo}")
     return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    checked_repo(args.repo)
     rows = load_rows(args.issues)
-    now = parse_time(args.now) if args.now else dt.datetime.now(dt.timezone.utc)
+    if args.now:
+        try:
+            now = parse_time(args.now)
+        except (ValueError, ToolError) as error:
+            raise ToolError(f"--now is not a usable timestamp: {args.now!r}") from error
+    else:
+        now = dt.datetime.now(dt.timezone.utc)
     report = {
         "repo": args.repo,
         "inputs": {
@@ -506,6 +617,28 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+class StoreOnce(argparse.Action):
+    """Refuse a repeated option instead of silently keeping the last
+    value (#23867: a duplicate --repo re-pointed the scoreboard)."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None and getattr(
+            namespace, f"_seen_{self.dest}", False
+        ):
+            parser.error(f"duplicate option: {option_string}")
+        setattr(namespace, f"_seen_{self.dest}", True)
+        setattr(namespace, self.dest, values)
+
+
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def checked_repo(repo: str) -> str:
+    if not _REPO_RE.match(repo):
+        raise ToolError(f"--repo is not an owner/name pair: {repo!r}")
+    return repo
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flow_report.py",
@@ -517,24 +650,24 @@ def build_parser() -> argparse.ArgumentParser:
     fetch = commands.add_parser(
         "fetch", allow_abbrev=False, help="page issues and PRs into a JSONL file"
     )
-    fetch.add_argument("--repo", required=True, help="owner/name")
-    fetch.add_argument("--out", required=True, type=Path, help="JSONL file to write")
+    fetch.add_argument("--repo", required=True, action=StoreOnce, help="owner/name")
+    fetch.add_argument("--out", required=True, action=StoreOnce, type=Path, help="JSONL file to write")
     fetch.set_defaults(run=cmd_fetch)
 
     report = commands.add_parser(
         "report", allow_abbrev=False, help="print the scoreboard"
     )
-    report.add_argument("--repo", required=True, help="owner/name the JSONL came from")
-    report.add_argument("--issues", required=True, type=Path, help="JSONL from fetch")
-    report.add_argument("--git-dir", type=Path, help="checkout or bare repo to read")
+    report.add_argument("--repo", required=True, action=StoreOnce, help="owner/name the JSONL came from")
+    report.add_argument("--issues", required=True, action=StoreOnce, type=Path, help="JSONL from fetch")
+    report.add_argument("--git-dir", action=StoreOnce, type=Path, help="checkout or bare repo to read")
     report.add_argument(
-        "--rev", default="HEAD", help="mainline revision (default HEAD)"
+        "--rev", action=StoreOnce, default="HEAD", help="mainline revision (default HEAD)"
     )
-    report.add_argument("--since", help="only commits after this date (git --since)")
+    report.add_argument("--since", action=StoreOnce, help="only commits after this date (git --since)")
     report.add_argument(
-        "--now", help="reference time for age calculations (ISO time, default: now)"
+        "--now", action=StoreOnce, help="reference time for age calculations (ISO time, default: now)"
     )
-    report.add_argument("--format", choices=("md", "json"), default="md")
+    report.add_argument("--format", action=StoreOnce, choices=("md", "json"), default="md")
     report.set_defaults(run=cmd_report)
     return parser
 

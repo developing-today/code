@@ -404,6 +404,59 @@ class KeeperTest(unittest.TestCase):
         self.assertIn("--target requires a non-empty value", result.stderr)
         self.assertEqual(self.calls(), "")
 
+    def test_empty_mktemp_state_write_fails_by_name(self):
+        """#24181: empty-exit-0 mktemp on the match path must fail named.
+
+        Oracle: exit 1 naming the state temp file, target byte-identical,
+        and no census state file published.
+        """
+        self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
+        shim = self.bin_dir / "mktemp"
+        shim.write_text("#!/bin/sh\nexit 0\n")
+        shim.chmod(0o755)
+        result = self.run_keeper(target_bytes=b"new")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("mktemp failed creating the state temp file", result.stderr)
+        self.assertEqual(self.target.read_bytes(), b"new")
+        self.assertFalse(self.state_file.exists())
+
+    def test_empty_mktemp_download_temp_fails_by_name(self):
+        """#24181: empty download temp on drift must fail named, closed.
+
+        The shim empties only the first mktemp call (the download temp;
+        write_state's later call delegates to the real mktemp). Oracle:
+        exit 1 naming the download temp file, error state published,
+        target and keeper-prev untouched, and the binary asset is never
+        downloaded.
+        """
+        self.serve_release("fleet-static-test", "2026-12-11T00:00:00Z", b"new")
+        previous = Path(str(self.target) + ".keeper-prev")
+        previous.write_bytes(b"older backup")
+        real_mktemp = shutil.which("mktemp")
+        counter = self.tmp / "mktemp-count"
+        shim = self.bin_dir / "mktemp"
+        shim.write_text(
+            "#!/bin/sh\n"
+            "count=0\n"
+            f'[ -f "{counter}" ] && count=$(cat "{counter}")\n'
+            "count=$((count + 1))\n"
+            f'printf %s "$count" >"{counter}"\n'
+            f'if [ "$count" -eq 1 ]; then exit 0; fi\n'
+            f'exec "{real_mktemp}" "$@"\n'
+        )
+        shim.chmod(0o755)
+        result = self.run_keeper(target_bytes=b"running")
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn(
+            "mktemp failed creating the download temp file",
+            result.stdout + result.stderr + self.keeper_log(),
+        )
+        self.assertEqual(self.target.read_bytes(), b"running")
+        self.assertEqual(previous.read_bytes(), b"older backup")
+        self.assertIn("status=error", self.state_file.read_text())
+        self.assertNotIn(f"-p {ASSET} --clobber", self.calls())
+
+
 
 if __name__ == "__main__":
     unittest.main()

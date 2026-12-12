@@ -209,6 +209,30 @@ class SeedCollectorTest(unittest.TestCase):
         self.assertIn("collect run seeds", log)
 
 
+    def test_poisoned_git_env_does_not_redirect(self):
+        """#24143: inherited GIT_* must not steer checkout/merge/
+        commit/push to a decoy repo; batch lands on bot/seeds here."""
+        decoy = Path(self.tmp.name) / "decoy"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(decoy)],
+                       check=True, capture_output=True)
+        env = dict(
+            self.env,
+            GIT_DIR=str(decoy / ".git"),
+            GIT_WORK_TREE=str(decoy),
+            GIT_INDEX_FILE=str(decoy / ".git/index"),
+            GIT_OBJECT_DIRECTORY=str(decoy / ".git/objects"),
+            GIT_ALTERNATE_OBJECT_DIRECTORIES=str(decoy / ".git/objects"),
+            GIT_COMMON_DIR=str(decoy / ".git"),
+        )
+        proc = subprocess.run(["bash", str(SCRIPT)], cwd=self.work,
+                              env=env, capture_output=True, text=True,
+                              timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        store = self.work / "pkgs" / "mcpx" / "testdata" / "seeds" / "v1"
+        self.assertTrue(
+            (store / "2026" / "12" / f"{SEED_NEWEST}.json").exists())
+        self.assertTrue((self.data / "pr-created").exists())
+
     def _run_refused(self, args=(), **env_overrides):
         env = dict(self.env, **env_overrides)
         proc = subprocess.run(["bash", str(SCRIPT), *args], cwd=self.work,
@@ -233,6 +257,21 @@ class SeedCollectorTest(unittest.TestCase):
         self._run_refused(SEED_COLLECTOR_RETENTION_DAYS="-5")
         self._run_refused(SEED_COLLECTOR_STORE="")
         self._run_refused(SEED_COLLECTOR_BRANCH="")
+        # #23952: branch/store/repository are git/gh operands, not
+        # free text: a colon branch is a push refspec, main is the
+        # default branch, a traversing/absolute store stages outside
+        # the seed store, and a misshapen repository steers gh api.
+        self._run_refused(SEED_COLLECTOR_BRANCH="bot:refs/heads/main")
+        self._run_refused(SEED_COLLECTOR_BRANCH="main")
+        self._run_refused(SEED_COLLECTOR_BRANCH="--force")
+        self._run_refused(SEED_COLLECTOR_BRANCH="bot seeds")
+        self._run_refused(SEED_COLLECTOR_STORE="../outside")
+        self._run_refused(SEED_COLLECTOR_STORE="/tmp/outside")
+        self._run_refused(SEED_COLLECTOR_STORE="pkgs/../outside")
+        self._run_refused(GITHUB_REPOSITORY="fake/repo/extra")
+        self._run_refused(GITHUB_REPOSITORY="../repo")
+        self._run_refused(SEED_COLLECTOR_MAX_PAGES="99999999999999999999")
+        self._run_refused(SEED_COLLECTOR_RETENTION_DAYS="99999")
 
     def test_misshapen_seed_date_is_skipped_not_stored(self):
         # #23853: like a non-UUIDv7 seed id, a misshapen date must be
@@ -250,6 +289,47 @@ class SeedCollectorTest(unittest.TestCase):
         stored = [p.name for p in store.rglob("*.json")]
         self.assertNotIn(f"{SEED_NEWEST}.json", stored)
         self.assertIn(f"{SEED_MIDDLE}.json", stored)
+
+
+    def test_impossible_seed_date_is_skipped_not_stored(self):
+        # #23952: 2026-02-30 matches the YYYY-MM-DD shape but is not
+        # a real calendar date; storing it breaks the seedstore guard
+        # for the whole batch.
+        bad = self.data / "seeds" / "1001.json"
+        rec = json.loads(bad.read_text())
+        rec["date"] = "2026-02-30"
+        bad.write_text(json.dumps(rec))
+        proc = subprocess.run(["bash", str(SCRIPT)], cwd=self.work,
+                              env=self.env, capture_output=True, text=True,
+                              timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("is not a real calendar date; skipping", proc.stdout)
+        store = self.work / "pkgs" / "mcpx" / "testdata" / "seeds" / "v1"
+        stored = [p.name for p in store.rglob("*.json")]
+        self.assertNotIn(f"{SEED_NEWEST}.json", stored)
+        self.assertIn(f"{SEED_MIDDLE}.json", stored)
+
+
+    def test_newline_env_value_cannot_forge_log_lines(self):
+        # #24205: env-derived values in refusal diagnostics are
+        # %q-quoted; a newline-bearing value must not forge
+        # ::error:: workflow-command or PASS verdict lines.
+        payload = "bad\n::error::forged\nPASS: forged"
+        for overrides in (
+            {"SEED_COLLECTOR_BRANCH": payload},
+            {"SEED_COLLECTOR_STORE": payload},
+            {"GITHUB_REPOSITORY": payload},
+            {"SEED_COLLECTOR_MAX_PAGES": payload},
+        ):
+            env = dict(self.env, **overrides)
+            proc = subprocess.run(["bash", str(SCRIPT)], cwd=self.work,
+                                  env=env, capture_output=True, text=True,
+                                  timeout=60)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            for line in (proc.stdout + proc.stderr).splitlines():
+                self.assertFalse(line.startswith("::error::"), line)
+                self.assertFalse(line.startswith("PASS:"), line)
+
 
 
 if __name__ == "__main__":

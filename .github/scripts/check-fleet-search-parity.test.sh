@@ -8,7 +8,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUARD="$SCRIPT_DIR/check-fleet-search-parity.sh"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" || TMP=""
+if [[ -z $TMP || ! -d $TMP ]]; then
+  echo "check-fleet-search-parity.test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 # Copy the guarded files into a scratch tree shaped like the repo.
@@ -162,5 +166,40 @@ expect_usage_error "empty REPO_ROOT" ""
 expect_usage_error "extra argument" "$TMP/tree" extra
 expect_usage_error "non-directory REPO_ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like REPO_ROOT" --root
+
+# Newline-forging (#24237): a newline-bearing REPO_ROOT must be
+# %q-quoted, never echoed raw where it would forge an ::error:: line.
+rc=0
+bash "$GUARD" $'x\n::error::FORGED' >"$TMP/out" 2>&1 || rc=$?
+if [ "$rc" -ne 2 ] || grep -qx '::error::FORGED' "$TMP/out"; then
+  echo "FAIL: newline-bearing REPO_ROOT forged a log line (rc=$rc)" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing REPO_ROOT cannot forge log lines"
+
+# Symlink anchor (#23967): invoking a symlinked copy with no REPO_ROOT
+# must check the script's own tree, not the decoy tree.
+make_tree "$TMP/real"
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$GUARD" "$TMP/real/.github/scripts/check-fleet-search-parity.sh"
+ln -s "$TMP/real/.github/scripts/check-fleet-search-parity.sh" "$TMP/decoy/.github/scripts/check-fleet-search-parity.sh"
+bash "$TMP/decoy/.github/scripts/check-fleet-search-parity.sh" >/dev/null
+echo "pass: symlinked invocation checks the script tree, not the decoy tree"
+
+# Unguarded-mktemp regression (#24127): a stubbed mktemp that
+# prints empty must fail closed naming mktemp, not write
+# normalized copies root-relative.
+mkdir -p "$TMP/stubbin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/stubbin/mktemp"
+chmod +x "$TMP/stubbin/mktemp"
+rc=0
+PATH="$TMP/stubbin:$PATH" bash "$GUARD" "$TMP/tree" >"$TMP/out" 2>&1 || rc=$?
+if [[ $rc -eq 0 ]] || ! grep -q 'mktemp -d failed' "$TMP/out"; then
+  echo "FAIL: empty mktemp result not refused named (rc=$rc)" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: empty mktemp result fails closed naming mktemp"
 
 echo "check-fleet-search-parity: all contract tests pass (#5920)"

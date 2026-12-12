@@ -64,6 +64,33 @@ def _html_destination(match):
     return unescape(raw)
 
 
+def _display(value):
+    """Render an untrusted value on one diagnostic line (#23992).
+
+    Raw interpolation lets a newline forge extra diagnostic lines and a
+    lone surrogate make the message unencodable; repr() escapes both.
+    Printable values keep their existing plain form.
+    """
+    text = str(value)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return repr(text)
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
+        return repr(text)
+    return text
+
+
+def _read_text(path, label):
+    """Read a book file, failing closed with a clean diagnostic (#23992)."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{label} must be UTF-8 encoded") from None
+    except OSError:
+        raise ValueError(f"{label} must be a readable file") from None
+
+
 def prose_lines(text):
     """Skip fenced code examples when checking headings, navigation and links."""
     if not isinstance(text, str):
@@ -88,12 +115,20 @@ def check(rendered):
         text = os.fspath(rendered)
         if not isinstance(text, str) or not text or "\x00" in text:
             raise ValueError("rendered book path must be a non-empty filesystem path")
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError(
+                "rendered book path must be a non-empty filesystem path"
+            ) from None
         rendered = Path(text)
         if not rendered.is_dir():
-            raise ValueError(f"rendered book directory does not exist: {rendered}")
+            raise ValueError(
+                f"rendered book directory does not exist: {_display(rendered)}"
+            )
     errors = []
     titles = {}
-    for line in (BOOK / "SUMMARY.md").read_text().splitlines():
+    for line in _read_text(BOOK / "SUMMARY.md", "SUMMARY.md").splitlines():
         entry = SUMMARY_ENTRY.match(line)
         if not entry:
             continue
@@ -101,10 +136,10 @@ def check(rendered):
         name = _destination(entry, 2)
         chapter = (BOOK / name).resolve()
         if not chapter.is_relative_to(BOOK) or not chapter.is_file():
-            errors.append(f"SUMMARY.md: missing or out-of-tree chapter {name}")
+            errors.append(f"SUMMARY.md: missing or out-of-tree chapter {_display(name)}")
             continue
         if chapter in titles:
-            errors.append(f"SUMMARY.md: duplicate chapter {name}")
+            errors.append(f"SUMMARY.md: duplicate chapter {_display(name)}")
         titles[chapter] = title
 
     research = BOOK / "research"
@@ -113,15 +148,15 @@ def check(rendered):
         errors.append("Missing research chapters")
     for path in sources:
         if path not in titles:
-            errors.append(f"Chapter missing from SUMMARY.md: {path.name}")
+            errors.append(f"Chapter missing from SUMMARY.md: {_display(path.name)}")
 
     linked = set()
     for path, title in titles.items():
-        text = path.read_text()
+        text = _read_text(path, f"chapter {_display(path.relative_to(BOOK))}")
         lines = list(prose_lines(text))
         heads = [line for _, line in lines if line.startswith("# ")]
         if heads != ["# " + title] or not lines or lines[0][1] != "# " + title:
-            errors.append(f"Chapter title disagrees with SUMMARY.md: {path.relative_to(BOOK)}")
+            errors.append(f"Chapter title disagrees with SUMMARY.md: {_display(path.relative_to(BOOK))}")
         if not path.is_relative_to(research):
             continue
         # Join the prose back into one text (fenced lines blanked, line
@@ -148,18 +183,18 @@ def check(rendered):
                 continue
             dest = (path.parent / unquote(url.path)).resolve()
             if not dest.is_relative_to(BOOK) or not dest.is_file():
-                errors.append(f"{path.name}:{number}: missing or out-of-tree {raw_url}")
+                errors.append(f"{_display(path.name)}:{number}: missing or out-of-tree {_display(raw_url)}")
                 continue
             linked.add(dest)
             if dest.suffix == ".md" and dest not in titles:
-                errors.append(f"{path.name}:{number}: unlisted Markdown target {raw_url}")
+                errors.append(f"{_display(path.name)}:{number}: unlisted Markdown target {_display(raw_url)}")
 
     if rendered:
         for target in sorted(set(titles) | linked):
             rel = target.relative_to(BOOK)
             expected = rel.with_suffix(".html") if rel.suffix == ".md" else rel
             if not (rendered / expected).is_file():
-                errors.append(f"Rendered book is missing {expected}")
+                errors.append(f"Rendered book is missing {_display(expected)}")
 
     if errors:
         raise SystemExit("\n".join(errors))
