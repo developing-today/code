@@ -198,16 +198,16 @@ expect {
 }
 expect {
     ready = play(init(0), "dxz")
-    ready.dice == [2, 5, 6, 4, 4] and cargo(ready) == 6 and ready.held == 2 and restore(snapshot(ready)) == ready
+    ready.dice == [2, 5, 6, 4, 1] and cargo(ready) == 3 and ready.held == 2 and restore(snapshot(ready)) == ready
 }
 expect {
     start = init(0)
     lost = land({ ..start, voyages: 2 })
     lost.phase == "short" and lost.score == 0 and lost.ships == 0
 }
-flotilla = play(init(0), "dxzbxzzddxzaxz")
-expect flotilla.phase == "delivered" and flotilla.score == 14 and flotilla.ships == 3 and flotilla.voyages == 3
+flotilla = play(init(0), "dxzbdxdxzzddxdxzdxz")
+expect flotilla.phase == "delivered" and flotilla.score == 15 and flotilla.ships == 3 and flotilla.voyages == 3
 expect restore(snapshot(flotilla)) == flotilla and play(flotilla, "dxzb") == flotilla
-expect Str.contains(records(flotilla), "\"score\":14") and update(flotilla, 1, "reset") == init(0)
+expect Str.contains(records(flotilla), "\"score\":15") and update(flotilla, 1, "reset") == init(0)
 expect update(play(init(7000), "xz"), 1, "reset") == init(7000)
 expect restore("F110012000100") == init(0) and restore("F110015100") == init(0)

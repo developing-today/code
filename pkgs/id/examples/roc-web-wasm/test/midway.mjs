@@ -25,7 +25,7 @@ const routes = [
   ["shutter-nine","aaaxzaaxzdxdddxzdddxddxzddxzaxz","blocked",{"score":44,"turns":6,"remaining":1}],
   ["pig-picnic","xxxxzxxxzxzxxxx","p1",{"score":30,"p1":30,"p2":13,"rolls":12}],
   ["summit-dice","xdxddddaa","summited",{"score":33,"peaks":3,"pitches":9,"steps":12}],
-  ["fleet-five","dxzbxzzddxzaxz","delivered",{"score":14,"voyages":3,"ships":3}],
+  ["fleet-five","dxzbdxdxzzddxdxzdxz","delivered",{"score":15,"voyages":3,"ships":3}],
   ["velvet-twenty-one","xxzxzxzxzxz","draw",{"chips":10,"rounds":5}],
   ["moon-wheel","dxxxaxxax","won",{"chips":22,"rounds":6,"pocket":1}],
   ["twin-banco","dxaxdxaxdxax","won",{"chips":12,"rounds":6}],

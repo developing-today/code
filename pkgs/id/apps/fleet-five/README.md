@@ -18,11 +18,11 @@ Send one key at a time. Each row begins with the cursor on the first die.
 
 | Voyage | Keys | Final hand | Cargo |
 | --- | --- | --- | --- |
-| 1 | `dxzb` | 2, 5, 6, 4, 4 | 6 |
-| 2 | `xzz` | 5, 4, 1, 6, 1 | 2 |
-| 3 | `ddxzaxz` | 6, 4, 5, 2, 4 | 6 |
+| 1 | `dxzb` | 2, 5, 6, 4, 1 | 3 |
+| 2 | `dxdxzz` | 1, 5, 4, 6, 3 | 4 |
+| 3 | `ddxdxzdxz` | 6, 4, 4, 4, 5 | 8 |
 
-All three ships arrive for 14 cargo and the outcome `delivered`. A final total below 14 gives `short`.
+All three ships arrive for 15 cargo and the outcome `delivered`. A final total below 14 gives `short`.
 
 ## Portability
 
