@@ -82,6 +82,31 @@ async function exercise(browser, width) {
   }
 
   try {
+    // All releases remain reachable even from an empty personal library.
+    await page.goto(home+"?dns=target.example");
+    await page.locator("#title").waitFor();
+    await page.click('[data-tab="saved"]');
+    await page.click("#all-apps");
+    const rows = page.locator("#directory-list button");
+    const catalog = (await read()).listings.filter(x=>!x.hidden);
+    assert.equal(await rows.count(),catalog.length);
+    assert.ok(await page.locator("#directory").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await checkView("directory");
+    await page.selectOption("#directory-category","Social");
+    await page.fill("#directory-search","discussion forum");
+    await page.locator('#directory-list button[data-id="phpbb"]').waitFor();
+    await page.fill("#directory-search","messaging");
+    await command("ping",'#directory-list button[data-id="irc"]');
+    assert.equal(await page.locator("#directory").isVisible(),false);
+    const launched = new URL(await page.locator("#session").getAttribute("src"),home);
+    assert.equal(launched.searchParams.get("dns"),"target.example");
+    assert.equal(launched.searchParams.get("app"),"irc");
+    await page.frameLocator("#session").locator("body[data-state=ready]").waitFor();
+    await command("leave","#stop");
+    await page.click("#all-apps");
+    await page.keyboard.press("Escape");
+    await page.locator("#directory").waitFor({state:"hidden"});
+
     // Oracle: a built-in Roc app opens and computes its known initial split.
     await page.goto(home);
     await page.locator("#title").filter({ hasText: "Flight Recorder" }).waitFor();
@@ -148,6 +173,15 @@ async function exercise(browser, width) {
       [1, "platform", 5, 30, 60]);
     assert.equal(item.pages[0].title, "Guide");
     assert.deepEqual(item.platforms, ["Web", "Terminal"]);
+
+    // Community releases open their details for review and shard selection.
+    await page.click("#all-apps");
+    await page.selectOption("#directory-category","Community");
+    const communityRow = rows.filter({hasText:name});
+    assert.match(await communityRow.innerText(),/Details/);
+    await communityRow.click();
+    assert.equal(await page.locator("#player").isVisible(),false);
+    await page.locator("#title").filter({hasText:name}).waitFor();
 
     // Oracle: both curation controls persist against the selected opaque ID.
     await command("feature", "#feature");
