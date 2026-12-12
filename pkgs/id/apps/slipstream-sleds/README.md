@@ -1,0 +1,44 @@
+# Slipstream Sleds
+
+Slipstream Sleds is a two-rider, hotseat race. Each round records one choice
+for each rider, then resolves both choices together. On straight rounds,
+`draft` gains one heat when that rider starts behind. On every third round,
+`boost` spends two heat to move three spaces instead of one. The track is
+twelve spaces long; both riders crossing the line in the same round at the
+same distance tie. No sled occupies a shared cell, so a boost can pass a
+trailing sled without contact.
+
+The pure rules live in `game/Game.roc`. The `program/` and `web/` entrypoints
+import that same module for `roc-world` and `roc-web-wasm`. The manifest
+advertises those two hosts and line play. This first slice is hotseat only;
+it has no online matchmaking or protected remote seats.
+
+## Play
+
+Choose Coast, Draft, or Boost for each rider. In line play, enter `p1 coast`,
+`p1 draft`, or `p1 boost`, then one of the same commands for `p2`. The game
+waits for both inputs before it changes either rider, so input arrival order
+does not decide the outcome. On the web board, tap a rider's action row. Tap
+Reset / rematch to replay with the same deterministic seed.
+
+Draft on straights to build heat. A turn boost is available only with at
+least two heat. The board explains which section is active and shows pending
+choices; its 36-column layout fits the 360 px touch target.
+
+The versioned snapshot is a bounded ASCII save. The journal stores resolved
+action pairs; replay starts from the fixed initial state and re-applies those
+pairs. `records` publishes the current result as JSON with an `app_result`
+record. Named Roc expects cover simultaneous input order, drafting, turn
+boosting and passing, finish ties, reset/rematch, replay, and snapshot bounds.
+
+## Build and test
+
+```sh
+cd program
+roc test main.roc
+bash ./build.sh
+```
+
+The `id roc game` workflow runs the same expects, builds both host modules
+with the pinned Roc toolchain, and drives the `roc-world` wasm module with a
+two-rider smoke script.
