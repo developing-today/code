@@ -362,6 +362,8 @@ class Collection:
     def pack(self, path, full=False, only=None, requested=None):
         """One canonical header, followed by unique raw payloads in hash order."""
         _require_bool(full, "full")
+        if only is not None and requested is not None:
+            raise ValueError("expected only one of only and requested")
         objects = self.objects()
         if only is not None or requested is not None:
             hashes = [only] if only is not None else requested

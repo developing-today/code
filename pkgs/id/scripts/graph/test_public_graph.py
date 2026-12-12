@@ -97,6 +97,24 @@ class ReaderTests(unittest.TestCase):
                 client.save_pack(data, pin, True, dest)
             self.assertEqual(dest.read_bytes(), source.read_bytes())
 
+    def test_fetch_refuses_malformed_arguments_before_network(self):
+        # Oracle (#23459): fetch validates endpoint/params itself and
+        # never opens a connection for malformed input.
+        with patch("public_graph.build_opener") as opener:
+            for endpoint, params in (
+                (123, {}), (None, {}), ("", {}), ("http://other.example/api", {}),
+                ("https://user@other.example/api", {}),
+                ("https://other.example/api?room=x", {}),
+                ("https://other.example:0/api", {}),
+                (client.PUBLIC, "room=chat"), (client.PUBLIC, 123),
+                (client.PUBLIC, None), (client.PUBLIC, {123: "chat"}),
+                (client.PUBLIC, {"room": True}), (client.PUBLIC, {"room": 1.5}),
+                (client.PUBLIC, {"": "chat"}),
+            ):
+                with self.assertRaises(ValueError):
+                    client.fetch(endpoint, params)
+            opener.assert_not_called()
+
     def test_save_pack_refuses_malformed_arguments_before_work(self):
         pin = cid(b"pin")
         for data, pin_arg, full, output in (

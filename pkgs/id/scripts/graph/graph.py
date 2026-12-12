@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -89,6 +90,13 @@ def parser():
 
 
 def load(path, limit):
+    if type(limit) is not int or limit < 0:
+        raise ValueError("expected a non-negative integer limit")
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("expected a file path")
+    path = os.fspath(path)
+    if not isinstance(path, str) or not path or "\x00" in path:
+        raise ValueError("expected a non-empty file path")
     with Path(path).open("rb") as src:
         data = src.read(limit + 1)
     if len(data) > limit:
