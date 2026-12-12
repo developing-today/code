@@ -131,6 +131,31 @@ class ReaderTests(unittest.TestCase):
                     client.fetch(endpoint, params)
             opener.assert_not_called()
 
+    def test_fetch_refuses_unbounded_endpoint_and_params(self):
+        # Oracle (#23633): endpoint/param lengths, param count and
+        # integer magnitude are capped before encoding or any network
+        # work; a maximal legitimate request still goes through.
+        with patch("public_graph.build_opener") as opener:
+            for endpoint, params in (
+                ("https://other.example/" + "a" * client.MAX_ENDPOINT, {}),
+                (client.PUBLIC, {f"k{i}": "v" for i in range(client.MAX_PARAMS + 1)}),
+                (client.PUBLIC, {"k" * (client.MAX_PARAM_KEY + 1): "v"}),
+                (client.PUBLIC, {"id": "a" * (client.MAX_PARAM_VALUE + 1)}),
+                (client.PUBLIC, {"before": client.MAX_PARAM_INT + 1}),
+                (client.PUBLIC, {"before": -client.MAX_PARAM_INT - 1}),
+                (client.PUBLIC, {"before": 10**5000}),
+            ):
+                with self.assertRaises(ValueError):
+                    client.fetch(endpoint, params)
+            opener.assert_not_called()
+        response = io.BytesIO(b"ok")
+        response.status = 200
+        with patch("public_graph.build_opener") as opener:
+            opener.return_value.open.return_value.__enter__.return_value = response
+            params = {"room": "chat", "before": client.MAX_PARAM_INT}
+            self.assertEqual(client.fetch(client.PUBLIC, params), b"ok")
+            opener.return_value.open.assert_called_once()
+
     def test_surrogates_and_malformed_argv_refused(self):
         # Oracle: unencodable text fails closed with ValueError before
         # network/file work; malformed argv is a usage error, never a
