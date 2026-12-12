@@ -1085,6 +1085,17 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
           .map((ref) => ref.trim())
           .filter(Boolean)
       : [];
+    // #23795: prime the registry facet before any provDetail() read on
+    // this path. The attention assembly reads attention, orchestration,
+    // coverage and quota but never registry(), so on a cold process the
+    // facet's provenance string was still its initial "fixtures" and
+    // the header chip said so even with live registry rows in the feed
+    // — visiting /sessions first changed the chip without any source
+    // data changing. registry() shares one in-flight computation and
+    // keeps its merged snapshot while its inputs are unchanged, so
+    // this costs later requests nothing; a failed read is swallowed
+    // here and the chips render the facet's real state either way.
+    await source.registry().catch(() => []);
     if (url.searchParams.get("full") !== "1") {
       // #9354: Questions section in the shell, below the sessions
       // fragment; the /frag/attention/* fragments do not carry it.
