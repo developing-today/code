@@ -1,6 +1,7 @@
 // Exercise the public Worker, its real account session and isolated D1/R2.
 // No production bindings, network clients or test-only authentication routes.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
@@ -17,6 +18,7 @@ async function worker(t) {
     entryPoints: ["src/public.ts"], format: "esm", bundle: true,
     write: false, external: ["cloudflare:*", "node:*"],
   });
+  const everyday = readFileSync(new URL("../starter/index.html", import.meta.url), "utf8");
   const options = {
     cf: {},
     workers: [{
@@ -25,7 +27,7 @@ async function worker(t) {
       compatibilityDate: "2026-10-01",
       compatibilityFlags: ["nodejs_compat"],
       durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
-      serviceBindings: { STARTER: () => new Response('<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
+      serviceBindings: { STARTER: req => new Response(new URL(req.url).pathname === "/try/" ? everyday : '<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
         {headers:{"content-type":"text/html"}}) },
       d1Databases: { GRAPH: "graph-test" },
       r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
@@ -62,6 +64,25 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   // Oracle: only public hosts acquire the shared reader. Explicit targets
   // survive site navigation, and personal session responses stay same-origin.
   const page = async path => (await ok(mf.dispatchFetch(origin+path))).text();
+  // Oracle: actual Everyday links have public destinations. Launcher tabs
+  // escape the iframe and calculator tabs stay on their hash-only routes.
+  const starter = await page("/try/?dns=here");
+  assert.doesNotMatch(starter, /href="\/(files|obsidian|apps)|Full workspace/);
+  assert.match(starter, /Open Launchpad ↗/);
+  assert.match(starter, /href="#recipe-scaler"/);
+  const links = [...starter.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*>/g)];
+  const targets = links.map(([,href]) => new URL(href.replaceAll("&amp;", "&"),origin));
+  for (const app of ["file-explorer","obsidian"]) {
+    assert.ok(targets.some(url=>url.pathname==="/try/player/" &&
+      url.searchParams.get("app")===app && url.searchParams.get("dns")==="here"));
+  }
+  assert.ok(targets.some(url=>url.pathname==="/try/graph/" && url.searchParams.get("dns")==="here"));
+  const storeLinks = links.filter((_,i)=>targets[i].pathname==="/try/store/");
+  assert.equal(storeLinks.length,2);
+  for (const [tag] of storeLinks) {
+    assert.match(tag,/target="_blank"/);
+    assert.match(tag,/rel="noopener noreferrer"/);
+  }
   assert.match(await page("/try/store/"), /graph-links/);
   assert.match(await page("/try/player/?app=irc"), /community\/panel.mjs/);
   assert.match(await page("/try/graph/"), /data-graph-room="connections"/);
