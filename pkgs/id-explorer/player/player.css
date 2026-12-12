@@ -552,3 +552,298 @@ main:has(.keypad) #surface .screen-grid {
   background: #282941;
   border-color: #515571;
 }
+
+/* Midway game library. All covers are fixed-size previews, with no timers. */
+.arcade-library {
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 20% 0, #193450, transparent 45rem), #0b111e;
+}
+.game-gallery {
+  color: #edf5ff;
+  font: 16px/1.35 system-ui,sans-serif;
+  text-align: left;
+  box-sizing: border-box;
+  padding: clamp(12px,3vw,32px);
+  margin: auto;
+  width: min(1160px,100%);
+  max-width: none;
+}
+#game-dialog {
+  width: min(1100px,96vw);
+  max-height: 92vh;
+  max-height: 92dvh;
+  overscroll-behavior: contain;
+  border: 1px solid #425679;
+  border-radius: 18px;
+  background: linear-gradient(160deg,#182d48,#0e182a 35rem);
+  color: #edf5ff;
+}
+#game-dialog::backdrop {
+  background: #020718dd;
+}
+body:has(#game-dialog[open]) {overflow:hidden}
+.shelf-top,.shelf-tools,.shelf-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.shelf-title {
+  font: 1000 clamp(25px,6vw,42px)/1 ui-monospace,monospace;
+  letter-spacing: -.05em;
+  color: #ffebac;
+  text-transform: uppercase;
+  text-shadow: 0 3px #cd6742, 0 6px #48324c;
+  margin: 0 5px 6px 0;
+}
+.shelf-title::before {
+  display:inline-block;
+  width:.39em;
+  height:.7em;
+  transform: skew(-22deg);
+  margin:0 .35em 0 .25em;
+  background:#74f5c4;
+  box-shadow: -.16em 0 #8f89ef,.16em 0 #ff8c76;
+  content:"";
+}
+.shelf-mark {
+  font: bold .78rem ui-monospace,monospace;
+  letter-spacing: .1em;
+  color: #96b6d4;
+}
+.shelf-download,.shelf-return {
+  margin-left: auto;
+}
+.shelf-download {
+  font-size:.87rem;
+  color:#9ffdd4;
+}
+.shelf-search {
+  flex:1 1 10rem;
+  color:#fff;
+  background:#0a1524;
+  font-size:16px;
+}
+.shelf-search::placeholder {color:#90abc5}
+.shelf-tools button,.shelf-tabs button,.shelf-return {
+  min-height:44px;
+  padding:6px 11px;
+  border-radius:10px;
+  font-size:.88rem;
+}
+.shelf-tabs {gap:6px}
+.shelf-tabs button {background:#16243a}
+.game-gallery button[aria-pressed="true"] {
+  color:#0a2420;
+  background:#8df5cc;
+  border-color:#8df5cc;
+}
+.shelf-count {
+  color:#b2c7df;
+  font-size:.9rem;
+  margin: 0 0 14px;
+}
+.shelf-grid {
+  display:grid;
+  gap:clamp(10px,1.5vw,18px);
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,193px),1fr));
+}
+.shelf-card {
+  --cover:#72eff0;
+  background:#172438;
+  border: 1px solid #304761;
+  display:flex;
+  flex-direction:column;
+  text-align:left;
+  align-items:stretch;
+  padding:0;
+  border-radius:13px;
+  overflow:hidden;
+  box-shadow: 0 4px #050c16;
+}
+.shelf-card[data-family="arcade"] {--cover:#ff947f}
+.shelf-card[data-family="console"] {--cover:#91faa1}
+.shelf-card[data-family="cards"] {--cover:#ffadcd}
+.shelf-card[data-family="dice"] {--cover:#c2afff}
+.shelf-card[data-family="casino"] {--cover:#ffd77f}
+.shelf-card[data-family="puzzles"] {--cover:#ffbf89}
+.shelf-card:hover,.shelf-card[aria-current="true"] {
+  border-color:var(--cover);
+  background:#213653;
+}
+.shelf-cover {background:#0d1727;aspect-ratio:5/3}
+.shelf-cover canvas {display:block;width:100%;height:auto}
+.shelf-label {display:grid;gap:4px;padding:12px}
+.shelf-family {
+  font: 700 .7rem ui-monospace,monospace;
+  text-transform:uppercase;
+  letter-spacing:.06em;
+  color:var(--cover);
+}
+.shelf-label strong {font-size:1.08rem;line-height:1.15;color:#f7fbff}
+.shelf-mode {font-size:.8rem;color:#bccde4;font-weight:500}
+#midway #browse {
+  color:#ffdc8c;
+  font-weight:800;
+  border-color:#896847;
+  background:#382c27;
+}
+#surface .club-art {
+  image-rendering:auto;
+  max-height:43vh;
+  max-height:43dvh;
+  border-radius:6px;
+}
+[data-midway] #keys.club-keys { grid-template-columns:repeat(var(--key-count,4),minmax(0,1fr)) }
+[data-midway="crank-castle"] #keys button:nth-child(n + 4) {
+  border-color:#9665b0;
+  color:#e7c5ff;
+  background:#352341;
+}
+#deal .row {margin:6px 0}
+#deal-url {flex:1 1 180px;font-size:16px}
+@media (min-width:560px) {
+  .club-keys button::before {
+    content:attr(data-bind);
+    color:#d0e1ff;
+    font:700 .8em ui-monospace,monospace;
+    opacity:.75;
+    margin-right:.55em;
+  }
+}
+@media (max-width:559px) {
+  .shelf-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .shelf-label {padding:9px}
+  .shelf-label strong {font-size:.98rem}
+  .shelf-tools button,.shelf-tabs button,.shelf-return {font-size:.8rem;padding:6px 9px}
+  .shelf-mark {letter-spacing:0;font-size:.68rem}
+  #midway {gap:5px}
+  #midway button {padding-inline:6px;font-size:13px}
+  #midway select {flex-basis:99px;width:99px}
+}
+
+/* Keep the pad and the board together when the phone rotates. */
+#keys button[data-hold] {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+#keys button[data-held] {
+  border-color: #7dfbda;
+  box-shadow: inset 0 0 14px #7dfbda40;
+  transform: translateY(2px);
+}
+#midway #slot { flex: 0 1 7rem; padding-inline: 6px; font-size: 14px; }
+[data-focus] main {
+  max-width: 70rem;
+  padding: 6px;
+}
+[data-focus] :is(#midway, #restart, #deal, #hint, #progress, #copies),
+[data-focus][data-state="ready"] #status,
+[data-focus] #controls > details,
+[data-focus]:not([data-midway="loomdeep"]) #line {
+  display: none;
+}
+[data-focus] header {
+  margin-bottom: 6px;
+  gap: 5px;
+}
+[data-focus] header button { padding: 7px; font-size: 13px; }
+[data-focus] #focus-game { color: var(--accent); }
+[data-focus] header h1 {
+  font-size: .95rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1 1 0;
+}
+[data-focus] #surface { padding: 5px; }
+[data-focus] #controls { margin-top: 6px; }
+[data-focus] #surface .midway-scene { max-height: 55dvh; margin: 0 auto; }
+@media (min-aspect-ratio: 5/4) and (min-width: 600px) {
+  [data-focus] main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(17rem, 35%);
+    gap: 0 10px;
+    align-items: start;
+  }
+  [data-focus] header, [data-focus] aside, [data-focus] #status { grid-column: 1/-1; }
+  [data-focus] #surface {
+    min-width: 0;
+    max-height: calc(100dvh - 66px);
+  }
+  [data-focus] #surface .midway-scene { max-height: calc(100dvh - 106px); }
+  [data-focus] #controls { margin: 0; min-width: 0; }
+  [data-focus] #keys button::before { display: none; }
+  [data-focus] #keys button { font-size: 12px; }
+}
+
+/* The complete mine stays in view at eight rooms per floor. */
+[data-borough]:not([data-focus]) main { max-width: 44rem; }
+[data-borough] #surface {
+  background: linear-gradient(158deg,#192c38,#171928 58%,#251f2d);
+  border-color: #465262;
+  padding: 9px;
+}
+.district { font: 600 14px/1.35 system-ui; font-variant-numeric: tabular-nums; }
+.district-info {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  align-items: center;
+}
+.district-info strong { font-size: 16px; color: #fff2d3; }
+.district-info span:first-of-type { color: #ffda80; }
+.district .stock { margin: 5px 0 10px; font-size: 13px; color: #bec9dc; }
+.district .stock span:first-child { color: #93dbff; }
+.corridor { display: flex; gap: 3px; background: linear-gradient(transparent 46%,#866959 46% 54%,transparent 54%); }
+.corridor .chamber {
+  flex: 1 1 0;
+  position: relative;
+  min-height: 48px;
+  border: 1px solid #515869;
+  border-bottom-width: 4px;
+  border-radius: 9px 9px 5px 5px;
+  padding: 0;
+  color: #8d99ae;
+  font-size: 21px;
+  background: #282d3e;
+}
+.chamber.seam { color: #78cfff; background: #113244; border-color: #2e799d; }
+.chamber.beacon { color: #ffb35f; border-color: #9b6037; background: #3c2a2c; }
+.chamber.gate { color: #ffda80; background: #46351f; border-color: #967242; }
+.chamber[aria-current] { border-color: var(--accent); background: #173639; }
+.chamber[aria-current] .marker { position: absolute; right: 1px; top: -2px; font-size: 14px; }
+.miner { color: var(--accent); text-shadow: 0 0 10px #80f1c680; }
+.stair {
+  margin: 0 auto;
+  width: max-content;
+  padding: 3px 10px;
+  font-size: 12px;
+  border-inline: 2px dashed #637080;
+  color: #b1becb;
+}
+.stair.queued { color: #ffd789; border-color: currentColor; }
+.stair.built { color: #80f1c6; border-style: solid; border-color: currentColor; }
+.district-legend {
+  margin: 8px auto 0;
+  text-align: center;
+  font-size: 12px;
+  color: #ccd5e5;
+  white-space: pre-wrap;
+}
+.district-guide { min-height: 2.75em; margin-bottom: 0; color: #ffe0a4; }
+[data-borough] #keys { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); gap: 5px; }
+[data-borough] #keys button { grid-column: span 4; min-height: 44px; padding: 5px 1px; }
+[data-borough] #keys button:nth-child(n+4):nth-child(-n+7) { grid-column: span 3; font-size: 20px; }
+[data-borough] #keys [data-key="descend"] { grid-column: 1 / -1; }
+[data-borough] #keys [data-key="retry"] { grid-column: 9 / -1; }
+[data-borough] #keys [data-key="harvest"] { grid-column: 1 / 5; }
+[data-borough] #keys [data-key="light"] { grid-column: 5 / 9; }
+@media (max-height: 430px) and (min-width: 600px) {
+  [data-focus] .corridor .chamber { min-height: 40px; }
+  [data-focus] .district-guide { font-size: 13px; margin-block: 3px; }
+  [data-focus] .district .stock { margin-block: 1px 5px; }
+  [data-focus] .district-legend { margin-top: 4px; }
+}

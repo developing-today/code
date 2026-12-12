@@ -81,9 +81,116 @@ async function exercise() {
     }
     console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
   }
+  // The gallery is a catalog of opening views. Changing categories must
+  // not instantiate a collection of WASM modules in a mobile browser.
+  requests.length=0;
+  await page.goto(base+"?app=midway");
+  await page.waitForSelector('body[data-state="library"]');
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(errors,[]);
+  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.tap('.shelf-tabs [data-family="boards"]');
+  await page.tap(".shelf-duo");
+  assert.ok(await page.locator(".shelf-card:visible").count()>=4);
+  await page.fill(".shelf-search","lantern boxes");
+  assert.equal(await page.locator(".shelf-card:visible").count(),1);
+  await page.tap('.shelf-card[data-game="lantern-boxes"]');
+  await page.waitForSelector('body[data-state="ready"][data-midway="lantern-boxes"]');
+  assert.deepEqual(requests,[base+"apps/lantern-boxes-web.wasm"]);
+  await page.tap('#keys [data-key="x"]');
+  const positionBeforeBrowse=await records();
+  await page.tap("#browse");
+  await page.tap('#game-dialog .shelf-return');
+  assert.deepEqual(await records(),positionBeforeBrowse);
+  await open("shutter-nine");
+  const roll = async()=>{
+    await page.tap('#keys [data-key="x"]');
+    return [await page.textContent("#surface"),await records()];
+  };
+  const link=await page.inputValue("#deal-url");
+  const firstRoll=await roll();
+  await page.goto(link);
+  await page.waitForSelector('body[data-state="ready"]');
+  assert.deepEqual(await roll(),firstRoll);
+  // Oracle: two unrelated deals survive a cold reload. A damaged slot
+  // cannot reset the live table or change its starting deal.
+  const checkpoint = async button=>{
+    await page.tap(button);
+    await page.waitForSelector("#slot:enabled");
+  };
+  await checkpoint("#save");
+  await page.goto(base+"?app=shutter-nine&seed=4321");
+  await page.waitForSelector('body[data-state="ready"]');
+  const secondDeal = await page.inputValue("#deal-url");
+  const secondRoll = await roll();
+  await page.selectOption("#slot","B");
+  await checkpoint("#save");
+  await open("shutter-nine");
+  await checkpoint("#resume");
+  assert.equal(await page.inputValue("#deal-url"),link);
+  assert.deepEqual(await records(),firstRoll[1]);
+  await page.selectOption("#slot","B");
+  await checkpoint("#resume");
+  assert.equal(await page.inputValue("#deal-url"),secondDeal);
+  assert.deepEqual(await records(),secondRoll[1]);
+  await page.evaluate(()=>{
+    const b = Object.keys(localStorage).find(k=>k.startsWith("id-midway/v2/shutter-nine/") && k.endsWith("/B"));
+    localStorage.setItem(b,JSON.stringify({state:"bad",seed:"999"}));
+  });
+  await checkpoint("#resume");
+  assert.match(await page.textContent("#status"),/unchanged/);
+  assert.equal(await page.inputValue("#deal-url"),secondDeal);
+  assert.deepEqual(await records(),secondRoll[1]);
+
+  // Oracle: the pad and board fit side by side in landscape. A real
+  // captured pointer moves the cursor, then releases without a final click.
+  await open("delta-works");
+  await page.setViewportSize({width:760,height:360});
+  await page.tap("#focus-game");
+  const bounds = await page.locator("#keys").boundingBox();
+  const board = await page.locator("#surface").boundingBox();
+  assert.ok(bounds.x>board.x+board.width && bounds.y+bounds.height<=360);
+  const right = page.locator('#keys [data-key="d"]');
+  const box = await right.boundingBox();
+  const beforeHold = await records();
+  await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+  await page.mouse.down();
+  const once = await records();
+  assert.notDeepEqual(once,beforeHold);
+  await page.waitForFunction(value=>document.getElementById("records").textContent!==value,await page.textContent("#records"));
+  await page.mouse.up();
+  const stopped = await records();
+  await page.waitForTimeout(380);
+  assert.deepEqual(await records(),stopped);
+  await page.tap("#focus-game");
+  await page.setViewportSize({width:360,height:820});
+  console.log("Verified independent checkpoints, deal replay and held controls");
   // Oracle: the actual 360px touch pad must change the guest's view.
   // No wall-clock assumptions about how far a timed game has progressed.
   for (const [id,key] of Object.entries({
+    "morris-mill":"x",
+    "pebble-sow":"x",
+    "lantern-boxes":"x",
+    "crown-crossing":"x",
+    "orchard-eights":"d",
+    "pyramid-sun":"d",
+    "pairs-parlor":"d",
+    "crest-tricks":"d",
+    "shutter-nine":"d",
+    "pig-picnic":"x",
+    "summit-dice":"a",
+    "fleet-five":"d",
+    "velvet-twenty-one":"x",
+    "moon-wheel":"d",
+    "twin-banco":"d",
+    "gilded-draw":"x",
+    "honey-run":"w",
+    "pinwheel-pier":"s",
+    "rain-diver":"s",
+    "paper-comet":"d",
+    "crank-castle":"a",
+    "glimmer-otter":"d",
     "night-ferryman":"x","dockyard-dash":"w","glass-orchard":"x",
     "tidal-abbey":"d","delta-works":"d","cistern-keep":"d",
     "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
@@ -161,7 +268,7 @@ async function exercise() {
   await page.selectOption("#seat","1");
   await page.tap('#keys [data-key=x]');
   assert.equal((await records()).day,1);
-  await page.tap("#resume");
+  await checkpoint("#resume");
   assert.equal((await records()).iris.ready,12);
   await page.tap('#keys [data-key=z]');
   assert.equal((await records()).day,12);
@@ -218,10 +325,15 @@ async function exercise() {
   }
   await offline.selectOption("#games","faultline");
   await offline.waitForSelector('body[data-midway="faultline"]');
+  await offline.tap("#browse");
+  await offline.waitForSelector("#game-dialog .shelf-card canvas");
+  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size);
+  await offline.tap("#game-dialog .shelf-return");
   await offline.tap('[data-key="d"]');
   await offline.tap("#save");
   await offline.tap('[data-key="d"]');
   await offline.tap("#resume");
+  await offline.waitForSelector("#slot:enabled");
   assert.equal(JSON.parse(await offline.textContent("#records")).turns,1);
   assert.deepEqual(extra,[]);
   console.log("Offline anthology OK",file.length,"bytes");
@@ -231,6 +343,65 @@ async function exercise() {
     assert.deepEqual(errors,[]);
     return;
   }
+
+  // Oracle: the reference route visits the first two seams as needed,
+  // builds both stairs, lights all targets, and reaches each gate at par.
+  await open("basalt-borough");
+  const go = key=>page.tap('[data-key="'+key+'"]');
+  const walk = async (row,col)=>{
+    // Tapping the occupied room is an action. A zero-length route must
+    // not accidentally light the beacon before the explicit Light step.
+    const {worker} = await records();
+    if (worker.depth!==row || worker.slot!==col) await page.tap('[data-room="'+row+'-'+col+'"]');
+  };
+  await walk(2,1);
+  assert.equal((await records()).moves,0);
+  for (const key of ["stair-01","step","stair-12","step"]) await go(key);
+  await walk(2,1);
+  assert.equal((await records()).clear,true);
+  await go("descend");
+  await walk(0,1);
+  await go("harvest");
+  const mined = await records();
+  assert.equal(mined.basalt_available,3);
+  await page.tap("#copies summary");
+  await page.tap("#copy-save");
+  await page.getByText("Saved in this browser.",{exact:true}).waitFor();
+  await open("basalt-borough");
+  await page.tap("#copies summary");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.tap("#copy-load");
+  await page.getByText(/Opened in this tab/).waitFor();
+  assert.deepEqual(await records(),mined);
+  page.once("dialog",dialog=>dialog.accept());
+  await go("retry");
+  assert.equal((await records()).stars,2);
+  await page.tap("#focus-game");
+  for(let stage=2;stage<=12;stage++) {
+    const r = await records();
+    console.log("Walking district",r.stage,"par",r.par);
+    assert.equal(r.stage,stage);
+    assert.equal(r.stars,2*(stage-1));
+    assert.equal(r.moves,0);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    for(let d=0;d<3;d++) {
+      if (d<Math.min(2,r.beacons)) { await walk(d,r.mines[d]); await go("harvest"); }
+      if (d<r.beacons) { await walk(d,r.targets[d]); await go("light"); }
+      if (d<2) {
+        await go(d===0?"stair-01":"stair-12");
+        await go("step");
+        await go("down");
+      }
+    }
+    await walk(2,r.exit);
+    const end = await records();
+    assert.ok(end.clear);
+    assert.equal(end.moves,end.par);
+    assert.equal(end.basalt_spent,2+r.beacons);
+    if (stage<12) await go("descend");
+  }
+  assert.match(await page.textContent(".district-guide"),/24 of 24/);
+  console.log("Verified twelve districts, 24 stars and a cold portable restore");
 
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {

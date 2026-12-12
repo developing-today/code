@@ -16,17 +16,19 @@
   <body>
     <main>
       <nav id="midway" class="row" aria-label="Midway games" hidden>
-        <strong>MIDWAY</strong>
+        <button id="browse" aria-haspopup="dialog">Games</button>
         <select id="games" aria-label="Choose a game"></select>
         <a id="offline" href="/try/midway.download" download="ID-Midway.html"
           >Download games ↓</a
         >
         <button id="graphics" title="Show text board" hidden>Text</button>
+        <select id="slot" aria-label="Checkpoint slot"></select>
         <button id="save">Save</button>
         <button id="resume" disabled>Load</button>
       </nav>
       <header>
         <h1 id="title">Launchpad player</h1>
+        <button id="focus-game" aria-pressed="false" hidden>Focus</button>
         <button id="pause" hidden>Pause</button>
         <button id="step" hidden>Step</button>
         <button id="restart" disabled>Restart</button>
@@ -55,6 +57,21 @@
           <button class="primary" type="submit">Send</button>
         </form>
         <p id="hint"></p>
+        <details id="manage-slots" hidden>
+          <summary>Manage checkpoints</summary>
+          <p>Choose A, B or C above. Save replaces that slot on this browser profile.
+            Anyone using this profile can load it. Loading keeps your current player seat.</p>
+          <button id="forget-slot">Remove checkpoint</button>
+        </details>
+        <details id="deal" hidden>
+          <summary>Replay or share this deal</summary>
+          <p>Start from the same shuffle or dice sequence. This link excludes moves and saves.</p>
+          <div class="row">
+            <input id="deal-url" readonly aria-label="Starting deal link" />
+            <button id="deal-copy">Copy link</button>
+            <button id="redeal">New deal</button>
+          </div>
+        </details>
         <section id="progress" hidden aria-label="Local progress">
           <div class="row">
             <button id="save-local">Save here</button>
@@ -100,5 +117,6 @@
       </section>
       <aside data-public-room></aside>
     </main>
+    <dialog class="game-gallery" id="game-dialog" aria-label="Midway games"></dialog>
   </body>
 </html>

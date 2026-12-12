@@ -562,3 +562,82 @@ test("reader-scoped quote round trips between the browser and terminal", async (
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("terminal passage becomes one reader-scoped card through a fresh browser and server restart", async ({ page }) => {
+  test.skip(!process.env.ATLAS_NOTES_SESSION_ATLAS, "Run verify_hosts.sh with Atlas FTS");
+  const work = mkdtempSync(join(tmpdir(), "id-study-"));
+  const path = join(work, "notebook.json");
+  let service = await startRevocationService(path, 0, undefined, true);
+  const terminal = (commands: string) => {
+    const result = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000, input: commands + "\nquit\n",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  const note = "Check the orchard on 2027-01-09";
+  const create = () => {
+    const result = terminal("reader b\nsearch orchard\ncite 1 2027-01-09\ncard When should I check?");
+    expect(result).toContain("Review Study Cards");
+    return result.match(/Handoff ID: ([0-9a-f]{32})/)![1];
+  };
+  const open = async (id: string) => {
+    await page.getByLabel("Handoff ID from the terminal").fill(id);
+    await page.getByRole("button", { name: "Review handoff" }).click();
+    await expect(page.locator("#review-text")).toContainText("2027-01-09");
+  };
+  const save = page.getByRole("button", { name: "Save reference only" });
+  const list = page.getByRole("button", { name: "List my cards" });
+  const message = page.locator("#study-status");
+  const reader = page.getByLabel("ID session");
+  try {
+    terminal("publish a " + note + "\npublish b " + note + "\ngrant");
+    await page.goto(service.url + "/atlas-notes");
+    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    await reader.selectOption("reader-b");
+    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    const cancelled = create();
+    await open(cancelled);
+    await page.getByRole("button", { name: "Cancel preview" }).click();
+    await expect(message).toContainText("Preview cancelled");
+    expect(terminal("reader b\nconfirm " + cancelled)).toContain("Card or source unavailable");
+    const revoked = create();
+    await open(revoked);
+    terminal("revoke\ngrant");
+    await save.click();
+    await expect(message).toContainText("unavailable");
+    await list.click();
+    await expect(message).toContainText("0 saved");
+    const id = create();
+    await open(id);
+    await save.click();
+    await expect(message).toContainText("Saved reference " + id);
+    await list.click();
+    await expect(page.locator("#card-list li")).toHaveCount(1);
+    await page.getByRole("button", { name: "Reveal with current access" }).click();
+    await expect(page.locator("#answer")).toHaveText("2027-01-09");
+    await reader.selectOption("reader-a");
+    await expect(page.locator("#answer")).toHaveText("");
+    await expect(page.locator("#card-list li")).toHaveCount(0);
+    await expect(page.getByRole("status")).toContainText("Reader A session active");
+    await list.click();
+    await expect(message).toContainText("0 saved");
+    await stopRevocationService(service);
+    service = await startRevocationService(path, 0, undefined, true);
+    const retry = terminal("reader b\nconfirm " + id + "\ncards\ndeck study.json\nreveal " + id);
+    expect(retry).toContain("Saved card: " + id);
+    expect(retry).toContain("Study Cards: 1");
+    expect(retry).toContain("Answer: 2027-01-09");
+    const deck = readFileSync(join(work, "study.json"), "utf8");
+    expect(deck).not.toContain("2027-01-09");
+    expect(JSON.parse(deck)).toMatchObject({
+      v: 2, cards: [{ id, front: "When should I check?", answer_mode: "reference-only",
+        source_relation: { source: { source_id: "note-a", revision_id: "r1" } } }],
+    });
+    terminal("publish a " + note + "\ngrant");
+    expect(terminal("reader b\nreveal " + id)).toContain("Card or source unavailable");
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
+});

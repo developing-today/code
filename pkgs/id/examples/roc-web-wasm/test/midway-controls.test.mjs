@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { midway, gameKey, gamepadEdges } from "../web/midway.mjs";
 
 test("oracle: every labeled touch control is also a legal keyboard command",()=>{
-  assert.equal(midway.size,16);
+  assert.ok(midway.size >= 38);
+  assert.equal([...midway.values()].filter(g=>g.family).length,22);
   assert.ok(midway.has("loomdeep"));
   for (const [,game] of midway) {
     assert.ok(game.hint && game.keys.length);
