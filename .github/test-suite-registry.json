@@ -3062,6 +3062,19 @@
       "related_issues": [14999]
     },
     {
+      "id": "scripts.branch-cleanup-safety",
+      "paths": ["scripts/test_branch_cleanup_safety.py"],
+      "invocation": "python3 -I -m unittest discover -s scripts -p 'test_branch_cleanup_safety.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run branch cleanup safety tests (#24427)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24427]
+    },
+    {
       "id": "scripts.change-ledger",
       "paths": ["scripts/test_change_ledger.py"],
       "invocation": "python3 -I -m unittest discover -s scripts -p 'test_change_ledger.py' -v",
