@@ -68,7 +68,7 @@ use super::collab_steps::{
     DocModel, StepRefusal, StepSchema, check_steps_in_doc, document_content_size,
 };
 use super::content_mode::{ContentMode, detect_mode_with_content};
-use super::identity::{sanitize_name, short_id};
+use super::identity::{note_author_key_for_client, sanitize_name, short_id};
 use super::markdown::{
     markdown_to_prosemirror, plain_text_to_prosemirror, raw_text_to_prosemirror,
 };
@@ -81,7 +81,7 @@ use id_store::note_checkpoints::{
     CheckpointError, GroupRoles, NoteAccess, NoteCheckpoints, NotePolicyRecord,
 };
 use id_store::notes::{AppliedNote, NoteRecord};
-use id_store::read_authority::ReadDefaults;
+use id_store::read_authority::{ReadDefaults, resolve_read};
 use id_store::talk_page::{
     ChainError, ChangeKind, ChangelogEntry, EntryDraft, OpLogRange, SignedEntry, TalkPageError,
     verify_chain,
@@ -788,6 +788,17 @@ impl CollabState {
             &grants,
             now,
         )
+    }
+
+    /// Whether an anonymous client may read a note. Anonymous access is
+    /// limited to the public effective policy; unknown and scoped notes
+    /// are denied because there is no principal whose grant can be checked.
+    pub async fn may_read_note_anonymously(&self, note: Hash, defaults: &ReadDefaults) -> bool {
+        let log = self.note_log.lock().await;
+        let Some((_, access)) = log.access(note) else {
+            return false;
+        };
+        resolve_read(Some(&access), defaults).access == NoteAccess::Public
     }
 
     /// Get or create a document for editing.
@@ -1757,6 +1768,25 @@ async fn store_and_broadcast_cursor(
     effective_name
 }
 
+/// Check the per-note read boundary using the identity from the verified
+/// first-frame token. Anonymous sockets are admitted only for public notes.
+async fn can_read_note_ws(
+    collab: &CollabState,
+    note: Hash,
+    identity_client_id: Option<&str>,
+    now: u64,
+) -> bool {
+    let defaults = ReadDefaults::none();
+    match identity_client_id {
+        Some(client_id) => {
+            collab
+                .may_read_note(note, note_author_key_for_client(client_id), &defaults, now)
+                .await
+        }
+        None => collab.may_read_note_anonymously(note, &defaults).await,
+    }
+}
+
 /// Handle a WebSocket connection for collaborative editing.
 async fn handle_collab_socket(
     socket: WebSocket,
@@ -1770,11 +1800,81 @@ async fn handle_collab_socket(
 
     tracing::info!("[collab] New connection for doc '{}' (page load)", doc_id,);
 
+    let (mut sender, mut receiver) = socket.split();
+
+    // Authenticate before loading a note head or creating a collaborative
+    // document. File sessions keep their existing anonymous behavior.
+    let mut identity_client_id: Option<String> = None;
+    let mut cached_display_name: Option<String> = None;
+    let mut name_watcher: Option<tokio::sync::watch::Receiver<Option<String>>> = None;
+    let mut buffered_msg: Option<CollabMessage> = None;
+
+    let auth_deadline = tokio::time::sleep(std::time::Duration::from_secs(5));
+    tokio::pin!(auth_deadline);
+
+    tokio::select! {
+        maybe_msg = receiver.next() => {
+            if let Some(Ok(ws_msg)) = maybe_msg {
+                if let Some(data) = extract_binary(&ws_msg)
+                    && let Some(decoded) = CollabMessage::decode(&data) {
+                        match decoded {
+                            CollabMessage::Auth { ref token } => {
+                                if let Some((fresh_token, identity)) = identity_store.verify_and_refresh(token).await {
+                                    let display_name = identity.name.clone().unwrap_or_else(|| short_id(&identity.client_id));
+                                    tracing::info!("[collab] Authenticated client: {} -> {:?}", identity.client_id, display_name);
+                                    name_watcher = identity_store.subscribe_name(&identity.client_id).await;
+                                    let auth_ok = CollabMessage::AuthOk {
+                                        client_id: identity.client_id.clone(),
+                                        name: Some(display_name.clone()),
+                                        token: Some(fresh_token),
+                                    };
+                                    if sender.send(Message::Binary(auth_ok.encode().into())).await.is_err() {
+                                        tracing::warn!("[collab] Client disconnected during auth response");
+                                        return;
+                                    }
+                                    cached_display_name = Some(display_name);
+                                    identity_client_id = Some(identity.client_id);
+                                } else {
+                                    tracing::info!("[collab] Auth failed: invalid/expired token");
+                                }
+                            }
+                            other => {
+                                tracing::debug!("[collab] First message is not AUTH, proceeding as anonymous");
+                                buffered_msg = Some(other);
+                            }
+                        }
+                    }
+            } else {
+                tracing::warn!("[collab] Client disconnected before first message");
+                return;
+            }
+        }
+        () = &mut auth_deadline => {
+            tracing::debug!("[collab] Auth timeout, proceeding as anonymous");
+        }
+    }
+
     // A doc_id of the form note:<hex> names a note session (#3819
     // slice 2): it resolves by the note's stable ID, never by
     // filename. Anything else is a filename — resolve to hash, then
     // load content, exactly as before.
     let note_session = parse_note_doc_id(&doc_id);
+    if let Some(note) = &note_session {
+        if !can_read_note_ws(
+            &collab,
+            *note,
+            identity_client_id.as_deref(),
+            unix_millis() / 1_000,
+        )
+        .await
+        {
+            // Unknown and unauthorized notes have the same wire outcome.
+            // In particular, this runs before note_head_content, blob reads,
+            // or get_or_create_for_note can hydrate or expose note bytes.
+            let _ = sender.send(Message::Close(None)).await;
+            return;
+        }
+    }
     let hash_str = if note_session.is_some() {
         None
     } else {
@@ -1853,74 +1953,6 @@ async fn handle_collab_socket(
     );
 
     let mut rx = doc.broadcast.subscribe();
-
-    let (mut sender, mut receiver) = socket.split();
-
-    // =========================================================================
-    // First-message authentication
-    // =========================================================================
-    // Wait up to 5 seconds for the client to send an AUTH message as the first
-    // binary frame. If the first message is AUTH, verify the token and set the
-    // identity. If it's any other message type or the timeout expires, proceed
-    // as anonymous (the message is NOT dropped — it's processed normally below).
-    let mut identity_client_id: Option<String> = None;
-    let mut cached_display_name: Option<String> = None;
-    let mut name_watcher: Option<tokio::sync::watch::Receiver<Option<String>>> = None;
-    let mut buffered_msg: Option<CollabMessage> = None;
-
-    let auth_deadline = tokio::time::sleep(std::time::Duration::from_secs(5));
-    tokio::pin!(auth_deadline);
-
-    tokio::select! {
-        maybe_msg = receiver.next() => {
-            if let Some(Ok(ws_msg)) = maybe_msg {
-                if let Some(data) = extract_binary(&ws_msg)
-                    && let Some(decoded) = CollabMessage::decode(&data) {
-                        match decoded {
-                            CollabMessage::Auth { ref token } => {
-                                // Verify the token and get a refreshed one
-                                if let Some((fresh_token, identity)) = identity_store.verify_and_refresh(token).await {
-                                    let display_name = identity.name.clone().unwrap_or_else(|| short_id(&identity.client_id));
-                                    tracing::info!("[collab] Authenticated client: {} -> {:?}", identity.client_id, display_name);
-                                    name_watcher = identity_store.subscribe_name(&identity.client_id).await;
-
-                                    // Send AUTH_OK back to client with refreshed token
-                                    let auth_ok = CollabMessage::AuthOk {
-                                        client_id: identity.client_id.clone(),
-                                        name: Some(display_name.clone()),
-                                        token: Some(fresh_token),
-                                    };
-                                    if sender.send(Message::Binary(auth_ok.encode().into())).await.is_err() {
-                                        tracing::warn!("[collab] Client disconnected during auth response");
-                                        doc.client_disconnected().await;
-                                        return;
-                                    }
-
-                                    cached_display_name = Some(display_name);
-                                    identity_client_id = Some(identity.client_id);
-                                } else {
-                                    tracing::info!("[collab] Auth failed: invalid/expired token");
-                                    // Proceed as anonymous — no AUTH_OK sent
-                                }
-                            }
-                            other => {
-                                // Not an auth message — buffer it for normal processing
-                                tracing::debug!("[collab] First message is not AUTH, proceeding as anonymous");
-                                buffered_msg = Some(other);
-                            }
-                        }
-                    }
-            } else {
-                // Client disconnected before sending anything
-                tracing::warn!("[collab] Client disconnected before first message");
-                doc.client_disconnected().await;
-                return;
-            }
-        }
-        () = &mut auth_deadline => {
-            tracing::debug!("[collab] Auth timeout, proceeding as anonymous");
-        }
-    }
 
     // Send initial document state (binary MessagePack)
     let init_msg = CollabMessage::Init {
@@ -4161,6 +4193,39 @@ mod tests {
         (state, note)
     }
 
+    #[tokio::test]
+    async fn test_ws_note_read_gate_denies_anonymous_and_ungranted_clients() {
+        // Oracle: the note's explicit scoped policy admits only its owner
+        // or a principal granted Read; a public note remains readable.
+        let dir = tempfile::tempdir().unwrap();
+        let owner: AuthorKey = [7u8; 32];
+        let (collab, note) =
+            private_note_state(dir.path().join(".note-checkpoints.json"), owner, 62).await;
+        let client_id = "00112233445566778899aabbccddeeff";
+
+        assert!(!can_read_note_ws(&collab, note, None, GRANT_NOW).await);
+        assert!(!can_read_note_ws(&collab, note, Some(client_id), GRANT_NOW).await);
+
+        let reader = note_author_key_for_client(client_id);
+        collab
+            .grant_note_access(owner, note_read_grant("ws-reader", owner, reader, note))
+            .await
+            .unwrap();
+        assert!(can_read_note_ws(&collab, note, Some(client_id), GRANT_NOW).await);
+        assert!(!can_read_note_ws(&collab, Hash::from_bytes([99u8; 32]), Some(client_id), GRANT_NOW).await);
+
+        let public = CollabState::new();
+        let public_note = Hash::from_bytes([63u8; 32]);
+        public
+            .get_or_create_for_note(&public_note, "", Some(b"# Public"), Some("public.md"))
+            .await;
+        public
+            .publish_note_checkpoint(&note_session_key(&public_note), owner)
+            .await
+            .unwrap();
+        assert!(can_read_note_ws(&public, public_note, None, GRANT_NOW).await);
+    }
+
     fn note_read_grant(name: &str, issuer: AuthorKey, reader: AuthorKey, note: Hash) -> Grant {
         use id_grants::{Delegation, Duration, Operation, Subject};
         Grant {
@@ -4754,6 +4819,7 @@ mod tests {
         loop {
             let message = next_collab_message(client).await;
             let matched = match (want, &message) {
+                ("auth_ok", CollabMessage::AuthOk { .. }) => true,
                 ("init", CollabMessage::Init { .. }) => true,
                 ("update", CollabMessage::Update { .. }) => true,
                 ("ack", CollabMessage::Ack { .. }) => true,
@@ -4765,6 +4831,128 @@ mod tests {
                 return message;
             }
         }
+    }
+
+    #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_scoped_note_websocket_denies_before_init_and_allows_granted_reader() {
+        use axum::Router;
+        use futures::SinkExt;
+        use iroh::endpoint::{Endpoint, RelayMode, presets};
+        use iroh_blobs::{api::Store, store::mem::MemStore};
+        use iroh_docs::protocol::Docs;
+        use iroh_gossip::net::Gossip;
+        use tokio_tungstenite::tungstenite::Message as ClientMessage;
+
+        // Oracle: a scoped note closes for an authenticated ungranted
+        // principal and an unknown note with the same wire outcome, before
+        // any Init/Update content is sent. An explicit Read grant admits
+        // that same principal and exposes the note body.
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: Store = MemStore::new().into();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::memory()
+            .spawn(endpoint.clone(), store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tags = Arc::new(
+            id_store::tags::TagStore::init_in(&docs, "collab-note-read-gate-test", dir.path().join("meta"))
+                .await
+                .unwrap(),
+        );
+        let mut state = crate::AppState::new(
+            store,
+            None,
+            "collab-note-read-gate-test".to_owned(),
+            tags,
+            [8; 32],
+            dir.path().join(".identity.redb"),
+        )
+        .await
+        .unwrap();
+        let owner: AuthorKey = [7u8; 32];
+        let (collab, note) =
+            private_note_state(dir.path().join(".note-checkpoints.json"), owner, 64).await;
+        state.collab = Arc::new(collab);
+        let (token, identity) = state.identity.register(Some("reader".to_owned())).await.unwrap();
+        let reader = note_author_key_for_client(&identity.client_id);
+        let app = Router::new()
+            .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let url = format!("ws://{addr}/ws/collab/{}", note_session_key(&note));
+
+        let (mut ungranted, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        ungranted
+            .send(ClientMessage::Binary(
+                CollabMessage::Auth { token: token.clone() }.encode().into(),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(wait_for_message(&mut ungranted, "auth_ok").await, CollabMessage::AuthOk { .. }));
+        let denied = tokio::time::timeout(std::time::Duration::from_secs(5), ungranted.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(denied, ClientMessage::Close(_)));
+        assert_eq!(
+            state
+                .collab
+                .get_or_create_for_note(&note, "", None, Some("g.md"))
+                .await
+                .client_count
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a denied socket must not become a hydrated collaborator",
+        );
+
+        let unknown_url = format!(
+            "ws://{addr}/ws/collab/{}",
+            note_session_key(&Hash::from_bytes([65u8; 32]))
+        );
+        let (mut unknown, _) = tokio_tungstenite::connect_async(&unknown_url).await.unwrap();
+        unknown
+            .send(ClientMessage::Binary(
+                CollabMessage::Auth { token: token.clone() }.encode().into(),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(wait_for_message(&mut unknown, "auth_ok").await, CollabMessage::AuthOk { .. }));
+        let unknown_outcome = tokio::time::timeout(std::time::Duration::from_secs(5), unknown.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(matches!(unknown_outcome, ClientMessage::Close(_)));
+
+        state
+            .collab
+            .grant_note_access(owner, note_read_grant("ws-reader", owner, reader, note))
+            .await
+            .unwrap();
+        let (mut granted, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        granted
+            .send(ClientMessage::Binary(
+                CollabMessage::Auth { token }.encode().into(),
+            ))
+            .await
+            .unwrap();
+        assert!(matches!(wait_for_message(&mut granted, "auth_ok").await, CollabMessage::AuthOk { .. }));
+        let CollabMessage::Init { doc, .. } = wait_for_message(&mut granted, "init").await else {
+            panic!("granted reader must receive the initialized note");
+        };
+        assert!(serde_json::to_string(&doc).unwrap().contains("Private"));
+        server.abort();
     }
 
     #[allow(clippy::unwrap_used, clippy::panic)]
