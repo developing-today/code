@@ -401,6 +401,52 @@ class TestFleetBootstrap(unittest.TestCase):
         self.assertIn("Phases", res.stdout)
         self.assertNotIn("DECOY-MUSE-BOOTSTRAP-RAN", res.stdout + res.stderr)
 
+    def test_empty_mktemp_fails_closed_before_download(self):
+        # #24216: mktemp exiting 0 with empty output must die naming
+        # mktemp, before any download or binary install.
+        shim = self.tmp / "emptybin"
+        shim.mkdir()
+        mktemp = shim / "mktemp"
+        mktemp.write_text("#!/bin/sh\nexit 0\n")
+        mktemp.chmod(0o755)
+        server, handler, url = serve_bytes(self.payload)
+        try:
+            res = self.run_script(
+                BOOTSTRAP_LINUX,
+                [
+                    "--bin-dir",
+                    str(self.bin_dir),
+                    "--fleet-url",
+                    url,
+                    "--fleet-sha256",
+                    self.sha256,
+                ],
+                extra_env={"PATH": f"{shim}:{os.environ['PATH']}"},
+            )
+            self.assertEqual(res.returncode, 1, (res.stdout, res.stderr))
+            self.assertIn("mktemp failed to create download temp file", res.stderr)
+            self.assertFalse((self.bin_dir / "fleet").exists())
+            self.assertEqual(handler.requests_count, 0)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_muse_bootstrap_mktemp_sites_fail_closed(self):
+        # #24216: every muse bootstrap mktemp site guards empty output
+        # with a named die before the derived path is used.
+        text = MUSE_BOOTSTRAP.read_text()
+        for guard in (
+            'tmp=$(mktemp) || tmp=""',
+            'die "mktemp failed to create download temp file for $url"',
+            'temporary=$(mktemp) || temporary=""',
+            'die "tools: mktemp failed to create pinned-binaries table temp file"',
+            'rlog=$(mktemp) || rlog=""',
+            'die "restore: mktemp failed to create restic log temp file"',
+            'keyfile=$(mktemp) || keyfile=""',
+            'die "tailnet: mktemp failed to create auth-key temp file"',
+        ):
+            self.assertIn(guard, text)
+
     def test_muse_seat_delegates_to_muse_bootstrap_help(self):
         self.assertTrue(MUSE_BOOTSTRAP.is_file())
         res = self.run_script(BOOTSTRAP, ["--seat", "muse", "--help"])
