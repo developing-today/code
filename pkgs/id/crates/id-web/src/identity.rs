@@ -883,11 +883,14 @@ impl IdentityDb {
 /// The signing key for tokens, and the AES-256-GCM key for records, both derived from the secret
 /// key with HKDF-SHA256.
 fn derive_keys(secret_key: &[u8; 32]) -> anyhow::Result<(SigningKey, [u8; 32])> {
+    // hkdf-audit: legacy=constructor paired with the two purpose-specific structured info labels below
     let hk = Hkdf::<Sha256>::new(None, secret_key);
     let mut signing_bytes = [0u8; 32];
+    // hkdf-audit: info=id-identity-signing
     hk.expand(b"id-identity-signing", &mut signing_bytes)
         .map_err(|_e| anyhow::anyhow!("HKDF expand failed for signing key"))?;
     let mut enc_bytes = [0u8; 32];
+    // hkdf-audit: info=id-identity-encryption
     hk.expand(b"id-identity-encryption", &mut enc_bytes)
         .map_err(|_e| anyhow::anyhow!("HKDF expand failed for encryption key"))?;
     Ok((SigningKey::from_bytes(&signing_bytes), enc_bytes))
