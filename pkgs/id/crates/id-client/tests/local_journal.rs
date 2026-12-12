@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use id_client::journal::{ClientJournal, SyncState};
+use id_client::journal::{ClientJournal, JournalRoute, SyncState};
 use id_events::event_store::sync::ALPN;
 use id_events::event_sync::{EventSyncProtocol, open_gate};
 use id_events::local_events::LocalEvents;
@@ -280,4 +280,174 @@ async fn test_a_reopen_forgets_confirmations() {
     router.shutdown().await.unwrap();
     client.close().await;
     server.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_handoff_confirms_only_the_destination_that_holds_each_save() {
+    // Oracle: the two independent stores must contain the original IDs.
+    // A clean session on either side cannot clear work for the other.
+    let client_dir = tempfile::tempdir().unwrap();
+    let server_dir = tempfile::tempdir().unwrap();
+    let peer_dir = tempfile::tempdir().unwrap();
+    let journal = ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[1; 32])).unwrap();
+    let server_store = world(server_dir.path());
+    let peer_store = Arc::new(Mutex::new(
+        LocalEvents::open(peer_dir.path(), SigningKey::from_bytes(&[8; 32])).unwrap(),
+    ));
+    let server = endpoint().await;
+    let peer = endpoint().await;
+    let server_router = Router::builder(server.clone())
+        .accept(ALPN, EventSyncProtocol::new(server_store.clone()))
+        .spawn();
+    let peer_router = Router::builder(peer.clone())
+        .accept(ALPN, EventSyncProtocol::new(peer_store.clone()))
+        .spawn();
+    let client = endpoint().await;
+    let first = journal.save("text/plain", b"server leg").await.unwrap();
+    let primary = JournalRoute::Primary(loopback(&server));
+    let direct = JournalRoute::Peer(loopback(&peer));
+    let start = journal
+        .reconnect_via(&client, primary.clone(), &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(start.sync.clean && !start.fell_back);
+    assert_eq!(start.destination, server.id());
+    wait_until_held(&server_store, first).await;
+    assert_eq!(
+        journal.unsynchronized_for(peer.id()).await.unwrap(),
+        [first]
+    );
+
+    let next = journal.save("text/plain", b"offline edit").await.unwrap();
+    let theirs = peer_store
+        .lock()
+        .await
+        .publish("text/plain", b"peer edit", &[])
+        .unwrap()
+        .id;
+    // A fresh dialer cannot use a cached path to the server. Point its
+    // primary address at a bound, silent UDP socket on the loopback network.
+    let sink = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let stalled = EndpointAddr::from_parts(
+        server.id(),
+        [iroh::TransportAddr::Ip(sink.local_addr().unwrap())],
+    );
+    let offline = endpoint().await;
+    let fallback = JournalRoute::PreferPrimary {
+        primary: stalled,
+        peer: loopback(&peer),
+        dial_budget: Duration::from_millis(150),
+    };
+    let moved = journal
+        .reconnect_via(&offline, fallback, &open_gate(), 1)
+        .await
+        .unwrap();
+    assert!(moved.fell_back && !moved.sync.clean);
+    assert_eq!(moved.destination, peer.id());
+    assert_eq!(
+        journal.unsynchronized_for(peer.id()).await.unwrap(),
+        [first, next]
+    );
+    let settled = journal
+        .reconnect_via(&offline, direct, &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(settled.sync.clean && !settled.fell_back);
+    assert!(journal.holds(theirs).await);
+    wait_until_held(&peer_store, first).await;
+    wait_until_held(&peer_store, next).await;
+    assert!(server_store.lock().await.history(next).is_err());
+    assert!(
+        journal
+            .unsynchronized_for(peer.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        journal.unsynchronized_for(server.id()).await.unwrap(),
+        [next]
+    );
+    assert!(journal.unsynchronized().await.unwrap().is_empty());
+
+    let recovered = JournalRoute::PreferPrimary {
+        primary: loopback(&server),
+        peer: loopback(&peer),
+        dial_budget: Duration::from_secs(10),
+    };
+    let back = journal
+        .reconnect_via(&client, recovered, &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(back.sync.clean && !back.fell_back);
+    assert_eq!(back.destination, server.id());
+    wait_until_held(&server_store, next).await;
+    wait_until_held(&server_store, theirs).await;
+    assert!(
+        journal
+            .unsynchronized_for(server.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let repeat = journal
+        .reconnect_via(&client, primary, &open_gate(), 1)
+        .await
+        .unwrap();
+    assert!(repeat.sync.clean);
+    assert_eq!((repeat.sync.sent, repeat.sync.received), (0, 0));
+
+    server_router.shutdown().await.unwrap();
+    peer_router.shutdown().await.unwrap();
+    offline.close().await;
+    client.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
+    use id_events::event_sync::gate;
+    use id_events::pull_policy::PullPolicy;
+    let client_dir = tempfile::tempdir().unwrap();
+    let server_dir = tempfile::tempdir().unwrap();
+    let peer_dir = tempfile::tempdir().unwrap();
+    let journal = ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[1; 32])).unwrap();
+    let server = endpoint().await;
+    let peer = endpoint().await;
+    let client = endpoint().await;
+    let peer_store = world(peer_dir.path());
+    let server_router = Router::builder(server.clone())
+        .accept(
+            ALPN,
+            EventSyncProtocol::with_gate(world(server_dir.path()), gate(PullPolicy::Members)),
+        )
+        .spawn();
+    let peer_router = Router::builder(peer.clone())
+        .accept(ALPN, EventSyncProtocol::new(peer_store.clone()))
+        .spawn();
+    let route = JournalRoute::PreferPrimary {
+        primary: loopback(&server),
+        peer: loopback(&peer),
+        dial_budget: Duration::from_secs(10),
+    };
+    let id = journal.save("text/plain", b"do not replay").await.unwrap();
+    let idle = journal
+        .reconnect_via(&client, route.clone(), &open_gate(), 0)
+        .await
+        .unwrap();
+    assert_eq!(idle.sync.sessions, 0);
+    assert!(!idle.fell_back && !idle.sync.clean);
+    // Oracle: the server declines after the handshake. The second endpoint
+    // is reachable, but must receive nothing on a protocol refusal.
+    assert!(
+        journal
+            .reconnect_via(&client, route, &open_gate(), 10)
+            .await
+            .is_err()
+    );
+    assert!(peer_store.lock().await.history(id).is_err());
+    assert_eq!(journal.unsynchronized_for(server.id()).await.unwrap(), [id]);
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), [id]);
+    server_router.shutdown().await.unwrap();
+    peer_router.shutdown().await.unwrap();
+    client.close().await;
 }

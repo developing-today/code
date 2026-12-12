@@ -92,3 +92,50 @@ The shipped binary is itself a facade consumer: `pkgs/id/src/main.rs:10-13` impo
 The integration suite is the largest consumer: `use id::` occurs 1781 times under `pkgs/id/tests/`. One import block in `pkgs/id/tests/first_app_poc.rs:33-45` spans three crates entirely through facade paths — `id-store` (`chain`, `documents`, `tag_claims`), `id-events` (`event_store`, `idset`), and `id-core` (`waiting`).
 
 Direct crate paths are also in use where the facade does not re-export a crate. `pkgs/id/src/currency/gateway_poc.rs:120-125` imports `id_currency_registry::{AccountCluster, AccountKind, AccountSpec, ClusterError, CreateOutcome, Factory, FactoryError, InMemoryStore, Registry, RegistryError, Store, SupplyPolicy}` directly, because the facade exposes nothing from `id-currency-registry` at `id::` paths. The three config test files under `pkgs/id/tests/` (`config_invariants.rs`, `config_precedence.rs`, `config_downgrade.rs`) consume `id_config::` directly for the same reason.
+
+### Continue a journal with the server offline
+
+Run the [journal handoff demo](../../crates/id-client/examples/journal_handoff.rs)
+from the repository root with a native Rust toolchain and loopback UDP available.
+
+~~~sh
+cd pkgs/id
+cargo run --locked -p id-client --example journal_handoff
+~~~
+
+The demo starts three temporary journals. It saves a note to the server,
+interrupts the primary path for two seconds, exchanges a second note and
+a reply directly with the peer, then checks both original IDs on the
+restored server. The final sync must transfer zero events. There is no
+account setup or public relay.
+
+A native shell can keep one `ClientJournal` open while changing its sync
+destination. Call `reconnect_via` with `JournalRoute::Primary` for a server
+or `JournalRoute::Peer` for a specifically chosen replica. For an automatic
+transition, use `JournalRoute::PreferPrimary` with both addresses and a
+short positive dial budget below the ordinary connection deadline. The next
+call tries the primary again. No process restart or second local database is
+needed. The caller schedules reconnects and decides which replicas may receive
+the entire journal.
+
+Both destinations speak the native `/id-range-sync/1` protocol. The client
+only changes destinations when the first primary dial runs out of time,
+before any exchange. A successful connection is reused. An explicit refusal,
+a protocol error or a session that moved data never triggers a fallback.
+After a failure the caller can select an authorized endpoint explicitly.
+A zero session budget makes no network request.
+
+Display the endpoint from the returned report. Use
+`unsynchronized_for(primary.id)` to report local work awaiting the server.
+A clean session with the peer confirms delivery there only. The older
+`unsynchronized()` still reports work unconfirmed by *any* destination.
+Confirmation records cover the last eight distinct clean destinations and
+are forgotten on restart or eviction, so the UI may report work pending
+until another clean exchange. They describe a past sync, not current
+availability. Replication does not grant world authority, move a live
+simulation or transfer browser or Worker sessions.
+
+The [loopback test](../../crates/id-client/tests/local_journal.rs) uses real
+Iroh endpoints with relay disabled. It compares saved IDs at each destination,
+forces a primary dial timeout, then resumes with the server and checks that a
+repeat sends no duplicate data.
