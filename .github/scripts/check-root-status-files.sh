@@ -62,7 +62,14 @@ fi
 # Capture the listing with find's exit status checked: inside a
 # process substitution a failed find (unreadable root) is invisible
 # and the guard would pass having checked zero files (#23670).
-listing="$(mktemp)"
+# Guard the mktemp result before use (#24242): an empty result
+# would make the redirect below fail as a misleading "cannot list
+# root", and a nonzero mktemp exit would die unnamed under set -e.
+listing="$(mktemp)" || listing=""
+if [[ -z $listing || ! -f $listing ]]; then
+  echo "check-root-status-files: mktemp failed" >&2
+  exit 1
+fi
 trap 'rm -f "$listing"' EXIT
 # Every entry type counts (#23801): restricting the scan to regular
 # files/symlinks let the banned names evade the guard as a directory
