@@ -92,6 +92,37 @@ Copy the handoff ID into **Review handoff** in Atlas Notes on the same service a
 
 Run `python3 verify_study.py` for the store checks. The complete `verify_hosts.sh` includes the cross-host Playwright scenario. After building the two Study Cards hosts, `node verify_study_hosts.mjs` exercises real deck export and import at the supported limits.
 
+## Bring one date into Meeting Planner
+
+In a local notebook, write a note such as `Orchard walk on 2028-02-29 or 2028-03-02`.
+Search for `orchard`, open the revision and choose one date. The picker appears
+only for standalone dates in YYYY-MM-DD format. Repeated dates appear once.
+Choose **Preview date**, then **Download date for Meeting Planner** or
+**Cancel date preview**. The terminal offers the same workflow after a search.
+
+```text
+search orchard
+open 1
+date 1 2028-02-29
+save-date meeting-date.json
+```
+
+Use `cancel-date` to discard a preview. Saving requires a new filename.
+In a source checkout, run the following from the repository root with the
+downloaded file's path before the five-minute preview expires.
+
+```sh
+python3 pkgs/id/apps/meeting-planner/planner.py review --selection-file meeting-date.json --date-destinations both
+python3 pkgs/id/apps/meeting-planner/planner.py draft --selection-file meeting-date.json --date-destinations both --recipient meeting-planner-utc
+```
+
+Atlas reopens the revision with current access at preview and export. Each
+session holds one preview in memory, with a service limit of 128. A replacement
+note, revoked grant or service restart invalidates pending reviews. The portable
+v1 file contains the selected date, format, action and expiration. The original
+note, identifiers and session stay in Atlas. Opening a draft is a separate
+decision. A copied file remains readable after expiry or revocation.
+
 ## Export one revision
 
 After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.
@@ -119,6 +150,11 @@ The default launches the local ID session/grant helper when it is installed besi
 The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. The [local authoring scenario](https://github.com/developing-today/code/issues/21887) uses these demo sessions. Production sign-in remains outside its scope.
 
 ## Verification
+
+From this app directory run `python3 -B verify_date.py -v` and, with
+`playwright-core` and matching browsers installed, `node verify_date_browser.mjs`.
+These tests use synthetic grants and search results with the actual Atlas Notes
+HTTP service, terminal, web interface and Meeting Planner draft importer.
 
 Run from the repo root with absolute executable paths. The policy oracle starts the real launcher, checks exact text access and links, rejects a forged receipt, changes reader policy, and proves that opening the previous hit fails.
 
