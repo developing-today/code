@@ -19,8 +19,9 @@ fn bind_guard_constants_and_backoff_cap() {
 }
 
 #[test]
-fn retryable_bind_classifies_addr_in_use_vs_permission_denied() {
-    assert!(is_retryable_bind(&Error::from(ErrorKind::AddrInUse)));
+fn retryable_bind_classifies_missing_address_vs_other_errors() {
+    assert!(is_retryable_bind(&Error::from(ErrorKind::AddrNotAvailable)));
+    assert!(!is_retryable_bind(&Error::from(ErrorKind::AddrInUse)));
     assert!(!is_retryable_bind(&Error::from(
         ErrorKind::PermissionDenied
     )));
