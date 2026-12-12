@@ -105,6 +105,7 @@ test('concurrent adds use isolated refs when a remote base moves during fetch', 
   const raceDir = path.join(dir, 'race');
   fs.mkdirSync(shimDir);
   fs.mkdirSync(raceDir);
+  fs.symlinkSync(process.execPath, path.join(shimDir, 'node'));
   const shim = path.join(shimDir, 'git');
   fs.writeFileSync(shim, `#!/usr/bin/env node
 const fs = require('node:fs');
