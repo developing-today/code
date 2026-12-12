@@ -448,7 +448,9 @@ lineControls.addEventListener("submit", (event) => {
 const originalKeys = Array.from(keypadEl.childNodes);
 async function selectApp(appMeta) {
   const game = midway.get(appMeta.id);
-  keypadEl.replaceChildren(...(game ? game.keys.map(([key,label])=>{
+  // The development host is single-step. The public player schedules CPU turns.
+  const pad = game?.playhouse && game.mode!=="Solo" ? [...game.keys,["c","CPU move"]] : game?.keys;
+  keypadEl.replaceChildren(...(game ? pad.map(([key,label])=>{
     const btn = document.createElement("button");
     btn.className = "btn btn-sm";
     btn.type = "button";

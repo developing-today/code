@@ -14,6 +14,15 @@ const bends = Array.from({length:32}, (_, i) =>
 ).join("");
 import { midway } from "../web/midway.mjs";
 const routes = [
+  ["burrow-bell","d".repeat(10)+"s".repeat(8)+"a".repeat(10)+"w".repeat(8),"won",{p1:441}],
+  ["volt-vault","ddwdddddxdddwddddd"+"dddwddddxddwdddddd"+"dwddddddxdddwddddd","won",{p1:776}],
+  ["comet-rally","awxdwxdwxawxawxdwx","won",{p1:730}],
+  ["quarry-four","uuu"+"xdxddxdddx".repeat(3)+"x","p1",{p1:136,p2:3,p3:3,p4:3,turns:13}],
+  ["citadel-race","uuu"+[1,0,0,0,0,0,2,0,0,0,2,0,2,3,0,0,0,0].map(k=>"d".repeat(k)+"x").join(""),"p1",{p1:59,p2:8,p3:0,p4:8,turns:18}],
+  // The guest picks legal practice moves for humans, explicit c steps
+  // for the three rivals. Check bounded termination on every host.
+  ...["compass-flip","euchre-table","harbor-auction","coral-casino","summit-bluff"]
+    .map(id=>[id,"?".repeat(640),null,{humans:1,difficulty:2}]),
   ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
   ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
   ["lantern-boxes","xxxdxxxxxxxxx","B",{"turns":12,"a_score":0,"b_score":4}],
@@ -73,7 +82,12 @@ async function verify([id, tape, expected, fields]) {
   assert.equal(web.records().app_result.app_id,id);
   assert.equal(web.view(),world.view());
   const lines = [];
-  for (const key of tape) {
+  for (let key of tape) {
+    if (key==="?") {
+      const r=web.records();
+      if (r.app_result.outcome!=="in_progress") break;
+      key=r.cpu?"c":"b";
+    }
     if (key === ".") {
       const [interval] = parseTickIntervals(web.wants());
       assert.ok(interval, id+" must have an active clock");
@@ -99,7 +113,26 @@ async function verify([id, tape, expected, fields]) {
     }
   }
   const result = web.records();
-  assert.equal(result.app_result.outcome,expected,id+" "+web.recordsRaw());
+  if (expected===null) {
+    assert.match(result.app_result.outcome,/^(p[1-4]|draw)$/,id+" "+web.recordsRaw());
+    assert.equal(result.cpu,false);
+    const points=[result.p1,result.p2,result.p3,result.p4];
+    assert.ok(points.every(n=>Number.isSafeInteger(n) && n>=0));
+    if (id==="compass-flip") assert.equal(points.reduce((a,b)=>a+b),16+result.turns);
+    if (id==="euchre-table") {
+      assert.equal(points[0],points[2]);
+      assert.equal(points[1],points[3]);
+      assert.ok(Math.max(...points)>=10);
+    }
+    if (result.app_result.outcome!=="draw") assert.equal(result[result.app_result.outcome],Math.max(...points),id);
+  } else assert.equal(result.app_result.outcome,expected,id+" "+web.recordsRaw());
+  if (midway.get(id).playhouse) {
+    assert.equal(web.layout(360,820),web.view());
+    assert.deepEqual(web.wants().subscribe,[]);
+    const final=web.snapshot();
+    web.update(1,"x");
+    assert.equal(web.snapshot(),final);
+  }
   for (const [k,v] of Object.entries(fields)) assert.equal(result[k],v,id+" "+k);
   assert.deepEqual(world.records(),result);
   world.restore(web.snapshot());

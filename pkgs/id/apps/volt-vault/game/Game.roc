@@ -208,3 +208,42 @@ tower_one : Model
 tower_one = play(init(0), "ddwdddddxdddwddddd")
 tower_two : Model
 tower_two = play(tower_one, "dddwddddxddwdddddd")
+finish : Model
+finish = play(tower_two, "dwddddddxdddwddddd")
+expect tower_one.stage == 2 and tower_one.bank == 200 and tower_one.turns == 18 and tower_one.pulse
+expect tower_two.stage == 3 and tower_two.bank == 400 and tower_two.turns == 36
+expect finish.turns == 54 and finish.lives == 3 and finish.phase == "won" and score(finish) == 776
+expect play(init(0), "ddw").frame == 1 and play(init(0), "ddww") == play(init(0), "ddw")
+expect play(init(0), "ddwd").prism and play(init(0), "ddwddd").x == 6
+expect play(init(0), "ddwdddaw").left and play(init(0), "ddwdddaw").x == 4
+expect play(init(0), "ddd").lives == 2 and play(init(0), "ddd").x == 0
+expect play(init(0), "ddddddddd").phase == "lost"
+expect play(init(0), "xx") == play(init(0), "x")
+expect play(init(0), "xss").stun == 0 and !play(init(0), "xss").pulse
+expect play(init(0), "vddwdddddd").lives == 2
+expect play(init(0), "vddwdddddd").prism == Bool.False
+expect play(init(0), "vddwdddddxdd").lives == 3
+expect sentry(play(init(0), "vv"), 2) == 4 and sentry(play(init(0), "v"), 2) == 2
+expect play(init(0), "dv") == play(init(0), "d")
+expect restore(snapshot(tower_two)) == tower_two
+expect {
+    out = List.fold(List.repeat("s", 100), init(1), |m, key| update(m, 1, key))
+    out.phase == "lost" and out.lives == 3 and restore(snapshot(out)) == out
+}
+expect tile(init(0), 3, 0) == "~" and tile(init(0), 4, 4) == "*" and tile(init(0), 13, 4) == "+"
+
+# Oracles: UI and records reflect the same state, the difficulty ring
+# has three entries, and the snapshot is a canonical replay.
+expect level(init(0)) == "Normal" and level(play(init(0), "v")) == "Hard" and level(play(init(0), "vv")) == "Easy"
+expect play(init(0), "vvv?") == init(0)
+expect update(init(0), 0, "tick") == init(0)
+expect update(finish, 1, "reset") == init(0)
+expect play(finish, "vwasdx") == finish
+expect restore(snapshot(finish)) == finish and restore(snapshot(play(init(5), "vv"))) == play(init(5), "vv")
+expect restore("${snapshot(finish)}x") == init(0)
+expect restore("VV104") == init(0) and restore("VV152?") == init(0)
+expect restore("VV102vv") == init(0) and restore("bad") == init(0)
+expect layout(finish, 40, 20) == view(finish) and Str.contains(view(finish), "WIN")
+expect Str.contains(wants(init(0)), "\"subscribe\":[]")
+expect Str.contains(records(finish), "\"outcome\":\"won\"") and Str.contains(records(finish), "\"p1\":${score(finish).to_str()}")
+expect Str.contains(records(play(init(0), "v")), "\"difficulty\":3")

@@ -414,3 +414,17 @@ expect {
     and update(last, 1, "x") == last and update(last, 1, "reset") == start
     and Str.contains(view(last), "another match") and Str.contains(records(last), last.outcome)
 }
+
+# A runs the center file. B and D split the northern pawns,
+# removing C from the rotation. B clears the goal on turn 16.
+expect {
+    m = init(0)
+    hot = { ..m, humans: 4 }
+    before = List.fold([1,0,0,0,0,0,2,0,0], hot, commit)
+    capture = commit(before, 0)
+    won = List.fold([2,0,2,3,0,0,0,0], capture, commit)
+    score(before, 3) == 1 and score(capture, 3) == 0 and capture.seat == 4
+    and won.outcome == "p1" and List.len(won.turns) == 18
+    and score(won, 1) == 59 and score(won, 2) == 8 and score(won, 4) == 8
+    and restore(snapshot(won)) == won
+}
