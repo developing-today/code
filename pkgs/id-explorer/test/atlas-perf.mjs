@@ -136,7 +136,7 @@ async function measure({id,commands,outcome,fields}) {
   const stats={id,steps:events.length,rounds,samples:values.length,median_ms:p(values,.5),p95_ms:p(values,.95),
     wasm_bytes:bytes.length,linear_bytes:guest.ex.memory.buffer.byteLength,save,max_save_bytes:saveBytes};
   console.log("Atlas game",JSON.stringify(stats));
-  if (midway.has(id)) assert.equal(save,"ok","required Midway checkpoint");
+  assert.equal(save,"ok",id+" checkpoint must restore the same view and continuation");
   return {stats,values};
 }
 const runs=[],failed=[];

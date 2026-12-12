@@ -30,9 +30,13 @@ test("oracle: three distinct flower stages can be painted in a store preview wit
   const scenes = [];
   for (let frame = 0; frame < 3; frame++) {
     const colors = new Set(), noop = () => {};
-    let pixels = 0;
+    let pixels = 0, cursors = 0;
     const context = {
       save:noop, restore:noop, scale:noop, rotate:noop, translate:noop,
+      strokeRect(x,y,w,h) {
+        assert.ok(x>=0 && y>=0 && w>0 && h>0 && x+w<=240 && y+h<=144);
+        cursors++;
+      },
       fillRect(x,y,w,h) {
         assert.ok([x,y,w,h].every(Number.isFinite));
         colors.add(this.fillStyle);
@@ -40,6 +44,7 @@ test("oracle: three distinct flower stages can be painted in a store preview wit
       },
     };
     gardenPreview({width:240,height:144,getContext:()=>context},frame);
+    assert.equal(cursors,1);
     assert.ok(colors.size > 20);
     scenes.push(pixels);
   }
