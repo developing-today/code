@@ -304,6 +304,11 @@ AGG_SRC="$TMP/aggregator-src"
 AGG_HOME="$TMP/aggregator-home"
 AGG_EXPECTED_SRC="$AGG_HOME/git/code/pm-stack/aggregator"
 mkdir -p "$AGG_SRC" "$AGG_HOME/secrets" "$AGG_HOME/git/code/pm-stack/systemd"
+# install.sh reads the D1 gateway manifest from the checkout copy to render
+# the fleet-platform database ID (Dec 2 D1 flip); the minimal copy must
+# carry it, or the install smoke fails closed before rendering anything.
+mkdir -p "$AGG_HOME/git/code/pkgs/d1-gateway/worker"
+cp "$PM_STACK_DIR/../pkgs/d1-gateway/worker/wrangler.jsonc" "$AGG_HOME/git/code/pkgs/d1-gateway/worker/wrangler.jsonc"
 cp "$AGG_INSTALL" "$AGG_SRC/install.sh"
 printf '%s\n' '{"name":"smoke-aggregator","version":"1.0.0"}' >"$AGG_SRC/package.json"
 printf '%s\n' 'fake lockfile' >"$AGG_SRC/bun.lock"
