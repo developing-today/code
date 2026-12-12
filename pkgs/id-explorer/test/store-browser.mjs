@@ -315,7 +315,19 @@ async function exercise(browser, width) {
     await page.locator("#cards button").filter({ hasText: "Bill Split" }).first().click();
     await page.locator("#title").filter({ hasText: "Bill Split" }).waitFor();
     await command("ping", "#launch");
-    await page.frameLocator("iframe#session").locator("#result").getByText("2 people pay $16.72").waitFor();
+    const billApp = page.frameLocator("iframe#session");
+    await billApp.locator("#result").getByText("2 people pay $16.72").waitFor();
+    // Oracle: a real edit and calculation inside the catalog-launched app
+    // produces the same visible result as the standalone starter check.
+    await billApp.locator("[name=bill]").fill("10");
+    await billApp.locator("#bill-split .primary").click();
+    await billApp.locator("#result").getByText("Total: $11.80").waitFor();
+    await command("leave", "#stop");
+    await page.locator("iframe#session").waitFor({ state: "hidden" });
+    await page.locator("#title").filter({ hasText: "Bill Split" }).waitFor();
+    await command("ping", "#launch");
+    const relaunchedBill = page.frameLocator("iframe#session");
+    await relaunchedBill.locator("#result").getByText("2 people pay $16.72").waitFor();
     await command("leave", "#stop");
     await page.locator("iframe#session").waitFor({ state: "hidden" });
     const bill = (await read()).listings.find(item => item.id === "bill-split");
