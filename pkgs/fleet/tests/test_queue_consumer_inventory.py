@@ -20,7 +20,7 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         # totals reconcile to 761, but all rows are excluded because the
         # execution ledger is absent or the task is cancelled/failed.
         self.assertIn("## D1 lane-share live readback (2026-12-12)", REPORT)
-        self.assertIn("`fleet queue lane-share --from 2026-12-05 --through 2026-12-11`", REPORT)
+        self.assertIn("fleet queue lane-share --from 2026-12-05 --through 2026-12-11", REPORT)
         self.assertIn("761 terminal tasks", REPORT)
         self.assertIn("0 OpenCode, 0 direct, 761 excluded", REPORT)
         self.assertIn("673 unrecorded, 76 cancelled, and 12 failed", REPORT)
