@@ -202,4 +202,17 @@ expect_invalid "option-like schedule" "option-like schedule '--help'"
 run_resolver $'0 1 * * *\n0 13 * * *' ""
 expect_invalid "newline schedule" "schedule must be a single line"
 
+
+# Non-ASCII/control schedule (#24023): NBSP/BOM/ZWSP-bearing known
+# slots reject atomically instead of missing their mapping and
+# widening to all tasks; unknown ASCII keeps the fallback above.
+run_resolver "$(printf '0\xc2\xa01 * * *')" ""
+expect_invalid "NBSP schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '\xef\xbb\xbf0 1 * * *')" ""
+expect_invalid "BOM schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '0\xe2\x80\x8b 1 * * *')" ""
+expect_invalid "ZWSP schedule" "schedule contains non-ASCII or control characters"
+run_resolver "$(printf '0 1 * * *\x7f')" ""
+expect_invalid "DEL schedule" "schedule contains non-ASCII or control characters"
+
 echo "resolve-pm-scheduled-tasks.test.sh: all contract tests passed"
