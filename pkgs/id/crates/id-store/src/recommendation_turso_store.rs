@@ -31,9 +31,11 @@
 
 use std::cell::RefCell;
 
-use crate::recommendation_store::{RecordBackend, StoreError, Versioned, pages_prefix, WINDOW_ROWS, SNAPSHOT_SPACE};
-use id_core::id_shape::DIGEST_BYTES;
+use crate::recommendation_store::{
+    RecordBackend, SNAPSHOT_SPACE, StoreError, Versioned, WINDOW_ROWS, pages_prefix,
+};
 use crate::turso::{Connection, PipelineTransport, SqlValue, Statement};
+use id_core::id_shape::DIGEST_BYTES;
 
 /// The schema statements, executed on open. Idempotent.
 const SCHEMA: &[&str] = &[
@@ -243,41 +245,67 @@ impl<T: PipelineTransport> RecordBackend for TursoRecordBackend<T> {
         if self.state != TransactionState::Active {
             return self.transaction(|backend| backend.delete(key, expected));
         }
-        let generation=i64::try_from(expected).map_err(|_|StoreError::Stale)?;
-        let result=self.conn.borrow_mut().execute(&Statement::with_args(
-            "DELETE FROM recommendation_records WHERE key = ? AND generation = ?",
-            vec![arg_text(key),arg_int(generation)],
-        )).map_err(|_|unavailable())?;
+        let generation = i64::try_from(expected).map_err(|_| StoreError::Stale)?;
+        let result = self
+            .conn
+            .borrow_mut()
+            .execute(&Statement::with_args(
+                "DELETE FROM recommendation_records WHERE key = ? AND generation = ?",
+                vec![arg_text(key), arg_int(generation)],
+            ))
+            .map_err(|_| unavailable())?;
         match result.affected_rows {
-            1=>Ok(()),
-            0=>Err(StoreError::Stale),
-            _=>Err(StoreError::Corrupt("non-unique recommendation key")),
+            1 => Ok(()),
+            0 => Err(StoreError::Stale),
+            _ => Err(StoreError::Corrupt("non-unique recommendation key")),
         }
     }
 
-    fn remove_pages(&mut self,tenant:&str,digest:&[u8;DIGEST_BYTES])->Result<usize,StoreError>{
-        if self.state!=TransactionState::Active {return self.transaction(|backend|backend.remove_pages(tenant,digest));}
+    fn remove_pages(
+        &mut self,
+        tenant: &str,
+        digest: &[u8; DIGEST_BYTES],
+    ) -> Result<usize, StoreError> {
+        if self.state != TransactionState::Active {
+            return self.transaction(|backend| backend.remove_pages(tenant, digest));
+        }
         // The prefix ends in '/', and its fixed-width digest isolates siblings.
         // This runs inside the same transaction as the parent and hold checks.
-        let prefix=pages_prefix(tenant,digest);
-        let upper=crate::vfs_rows::prefix_successor(&prefix).ok_or(StoreError::Corrupt("page prefix"))?;
-        let result=self.conn.borrow_mut().execute(&Statement::with_args(
-            "DELETE FROM recommendation_records WHERE key >= ? AND key < ?",
-            vec![SqlValue::Text(prefix),SqlValue::Text(upper)]))
-            .map_err(|_|unavailable())?;
-        usize::try_from(result.affected_rows).map_err(|_|StoreError::Corrupt("page count"))
+        let prefix = pages_prefix(tenant, digest);
+        let upper =
+            crate::vfs_rows::prefix_successor(&prefix).ok_or(StoreError::Corrupt("page prefix"))?;
+        let result = self
+            .conn
+            .borrow_mut()
+            .execute(&Statement::with_args(
+                "DELETE FROM recommendation_records WHERE key >= ? AND key < ?",
+                vec![SqlValue::Text(prefix), SqlValue::Text(upper)],
+            ))
+            .map_err(|_| unavailable())?;
+        usize::try_from(result.affected_rows).map_err(|_| StoreError::Corrupt("page count"))
     }
 
-    fn retention_window(&self,prefix:&str,after:Option<&str>)->Result<Vec<(String,Versioned)>,StoreError>{
-        if self.state==TransactionState::Poisoned {return Err(unavailable());}
-        let upper=crate::vfs_rows::prefix_successor(prefix).ok_or(StoreError::Corrupt("retention prefix"))?;
-        if after.is_some_and(|key|!key.starts_with(prefix)){return Err(StoreError::Corrupt("retention cursor"));}
-        let op=if after.is_some(){">"}else{">="};
+    fn retention_window(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
+        if self.state == TransactionState::Poisoned {
+            return Err(unavailable());
+        }
+        let upper = crate::vfs_rows::prefix_successor(prefix)
+            .ok_or(StoreError::Corrupt("retention prefix"))?;
+        if after.is_some_and(|key| !key.starts_with(prefix)) {
+            return Err(StoreError::Corrupt("retention cursor"));
+        }
+        let op = if after.is_some() { ">" } else { ">=" };
         // All paths in the snapshot namespace use hex tenants. Preserve malformed
         // keys without a separator for the store's corruption check.
-        let parents=if prefix==SNAPSHOT_SPACE {
+        let parents = if prefix == SNAPSHOT_SPACE {
             "AND (key GLOB 'rec/v1/*/s/*' OR instr(substr(key,8),'/')=0)"
-        } else {""};
+        } else {
+            ""
+        };
         // Bound metadata first. Only join payloads for the selected keys. Leave
         // headroom below the 16 MiB pipeline limit for base64 and JSON escaping.
         // Try a large first row alone, so a transport refusal cannot look like EOF.
@@ -291,12 +319,24 @@ impl<T: PipelineTransport> RecordBackend for TursoRecordBackend<T> {
         )
         SELECT r.key,r.generation,r.bytes FROM budget b JOIN recommendation_records r ON r.key=b.key
         WHERE b.total <= 8388608 OR b.seq=1 ORDER BY b.key");
-        let result=self.conn.borrow_mut().execute(&Statement::with_args(&sql,vec![arg_text(after.unwrap_or(prefix)),SqlValue::Text(upper)]))
-            .map_err(|_|unavailable())?;
-        result.rows.iter().map(|row|{
-            let [SqlValue::Text(key),rest @ ..]=row.as_slice() else {return Err(StoreError::Corrupt("retention key"));};
-            Ok((key.clone(),decode_record(rest)?))
-        }).collect()
+        let result = self
+            .conn
+            .borrow_mut()
+            .execute(&Statement::with_args(
+                &sql,
+                vec![arg_text(after.unwrap_or(prefix)), SqlValue::Text(upper)],
+            ))
+            .map_err(|_| unavailable())?;
+        result
+            .rows
+            .iter()
+            .map(|row| {
+                let [SqlValue::Text(key), rest @ ..] = row.as_slice() else {
+                    return Err(StoreError::Corrupt("retention key"));
+                };
+                Ok((key.clone(), decode_record(rest)?))
+            })
+            .collect()
     }
 
     fn scan(&self, prefix: &str) -> Result<Vec<(String, Versioned)>, StoreError> {

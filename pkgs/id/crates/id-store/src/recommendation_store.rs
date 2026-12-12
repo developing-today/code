@@ -215,20 +215,38 @@ pub trait RecordBackend {
     ///
     /// # Errors
     /// Propagates backend errors without advancing the cursor.
-    fn retention_window(&self, prefix:&str, after: Option<&str>) -> Result<Vec<(String,Versioned)>,StoreError>{
-        Ok(self.scan(prefix)?.into_iter()
-            .filter(|(key,_)|after.is_none_or(|cursor|key.as_str()>cursor))
-            .filter(|(key,_)|prefix!=SNAPSHOT_SPACE || key[prefix.len()..].split_once('/').is_none_or(|(_,rest)| rest.starts_with("s/")))
-            .take(WINDOW_ROWS).collect())
+    fn retention_window(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
+        Ok(self
+            .scan(prefix)?
+            .into_iter()
+            .filter(|(key, _)| after.is_none_or(|cursor| key.as_str() > cursor))
+            .filter(|(key, _)| {
+                prefix != SNAPSHOT_SPACE
+                    || key[prefix.len()..]
+                        .split_once('/')
+                        .is_none_or(|(_, rest)| rest.starts_with("s/"))
+            })
+            .take(WINDOW_ROWS)
+            .collect())
     }
 
     /// Remove the pages of a verified parent inside the caller's transaction.
     ///
     /// # Errors
     /// Propagates scan and conditional deletion errors to the transaction.
-    fn remove_pages(&mut self, tenant:&str, digest:&[u8;DIGEST_BYTES])->Result<usize,StoreError>{
-        let pages=self.scan(&pages_prefix(tenant,digest))?;
-        for (key,stored) in &pages {self.delete(key,stored.generation)?;}
+    fn remove_pages(
+        &mut self,
+        tenant: &str,
+        digest: &[u8; DIGEST_BYTES],
+    ) -> Result<usize, StoreError> {
+        let pages = self.scan(&pages_prefix(tenant, digest))?;
+        for (key, stored) in &pages {
+            self.delete(key, stored.generation)?;
+        }
         Ok(pages.len())
     }
 }
@@ -262,12 +280,20 @@ impl<B: RecordBackend> RecordBackend for TransactionBackend<'_, B> {
         self.0.scan(prefix)
     }
 
-    fn retention_window(&self,prefix:&str,after:Option<&str>)->Result<Vec<(String,Versioned)>,StoreError>{
-        self.0.retention_window(prefix,after)
+    fn retention_window(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
+        self.0.retention_window(prefix, after)
     }
 
-    fn remove_pages(&mut self,tenant:&str,digest:&[u8;DIGEST_BYTES])->Result<usize,StoreError>{
-        self.0.remove_pages(tenant,digest)
+    fn remove_pages(
+        &mut self,
+        tenant: &str,
+        digest: &[u8; DIGEST_BYTES],
+    ) -> Result<usize, StoreError> {
+        self.0.remove_pages(tenant, digest)
     }
 }
 
@@ -390,16 +416,29 @@ impl RecordBackend for MemoryBackend {
         }
     }
 
-    fn retention_window(&self,prefix:&str,after:Option<&str>)->Result<Vec<(String,Versioned)>,StoreError>{
+    fn retention_window(
+        &self,
+        prefix: &str,
+        after: Option<&str>,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
         self.reachable()?;
-        use std::ops::Bound::{Excluded,Included,Unbounded};
-        if after.is_some_and(|key|!key.starts_with(prefix)){return Err(StoreError::Corrupt("retention cursor"));}
-        let lower=after.map_or(Included(prefix),Excluded);
-        Ok(self.records.range::<str,_>((lower,Unbounded))
-            .take_while(|(key,_)|key.starts_with(prefix))
-            .filter(|(key,_)|prefix!=SNAPSHOT_SPACE || key[prefix.len()..].split_once('/').is_none_or(|(_,rest)|rest.starts_with("s/")))
+        use std::ops::Bound::{Excluded, Included, Unbounded};
+        if after.is_some_and(|key| !key.starts_with(prefix)) {
+            return Err(StoreError::Corrupt("retention cursor"));
+        }
+        let lower = after.map_or(Included(prefix), Excluded);
+        Ok(self
+            .records
+            .range::<str, _>((lower, Unbounded))
+            .take_while(|(key, _)| key.starts_with(prefix))
+            .filter(|(key, _)| {
+                prefix != SNAPSHOT_SPACE
+                    || key[prefix.len()..]
+                        .split_once('/')
+                        .is_none_or(|(_, rest)| rest.starts_with("s/"))
+            })
             .take(WINDOW_ROWS)
-            .map(|(key,value)|(key.clone(),value.clone()))
+            .map(|(key, value)| (key.clone(), value.clone()))
             .collect())
     }
 
@@ -1362,42 +1401,72 @@ impl<B: RecordBackend> RecommendationStore<B> {
 
     /// Check a bounded group of parents against one tenant's comparison
     /// stream. Only candidate digests consume memory between windows.
-    fn unpinned(&self,tenant:&str, candidates:&mut BTreeMap<[u8;DIGEST_BYTES],SnapshotId>)->Result<(),StoreError>{
-        let prefix=comparisons_prefix(tenant);
-        let mut after=None;
+    fn unpinned(
+        &self,
+        tenant: &str,
+        candidates: &mut BTreeMap<[u8; DIGEST_BYTES], SnapshotId>,
+    ) -> Result<(), StoreError> {
+        let prefix = comparisons_prefix(tenant);
+        let mut after = None;
         while !candidates.is_empty() {
-            let rows=self.backend.retention_window(&prefix,after.as_deref())?;
-            if rows.is_empty() {break;}
-            for (key,stored) in rows {
-                let fields=read_record(&stored.bytes,"comparison")?;
-                candidates.remove(&digest_field(&fields,"before")?);
-                candidates.remove(&digest_field(&fields,"after")?);
-                after=Some(key);
+            let rows = self.backend.retention_window(&prefix, after.as_deref())?;
+            if rows.is_empty() {
+                break;
+            }
+            for (key, stored) in rows {
+                let fields = read_record(&stored.bytes, "comparison")?;
+                candidates.remove(&digest_field(&fields, "before")?);
+                candidates.remove(&digest_field(&fields, "after")?);
+                after = Some(key);
             }
         }
         Ok(())
     }
 
-    fn sweep_parents(&mut self,rows: Vec<(String,Versioned)>, now:u64, sweep:&mut Sweep)->Result<(),StoreError>{
-        let mut groups:BTreeMap<String,BTreeMap<[u8;DIGEST_BYTES],SnapshotId>>=BTreeMap::new();
-        for (key,stored) in rows {
-            let (tenant_hex,rest)=key.strip_prefix(SNAPSHOT_SPACE).and_then(|s|s.split_once('/'))
+    fn sweep_parents(
+        &mut self,
+        rows: Vec<(String, Versioned)>,
+        now: u64,
+        sweep: &mut Sweep,
+    ) -> Result<(), StoreError> {
+        let mut groups: BTreeMap<String, BTreeMap<[u8; DIGEST_BYTES], SnapshotId>> =
+            BTreeMap::new();
+        for (key, stored) in rows {
+            let (tenant_hex, rest) = key
+                .strip_prefix(SNAPSHOT_SPACE)
+                .and_then(|s| s.split_once('/'))
                 .ok_or(StoreError::Corrupt("snapshot key"))?;
-            if !rest.starts_with("s/") {continue;}
-            let tenant=hex::decode(tenant_hex).ok().and_then(|bytes|String::from_utf8(bytes).ok()).ok_or(StoreError::Corrupt("tenant key"))?;
-            let envelope=stored_envelope(&stored.bytes,"parent")?;
-            let snapshot=RecommendationSnapshot::verify(envelope,&self.dispatch).map_err(|_|StoreError::Corrupt("stored parent fails verification"))?;
-            let digest=digest_of(&snapshot.id);
-            if snapshot.spec.tenant!=tenant || key!=snapshot_key(&tenant,&digest) {return Err(StoreError::Corrupt("stored parent is not the one keyed"));}
-            if now >= snapshot.spec.created_at.saturating_add(self.policy.ttl(snapshot.spec.retention)) {
-                groups.entry(tenant).or_default().insert(digest,snapshot.id);
+            if !rest.starts_with("s/") {
+                continue;
+            }
+            let tenant = hex::decode(tenant_hex)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or(StoreError::Corrupt("tenant key"))?;
+            let envelope = stored_envelope(&stored.bytes, "parent")?;
+            let snapshot = RecommendationSnapshot::verify(envelope, &self.dispatch)
+                .map_err(|_| StoreError::Corrupt("stored parent fails verification"))?;
+            let digest = digest_of(&snapshot.id);
+            if snapshot.spec.tenant != tenant || key != snapshot_key(&tenant, &digest) {
+                return Err(StoreError::Corrupt("stored parent is not the one keyed"));
+            }
+            if now
+                >= snapshot
+                    .spec
+                    .created_at
+                    .saturating_add(self.policy.ttl(snapshot.spec.retention))
+            {
+                groups
+                    .entry(tenant)
+                    .or_default()
+                    .insert(digest, snapshot.id);
             }
         }
-        for (tenant,mut candidates) in groups {
-            self.unpinned(&tenant,&mut candidates)?;
-            for (digest,id) in candidates {
-                if !self.hold_state(&tenant,&digest)?.held {
-                    sweep.pages+=self.remove_snapshot(&tenant,&digest)?;
+        for (tenant, mut candidates) in groups {
+            self.unpinned(&tenant, &mut candidates)?;
+            for (digest, id) in candidates {
+                if !self.hold_state(&tenant, &digest)?.held {
+                    sweep.pages += self.remove_snapshot(&tenant, &digest)?;
                     sweep.snapshots.push(id);
                 }
             }
@@ -1417,31 +1486,37 @@ impl<B: RecordBackend> RecommendationStore<B> {
     /// error stays done; a later sweep finishes it.
     pub fn sweep(&mut self, now: u64) -> Result<Sweep, StoreError> {
         let mut sweep = Sweep::default();
-        for prefix in [SNAPSHOT_SPACE,HISTORY_SPACE] {
-            let mut after:Option<String>=None;
+        for prefix in [SNAPSHOT_SPACE, HISTORY_SPACE] {
+            let mut after: Option<String> = None;
             loop {
                 // Reads, holds, pins and deletions share the transaction. Commit
                 // before moving the keyset cursor, including for a partial page.
-                let next=self.atomic(|store|{
-                    let rows=store.backend.retention_window(prefix,after.as_deref())?;
-                    let Some((last,_))=rows.last() else {return Ok(None);};
-                    if after.as_ref().is_some_and(|cursor|last<=cursor) {return Err(StoreError::Corrupt("retention cursor"));}
-                    let next=last.clone();
-                    if prefix==SNAPSHOT_SPACE {
-                        store.sweep_parents(rows,now,&mut sweep)?;
+                let next = self.atomic(|store| {
+                    let rows = store.backend.retention_window(prefix, after.as_deref())?;
+                    let Some((last, _)) = rows.last() else {
+                        return Ok(None);
+                    };
+                    if after.as_ref().is_some_and(|cursor| last <= cursor) {
+                        return Err(StoreError::Corrupt("retention cursor"));
+                    }
+                    let next = last.clone();
+                    if prefix == SNAPSHOT_SPACE {
+                        store.sweep_parents(rows, now, &mut sweep)?;
                     } else {
-                        for (key,stored) in rows {
-                            let history=history_from(&stored.bytes)?;
-                            if now>=history.created_at.saturating_add(store.policy.history_ttl) {
-                                store.backend.delete(&key,stored.generation)?;
-                                sweep.history+=1;
+                        for (key, stored) in rows {
+                            let history = history_from(&stored.bytes)?;
+                            if now >= history.created_at.saturating_add(store.policy.history_ttl) {
+                                store.backend.delete(&key, stored.generation)?;
+                                sweep.history += 1;
                             }
                         }
                     }
                     Ok(Some(next))
                 })?;
-                if next.is_none() {break;}
-                after=next;
+                if next.is_none() {
+                    break;
+                }
+                after = next;
             }
         }
         Ok(sweep)
