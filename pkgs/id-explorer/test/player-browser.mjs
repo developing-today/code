@@ -208,6 +208,22 @@ async function exercise() {
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
     console.log("Verified touch",id);
   }
+  // Oracle: the guest records a completed crossing at tick 4. After
+  // resetting and waiting out a fresh stitch, the same move must fall.
+  await open("cloud-cobbler");
+  const cobbler = async (...keys)=>{
+    for (const key of keys) await page.tap('#keys [data-key="'+key+'"]');
+    return records();
+  };
+  const crossed = await cobbler("stitch","east","east","east");
+  assert.equal(crossed.phase,"complete");
+  assert.equal(crossed.tick,4);
+  const expired = await cobbler("reset","stitch","wait","wait","wait","wait");
+  assert.equal(expired.tick,5);
+  assert.equal(expired.outcome,"stitch-expired");
+  await page.press("#surface","ArrowRight");
+  assert.equal((await records()).phase,"fallen");
+  console.log("Verified Cloud Cobbler crossing and expiry at width 360");
   await open("jira");
   await page.tap('[data-action="create_issue"]');
   await command("create Plan trip");
