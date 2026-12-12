@@ -170,5 +170,58 @@ class CleanupWaitTests(unittest.TestCase):
             bg.ck_choose(START, None)
 
 
+class IdCallTimeoutTests(unittest.TestCase):
+    """_wait_node/_wait_ready/invite must bound each id call (#24130):
+    one hanging call must not defeat the deadline loops."""
+
+    def fake_host(self):
+        host = object.__new__(bg.Host)
+        host.id_bin = "id"
+        host.data_dir = Path("/tmp")
+        host.world = "w"
+        host.port = 47310
+        host.timeout = 5.0
+        host.node = "node-abc"
+        host.log_path = Path("/tmp/host.log")
+        host.proc = type("P", (), {"poll": lambda self: None})()
+        host.token = "tok"
+        return host
+
+    def patch_run(self, side_effect):
+        calls = []
+        orig = bg.subprocess.run
+        def fake(*args, **kwargs):
+            calls.append(kwargs.get("timeout"))
+            if isinstance(side_effect, BaseException):
+                raise side_effect
+            return side_effect
+        bg.subprocess.run = fake
+        self.addCleanup(setattr, bg.subprocess, "run", orig)
+        return calls
+
+    def test_wait_node_bounds_poll_and_deadline_failure(self):
+        import subprocess as sp
+        calls = self.patch_run(sp.TimeoutExpired("id", 5))
+        with self.assertRaisesRegex(bg.Failure, "no node id within"):
+            self.fake_host()._wait_node()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(0 < calls[0] <= 5.0)
+
+    def test_wait_ready_bounds_poll_and_deadline_failure(self):
+        import subprocess as sp
+        calls = self.patch_run(sp.TimeoutExpired("id", 5))
+        with self.assertRaisesRegex(bg.Failure, "not reachable within"):
+            self.fake_host()._wait_ready()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(0 < calls[0] <= 5.0)
+
+    def test_invite_bounds_call_and_timeout_is_failure(self):
+        import subprocess as sp
+        calls = self.patch_run(sp.TimeoutExpired("id", 5))
+        with self.assertRaisesRegex(bg.Failure, "invite 'ann' failed"):
+            self.fake_host().invite("ann")
+        self.assertEqual(calls, [5.0])
+
+
 if __name__ == "__main__":
     unittest.main()
