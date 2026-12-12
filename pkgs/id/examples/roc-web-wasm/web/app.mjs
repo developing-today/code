@@ -99,8 +99,8 @@ const APP_CATALOG = [
   { id: "qr", name: "QR & D1 URI", category: "viewers", wasm: "./apps/qr-web.wasm", subtitle: "Canonical D1 uppercase alphanumeric QR encode/decode.", controls: "Encode or verify D1 URIs.", caps: ["layout.self"] },
   { id: "cal-personal", name: "Personal Calendar", category: "viewers", wasm: "./apps/cal-personal-web.wasm", subtitle: "Month and agenda views with RFC 5545 .ics import, export, and recurrence.", controls: "Add events, repeat them, page months, import or export .ics.", caps: ["layout.self"] },
   { id: "cal-shared", name: "Shared Calendar", category: "viewers", wasm: "./apps/cal-shared-web.wasm", subtitle: "Multi-writer calendar that keeps concurrent edits visible and shares free/busy per viewer.", controls: "Switch writers, add or move events, grant levels, sync, show free/busy.", caps: ["layout.self"] },
-  { id: "bill-split", name: "Bill Split", category: "viewers", wasm: "./apps/bill-split-web.wasm", subtitle: "Share a restaurant bill down to the last cent.", controls: "Try split 42.50 3 18 for three people with an 18% tip.", caps: [] },
-  { id: "recipe-scaler", name: "Recipe Scaler", category: "viewers", wasm: "./apps/recipe-scaler-web.wasm", subtitle: "Resize your ingredients for a different number of servings.", controls: "Try scale 4 6 1.5 cups flour, then servings 4 8.", caps: [] },
+  { id: "bill-split", exampleLine: "split 42.50 3 18", name: "Bill Split", category: "viewers", wasm: "./apps/bill-split-web.wasm", subtitle: "Share a restaurant bill down to the last cent.", controls: "Try split 42.50 3 18 for three people with an 18% tip.", caps: [] },
+  { id: "recipe-scaler", exampleLine: "scale 4 6 1.5 cups flour", name: "Recipe Scaler", category: "viewers", wasm: "./apps/recipe-scaler-web.wasm", subtitle: "Resize your ingredients for a different number of servings.", controls: "Try scale 4 6 1.5 cups flour, then servings 4 8.", caps: [] },
   { id: "checklist", name: "Checklist", category: "viewers", wasm: "./apps/checklist-web.wasm", subtitle: "Offline shared checklists that merge in any order and flag concurrent edits.", controls: "Switch writers, add, tick, reorder or clear items, sync.", caps: ["layout.self"] },
   { id: "timers", name: "Timers", category: "viewers", wasm: "./apps/timers-web.wasm", subtitle: "Countdown timers and a Pomodoro cycle that ring even while the app is closed.", controls: "Start, pause, resume or cancel named timers; run or skip Pomodoro phases.", caps: ["layout.self"] },
   { id: "poll", name: "Poll", category: "viewers", wasm: "./apps/poll-web.wasm", subtitle: "Plurality, approval, or ranked-choice voting with one ballot each.", controls: "Ask, add options, vote by number, close.", caps: ["layout.self"] },
@@ -417,7 +417,20 @@ function renderCategoryTabs() {
   }
 }
 
+// Line-oriented guests consume a complete command, never a keystroke.
+const lineControls = document.getElementById("line-controls");
+const appLine = document.getElementById("app-line");
+lineControls.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!lineControls.hidden && activeSessionId === sessionIdFor(activeAppMeta)) {
+    dispatchInput(appLine.value);
+    appLine.select();
+  }
+});
+
 async function selectApp(appMeta) {
+  lineControls.hidden = true;
+  keypadEl.hidden = Boolean(appMeta.exampleLine);
   clearTimers();
   const prevSid = activeSessionId;
   if (prevSid && prevSid !== sessionIdFor(appMeta) && sessionPool.has(prevSid)) {
@@ -449,6 +462,10 @@ async function selectApp(appMeta) {
       allowedCaps: appMeta.caps ?? ["layout.self"],
     });
     activeSessionId = sid;
+    if (appMeta.exampleLine && appMeta === activeAppMeta) {
+      lineControls.hidden = false;
+      appLine.value = appMeta.exampleLine;
+    }
 
     const wants = sessionPool.getWants(sid);
     const hasPlayers = wantsPlayers(wants);
@@ -510,6 +527,7 @@ btnBackground.addEventListener("click", () => {
 });
 
 screenHost.addEventListener("keydown", (event) => {
+  if (activeAppMeta.exampleLine) return;
   const encoded = encodeKeyEvent(event);
   if (encoded === null) return;
   event.preventDefault();
