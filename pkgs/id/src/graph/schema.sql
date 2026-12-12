@@ -8,8 +8,8 @@ CREATE INDEX IF NOT EXISTS graph_to ON objects(
     json_extract(CAST(descriptor AS TEXT), '$.to'),
     json_extract(CAST(descriptor AS TEXT), '$.relation'))
     WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link';
-CREATE INDEX IF NOT EXISTS graph_relation ON objects(
-    json_extract(CAST(descriptor AS TEXT), '$.relation'))
+CREATE INDEX IF NOT EXISTS graph_relation_ordered ON objects(
+    json_extract(CAST(descriptor AS TEXT), '$.relation'), id)
     WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link';
 CREATE INDEX IF NOT EXISTS graph_subject ON objects(
     json_extract(CAST(descriptor AS TEXT), '$.subject'),

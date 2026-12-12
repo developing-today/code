@@ -5,6 +5,7 @@
 //! bytes. Only the host supplies paths to the separate transfer methods.
 
 mod cli;
+pub mod federation;
 mod names;
 pub mod pack;
 mod peer;
