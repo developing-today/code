@@ -10,7 +10,9 @@ stage="$(mktemp -d ./starter-stage.XXXXXXXX)"
 trap 'rm -rf -- "$stage"' EXIT
 dest="$stage/try"
 mkdir -p "$dest/flight"
-cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
+cp starter/{index.html,app.mjs,model.mjs,tools.mjs,compare.mjs,style.css} "$dest/"
+mkdir -p "$dest/tables"
+cp tables/{index.html,workshop.css,app.mjs,table.mjs} "$dest/tables/"
 cp ../id/examples/roc-web-wasm/web/runtime.mjs "$dest/"
 cp ../id/examples/flock-view/{index.html,flight.css,flight.js} "$dest/flight/"
 cp -r community "$dest/community"
@@ -25,7 +27,9 @@ python3 catalog.py --write
 web=../id/examples/roc-web-wasm
 bash "$web/build-apps.sh"
 bash ../id/apps/loomdeep/realm/build.sh
+bash ../id/apps/loomdeep/trail/build.sh
 mkdir -p "$dest/realms"
+cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
 cp realms/{index.html,style.css,app.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs > "$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
@@ -34,7 +38,7 @@ cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console,playhouse,scores}.mjs "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'

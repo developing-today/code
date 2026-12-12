@@ -12,12 +12,13 @@ MIDWAY_STAGE=$(mktemp -d ./starter-stage.XXXXXXXX)
 trap 'rm -rf -- "$MIDWAY_STAGE"' EXIT
 dest="$MIDWAY_STAGE/try"
 web=../id/examples/roc-web-wasm
-mkdir -p "$dest/player/apps"
-cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
+mkdir -p "$dest/player/apps" "$dest/tables"
+cp tables/{index.html,app.mjs,workshop.css,table.mjs} "$dest/tables/"
+cp starter/{index.html,app.mjs,model.mjs,tools.mjs,compare.mjs,style.css} "$dest/"
 cp "$web/web/runtime.mjs" "$dest/"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console,playhouse,scores}.mjs "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
 node --input-type=module - "$dest" <<'JS'

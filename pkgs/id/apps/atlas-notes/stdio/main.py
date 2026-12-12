@@ -121,9 +121,11 @@ def terminal(port, app):
     initial = request(port, app_id, "session", {"account": account})
     session = initial["session"]
     last_quote = None
+    last_reveal = None
     if initial.get("local_notebook"):
         print("Study Cards: after cite or resolve, use card QUESTION | review ID | confirm ID | cancel ID")
         print("cards | reveal ID | forget ID | deck NEW_FILE | copy-answer ID NEW_FILE (includes answer text)")
+        print("After reveal: remember | miss · day N (advance one day) | progress NEW_FILE")
         print("Local notebook with selectable demo accounts. Use non-sensitive notes.")
         print("Publish a replacement with: publish a TEXT or publish b TEXT")
     print("ID session: Reader A")
@@ -143,6 +145,7 @@ def terminal(port, app):
         try:
             if command in ("reader", "search", "publish", "grant", "revoke", "resolve", "cite"):
                 last_quote = None
+                last_reveal = None
             if command == "reader" and argument in ("a", "b"):
                 account = "reader-" + argument
                 session = request(port, app_id, "session", {"account": account})["session"]
@@ -202,24 +205,36 @@ def terminal(port, app):
                 })
                 last_quote = match.get("citation")
                 show_quote(match)
-            elif command in ("card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"):
-                op = {"card": "preview", "cards": "deck", "copy-answer": "copy"}.get(command, command)
+            elif command in ("card", "review", "confirm", "cancel", "cards", "reveal", "deck",
+                             "copy-answer", "forget", "remember", "miss", "day", "progress"):
+                op = {"card": "preview", "copy-answer": "copy"}.get(command, command)
                 fields = {"session": session, "op": op}
-                if command == "card":
+                if command in ("remember", "miss"):
+                    if argument or not last_reveal:
+                        raise ValueError("Reveal a due card first, then enter remember or miss.")
+                    fields.update(op="grade", mark=command, **last_reveal)
+                else:
+                    last_reveal = None
+                if command == "day":
+                    if not argument.isascii() or not argument.isdecimal():
+                        raise ValueError("Enter the next study day.")
+                    fields.update(day=int(argument))
+                elif command == "card":
                     if not last_quote:
                         raise ValueError("Cite or resolve a passage first.")
                     fields.update(citation=last_quote, question=argument)
                 elif command == "copy-answer":
                     key, _, filename = argument.partition(" ")
                     fields.update(id=key)
-                elif command == "deck":
+                elif command in ("deck", "progress"):
                     filename = argument
-                elif command != "cards":
+                elif command not in ("cards", "remember", "miss"):
                     fields.update(id=argument)
-                if command in ("deck", "copy-answer") and not filename.strip():
+                if command in ("deck", "copy-answer", "progress") and not filename.strip():
                     raise ValueError("Choose a new filename.")
                 result = request(port, app_id, "study", fields)
                 kind = result.get("kind")
+                last_reveal = None
                 if kind == "preview":
                     print(f"Review Study Cards · {source_label(result['source'])} · {result['expires_in']} seconds left")
                     print(display(result["question"]))
@@ -230,6 +245,21 @@ def terminal(port, app):
                     print("Saved card: " + result["id"])
                 elif kind == "revealed":
                     print("Answer: " + display(result["text"]))
+                    if "attempt" in result:
+                        last_reveal = {"id": argument, "attempt": result["attempt"]}
+                        print("Grade within five minutes: remember or miss")
+                    else:
+                        print("No grade due.")
+                elif kind == "graded":
+                    print(f"Grade saved. Box {result['box']}, due day {result['due_day']}.")
+                elif kind == "cards":
+                    print("Study Cards:", len(result["cards"]), "· Day", result["day"])
+                    for card in result["cards"]:
+                        grade = card["review"]
+                        print(card["id"], display(card["front"]),
+                              f"· Box {grade['box']}, due day {grade['due_day']}")
+                elif command == "day":
+                    print("List your cards, then enter the next consecutive day.")
                 elif kind == "forgotten":
                     print("Removed reference. Exports are unchanged.")
                 elif kind == "cancelled":
@@ -238,14 +268,10 @@ def terminal(port, app):
                     print("Study limit reached. Cancel a preview or remove a saved reference.")
                 elif kind == "answer_in_question":
                     print("Keep the selected answer out of the question.")
-                elif result.get("v") == 2:
-                    if command == "cards":
-                        print("Study Cards:", len(result["cards"]))
-                        for card in result["cards"]:
-                            print(card["id"], display(card["front"]))
-                    else:
-                        save_export(filename, (json.dumps(result, ensure_ascii=False) + "\n").encode())
-                        print("Exported a plaintext answer." if command == "copy-answer" else "Exported reference deck.")
+                elif result.get("v") == 2 or (command == "progress" and result.get("v") == 1):
+                    save_export(filename, (json.dumps(result, ensure_ascii=False) + "\n").encode())
+                    print({"copy-answer": "Exported a plaintext answer.", "deck": "Exported reference deck.",
+                           "progress": "Exported private progress."}[command])
                 else:
                     print("Card or source unavailable.")
             elif command in ("inspect", "open", "export", "graph", "cite"):

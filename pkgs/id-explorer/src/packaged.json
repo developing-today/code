@@ -173,6 +173,21 @@
     "surface": "screen"
   },
   {
+    "id": "burrow-bell",
+    "title": "Burrow Bell",
+    "version": "0.1.0",
+    "description": "Dig through a maze to reclaim three chimes while evading a shade.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "cairn",
     "title": "Cairn",
     "version": "0.1.0",
@@ -451,6 +466,21 @@
     "surface": "text"
   },
   {
+    "id": "citadel-race",
+    "title": "Citadel Race",
+    "version": "0.1.0",
+    "description": "Cross the field while three rival armies race for their own distant gates.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "cloud-cobbler",
     "title": "Cloud Cobbler",
     "version": "0.1.0",
@@ -501,6 +531,36 @@
     "surface": "screen"
   },
   {
+    "id": "comet-rally",
+    "title": "Comet Rally",
+    "version": "0.1.0",
+    "description": "Race two computer pilots through gates, debris and boost pads.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "compass-flip",
+    "title": "Compass Flip",
+    "version": "0.1.0",
+    "description": "Bracket rival lines with your discs to take over a four-color board.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "connect-four",
     "title": "Connect Four",
     "version": "0.1.0",
@@ -533,6 +593,21 @@
       "roc-ssh"
     ],
     "surface": "semantic"
+  },
+  {
+    "id": "coral-casino",
+    "title": "Coral Casino",
+    "version": "0.1.0",
+    "description": "Compete for fictional chips in a four-seat Twenty-One tournament.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
   },
   {
     "id": "core-graph",
@@ -745,6 +820,21 @@
     "surface": "text"
   },
   {
+    "id": "euchre-table",
+    "title": "Euchre Table",
+    "version": "0.1.0",
+    "description": "Call trump, play the bowers and take five tricks with your partner or go alone.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "farkle",
     "title": "Farkle",
     "version": "0.1.0",
@@ -936,6 +1026,21 @@
     "surface": "semantic"
   },
   {
+    "id": "harbor-auction",
+    "title": "Harbor Auction",
+    "version": "0.1.0",
+    "description": "Auction thirteen cargoes with a shrinking hand of bidding cards.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "hearts",
     "title": "Hearts",
     "version": "0.1.0",
@@ -1108,6 +1213,21 @@
     "permissions": [
       "time.tick"
     ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "lantern-lanes",
+    "title": "Lantern Lanes",
+    "version": "0.1.0",
+    "description": "Bowl ten frames with aim, power and spin against three rivals.",
+    "service": false,
+    "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
@@ -1503,6 +1623,26 @@
     "surface": "text"
   },
   {
+    "id": "paint-plan",
+    "title": "Paint Plan",
+    "version": "0.1.0",
+    "description": "Estimate paint cans for a surface, multiple coats and extra coverage.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "pairs-parlor",
     "title": "Pairs Parlor",
     "version": "0.1.0",
@@ -1707,6 +1847,21 @@
     "surface": "semantic"
   },
   {
+    "id": "quarry-four",
+    "title": "Quarry Four",
+    "version": "0.1.0",
+    "description": "Drop stones in the quarry and connect four against three rivals.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "rain-diver",
     "title": "Rain Diver",
     "version": "0.1.0",
@@ -1778,6 +1933,41 @@
     "surface": "text"
   },
   {
+    "id": "rune-caverns",
+    "title": "Rune Caverns",
+    "version": "0.1.0",
+    "description": "Explore two changing cave floors, recover keys and escape with gold.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "sale-price",
+    "title": "Sale Price",
+    "version": "0.1.0",
+    "description": "See how much you save and what you pay after a discount and sales tax.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "savings-goal",
     "title": "Savings Goal",
     "version": "0.1.0",
@@ -1806,6 +1996,26 @@
     "permissions": [
       "exec.python"
     ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
+  },
+  {
+    "id": "shift-hours",
+    "title": "Shift Hours",
+    "version": "0.1.0",
+    "description": "Total repeated work shifts, including unpaid breaks and overnight hours.",
+    "service": false,
+    "permissions": [],
     "platforms": [
       "Web",
       "roc-world",
@@ -1960,6 +2170,21 @@
     "surface": "semantic"
   },
   {
+    "id": "summit-bluff",
+    "title": "Summit Bluff",
+    "version": "0.1.0",
+    "description": "Bid on hidden dice or call a bluff in a four-seat elimination game.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "summit-dice",
     "title": "Summit Dice",
     "version": "0.1.0",
@@ -2088,6 +2313,21 @@
     "surface": "text"
   },
   {
+    "id": "tide-merge",
+    "title": "Tide Merge",
+    "version": "0.1.0",
+    "description": "Merge shells to guide the tide past three lighthouses.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
     "id": "timers",
     "title": "Timers",
     "version": "0.1.0",
@@ -2126,6 +2366,26 @@
       "roc-web-wasm"
     ],
     "surface": "text"
+  },
+  {
+    "id": "trip-cost",
+    "title": "Trip Cost",
+    "version": "0.1.0",
+    "description": "Estimate fuel use and split the cost of a drive down to the last cent.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio",
+      "roc-html",
+      "roc-gopher",
+      "roc-gemini",
+      "roc-telnet",
+      "roc-ssh"
+    ],
+    "surface": "semantic"
   },
   {
     "id": "twin-banco",
@@ -2190,6 +2450,21 @@
     "title": "Velvet Twenty-One",
     "version": "0.1.0",
     "description": "Five hands of blackjack with soft aces, naturals and a double-down option.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "text"
+  },
+  {
+    "id": "volt-vault",
+    "title": "Volt Vault",
+    "version": "0.1.0",
+    "description": "Leap over gaps, outwit patrolling sentries and escape the towers.",
     "service": false,
     "permissions": [],
     "platforms": [

@@ -45,6 +45,38 @@ const options = {
   }],
 };
 
+// Cut one browser delivery before it reaches workerd or after workerd has
+// committed the reply. The page never receives a successful response in
+// either case. Read the database independently through the guest API.
+async function interruptReply(page, panel, phase) {
+  const message = "Test interruption " + phase;
+  await page.evaluate(({phase,message}) => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (init?.method !== "POST" || new URL(url, location.href).pathname !== "/try/graph/api")
+        return send(url, init);
+      window.fetch = send;
+      window.interruptedReply = JSON.parse(init.body);
+      if (phase === "after commit") {
+        const response = await send(url, init);
+        if (!response.ok) return response;
+        await response.json();
+      }
+      throw new TypeError(message);
+    };
+  }, {phase,message});
+  await panel.getByText("Reply publicly").click();
+  await panel.getByText(message, {exact:true}).waitFor();
+  assert.equal(await panel.locator("textarea").inputValue(), "See you there");
+  return page.evaluate(() => window.interruptedReply);
+}
+
+async function graphPage(mf, params) {
+  const response = await mf.dispatchFetch(origin + "/try/graph/api?" + new URLSearchParams(params));
+  assert.equal(response.status, 200);
+  return response.json();
+}
+
 async function exercise(page, mf) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
@@ -88,6 +120,13 @@ async function exercise(page, mf) {
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
+    // The local table tool has no public composer or injected room client.
+    const workshop = await mf.dispatchFetch(origin+"/try/tables/");
+    assert.equal(workshop.status,200);
+    const html = await workshop.text();
+    assert.match(html,/Table Workshop/);
+    assert.doesNotMatch(html,/community\/panel|data-graph-room/);
+    assert.match(html,/connect-src 'none'/);
     // Device-only guest bookmarks stay out of the new account.
     await page.click("#bookmark");
     assert.deepEqual((await catalog()).library,[]);
@@ -233,7 +272,37 @@ async function exercise(page, mf) {
       assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
       assert.equal(await panel.locator("input").isVisible(),false);
       await panel.locator("textarea").fill("See you there");
+      // Oracle: the same draft must keep one delivery identity through
+      // both kinds of interruption. Refresh must never submit the draft.
+      const count = publicPosts.length;
+      const before = await interruptReply(page, panel, "before send");
+      assert.equal(before.room, room);
+      assert.equal(before.replyTo, parentId);
+      assert.equal(before.text, "See you there");
+      assert.equal(publicPosts.length, count);
+      const replies = () => graphPage(mf, {room, thread:parentId});
+      assert.deepEqual((await replies()).items, []);
+      await panel.getByText("Refresh",{exact:true}).click();
+      await panel.locator("textarea:enabled").waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(), before.text);
+      assert.equal(publicPosts.length, count);
+      const after = await interruptReply(page, panel, "after commit");
+      assert.deepEqual(after, before);
+      const committed = await replies();
+      assert.equal(committed.items.length, 1);
+      assert.equal(committed.items[0].replyTo, parentId);
+      assert.equal(committed.items[0].text, before.text);
+      assert.equal(publicPosts.length, count + 1);
       await panel.getByText("Reply publicly").click();
+      await panel.getByText("Posted publicly.", {exact:true}).waitFor();
+      assert.deepEqual(publicPosts.slice(count), [before,before]);
+      assert.deepEqual((await replies()).items, committed.items);
+      const newest = await graphPage(mf, {room, limit:1});
+      assert.deepEqual(newest.items.map(row => row.id), [committed.items[0].id]);
+      assert.equal(newest.next, committed.items[0].seq);
+      const previous = await graphPage(mf, {room, before:newest.next, limit:1});
+      assert.deepEqual(previous.items.map(row => row.id), [parentId]);
+      assert.equal(previous.next, null);
       await panel.locator("li p").filter({hasText:"See you there"}).waitFor();
       assert.equal(publicPosts.at(-1).room,room);
       assert.equal(publicPosts.at(-1).replyTo,parentId);
@@ -259,7 +328,7 @@ async function exercise(page, mf) {
       assert.equal(await panel.count(),0);
       console.log("Verified public and local",room);
     }
-    assert.equal(publicPosts.length,4);
+    assert.equal(publicPosts.length, 6);
 
     // Oracle: inserting an opening deal never publishes the game, moves or
     // room settings. Both social surfaces replay the same first roll.
@@ -275,7 +344,7 @@ async function exercise(page, mf) {
     const text = "Try this roll\n"+deal;
     await page.waitForFunction(expected =>
       document.querySelector("[data-public-room]").shadowRoot.querySelector("textarea").value===expected,text);
-    assert.equal(publicPosts.length,4);
+    assert.equal(publicPosts.length,6);
     await discussion.locator("button[type=submit]").click();
     await discussion.getByText("Posted publicly.").waitFor();
     assert.equal(publicPosts.at(-1).room,"weekly");
@@ -290,8 +359,100 @@ async function exercise(page, mf) {
     await page.goto(deal);
     await page.click('#keys [data-key="x"]');
     assert.equal(await page.textContent("#records"),roll);
-    assert.equal(publicPosts.length,5);
+    assert.equal(publicPosts.length,7);
     console.log("Verified explicit public challenge and reproducible first roll");
+
+    // Oracle: another tab signs out while both a topic and a reply
+    // are unsent. Refresh must clear the visible and stashed drafts.
+    const draftTab = await page.context().newPage();
+    try {
+      await draftTab.goto(social+"phpbb");
+      const room = draftTab.locator("[data-public-room][data-primary]");
+      await room.locator("input").fill("Private draft title");
+      await room.locator("textarea").fill("Unfinished topic");
+      await room.getByText("Reply", {exact:true}).click();
+      await room.locator("textarea").fill("Unfinished reply");
+      await page.goto(home);
+      await page.bringToFront();
+      await signedIn(true);
+      await page.click("#account");
+      await signedIn(false);
+      await room.getByText("Refresh", {exact:true}).click();
+      await room.getByText("Sign in at Launchpad to post").waitFor();
+      await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
+      assert.equal(await room.locator("textarea").inputValue(), "");
+      assert.equal(await room.locator("input").inputValue(), "");
+      await page.bringToFront();
+      await page.click("#account");
+      await page.click("#login");
+      await signedIn(true);
+      await room.getByText("Refresh", {exact:true}).click();
+      await room.locator("input:visible").waitFor();
+      assert.equal(await room.locator("textarea").inputValue(), "");
+      assert.equal(await room.locator("input").inputValue(), "");
+      await room.getByText("Reply", {exact:true}).click();
+      assert.equal(await room.locator("textarea").inputValue(), "");
+      const records = await graphPage(mf, {room:"forum"});
+      assert.equal(records.items.length, 2);
+      console.log("Verified interrupted replies, exact paging and draft reset on account change");
+    } finally {
+      await draftTab.close();
+    }
+    // Oracle: an empty poll need not replace the existing message. The
+    // same card follows sign-out and sign-in, with no parked reply restored.
+    const chatTab = await page.context().newPage();
+    try {
+      chatTab.on("pageerror", err => errors.push(err.message));
+      await chatTab.clock.install();
+      await chatTab.goto(social+"irc&room=weekly");
+      const room = chatTab.locator("[data-public-room][data-primary]");
+      const reply = room.getByRole("button",{name:"Reply",exact:true});
+      const author = room.locator("li .stamp strong");
+      await reply.waitFor();
+      const original = await author.elementHandle();
+      assert.equal(await author.textContent(),"You");
+      await reply.click();
+      await room.locator("textarea").fill("Parked reply");
+      await room.getByText("Cancel reply").click();
+      const poll = async () => {
+        await chatTab.bringToFront();
+        await room.locator("ol").evaluate(list => {
+          list.getRootNode().activeElement?.blur();
+          list.scrollTop = 0;
+        });
+        const [response] = await Promise.all([
+          chatTab.waitForResponse(res => {
+            const url = new URL(res.url());
+            return url.pathname==="/try/graph/api" && url.searchParams.has("after");
+          }, {timeout:8000}),
+          chatTab.clock.fastForward(31000),
+        ]);
+        const update = await response.json();
+        assert.deepEqual(update.items,[]);
+        return update.viewer;
+      };
+      await page.bringToFront();
+      await page.click("#account");
+      await signedIn(false);
+      assert.equal(await poll(),null);
+      await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
+      assert.equal(await reply.count(),0);
+      assert.notEqual(await author.textContent(),"You");
+      assert.equal(await author.getAttribute("title"),actor.id);
+      await page.bringToFront();
+      await page.click("#account");
+      await page.click("#login");
+      await signedIn(true);
+      assert.equal(await poll(),actor.id);
+      await reply.click();
+      assert.ok(await original.evaluate(node => node.isConnected));
+      assert.equal(await author.textContent(),"You");
+      assert.equal(await room.locator("textarea").inputValue(),"");
+      assert.equal((await graphPage(mf,{room:"weekly"})).items.length,1);
+      console.log("Verified empty chat polls refresh authors, reply controls and parked drafts");
+    } finally {
+      await chatTab.close();
+    }
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {

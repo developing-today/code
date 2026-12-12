@@ -158,6 +158,24 @@ export function loadOfflineWorkingSet(
 }
 
 /**
+ * Remove exactly this world's saved selection and verify the storage readback.
+ * A failed removal cannot produce a successful UI claim.
+ */
+export function forgetOfflineWorkingSet(
+  storage: Storage,
+  host: string,
+  world: string | null,
+): boolean {
+  const key = offlineWorkingSetStoreKey(host, world);
+  try {
+    storage.removeItem(key);
+    return storage.getItem(key) === null;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Save only locally present, authorized values that fit the plan. Returns
  * false on quota/storage failure so callers cannot claim saved readiness.
  */

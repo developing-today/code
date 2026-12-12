@@ -76,6 +76,14 @@ Omit `--demo-overlay` to see the packaged fallback, even when asking for Arabic.
 The preview shows the source of each message, including the demonstration
 publisher. It uses a fixed example list and does not open or edit your checklist.
 
+To open the same preview as a standalone page, generate it and open the file
+in a browser. No server or network connection is needed to view it:
+
+    cargo run --locked -p id-core --example checklist_locale -- ar --demo-overlay --html > checklist-language.html
+
+Each message carries its actual source language, including English fallbacks
+inside the Arabic preview. This does not change the live checklist locale.
+
 ### Wearable shortcut policy (host model only)
 
 A phone-side adapter can validate a device-local pin before opening the exact

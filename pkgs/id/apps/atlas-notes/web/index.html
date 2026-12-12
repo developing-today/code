@@ -84,9 +84,16 @@
       </section>
       <button type="button" id="show-cards">List my cards</button>
       <button type="button" id="save-deck">Download reference deck</button>
+      <button type="button" id="save-progress">Download progress</button>
+      <p>Grades are private to the selected demo reader. Advance the study day manually when you return.</p>
+      <button type="button" id="study-day" hidden>Next study day</button>
       <ol id="card-list"></ol>
       <p id="study-status" aria-live="polite"></p>
       <pre id="answer"></pre>
+      <span id="study-grade" hidden>
+        <button type="button" id="remember">Remembered</button>
+        <button type="button" id="miss">Missed</button>
+      </span>
       <button type="button" id="hide-answer" hidden>Hide answer</button>
     </section>
     <p><a href="/atlas-notes/basic">Search using basic HTML</a></p>

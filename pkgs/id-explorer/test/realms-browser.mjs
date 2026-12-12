@@ -3,10 +3,22 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
 if (process.argv.length !== 2) throw new Error("Usage: node test/realms-browser.mjs");
+const candidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+if (!/^[0-9a-f]{40}$/.test(candidateSha)) throw new Error("could not identify the full candidate commit SHA");
+if (process.env.ID_CANDIDATE_SHA && process.env.ID_CANDIDATE_SHA !== candidateSha) {
+  throw new Error(`ID_CANDIDATE_SHA ${process.env.ID_CANDIDATE_SHA} does not match checkout ${candidateSha}`);
+}
+const packaged = JSON.parse(await readFile("src/packaged.json", "utf8"));
+const coveredApps = packaged.filter(app => app.id === "loomdeep");
+assert.equal(coveredApps.length, 1, "Loomdeep must occur exactly once in the candidate packaged catalog");
+assert.equal(coveredApps[0].title, "Loomdeep");
+const expectedApps = ["loomdeep"];
+assert.deepEqual(coveredApps.map(app => app.id), expectedApps, "behavior coverage set must match its declared denominator");
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 const { outputFiles } = await build({
@@ -105,6 +117,103 @@ async function verify(mf) {
   console.log("REALM WORKER verified 128 signed-in owners, concurrent join and orders, isolated worlds");
 }
 
+// Oracle: a new guest reaches the first fork in three days without a
+// keyboard. An uncommitted plan changes neither the save nor the day.
+async function lantern(page) {
+  const errors = [];
+  page.on("pageerror", err => errors.push(err.message));
+  page.setDefaultTimeout(12000);
+  const fits = async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  const job = key => page.click('[data-job="' + key + '"]');
+  const attr = key => page.getAttribute("body","data-" + key);
+  const ready = () => page.locator("body[data-state=ready]").waitFor();
+  await page.setViewportSize({width:360,height:800});
+  try {
+    await page.goto(home);
+    await ready();
+    await page.click("#solo");
+    await page.locator("#cavern").waitFor();
+    await ready();
+    await fits();
+    assert.equal(await attr("day"), "0");
+    assert.ok(await page.locator("#cavern").evaluate(canvas => {
+      const data = canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height);
+      return new Set(new Uint32Array(data.data.buffer)).size > 25;
+    }));
+    await job("dig");
+    assert.equal(await page.textContent("#prompt"), "Lantern moth");
+    await job("share");
+    await page.click("#undo");
+    await job("take");
+    await page.click("#journal");
+    assert.match(await page.textContent("#collection"), /1 \/ 15/);
+    await page.click("#book [data-close]");
+    const persisted = () => page.evaluate(() => localStorage.getItem("id.loomdeep.lantern.LT1"));
+    const checkpoint = await persisted();
+    assert.match(checkpoint, /^LT1\|/);
+    await page.click("#planner");
+    await job("dig");
+    await job("dig");
+    assert.equal(await attr("day"), "1");
+    assert.equal(await attr("preview"), "true");
+    assert.equal(await persisted(), checkpoint);
+    await page.click("#run");
+    assert.equal(await attr("preview"), "false");
+    assert.notEqual(await persisted(), checkpoint);
+    assert.equal(await attr("day"), "3");
+    await fits();
+    await job("right");
+    assert.equal(await attr("stage"), "2");
+    await page.reload();
+    await ready();
+    assert.equal(await attr("stage"), "2");
+    await page.click("#planner");
+    await page.click("#auto");
+    assert.ok(await page.isEnabled("#run"));
+    await page.click("#planner");
+    assert.equal(await attr("day"), "3");
+    await page.click("#menu");
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#export")]);
+    const path = await download.path();
+    const backup = await readFile(path, "utf8");
+    assert.match(backup, /^LT1\|/);
+    await page.setInputFiles("#file", {name:"broken.txt",mimeType:"text/plain",buffer:Buffer.from("bad")});
+    await page.locator("#file-status:not(:empty)").waitFor();
+    assert.equal(await attr("stage"), "2");
+    page.once("dialog", d => d.accept());
+    await page.click("#reset");
+    assert.equal(await attr("stage"), "1");
+    await page.click("#menu");
+    page.once("dialog", d => d.accept());
+    await page.setInputFiles("#file", path);
+    await page.locator("body[data-stage='2']").waitFor();
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.setViewportSize({width:1280,height:900});
+    await fits();
+    await job("mine");
+    await page.click("#help");
+    await page.locator("#rules[open]").waitFor();
+    await page.keyboard.press("Escape");
+    await page.goto(origin + "/try/player/?app=loomdeep");
+    const step = page.locator(".ld-coach .ld-step");
+    await step.waitFor();
+    assert.equal(await step.textContent(), "First day");
+    await step.click();
+    assert.equal(await step.textContent(), "Next day");
+    assert.match(await page.locator(".ld > .ld-top").first().textContent(), /Day 1/);
+    await page.locator("#midway a[href='/try/realms/expedition.html']").click();
+    await ready();
+    assert.equal(await attr("stage"), "2");
+    assert.deepEqual(errors, []);
+    console.log("TRAIL MOBILE verified guest, art, discovery, undo, planning, gate, file transfer, reload and classic coach");
+  } catch (error) {
+    console.error("TRAIL failure", page.url(), errors, await page.locator("#status,#prompt,#loading,#notice").allTextContents());
+    throw error;
+  } finally {
+    await page.close();
+  }
+}
+
 async function exercise(page, mf) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("WebAuthn.enable");
@@ -131,6 +240,11 @@ async function exercise(page, mf) {
     await page.click("#join");
     await page.locator("#orders").waitFor();
     await fits();
+    await page.locator("#mission").waitFor();
+    await page.click("#styles [data-style=Keep]");
+    await page.locator("#styles [data-style=Keep][aria-pressed=true]").waitFor();
+    await page.click("#seek [data-site='0']");
+    await page.click("#advanced summary");
     await page.fill("#plan", "FMVMBJMGFMPJ");
     await page.click("#install");
     await page.getByText("Program installed.", {exact:true}).waitFor();
@@ -174,7 +288,16 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  await lantern(await context.newPage());
   await exercise(await context.newPage(), mf);
+  console.log(JSON.stringify({
+    acceptance: "launchpad-browser-behavior",
+    candidateSha,
+    expectedAppIds: expectedApps,
+    coveredAppIds: coveredApps.map(app => app.id),
+    coverage: `${coveredApps.length}/${expectedApps.length}`,
+    surface: "isolated-miniflare-synthetic-user",
+  }));
 } finally {
   await browser?.close();
   await mf.dispose();
