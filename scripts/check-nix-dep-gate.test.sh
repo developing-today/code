@@ -95,4 +95,16 @@ if [[ $got -ne 0 ]]; then
 else
   echo "ok - GIT_DIR redirect ignored"
 fi
+# Symlink anchor (#23949): invoking a symlinked copy with no --repo
+# must diff the script's own repo, not the decoy tree (not a repo).
+mkdir -p "$tmp/repo/scripts" "$tmp/decoy/scripts"
+cp "$dir/check-nix-dep-gate.sh" "$tmp/repo/scripts/"
+ln -s "$tmp/repo/scripts/check-nix-dep-gate.sh" "$tmp/decoy/scripts/check-nix-dep-gate.sh"
+bash "$tmp/decoy/scripts/check-nix-dep-gate.sh" --base HEAD --head HEAD >/dev/null 2>&1
+got=$?
+if [[ $got -ne 0 ]]; then
+  echo "FAIL: symlinked invocation must use the script repo (got $got)" >&2; fail=1
+else
+  echo "ok - symlinked invocation uses the script repo, not the decoy tree"
+fi
 exit "$fail"

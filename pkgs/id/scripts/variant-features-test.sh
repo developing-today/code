@@ -98,4 +98,15 @@ rm "$profile"
 mv "$tmp/real-variants.toml" "$profile"
 check_out "web,sandbox-exec" web
 
+# Symlink anchor (#23949): invoking a symlinked copy must read the
+# script tree's variants.toml, not the decoy tree's (absent here).
+mkdir -p "$tmp/decoy/scripts"
+ln -s "$script" "$tmp/decoy/scripts/variant-features.sh"
+got="$(bash "$tmp/decoy/scripts/variant-features.sh" web)"
+if [[ $got != "web,sandbox-exec" ]]; then
+  echo "symlinked invocation must read the script tree profile, got '$got'" >&2
+  exit 1
+fi
+echo "ok - symlinked invocation reads the script tree, not the decoy tree"
+
 echo "variant-features-test: PASS"
