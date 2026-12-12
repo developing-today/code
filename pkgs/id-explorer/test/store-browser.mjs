@@ -110,6 +110,10 @@ async function exercise(browser, width) {
     await page.selectOption("#directory-category","Games");
     await page.fill("#directory-search","cloud cobbler");
     await page.locator('#directory-list button[data-id="cloud-cobbler"]').waitFor();
+    // Escape in a focused search input clears the query first. Exercise
+    // the touch close action, then keyboard dismissal from the dialog.
+    await page.click("#directory-close");
+    await page.click("#all-apps");
     await page.keyboard.press("Escape");
     await page.locator("#directory").waitFor({state:"hidden"});
 
