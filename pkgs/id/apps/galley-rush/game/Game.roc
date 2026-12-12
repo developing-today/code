@@ -190,7 +190,21 @@ view = |model| {
 }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| view(model)
+layout = |model, width, _height|
+    if width < 48 { compact_view(model) } else { view(model) }
+
+## Keep the ticket and all three touch targets on short, stable rows on
+## phone-sized layouts. Touch clicks at y=2 always name one recipe.
+compact_view : Model -> Str
+compact_view = |model|
+    if model.done {
+        "Galley Rush complete\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}\nPress R to reset."
+    } else {
+        a_status = if model.claim_a == claim_none "ready" else "locked"
+        b_status = if model.claim_b == claim_none "ready" else "locked"
+        active_name = if model.active == 0 "Cook A" else "Cook B"
+        "Galley Rush ${model.round.to_str()}/${round_limit.to_str()}\nTicket: ${recipe_name(ticket(model))}\n0 Soup  1 Stew  2 Tart\nA ${a_status}  B ${b_status}\n${active_name}: choose 0/1/2\nMatched ${model.score.to_str()}  Burned ${model.burnt.to_str()}\nR resets"
+    }
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -356,6 +370,16 @@ play = |seed, actions| List.fold(actions, init(seed), |model, action| update(mod
 
 expect init(0).round == 1 and ticket(init(0)) == 0 and init(0).baked == 0
 expect Str.contains(view(init(0)), "Cook A") and Str.contains(view(init(0)), "[2] Tart")
+expect Str.contains(layout(init(0), 40, 16), "0 Soup  1 Stew  2 Tart")
+
+# Hotseat can change cook before the first lock. The second cook then owns
+# the next manual step rather than inheriting the first cook's pending claim.
+expect {
+    cook_b = update(init(0), 1, "tab")
+    after_b = update(cook_b, 2, "soup")
+    cook_b.active == 1 and after_b.claim_a == claim_none
+        and after_b.claim_b == 0 and after_b.baked == 0
+}
 
 # Oracle: the model's one-oven invariant is baked == score + burnt. Cook A's
 # claim is only queued; Cook B's matching claim resolves exactly one dish.
