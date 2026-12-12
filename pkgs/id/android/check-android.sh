@@ -74,7 +74,10 @@ if [ -z "${ANDROID_NDK_HOME:-}" ]; then
   echo 'install one with: sdkmanager --install "ndk;27.0.12077973"'
   exit 1
 fi
-echo "NDK: $ANDROID_NDK_HOME"
+# %q: an interior newline in ANDROID_NDK_HOME (the padded check
+# above only rejects leading/trailing whitespace) would otherwise
+# forge a PASS verdict line before validation refuses it (#24163).
+printf 'NDK: %q\n' "$ANDROID_NDK_HOME"
 # An explicitly set ANDROID_NDK_HOME pointing at a non-NDK directory
 # (or a nonexistent RUSTC) otherwise passes this seam and fails only
 # at clang/cargo use, after the full host test run (#23982). Validate
