@@ -80,6 +80,14 @@ fn one_binary_two_documents() -> Result<()> {
     let ctx = egui::Context::default();
     ctx.set_visuals(egui::Visuals::light());
     frame(&mut desk, &ctx, vec![]);
+    let idle = ctx.run(Default::default(), |ctx| desk.draw(ctx));
+    assert!(
+        !idle.viewport_output.values().any(|viewport| viewport
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, egui::ViewportCommand::Title(_)))),
+        "the title must not request another frame when unchanged"
+    );
     fill(&mut desk, &ctx, "Prompt", "Capital of Iceland");
     fill(&mut desk, &ctx, "Answer", "Reykjavík");
     click(&mut desk, &ctx, "Add Card");

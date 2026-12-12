@@ -148,7 +148,6 @@ impl Surface {
         };
         ui.group(|ui| {
             ui.set_min_width(ui.available_width());
-            let mut values = serde_json::Map::new();
             for n in kids.iter().filter(|n| n["kind"] == "field") {
                 let field = &n["attrs"];
                 let name = string(field, "name");
@@ -170,13 +169,20 @@ impl Surface {
                 self.controls.insert(label.into(), response.rect);
                 #[cfg(not(test))]
                 let _ = response;
-                values.insert(name.into(), Value::String(draft.clone()));
             }
             if self.button(
                 ui,
                 string(button, "text"),
                 button["attrs"]["disabled"] != true,
             ) {
+                let mut values = serde_json::Map::new();
+                for name in names {
+                    let value = self
+                        .drafts
+                        .remove(&(form.into(), name.into()))
+                        .unwrap_or_default();
+                    values.insert(name.to_owned(), Value::String(value));
+                }
                 self.queued = Some(
                     json!({"kind":"submit","form_id":form,"action_id":action,"values":values})
                         .to_string(),
@@ -283,6 +289,7 @@ struct Desk {
     current: usize,
     surface: Surface,
     generation: u64,
+    window_title: Option<String>,
 }
 impl Desk {
     fn new(slots: Vec<Slot>) -> Self {
@@ -291,6 +298,7 @@ impl Desk {
             current: 0,
             surface: Surface::default(),
             generation: 0,
+            window_title: None,
         }
     }
     fn switch(&mut self, ctx: &egui::Context) {
@@ -307,11 +315,12 @@ impl Desk {
         ctx.request_repaint();
     }
     fn draw(&mut self, ctx: &egui::Context) {
-        let slot = &mut self.slots[self.current];
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-            "ID Desk · {}",
-            slot.title()
-        )));
+        // Every viewport command requests another frame. Keep an idle desk idle.
+        let title = self.slots[self.current].title();
+        if self.window_title.as_deref() != Some(title) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("ID Desk · {title}")));
+            self.window_title = Some(title.to_owned());
+        }
         let mut switch = false;
         egui::CentralPanel::default()
             .frame(
