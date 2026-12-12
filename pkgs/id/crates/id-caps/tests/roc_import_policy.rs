@@ -143,9 +143,6 @@ fn roc_import_policy_fixture_matrix() {
             library_version: import["version"].as_str().expect("version").to_string(),
             manifest_hash: import["hash"].as_str().expect("hash").to_string(),
             source,
-            url_bytes_verified: import["url_bytes_verified"]
-                .as_bool()
-                .expect("url_bytes_verified"),
         };
         let platform = &case["platform"];
         let surface = if platform.get("surface_from").is_some() {
