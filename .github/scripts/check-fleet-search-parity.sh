@@ -127,7 +127,13 @@ FLEET_HEADER_CONFIG='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_
 //! limit: mirror every change in both copies. Drift guard:
 //! .github/scripts/check-fleet-search-parity.sh.'
 
-TMP="$(mktemp -d)"
+# Guard the mktemp result before use (#24127): an empty result
+# would turn every "$TMP/..." path into a root-relative write.
+TMP="$(mktemp -d)" || TMP=""
+if [[ -z $TMP || ! -d $TMP ]]; then
+  echo "check-fleet-search-parity: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 fail=0
