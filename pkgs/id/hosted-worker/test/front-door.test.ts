@@ -1027,6 +1027,7 @@ const WORLD_CALLER_CONTEXT_HEADER = "x-id-world-caller-context";
 const WORLD_CALLER_CONTEXT_SECRET = "0123456789abcdef0123456789abcdef";
 const WORLD_CALLER_CONTEXT_ISSUER = "https://hosted.example";
 const WORLD_CALLER_CONTEXT_AUDIENCE = "world-service";
+const SPOOFED_BINDING_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 async function assertWorldCallerContext(request: Request): Promise<void> {
   const token = request.headers.get(WORLD_CALLER_CONTEXT_HEADER);
@@ -1074,7 +1075,7 @@ test("world WebSocket and HTTPS fallback forward only a server-signed active cal
   });
 
   const websocket = await worker.fetch(
-    front(`/ws/world?session=ws-1&jurisdiction=eu&bindingId=${B}&callerContext=forged`, {
+    front(`/ws/world?session=ws-1&jurisdiction=eu&bindingId=${SPOOFED_BINDING_ID}&callerContext=forged`, {
       headers: { upgrade: "websocket", [WORLD_CALLER_CONTEXT_HEADER]: "forged-token" },
     }),
     worldEnv,
@@ -1083,7 +1084,7 @@ test("world WebSocket and HTTPS fallback forward only a server-signed active cal
   assert.equal(await websocket.text(), "world service");
 
   const batch = await worker.fetch(
-    front(`/id/session/http-1?session=batch&jurisdiction=fedramp&binding_id=${B}`, {
+    front(`/id/session/http-1?session=batch&jurisdiction=fedramp&binding_id=${SPOOFED_BINDING_ID}`, {
       method: "POST",
       headers: { [WORLD_CALLER_CONTEXT_HEADER]: "forged-token" },
       body: "batch-frame",
