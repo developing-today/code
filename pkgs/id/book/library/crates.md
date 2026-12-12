@@ -139,3 +139,40 @@ The [loopback test](../../crates/id-client/tests/local_journal.rs) uses real
 Iroh endpoints with relay disabled. It compares saved IDs at each destination,
 forces a primary dial timeout, then resumes with the server and checks that a
 repeat sends no duplicate data.
+
+## Keep a field note open while the network changes
+
+Run the [foreground notebook](../../crates/id-client/examples/notebook.rs)
+with the native client from the repository root.
+
+~~~sh
+cd pkgs/id
+cargo run --locked -p id-client --example notebook -- --interactive
+~~~
+
+Enter a short line when the server drops. Review the two competing
+revisions and enter a merge that names both as parents. The same selected
+note stays open. The server moves to a silent address, the designated
+peer receives the edits, and the primary starts listening again with its
+original key. A timer alone drives recovery. The sample checks the server
+revision graph against the open note and verifies a repeat with zero events.
+Omit `--interactive` to run the same scenario with sample text.
+
+The example is temporary. Each replica owns separate files. Signed
+revision references travel over loopback Iroh. A local fixture copies
+missing content blobs between directories and verifies each reference
+before showing the bytes. The printed byte count covers those copies only.
+The pending counts describe locally authored events awaiting each replica,
+not delivery of blob bytes or acceptance by a world.
+
+Use one `ClientJournal::supervise` loop per journal. Feed a watch channel
+with `JournalPlan` changes when the app returns to the foreground, changes
+networks, or the user chooses a route. Wait for the matching revision in
+`JournalUpdate` before displaying a route change as complete. A prior
+exchange may finish against its own destination. Use a separate journal
+per sharing scope. `PrimaryOnly` is the default and keeps edits local on
+timeout. `Paused` waits without a timer. `PeerOnly` uses the selected
+replica. `Automatic` requires an explicit peer and retries the primary
+on a bounded, jittered timer. A refusal or exchange failure stops the
+loop. Recheck the grant before starting again and reconcile the existing
+event IDs. Never resubmit an edit to resolve an unknown receipt.
