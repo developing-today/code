@@ -18,7 +18,7 @@ fail() {
 mkdir -p "$tmp/bin" "$tmp/examples/roc-world" "$tmp/examples/roc-cap-demo" "$tmp/examples/roc-import-policy"
 cat >"$tmp/bin/roc" <<'SH'
 #!/usr/bin/env bash
-echo "roc-ran" >>"$TRACE"
+echo "roc-ran $(pwd)" >>"$TRACE"
 exit 0
 SH
 cat >"$tmp/bin/cargo" <<'SH'
@@ -40,5 +40,34 @@ grep -q 'unaccounted argument' "$tmp/err" || fail "unaccounted argument not repo
 
 grep -Fq 'roc test packages/id-currency-quote/tests/package.roc' "$script" ||
   fail "captured-rate test package manifest is not wired into the Roc test suite"
+
+# Regression (#23921): invoked through a symlink in another tree, the
+# script must anchor to its own tree, not the symlink's. The fixture
+# tree lacks the later parity scripts, so the run fails partway; the
+# stub roc trace must still show the real tree as cwd.
+mkdir -p "$tmp/real/scripts" "$tmp/wrong/scripts"
+cp "$script" "$tmp/real/scripts/roc-test.sh"
+ln -s "$tmp/real/scripts/roc-test.sh" "$tmp/wrong/scripts/roc-test.sh"
+rm -f "$TRACE"
+bash "$tmp/wrong/scripts/roc-test.sh" >"$tmp/out2" 2>&1 || true
+grep -q "roc-ran $tmp/real" "$TRACE" ||
+  fail "symlinked roc-test.sh anchored to the wrong tree: $(cat "$TRACE" 2>/dev/null)"
+# Same anchor pattern in verify-midway.sh (#23921), which has no suite
+# of its own: stub python3/node/roc record cwd; the apps loop then
+# fails on missing build.sh fixtures, after the anchor is proven.
+for tool in python3 node; do
+  cat >"$tmp/bin/$tool" <<'SH'
+#!/usr/bin/env bash
+echo "tool-ran $(pwd)" >>"$TRACE"
+exit 0
+SH
+  chmod +x "$tmp/bin/$tool"
+done
+cp "$(dirname "$script")/verify-midway.sh" "$tmp/real/scripts/verify-midway.sh"
+ln -s "$tmp/real/scripts/verify-midway.sh" "$tmp/wrong/scripts/verify-midway.sh"
+rm -f "$TRACE"
+bash "$tmp/wrong/scripts/verify-midway.sh" >"$tmp/out3" 2>&1 || true
+grep -q "tool-ran $tmp/real" "$TRACE" ||
+  fail "symlinked verify-midway.sh anchored to the wrong tree: $(cat "$TRACE" 2>/dev/null)"
 
 echo "roc-test-args tests passed"
