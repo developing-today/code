@@ -416,12 +416,12 @@ records = |model| {
     stage = model.stage
     clear = if cleared(model) { "true" } else { "false" }
     mines = sites(model, Bool.True)
-    targets = sites(model, Bool.False)
+    locations = sites(model, Bool.False)
     # The map and ledger are projections of the simulation, including queued
     # stairs. The host never needs to replay actions to guess their state.
     link_01 = stair_status(model, "stair_01")
     link_12 = stair_status(model, "stair_12")
-    "{\"stage\":${stage.to_str()},\"width\":${width(stage).to_str()},\"exit\":${exit_slot(stage).to_str()},\"beacons\":${beacons(stage).to_str()},\"lit\":${count_marks(model.lights).to_str()},\"moves\":${model.moves.to_str()},\"par\":${par(stage).to_str()},\"stars\":${model.stars.to_str()},\"clear\":${clear},\"mines\":[${mines}],\"targets\":[${targets}],\"worker\":{\"depth\":${model.worker.depth.to_str()},\"slot\":${model.worker.slot.to_str()}},\"outcome\":\"${model.outcome}\",\"clock\":${model.clock.to_str()},\"basalt_available\":${model.basalt_available.to_str()},\"basalt_spent\":${model.basalt_spent.to_str()},\"stair_01\":\"${link_01}\",\"stair_12\":\"${link_12}\"}"
+    "{\"stage\":${stage.to_str()},\"width\":${width(stage).to_str()},\"exit\":${exit_slot(stage).to_str()},\"beacons\":${beacons(stage).to_str()},\"lit\":${count_marks(model.lights).to_str()},\"moves\":${model.moves.to_str()},\"par\":${par(stage).to_str()},\"stars\":${model.stars.to_str()},\"clear\":${clear},\"mines\":[${mines}],\"targets\":[${locations}],\"worker\":{\"depth\":${model.worker.depth.to_str()},\"slot\":${model.worker.slot.to_str()}},\"outcome\":\"${model.outcome}\",\"clock\":${model.clock.to_str()},\"basalt_available\":${model.basalt_available.to_str()},\"basalt_spent\":${model.basalt_spent.to_str()},\"stair_01\":\"${link_01}\",\"stair_12\":\"${link_12}\"}"
 }
 
 stair_status : Model, Str -> Str
@@ -634,7 +634,7 @@ expect first_light.basalt_available == 2 and light(first_light).basalt_available
 # Snapshot oracle: a fresh guest must preserve the exact queue order,
 # resource ledger and next selected order. Invalid layouts reset.
 expect restore(snapshot(order_tie_01)) == order_tie_01
-expect manual_step(restore(snapshot(order_tie_01))) == tie_step_1
+expect update(restore(snapshot(order_tie_01)), 1, "{\"kind\":\"Step\"}") == tie_step_1
 expect restore(snapshot(unready_order)) == unready_order
 expect restore(snapshot(first_light)) == first_light
 expect restore(snapshot({ ..district, worker: { depth: 2, slot: 0 } })) == initial
