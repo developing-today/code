@@ -98,6 +98,28 @@ for args in '"" extra' '"$GOOD" extra' '""' '"/nonexistent-be792"'; do
 done
 echo "ok: empty/extra/non-directory ROOT refused with exit 2"
 
+# Misshapen registry fails named, never with a traceback (#23767).
+MUT="$TMP/registry-misshapen"
+make_fixture "$MUT"
+printf '{"suites": "nope"}' >"$MUT/.github/test-suite-registry.json"
+set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+[ "$rc" -ne 0 ] || note_fail "misshapen registry should fail"
+case "$out" in *Traceback*) note_fail "misshapen registry leaked a traceback" ;; esac
+case "$out" in *"suites must be a list"*) echo "ok: misshapen registry named" ;; *) note_fail "misshapen registry not named: $out" ;; esac
+
+MUT="$TMP/registry-bad-json"
+make_fixture "$MUT"
+printf 'not json' >"$MUT/.github/test-suite-registry.json"
+set +e; out="$(bash "$CHECK" "$MUT" 2>&1)"; rc=$?; set -e
+[ "$rc" -ne 0 ] || note_fail "non-JSON registry should fail"
+case "$out" in *Traceback*) note_fail "non-JSON registry leaked a traceback" ;; esac
+
+# Duplicate toolchain channel lines fail instead of first-wins (#23767).
+MUT="$TMP/toolchain-duplicate"
+make_fixture "$MUT"
+printf 'channel = "1.50"\n' >>"$MUT/pkgs/fleet/rust-toolchain.toml"
+expect_fail "$MUT" "duplicate toolchain channel"
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-rust-tests.test: $failures failure(s)"
   exit 1
