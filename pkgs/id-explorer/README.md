@@ -169,6 +169,30 @@ show **Save & move** instead. Both types appear in **Saved in this browser**
 in the directory. The directory also recognizes Midway slot keys without
 reading the contents of the saves.
 
+### Games with friends
+
+The [game shelf](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
+includes the earlier ID games and Midway releases. Each [store listing](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+has three previews. The [offline collection](https://id-launchpad.developing-today.workers.dev/try/midway.download)
+contains 83 games in one HTML file. Choose **Text** for the original view
+or **Art** for the illustrated board. Your Launchpad ID works across the
+hosted collection. Nicknames, badge colours and personal results stay in
+this browser.
+
+Filter by **Friend links**, open a game and choose **Play with a friend**.
+Use **Pair tabs** in a single browser or **Host Iroh β** for another device.
+Share the link privately and have the other player select **Join**.
+This starts a new session. Leaving brings back your local position.
+Some games offer shared controls, others use separate seats. See
+[the invitation protocol](player/club/peers.md) for the relay limits.
+
+[Bloom Commons](https://id-launchpad.developing-today.workers.dev/try/player/?app=garden)
+is a shared online garden. Choose a plot with space, plant flowers, water
+the buds and collect nectar. Flowers stay where you plant them. Each one
+can be harvested once a day by the whole community. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
+for the design and [browser checks](test/worlds-release.mjs) for the
+read-only release test.
+
 ### Longer games on Launchpad
 
 [Basalt Borough](https://id-launchpad.developing-today.workers.dev/try/player/?app=basalt-borough)

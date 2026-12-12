@@ -1,3 +1,5 @@
+import { figure } from "./motion.mjs";
+
 // All pieces, scores and focus marks come from the same text the line
 // player sees. The pictures never advance a round or decide legality.
 const ink = "#10182b";
@@ -116,6 +118,7 @@ function morris(c, lines) {
     const col=i%3, row=Math.floor(i/3), x=137+103*col, y=51+89*row;
     const cell=lines[2+2*row].slice(5*col,5*col+3);
     const mark=cell[1], side=mark.toUpperCase();
+    figure(c,"stone",side,x,y-4,51,46,cell[0]==="[");
     oval(c,x,y+2,20,20,"#f4ba78");
     oval(c,x,y,20,20,"#623332");
     oval(c,x,y,15,15,"#42252d");
@@ -148,6 +151,7 @@ function pebbles(c,lines) {
   slab(c,17,24,446,236,47,"#a85d48");
   slab(c,20,27,440,230,43,fade(c,27,230,"#f9ca87","#dc915c"));
   const cups=(x,y,rx,ry,value,selected,side)=>{
+    figure(c,"cup",value,x,y,2*rx,2*ry,selected);
     oval(c,x,y+3,rx+2,ry+2,"#ffe0a3");
     oval(c,x,y,rx+2,ry+2,"#87453d");
     oval(c,x,y,rx,ry,fade(c,y-ry,2*ry,"#162841","#276579"));
@@ -182,6 +186,7 @@ function pebbles(c,lines) {
 }
 
 function lantern(c,x,y,owner) {
+  figure(c,"lamp",owner,x,y,42);
   const lit=Boolean(silk[owner]);
   const paint=lit ? silk[owner] : "#545379";
   const trim=lit ? shade[owner] : "#343553";
@@ -225,6 +230,7 @@ function festival(c,lines) {
       const start=k*6+(horizontal?3:0);
       const cell=lines[2+row].slice(start,start+3);
       const selected=cell[0]==="[", light=silk[cell[1]];
+      figure(c,"edge",cell[1],x+dx/2,y+dy/2,dx||20,dy||20,selected);
       const paint=light || (selected ? gold : "#716895");
       line(c,x,y,x+dx,y+dy,ink,10);
       line(c,x,y,x+dx,y+dy,paint,light||selected?5:2);
@@ -285,6 +291,7 @@ function crossing(c,lines) {
     const row=Math.floor(i/4), col=i%4;
     const cell=lines[row+2].slice(col*3,col*3+3);
     const x=141+66*col,y=45+64*row;
+    figure(c,"stone",cell[1],x,y-2,46,45,cell[0]==="[");
     const pale=(row+col)%2===0;
     slab(c,x-32,y-31,64,62,3,pale?"#8a7883":"#303455");
     slab(c,x-32,y-31,64,58,3,pale?"#dbccba":"#5a6481");

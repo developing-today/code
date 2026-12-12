@@ -158,6 +158,24 @@ async function exercise(page, mf) {
     await signedIn(true);
     assert.equal((await catalog()).actor.id, actor.id);
 
+    // Oracle: the account used for publication follows the player across
+    // game types. The local alias survives navigation without joining a peer.
+    for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
+      await page.goto(origin+"/try/player/?app="+game);
+      const card=page.locator(".player-card");
+      await card.locator("summary").waitFor();
+      await page.waitForSelector('.player-card[data-account="launchpad"]');
+      await card.locator("summary").click();
+      assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
+      if(game==="chess"){
+        await card.locator("input").fill("Otter 32");
+        await card.locator("button").click();
+      } else assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+    }
+    await page.goto(home);
+    await signedIn(true);
+    console.log("Verified Launchpad account and player name across chess, dice, arcade, garden and gallery");
+
     // Oracle: the release is larger than the inline limit, is stored
     // once in R2, and round-trips byte-for-byte under the current ID.
     const bytes = Buffer.alloc(1024 * 1024 + 37);

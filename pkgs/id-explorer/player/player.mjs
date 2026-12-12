@@ -9,6 +9,13 @@ import { commandPad, commands } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
+import { identity } from "./club/profile.mjs";
+import { atlas } from "./club/atlas.mjs";
+import { createMotion } from "./club/motion.mjs";
+import { classics } from "./club/classics.mjs";
+import { mountGarden } from "./club/garden.mjs";
+import { installPair } from "./club/pair.mjs";
+import { hasOverride } from "../community/target.mjs";
 import { installHold } from "./hold.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
@@ -20,34 +27,43 @@ const $ = id => document.getElementById(id);
 // repository-built files shipped in the player, with no user content.
 const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
 const selected = location.hash.slice(1);
-const id = edition ? (midway.has(selected) ? selected : "switchback") :
+const id = edition ? (midway.has(selected) || classics.has(selected) ? selected : "switchback") :
   new URL(location.href).searchParams.get("app");
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && midway.has(id)) url.searchParams.delete("seed");
   return url.href;
 }
 const surface = $("surface");
 const game = midway.get(id);
-const drawClub = game?.family ? clubBoard() : null;
+const classic = classics.get(id);
+const playable = game || classic;
+const motion = playable ? createMotion(id) : null;
+const drawClassic = classic ? atlas(id,input) : null;
+let pair, profile;
 let browsing = false;
-const drawTiles = game && makeTiles(keys=>{
-  if (!keys) return;
+function sendKeys(keys) {
+  if (!keys || pair?.input([...keys])) return;
   update(()=>{
     join();
     for (const key of keys) app.update(player,key);
   });
   surface.focus({preventScroll:true});
-});
+}
+const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
+const drawTiles = game && makeTiles(sendKeys);
 let illustrated = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer;
 let player = 1;
 let paused = false;
+let awaitingStart = false;
+const seatLimit = id==="territory" ? 8 : 4;
 let cancelHold = () => {};
 let restoring = false;
 let intervals = [];
@@ -87,8 +103,11 @@ const hints = {
   "trio-drop":"A/D move, W rotates, S descends and X drops.",
 };
 const buttons = {
+  "chess":["a","w","s","d"," "], "checkers":["a","w","s","d"," "],
+  "pacifism":["a","w","s","d","restart"], "asteroids":["ArrowLeft","ArrowUp","ArrowRight"," ","h","restart"],
+  "space-invaders":["a","d"," ","Enter"], "territory":["h","j","k","l"," "],
   "bricks":["a","d"], "paddle-ball":["w","s","i","k"],
-  "light-trails":["w","a","s","d","i","j","k","l"],
+  "light-trails":["w","a","s","d","i","j","k","l","t","f","g","h","up","left","down","right","players 2","players 3","players 4"],
   "trio-drop":["a","d","w","s","x"], "craps":["pass","dont","roll"],
   "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
   "reversi":["23","32","45","54"], "farkle":["roll","bank"], "go":["pass"],
@@ -97,20 +116,30 @@ const buttons = {
 };
 const arrowNames = ["ArrowLeft","ArrowUp","ArrowDown","ArrowRight"];
 const touchLabels = {
+  "chess":["←","↑","↓","→","Select"], "checkers":["←","↑","↓","→","Select"],
+  "pacifism":["←","↑","↓","→","Restart"], "asteroids":["Turn ←","Thrust","Turn →","Fire","Jump","Restart"],
+  "space-invaders":["←","→","Fire","Next"], "territory":["←","↓","↑","→","Claim"],
   "bricks":["←","→"], "paddle-ball":["Left ↑","Left ↓","Right ↑","Right ↓"],
-  "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →"],
+  "light-trails":["A ↑","A ←","A ↓","A →","B ↑","B ←","B ↓","B →","C ↑","C ←","C ↓","C →","D ↑","D ←","D ↓","D →","2 riders","3 riders","4 riders"],
   "trio-drop":["←","→","Rotate","↓","Drop"], "craps":["Pass","Don't pass","Roll"],
 };
 const screenKeys = [...arrowNames,"Enter"," "];
 const controlLabels = {ArrowLeft:"←", ArrowUp:"↑", ArrowDown:"↓", ArrowRight:"→", " ":"Space"};
 function encode(key) {
   const i = arrowNames.indexOf(key);
+  if(id==="space-invaders" && key==="ArrowUp") return " ";
+  if(id==="light-trails" && i>=0) return ["left","up","down","right"][i];
   if (i >= 0 && Object.hasOwn(touchLabels,id)) {
-    const map = id === "paddle-ball" ? ["","w","s",""] : ["a","w","s","d"];
+    const map = id === "territory" ? ["h","k","j","l"] : id === "paddle-ball" ? ["","w","s",""] : ["a","w","s","d"];
     return map[i] || null;
   }
   if (id === "trio-drop" && key === " ") return "x";
   return encodeKeyEvent({key});
+}
+function configureRiders() {
+  const state=app.records(), seats=state.riders??2;
+  const list=$("keys").children;
+  for(let i=0;i<list.length;i++) list[i].hidden=i>=16?Boolean(state.ticks)||pair?.live:i>=4*seats;
 }
 function controls(kind) {
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
@@ -130,7 +159,7 @@ function controls(kind) {
   const note = Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
-  if (id !== "chip8") $("hint").textContent = pad?.hint || note;
+  if (id !== "chip8") $("hint").textContent = pad?.hint || classic?.hint || note;
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
   if (id === "loomdeep") {
     $("command").placeholder = "FMFMBJMGFMPJ";
@@ -145,6 +174,7 @@ function controls(kind) {
       (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats. B auto is for practice in the terminal.");
   }
   $("controls").hidden = false;
+  if(id==="light-trails") configureRiders();
 }
 
 function clearTimers() {
@@ -165,7 +195,7 @@ function update(fn) {
   try { fn(); paint(); } catch (error) { fail(error); }
 }
 function input(text) {
-  if (typeof text !== "string") return;
+  if (typeof text !== "string" || pair?.input(text)) return;
   update(()=>{
     join();
     if (game) {
@@ -196,13 +226,14 @@ function join() {
   }
 }
 function tick(ms) {
+  if (pair?.tick(ms)) return;
   update(()=>app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()}));
 }
 // One visible turn per timer lets players watch each opponent. Resume
 // from guest records after a load, tab switch, or return from the shelf.
 function syncComputer() {
   clearTimeout(cpuTimer);
-  if (!game?.playhouse || restoring || browsing || document.hidden || !app.records().cpu) return;
+  if (!game?.playhouse || pair?.live || restoring || browsing || document.hidden || !app.records().cpu) return;
   cpuTimer=setTimeout(()=>{
     if (document.hidden || browsing || !app.records().cpu) return;
     const before=app.snapshot();
@@ -218,8 +249,9 @@ function syncClocks() {
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
   if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
-  $("pause").textContent = paused ? "Resume" : "Pause";
-  const wanted = paused || browsing || restoring || document.hidden ? [] : intervals;
+  $("pause").textContent = paused ? (awaitingStart?"Start":"Resume") : "Pause";
+  motion?.pause(paused || browsing || restoring || document.hidden);
+  const wanted = paused || browsing || restoring || document.hidden || pair?.guest ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -378,7 +410,7 @@ function paint(preserve = false) {
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
-  if (scorebook) scorebook.sync(app.records());
+  if (scorebook && !pair?.live) scorebook.sync(app.records());
   if (id === "basalt-borough") {
     const state = app.records();
     renderBorough(surface,state,input);
@@ -432,8 +464,29 @@ function paint(preserve = false) {
     a.textContent = "Open "+target.title;
     slot.replaceChildren(a);
   }
+  if (id==="light-trails") configureRiders();
+  if (classic) {
+    const art=illustrated && drawClassic(view,app.records());
+    if(art) {
+      // Preserve native buttons, accessible text and guest-provided forms.
+      // A full-size alternative view remains available via the Text switch.
+      surface.prepend(art);
+      // Preserve action feedback when the original text board is collapsed.
+      const message=kind==="text" && view.match(/^ERROR: (.+)$/m)?.[1];
+      if(message) {
+        const note=document.createElement("p");
+        note.className="game-notice";
+        note.setAttribute("role","status");
+        note.textContent=message.replaceAll("_"," ");
+        surface.append(note);
+      }
+    }
+    $("graphics").hidden=illustrated && !art;
+  }
   $("records").textContent = app.recordsRaw();
   syncClocks();
+  motion?.paint(surface,parsed.text||view,id==="loomdeep"?app.records():null);
+  if(profile && !preserve && !pair?.live) profile.finished(app.records()?.app_result);
   return kind;
 }
 
@@ -471,6 +524,10 @@ function gameShelf(instantiate) {
   };
   $("offline").hidden = Boolean(edition);
   $("midway").hidden = false;
+  if(classic){
+    for (const name of ["slot","save","resume"]) $(name).hidden=true;
+    return;
+  }
   const bank = checkpoints(meta,()=>localStorage);
   const slot = $("slot"), save = $("save"), load = $("resume");
   for (const name of slots) slot.add(new Option(name,name));
@@ -498,6 +555,7 @@ function gameShelf(instantiate) {
   window.addEventListener("storage",()=>{ if (!slot.disabled) refresh(); });
   refresh();
   async function checkpoint(writing) {
+    if (pair?.live) return;
     cancelHold();
     slot.disabled = save.disabled = load.disabled = forget.disabled = true;
     const name = slot.value;
@@ -514,6 +572,7 @@ function gameShelf(instantiate) {
         const restored = await bank.load(name,instantiate);
         const previous = app, wasPaused = paused, order=scorebook.seats();
         try {
+          motion?.reset();
           app = restored.app;
           scorebook.restoreSeats(restored.order);
           paused = parseTickIntervals(app.wants()).length > 0;
@@ -571,14 +630,14 @@ function localProgress(instantiate) {
   busy(false);
   if (stored !== null) notice.textContent = "A save is available for this version.";
 
-  const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= 4;
+  const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= seatLimit;
   async function checkpoint(writing) {
     busy(true);
     try {
       const value = writing ? {id,version:meta.version,player,seats:[...seated],state:app.snapshot()} : JSON.parse(stored);
       if (value?.id !== id || value.version !== meta.version ||
           !validSeat(value.player) || !Array.isArray(value.seats) ||
-          value.seats.length > 4 || !value.seats.every(validSeat) ||
+          value.seats.length > seatLimit || !value.seats.every(validSeat) ||
           typeof value.state !== "string" || !value.state || value.state === "{}") {
         throw new Error("No usable snapshot.");
       }
@@ -602,6 +661,7 @@ function localProgress(instantiate) {
       } else {
         const previous = {app,player,paused,seats:[...seated]};
         try {
+          awaitingStart=false;
           app = candidate;
           seated.clear();
           for (player of value.seats) join();
@@ -640,12 +700,19 @@ function localProgress(instantiate) {
 }
 
 async function start() {
+  if (id==="garden" && !edition) {
+    const main=document.querySelector("main");
+    await mountGarden(main);
+    if(!hasOverride(new URL(location.href).searchParams)) identity(main,id);
+    return;
+  }
   if (id==="midway" && !edition) {
     document.title="Midway · Game library";
     document.body.classList.add("arcade-library");
     const main=document.querySelector("main");
     main.classList.add("game-gallery");
     await gallery(main,{choose:key=>location.assign(appLink(key)),download:true});
+    identity(main.querySelector(".shelf-top"),id);
     document.body.dataset.state="library";
     return;
   }
@@ -699,27 +766,31 @@ async function start() {
   }
   $("restart").disabled = false;
   $("restart").onclick = ()=>{
+    if(pair?.restart())return;
     if (id !== "basalt-borough" || confirm("Restart from district one? Your saved copy will stay available.")) location.reload();
   };
   if (wantsPlayers(app.wants())) {
     $("seats").hidden = false;
-    for (let i=1;i<=4;i++) $("seat").add(new Option("P"+i,i));
+    for (let i=1;i<=seatLimit;i++) $("seat").add(new Option("P"+i,i));
     join();
   }
-  if (game) {
+  if(playable) {
+    profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
-    watchControllers(surface,id,input);
+    if (game) {
+      watchControllers(surface,id,input);
+      scorebook=mountScorebook({
+        id, game, host:$("scorebook"), redraw:()=>paint(true),
+        online:!edition && document.body.dataset.league==="1" && !hasOverride(new URL(location.href).searchParams),
+      });
+    }
     gameShelf(instantiate);
-    scorebook=mountScorebook({
-      id, game, host:$("scorebook"), redraw:()=>paint(true),
-      online:!edition && document.body.dataset.league==="1",
-    });
-    if (game.family) {
+    if (game?.family) {
       document.body.dataset.family=game.family;
       $("keys").classList.add("club-keys");
       $("keys").style.setProperty("--key-count",String(game.keys.length>5 ? Math.ceil(game.keys.length/2) : game.keys.length));
     }
-    if (["cards","dice","casino"].includes(game.family) && !edition) {
+    if (["cards","dice","casino"].includes(game?.family) && !edition) {
       // Share only the initial deal. Never forward saves, local state,
       // room parameters, peer addresses or other query strings.
       const replay=new URL(location.pathname,location.origin);
@@ -746,6 +817,7 @@ async function start() {
       };
     }
   }
+  if(classic && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   const kind = paint();
   controls(kind);
   if (id === "basalt-borough") {
@@ -756,7 +828,7 @@ async function start() {
     cancelHold = installHold($("keys"),id,input,()=>
       !paused && !restoring && !browsing && document.body.dataset.state === "ready");
   }
-  if (game || id === "basalt-borough") {
+  if (playable) {
     const focus = $("focus-game");
     focus.hidden = false;
     focus.onclick = ()=>{
@@ -769,11 +841,29 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
-  $("status").textContent = game?.family
-    ? [modeOf(id,game),game.caps.includes("time.tick") ? "Live" : "Turn-based",
-       game.family==="casino" ? "Fictional chips only" : "Local play",challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : ""].filter(Boolean).join(" · ")
+  $("status").textContent = playable
+    ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
+       (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
+       challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
     : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
   document.body.dataset.state = "ready";
+  if (playable && !edition) {
+    pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,
+      busy:()=>restoring,canJoin:!hasOverride(new URL(location.href).searchParams),
+      swap(next,seat){
+        cancelHold();motion.reset();
+        const previous={app,player,paused,awaitingStart};
+        // Keep the solo scorebook and its turn label with the parked game.
+        const panels=[$("scorebook"),document.querySelector(".score-turn")].filter(el=>el && !el.hidden);
+        for (const panel of panels) panel.hidden=true;
+        app=next;player=seat;paused=awaitingStart=false;
+        return ()=>{
+          cancelHold();motion.reset();
+          ({app,player,paused,awaitingStart}=previous);
+          for (const panel of panels) panel.hidden=false;
+        };
+      }});
+  }
   if (!document.querySelector("[data-public-room][data-primary]")) surface.focus({preventScroll:true});
 }
 $("seat").onchange = () => update(()=>{cancelHold(); player = Number($("seat").value);join();});
@@ -788,7 +878,7 @@ $("line").onsubmit = e=>{
   } else input(text);
   $("command").select();
 };
-$("pause").onclick = () => { cancelHold(); paused = !paused; syncClocks(); };
+$("pause").onclick = () => { cancelHold(); awaitingStart=false; paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
@@ -803,12 +893,12 @@ window.addEventListener("resize",()=>{
   if (resizeFrame) return;
   resizeFrame = requestAnimationFrame(()=>{
     resizeFrame = null;
-    if (document.body.dataset.state !== "ready") return;
+    if (!app || document.body.dataset.state !== "ready") return;
     try { paint(true); } catch (error) { fail(error); }
   });
 });
 document.addEventListener("visibilitychange",()=>{
-  if (document.body.dataset.state === "ready") syncClocks();
+  if (app && document.body.dataset.state === "ready") syncClocks();
 });
 window.addEventListener("pagehide",e=>{ if (!e.persisted) clearTimers(); });
 start().catch(fail);
