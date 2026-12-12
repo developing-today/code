@@ -191,7 +191,7 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
     });
     expect(controlsFit).toBe(true);
 
-    await restartedEdit.pressSequentially("!");
+    await restoredEdit.pressSequentially("!");
     await restartedPage.getByRole("button", { name: "Save edit" }).click();
     await expect.poll(async () => records(restartedPage, "checklist-restarted")).toMatchObject({
       ops: 2,
