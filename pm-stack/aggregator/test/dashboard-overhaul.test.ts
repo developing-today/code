@@ -8,7 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { validateNewAction, type DashAction } from "../src/actions.ts";
 import { cancelledActionIds, cardState, effectiveActions } from "../src/card-state.ts";
 import { buildAttention } from "../src/derive.ts";
-import type { OrchestrationSection, TierItem } from "../src/model.ts";
+import type { OrchestrationSection, TierItem, TieredEntry } from "../src/model.ts";
+import { cardDomId } from "../src/render-core.ts";
 import { STANDING_IDENTITIES } from "../src/registry.ts";
 import { attentionSections, renderAttention } from "../src/render.ts";
 import { fixtureSource } from "../src/sources/fixtures.ts";
@@ -498,5 +499,99 @@ describe("tier item with a non-GitHub ref (phase-b regression, 2026-11-05)", () 
   test("a GitHub ref still links the card title", async () => {
     const html = await page([{ ...BASE, ref: "developing-today/code#812" }]);
     expect(html).toContain('href="https://github.com/developing-today/code/issues/812"');
+  });
+});
+
+describe("resurface on a new material fact + occurrence-scoped card ids (#24434)", () => {
+  const dismiss = mkAction({
+    id: "da-dismiss-24434",
+    verb: "dismiss",
+    state: "applied",
+    payload: { reason: "Duplicate" },
+    createdAt: iso(NOW - 600_000),
+  });
+
+  test("an unchanged dismissed item stays suppressed", () => {
+    const cs = cardState([dismiss], NOW, { since: iso(NOW - 86_400_000), reason: BASE.reason });
+    expect(cs.suppressed?.kind).toBe("dismissed");
+    expect(cs.resurfaced).toBeUndefined();
+  });
+
+  test("with no published state supplied, a dismissal still suppresses (back-compat)", () => {
+    expect(cardState([dismiss], NOW).suppressed?.kind).toBe("dismissed");
+  });
+
+  test("an item republished after its dismissal resurfaces, with the fact cited", () => {
+    const cs = cardState([dismiss], NOW, {
+      since: iso(NOW - 60_000),
+      reason: "The bank now requires an in-branch visit.",
+    });
+    expect(cs.suppressed).toBeNull();
+    expect(cs.resurfaced?.action.id).toBe("da-dismiss-24434");
+    expect(cs.resurfaced?.since).toBe(iso(NOW - 60_000));
+    expect(cs.resurfaced?.reason).toBe("The bank now requires an in-branch visit.");
+  });
+
+  test("only a dismissal lifts: a later mark-done or an active snooze still suppresses a republished item", () => {
+    const done = mkAction({ id: "da-done-24434", verb: "mark-done", state: "applied", createdAt: iso(NOW - 300_000) });
+    expect(cardState([dismiss, done], NOW, { since: iso(NOW - 60_000), reason: "new" }).suppressed?.kind).toBe("done");
+    const snooze = mkAction({
+      id: "da-snooze-24434",
+      verb: "snooze",
+      payload: { until: iso(NOW + 3_600_000) },
+      createdAt: iso(NOW - 300_000),
+    });
+    expect(cardState([dismiss, snooze], NOW, { since: iso(NOW - 60_000), reason: "new" }).suppressed?.kind).toBe(
+      "snoozed",
+    );
+  });
+
+  test("cardDomId scopes each occurrence, stays stable, and keeps the unscoped id unchanged", () => {
+    expect(cardDomId("session:abc")).toBe("card-session-abc");
+    expect(cardDomId("session:abc", "drew")).toBe("card-session-abc-drew");
+    expect(cardDomId("session:abc", "sessions")).toBe("card-session-abc-sessions");
+    expect(cardDomId("session:abc", "drew")).not.toBe(cardDomId("session:abc", "sessions"));
+    expect(cardDomId("session:abc", "drew")).toBe(cardDomId("session:abc", "drew"));
+  });
+
+  test("a session shown in its queue and under All sessions renders with a distinct id per section", async () => {
+    const entry: TieredEntry = {
+      sessionId: "ses-24434",
+      state: "stopped-for-question",
+      order: 1,
+      evidence: "waiting on a question",
+      lastActivityAt: iso(NOW - 60_000),
+      tier: "needs-drew",
+      drewReason: "Only the user can answer.",
+      title: "Reorder test session",
+    };
+    const src = fixtureSource();
+    const view = buildAttention([entry], section([]), NOW);
+    const sections = attentionSections(view, await src.coverage(), undefined, {
+      identities,
+      actionsByObject: new Map(),
+    });
+    // The regression: both occurrences are present, and no card id
+    // repeats across the independently patched fragments — a Datastar
+    // reorder of one section can no longer move the other's card.
+    expect(sections.queues).toContain("Reorder test session");
+    expect(sections.sessions).toContain("Reorder test session");
+    const ids = [...(sections.queues + sections.sessions).matchAll(/id="(card-[^"]+)"/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  test("render: a republished item returns to Needs User with its new fact; an unchanged one stays in the strip", async () => {
+    const actions = new Map<string, DashAction[]>([["orch:goal_plaid", [dismiss]]]);
+    const republished = await page(
+      [{ ...BASE, since: iso(NOW - 60_000), reason: "The bank now requires an in-branch visit." }],
+      actions,
+    );
+    expect(republished).toContain("Needs User (1)");
+    expect(republished).toContain("The bank now requires an in-branch visit.");
+    expect(republished).toContain("Resurfaced — new material fact");
+    const unchanged = await page([BASE], actions);
+    expect(unchanged).toContain("Needs User (0)");
+    expect(unchanged).toContain("Dismissed / done by you (1)");
   });
 });
