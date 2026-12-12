@@ -117,6 +117,49 @@ class TranscriptOracleTests(unittest.TestCase):
         self.assertEqual(generation, 4)
         self.assertEqual(live, {(x + 1, y + 1) for x, y in initial})
 
+    def test_burrow_detour_replays_digs_and_exit_independently(self):
+        case = next(case for case in self.vectors["scenarios"] if case["id"] == "burrow/detour-to-exit")
+        setup, initial = case["setup"], case["initial"]
+        width, height = setup["board"]
+        rocks = {tuple(cell) for cell in setup["rocks"]}
+        exit_cell = tuple(setup["exit"])
+        position = tuple(initial["digger"])
+        soil = {tuple(cell) for cell in initial["soil"]}
+        directions = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
+        cleared = initial["cleared_count"]
+        phase = initial["phase"]
+
+        for step in case["steps"]:
+            with self.subTest(step=step["n"]):
+                event = step["input"]
+                dx, dy = directions[event["direction"]]
+                candidate = (position[0] + dx, position[1] + dy)
+                self.assertTrue(0 <= candidate[0] < width and 0 <= candidate[1] < height)
+                self.assertEqual(phase, "digging")
+                if candidate in rocks:
+                    self.assertEqual(event["kind"], "Dig")
+                    outcome = "blocked-rock"
+                elif event["kind"] == "Dig":
+                    self.assertIn(candidate, soil)
+                    soil.remove(candidate)
+                    position = candidate
+                    cleared += 1
+                    outcome = "cleared"
+                else:
+                    self.assertEqual(event["kind"], "Walk")
+                    self.assertEqual(candidate, exit_cell)
+                    self.assertGreaterEqual(cleared, setup["required_clears"])
+                    position, phase, outcome = candidate, "escaped", "escaped"
+
+                self.assertEqual(step["outcome"], outcome)
+                self.assertEqual(step["after"], {
+                    "digger": list(position),
+                    "soil": [list(cell) for cell in sorted(soil, key=lambda cell: (cell[1], cell[0]))],
+                    "cleared_count": cleared,
+                    "phase": phase,
+                })
+        self.assertEqual((position, cleared, phase), (exit_cell, setup["required_clears"], "escaped"))
+
     def test_replay_and_reopen_point_to_earlier_commits(self):
         for case in self.vectors["scenarios"]:
             seen = set()
