@@ -188,7 +188,13 @@ async fn serve_stream(
                 cursor = after;
                 prev_frame_digest = digest;
             }
-            ReplicationUpdate::Reset(reset) => {
+            ReplicationUpdate::Reset(source) => {
+                // The actor captured only the pinned source; materialize the
+                // reset image here, on the blocking pool, off the actor
+                // (#24004) — the same disposition as the initial snapshot.
+                let reset = tokio::task::spawn_blocking(move || source.read())
+                    .await
+                    .context("replication reset snapshot read task")??;
                 let sidecars = gather_sidecars(lease.service(), &reset.bytes).await?;
                 let (after, version, digest) = send_snapshot(
                     &mut send,
