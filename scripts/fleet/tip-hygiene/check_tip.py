@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
 
@@ -180,14 +181,31 @@ def entries_from_fixture(path: str) -> list[dict]:
     return entries
 
 
+# Caller-set git redirection variables would census some other repo
+# than --repo-dir: -C does not override GIT_DIR (#24210, the #24071
+# pattern; cf. scripts/id/gate.py _operator_env).
+_GIT_REDIRECT_VARS = frozenset(
+    {
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+    }
+)
+
+
 def entries_from_git(repo_dir: str, ref: str) -> list[dict]:
     if not ref or ref.startswith("-"):
         raise ValueError("--ref must be a ref name, not an option")
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_REDIRECT_VARS}
     proc = subprocess.run(
         ["git", "-C", repo_dir, "ls-tree", "-r", "-l", ref],
         capture_output=True,
         text=True,
         check=False,
+        env=env,
     )
     if proc.returncode != 0:
         detail = proc.stderr.strip().splitlines()
