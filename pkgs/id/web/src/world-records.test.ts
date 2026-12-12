@@ -303,6 +303,11 @@ describe("world page records fetch (#1458)", () => {
     // socket is the newest one, and the describe-scope `socket` is stale.
     socket = FakeSocket.all.at(-1)!;
 
+    // Reconnection starts a snapshot-scoped records fetch. Complete it
+    // before establishing this test's baseline so pages cannot coalesce
+    // into that request and retain the previous prototype-key fixture.
+    socket.deliver({ type: "records", records: {}, next_after: null });
+
     // Establish a known render baseline through one clean fetch.
     q<HTMLButtonElement>("[data-world-records-refresh]").click();
     socket.deliver({ type: "records", records: { seed: 1 }, next_after: null });

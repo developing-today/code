@@ -104,6 +104,11 @@ async function bootWorld(search: string): Promise<{ root: HTMLElement; session: 
   const session = FakeSocket.all.at(-1) as FakeSocket;
   session.open();
   expect(session.sent("join")).toHaveLength(1);
+  // Input is accepted only after the joined world has sent its snapshot.
+  session.deliver({
+    type: "snapshot",
+    snapshot: { world_id: "lobby", current_sequence: 0, participants: [] },
+  });
   return { root, session };
 }
 
