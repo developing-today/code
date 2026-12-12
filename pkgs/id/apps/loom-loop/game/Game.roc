@@ -32,7 +32,7 @@ init : U64 -> Model
 init = |_seed| { loom: "???", cursor: 0, history: [] }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, event|
+update = |model, _pid, event| {
     pointer = click_row(event)
     if pointer < 3 {
         rotate(model, pointer)
@@ -55,6 +55,7 @@ update = |model, _pid, event|
     } else {
         model
     }
+}
 
 rotate : Model, U64 -> Model
 rotate = |model, index| {
