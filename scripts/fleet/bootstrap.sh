@@ -346,7 +346,8 @@ if [ -f "$FLEET_BIN" ] && verify_sha256 "$FLEET_BIN" "$FLEET_SHA256"; then
   chmod +x "$FLEET_BIN"
   echo "[fleet-bootstrap] binary: already installed and sha256-verified at $FLEET_BIN"
 else
-  tmp_fleet="$(mktemp "$BIN_DIR/.fleet-download.XXXXXX")"
+  tmp_fleet="$(mktemp "$BIN_DIR/.fleet-download.XXXXXX")" || tmp_fleet=""
+  [ -n "$tmp_fleet" ] || die "mktemp failed to create download temp file in $BIN_DIR"
   trap 'rm -f "$tmp_fleet"' EXIT
   echo "[fleet-bootstrap] binary: downloading $FLEET_URL"
   curl -fsSL -o "$tmp_fleet" "$FLEET_URL" || die "download failed from $FLEET_URL"
