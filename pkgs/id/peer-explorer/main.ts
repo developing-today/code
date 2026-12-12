@@ -10,6 +10,7 @@ let a: Snapshot | null = null;
 let b: Snapshot | null = null;
 let prefix: string[] = [];
 let source = "";
+let sourceA = "";
 
 function download(bytes: Uint8Array, name: string) {
   const link = document.createElement("a");
@@ -38,7 +39,7 @@ function render() {
     kind.add(new Option(labels.get(name) ?? name, name));
   }
   if (prefix.length > 1 || (prefix.length && !all.some(row => row.kind === prefix[0]))) {
-    kind.add(new Option("Imported view", "imported"));
+    kind.add(new Option("Imported view", ""));
     kind.selectedIndex = kind.options.length - 1;
   } else {
     kind.value = prefix[0] ?? "";
@@ -72,6 +73,7 @@ function render() {
 
 function clear() {
   a = b = null;
+  sourceA = "";
   prefix = [];
   source = "Open a backup or try the sample.";
   render();
@@ -96,6 +98,7 @@ function demo() {
     const entries = [...snapshot].sort((x, y) => x[1].seq - y[1].seq);
     a = new Map(entries.slice(0, 3));
     b = snapshot;
+    sourceA = "A · Sample";
     source = "Sample · Copy B has one more signed change than copy A. Look for the orange label.";
     prefix = [];
   }, "Could not check the sample. Try a current browser with Ed25519 support on HTTPS.");
@@ -118,22 +121,21 @@ for (const id of ["first", "second", "open-view"]) {
       if (id === "first") {
         a = snapshot;
         b = null;
-        source = "A · " + file.name;
+        sourceA = "A · " + file.name;
+        source = sourceA;
       } else {
         b = snapshot;
         source = sourceA + "   /   B · " + file.name;
       }
-      if (id === "first") sourceA = source;
       prefix = [];
     }, filter ? "Choose an ID event filter without a time limit." :
       "Could not verify this file. Choose an intact, small bridge export.");
   };
 }
 
-let sourceA = "A · Sample";
-get("sample").onclick = () => { sourceA = "A · Sample"; void demo(); };
-get("reset").onclick = () => { sourceA = ""; clear(); };
-kind.onchange = () => { prefix = kind.value ? [kind.value] : []; render(); };
+get("sample").onclick = () => { void demo(); };
+get("reset").onclick = clear;
+kind.onchange = () => { prefix = kind.selectedIndex ? [kind.value] : []; render(); };
 get("save-view").onclick = () => download(saveView(prefix), "id-view.cbor");
 clear();
 void demo();

@@ -7,7 +7,9 @@ test("oracle: the Rust and hosted Worker fixture has four signed events and two 
   const snapshot = await inspect(sample);
   assert.equal(snapshot.size, 4);
   const files = compare(snapshot, null, ["document.put"]);
-  assert.equal(files.length, 2);
+  // Two events cite alpha and one cites beta. Preserve the repeated save.
+  assert.equal(files.length, 3);
+  assert.equal(new Set(files.map(row => row.file)).size, 2);
   for (const blob of sample.blobs) {
     assert.ok(files.some(row => row.file && Buffer.from(row.file).equals(Buffer.from(blob.bytes))));
   }
