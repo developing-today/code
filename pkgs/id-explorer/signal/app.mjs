@@ -2,6 +2,7 @@ import { address, arms, hint, lastBoard, neighbor, powered, puzzle, turn, undo }
 
 const $ = id => document.getElementById(id);
 const { board, dock } = address(location.search);
+const invited = new URLSearchParams(location.search).get("relay") === "1";
 const bestKey = "id.signal-loom.best.v1";
 const readScores = () => {
   try {
@@ -63,6 +64,11 @@ function render(changed = -1, motion = "") {
   $("undo").disabled = !game.history.length;
   $("hint").disabled = solved;
   $("next").hidden = !solved;
+  $("relay").hidden = !invited || game.board !== board;
+  $("post-relay").hidden = !solved || game.turns > 150 || game.turns !== game.history.length;
+  $("round").textContent = solved && $("post-relay").hidden
+    ? "Try again in 150 turns or fewer to post a solution."
+    : "Dock " + dock + " checks your moves and shares your dock name and turn count only if you post.";
   $("heading").parentElement.parentElement.classList.toggle("done",solved);
   if (solved) {
     const best = scores.get(game.board);
@@ -131,7 +137,7 @@ function start(n, navigate = true) {
   $("board").replaceChildren(...cells);
   render();
   if (navigate) {
-    history.replaceState(null,"",challenge());
+    history.replaceState(null,"",challenge() + (invited && game.board === board ? "&relay=1" : ""));
     $("number").scrollIntoView({block:"nearest"});
     focus(selected);
   }
@@ -159,6 +165,33 @@ $("go").onclick = () => {
 };
 $("choose").onkeydown = e => { if (e.key === "Enter") $("go").click(); };
 $("today").onclick = () => start(22 + Math.floor(Date.now() / 86400000) % (lastBoard - 21));
+$("post-relay").onclick = async () => {
+  const source = game, target = "/try/haven/api?dock=" + dock;
+  const moves = game.history.map(i=>i.toString(36)).join("");
+  const button = $("post-relay");
+  button.disabled = true;
+  const current = () => source === game && solved && moves === game.history.map(i=>i.toString(36)).join("");
+  try {
+    const state = await (await fetch(target)).json();
+    if (!state.me) throw Error("Join Dock " + dock + " first to post a solution.");
+    if (state.board !== source.board) throw Error("This round is over. Visit the dock for the new board.");
+    if (!current()) return;
+    const response = await fetch(target, {
+      method:"POST", headers:{"content-type":"application/json"},
+      body:JSON.stringify({op:"relay",board:source.board,version:state.version,moves}),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || "Please try again.");
+    if (current()) {
+      $("round").textContent = "Solution posted to Dock " + dock + ".";
+      button.hidden = true;
+    }
+  } catch (error) {
+    if (current()) $("round").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
 $("share").onclick = async () => {
   const version = challengeVersion;
   const link = location.origin + challenge();

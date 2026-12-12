@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#071426">
-  <meta http-equiv="Content-Security-Policy" content="connect-src 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="connect-src 'self'; form-action 'none'">
   <title>Signal Loom · Drift Haven</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.mjs"></script>
@@ -68,6 +68,10 @@
         <section class="panel" aria-labelledby="challenge">
           <h2 id="challenge">Challenge a friend</h2>
           <p>Share this starting board. Who can light it in fewer turns?</p>
+          <div id="relay" hidden>
+            <p id="round" role="status"></p>
+            <button id="post-relay" hidden>Post solution to dock</button>
+          </div>
           <button id="share">Copy challenge link</button>
           <input id="link" aria-label="Challenge link" readonly hidden>
           <p id="share-note" role="status"></p>

@@ -36,6 +36,22 @@ function dock(t) {
   };
 }
 
+test("replay only verified solutions for the current beacon, without awarding duplicate stars",async t=>{
+  const h=dock(t);
+  const relay=moves=>({op:"relay",board:1,moves});
+  await h.act(alice,join);
+  await h.act(bob,relay("571"),403);
+  for (const moves of ["57","z","5710","5".repeat(151)]) await h.act(alice,relay(moves),400);
+  await h.act(alice,{...relay("571"),board:2},409);
+  const first=await h.act(alice,relay("0000571"));
+  assert.equal(first.members[0].turns,7);
+  assert.equal(first.me.stars,1);
+  const best=await h.act(alice,relay("571"));
+  assert.equal(best.me.stars,1);
+  await h.act(alice,relay("571"),409);
+  assert.equal((await h.read()).members[0].turns,3);
+});
+
 test("an offer reserves inventory once, only one acceptance transfers it and observers see no account or cargo",async t=>{
   const h = dock(t);
   await h.act(alice,join);

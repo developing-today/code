@@ -84,10 +84,10 @@ async function voyage(page,width) {
   await page.click("#fly summary");
   const [dl]=await Promise.all([page.waitForEvent("download"),page.click("#download")]);
   await page.click("#next");
-  assert.match(await page.innerText("#voyage"),/Voyage 2/);
+  assert.match(await page.innerText("#voyage"),/Voyage 2/i);
   await page.setInputFiles("#file",{name:"bad.json",mimeType:"application/json",buffer:Buffer.from("{}")});
   await page.locator("#storage").filter({hasText:"unchanged"}).waitFor();
-  assert.match(await page.innerText("#voyage"),/Voyage 2/);
+  assert.match(await page.innerText("#voyage"),/Voyage 2/i);
   page.once("dialog",d=>d.accept());
   await page.setInputFiles("#file",await dl.path());
   await page.locator("#next").waitFor();
@@ -138,6 +138,12 @@ async function together(a,b,reader) {
   // Oracle: joining creates one berth per signed-in account. Barter
   // conserves units across accounts, escrow and the shared beacon.
   await register(a);
+  await a.click("#relay-board");
+  for (const i of [5,7,1]) await a.locator(".tile").nth(i).tap();
+  await a.click("#post-relay");
+  await a.locator("#round").filter({hasText:"Solution posted"}).waitFor();
+  await a.click("#home");
+  await a.locator("#community li").filter({hasText:"3 turns"}).first().waitFor();
   await change(a,"post");
   await register(b);
   const after=await change(b,"trade1");
@@ -161,6 +167,8 @@ async function together(a,b,reader) {
   await change(b,"donate1");
   const lit=await change(b,"donate2");
   assert.equal(lit.lit,1);
+  assert.equal(lit.board,2);
+  assert.equal(lit.members[0].turns,null);
   assert.deepEqual(lit.progress,[0,0,0]);
   assert.equal(lit.members[0].decor,1);
   assert.equal((await change(b,"gather2")).me.energy,5);

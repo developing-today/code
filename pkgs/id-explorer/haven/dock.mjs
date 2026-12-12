@@ -210,6 +210,18 @@ export function setupDock(pets,goods) {
       build.append(row);
     });
     right.append(build);
+
+    const relay=panel("Crew puzzle · Board "+frame.board);
+    const play=el("a","Play Signal Loom →");
+    play.id="relay-board";
+    play.href="../signal/?dock="+dock+"&board="+frame.board+"&relay=1";
+    relay.append(note("Earn one star for your first solution. A new board opens each time the beacon lights."),play);
+    const scores=el("ol");
+    for (const p of members.filter(p=>p.turns).sort((a,b)=>a.turns-b.turns || a.id-b.id).slice(0,5)) {
+      scores.append(el("li",p.name+" · "+p.turns+" turns"));
+    }
+    relay.append(scores.children.length?scores:note("Set the first score for this crew."));
+    right.append(relay);
     const market=panel("Trade board");
     if (me && !me.offer) market.append(note("Reserve one unit until somebody trades or you cancel."),
       group(choose("Offer","give",goods),choose("Ask for","want",goods,1),

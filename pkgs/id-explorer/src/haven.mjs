@@ -1,5 +1,6 @@
 // One bounded, authoritative state per public dock. A solo cargo save
 // never crosses this boundary. No timers, currencies or third-party APIs.
+import { lastBoard, puzzle, turn, powered } from "../signal/model.mjs";
 const capacity = 64, interval = 60_000, reserve = 6, limit = 30;
 const internal = "/internal/drift-haven/";
 const dockId = (store, n) => store.idFromName("drift-haven-v1-" + n);
@@ -17,6 +18,7 @@ const specs = {
   decorate:{decor:n=>item(n)||n===3,pet:item},
   offer:{give:item,want:item}, cancel:{}, trade:{to:seat}, gift:{to:seat,good:item},
   wave:{to:seat},
+  relay:{board:n=>seat(n)&&n<=lastBoard,moves:s=>typeof s==="string"&&/^[0-9a-z]{1,150}$/.test(s)},
 };
 
 export function validOrder(o) {
@@ -124,6 +126,17 @@ function apply(s,owner,o,now) {
         tell("lit beacon "+s.lit+" with the crew!");
       } else tell("contributed "+goods[o.good]+" to the beacon.");
       break;
+    case "relay": {
+      requireAction(o.board===1+s.lit%lastBoard,"The beacon moved to a new board.");
+      const game=puzzle(o.board);
+      for (const step of o.moves) requireAction(turn(game,parseInt(step,36)),"Invalid move.",400);
+      requireAction(powered(game).size===game.tiles.length,"Light every relay first.",400);
+      if (me.relay?.round===s.lit) requireAction(game.turns<me.relay.moves,"Your best result is already posted.");
+      else me.stars++;
+      me.relay={round:s.lit,moves:game.turns};
+      tell("lit relay "+o.board+" in "+game.turns+" turns.");
+      break;
+    }
     case "wave":
       tell("waved to "+callSign(other.id)+".");
       break;
@@ -185,7 +198,9 @@ export function dockFrame(storage,owner,order,now) {
         me={id,pet,decor,stock,stars,energy,offer,refill:energy<reserve ? Math.ceil((member.at+interval-now)/1000) : 0};
       }
       return reply({version:s.version,signedIn:!!owner,capacity,me,lit:s.lit,progress:s.progress,
-        need:needed(s),events:s.events,members:s.members.map(({id,pet,decor,stars,offer,active})=>({
+        board:1+s.lit%lastBoard,need:needed(s),events:s.events,
+        members:s.members.map(({id,pet,decor,stars,offer,active,relay})=>({
+          turns:relay?.round===s.lit?relay.moves:null,
           id,name:callSign(id),pet,decor,stars,offer,recent:now-active<5*interval,
         }))});
     });
