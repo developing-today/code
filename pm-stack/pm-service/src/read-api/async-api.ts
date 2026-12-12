@@ -113,9 +113,7 @@ export async function itemJsonAsync(deps: AsyncReadApiDeps, ref: string): Promis
     const epic = await loadPrimaryEpicAsync(deps.db, `epic/${primarySlug}`);
     if (epic) addCopies([epic]);
   }
-  const chainHasDesign = chain.some(
-    (entry) => (entry.labels ?? []).includes("kind/design") || entry.kind === "Design",
-  );
+  const chainHasDesign = chain.some((entry) => (entry.labels ?? []).includes("kind/design") || entry.kind === "Design");
   if (!chainHasDesign) {
     const designLabel = labelTarget(item.labels ?? [], "design/");
     if (designLabel) {

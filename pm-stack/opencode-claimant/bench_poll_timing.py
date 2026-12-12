@@ -101,8 +101,11 @@ class FixtureHandler(BaseHTTPRequestHandler):
                                     "cols": [
                                         {"name": name}
                                         for name in (
-                                            "task_id", "session_id", "assigned_lane",
-                                            "executed_lane", "updated_at",
+                                            "task_id",
+                                            "session_id",
+                                            "assigned_lane",
+                                            "executed_lane",
+                                            "updated_at",
                                         )
                                     ],
                                     "rows": [],

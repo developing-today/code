@@ -34,8 +34,8 @@ Track I §3.3 addresses a recurring hazard in human-readable naming and mutable 
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** IETF RFC 9162 — *Certificate Transparency Version 2.0*: <https://datatracker.ietf.org/doc/html/rfc9162>
-- **S2:** The Update Framework (TUF) — *Overview & Specification*: <https://theupdateframework.io/overview/>
-- **S3:** Sigstore Documentation — *Rekor Transparency Log Overview*: <https://docs.sigstore.dev/logging/overview/>
-- **S4:** Google Trillian — *General Transparency & Verifiable Data Structures*: <https://github.com/google/trillian>
-- **S5:** W3C Recommendation — *Decentralized Identifiers (DIDs) v1.0*: <https://www.w3.org/TR/did-core/>
+- **S1:** IETF RFC 9162 — _Certificate Transparency Version 2.0_: <https://datatracker.ietf.org/doc/html/rfc9162>
+- **S2:** The Update Framework (TUF) — _Overview & Specification_: <https://theupdateframework.io/overview/>
+- **S3:** Sigstore Documentation — _Rekor Transparency Log Overview_: <https://docs.sigstore.dev/logging/overview/>
+- **S4:** Google Trillian — _General Transparency & Verifiable Data Structures_: <https://github.com/google/trillian>
+- **S5:** W3C Recommendation — _Decentralized Identifiers (DIDs) v1.0_: <https://www.w3.org/TR/did-core/>

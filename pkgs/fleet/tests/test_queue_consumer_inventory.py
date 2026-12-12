@@ -9,12 +9,16 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-REPORT = (ROOT / "pkgs/fleet/book/operations/fleet-queue-consumer-inventory.md").read_text()
+REPORT = (
+    ROOT / "pkgs/fleet/book/operations/fleet-queue-consumer-inventory.md"
+).read_text()
 
 
 class QueueConsumerInventoryTest(unittest.TestCase):
     def test_native_broker_route_matches_the_d1_gateway_constant(self):
-        source = (ROOT / "pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs").read_text()
+        source = (
+            ROOT / "pkgs/fleet/crates/fleet-queue/src/turso_queue/core.rs"
+        ).read_text()
         route = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
         self.assertIn(route, source)
         self.assertIn(route, REPORT)

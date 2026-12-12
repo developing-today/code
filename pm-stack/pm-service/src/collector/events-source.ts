@@ -92,8 +92,12 @@ export async function captureAuthoritativeEventsPage(
   });
   if (!response.ok) throw new Error(`authoritative events page HTTP ${response.status}`);
   const page: unknown = await response.json();
-  if (typeof page !== "object" || page === null || Array.isArray(page) ||
-      !Array.isArray((page as Record<string, unknown>).events)) {
+  if (
+    typeof page !== "object" ||
+    page === null ||
+    Array.isArray(page) ||
+    !Array.isArray((page as Record<string, unknown>).events)
+  ) {
     throw new Error("authoritative events page must be a JSON object with an events array");
   }
   const pagination = (page as Record<string, unknown>).pagination;

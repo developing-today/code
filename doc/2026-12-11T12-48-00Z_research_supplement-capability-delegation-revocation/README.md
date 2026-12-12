@@ -12,11 +12,11 @@ Track C §3.3–3.4 outlines the full capability lifecycle across local-first P2
 
 ## 2. Offline attenuation & delegation chains — Macaroons, UCAN & Biscuit (`C19`)
 
-| Token System | Cryptographic Primitive | Offline Attenuation Mechanism | Verification Model | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **Macaroons** | Chained HMACs (symmetric root key) | Any holder appends first-party or third-party caveats (`mac' = HMAC(mac, caveat)`) | Only the minting service holding the root symmetric key can verify | S3 |
-| **UCAN** | Asymmetric signatures over DAG-linked capability claims (`iss`, `aud`, `att`, `prf`) | Delegatee signs a new token referencing parent proof CID(s) with strictly narrower resource/ability scope | Any offline verifier with the root issuer's public key validates the full proof chain | S1 |
-| **Biscuit** | Public-key Ed25519 signature chain + embedded Datalog facts/checks | Any holder appends a new signed Datalog block adding restricting `check if ...` rules (monotonic narrowing) | Public-key offline verification via deterministic Datalog evaluation with bounded execution steps | S2 |
+| Token System  | Cryptographic Primitive                                                              | Offline Attenuation Mechanism                                                                               | Verification Model                                                                                | Source |
+| :------------ | :----------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ | :----- |
+| **Macaroons** | Chained HMACs (symmetric root key)                                                   | Any holder appends first-party or third-party caveats (`mac' = HMAC(mac, caveat)`)                          | Only the minting service holding the root symmetric key can verify                                | S3     |
+| **UCAN**      | Asymmetric signatures over DAG-linked capability claims (`iss`, `aud`, `att`, `prf`) | Delegatee signs a new token referencing parent proof CID(s) with strictly narrower resource/ability scope   | Any offline verifier with the root issuer's public key validates the full proof chain             | S1     |
+| **Biscuit**   | Public-key Ed25519 signature chain + embedded Datalog facts/checks                   | Any holder appends a new signed Datalog block adding restricting `check if ...` rules (monotonic narrowing) | Public-key offline verification via deterministic Datalog evaluation with bounded execution steps | S2     |
 
 - **Inference for ID:** Because ID supports Shape A local-first P2P peers without a central minting server, **public-key verifiable delegation** (UCAN or Biscuit style) is strongly preferable over symmetric Macaroons for cross-peer capabilities, while Biscuit's Datalog check blocks align cleanly with Track D's structured capability-requirement predicates.
 
@@ -34,8 +34,8 @@ Track C §3.3–3.4 outlines the full capability lifecycle across local-first P2
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** UCAN Working Group — *UCAN Specification*: <https://github.com/ucan-wg/spec>
-- **S2:** Biscuit Authorization — *Specification & Documentation*: <https://www.biscuitsec.org/>
-- **S3:** Google Research (Birgisson et al., NDSS 2014) — *Macaroons: Cookies with Contextual Caveats for Decentralized Authorization in the Cloud*: <https://research.google/pubs/macaroons-cookies-with-contextual-caveats-for-decentralized-authorization-in-the-cloud/>
-- **S4:** IETF RFC 7009 — *OAuth 2.0 Token Revocation*: <https://datatracker.ietf.org/doc/html/rfc7009>
-- **S5:** IETF RFC 9449 — *OAuth 2.0 Demonstrating Proof of Possession (DPoP)*: <https://datatracker.ietf.org/doc/html/rfc9449>
+- **S1:** UCAN Working Group — _UCAN Specification_: <https://github.com/ucan-wg/spec>
+- **S2:** Biscuit Authorization — _Specification & Documentation_: <https://www.biscuitsec.org/>
+- **S3:** Google Research (Birgisson et al., NDSS 2014) — _Macaroons: Cookies with Contextual Caveats for Decentralized Authorization in the Cloud_: <https://research.google/pubs/macaroons-cookies-with-contextual-caveats-for-decentralized-authorization-in-the-cloud/>
+- **S4:** IETF RFC 7009 — _OAuth 2.0 Token Revocation_: <https://datatracker.ietf.org/doc/html/rfc7009>
+- **S5:** IETF RFC 9449 — _OAuth 2.0 Demonstrating Proof of Possession (DPoP)_: <https://datatracker.ietf.org/doc/html/rfc9449>

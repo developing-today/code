@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Usage: bash build-starter.sh (no arguments). Run in starter-tools.nix.
 set -euo pipefail
-if (( $# )); then
+if (($#)); then
   echo "usage: bash build-starter.sh" >&2
   exit 2
 fi

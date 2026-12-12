@@ -54,13 +54,13 @@ Track C §1.2 specifies incremental deltas over Server-Sent Events (SSE) and Web
 
 ## 5. Extracted ideas — mapping to ID
 
-| Precedent mechanism | Track C counterpart | Verdict for ID |
-| --- | --- | --- |
-| `p2panda-core` detached `Header`/`Body` + `PruneFlag` | §3.1–3.2 log & sync spine | **Steal** detachable bodies so verified pruning works without breaking hash chains |
-| WHATWG SSE `Last-Event-ID` + `resync_required` | §1.2 `GraphSub` (`#21460`) | **Steal** explicit `resync_required` sentinel on buffer eviction or cap shrinkage |
-| RFC 9421 HTTP Message Signatures | §4.1–4.2 REST & ActivityPub bridges | **Steal** (already selected) — enforce `content-digest` coverage on mutations |
-| RFC 9635 (GNAP) key-bound grant negotiation | §4.1 & §4.3 non-ID agent/browser gateway | **Adapt** as the external REST/browser capability-grant handshake |
-| ActivityPub coarse audience lists | §4.2 Fediverse bridge | **Avoid** trusting remote `to`/`cc` for authz; enforce local attenuated caps |
+| Precedent mechanism                                   | Track C counterpart                      | Verdict for ID                                                                     |
+| ----------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------- |
+| `p2panda-core` detached `Header`/`Body` + `PruneFlag` | §3.1–3.2 log & sync spine                | **Steal** detachable bodies so verified pruning works without breaking hash chains |
+| WHATWG SSE `Last-Event-ID` + `resync_required`        | §1.2 `GraphSub` (`#21460`)               | **Steal** explicit `resync_required` sentinel on buffer eviction or cap shrinkage  |
+| RFC 9421 HTTP Message Signatures                      | §4.1–4.2 REST & ActivityPub bridges      | **Steal** (already selected) — enforce `content-digest` coverage on mutations      |
+| RFC 9635 (GNAP) key-bound grant negotiation           | §4.1 & §4.3 non-ID agent/browser gateway | **Adapt** as the external REST/browser capability-grant handshake                  |
+| ActivityPub coarse audience lists                     | §4.2 Fediverse bridge                    | **Avoid** trusting remote `to`/`cc` for authz; enforce local attenuated caps       |
 
 ## 6. Annotations on the frozen Track C record
 

@@ -30,8 +30,8 @@ Track E §3 (`IDEA-0454`) draws a hard engineering line between **turn-based app
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** IETF RFC 9002 — *QUIC Loss Detection and Congestion Control*: <https://datatracker.ietf.org/doc/html/rfc9002>
-- **S2:** IETF RFC 8831 — *WebRTC Data Channels*: <https://datatracker.ietf.org/doc/html/rfc8831>
-- **S3:** IETF RFC 9114 — *HTTP/3*: <https://datatracker.ietf.org/doc/html/rfc9114>
-- **S4:** IETF RFC 9218 — *Extensible Prioritization Scheme for HTTP*: <https://datatracker.ietf.org/doc/html/rfc9218>
-- **S5:** Gil Tene — *HdrHistogram (High Dynamic Range Histogram)*: <https://hdrhistogram.github.io/HdrHistogram/>
+- **S1:** IETF RFC 9002 — _QUIC Loss Detection and Congestion Control_: <https://datatracker.ietf.org/doc/html/rfc9002>
+- **S2:** IETF RFC 8831 — _WebRTC Data Channels_: <https://datatracker.ietf.org/doc/html/rfc8831>
+- **S3:** IETF RFC 9114 — _HTTP/3_: <https://datatracker.ietf.org/doc/html/rfc9114>
+- **S4:** IETF RFC 9218 — _Extensible Prioritization Scheme for HTTP_: <https://datatracker.ietf.org/doc/html/rfc9218>
+- **S5:** Gil Tene — _HdrHistogram (High Dynamic Range Histogram)_: <https://hdrhistogram.github.io/HdrHistogram/>

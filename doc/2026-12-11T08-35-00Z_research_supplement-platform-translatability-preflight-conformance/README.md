@@ -58,13 +58,13 @@ Track D §5 specifies a 4-step pre-flight handshake returning either an agreed s
 
 ## 6. Extracted ideas — mapping to ID
 
-| Precedent mechanism | Track D counterpart | Verdict for ID |
-| --- | --- | --- |
-| WASI 0.2 standard `world` baselines & WIT `resource` | §3 (`IDEA-0446`) & §8.1 Tiers 0–4 | **Adapt** typed capability resources + small set of canonical baseline worlds |
-| WAI-ARIA APG role/state/keyboard contract | §1 Component translatability | **Steal** interaction-first semantic contracts independent of layout geometry |
-| RFC 9110 §12 content negotiation caveats | §5 Client pre-flight handshake | **Avoid** raw fingerprinting; use coarse profile tiers + explicit extensions |
-| Transcript-bound handshake negotiation | §5.3 Agreed session capability set | **Steal** signed/hashed transcript binding to block silent capability downgrades |
-| JSON Schema 2020-12 golden vector suite | §8.2 `id-platform-conformance` | **Steal** declarative, language-agnostic conformance vectors + receipt schemas |
+| Precedent mechanism                                  | Track D counterpart                | Verdict for ID                                                                   |
+| ---------------------------------------------------- | ---------------------------------- | -------------------------------------------------------------------------------- |
+| WASI 0.2 standard `world` baselines & WIT `resource` | §3 (`IDEA-0446`) & §8.1 Tiers 0–4  | **Adapt** typed capability resources + small set of canonical baseline worlds    |
+| WAI-ARIA APG role/state/keyboard contract            | §1 Component translatability       | **Steal** interaction-first semantic contracts independent of layout geometry    |
+| RFC 9110 §12 content negotiation caveats             | §5 Client pre-flight handshake     | **Avoid** raw fingerprinting; use coarse profile tiers + explicit extensions     |
+| Transcript-bound handshake negotiation               | §5.3 Agreed session capability set | **Steal** signed/hashed transcript binding to block silent capability downgrades |
+| JSON Schema 2020-12 golden vector suite              | §8.2 `id-platform-conformance`     | **Steal** declarative, language-agnostic conformance vectors + receipt schemas   |
 
 ## 7. Annotations on the frozen Track D record
 
