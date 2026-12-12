@@ -169,7 +169,7 @@
       "deploy": "actions",
       "workflow": "cf-worker-versions-release.yml",
       "address": "https://fleet-conductor-hosted.developing-today.workers.dev",
-      "next": "Stood up in the repository 2026-11-30 (#16851, PR #17635); deployed by the CF-1 versions release (cf-worker-versions-release.yml) at 53bd6854f0ba on 2026-12-12, which bootstraps an undeployed Worker with a plain wrangler deploy serving at 100% and verifies the commit on /version before recording. Caller provisioning (the CALLER_TOKEN_SHA256 table) is installed at deploy time by the #14866 coordinator; until then the authenticated door answers 503 by design. Added to this registry by #17664.",
+      "next": "Stood up 2026-11-30 (#16851, PR #17635); deployed by CF-1 versions release at 53bd6854f0ba on 2026-12-12: it bootstraps an undeployed Worker with a wrangler deploy at 100% and verifies /version's commit before recording. Caller provisioning (CALLER_TOKEN_SHA256) is installed at deploy time by #14866; until then the authenticated door answers 503 by design. Added by #17664.",
       "lastDeployedCommit": "53bd6854f0ba786d0c45b6a8171ccf37e39315e5"
     },
     {
