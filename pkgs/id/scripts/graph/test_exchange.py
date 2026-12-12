@@ -67,6 +67,16 @@ class ExchangeTest(unittest.TestCase):
         pull(self.reader, self.bucket, pin, full=True)
         self.assertEqual(local.read_bytes(), self.data)
 
+    def test_non_bool_full_is_refused_before_any_transfer(self):
+        # Oracle: full="false" must not upload or fetch payload blobs.
+        with self.assertRaises(ValueError):
+            publish(self.sender, self.bucket, full="false")
+        self.assertEqual(list(self.location.iterdir()), [])
+        pin = publish(self.sender, self.bucket)
+        with self.assertRaises(ValueError):
+            pull(self.reader, self.bucket, pin, full="false")
+        self.assertEqual(self.reader.objects(), {})
+
     def test_other_pins_do_not_supply_reference_only_payloads(self):
         publish(self.sender, self.bucket, full=True)
         refs = self.store("refs", 0)
