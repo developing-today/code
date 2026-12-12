@@ -127,8 +127,9 @@ def generate_case(rng):
     )
     blanks = b"\n" * rng.randint(0, 2)
     tail = b"PRAGMA writable_schema=OFF;\n" if rng.random() < 0.5 else b""
-    data = statement + blanks + BROKEN + tail
-    expected = statement + blanks + ESCAPED + tail
+    scope = b"PRAGMA writable_schema=ON;\n"
+    data = scope + statement + blanks + BROKEN + tail
+    expected = scope + statement + blanks + ESCAPED + tail
     return data, expected, cap
 
 

@@ -908,8 +908,9 @@ class TestDumpRepairFilter(unittest.TestCase):
             b" VALUES('table','big','big',0,'CREATE TABLE big (\n"
         )
         filler = (b"x" * 100 + b"\n") * 100  # 10 KB, no terminator line
-        data = opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
-        expected = opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
+        scope = b"PRAGMA writable_schema=ON;\n"
+        data = scope + opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
+        expected = scope + opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
         self.assertEqual(self.run_filter_capped(data, 4096), expected)
 
     def test_cap_crossed_on_terminating_line_does_not_leak_passthrough(self):
@@ -928,8 +929,9 @@ class TestDumpRepairFilter(unittest.TestCase):
         # line itself is what pushes the buffer over it.
         self.assertLessEqual(len(opener) + len(filler), 4096)
         self.assertGreater(len(opener) + len(filler) + len(b"');\n"), 4096)
-        data = opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
-        expected = opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
+        scope = b"PRAGMA writable_schema=ON;\n"
+        data = scope + opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
+        expected = scope + opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
         self.assertEqual(self.run_filter_capped(data, 4096), expected)
 
     def test_over_cap_valid_candidate_end_recognised_before_blank_line(self):
@@ -948,8 +950,9 @@ class TestDumpRepairFilter(unittest.TestCase):
             b" VALUES('table','big','big',0,'CREATE TABLE big (\n"
         )
         filler = (b"x" * 100 + b"\n") * 100  # 10 KB, no terminator line
-        data = opener + filler + b"');\n" + b"\n" + BROKEN_SCHEMA_INSERT
-        expected = opener + filler + b"');\n" + b"\n" + ESCAPED_SCHEMA_INSERT
+        scope = b"PRAGMA writable_schema=ON;\n"
+        data = scope + opener + filler + b"');\n" + b"\n" + BROKEN_SCHEMA_INSERT
+        expected = scope + opener + filler + b"');\n" + b"\n" + ESCAPED_SCHEMA_INSERT
         self.assertEqual(self.run_filter_capped(data, 4096), expected)
 
     def test_over_cap_interior_insert_line_is_not_a_boundary(self):
@@ -984,7 +987,8 @@ class TestDumpRepairFilter(unittest.TestCase):
         # it -- that is where the corruption would appear.
         filler2 = (b"x" * 100 + b"\n") * 20
         data = (
-            opener
+            b"PRAGMA writable_schema=ON;\n"
+            + opener
             + filler
             + fake_complete
             + b"\n"
@@ -994,7 +998,8 @@ class TestDumpRepairFilter(unittest.TestCase):
             + BROKEN_SCHEMA_INSERT
         )
         expected = (
-            opener
+            b"PRAGMA writable_schema=ON;\n"
+            + opener
             + filler
             + fake_complete
             + b"\n"
@@ -1025,20 +1030,22 @@ class TestDumpRepairFilter(unittest.TestCase):
             env=env,
         )
         try:
-            proc.stdin.write(opener + filler)
+            scope = b"PRAGMA writable_schema=ON;\n"
+            proc.stdin.write(scope + opener + filler)
             proc.stdin.flush()
             ready, _, _ = select.select([proc.stdout], [], [], 15)
             self.assertTrue(
                 ready, "no output before EOF: the candidate is being buffered whole"
             )
             first = os.read(proc.stdout.fileno(), 4096)
-            self.assertTrue(first.startswith(b"INSERT INTO sqlite_schema("))
+            self.assertTrue(first.startswith(scope + b"INSERT INTO sqlite_schema("))
             proc.stdin.write(b"');\nPRAGMA writable_schema=OFF;\n")
             proc.stdin.close()
             rest = proc.stdout.read()
             self.assertEqual(proc.wait(timeout=60), 0)
             self.assertEqual(
-                first + rest, opener + filler + b"');\nPRAGMA writable_schema=OFF;\n"
+                first + rest,
+                scope + opener + filler + b"');\nPRAGMA writable_schema=OFF;\n",
             )
         finally:
             if proc.poll() is None:
