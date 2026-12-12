@@ -38,17 +38,17 @@ Track F §2.4–2.5 surveys 32 classic conformance games (12 landed + 20 gaps) a
 
 ## 4. Game-Class Randomness & Privacy Matrix
 
-| Game Class | Examples | Local-First P2P Mechanism | Hosted Hub Mechanism |
-|---|---|---|---|
-| Perfect-information | Chess, Go, Checkers | Pure deterministic journal (no RNG) | Same |
-| Public RNG / dice | Backgammon, Yahtzee, Catan | Commit-reveal (S4) | VRF (S1) or `drand` (S2–S3) |
-| Private board / word | Battleship, Wordle, Mastermind | Salted Merkle commit-reveal (S4) | Same (hub never needs plaintext) |
-| Shared private deck | Poker, Hearts, Uno | Commutative mental-poker shuffle (S5) | Audited VRF dealer + post-hand reveal |
+| Game Class           | Examples                       | Local-First P2P Mechanism             | Hosted Hub Mechanism                  |
+| -------------------- | ------------------------------ | ------------------------------------- | ------------------------------------- |
+| Perfect-information  | Chess, Go, Checkers            | Pure deterministic journal (no RNG)   | Same                                  |
+| Public RNG / dice    | Backgammon, Yahtzee, Catan     | Commit-reveal (S4)                    | VRF (S1) or `drand` (S2–S3)           |
+| Private board / word | Battleship, Wordle, Mastermind | Salted Merkle commit-reveal (S4)      | Same (hub never needs plaintext)      |
+| Shared private deck  | Poker, Hearts, Uno             | Commutative mental-poker shuffle (S5) | Audited VRF dealer + post-hand reveal |
 
 ## 5. Verified Primary Sources
 
-- **S1:** IETF / IRTF, *RFC 9381: Verifiable Random Functions (VRFs)* — <https://www.rfc-editor.org/info/rfc9381/>
-- **S2:** League of Entropy / drand, *drand Cryptography Specification* — <https://drand.love/docs/cryptography/>
-- **S3:** drand, *Official Repository* — <https://github.com/drand/drand>
-- **S4:** Wikipedia, *Commitment Scheme* — <https://en.wikipedia.org/wiki/Commitment_scheme>
-- **S5:** Wikipedia, *Mental Poker* — <https://en.wikipedia.org/wiki/Mental_poker>
+- **S1:** IETF / IRTF, _RFC 9381: Verifiable Random Functions (VRFs)_ — <https://www.rfc-editor.org/info/rfc9381/>
+- **S2:** League of Entropy / drand, _drand Cryptography Specification_ — <https://drand.love/docs/cryptography/>
+- **S3:** drand, _Official Repository_ — <https://github.com/drand/drand>
+- **S4:** Wikipedia, _Commitment Scheme_ — <https://en.wikipedia.org/wiki/Commitment_scheme>
+- **S5:** Wikipedia, _Mental Poker_ — <https://en.wikipedia.org/wiki/Mental_poker>

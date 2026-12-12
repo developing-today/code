@@ -27,7 +27,7 @@ Track C §1.4 targets TB-scale graph pagination and secondary covering indexes (
 
 PostgreSQL's Row-Level Security (RLS, source S3) and `LEAKPROOF` function contract (source S5) expose a subtle attack class whenever user-supplied predicates run alongside security policies:
 
-- **The predicate-reordering side channel:** If a query planner evaluates a user-supplied expression (such as `1 / (secret_balance - 42)` or a costly regex) *before* the capability filter because the optimizer estimates lower cost, a division-by-zero error or timing spike leaks the exact value of an **unauthorized** row (sources S3, S5).
+- **The predicate-reordering side channel:** If a query planner evaluates a user-supplied expression (such as `1 / (secret_balance - 42)` or a costly regex) _before_ the capability filter because the optimizer estimates lower cost, a division-by-zero error or timing spike leaks the exact value of an **unauthorized** row (sources S3, S5).
 - **Mandatory planner invariants for ID's `GraphQueryIR`:**
   1. **Security barrier before user predicates:** Capability-scope filtering MUST act as an optimization barrier; user expressions that can trap, error, or vary wildly in runtime (anything non-`LEAKPROOF`) MUST NEVER be pushed below the capability filter.
   2. **Filter before `COUNT`, `EXISTS`, `GROUP BY`, `SORT`, and `LIMIT`:** Never compute total counts or cursor boundaries over unfiltered rows; unauthorized nodes must be indistinguishable from non-existent nodes.
@@ -35,17 +35,17 @@ PostgreSQL's Row-Level Security (RLS, source S3) and `LEAKPROOF` function contra
 
 ## 4. Query-Plan Safety Matrix
 
-| Operation | Unsafe Pattern | Zero-Leak `GraphQueryIR` Rule |
-|---|---|---|
-| Deep pagination | `OFFSET 100000 LIMIT 50` | Authenticated keyset cursor `(sort_key, node_id)` (S1) |
-| Feed projection | Full-node heap fetch before filter | Covering index including `cap_scope_id` (S2, S4) |
-| User filter expression | Optimizer pushes user predicate below ACL | Only verified `LEAKPROOF` index keys cross barrier (S3, S5) |
-| Missing vs. unauthorized | `403 Forbidden` vs. `404 Not Found` | Identical empty/not-found response inside query results |
+| Operation                | Unsafe Pattern                            | Zero-Leak `GraphQueryIR` Rule                               |
+| ------------------------ | ----------------------------------------- | ----------------------------------------------------------- |
+| Deep pagination          | `OFFSET 100000 LIMIT 50`                  | Authenticated keyset cursor `(sort_key, node_id)` (S1)      |
+| Feed projection          | Full-node heap fetch before filter        | Covering index including `cap_scope_id` (S2, S4)            |
+| User filter expression   | Optimizer pushes user predicate below ACL | Only verified `LEAKPROOF` index keys cross barrier (S3, S5) |
+| Missing vs. unauthorized | `403 Forbidden` vs. `404 Not Found`       | Identical empty/not-found response inside query results     |
 
 ## 5. Verified Primary Sources
 
-- **S1:** Markus Winand, *Use The Index, Luke — We Need Tooling for Keyset Pagination (No Offset)* — <https://use-the-index-luke.com/no-offset>
-- **S2:** PostgreSQL Documentation, *Index-Only Scans and Covering Indexes* — <https://www.postgresql.org/docs/current/indexes-index-only-scans.html>
-- **S3:** PostgreSQL Documentation, *Row Security Policies (RLS)* — <https://www.postgresql.org/docs/current/ddl-rowsecurity.html>
-- **S4:** SQLite Documentation, *Query Planning & Covering Indexes* — <https://www.sqlite.org/queryplanner.html>
-- **S5:** PostgreSQL Documentation, *`CREATE FUNCTION` (`LEAKPROOF` Optimization Barrier)* — <https://www.postgresql.org/docs/current/sql-createfunction.html>
+- **S1:** Markus Winand, _Use The Index, Luke — We Need Tooling for Keyset Pagination (No Offset)_ — <https://use-the-index-luke.com/no-offset>
+- **S2:** PostgreSQL Documentation, _Index-Only Scans and Covering Indexes_ — <https://www.postgresql.org/docs/current/indexes-index-only-scans.html>
+- **S3:** PostgreSQL Documentation, _Row Security Policies (RLS)_ — <https://www.postgresql.org/docs/current/ddl-rowsecurity.html>
+- **S4:** SQLite Documentation, _Query Planning & Covering Indexes_ — <https://www.sqlite.org/queryplanner.html>
+- **S5:** PostgreSQL Documentation, _`CREATE FUNCTION` (`LEAKPROOF` Optimization Barrier)_ — <https://www.postgresql.org/docs/current/sql-createfunction.html>

@@ -29,15 +29,15 @@ This supplement grounds both patterns in five primary storage specifications.
 
 ## 4. Decision matrix for `ObjectBucketPort` (`B24`)
 
-| Workload Pattern | Recommended Format | Recovery / Query Strength | Cost / Complexity Trade-off | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **Per-world backup & single-node hub DR** | SQLite WAL + Litestream snapshots | Seconds-level RPO, zero managed DB ops, instant local restore | Single-writer per world DB; not meant for cross-world TB SQL analytics | S3, S4 |
-| **Multi-world archive & TB graph analytics** | Immutable Parquet + Iceberg manifest tree | Column/row-group pruning via Range reads; atomic snapshot time travel | Requires periodic compaction jobs to avoid small-file proliferation | S1, S2, S5 |
+| Workload Pattern                             | Recommended Format                        | Recovery / Query Strength                                             | Cost / Complexity Trade-off                                            | Source     |
+| :------------------------------------------- | :---------------------------------------- | :-------------------------------------------------------------------- | :--------------------------------------------------------------------- | :--------- |
+| **Per-world backup & single-node hub DR**    | SQLite WAL + Litestream snapshots         | Seconds-level RPO, zero managed DB ops, instant local restore         | Single-writer per world DB; not meant for cross-world TB SQL analytics | S3, S4     |
+| **Multi-world archive & TB graph analytics** | Immutable Parquet + Iceberg manifest tree | Column/row-group pruning via Range reads; atomic snapshot time travel | Requires periodic compaction jobs to avoid small-file proliferation    | S1, S2, S5 |
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** Apache Parquet — *File Format Specification*: <https://parquet.apache.org/docs/file-format/>
-- **S2:** Apache Iceberg — *Table Format Specification*: <https://iceberg.apache.org/spec/>
-- **S3:** Litestream — *How It Works*: <https://litestream.io/how-it-works/>
-- **S4:** SQLite Documentation — *Write-Ahead Logging (WAL)*: <https://sqlite.org/wal.html>
-- **S5:** Apache Arrow — *Arrow Columnar Format*: <https://arrow.apache.org/docs/format/Columnar.html>
+- **S1:** Apache Parquet — _File Format Specification_: <https://parquet.apache.org/docs/file-format/>
+- **S2:** Apache Iceberg — _Table Format Specification_: <https://iceberg.apache.org/spec/>
+- **S3:** Litestream — _How It Works_: <https://litestream.io/how-it-works/>
+- **S4:** SQLite Documentation — _Write-Ahead Logging (WAL)_: <https://sqlite.org/wal.html>
+- **S5:** Apache Arrow — _Arrow Columnar Format_: <https://arrow.apache.org/docs/format/Columnar.html>

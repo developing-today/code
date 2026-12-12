@@ -3,6 +3,7 @@
 
 Command line contract: no arguments; reject arguments before filesystem access.
 """
+
 from __future__ import annotations
 
 import datetime as dt
@@ -27,7 +28,9 @@ REPOS = {
 }
 
 if not SUMMARY.exists():
-    raise SystemExit("missing fetch-reconcile.py readback summary; do not guess the checked-through timestamp")
+    raise SystemExit(
+        "missing fetch-reconcile.py readback summary; do not guess the checked-through timestamp"
+    )
 prior = json.loads(SUMMARY.read_text())
 checked_at = dt.datetime.fromisoformat(prior["checked_at"].replace("Z", "+00:00"))
 main_sha = prior["main_sha"]
@@ -35,14 +38,24 @@ main_sha = prior["main_sha"]
 snapshots = {}
 for repo, name in REPOS.items():
     if name == "fleet":
-        ledger = json.loads((ROOT / "doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/ledger-fleet.json").read_text())
+        ledger = json.loads(
+            (
+                ROOT
+                / "doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/ledger-fleet.json"
+            ).read_text()
+        )
         snapshots[repo] = {int(row["number"]) for row in ledger}
     else:
-        packet_dir = ROOT / "doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/packets"
+        packet_dir = (
+            ROOT
+            / "doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/packets"
+        )
         snapshots[repo] = set()
         for packet in packet_dir.glob(f"{repo.replace('/', '-')}-b[0-9]*.json"):
             task = json.loads(packet.read_text())
-            snapshots[repo].update(int(number) for number in task["payload"]["slice"]["pr_numbers"])
+            snapshots[repo].update(
+                int(number) for number in task["payload"]["slice"]["pr_numbers"]
+            )
 
 summary = {
     "snapshot_at": SNAPSHOT_AT.isoformat().replace("+00:00", "Z"),
@@ -69,17 +82,24 @@ for repo, slug in REPOS.items():
                 direct = json.loads(direct_path.read_text())
                 entries[int(direct["number"])] = direct
     dated = {
-        number: item for number, item in entries.items()
-        if item.get("closed_at") and dt.datetime.fromisoformat(item["closed_at"].replace("Z", "+00:00")) <= checked_at
+        number: item
+        for number, item in entries.items()
+        if item.get("closed_at")
+        and dt.datetime.fromisoformat(item["closed_at"].replace("Z", "+00:00"))
+        <= checked_at
     }
     frozen_window = {
-        number for number, item in dated.items()
-        if dt.datetime.fromisoformat(item["closed_at"].replace("Z", "+00:00")) <= SNAPSHOT_AT
+        number
+        for number, item in dated.items()
+        if dt.datetime.fromisoformat(item["closed_at"].replace("Z", "+00:00"))
+        <= SNAPSHOT_AT
     }
     frozen_window_unbatched = sorted(frozen_window - snapshots[repo])
     post_snapshot_unbatched = sorted(
-        number for number, item in dated.items()
-        if dt.datetime.fromisoformat(item["closed_at"].replace("Z", "+00:00")) > SNAPSHOT_AT
+        number
+        for number, item in dated.items()
+        if dt.datetime.fromisoformat(item["closed_at"].replace("Z", "+00:00"))
+        > SNAPSHOT_AT
         and number not in snapshots[repo]
     )
     frontier_ids = sorted(set(frozen_window_unbatched) | set(post_snapshot_unbatched))
@@ -92,7 +112,9 @@ for repo, slug in REPOS.items():
         if len(outcomes) == 1:
             live_outcomes[outcomes[0]] += 1
         else:
-            missing_labels.append({"number": number, "outcomes": outcomes, "found": item is not None})
+            missing_labels.append(
+                {"number": number, "outcomes": outcomes, "found": item is not None}
+            )
     summary["repos"][repo] = {
         "frozen_unique_ids": len(snapshots[repo]),
         "merged_by_snapshot_search": len(frozen_window),
@@ -102,27 +124,40 @@ for repo, slug in REPOS.items():
         "frontier_ids": frontier_ids,
         "frontier_count": len(frontier_ids),
         "frozen_live_outcome_label_counts": dict(sorted(live_outcomes.items())),
-        "frozen_prs_without_exactly_one_live_outcome_label": sorted(missing_labels, key=lambda row: row["number"]),
+        "frozen_prs_without_exactly_one_live_outcome_label": sorted(
+            missing_labels, key=lambda row: row["number"]
+        ),
     }
 
 SUMMARY.write_text(json.dumps(summary, indent=2, sort_keys=True) + "\n")
-print(json.dumps({
-    "snapshot_at": summary["snapshot_at"],
-    "checked_at": summary["checked_at"],
-    "main_sha": summary["main_sha"],
-    "readback_buckets": len(summary["search_readbacks"]),
-    "unstable_buckets": [path for path, result in summary["search_readbacks"].items() if not result.get("stable")],
-    "repos": {
-        repo: {
-            "frozen_unique": data["frozen_unique_ids"],
-            "merged_by_snapshot": data["merged_by_snapshot_search"],
-            "frozen_window_unbatched": len(data["frozen_window_unbatched_ids"]),
-            "post_snapshot_unbatched": len(data["post_snapshot_unbatched_ids"]),
-            "frontier_count": data["frontier_count"],
-            "frontier_first": data["frontier_ids"][:5],
-            "frontier_last": data["frontier_ids"][-5:],
-            "without_exactly_one_live_outcome": len(data["frozen_prs_without_exactly_one_live_outcome_label"]),
-        }
-        for repo, data in summary["repos"].items()
-    },
-}, indent=2))
+print(
+    json.dumps(
+        {
+            "snapshot_at": summary["snapshot_at"],
+            "checked_at": summary["checked_at"],
+            "main_sha": summary["main_sha"],
+            "readback_buckets": len(summary["search_readbacks"]),
+            "unstable_buckets": [
+                path
+                for path, result in summary["search_readbacks"].items()
+                if not result.get("stable")
+            ],
+            "repos": {
+                repo: {
+                    "frozen_unique": data["frozen_unique_ids"],
+                    "merged_by_snapshot": data["merged_by_snapshot_search"],
+                    "frozen_window_unbatched": len(data["frozen_window_unbatched_ids"]),
+                    "post_snapshot_unbatched": len(data["post_snapshot_unbatched_ids"]),
+                    "frontier_count": data["frontier_count"],
+                    "frontier_first": data["frontier_ids"][:5],
+                    "frontier_last": data["frontier_ids"][-5:],
+                    "without_exactly_one_live_outcome": len(
+                        data["frozen_prs_without_exactly_one_live_outcome_label"]
+                    ),
+                }
+                for repo, data in summary["repos"].items()
+            },
+        },
+        indent=2,
+    )
+)

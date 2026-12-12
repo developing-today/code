@@ -18,14 +18,14 @@ Track B §7 designs ID's human-readable namespace layer (`id.ns.*/v1`, `IDEA-000
 
 - Every user maintains a local root zone mapping memorable labels (petnames) to public keys (zone keys).
 - Delegating a label (`PKEY` record) allows a user to resolve `chess.alice` by looking up `alice`'s zone key in their local store and then querying `chess` inside `alice`'s signed, encrypted DHT zone — preserving query privacy via **key blinding** so DHT relays cannot tell which name is being resolved (source S1).
-- **Direct fit for `id.ns.*/v1`:** RFC 9498's separation of *local root petname* from *delegated signed zone records* is isomorphic to Track B §7.3's graph-native namespace records, and its **blinded-key lookup** solves a privacy leak Track B §7.4 does not address (a community hub seeing every plaintext world name a user looks up).
+- **Direct fit for `id.ns.*/v1`:** RFC 9498's separation of _local root petname_ from _delegated signed zone records_ is isomorphic to Track B §7.3's graph-native namespace records, and its **blinded-key lookup** solves a privacy leak Track B §7.4 does not address (a community hub seeing every plaintext world name a user looks up).
 
 ## 3. DNSSEC (RFC 9364) and ENS — key-rollover and squatting failure modes
 
 ### Learnings and failure modes
 
 - **DNSSEC (RFC 9364, source S2)** proves that cryptographic name resolution rarely breaks on signature math — it breaks on **key rollover timing and expired `RRSIG` windows**. Whenever an operator rotates a zone signing key without overlapping old/new keys across the maximum TTL, cached resolvers hard-fail resolution globally. `id.ns.*/v1` must mandate dual-signed overlap windows (`>= 2 * max_ttl`) for namespace-authority key rotation.
-- **Ethereum Name Service (ENS, source S3)** demonstrates what happens when a global flat namespace relies on auction/renewal fees alone: early speculators immediately squatted short dictionary words and brand names, pricing out ordinary communities and turning human names into financialized assets. Even with Jini leasing (Track B §7.5), any *global* first-come-first-served namespace invites squatting; keeping human names **scoped to local petnames and community-curated directories** (like RFC 9498 zones) eliminates global squatting incentives by construction.
+- **Ethereum Name Service (ENS, source S3)** demonstrates what happens when a global flat namespace relies on auction/renewal fees alone: early speculators immediately squatted short dictionary words and brand names, pricing out ordinary communities and turning human names into financialized assets. Even with Jini leasing (Track B §7.5), any _global_ first-come-first-served namespace invites squatting; keeping human names **scoped to local petnames and community-curated directories** (like RFC 9498 zones) eliminates global squatting incentives by construction.
 
 ## 4. Homoglyph and confusable defense — Unicode UTS #39
 

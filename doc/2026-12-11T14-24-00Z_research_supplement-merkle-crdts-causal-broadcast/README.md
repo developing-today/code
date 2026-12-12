@@ -50,11 +50,11 @@ Key properties:
 
 ## 3. Comparative Summary
 
-| Approach | Causal Encoding | Wire / Storage Representation | Strengths | Primary Trade-Off |
-| --- | --- | --- | --- | --- |
-| Merkle-CRDTs / IPLD | Explicit parent CID hash links | Content-addressed DAG blocks | Transport-agnostic, self-verifying causal closure | Per-node hash overhead on very fine-grained edits |
-| Automerge | Change DAG with actor + counter IDs | Columnar run-length / delta binary | Compact full history, low-round-trip bloom sync | Tombstone and history accumulation without compaction |
-| Loro / Fugue | Tree-structured left/right origin IDs | Encoded op logs + shallow snapshots | Eliminates forward/backward text interleaving | More intricate origin metadata than simple sequences |
+| Approach            | Causal Encoding                       | Wire / Storage Representation       | Strengths                                         | Primary Trade-Off                                     |
+| ------------------- | ------------------------------------- | ----------------------------------- | ------------------------------------------------- | ----------------------------------------------------- |
+| Merkle-CRDTs / IPLD | Explicit parent CID hash links        | Content-addressed DAG blocks        | Transport-agnostic, self-verifying causal closure | Per-node hash overhead on very fine-grained edits     |
+| Automerge           | Change DAG with actor + counter IDs   | Columnar run-length / delta binary  | Compact full history, low-round-trip bloom sync   | Tombstone and history accumulation without compaction |
+| Loro / Fugue        | Tree-structured left/right origin IDs | Encoded op logs + shallow snapshots | Eliminates forward/backward text interleaving     | More intricate origin metadata than simple sequences  |
 
 ## 4. Design Takeaways for ID
 

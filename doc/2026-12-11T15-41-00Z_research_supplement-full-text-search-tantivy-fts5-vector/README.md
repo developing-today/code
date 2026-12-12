@@ -19,7 +19,7 @@ Local-first workspaces require fast, offline-capable search across notes, code, 
 
 Tantivy is a Lucene-inspired full-text search engine library written in pure Rust (see [quickwit-oss/tantivy Repository](https://github.com/quickwit-oss/tantivy) and [tantivy Crate Documentation](https://docs.rs/tantivy/latest/tantivy/)).
 
-- **Immutable segments and fast fields**: Documents are indexed into immutable inverted-index segments merged asynchronously in the background, paired with columnar *fast fields* for sub-millisecond range filtering, sorting, and faceting.
+- **Immutable segments and fast fields**: Documents are indexed into immutable inverted-index segments merged asynchronously in the background, paired with columnar _fast fields_ for sub-millisecond range filtering, sorting, and faceting.
 - **Rich query DSL**: Supports BM25 scoring, phrase queries, fuzzy Levenshtein matching, regex queries, and custom Rust tokenizers while staying memory-mapped and embeddable directly inside a Rust binary.
 
 ### 2.2 SQLite FTS5 Local Search (B32)
@@ -37,11 +37,11 @@ For lightweight single-file deployments, `sqlite-vec` adds vector storage and k-
 
 ## 3. Comparative Summary
 
-| Engine | Packaging | Transactional Sync | Query Strengths | Main Trade-Off |
-| --- | --- | --- | --- | --- |
-| SQLite FTS5 | Built into SQLite DB | Exact (same ACID tx) | Exact tokens, trigram substrings, snippets | Limited faceting and custom scoring compared to Lucene |
-| Tantivy | Pure Rust library (separate dir) | Eventual (commit/merge) | Facets, fuzzy match, fast fields, high throughput | Separate index lifecycle to keep in sync with primary store |
-| HNSW / sqlite-vec | Embedded index / SQLite ext | App-managed or SQLite tx | Semantic similarity, synonym recall | Embedding compute/storage overhead; weaker on exact IDs |
+| Engine            | Packaging                        | Transactional Sync       | Query Strengths                                   | Main Trade-Off                                              |
+| ----------------- | -------------------------------- | ------------------------ | ------------------------------------------------- | ----------------------------------------------------------- |
+| SQLite FTS5       | Built into SQLite DB             | Exact (same ACID tx)     | Exact tokens, trigram substrings, snippets        | Limited faceting and custom scoring compared to Lucene      |
+| Tantivy           | Pure Rust library (separate dir) | Eventual (commit/merge)  | Facets, fuzzy match, fast fields, high throughput | Separate index lifecycle to keep in sync with primary store |
+| HNSW / sqlite-vec | Embedded index / SQLite ext      | App-managed or SQLite tx | Semantic similarity, synonym recall               | Embedding compute/storage overhead; weaker on exact IDs     |
 
 ## 4. Design Takeaways for ID
 

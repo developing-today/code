@@ -33,18 +33,18 @@ Track E §1.5 recommends a minimal, capability-safe GraphQL surface over ID's gr
 
 ## 3. Hardening Checklist for ID's GraphQL Gateway
 
-| Threat | Defense | Grounded Source |
-|---|---|---|
-| Cyclic depth / alias DoS | Static AST `max_depth`, `max_aliases`, and cost analyzer | OWASP GraphQL Cheat Sheet (S3) |
-| N+1 backend amplification | Request-scoped, capability-isolated DataLoader batching | GraphQL DataLoader (S2) |
-| Unbounded list / offset scans | Mandatory bounded `first`/`last` + Relay Cursor Connections | Relay Connections Spec (S4) |
-| Arbitrary query abuse on public hubs | Trusted Documents (hash allowlist) + disable public introspection | Trusted Documents (S5) |
-| Unauthorized-node existence leak | Mask unauthorized nullable fields as `null` with no existence hint | GraphQL Spec (S1) + Track C §2.2 |
+| Threat                               | Defense                                                            | Grounded Source                  |
+| ------------------------------------ | ------------------------------------------------------------------ | -------------------------------- |
+| Cyclic depth / alias DoS             | Static AST `max_depth`, `max_aliases`, and cost analyzer           | OWASP GraphQL Cheat Sheet (S3)   |
+| N+1 backend amplification            | Request-scoped, capability-isolated DataLoader batching            | GraphQL DataLoader (S2)          |
+| Unbounded list / offset scans        | Mandatory bounded `first`/`last` + Relay Cursor Connections        | Relay Connections Spec (S4)      |
+| Arbitrary query abuse on public hubs | Trusted Documents (hash allowlist) + disable public introspection  | Trusted Documents (S5)           |
+| Unauthorized-node existence leak     | Mask unauthorized nullable fields as `null` with no existence hint | GraphQL Spec (S1) + Track C §2.2 |
 
 ## 4. Verified Primary Sources
 
-- **S1:** GraphQL Foundation, *GraphQL Specification (October 2021)* — <https://spec.graphql.org/October2021/>
-- **S2:** GraphQL Foundation, *DataLoader: Batching and Caching Layer* — <https://github.com/graphql/dataloader>
-- **S3:** OWASP, *GraphQL Security Cheat Sheet* — <https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html>
-- **S4:** Relay, *GraphQL Cursor Connections Specification* — <https://relay.dev/graphql/connections.htm>
-- **S5:** Benjie Gillam, *Trusted Documents (Persisted Operations for GraphQL)* — <https://benjie.dev/graphql/trusted-documents>
+- **S1:** GraphQL Foundation, _GraphQL Specification (October 2021)_ — <https://spec.graphql.org/October2021/>
+- **S2:** GraphQL Foundation, _DataLoader: Batching and Caching Layer_ — <https://github.com/graphql/dataloader>
+- **S3:** OWASP, _GraphQL Security Cheat Sheet_ — <https://cheatsheetseries.owasp.org/cheatsheets/GraphQL_Cheat_Sheet.html>
+- **S4:** Relay, _GraphQL Cursor Connections Specification_ — <https://relay.dev/graphql/connections.htm>
+- **S5:** Benjie Gillam, _Trusted Documents (Persisted Operations for GraphQL)_ — <https://benjie.dev/graphql/trusted-documents>

@@ -2946,10 +2946,8 @@ mod tests {
     /// distinguishes the two promotions.
     #[test]
     fn repromote_of_a_replaced_unit_id_records_a_new_generation() {
-        let dir = std::env::temp_dir().join(format!(
-            "atlas-stage-unit-{}-repromote",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-repromote", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let reg = Registry::open(&dir.join("registry.db")).expect("registry");
@@ -3024,10 +3022,8 @@ mod tests {
     /// archive over it.
     #[test]
     fn concurrent_promotion_of_one_unit_has_exactly_one_winner() {
-        let dir = std::env::temp_dir().join(format!(
-            "atlas-stage-unit-{}-race",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-race", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let reg_path = dir.join("registry.db");
@@ -3064,12 +3060,19 @@ mod tests {
                     .promote("unit-race", "2026-12-11T00:00:00Z")
                     .map_err(|e| e.to_string())
             });
-            vec![ha.join().expect("promoter a"), hb.join().expect("promoter b")]
+            vec![
+                ha.join().expect("promoter a"),
+                hb.join().expect("promoter b"),
+            ]
         });
         let winners = results.iter().filter(|r| r.is_ok()).count();
         assert_eq!(winners, 1, "exactly one promoter may land: {results:?}");
         let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
-        assert_eq!(errors.len(), 1, "exactly one promoter is refused: {results:?}");
+        assert_eq!(
+            errors.len(),
+            1,
+            "exactly one promoter is refused: {results:?}"
+        );
         assert!(
             errors[0].contains("already merged"),
             "the loser is refused as already merged, not with a torn state: {}",
@@ -3171,10 +3174,8 @@ mod tests {
     /// neither state.
     #[test]
     fn manifest_build_never_tears_across_tables_under_concurrent_writes() {
-        let dir = std::env::temp_dir().join(format!(
-            "atlas-stage-unit-{}-tear",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("atlas-stage-unit-{}-tear", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let db = dir.join("unit-tear.db");
@@ -3204,8 +3205,11 @@ mod tests {
                 params![value],
             )
             .expect("flip item");
-            tx.execute("UPDATE kv SET value = ?1 WHERE key = 'flip'", params![value])
-                .expect("flip kv");
+            tx.execute(
+                "UPDATE kv SET value = ?1 WHERE key = 'flip'",
+                params![value],
+            )
+            .expect("flip kv");
             tx.commit().expect("flip commit");
         };
         let hash_alpha = build_merge_manifest(&unit, "2026-12-11T00:00:00Z")
@@ -3216,7 +3220,10 @@ mod tests {
         let hash_beta = build_merge_manifest(&unit, "2026-12-11T00:00:00Z")
             .expect("hash beta state")
             .content_hash;
-        assert_ne!(hash_alpha, hash_beta, "the two states must hash differently");
+        assert_ne!(
+            hash_alpha, hash_beta,
+            "the two states must hash differently"
+        );
         flip(&mut conn, "alpha");
         drop(conn);
 

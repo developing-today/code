@@ -34,13 +34,13 @@ QUIC and TLS 1.3 allow clients to send **0-RTT early data** on connection resump
 
 ## 4. Extracted ideas — mapping to ID
 
-| Precedent mechanism | Track E counterpart | Verdict for ID |
-| --- | --- | --- |
-| RFC 9000 independent QUIC streams | §2.3 `ID-ENV/1` framing | **Steal** per-scope streams to eliminate cross-world HoL blocking |
-| RFC 9221 QUIC unreliable datagrams | §3.2 real-time latency budgets | **Steal** for ephemeral ECS/presence updates with latest-wins WS fallback |
-| W3C WebTransport | §1.4 WebSocket browser audit | **Adopt** as progressive browser upgrade path alongside WebSocket |
-| RFC 8470 `Early-Data` / `425 Too Early` | §2.3 `ID-ENV/1` idempotency | **Steal** strict 0-RTT replay guard for non-idempotent mutations |
-| Iroh direct-vs-relay path probing | §3.2 per-transport budgets | **Adapt** automatic shedding of ephemeral datagrams on relay fallback |
+| Precedent mechanism                     | Track E counterpart            | Verdict for ID                                                            |
+| --------------------------------------- | ------------------------------ | ------------------------------------------------------------------------- |
+| RFC 9000 independent QUIC streams       | §2.3 `ID-ENV/1` framing        | **Steal** per-scope streams to eliminate cross-world HoL blocking         |
+| RFC 9221 QUIC unreliable datagrams      | §3.2 real-time latency budgets | **Steal** for ephemeral ECS/presence updates with latest-wins WS fallback |
+| W3C WebTransport                        | §1.4 WebSocket browser audit   | **Adopt** as progressive browser upgrade path alongside WebSocket         |
+| RFC 8470 `Early-Data` / `425 Too Early` | §2.3 `ID-ENV/1` idempotency    | **Steal** strict 0-RTT replay guard for non-idempotent mutations          |
+| Iroh direct-vs-relay path probing       | §3.2 per-transport budgets     | **Adapt** automatic shedding of ephemeral datagrams on relay fallback     |
 
 ## 5. Annotations on the frozen Track E record
 
