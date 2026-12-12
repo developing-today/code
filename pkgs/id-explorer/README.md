@@ -20,15 +20,31 @@ not a static site — Pages cannot host it.
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
 from **App store** in Explorer. Search by title, namespace, capability or
 alias. Select a release or use the arrow keys and Enter. **Library** saves
-bookmarks in this browser profile. The six bundled listings open inside
-the launcher. The two calculators share one downloadable offline edition.
+bookmarks in this browser profile. The release build reads every packaged ID app manifest. It fails if a
+browser target is missing. The two calculators share one downloadable
+offline edition. The Roc player loads only the selected module and keeps
+the session on this device. Atlas Notes uses a sample collection and
+Meeting Planner uses local calendar data. They do not connect to a private
+Atlas index or calendar service.
+
+Choose **Platforms** to try a host. Browser presenters run the protocol
+demos locally. SSH and Telnet do not connect to a server. Native GUI
+previews demonstrate the interaction model in the browser. Check each
+listing for the native application or download and its limitations.
 
 Choose **Publish** to upload a file under your ID or an authorized group.
 Use **Copy my ID** to give a curator your publisher identifier. **Groups**
 grants and revokes publishing rights for a group such as `g-artists`.
 All group publishers can update a listing. A new version replaces its file
 and manifest, retaining its ID, aliases and historical counts. Keep your
-own archive. A package can be up to 1 MiB. All store members can download it.
+own archive. Without R2 the package limit is 1 MiB. With R2, larger uploads
+stream to a private bucket up to 64 MiB per file. The R2 budget is
+128 MiB per publisher and 2 GiB per catalog, including transfers in
+progress. An upload uses a short-lived reservation. The store verifies
+the file digest and rechecks publishing rights before switching releases.
+A failed transfer leaves the previous download available. The Worker
+reclaims expired transfers and superseded files. All visitors to the
+selected store can download published packages.
 Treat downloads as untrusted. Uploaded files never run in Explorer.
 Publishers can link to an HTTPS app, cover and video, and add up to five
 Markdown pages with headings, bullet lines, bold text and inline code.
@@ -58,6 +74,25 @@ its existing owner restriction. The `Launchpad` SQLite Durable Object
 persists catalog and package data separately from the ephemeral container.
 The initial limits are 64 uploads per namespace, 256 in total and 4 MiB of
 manifest data. The database stores one latest release per name.
+
+### Community edition
+
+Private Explorer and the [public community store](https://id-launchpad.developing-today.workers.dev/try/store/) have separate
+catalogs. Private releases and grants stay in Explorer. The community
+Worker has no container binding. Anyone can browse, launch and download
+in that edition. Choose **Sign in** to create a passkey or use an existing
+one. A new passkey creates a new ID. Keep access to it, as there is no
+email recovery. To use an existing Ed25519 ID, sign the exact challenge
+with your own signer and supply the public ID and signature in hex.
+Never enter a private key. Sessions last seven days or until sign-out.
+
+The release workflow provisions `id-launchpad-releases` if
+needed, deploys the separate `id-launchpad` Worker, then binds the
+Explorer owner's **Manage public store** view to its catalog. The
+owner can hide and restore community listings. Removing bindings prevents access to
+those downloads and does not delete the data or stop the public Worker.
+The bucket must stay private. Public transfers and storage can incur
+Cloudflare usage charges.
 
 **Activity.** Counts are per listing. Downloads count file responses from
 the store. Users are distinct signed-in accounts that started a session.
