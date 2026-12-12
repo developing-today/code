@@ -11,6 +11,7 @@ import sys
 from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsFormat, RdfFormat
 
 import atlas_graph
+import exchange
 from collection import Collection, decode, exclusive_output
 from names import resolve
 from projection import add_hits, project, query, searchable
@@ -47,6 +48,11 @@ def parser():
     selection.add_argument("--requested", help="only references to hashes in a missing list")
     selection.add_argument("--hash", help="only file references to this exact content ID")
     command("unpack", "verify and merge a pack", "path")
+    publish = command("publish", "publish a snapshot and print its pin", "bucket")
+    pull = command("pull", "merge a pinned snapshot", "bucket", "pin")
+    for cmd in (publish, pull):
+        cmd.add_argument("--endpoint", help="HTTPS endpoint for an S3-compatible bucket")
+        cmd.add_argument("--full", action="store_true", help="include source bytes")
     command("resolve", "look up a local per-owner name", "policy", "owner", "name")
     search = command("search", "rank local text and annotations", "query")
 
@@ -105,6 +111,10 @@ def run(c, a):
             print(json.dumps(c.missing()))
         case "unpack":
             print(c.unpack(a.path))
+        case "publish":
+            print(exchange.publish(c, exchange.open_bucket(a.bucket, a.endpoint), a.full))
+        case "pull":
+            print(exchange.pull(c, exchange.open_bucket(a.bucket, a.endpoint), a.pin, a.full))
         case "resolve":
             answer = resolve(load(a.policy, 1 << 20), a.owner, a.name, set(c.objects()))
             if answer is None:

@@ -25,7 +25,13 @@ def _atlas_provider():
 def _atlas_ranking(binary, texts, query):
     # Atlas Notes stores content_hash UNIQUE. Use one ephemeral session per
     # distinct text, then expand to every authorized object after ranking.
-    documents = [{"provenance_id": key, "text": texts[key]} for key in sorted(texts)]
+    # The provider orders source revisions before constructing sessions.
+    # This projection indexes immutable text groups, not individual aliases.
+    documents = [
+        {"source": {"source_id": "graph-text", "revision_id": key},
+         "provenance_id": key, "text": texts[key]}
+        for key in sorted(texts)
+    ]
     with tempfile.TemporaryDirectory() as directory:
         with _atlas_provider().running_atlas(binary, Path(directory), documents) as atlas:
             hits = atlas.search(query)

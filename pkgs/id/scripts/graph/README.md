@@ -29,6 +29,36 @@ Transfer packs and requests with your approved file transport. With a configured
 - `list` shows current placement. `missing` reads and verifies each unique payload and requests absent or damaged bytes once. Reimporting a reference pack preserves already cached content. A full import stages bytes on disk and checks the complete stream before publishing database rows.
 - The default inline threshold is 4096 bytes. Larger files use a local bucket at `blobs/<digest>`. The threshold applies on write. Zero still permits an empty blob inline. Repacking the same collection on another device preserves IDs. An abandoned bucket file after interruption or a change to inline placement can consume space until removed. Keep the directory private and avoid concurrent maintenance.
 
+## Exchange through a directory or a private bucket
+
+Use `publish` and `pull` to move a snapshot through a shared POSIX directory or an S3-compatible bucket. A pin is the raw content ID of the canonical **reference pack**. Pass it to a recipient through a trusted channel. It verifies the metadata received but grants no access and proves no publisher identity.
+
+```sh
+# On the sender, choose a directory visible to both devices.
+pin=$(python3 graph.py --store laptop publish /mnt/shared/field-notes --full)
+printf '%s\n' "$pin"
+
+# On the other device, use the printed value for $pin.
+python3 graph.py --store phone pull /mnt/shared/field-notes "$pin"
+python3 graph.py --store phone list
+python3 graph.py --store phone --inline 0 pull /mnt/shared/field-notes "$pin" --full
+```
+
+Omit `--full` on the sender to publish metadata only. Publish again with `--full` to supply bytes for the same pin if the collection has not changed. The recipient can repeat a full pull to repair damage. It checks the local cache first and requests each missing or corrupt payload once. Every incoming byte is staged and checked before the database merge. New descriptors require a new pin. Pulling merges into the local collection and never deletes local objects.
+
+For [Cloudflare R2](https://developers.cloudflare.com/r2/examples/aws/boto3/), install `requirements-s3.txt` in place of `requirements.txt`. Use an already configured boto3 profile for the intended account, region `auto`, and your own trusted HTTPS S3 endpoint. Never take endpoint settings from an untrusted sender.
+
+```sh
+pin=$(python3 graph.py --store laptop publish s3://my-bucket/field-notes --endpoint "$R2_ENDPOINT" --full)
+python3 graph.py --store phone pull s3://my-bucket/field-notes "$pin" --endpoint "$R2_ENDPOINT" --full
+```
+
+Use a separate private bucket or access-controlled prefix per sharing scope. Readers need object reads and publishers need writes. Neither operation lists the bucket. The transport stores `pack-<pin digest>` and, for complete snapshots, one `blob-<pin digest>-<content digest>` per distinct payload. Different pins may therefore store identical bytes separately. Uploading references cannot revoke earlier access to bytes. Interrupted uploads can leave unused blobs. The CLI never provisions storage or removes remote objects.
+
+## Use the browser editor
+
+Open [Connections](https://id-explorer.developing-today.workers.dev/try/graph/) in Explorer. Merge a reference or complete `.idpack`, add notes and links, then export a new pack. For selective transfer, send **Download missing list** to the CLI user, who can review it and run `pack delta.idpack --requested wanted.json --full`. Merge the result in the same tab. Browser imports check the pack structure and BLAKE3 IDs. Use the native verifier for signatures. The browser accepts up to 1,000 descriptors and 16 MiB total. Export your work before closing the tab. The editor never connects to your S3 account.
+
 ## Ask questions and export
 
 ```sh

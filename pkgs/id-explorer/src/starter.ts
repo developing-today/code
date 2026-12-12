@@ -6,13 +6,13 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   }
   const url = new URL(request.url);
 
-  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers" || url.pathname === "/try/store") {
+  if (url.pathname === "/try" || url.pathname === "/try/flight" || url.pathname === "/try/peers" || url.pathname === "/try/store" || url.pathname === "/try/graph") {
     url.pathname += "/";
     return Response.redirect(url, 308);
   }
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
-  const embedded = ["/try/", "/try/peers/", "/try/flight/"].includes(url.pathname);
+  const embedded = ["/try/", "/try/peers/", "/try/flight/", "/try/graph/"].includes(url.pathname);
   const result = await assets.fetch(new Request(url, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
