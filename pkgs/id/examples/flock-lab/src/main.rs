@@ -11,7 +11,7 @@ use model::{Grid, Rule, State, initial, parse_plan};
 use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
 
-const HELP: &str = "id-flock [--live [--wasm FILE]] [--backend compare|bevy|hecs|packed|parallel] [--birds 10000] [--ticks 120] [--seed 7] [--plan FILE|-] [--switch TICK:BACKEND] [--record FILE]";
+const HELP: &str = "id-flock [--live [--wasm FILE] [--workers 1|2|4]] [--backend compare|bevy|hecs|packed|parallel] [--birds 10000] [--ticks 120] [--seed 7] [--plan FILE|-] [--switch TICK:BACKEND] [--record FILE]";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Options {
@@ -20,6 +20,7 @@ struct Options {
     seed: u64,
     policy: Option<String>,
     wasm: Option<String>,
+    workers: Option<usize>,
     backend: Option<Backend>,
     switch: Option<(usize, Backend)>,
     record: Option<String>,
@@ -32,6 +33,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
         seed: 7,
         policy: None,
         wasm: None,
+        workers: None,
         backend: None,
         switch: None,
         record: None,
@@ -49,6 +51,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
             "--birds" => opts.birds = value.parse()?,
             "--ticks" => opts.ticks = value.parse()?,
             "--seed" => opts.seed = value.parse()?,
+            "--workers" => opts.workers = Some(value.parse()?),
             "--wasm" => opts.wasm = Some(value),
             "--plan" => opts.policy = Some(value),
             "--record" => opts.record = Some(value),
@@ -80,6 +83,9 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
         return Err(
             "a live Wasm policy supplies its own tick stream, omit --ticks and --plan".into(),
         );
+    }
+    if opts.workers.is_some_and(|n| !matches!(n, 1 | 2 | 4)) {
+        return Err("workers must be 1, 2 or 4".into());
     }
     Ok(opts)
 }
@@ -187,8 +193,15 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut args = std::env::args().skip(1).peekable();
+    #[cfg(feature = "cpu")]
+    if args.next_if(|arg| arg == "--sample").is_some() {
+        return hosts::matched::sample(args.collect());
+    }
     let live = args.next_if(|arg| arg == "--live").is_some();
     let opts = parse(args)?;
+    if opts.workers.is_some() && (!live || !cfg!(feature = "cpu")) {
+        return Err("use --features live,cpu and --live with --workers".into());
+    }
     if opts.wasm.is_some() && (!live || !cfg!(feature = "roc")) {
         return Err("use --features roc and --live with --wasm".into());
     }
