@@ -1,3 +1,5 @@
+import { midway } from "../midway.mjs";
+import { draw as playhouse } from "./playhouse.mjs";
 // Painting a guest view must never send an order or advance a clock.
 import { draw as boards } from "./boards.mjs";
 import { draw as cards } from "./cards.mjs";
@@ -15,8 +17,8 @@ export function clubBoard() {
   canvas.className = "midway-scene club-art";
   canvas.setAttribute("aria-hidden","true");
   const ctx = canvas.getContext("2d", {alpha:false});
-  return (pre,id,family,enabled)=>{
-    if (!pre || !ctx || !Object.hasOwn(renderers,family)) return false;
+  return (pre,id,family,enabled,style)=>{
+    if (!pre || !ctx || (!midway.get(id)?.playhouse && !Object.hasOwn(renderers,family))) return false;
     if (!enabled) return true;
     const lines = pre.textContent.split("\n");
     ctx.save();
@@ -25,7 +27,9 @@ export function clubBoard() {
       ctx.fillStyle="#10182b";
       ctx.fillRect(0,0,canvas.width,canvas.height);
       ctx.beginPath();
-      region=renderers[family](ctx,id,lines);
+      region=midway.get(id)?.playhouse
+        ? playhouse(ctx,id,lines,style)
+        : renderers[family](ctx,id,lines);
     } catch (error) {
       // The original Roc view still works if the layout changes.
       console.warn("Using the text board for "+id,error);

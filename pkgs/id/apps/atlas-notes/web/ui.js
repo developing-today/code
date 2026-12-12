@@ -350,6 +350,8 @@ const reviewText = document.querySelector("#review-text");
 const cardList = document.querySelector("#card-list");
 const answer = document.querySelector("#answer");
 const hideAnswer = document.querySelector("#hide-answer");
+const grade = document.querySelector("#study-grade");
+const nextDay = document.querySelector("#study-day");
 let previewID;
 let cardRequest;
 let expiry;
@@ -362,12 +364,21 @@ function clearStudy() {
   reviewText.textContent = "";
   answer.textContent = "";
   hideAnswer.hidden = true;
+  grade.hidden = true;
+  document.querySelector("#remember").onclick = null;
+  document.querySelector("#miss").onclick = null;
   studyStatus.textContent = "";
+}
+
+function resetCards() {
+  cardList.replaceChildren();
+  nextDay.hidden = true;
+  nextDay.onclick = null;
 }
 
 function forgetStudy() {
   clearStudy();
-  cardList.replaceChildren();
+  resetCards();
   question.value = "";
   handoff.value = "";
 }
@@ -411,11 +422,11 @@ async function studyAction(op, fields = {}, download = false) {
       case "saved":
         question.value = "";
         handoff.value = "";
-        cardList.replaceChildren();
+        resetCards();
         studyStatus.textContent = "Saved reference " + data.id + ". List your cards to review.";
         break;
       case "forgotten":
-        cardList.replaceChildren();
+        resetCards();
         studyStatus.textContent = "Reference removed. Your exported files are unchanged.";
         break;
       case "cancelled":
@@ -426,7 +437,26 @@ async function studyAction(op, fields = {}, download = false) {
       case "revealed":
         answer.textContent = data.text;
         hideAnswer.hidden = false;
-        studyStatus.textContent = "Answer opened with current access.";
+        if (data.attempt) {
+          grade.hidden = false;
+          for (const mark of ["remember", "miss"]) {
+            document.querySelector("#" + mark).onclick = () =>
+              studyAction("grade", { id: fields.id, attempt: data.attempt, mark });
+          }
+          expiry = setTimeout(() => {
+            clearStudy();
+            studyStatus.textContent = "Review expired. Reveal the answer again.";
+          }, data.expires_in * 1000);
+          document.querySelector("#remember").focus();
+          studyStatus.textContent = "Answer opened. Grade within five minutes.";
+        } else {
+          studyStatus.textContent = "Answer opened. No grade due.";
+        }
+        break;
+      case "graded":
+        resetCards();
+        studyStatus.textContent = "Grade saved. Box " + data.box + ", due day " + data.due_day + ".";
+        document.querySelector("#show-cards").focus();
         break;
       case "full":
         studyStatus.textContent = "Limit reached. Cancel a preview or remove a saved reference.";
@@ -437,17 +467,13 @@ async function studyAction(op, fields = {}, download = false) {
       case "unavailable":
         studyStatus.textContent = "Card, preview or source unavailable for this reader.";
         break;
-      default:
-        if (data.v !== 2 || !Array.isArray(data.cards)) throw new Error("Invalid deck");
-        if (download) {
-          saveStudyFile(data, op === "copy" ? "study-plaintext.json" : "study-references.json");
-          studyStatus.textContent = op === "copy" ? "Downloaded one plaintext answer." : "Downloaded reference deck.";
-          return;
-        }
-        cardList.replaceChildren();
+      case "cards":
+        resetCards();
         for (const card of data.cards) {
           const row = document.createElement("li");
           addText(row, "p", card.front);
+          addText(row, "p", "Box " + card.review.box + ", due day " + card.review.due_day +
+            (card.review.due_day <= data.day ? " · Due now" : ""));
           const reveal = addText(row, "button", "Reveal with current access");
           reveal.addEventListener("click", () => studyAction("reveal", { id: card.id }));
           const copy = addText(row, "button", "Download with answer");
@@ -464,10 +490,32 @@ async function studyAction(op, fields = {}, download = false) {
           });
           cardList.append(row);
         }
-        studyStatus.textContent = data.cards.length + " saved of 16.";
+        studyStatus.textContent = data.cards.length + " saved of 16. Day " + data.day + ".";
+        if (data.cards.length && data.day < 365000) {
+          nextDay.hidden = false;
+          nextDay.onclick = () => studyAction("day", { day: data.day + 1 });
+        }
+        break;
+      default:
+        if (op === "progress" && data.v === 1 && Array.isArray(data.reviews)) {
+          saveStudyFile(data, "study-progress.json");
+          studyStatus.textContent = "Downloaded private progress. Keep it with your reference deck.";
+          return;
+        }
+        if (data.v !== 2 || !Array.isArray(data.cards)) throw new Error("Invalid deck");
+        if (download) {
+          saveStudyFile(data, op === "copy" ? "study-plaintext.json" : "study-references.json");
+          studyStatus.textContent = op === "copy" ? "Downloaded one plaintext answer." : "Downloaded reference deck.";
+          return;
+        }
     }
   } catch {
     if (!signal.aborted && active === session) {
+      if (op === "grade" || op === "day") {
+        resetCards();
+        studyStatus.textContent = "Reply unavailable. List your cards to check the day and grade.";
+        return;
+      }
       studyStatus.textContent = op === "confirm"
         ? "Save response unavailable. Check your card list before retrying."
         : "Check the citation, question, handoff ID and local service.";
@@ -490,7 +538,8 @@ document.querySelector("#study-open").addEventListener("submit", event => {
 });
 document.querySelector("#confirm-card").addEventListener("click", () => studyAction("confirm", { id: previewID }));
 document.querySelector("#cancel-card").addEventListener("click", () => studyAction("cancel", { id: previewID }));
-document.querySelector("#show-cards").addEventListener("click", () => studyAction("deck"));
+document.querySelector("#show-cards").addEventListener("click", () => studyAction("cards"));
+document.querySelector("#save-progress").addEventListener("click", () => studyAction("progress"));
 document.querySelector("#save-deck").addEventListener("click", () => studyAction("deck", {}, true));
 hideAnswer.addEventListener("click", clearStudy);
 question.addEventListener("input", clearStudy);

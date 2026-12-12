@@ -1,3 +1,4 @@
+import { leagueResponse } from "./league.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
@@ -51,6 +52,11 @@ export class PublicLaunchpad {
       return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
     if (path === "/try/realms/api")
       return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === "/try/league/api") {
+      return leagueResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
+        this.admitGraph("league:" + id),
+      );
+    }
     if (path === "/try/store/auth") return this.accounts.handle(request);
     if (new URL(request.url).pathname === "/try/graph/api") {
       return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
@@ -88,7 +94,7 @@ export default {
       return graphResponse(request, env);
     if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
       return routeRealm(request, env.STORE, null);
-    if (["/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api"].includes(url.pathname)) {
+    if (["/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -161,6 +167,7 @@ export default {
       if (room !== "store" && room !== "realms" && room !== "tables")
         rewrite.on("body", {
           element(el) {
+            if (room === "player" && !hasOverride(url.searchParams)) el.setAttribute("data-league", "1");
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
