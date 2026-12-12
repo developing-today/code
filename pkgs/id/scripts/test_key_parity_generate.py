@@ -156,5 +156,49 @@ class PathDiagnosticTests(unittest.TestCase):
             MODULE._refuse_non_regular_output("bad\0path")
 
 
+class CorpusMetadataTests(unittest.TestCase):
+    def test_garbage_metadata_is_refused(self):
+        bad = [
+            {"profile": {"x": 1}}, {"profile": "other-v9"},
+            {"profile": ""}, {"spec": [1]}, {"spec_verified": None},
+            {"spec_verified": "2026-13-40"}, {"spec_verified": "soon"},
+            {"design": 42}, {"implementation": []}, {"note": {"n": 1}},
+            {"projection_cases": "garbage"}, {"projection_cases": []},
+            {"projection_cases": [{"name": "a"}]},
+            {"projection_cases": [{"name": "", "event": press(),
+                                    "legacy": {"tag": "Tab"}}]},
+            {"projection_cases": [
+                {"name": "a", "event": press(), "legacy": {"tag": "Tab"}},
+                {"name": "a", "event": press(), "legacy": {"tag": "Tab"}}]},
+            {"projection_cases": [{"name": "a", "event": {"unknown": 1},
+                                    "legacy": {"tag": "Tab"}}]},
+            {"projection_cases": [{"name": "a", "event": press(),
+                                    "legacy": {"tag": 1}}]},
+            {"projection_cases": [{"name": "a", "event": press(),
+                                    "legacy": {"tag": "Ctrl", "value": 1}}]},
+            {"projection_cases": [{"name": "a", "event": press(),
+                                    "legacy": {"tag": "Tab", "x": 1}}]},
+        ]
+        for corpus in bad:
+            with self.subTest(corpus=corpus), self.assertRaises(SystemExit):
+                MODULE.validate_corpus_metadata(corpus)
+
+    def test_checked_in_shaped_metadata_is_accepted(self):
+        MODULE.validate_corpus_metadata({
+            "profile": "kitty-disambiguate-v1",
+            "spec": "https://example.invalid/",
+            "spec_verified": "2026-11-02",
+            "design": "doc/x.md", "implementation": "Key.roc",
+            "note": "mirror",
+            "projection_cases": [
+                {"name": "legacy-tab", "event": press(),
+                 "legacy": {"tag": "Tab"}},
+                {"name": "ctrl", "event": press(["Control"]),
+                 "legacy": {"tag": "Ctrl", "value": "i"}},
+            ],
+        })
+        MODULE.validate_corpus_metadata({})  # metadata is optional
+
+
 if __name__ == "__main__":
     unittest.main()
