@@ -95,18 +95,89 @@ function artwork(item, small = false) {
   return art;
 }
 
+// The directory always starts from the complete visible catalog. Filters in
+// the detail pane must not strand a visitor in an empty tab on a phone.
+const sections = new Map([
+  ["Social", "irc phpbb instagram twitter lounge contacts poll"],
+  ["Games", "asteroids backgammon battleship bricks bridge burrow cells checkers chess chip8 codenames colony connect-four craps farkle go hearts light-trails mancala orbit pacifism paddle-ball patience reversi space-invaders spades territory tic-tac-toe trio-drop yacht"],
+  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
+  ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
+].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
+function category(x) {
+  if (x.namespace !== "id") return "Community";
+  if (x.kind === "platform") return "Platforms";
+  return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
+}
+const keywords = new Map([
+  ["irc","chat messaging messages channels rooms instant messenger"],
+  ["phpbb","forum forums discussions bulletin board threads topics"],
+  ["graph","connections graph sharing public collections"],
+  ["sheets","spreadsheet formulas"], ["jira","tasks issues kanban"],
+  ["instagram","photos pictures"], ["twitter","microblog feed"],
+  ["cal-personal","calendar"], ["cal-shared","calendar"],
+]);
+function matches(x, query) {
+  if (!query) return true;
+  const extra = x.namespace === "id" ? keywords.get(x.id) : "";
+  const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
+    ...x.required,...x.optional,...x.platforms,...aliases(x)].join(" ").toLowerCase();
+  return query.split(/\s+/).every(word=>index.includes(word));
+}
+const directory = $("#directory");
+const entries = () => data.listings.filter(x=>!x.hidden);
+function renderDirectory() {
+  const query = $("#directory-search").value.trim().toLowerCase();
+  const group = $("#directory-category").value;
+  const rows = entries().filter(x=>(!group || category(x) === group) && matches(x,query))
+    .sort((a,b)=>a.title.localeCompare(b.title));
+  const list = $("#directory-list");
+  $("#directory-count").textContent = rows.length === 1 ? "1 result" : rows.length+" results";
+  list.replaceChildren(...rows.map(x=>{
+    // Only bundled, single-shard releases can start directly. All others
+    // retain the regular details, shard chooser and external-site warning.
+    const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
+    const item = el("li");
+    const row = button("",async ()=>{
+      directory.close();
+      tab = "all";
+      $("#search").value = $("#platform").value = "";
+      browse(x.id);
+      if (direct) await launch(x,1);
+      else $("#detail").scrollIntoView({block:"start"});
+    });
+    row.dataset.id = x.id;
+    const label = el("span");
+    label.append(el("strong",x.title),el("small",category(x)+" · "+short(x.namespace)));
+    row.append(artwork(x,true),label,el("span",direct ? "Open" : "Details","directory-action"));
+    item.append(row);
+    return item;
+  }));
+  if (!rows.length) list.append(el("li","No matches. Try another category or a shorter search.","empty"));
+  list.scrollTop = 0;
+}
+$("#all-apps").onclick = ()=>{
+  $("#directory-search").value = "";
+  const options = [...new Set(entries().map(category))].sort();
+  $("#directory-category").replaceChildren(new Option("All categories",""),...options.map(x=>new Option(x,x)));
+  renderDirectory();
+  directory.showModal();
+};
+$("#directory-search").oninput = $("#directory-category").onchange = renderDirectory;
+$("#directory-close").onclick = ()=>directory.close();
+
 function browse(prefer = app.snapshot()) {
   const query = $("#search").value.trim().toLowerCase();
   visible = data.listings.filter(x=>
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && saved.has(x.id))) &&
     (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
-    [x.title,x.description,x.namespace,x.name,...x.required,...x.optional,...x.platforms,...aliases(x)]
-      .some(s=>s.toLowerCase().includes(query))
+    matches(x,query)
   ).sort((a,b)=>Number(b.featured)-Number(a.featured));
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
+  $("#all-apps").textContent = "All apps · "+entries().length;
+  $("#all-apps").disabled = false;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
   $("#cards").replaceChildren(...visible.map(x=>{
     const b = button("",()=>choose("select\t"+x.id));
