@@ -63,6 +63,13 @@ async function verify([id, tape, expected, fields]) {
       lines.push(key);
     }
     assert.equal(web.snapshot(),world.snapshot(), id+" diverged after "+lines.join(" "));
+    if (id==="night-ferryman" && key===".") {
+      // Compare the same logical half-second beat rendered once vs three
+      // times. A view call must never consume pending orders or move a dock.
+      const frame = world.view();
+      for (let draw=0;draw<3;draw++) assert.equal(web.view(),frame);
+      assert.equal(web.snapshot(),world.snapshot());
+    }
     if (lines.length % 5 === 1) {
       web.restore(world.snapshot());
       assert.equal(web.view(),world.view());
@@ -91,6 +98,24 @@ async function verify([id, tape, expected, fields]) {
     web.update(13,"reset");
     assert.equal(web.records().plays,1);
     web.reset();
+  }
+  if (id==="delta-works") {
+    // Measure only the 15 advancing actions, excluding cursor and view.
+    const advances = [];
+    for (let pass=0;pass<20;pass++) {
+      web.reset();
+      for (const event of tape) {
+        const start = performance.now();
+        web.update(1,event);
+        const cost = performance.now()-start;
+        if (pass>=4 && (event==="x" || event==="z")) advances.push(cost);
+      }
+      assert.deepEqual(web.records(),result);
+    }
+    advances.sort((a,b)=>a-b);
+    console.log("Delta Works 117 tiles",process.version,process.platform,process.arch,
+      "linear memory",web.ex.memory.buffer.byteLength,"bytes",advances.length,
+      "advances, median / p95 ms",advances[120].toFixed(4),advances[228].toFixed(4));
   }
   // Generate mixed inputs on a different seed. The other host restores
   // snapshots from the live run, so pending inputs must survive too.

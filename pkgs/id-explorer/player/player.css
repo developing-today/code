@@ -390,3 +390,33 @@ main:has(.keypad) #surface .screen-grid {
     font-size: 1rem;
   }
 }
+
+[data-midway] #surface .illustrated {
+  width: 100%;
+  text-align: center;
+}
+.midway-scene {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 40vh;
+  object-fit: contain;
+  margin: 0.5rem auto;
+  image-rendering: pixelated;
+}
+.midway-source {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 560px) {
+  #midway button {
+    padding-inline: 7px;
+    min-height: 44px;
+  }
+  #midway select {
+    flex-basis: 7rem;
+  }
+}

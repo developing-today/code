@@ -82,6 +82,19 @@ async function exercise() {
     const surface = page.locator("#surface");
     const before = await surface.textContent();
     assert.ok(await surface.locator(".midway-title").count(),id+" title");
+    const canvas = surface.locator("canvas.midway-scene");
+    // A real drawing must include foreground, terrain and contrasting cues.
+    const pixels = await canvas.evaluate(el=>{
+      const ctx = el.getContext("2d");
+      return new Set(new Uint32Array(ctx.getImageData(0,0,el.width,el.height).data.buffer)).size;
+    });
+    assert.ok(pixels>5,id+" blank or flat scene");
+    await page.tap("#graphics");
+    assert.equal(await surface.textContent(),before,id+" text differs from accessible board");
+    assert.equal(await canvas.count(),0);
+    assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1),id+" text scroll");
+    await page.tap("#graphics");
+    assert.equal(await canvas.count(),1);
     await page.tap('#keys [data-key="'+key+'"]');
     await page.waitForFunction(text=>document.querySelector("#surface").textContent !== text,before);
     assert.equal((await records()).app_result.app_id,id);
@@ -89,15 +102,29 @@ async function exercise() {
     assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     console.log("Midway touch OK",id);
   }
-  await open("tide-lines");
-  await page.tap('#keys [data-key=p]');
-  await page.selectOption("#seat","2");
-  await page.tap('#keys [data-key=p]');
-  await page.tap('#keys [data-key=x]');
-  assert.equal((await records()).plays,0);
-  await page.selectOption("#seat","1");
-  await page.tap('#keys [data-key=x]');
-  assert.equal((await records()).plays,1);
+  await open("delta-works");
+  const map = async()=>page.locator(".midway-scene").evaluate(el=>el.toDataURL());
+  const initialMap = await map();
+  await page.tap('[data-key="d"]');
+  assert.notEqual(await map(),initialMap);
+  await page.tap('[data-key="a"]');
+  assert.equal(await map(),initialMap);
+  await open("glass-orchard");
+  await command("1x0");
+  await command("2z0");
+  await command("1x0");
+  assert.equal((await records()).plays,2);
+  for (const game of ["tide-lines","glass-orchard"]) {
+    await open(game);
+    await page.tap('#keys [data-key=p]');
+    await page.selectOption("#seat","2");
+    await page.tap('#keys [data-key=p]');
+    await page.tap('#keys [data-key=x]');
+    assert.equal((await records()).plays,0);
+    await page.selectOption("#seat","1");
+    await page.tap('#keys [data-key=x]');
+    assert.equal((await records()).plays,1);
+  }
 
   // Oracle: a single static document plays without fetching any module,
   // supports all selections and restores a checkpoint on demand.
@@ -123,6 +150,7 @@ async function exercise() {
     await offline.selectOption("#games",choice);
     await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');
     assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
+    assert.equal(await offline.locator("canvas.midway-scene").count(),1,choice);
   }
   await offline.selectOption("#games","faultline");
   await offline.waitForSelector('body[data-midway="faultline"]');
