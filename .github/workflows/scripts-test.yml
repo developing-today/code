@@ -52,6 +52,22 @@ jobs:
         run: |
           test -f pkgs/id/scripts/test_visible_state_receipt.py
           python3 -m unittest discover -s pkgs/id/scripts -p 'test_visible_state_receipt.py' -v
+      - name: Run parity-generators unit tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/test_parity_generators.py
+          python3 -I pkgs/id/scripts/test_parity_generators.py -v
+      - name: Run board-games two-player unit tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/test_board_games_two_player.py
+          python3 -I pkgs/id/scripts/test_board_games_two_player.py -v
+      - name: Run variant-features boundary tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/variant-features-test.sh
+          bash pkgs/id/scripts/variant-features-test.sh
+      - name: Run build-midway boundary tests (#24217)
+        run: |
+          test -f pkgs/id/scripts/build-midway-test.sh
+          bash pkgs/id/scripts/build-midway-test.sh
       - name: Run fleet per-seat bootstrap contract tests (#12236)
         run: |
           test -f scripts/tests/test_fleet_bootstrap.py
