@@ -31,10 +31,40 @@
 # predate this extension share the grandfather list below.
 #
 # Usage: check-production-line-limit.sh [ROOT]   (default: repo root)
+#
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any work happens.
 set -euo pipefail
+
+usage_error() {
+  echo "Usage: check-production-line-limit.sh [ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+# An explicitly empty or option-like ROOT is unaccounted for, not a
+# request for the default root: silently substituting the repo root
+# would certify a tree the caller never named (#23696).
+if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+  usage_error
+fi
 
 LIMIT=2500
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+
+# A ROOT that is not a directory containing pkgs/ cannot be the
+# tree this guard certifies: every scanned root below is skipped
+# when absent, so a mistyped ROOT would pass having checked zero
+# files (#23696).
+if [[ ! -d $ROOT ]]; then
+  echo "::error::production-line-guard: root not found: $ROOT"
+  exit 1
+fi
+if [[ ! -d $ROOT/pkgs ]]; then
+  echo "::error::production-line-guard: no pkgs/ under root: $ROOT"
+  exit 1
+fi
 
 # path -> removal issue
 declare -A GRANDFATHERED=(
@@ -246,6 +276,10 @@ fi
 ts_checked=$((checked - rs_checked))
 
 echo "production-line-guard: checked $rs_checked production .rs files and $ts_checked production .ts files, limit $LIMIT"
+if [ "$checked" -eq 0 ]; then
+  echo "::error::production-line-guard: checked zero production files under $ROOT - refusing to pass vacuously (#23696)"
+  exit 1
+fi
 if [ "$fail" -ne 0 ]; then
   echo "production-line-guard: FAILED - file(s) over the $LIMIT production-line limit listed above"
   exit 1
