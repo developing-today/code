@@ -42,7 +42,7 @@ envelope reference.
 | engine             | what is stored                                                                                                                                  | engine and version                        |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | `chunked_binary`   | sorted canonical triples in u32-length-framed chunks of at most 4096 bytes, with a chunk directory and a trailer; immutable, no secondary index | in-test file format `idcb/1`              |
-| `redb_tuple`       | SPO and POS tables keyed by `id_core::tuple` encodings of the canonical term bytes (the current tuple-key materialization)                      | redb 5.0.0 (pinned)                       |
+| `redb_tuple`       | SPO and POS tables keyed by `id_core::tuple` encodings of the canonical term bytes (the current tuple-key materialization)                      | redb 5.0.1 (pinned)                       |
 | `sqlite_jsonb`     | one JSONB document per triple: structured terms plus hex term keys, with a unique (s, p, o) and a (p, o) expression index                       | SQLite 3.54.1 via rusqlite 0.42 (bundled) |
 | `sqlite_blob_rows` | interned `terms(bytes)` table plus a `WITHOUT ROWID` (s, p, o) table and a (p, o, s) index                                                      | SQLite 3.54.1 via rusqlite 0.42 (bundled) |
 
@@ -72,12 +72,12 @@ Timings are medians over the 3 runs, in microseconds, from a
 
 <!-- bakeoff-table:begin -->
 
-| engine             | load µs | subject µs | p/o µs | page µs | write µs |   bytes | compacted | bytes after writes |
-| ------------------ | ------: | ---------: | -----: | ------: | -------: | ------: | --------: | -----------------: |
-| `chunked_binary`   |    7581 |      17673 | 189198 |   13413 |   878302 |  312475 |    312475 |             311511 |
-| `redb_tuple`       |  211690 |      18406 |   8976 |   28300 |   650901 | 1118208 |    974848 |            1945600 |
-| `sqlite_jsonb`     |  261045 |      23969 |   9483 |  133828 |   373096 | 2641920 |   2523136 |            2600960 |
-| `sqlite_blob_rows` |  213948 |      21221 |  10266 |   33220 |   378740 |  475136 |    438272 |             475136 |
+| engine | load µs | subject µs | p/o µs | page µs | write µs | bytes | compacted | bytes after writes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `chunked_binary` | 5142 | 10116 | 104113 | 7493 | 577457 | 312475 | 312475 | 311511 |
+| `redb_tuple` | 33713 | 10277 | 4752 | 12382 | 44973 | 1118208 | 974848 | 1945600 |
+| `sqlite_jsonb` | 147243 | 15494 | 5404 | 70136 | 158249 | 2641920 | 2523136 | 2600960 |
+| `sqlite_blob_rows` | 125150 | 12937 | 5954 | 19447 | 150228 | 475136 | 438272 | 475136 |
 
 <!-- bakeoff-table:end -->
 
@@ -89,7 +89,7 @@ Lowest value per column in this run (a reading of the table, not a ranking):
 - subject µs: `chunked_binary`
 - p/o µs: `redb_tuple`
 - page µs: `chunked_binary`
-- write µs: `sqlite_jsonb`
+- write µs: `redb_tuple`
 - bytes: `chunked_binary`
 - compacted: `chunked_binary`
 - bytes after writes: `chunked_binary`
