@@ -64,7 +64,14 @@ def export(collection, path):
         raise ValueError("expected a collection with objects")
     objects = collection.objects()
     inventory(objects)
-    root.mkdir(mode=0o700)
+    try:
+        root.mkdir(mode=0o700)
+    except OSError:
+        # Boundary (#23650): an existing/misshapen bundle path fails
+        # closed like every other malformed input, never leaking
+        # FileExistsError/FileNotFoundError/NotADirectoryError, and
+        # pre-existing content is never touched.
+        raise ValueError("expected a new bundle directory") from None
     written = []
     try:
         with (root / "objects.json").open("xb") as out:

@@ -81,7 +81,14 @@ def export(collection, path):
     if not isinstance(objects, dict):
         raise ValueError("expected collection objects as a dict")
     inventory(objects)
-    root.mkdir(mode=0o700)
+    try:
+        root.mkdir(mode=0o700)
+    except OSError:
+        # Boundary (#23650): an existing/misshapen bundle path fails
+        # closed like every other malformed input, never leaking
+        # FileExistsError/FileNotFoundError/NotADirectoryError, and
+        # pre-existing content is never touched.
+        raise ValueError("expected a new bundle directory") from None
     created = []
     try:
         with (root / "objects.csv").open("xb") as out:
