@@ -78,6 +78,24 @@ class PortableTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             query(expanded, "ASK { SERVICE <https://example.org/> { ?s ?p ?o } }")
 
+    def test_argument_types_are_not_coerced(self):
+        # Oracle: a string source is one locator, never per-character
+        # provenance; truthy non-bools never mint packs unpack() rejects
+        # or symmetric links the caller did not ask for.
+        with self.assertRaises(ValueError):
+            self.a.reference(cid(b"absent"), 6, "other", "https://example.org", "bytes")
+        with self.assertRaises(ValueError):
+            self.a.add(self.path, sources="peer:one")
+        self.assertEqual(self.a.objects(), {})
+        x = self.a.add(self.path, "a", ("peer:one",))
+        y = self.a.add(self.path, "b")
+        with self.assertRaises(ValueError):
+            self.a.pack(self.pack, full="false")
+        self.assertFalse(self.pack.exists())
+        with self.assertRaises(ValueError):
+            self.a.link(x, "next", y, undirected="false")
+        self.assertEqual(len(self.a.objects()), 2)
+
     def test_hash_selection_and_content_dedup(self):
         # Oracle: one exact payload for both labels, no unrelated rows or dangling links.
         x = self.a.add(self.path, "a")
