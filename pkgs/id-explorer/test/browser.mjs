@@ -158,7 +158,9 @@ try {
     if (process.env.STORE_SCREENSHOTS)
       await page.screenshot({path:process.env.STORE_SCREENSHOTS+"/trip-"+width+".png",fullPage:true});
     await page.click('a[href="#sale-price"]');
-    assert.ok(await page.isHidden("#comparison"));
+    // A hash navigation completes on the next hashchange event.
+    await output.getByText("Total: $63.30").waitFor();
+    await page.locator("#comparison").waitFor({state:"hidden"});
     await page.click('a[href="#trip-cost"]');
     await page.getByRole("button",{name:"Use inputs from Option 1"}).click();
     await output.getByText("Fuel cost: $35.00").waitFor();
