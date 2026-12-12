@@ -771,3 +771,75 @@ dialog::backdrop {
 .art.sky::after {
   display: none;
 }
+
+/* Opening positions are illustrations. Only Launch starts a session. */
+#detail > .opening-board {
+  background: radial-gradient(ellipse at 50% 25%, #263a57, #0c1422 85%);
+  padding: 7px;
+  pointer-events: none;
+}
+.opening-board:before,
+.opening-board:after { display: none; }
+#detail .opening-board > * {
+  position: absolute;
+  height: calc(100% - 14px);
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+}
+.launch-guide {
+  border: 1px solid #34495e;
+  border-radius: 14px;
+  padding: 14px;
+  background: #101c2d;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+}
+.edition {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--ink);
+  font-size: 16px;
+}
+.edition::before {
+  content: "";
+  width: 17px;
+  height: 12px;
+  border: 2px solid var(--accent);
+  border-radius: 4px;
+  box-shadow: 0 7px 0 -5px var(--accent);
+}
+.run-options { display: grid; gap: 7px; }
+.run-options div {
+  display: grid;
+  grid-template-columns: 5rem minmax(0,1fr);
+  gap: 6px;
+}
+.run-options dt { font-weight: 600; color: var(--muted); }
+.launch-guide summary { min-height: 44px; line-height: 44px; }
+.launch-guide details { border-top: 1px solid var(--border); }
+.game-bindings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 13px;
+  padding: 0;
+  margin: 10px 0 0;
+}
+.game-bindings li { display: flex; align-items: center; gap: 5px; }
+.game-bindings kbd {
+  padding: 1px 6px;
+  border: 1px solid #47617e;
+  border-bottom-width: 3px;
+  border-radius: 5px;
+  background: #192f45;
+}
+.runtimes span:first-letter { text-transform: none; }
+.actions .offline-file {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 7px;
+  font-size: 14px;
+}
