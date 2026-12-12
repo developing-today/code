@@ -307,7 +307,7 @@ async fn main() -> Result<()> {
 
     match cli.command {
         None => run_repl(None).await,
-        Some(Command::Graph(args)) => id::graph::run(*args),
+        Some(Command::Graph(args)) => id::graph::dispatch(*args).await,
         Some(Command::Repl { node }) => run_repl(node).await,
         Some(Command::Serve(args)) => {
             let id::cli::ServeArgs {

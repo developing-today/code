@@ -96,6 +96,76 @@ Use `share --root ID` repeatedly for explicit roots, `--aliases` for same-hash f
 
 The companion below also supports arbitrary property projections, Atlas ranking, SPARQL, Neo4j and TigerGraph exports, signed names and S3 publication. Those options remain separate from the native CLI. On Fleet, run `python3 scripts/graph/verify_native.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` with the companion dependencies to compare the two implementations. Add `--core-graph apps/core-graph/stdio/core-graph-stdio` to exercise a compiled Roc app through both native paths.
 
+### Transfer a named selection directly to a peer
+
+Use the project binary on each device. Each device has its own identity directory and a private graph store. The examples use absolute paths because `--data-dir` changes the working directory. Only run `id` from a trusted build. If the shell has a system command of the same name, use the full binary path.
+
+**1. Exchange public device IDs.** On each device, run the following from a private working directory. Use the normal node ID for both ends. Set `sender` and `reader` to the corresponding 64-character public IDs, checked through a trusted channel.
+
+```sh
+base="$PWD"
+id_device() { id --data-dir "$base/device" "$@"; }
+id_collection() { id_device graph --store "$base/collection" "$@"; }
+id_device id
+```
+
+**2. Name and preview the selection on the sender.** A name can point to a document, link or annotation. Check the preview for everything that will leave the collection, including labels, signed claims and linked objects. Copy the reported `pin` to the shell variable `pin`.
+
+```sh
+item=$(id_collection add "$base/chat.json" --format json)
+id_collection bind apps/chat "$item"
+id_collection names --owner "$sender" --prefix apps
+id_collection share --owner "$sender" --prefix apps
+```
+
+**3. Start an offer.** This writes a new ticket file and waits for one connection. Give the ticket to the reader through a trusted channel. It contains the sender's addresses, public ID and selection pin. Keep the sender running. Use a new ticket path for every offer.
+
+```sh
+id_collection offer --owner "$sender" --prefix apps --expect-pin "$pin" \
+  --peer "$reader" --ticket "$base/invite.json" --content
+```
+
+**4. On the reader**, save the ticket in the working directory, then fetch. The reader can store bytes separately even when the sender embeds them.
+
+```sh
+id_device graph --store "$base/collection" --inline 0 fetch "$base/invite.json" \
+  --from "$sender" --content
+id_collection resolve apps/chat --owner "$reader" --owner "$sender"
+```
+
+Omit `--content` on both ends to copy just the graph. Repeat with a fresh ticket and `--content` to hydrate it. If the sender allows source transfer, the reader can still choose references only. A reference-only sender rejects a request for source data. Both ends report the reference pin, descriptor count and source bytes sent. A warm sync resends the reference inventory and rechecks the reader's cache, with one payload per distinct missing or damaged hash. The sender learns which selected hashes the reader requests. A failed transfer may need a fresh offer. A lost final receipt can leave a successful receiver commit. Retrying is safe.
+
+| Choice | Effect |
+| --- | --- |
+| `--root ID` or `--match PATTERN` | Use the ordinary graph selection rules for an offer. Check the inventory with `share` first. |
+| `--owner KEY --name apps/chat` | Only that exact name's current heads and their dependencies. |
+| `--owner KEY --prefix apps` | Use ID's Willow area model. Whole components match, so `apps2` is excluded. Add `--since` and `--before` for inclusive start and exclusive end in signed Unix seconds. |
+| `--group HASH --events DIR` | Allow a direct reader or higher role in the sender's signed p2panda group. Use alongside `--peer` to require both checks, or in place of it to accept one qualifying member. |
+| `--relay` | Opt in on both ends to the N0 relay and public discovery. The default uses direct Iroh connections. |
+| `--timeout SECONDS` | Exchange timeout, default 120 seconds. |
+| `--max-bytes BYTES` | Receiver budget for requested bytes, default 64 MiB, subject to the 4 GiB pack and 1 GiB file limits. |
+
+Names select signed assertions and their dependency closure. The area describes the names. Dependencies can contain data outside that area. Review the preview and pin it. Namespace selection rejects extra alias and property expansion. Shares via file and peer use the same selection logic. The peer protocol uses Iroh with ALPN `/id-graph/1`. This is an ID snapshot exchange, with no background replication or Willow wire service.
+
+Group mode requires an existing signed event database directory under the sender's control, available for exclusive open. Use the hash of the signed group creation event. Local `groups.jsonl` and peer-supplied membership files cannot provide this evidence. The current local fold must include a direct role of at least Read. Pull-only, unknown, removed and locally blocked keys are denied. Nested members and delegated devices have no implicit grant. Group checks run before sending descriptors and again before sending requested payloads. Keep membership events current. Offline removals take effect after ingestion, and previously distributed copies remain usable.
+
+### Resolve concurrent changes
+
+`bind` signs with the local node identity and advances the greatest known generation for the exact owner and path. Each binding is a property descriptor with an independently verifiable signature. It survives ordinary graph packs even if the source bytes are missing. The property ID names the assertion, while `target` names the object.
+
+Replicas merge by union. A higher signed generation supersedes older generations. If two offline devices using the same identity write different answers at the same generation, `resolve` reports `conflict` with both heads in ID order. To reconcile, review all heads and sign a new generation by passing each head's assertion ID once.
+
+```sh
+id_collection resolve apps/chat --owner "$sender"
+id_collection bind apps/chat "$chosen_target" --replace "$first_head" --replace "$second_head"
+```
+
+With repeated `--owner`, only a missing path advances to the next owner. A conflict or an unavailable payload never selects a fallback. The resolver trusts only specified owners. It has no way to detect a withheld newer generation. Signed times filter current heads after resolution and never break ties. Exact names use a SQLite property-key index. Area listing checks up to 16,384 candidate records for one owner prefix and fails if the limit is exceeded.
+
+Pure Rust callers can use `id_core::portable_graph::names::{issue, verify, heads}`. Native hosts have `GraphStore::{bind_name, names, resolve}`. The [signed policy](#publish-signed-answers) format below remains a separate option for pinned, expiring policies with handlers. Neither format changes device routing automatically.
+
+Run `python3 scripts/graph/verify_peer.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` on Fleet to exercise direct transfers with temporary identities.
+
 ## Move a collection
 
 Run these examples in a new directory with `graph.py` and its sibling modules available. The commands use two local directories to stand in for devices.

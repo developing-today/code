@@ -5,9 +5,13 @@
 //! bytes. Only the host supplies paths to the separate transfer methods.
 
 mod cli;
+mod names;
 pub mod pack;
+mod peer;
+mod roster;
 mod storage;
+mod transport;
 
-pub use cli::{run, run_eval};
+pub use cli::{dispatch, run, run_eval};
 pub use id_core::portable_graph::{self, Objects, plan, query, syntax};
 pub use storage::GraphStore;

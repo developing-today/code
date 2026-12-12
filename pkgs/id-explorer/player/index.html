@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="./boards.css" />
     <link rel="stylesheet" href="./checklist.css" />
     <link rel="stylesheet" href="./vault.css" />
+    <link rel="stylesheet" href="./club/pair.css" />
     <script type="module" src="./player.mjs"></script>
   </head>
   <body>
@@ -24,6 +25,7 @@
         <a id="offline" href="/try/midway.download" download="ID-Midway.html"
           >Download games ↓</a
         >
+        <button id="board-style" hidden>Arcade view</button>
         <button id="graphics" title="Show text board" hidden>Text</button>
         <select id="slot" aria-label="Checkpoint slot"></select>
         <button id="save">Save</button>
@@ -36,6 +38,7 @@
         <button id="step" hidden>Step</button>
         <button id="restart" disabled>Restart</button>
       </header>
+      <div id="player-card"></div>
       <p id="status" role="status">Loading the app…</p>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>

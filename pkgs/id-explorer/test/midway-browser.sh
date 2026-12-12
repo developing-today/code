@@ -12,20 +12,23 @@ MIDWAY_STAGE=$(mktemp -d ./starter-stage.XXXXXXXX)
 trap 'rm -rf -- "$MIDWAY_STAGE"' EXIT
 dest="$MIDWAY_STAGE/try"
 web=../id/examples/roc-web-wasm
-mkdir -p "$dest/player/apps" "$dest/tables"
+mkdir -p "$dest/player/apps" "$dest/tables" "$dest/community"
+cp community/target.mjs "$dest/community/"
 cp tables/{index.html,app.mjs,workshop.css,table.mjs} "$dest/tables/"
 cp starter/{index.html,app.mjs,model.mjs,tools.mjs,compare.mjs,style.css} "$dest/"
 cp "$web/web/runtime.mjs" "$dest/"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console,playhouse,scores}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,expedition,checker,garden,classics,motion,profile,pair,peers}.mjs "$dest/player/club/"
+cp player/club/{garden,pair}.css "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 cp player/{saves,checkpoints,hold,boards,board-bot,checklist,cloud,vault}.mjs "$dest/player/"
 cp player/{boards,checklist,vault}.css "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
-const games = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>midway.has(x.id));
+import { classics } from "./player/club/classics.mjs";
+const games = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>midway.has(x.id)||classics.has(x.id));
 writeFileSync(process.argv[2]+"/player/catalog.json", JSON.stringify(games));
 JS
 mapfile -t ids < <(node -e 'for (const row of require(process.argv[1])) console.log(row.id)' "$dest/player/catalog.json")

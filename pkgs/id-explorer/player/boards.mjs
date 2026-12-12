@@ -176,7 +176,8 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
     send(command);
     if(current().snapshot()===before && !ended(id,current().records())) {
       message=id==="go" ? "That intersection is occupied or the move is illegal." : "Choose a marked move.";
-      surface.querySelector(".board-feedback").textContent=message;
+      const note=surface.querySelector(".board-feedback");
+      if (note) note.textContent=message;
     }
     surface.focus({preventScroll:true});
   }
@@ -233,6 +234,7 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
       play(pointCommand(id,i,model));
     }
     const grid=board(id,r,model,tap,previous);
+    grid.classList.add("midway-scene");
     previous=r.board;
     if(busy()) grid.inert=true;
     body.append(grid);
@@ -283,5 +285,5 @@ export function createTable({id,surface,current,instantiate,send,selectPlayer,pl
     previous=undefined;
     message="";
   }
-  return {draw,busy,cancel,restoreMode,mode:()=>opponent(id)?mode:undefined};
+  return {draw,busy,cancel,restoreMode,sync:()=>think(current().records(),current()),mode:()=>opponent(id)?mode:undefined};
 }

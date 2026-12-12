@@ -134,7 +134,7 @@ export function renderCloud(surface,r) {
   const ahead=lanes[r.lane][r.player_x+1];
   const across=lanes[1-r.lane]?.[r.player_x];
   const animate=!matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const board=svg(null,"svg",{viewBox:"0 0 640 320",width:"100%",role:"img",
+  const board=svg(null,"svg",{class:"midway-scene sky-scene",viewBox:"0 0 640 320",width:"100%",role:"img",
     "aria-label":"Sky "+r.stage+" of 12. "+r.stage_name+". "+(r.lane?"Lower":"Upper")+" lane. "+
       (ahead?"East: "+words[ahead]+". ":"")+(across?"Other lane: "+words[across]+". ":"")+
       (thunder?"Lightning next turn.":"Clear next turn.")});

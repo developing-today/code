@@ -174,8 +174,65 @@ async function exercise(browser, width) {
       if (x.namespace === "id" && packages.has(x.id) && (await readdir("../id/apps/"+x.id)).includes("game"))
         assert.ok(games.includes(x.id),"Missing from Games: "+x.id);
     }
+    assert.ok(games.includes("garden"));
+    assert.equal(await page.locator(".directory-preview").count(),games.length);
     await checkView("games");
-    await page.click("#directory-close");
+    // Oracle: Preview opens the listing and its sample, never a live
+    // session or a guest module. Each position comes from a separate
+    // render. The game rules and the display can be used independently.
+    const browserAppRequests = [];
+    page.on("request",req=>{
+      if (req.url().includes("/try/player/apps/")) browserAppRequests.push(req.url());
+    });
+    await page.getByRole("link",{name:"Preview Cloud Cobbler"}).click();
+    await page.locator('.game-reel[data-game="cloud-cobbler"] canvas').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("id"),"cloud-cobbler");
+    assert.equal(new URL(page.url()).searchParams.get("iroh_id"),"");
+    await page.locator(".game-guide summary").click();
+    assert.match(await page.locator(".game-guide p").innerText(),/stitch/i);
+    await page.getByRole("button",{name:"Next screenshot"}).click();
+    assert.match(await page.locator(".scene-current").innerText(),/2 \/ 3/);
+    await page.keyboard.press("ArrowLeft");
+    assert.match(await page.locator(".scene-current").innerText(),/1 \/ 3/);
+    await checkView("screenshots");
+    for (const id of games) {
+      const entry = catalog.find(x=>x.id===id);
+      assert.ok(entry.title && entry.description.length >= 20,id+" store copy");
+      assert.equal(entry.launch,"/try/player/?app="+id);
+      await page.locator('#cards button[data-id="'+id+'"]').click();
+      const reel = page.locator('.game-reel[data-game="'+id+'"]');
+      await reel.waitFor();
+      assert.equal(await page.innerText("#title"),entry.title);
+      assert.match(await page.innerText("#launch"),/Play/);
+      assert.equal(await page.locator(".game-download").count(),id==="garden" ? 0 : 1);
+      const samples = await reel.evaluate(node=>{
+        const next = node.querySelector('[aria-label="Next screenshot"]');
+        const sample = document.createElement("canvas");
+        sample.width = 80;
+        sample.height = 48;
+        const ctx = sample.getContext("2d",{willReadFrequently:true});
+        return Array.from({length:3},()=>{
+          const canvas = node.querySelector("canvas");
+          ctx.clearRect(0,0,80,48);
+          ctx.drawImage(canvas,0,0,80,48);
+          const pixels = new Uint32Array(ctx.getImageData(0,0,80,48).data.buffer);
+          const result = {
+            width:canvas.width,height:canvas.height,label:canvas.getAttribute("aria-label"),
+            colors:new Set(pixels).size,
+            digest:pixels.reduce((a,b)=>Math.imul(a^b,16777619),2166136261),
+          };
+          next.click();
+          return result;
+        });
+      });
+      assert.equal(new Set(samples.map(s=>s.label)).size,3,id+" needs three scenes");
+      assert.ok(samples.every(s=>s.width>=480 && s.height>=200),id+" full size preview");
+      assert.ok(samples.every(s=>s.colors>5),id+" blank screenshots");
+      assert.ok(new Set(samples.map(s=>s.digest)).size>1,id+" no visible progress");
+    }
+    assert.deepEqual(browserAppRequests,[]);
+    assert.equal(await page.locator("#player").isVisible(),false);
+    console.log("Verified three store scenes and launch metadata for",games.length,"games at",width);
     await page.goto(home+"?apps=1");
     await page.locator("#directory[open]").waitFor();
     assert.equal(await rows.count(),catalog.length);
@@ -198,6 +255,7 @@ async function exercise(browser, width) {
     for (const [id,copy] of [
       ["roc-ssh","Browser example"],
       ["checklist","Save & move"],
+      ["garden","Online only"],
       ["chess","Tap the board"],
       ["cloud-cobbler","12 skies"],
       ["shutter-nine","Three local save slots"],
@@ -205,26 +263,26 @@ async function exercise(browser, width) {
       await page.goto(home+"?id="+id);
       await guide.waitFor();
       assert.ok((await guide.innerText()).includes(copy),id);
+      if (id==="garden") {
+        assert.doesNotMatch(await guide.innerText(),/Save here|Offline/);
+        assert.equal(await page.locator("#detail .offline-file").count(),0);
+      }
       if (id==="roc-ssh") {
         assert.match(await guide.innerText(),/No network listener/);
         assert.equal(await page.locator(".runtimes").innerText(),"SSH");
       }
-      if (id==="cloud-cobbler") {
-        await page.locator("#detail .opening-board svg[aria-label^='Sky 1']").waitFor();
-      }
-      if (id==="chess") {
-        await page.locator("#detail .opening-board > *").waitFor();
-        const pieces=page.locator("#detail .opening-board .figure");
-        assert.equal(await pieces.count(),32);
-        const size=await pieces.first().boundingBox();
-        assert.ok(size.width>9 && size.width<45,JSON.stringify(size));
-        assert.match(await guide.innerText(),/computer opponent/);
-      }
-      if (id==="shutter-nine") {
-        await page.locator("#detail .opening-board canvas").waitFor();
+      if (["cloud-cobbler","chess","shutter-nine"].includes(id)) {
+        const scene = page.locator('#detail .game-reel[data-game="'+id+'"] canvas');
+        await scene.waitFor();
+        assert.match(await scene.getAttribute("aria-label"),/Opening position/);
+        assert.match(await guide.innerText(),/ID-Midway\.html/);
         const offline = page.locator("#detail .offline-file");
+        assert.equal(await offline.count(),1);
         assert.equal(await offline.getAttribute("href"),"/try/midway.download");
         assert.equal(await offline.getAttribute("download"),"ID-Midway.html");
+      }
+      if (id==="chess") assert.match(await guide.innerText(),/computer opponent/);
+      if (id==="shutter-nine") {
         assert.match(await page.locator("#download").innerText(),/WASM module/);
         await guide.locator("summary").press("Enter");
         await guide.locator("kbd").first().waitFor();
