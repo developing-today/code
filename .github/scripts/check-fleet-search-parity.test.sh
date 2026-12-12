@@ -8,7 +8,11 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GUARD="$SCRIPT_DIR/check-fleet-search-parity.sh"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" || TMP=""
+if [[ -z $TMP || ! -d $TMP ]]; then
+  echo "check-fleet-search-parity.test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 # Copy the guarded files into a scratch tree shaped like the repo.
@@ -171,5 +175,20 @@ cp "$GUARD" "$TMP/real/.github/scripts/check-fleet-search-parity.sh"
 ln -s "$TMP/real/.github/scripts/check-fleet-search-parity.sh" "$TMP/decoy/.github/scripts/check-fleet-search-parity.sh"
 bash "$TMP/decoy/.github/scripts/check-fleet-search-parity.sh" >/dev/null
 echo "pass: symlinked invocation checks the script tree, not the decoy tree"
+
+# Unguarded-mktemp regression (#24127): a stubbed mktemp that
+# prints empty must fail closed naming mktemp, not write
+# normalized copies root-relative.
+mkdir -p "$TMP/stubbin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$TMP/stubbin/mktemp"
+chmod +x "$TMP/stubbin/mktemp"
+rc=0
+PATH="$TMP/stubbin:$PATH" bash "$GUARD" "$TMP/tree" >"$TMP/out" 2>&1 || rc=$?
+if [[ $rc -eq 0 ]] || ! grep -q 'mktemp -d failed' "$TMP/out"; then
+  echo "FAIL: empty mktemp result not refused named (rc=$rc)" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: empty mktemp result fails closed naming mktemp"
 
 echo "check-fleet-search-parity: all contract tests pass (#5920)"

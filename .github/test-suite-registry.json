@@ -3543,6 +3543,24 @@
       "reason": "Truthed by #17739: scripts-test.yml is active and names each of the three suites in its own step; the disabled_manually note was stale registry state."
     },
     {
+      "id": "pkgs-id.update-nixpkgs-hydra-gate",
+      "paths": [
+        "pkgs/id/scripts/test_update_nixpkgs_inputs.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24154
+      ],
+      "reason": "Registered by #24154: the 14-test Hydra cache-gate unit suite beside the pkgs/id copy of update-nixpkgs-inputs.py had no registry entry and no CI step; only the scripts/tests cross-copy contract suite ran."
+    },
+    {
       "id": "scripts.nix-dep-gate",
       "paths": [
         "scripts/check-nix-dep-gate.sh",

@@ -295,7 +295,13 @@ self_test() {
   # falls back to its latest main run (green passes, red refuses) —
   # all without network access or publishing anything.
   local tmp
-  tmp="$(mktemp -d)"
+  # Guard the mktemp result before use (#24127): an empty result
+  # would build fixtures root-relative / judge garbage.
+  tmp="$(mktemp -d)" || tmp=""
+  if [ -z "$tmp" ] || [ ! -d "$tmp" ]; then
+    echo "release-gate self-test: mktemp -d failed" >&2
+    return 1
+  fi
   trap 'rm -rf "$tmp"' RETURN
   mkdir -p "$tmp/bin"
   cat >"$tmp/bin/gh" <<'FAKE_GH'
@@ -395,7 +401,13 @@ FAKE_GH
   # release SHA or at a parent commit is at-or-before; a run at a
   # descendant, or a SHA that does not exist locally, is not.
   local gtmp parent_sha child_sha
-  gtmp="$(mktemp -d)"
+  # Guard the mktemp result before use (#24127): an empty result
+  # would build fixtures root-relative / judge garbage.
+  gtmp="$(mktemp -d)" || gtmp=""
+  if [ -z "$gtmp" ] || [ ! -d "$gtmp" ]; then
+    echo "release-gate self-test: mktemp -d failed" >&2
+    return 1
+  fi
   git init -q "$gtmp"
   git -C "$gtmp" config user.email gate@example.invalid
   git -C "$gtmp" config user.name gate
@@ -447,7 +459,13 @@ FAKE_GH
   # main-broken.yml sits next to this script in a checkout, check
   # the real pair too.
   local drift_tmp
-  drift_tmp="$(mktemp -d)"
+  # Guard the mktemp result before use (#24127): an empty result
+  # would build fixtures root-relative / judge garbage.
+  drift_tmp="$(mktemp -d)" || drift_tmp=""
+  if [ -z "$drift_tmp" ] || [ ! -d "$drift_tmp" ]; then
+    echo "release-gate self-test: mktemp -d failed" >&2
+    return 1
+  fi
   {
     echo "  workflow_run:"
     echo "    workflows:"
@@ -486,7 +504,13 @@ FAKE_GH
   # RELEASE_GATE_ANCHOR_NESTED stops the nested run recursing here.
   if [ -z "${RELEASE_GATE_ANCHOR_NESTED:-}" ]; then
     local anchor_tmp anchor_status=0
-    anchor_tmp="$(mktemp -d)"
+    # Guard the mktemp result before use (#24127): an empty result
+    # would build fixtures root-relative / judge garbage.
+    anchor_tmp="$(mktemp -d)" || anchor_tmp=""
+    if [ -z "$anchor_tmp" ] || [ ! -d "$anchor_tmp" ]; then
+      echo "release-gate self-test: mktemp -d failed" >&2
+      return 1
+    fi
     mkdir -p "$anchor_tmp/real/.github/scripts" "$anchor_tmp/real/.github/workflows" \
       "$anchor_tmp/decoy/.github/scripts" "$anchor_tmp/decoy/.github/workflows"
     cp "$(script_self_path)" "$anchor_tmp/real/.github/scripts/release-gate.sh"
@@ -513,6 +537,53 @@ FAKE_GH
       failures=$((failures + 1))
     fi
     rm -rf "$anchor_tmp"
+  fi
+
+  # Unguarded-mktemp regression (#24127): stub mktemp to print
+  # empty on the Nth call (N=1..4, one per guarded site above:
+  # tmp/gtmp/drift_tmp/anchor_tmp); the nested self-test must
+  # fail closed naming mktemp each time.
+  # Skipped in the anchor-nested child: the outer run already
+  # covers all four sites, and re-running four nested self-tests
+  # there multiplies the suite's runtime for no new coverage.
+  if [ -z "${RELEASE_GATE_MKTEMP_NESTED:-}" ] && \
+    [ -z "${RELEASE_GATE_ANCHOR_NESTED:-}" ]; then
+    local stub_dir="$tmp/mktemp-stub" allow nested_status
+    mkdir -p "$stub_dir"
+    cat >"$stub_dir/mktemp" <<'STUB'
+#!/usr/bin/env bash
+count=0
+[ -f "$MKTEMP_COUNT_FILE" ] && count="$(cat "$MKTEMP_COUNT_FILE")"
+count=$((count + 1))
+printf '%s' "$count" >"$MKTEMP_COUNT_FILE"
+if [ "$count" -gt "$MKTEMP_ALLOW" ]; then
+  exit 0
+fi
+exec "$REAL_MKTEMP" "$@"
+STUB
+    chmod +x "$stub_dir/mktemp"
+    for allow in 0 1 2 3; do
+      nested_status=0
+      # Clear ANCHOR_NESTED: when this block runs inside the
+      # anchor-nested child, the anchor mktemp site is skipped
+      # there, so the nested run must re-enable it to reach
+      # site #4.
+      RELEASE_GATE_MKTEMP_NESTED=1 RELEASE_GATE_ANCHOR_NESTED= \
+        MKTEMP_ALLOW="$allow" \
+        MKTEMP_COUNT_FILE="$tmp/mktemp-count" \
+        REAL_MKTEMP="$(command -v mktemp)" \
+        PATH="$stub_dir:$PATH" \
+        bash "$0" --self-test >"$tmp/mktemp-out" 2>&1 || nested_status=$?
+      rm -f "$tmp/mktemp-count"
+      if [ "$nested_status" != 0 ] && \
+        grep -q 'mktemp -d failed' "$tmp/mktemp-out"; then
+        echo "ok: empty mktemp result #$((allow + 1)) fails closed naming mktemp"
+      else
+        echo "NOT OK: empty mktemp result #$((allow + 1)) (exit $nested_status)"
+        cat "$tmp/mktemp-out"
+        failures=$((failures + 1))
+      fi
+    done
   fi
 
   # Argument handling (no network): unknown flags fail fast, and the
