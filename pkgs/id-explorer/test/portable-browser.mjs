@@ -140,7 +140,12 @@ async function exercise([id,first,firstOK,next,nextOK]) {
     await upload(bytes);
     await status(target,"Opened in this tab");
     assert.deepEqual(await records(target),before);
-    assert.equal(await view(target),visible);
+    // Calc's restore deliberately sets last_msg to RESTORED. Its display,
+    // tape, memory and all other visible text must still match exactly.
+    if (id==="calc-basic") {
+      assert.match(visible,/Status: RESULT 0\.3$/m);
+      assert.equal(await view(target),visible.replace("Status: RESULT 0.3","Status: RESTORED"));
+    } else assert.equal(await view(target),visible);
     assert.ok(await target.isDisabled("#copy-load"));
     await next(target);
     assert.deepEqual(await records(target),after);
