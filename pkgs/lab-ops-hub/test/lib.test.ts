@@ -407,6 +407,15 @@ test("validateCrawlUrl refuses IDNA-invalid hosts (#583)", () => {
   assert.equal(validateCrawlUrl("http://münchen.de/").ok, true);
 });
 
+test("validateCrawlUrl accepts uppercase Cherokee A-labels (#24047)", () => {
+  // UTS-46 preserves the Cherokee uppercase letters U+13A0-U+13F4
+  // (no case mapping), so the A-label for a\u13a0b is a valid WHATWG
+  // host even though other uppercase letters in a decoded A-label
+  // are refused as not-the-mapped-form. The container validator
+  // pins the same verdict (#24047).
+  assert.equal(validateCrawlUrl("http://xn--ab-y8l.com/").ok, true);
+});
+
 test("validateCrawlUrl refuses Arabic numbers outside RTL labels (#595)", () => {
   // A character of bidi class AN (Arabic number) is only valid
   // inside an RTL label, and never alongside EN (European number):
