@@ -1514,10 +1514,7 @@ async fn open_world_inner(
                 entries.clone(),
             )?
             .core;
-            // Derive the next append stamp from repaired history, including an
-            // orphan stamp. Never reuse an operation id already in the journal.
-            recovery_append.push(core.append_stamp());
-            recovery_append.push(JournalEntry::System {
+            let recovery_event = JournalEntry::System {
                 event: crate::world::WorldEvent {
                     sequence: 0,
                     participant_id: 0,
@@ -1525,7 +1522,25 @@ async fn open_world_inner(
                         event: text.clone(),
                     },
                 },
-            });
+            };
+            // Validate against the original durable prefix, before replaying
+            // this new mutation can advance a standing barrier. This also
+            // fences function-intent-only recovery with no presence leaves.
+            let lease = core.write_lease();
+            lease
+                .check_writer(
+                    crate::world::DO_WRITE_LEASE_HOLDER,
+                    lease.epoch,
+                    core.clock().now_ms(),
+                )
+                .map_err(anyhow::Error::new)
+                .context("function-intent recovery is fenced by its write lease")?;
+            core.check_replay_barrier(&recovery_event)
+                .map_err(anyhow::Error::new)?;
+            // Derive the next append stamp from repaired history, including an
+            // orphan stamp. Never reuse an operation id already in the journal.
+            recovery_append.push(core.append_stamp());
+            recovery_append.push(recovery_event);
             entries.extend(recovery_append.iter().cloned());
         }
         entries
@@ -4327,6 +4342,65 @@ mod tests {
         assert_eq!(std::fs::read(&journal_path).unwrap(), recovered_bytes);
         assert_eq!(report.journal_entries, recovered.len());
         reopened.world().shutdown().await.unwrap();
+    }
+
+    // Oracle: a writer without append authority must refuse recovery and
+    // leave the original crash image byte-identical, not publish the cleanup
+    // using another holder's stamp.
+    #[tokio::test]
+    async fn writer_presence_recovery_respects_native_write_lease() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
+        let (participant, _) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        let (mut journal, _) = FileJournal::open(&path, "lobby").unwrap();
+        journal
+            .append(&core.issued_entry(participant.id).unwrap())
+            .unwrap();
+        journal
+            .append(&JournalEntry::System {
+                event: crate::world::WorldEvent {
+                    sequence: 0,
+                    participant_id: 0,
+                    kind: WorldEventKind::System {
+                        event: crate::world::presence_event(participant.id, "ann", true),
+                    },
+                },
+            })
+            .unwrap();
+        journal
+            .append(&JournalEntry::LeaseHandedOff {
+                from: crate::world::DO_WRITE_LEASE_HOLDER.to_owned(),
+                to: "native-1".to_owned(),
+                epoch: 1,
+                expires_at_ms: Some(u64::MAX),
+                position: 1,
+            })
+            .unwrap();
+        drop(journal);
+        let before = std::fs::read(&path).unwrap();
+        let result = open_world(
+            dir.path(),
+            "lobby",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await;
+        let error = match result {
+            Err(error) => error,
+            Ok((opened, _)) => {
+                opened.world().shutdown().await.unwrap();
+                panic!("writer recovery must refuse a native-held lease");
+            }
+        };
+        assert!(
+            format!("{error:#}").contains("presence recovery is fenced"),
+            "{error:#}"
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
     #[cfg(feature = "sandbox-exec")]
