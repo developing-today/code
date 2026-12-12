@@ -872,6 +872,8 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "current", value: RocJson.String(model.current) },
     { key: "list", value: RocJson.String(model.list) },
     { key: "show_done", value: RocJson.Bool(model.show_done) },
+    { key: "selected_uid", value: RocJson.String(model.selected_uid) },
+    { key: "editing", value: RocJson.Bool(model.editing) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -895,7 +897,9 @@ restore = |raw| match RocJson.decode(raw) {
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
             current = json_str_or(obj, "current", "")
             list = json_str_or(obj, "list", "")
-            if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) {
+            selected_uid = json_str_or(obj, "selected_uid", "")
+            selected_exists = selected_uid == "" or List.any(all_items(current_ops({ ..base, replicas: replicas, current: current })), |it| it.uid == selected_uid)
+            if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) or !selected_exists {
                 base
             } else {
                 {
@@ -903,8 +907,8 @@ restore = |raw| match RocJson.decode(raw) {
                     current: current,
                     list: if valid_name(list) { list } else { default_list },
                     show_done: json_bool_or(obj, "show_done", Bool.True),
-                    selected_uid: "",
-                    editing: Bool.False,
+                    selected_uid: selected_uid,
+                    editing: json_bool_or(obj, "editing", Bool.False) and selected_uid != "",
                     steps: json_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY checklist")),
                 }
@@ -1230,15 +1234,20 @@ expect {
     and wants(m) == "{}"
 }
 
-# Snapshot and restore round-trip every replica; a malformed snapshot
-# restores a fresh checklist.
+# Snapshot and restore round-trip every replica and the selected in-progress
+# edit so a fresh process can resume its choice; malformed input starts fresh.
 expect {
     m = run(concurrent, ["sync alice bob", "as carol"])
+    selected = run(shared, ["select m1", "begin_edit"])
     s1 = snapshot(m)
+    resume = restore(snapshot(selected))
     back = restore(s1)
     snapshot(back) == s1
     and records(back) == records(m)
     and replica_digest(back, "bob") == replica_digest(m, "bob")
+    and resume.selected_uid == "m1"
+    and resume.editing
+    and Str.contains(view(resume), "Edit selected task")
     and snapshot(restore("not json")) == snapshot(init(0))
     and update(back, 1, "as bob").last_msg == "AS bob ops=6"
 }

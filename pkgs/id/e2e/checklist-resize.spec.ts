@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import { resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, test } from "@playwright/test";
+import { chromium, expect, test } from "@playwright/test";
 
 const ID_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 let server: Server;
@@ -135,5 +135,72 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
   await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 1, items: 1 });
   await expect(second.getByText("Selected: other-1")).toBeVisible();
   await expect.poll(async () => records(first, "checklist-primary")).toMatchObject({ ops: 3, items: 2 });
+});
 
+test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-equivalent 200% and RTL", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 1600 });
+  await page.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
+  await expectWasmReady(page);
+  await expectChecklistReady(page);
+
+  await page.getByRole("textbox", { name: "New task" }).fill("Finish report");
+  await page.getByRole("textbox", { name: "Task id" }).fill("resume-1");
+  await page.getByRole("button", { name: "Add task" }).click();
+  await page.getByRole("button", { name: "Edit selected task" }).click();
+  const edit = page.getByRole("textbox", { name: "Edit task" });
+  await edit.fill("Finish the report tomorrow");
+  await edit.evaluate((element: HTMLInputElement) => {
+    element.focus();
+    element.setSelectionRange(11, 11);
+  });
+  const checkpoint = await page.evaluate(() => (window as Window & {
+    checklistCheckpoint: (sessionId: string) => { snapshot: string; draft: string; focus: string; selectionStart: number };
+  }).checklistCheckpoint("checklist-primary"));
+  expect(checkpoint.draft).toBe("Finish the report tomorrow");
+  expect(checkpoint.focus).toBe("Edit task");
+
+  const restartedBrowser = await chromium.launch({ headless: true });
+  try {
+    const restartedPage = await restartedBrowser.newPage({ viewport: { width: 640, height: 800 } });
+    await restartedPage.goto(`${baseUrl}/apps/checklist/tests/web-resume.html?window=restarted`);
+    await expectWasmReady(restartedPage);
+    await restartedPage.evaluate((saved) => {
+      const win = window as Window & {
+        checklistRestore: (sessionId: string, checkpoint: { snapshot: string; draft: string; focus: string; selectionStart: number }) => void;
+      };
+      win.checklistRestore("checklist-restarted", saved);
+      document.documentElement.dir = "rtl";
+      document.documentElement.dataset.zoomEmulation = "200%";
+    }, checkpoint);
+
+    const restoredEdit = restartedPage.getByRole("textbox", { name: "Edit task" });
+    await expect(restoredEdit).toHaveValue(checkpoint.draft);
+    await expect(restoredEdit).toBeFocused();
+    await expect.poll(() => restoredEdit.evaluate((element: HTMLInputElement) => element.selectionStart)).toBe(11);
+    await expect(restartedPage.getByText("Selected: resume-1")).toBeVisible();
+    await expect(restartedPage.getByRole("button", { name: "Save edit" })).toBeVisible();
+    await expect(restartedPage.getByRole("button", { name: "Cancel edit" })).toBeVisible();
+    const controlsFit = await restartedPage.evaluate(() => {
+      const host = document.querySelector("roc-wasm-app")!;
+      const shadow = host.shadowRoot!;
+      const save = shadow.querySelector('button[data-action="save_edit"]')!;
+      const cancel = shadow.querySelector('button[data-action="cancel_edit"]')!;
+      const rects = [save.getBoundingClientRect(), cancel.getBoundingClientRect()];
+      return rects.every((rect) => rect.width > 0 && rect.height > 0 && rect.left >= 0 && rect.right <= innerWidth);
+    });
+    expect(controlsFit).toBe(true);
+
+    await restartedEdit.pressSequentially("!");
+    await restartedPage.getByRole("button", { name: "Save edit" }).click();
+    await expect.poll(async () => records(restartedPage, "checklist-restarted")).toMatchObject({
+      ops: 2,
+      items: 1,
+      last_msg: "EDITED resume-1 superseded=1",
+    });
+    await expect(restartedPage.getByRole("button", { name: "Edit selected task" })).toBeVisible();
+    await expect(restartedPage.getByRole("table")).toContainText("Finish the report tomorrow!");
+    await expect.poll(async () => records(restartedPage, "checklist-restarted")).toMatchObject({ ops: 2, items: 1 });
+  } finally {
+    await restartedBrowser.close();
+  }
 });
