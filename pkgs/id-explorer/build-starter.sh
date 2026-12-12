@@ -18,7 +18,7 @@ mkdir -p "$dest/graph"
 cp graph/{index.html,graph.css} "$dest/graph/"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
 mkdir -p "$dest/store"
-cp store/{index.html,store.mjs,account.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
+cp store/{index.html,store.mjs,showcase.mjs,account.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write
@@ -30,7 +30,8 @@ cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console,atlas,parlor,retro,expedition,checker,garden,classics,motion,profile,pair,peers}.mjs "$dest/player/club/"
+cp player/club/{garden,pair}.css "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
@@ -51,6 +52,7 @@ bash platforms/stage.sh "$dest"
 mkdir -p "$dest/peers"
 cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
+node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try

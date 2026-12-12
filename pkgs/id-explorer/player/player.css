@@ -847,3 +847,25 @@ body:has(#game-dialog[open]) {overflow:hidden}
   [data-focus] .district .stock { margin-block: 1px 5px; }
   [data-focus] .district-legend { margin-top: 4px; }
 }
+
+.player-card {font-size:.83rem;max-width:100%;line-height:1.4}
+.player-card[open] {padding:8px;border:1px solid #396381;background:#101f33;border-radius:10px}
+.player-card summary {padding:5px 0;font-weight:700}
+.player-card p {font-size:.85rem;max-width:60ch}
+.player-card input {width:10em;flex:1 1 110px}
+.player-card form {gap:5px;display:flex;flex-flow:row wrap}
+#player-card:empty,[data-focus] #player-card {display:none}
+#surface .atlas-art {max-height:none;max-width:min(100%,78dvh);margin:.3rem auto .6rem;image-rendering:auto}
+[data-midway] #surface:has(.atlas-art) {display:block;max-width:100%}
+[data-midway] #surface:has(.atlas-art) .plain-pre {font-size:clamp(11px,3vw,15px)}
+[data-midway] #surface:has(.atlas-art) .screen-grid {font-size:clamp(9px,2.4vw,14px)}
+[data-midway] #keys:empty{display:none}
+[data-midway="territory"] .atlas-art {touch-action:manipulation}
+[data-midway="asteroids"] #keys,[data-midway="paddle-ball"] #keys {grid-template-columns:repeat(3,minmax(0,1fr))}
+@media(max-width:520px) {
+  [data-midway] #keys:has(>button:nth-child(8)) {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+
+[data-midway="light-trails"] #keys{grid-template-columns:repeat(4,1fr)}
+[data-midway="light-trails"] #keys button:nth-child(n+9):nth-child(-n+12){color:#ffd693}
+[data-midway="light-trails"] #keys button:nth-child(n+13):nth-child(-n+16){color:#d6abff}

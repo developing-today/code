@@ -1,0 +1,289 @@
+import { peerLink, peerMode } from "./peers.mjs";
+import { gameKey } from "../midway.mjs";
+import { parseTickIntervals } from "../runtime.mjs";
+
+// Expose only public commands from the controller, never arbitrary host events,
+// saved data or free-text chat. Games with private hands need a separate protocol.
+const extra = new Map([
+  ["connect-four",/^[0-6]$/],["tic-tac-toe",/^[0-8]$/],["mancala",/^[1-6]$/],
+  ["go",/^(?:[0-8]{2}|pass)$/],["reversi",/^[0-7]{2}$/],
+  ["farkle",/^(?:roll|bank|k[1-6]{1,6})$/],
+  ["backgammon",/^(?:roll|(?:bar|[12]?[0-9])\/(?:off|[12]?[0-9]))$/],
+  ["light-trails",/^[wasdijkl]$/],["paddle-ball",/^[wsik]$/],
+]);
+const second = {w:"i",a:"j",s:"k",d:"l",x:"m"};
+const splitPads = new Set(["dockyard-dash","lantern-karts","crank-castle","light-trails","paddle-ball"]);
+const reserved = new Set(["loomdeep","glass-orchard","tide-lines"]);
+const $ = id => document.getElementById(id);
+function button(label,id,parent) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = label;
+  b.id = "pair-"+id;
+  parent.append(b);
+  return b;
+}
+const nickname = s => typeof s === "string" ?
+  s.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,"").trim().slice(0,24) : "";
+const random = () => crypto.getRandomValues(new Uint32Array(1))[0];
+// A divergence indicator for mixed program builds or lost moves. Never
+// accept state bytes from another browser, even after a mismatch.
+function stamp(app) {
+  const s = app.snapshot();
+  let h = 2166136261;
+  for (let i=0; i<s.length; i++) h = Math.imul(h ^ s.charCodeAt(i),16777619);
+  return h >>> 0;
+}
+
+function turn(id,app,last) {
+  if (["lantern-boxes","morris-mill","crown-crossing","pebble-sow","cairn"].includes(id)) {
+    const side = /\b([ABXO]) to (?:play|sow|move)\b/.exec(app.view())?.[1];
+    return side === "A" || side === "X" ? 1 : 2;
+  }
+  if (id === "pairs-parlor") {
+    const side = /\b(rose|teal) picks/i.exec(app.view())?.[1];
+    return !side ? last : side.toLowerCase() === "rose" ? 1 : 2;
+  }
+  if (id === "pig-picnic") return /Player 2\b/.test(app.view()) ? 2 : 1;
+  if (id === "connect-four" || id === "tic-tac-toe") return app.records().plays%2+1;
+  if (extra.has(id) && !splitPads.has(id)) return app.records().turn === "O" ? 2 : 1;
+  return 0;
+}
+
+export function installPair({id,game,version,name,instantiate,paint,busy,swap,canJoin=true}) {
+  if (!canJoin || (!game && !extra.has(id))) return null;
+  const root = document.createElement("details");
+  root.id = "pair-box";
+  const summary = document.createElement("summary");
+  summary.textContent = "Play with a friend";
+  const help = document.createElement("p");
+  help.textContent = "Start a fresh game. Your current game returns when you leave. Only your nickname and game actions are shared. Give the invite to one trusted friend.";
+  const actions = document.createElement("div");
+  actions.className = "row";
+  const local = button("Pair tabs","local",actions);
+  const remote = button("Host Iroh β","host",actions);
+  const join = button("Join invite","join",actions);
+  const leave = button("Leave","leave",actions);
+  const explain = document.createElement("small");
+  explain.textContent = "Pair tabs uses this browser profile. Iroh works across devices via n0 public relays. Both players need internet access.";
+  const row = document.createElement("div");
+  row.className = "row";
+  const invite = document.createElement("input");
+  invite.readOnly = true;
+  invite.id = "pair-url";
+  invite.setAttribute("aria-label","Private invitation");
+  invite.onclick = () => invite.select();
+  row.append(invite);
+  const copy = button("Copy invite","copy",row);
+  copy.onclick = async () => {
+    invite.select();
+    try {
+      await navigator.clipboard.writeText(invite.value);
+      copy.textContent = "Copied";
+    } catch {
+      invite.focus();
+      invite.select();
+      copy.textContent = "Select link";
+    }
+  };
+  const status = document.createElement("p");
+  status.id = "pair-note";
+  status.setAttribute("role","status");
+  root.append(summary,help,actions,explain,row,status);
+  $("hint").after(root);
+  const incoming = new URLSearchParams(location.hash.slice(1)).get("peer");
+  const transport = peerMode(incoming);
+  const valid = !!transport && incoming.split(".")[1] === id;
+  if (splitPads.has(id)) {
+    for (const key of $("keys").querySelectorAll("button[data-key]")) {
+      key.classList.add(Object.hasOwn(second,key.dataset.key) ? "pair-first" : "pair-second");
+    }
+  }
+  let active;
+  function idle(reason) {
+    delete document.body.dataset.paired;
+    delete root.dataset.live;
+    root.removeAttribute("data-busy");
+    join.hidden = !valid;
+    join.textContent = transport==="local" ? "Join in this tab" : "Join via Iroh β";
+    local.hidden = remote.hidden = valid;
+    row.hidden = leave.hidden = true;
+    invite.value = "";
+    summary.textContent = "Play with a friend";
+    status.textContent = reason;
+    help.hidden = explain.hidden = false;
+  }
+  idle(valid ? "Join to start a new table with the host." : incoming !== null ? "Invalid invite or wrong game." : "");
+  if (incoming !== null) {
+    root.open = true;
+    // Keep joining explicit while making the invitation visible above the fold.
+    $("surface").before(root);
+  }
+
+  function finish(s,reason) {
+    if (!s || active !== s) return;
+    active = null;
+    clearTimeout(s.timeout);
+    s.link?.close();
+    s.undo?.();
+    idle(reason);
+    if (s.undo) paint();
+  }
+  function send(s,message) {
+    if (active===s && !s.link.send(message)) finish(s,"Connection interrupted. Start a fresh game.");
+  }
+  function invalid(s) {
+    finish(s,"The games fell out of sync. Reload both pages and start a new table.");
+  }
+  function render(s) {
+    paint();
+    s.turn = turn(id,s.app,s.turn);
+    const desc = splitPads.has(id) ? (s.guest ? "Use the B controls or WASD." : "Use the A controls.") :
+      reserved.has(id) ? "Your seat is reserved." :
+      s.turn ? (s.turn === s.seat ? "Your turn." : "Friend’s turn.") : "Shared controls.";
+    const caption = "P"+s.seat+" · "+s.friend+" · "+desc;
+    if (summary.textContent !== caption) summary.textContent = caption;
+  }
+  function reset(s,seed) {
+    s.app.reset(seed);
+    s.turn = 1;
+    if (reserved.has(id)) {
+      s.app.update(1,"p");
+      s.app.update(2,"p");
+    }
+  }
+  function begin(s,seed) {
+    if (busy()) return finish(s,"A save is busy. Finish loading and start a new table.");
+    reset(s,seed);
+    s.undo = swap(s.app,s.seat);
+    clearTimeout(s.timeout);
+    row.hidden = help.hidden = explain.hidden = true;
+    invite.value = "";
+    root.dataset.live = "true";
+    document.body.dataset.paired = s.guest ? "guest" : "host";
+    status.textContent = (s.mode==="iroh" ? "Iroh relay" : "Two tabs")+
+      (s.guest ? " · Host controls the clock and restarts." : " · You control the clock and restarts.");
+    render(s);
+  }
+  function keyOK(key,seat) {
+    if (id==="backgammon" && typeof key==="string" && key.length<=120 &&
+        /^\{"type":"pointer","event":"release","button":"primary","is_click":true,"x":(?:[0-9]|[1-3][0-9]|4[0-7]),"y":[124]\}$/.test(key)) return true;
+    if (typeof key !== "string" || key.length > 30) return false;
+    if (splitPads.has(id) && (seat===1 ? !Object.hasOwn(second,key) : !Object.values(second).includes(key))) return false;
+    if (!game) return extra.get(id).test(key);
+    if (id==="loomdeep" && /^(?:[FMBGSPCJH?NOVD]{12}|slot (?:[0-9]|1[01]))$/.test(key)) return true;
+    if (id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(key)) return true;
+    return game.keys.some(([k])=>k===key);
+  }
+  function apply(s,seat,act) {
+    if (!act || ![1,2].includes(seat)) return false;
+    if (act.keys) {
+      if ((s.turn && s.turn!==seat) || !Array.isArray(act.keys) || !act.keys.length || act.keys.length>32 ||
+          !act.keys.every(k=>keyOK(k,seat))) return false;
+      // Tile clicks send a short movement path. An action that could
+      // yield the turn is always a single separate command.
+      if (act.keys.length>1 && !act.keys.every(k=>/^[wasd]$/.test(k))) return false;
+      for (const k of act.keys) s.app.update(seat,k);
+    } else if (seat===1 && Number.isInteger(act.seed) && act.seed>=0 && act.seed<=4294967295) {
+      reset(s,act.seed);
+    } else if (seat===1 && Number.isInteger(act.ms) && parseTickIntervals(s.app.wants()).includes(act.ms)) {
+      s.now += act.ms;
+      s.app.sendHostEvent({cap:"time.tick",interval:act.ms,now:s.now});
+    } else return false;
+    return true;
+  }
+  function order(s,seat,act) {
+    if (!apply(s,seat,act)) return;
+    send(s,{t:"frame",seq:++s.seq,seat,act,stamp:stamp(s.app)});
+    if (active===s) render(s);
+  }
+  function receive(s,msg) {
+    if (active!==s) return;
+    if (msg.t==="hello" && !s.friend && msg.v===String(version)) {
+      s.friend = nickname(msg.name) || "Friend";
+      if (!s.guest) {
+        const seed = random();
+        begin(s,seed);
+        if (active===s) send(s,{t:"start",seed,stamp:stamp(s.app)});
+      }
+    } else if (s.guest && s.friend && !s.undo && msg.t==="start" && Number.isInteger(msg.seed) &&
+        msg.seed>=0 && msg.seed<=4294967295) {
+      begin(s,msg.seed);
+      if (stamp(s.app)!==msg.stamp) invalid(s);
+    } else if (s.undo && !s.guest && msg.t==="input") {
+      order(s,2,{keys:msg.keys});
+    } else if (s.undo && s.guest && msg.t==="frame" && msg.seq===++s.seq &&
+        apply(s,msg.seat,msg.act) && stamp(s.app)===msg.stamp) render(s);
+    else invalid(s);
+  }
+  async function start(mode,code) {
+    if (active || busy()) return;
+    const s = {mode,guest:!!code,seat:code?2:1,seq:0,now:0};
+    active = s;
+    local.hidden = remote.hidden = join.hidden = true;
+    leave.hidden = false;
+    copy.textContent = "Copy invite";
+    status.textContent = mode==="iroh" ? "Connecting to an Iroh relay…" : "Opening a local table…";
+    root.dataset.busy = "true";
+    try {
+      s.app = await instantiate();
+      if (active!==s) return;
+      s.link=peerLink({
+        game:id,mode,invite:code,
+        onInvite(value) {
+          if (active!==s) return;
+          const url=new URL(location.pathname,location.origin);
+          url.searchParams.set("app",id);
+          url.hash="peer="+value;
+          invite.value=url.href;
+          row.hidden=false;
+          status.textContent=mode==="local" ? "Open this link in another tab of this browser." : "Send this link to a friend. Keep this page open.";
+        },
+        onOpen() {
+          if (active!==s) return;
+          s.timeout=setTimeout(()=>invalid(s),15000);
+          send(s,{t:"hello",v:String(version),name:nickname(name?.())});
+        },
+        onMessage(message) {
+          try { receive(s,message); } catch { invalid(s); }
+        },
+        onClose(reason) { finish(s,reason); },
+      });
+    } catch { finish(s,"Unable to start a shared game."); }
+  }
+  local.onclick=()=>start("local");
+  remote.onclick=()=>start("iroh");
+  join.onclick=()=>start(transport,incoming);
+  leave.onclick=()=>finish(active,"You left the table.");
+  window.addEventListener("pagehide",()=>{ if (active) finish(active,"You left the table."); });
+  return {
+    get guest() { return !!(active?.undo && active.guest); },
+    get live() { return !!active?.undo; },
+    input(text) {
+      const s=active;
+      if (!s?.undo) return false;
+      if (s.turn && s.turn!==s.seat) return true;
+      const keys = (Array.isArray(text) ? text : [text]).map(k=>{
+        if (typeof k !== "string") return "";
+        if (game && id==="loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(k)) return k.toUpperCase();
+        if (game) k = gameKey(k) || k;
+        if (splitPads.has(id) && s.guest && Object.hasOwn(second,k)) k = second[k];
+        return k;
+      });
+      if (!keys.every(k=>keyOK(k,s.seat))) return true;
+      if (s.guest) send(s,{t:"input",keys});
+      else order(s,1,{keys});
+      return true;
+    },
+    tick(ms) {
+      if (!active?.undo) return false;
+      if (!active.guest) order(active,1,{ms});
+      return true;
+    },
+    restart() {
+      if (!active?.undo) return false;
+      if (!active.guest) order(active,1,{seed:random()});
+      return true;
+    },
+  };
+}

@@ -2,6 +2,7 @@ import { hasOverride, withTarget } from "../community/target.mjs";
 import { WebWasmApp } from "./runtime.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { publishForm, putRelease } from "./publish.mjs";
+import { revealCovers, showScreens } from "./showcase.mjs";
 
 const $ = selector => document.querySelector(selector);
 function el(tag, content, cls) {
@@ -122,6 +123,7 @@ function artwork(item, small = false) {
     art.classList.add("tone"+tone);
   }
   art.setAttribute("aria-hidden","true");
+  if (small && isGame(item)) art.dataset.preview = item.id;
   if (item.image && !small && !item.hidden) {
     const image = el("img");
     image.alt = "";
@@ -182,7 +184,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 cistern-keep cloud-cobbler codenames colony connect-four crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold farkle faultline fleet-five gilded-draw glass-orchard glimmer-otter go hearts honey-run lantern-boxes lantern-karts light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun rain-diver reversi shutter-nine space-invaders spades summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines trio-drop twin-banco velvet-twenty-one yacht"],
+  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 cistern-keep cloud-cobbler codenames colony connect-four crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go hearts honey-run lantern-boxes lantern-karts light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun rain-diver reversi shutter-nine space-invaders spades summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines trio-drop twin-banco velvet-twenty-one yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -191,6 +193,7 @@ function category(x) {
   if (x.kind === "platform") return "Platforms";
   return sections.get(x.id) || (x.id.endsWith("-viewer") ? "Viewers" : "Tools");
 }
+const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
   ["unit-price","shopping store groceries bargain compare packs price per ounce"],
   ["savings-goal","budget money expenses savings planner"],
@@ -203,6 +206,12 @@ const keywords = new Map([
   ["cloud-cobbler","platformer puzzle bridge"],
   ["lantern-karts","racing go kart go-karts gokarts"],
   ["drift-salvage","arcade space"], ["switchback","arcade road"],
+  ["garden","online collective million shared flowers gardening"],
+  ["light-trails","arcade multiplayer local 2 3 4 players"],
+  ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
+  ["pairs-parlor","memory matching cards"], ["pebble-sow","mancala"],
+  ["orchard-eights","crazy eights"], ["pyramid-sun","solitaire cards"],
+  ["crank-castle","co-op multiplayer platformer"],
   ["cal-personal","calendar"], ["cal-shared","calendar"],
 ]);
 function matches(x, query) {
@@ -281,11 +290,30 @@ function renderDirectory() {
     row.dataset.id = x.id;
     const label = el("span");
     label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
-    row.append(artwork(x,true),label,el("span",direct ? "Open" : "Details","directory-action"));
+    row.append(artwork(x,true),label,el("span",direct ? (isGame(x) ? "Play" : "Open") : "Details","directory-action"));
     item.append(row);
+    if (isGame(x) && direct && group === "Games") {
+      const info = el("a","Preview","directory-preview");
+      info.setAttribute("aria-label","Preview "+x.title);
+      info.href = roomLink("?id="+encodeURIComponent(x.id)+(community ? "&community=1" : ""),x.id);
+      info.onclick = event=>{
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        directory.close();
+        tab = "all";
+        $("#search").value = $("#platform").value = "";
+        browse(x.id);
+        $("#title").tabIndex = -1;
+        $("#title").focus({preventScroll:true});
+        $("#detail").scrollIntoView({block:"start"});
+      };
+      item.classList.add("game-entry");
+      item.append(info);
+    }
     return item;
   }));
   if (!rows.length) list.append(el("li","No matches. Try another category or a shorter search.","empty"));
+  revealCovers();
   list.scrollTop = 0;
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
@@ -362,6 +390,7 @@ function browse(prefer = app.snapshot()) {
     else if (x.featured) b.append(el("span","★","star"));
     return b;
   }));
+  revealCovers();
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
@@ -439,8 +468,14 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch && !x.hidden) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ All four offline" : "↓ Download",
+  if (x.launch && !x.hidden) actions.append(button(isGame(x) ? "▶ Play" : x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
+  if (isGame(x) && x.id !== "garden") {
+    const offline = el("a","↓ Offline collection","game-download");
+    offline.href = "/try/midway.download";
+    offline.download = "ID-Midway.html";
+    actions.append(offline);
+  }
+  if (x.filename && !x.hidden) actions.append(button(isGame(x) ? "↓ WASM" : x.filename === "ID-Everyday.html" ? "↓ All four offline" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
@@ -457,6 +492,11 @@ function show() {
     }
   }
   body.append(actions);
+  const guide = el("details",null,"game-guide");
+  if (isGame(x)) {
+    guide.hidden = true;
+    body.append(guide);
+  }
   if (x.namespace !== "id") {
     body.append(el("small","Publisher upload · Check the file before running it." +
       (x.launch ? " Opens "+new URL(x.launch).host : data.actor.guest ? " Sign in to check in." : " Check in while using the downloaded app.")));
@@ -523,7 +563,9 @@ function show() {
   for (const page of x.pages) body.append(markdown(page));
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) body.append(curation(x));
-  root.append(artwork(x),body);
+  const poster = artwork(x);
+  root.append(poster,body);
+  if (isGame(x)) showScreens(x,poster,meta,guide);
 }
 
 async function refresh(id = app.snapshot()) {

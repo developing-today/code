@@ -246,6 +246,21 @@ function bidBridge(c,state,bind) {
   });
 }
 
+// play_turn names the *viewer* controlling a play. The public trick
+// history identifies which of declarer's two hands must supply the card.
+// On a fresh trick the lead stays with the winning hand, even if dummy won.
+function bridgeOwner(state) {
+  if(!state.dummy_visible || state.play_turn!==state.declarer)return state.play_turn;
+  if(state.trick_players.length)return seats[(seats.indexOf(state.trick_players.at(-1))+1)%4];
+  const last=state.played_cards.slice(-4),trump=state.contract.slice(1);
+  const strength=face=>{
+    const suit=face.at(-1),rank="23456789TJQKA".indexOf(face.slice(0,-1).replace("10","T"));
+    return suit===trump?100+rank:suit===last[0].at(-1)?rank+1:0;
+  };
+  const best=last.reduce((a,b)=>strength(a)>strength(b)?a:b);
+  return state.played_players.slice(-4)[last.indexOf(best)];
+}
+
 function trickTable(c,id,view,state,bind) {
   const bridge=id==="bridge", hearts=id==="hearts";
   felt(c,...(bridge?["#245966","#133049"]:hearts?["#783749","#361d38"]:["#33507b","#12243d"]));
@@ -260,6 +275,7 @@ function trickTable(c,id,view,state,bind) {
   const dummy=seats[(seats.indexOf(state.declarer)+2)%4];
   const revealed=bridge && state.dummy_visible;
   const multiple=revealed && hands.length===2;
+  const owner=bridge && phase==="play"?bridgeOwner(state):turn;
 
   seats.forEach((seat,i)=>{
     const x=12+i*94,active=phase!=="pass" && phase!=="over" && seat===turn;
@@ -273,7 +289,8 @@ function trickTable(c,id,view,state,bind) {
   });
   button(c,388,11,80,33,"Hide",true,viewer==="spectator");
   bind(388,11,80,33,"as spectator");
-  const phaseName=phase==="over" ? "Finished" : phase==="pass" ? "Pass" : directions(turn)+" to "+phase;
+  const phaseName=phase==="over" ? "Finished" : phase==="pass" ? "Pass" :
+    owner!==turn ? directions(turn)+" plays dummy" : directions(turn)+" to "+phase;
   const subtitle=bridge ? "Contract "+(state.contract || "–")+"X".repeat(state.doubled)
     : hearts ? "Points + hand" : "Tricks / bid";
   text(c,phaseName+"   •   "+subtitle+"   •   "+directions(viewer)+" view",240,58,15,gold);
@@ -320,12 +337,15 @@ function trickTable(c,id,view,state,bind) {
   }
   rows.forEach(([seat,faces],row)=>{
     const per=multiple?13:7,step=multiple?32:64,w=step-7,h=58;
+    const led=bridge?state.trick_cards[0]?.at(-1):null;
+    const follow=led && faces.some(face=>face.at(-1)===led);
     if(multiple)text(c,seat.toUpperCase(),32,177+66*row,18,mint);
     faces.forEach((face,i)=>{
       const n=i%per, y=148+(row+Math.floor(i/per))*66;
       const count=Math.min(per,faces.length-Math.floor(i/per)*per);
       const x=multiple?54+n*step:240+(n-count/2)*step+3;
-      const canPlay=phase==="play" && viewerActs && (!info.legal || info.legal.includes(face));
+      const canPlay=phase==="play" && viewerActs && seat===owner &&
+        (!follow || face.at(-1)===led) && (!info.legal || info.legal.includes(face));
       const repaint=()=>card(c,face,x,y,w,h,selected.has(face),phase==="play" && viewerActs && !canPlay);
       repaint();
       if(pass)bind(x-2,y-2,w+5,h+5,local(c,()=>{

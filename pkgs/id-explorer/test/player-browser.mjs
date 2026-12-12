@@ -7,6 +7,13 @@ import { chromium } from "playwright-core";
 import { portable } from "../player/saves.mjs";
 import { starterResponse } from "../src/starter.ts";
 
+import {classics} from "../player/club/classics.mjs";
+import {checkGarden} from "./garden-browser.mjs";
+import {checkMotion} from "./motion-browser.mjs";
+import {checkChecker} from "./checker-browser.mjs";
+import {checkParlor} from "./parlor-browser.mjs";
+import {checkRetro} from "./retro-browser.mjs";
+import {checkPair} from "./pair-browser.mjs";
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
 
 // Optional --midway runs the same tests against the focused staging tree.
@@ -16,14 +23,14 @@ const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
 const dir = root+"/try/player";
 const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
-const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)));
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)||classics.has(x.id)));
 assert.ok(expected.length);
 assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
 assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
   expected.map(x=>x.id+"-web.wasm").sort());
 const assets = {
   async fetch(req) {
-    assert.ok(req.url.startsWith(base),req.url);
+    assert.ok(req.url.startsWith(base) || req.url===new URL("../community/target.mjs",base).href,req.url);
     const path = new URL(req.url).pathname;
     const file = root + (path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
@@ -68,6 +75,15 @@ async function exercise() {
   }
   for (const {id} of expected) {
     await open(id);
+    if(classics.has(id)){
+      const art=page.locator("#surface > .atlas-art");
+      assert.equal(await art.count(),1,id+" illustrated board");
+      assert.ok(await art.evaluate(canvas=>new Set(new Uint32Array(canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data.buffer)).size>5),id+" art has detail");
+      await page.tap("#graphics");
+      assert.equal(await art.count(),0,id+" original view");
+      await page.tap("#graphics");
+      assert.equal(await art.count(),1);
+    }
     assert.equal(await page.isVisible("#copies"),portable.has(id),id+" save controls");
     if (portable.has(id)) {
       await page.tap("#copies summary");
@@ -88,7 +104,7 @@ async function exercise() {
   await page.waitForSelector('body[data-state="library"]');
   assert.deepEqual(requests,[]);
   assert.deepEqual(errors,[]);
-  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
+  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size+classics.size+1);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
@@ -297,6 +313,25 @@ async function exercise() {
     assert.equal((await records()).plays,1);
   }
 
+  // Oracle: one local player name crosses styles, the offline copy makes no account requests.
+  await open("lantern-boxes");
+  await page.tap(".player-card summary");
+  await page.fill(".player-card input","Brook 27");
+  await page.tap(".player-card button");
+  await open("bridge");
+  assert.equal(await page.inputValue(".player-card input"),"Brook 27");
+  console.log("Checking garden");
+  await checkGarden(page,base);
+  console.log("Checking animation");
+  await checkMotion(page,base);
+  console.log("Checking board controls");
+  await checkChecker(page,base);
+  console.log("Checking card and dice controls");
+  await checkParlor(page,base);
+  await checkRetro(page,base);
+  console.log("Checking player pairing");
+  await checkPair(page,base);
+
   // Oracle: a single static document plays without fetching any module,
   // supports all selections and restores a checkpoint on demand.
   const offline = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
@@ -316,18 +351,18 @@ async function exercise() {
   await offline.goto(documentUrl);
   await offline.waitForSelector('body[data-state="ready"]');
   const choices = await offline.locator("#games option").evaluateAll(nodes=>nodes.map(n=>n.value));
-  assert.deepEqual(choices.slice().sort(),[...midway.keys()].sort());
+  assert.deepEqual(choices.slice().sort(),[...midway.keys(),...classics.keys()].sort());
   for (const choice of choices) {
     await offline.selectOption("#games",choice);
     await offline.waitForSelector('body[data-state="ready"][data-midway="'+choice+'"]');
-    assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
+    if(midway.has(choice)) assert.equal(JSON.parse(await offline.textContent("#records")).app_result.app_id,choice);
     assert.equal(await offline.locator("canvas.midway-scene").count(),1,choice);
   }
   await offline.selectOption("#games","faultline");
   await offline.waitForSelector('body[data-midway="faultline"]');
   await offline.tap("#browse");
   await offline.waitForSelector("#game-dialog .shelf-card canvas");
-  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size);
+  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size+classics.size);
   await offline.tap("#game-dialog .shelf-return");
   await offline.tap('[data-key="d"]');
   await offline.tap("#save");
@@ -550,7 +585,7 @@ async function exercise() {
   await page.selectOption("#seat","2");
   assert.match(await page.textContent("#records"),/"p2"/);
   await open("bricks");
-  await page.click("#pause");
+  assert.equal(await page.textContent("#pause"),"Start");
   const before = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);
   await page.click("#step");
   const after = Number((await page.textContent("#surface")).match(/T=(\d+)/)[1]);
