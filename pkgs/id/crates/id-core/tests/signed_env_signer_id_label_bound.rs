@@ -7,7 +7,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_core::canonical_cbor::Value;
-use id_core::hash_profile::HashProfile;
+use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, EnvelopeError, MAX_LABEL_BYTES, PayloadId, SUITE_ED25519};
 
 fn signing_key(seed: u8) -> SigningKey {
