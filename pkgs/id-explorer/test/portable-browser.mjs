@@ -95,9 +95,10 @@ async function open(context,id,errors) {
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   assert.ok(await page.isVisible("#copies"));
   // From here onward even a successful background request is a failure.
-  page.on("request",request=>errors.push("unexpected request "+request.url()));
+  const rejectNetwork = request=>errors.push("unexpected request "+request.url());
+  page.on("request",rejectNetwork);
   await context.setOffline(true);
-  return page;
+  return {page,rejectNetwork};
 }
 async function exercise([id,first,firstOK,next,nextOK]) {
   const errors = [];
@@ -105,7 +106,7 @@ async function exercise([id,first,firstOK,next,nextOK]) {
   const a = await browser.newContext(options);
   const b = await browser.newContext(options);
   try {
-    const source = await open(a,id,errors);
+    const {page:source} = await open(a,id,errors);
     const initial = await view(source);
     await first(source);
     const before = await records(source);
@@ -129,7 +130,7 @@ async function exercise([id,first,firstOK,next,nextOK]) {
     await status(source,"Opened in this tab");
     assert.deepEqual(await records(source),before);
 
-    const target = await open(b,id,errors);
+    const {page:target,rejectNetwork} = await open(b,id,errors);
     await target.tap("#copies summary");
     assert.ok(await target.isDisabled("#copy-load"));
     const fresh = await records(target);
@@ -154,6 +155,21 @@ async function exercise([id,first,firstOK,next,nextOK]) {
       await status(target,message);
       assert.deepEqual(await records(target),after);
     }
+    // Whitespace is valid after JSON. Prove the inclusive byte limit with
+    // the real content, as well as the one-byte overflow above.
+    target.once("dialog",dialog=>dialog.accept());
+    await upload(Buffer.concat([bytes,Buffer.alloc(maxBytes-bytes.length,32)]));
+    await status(target,"Opened in this tab");
+    assert.deepEqual(await records(target),before);
+
+    // Restart reloads the shell from the isolated fixture. It must not
+    // silently install the imported file as the next default session.
+    target.off("request",rejectNetwork);
+    await b.setOffline(false);
+    if (id==="basalt-borough") target.once("dialog",dialog=>dialog.accept());
+    await Promise.all([target.waitForEvent("load"),target.tap("#restart")]);
+    await target.waitForSelector('body[data-state="ready"]');
+    assert.deepEqual(await records(target),fresh);
     assert.deepEqual(errors,[]);
     console.log("Verified offline copy, fresh import, continuation and refusals",id,bytes.length);
   } finally {
