@@ -6,6 +6,7 @@ adapter are built exclusively from verified archived files; Node and the
 checked-out JavaScript runtime are the test host, not archived dependencies.
 This test does not provision an offline toolchain or launch a native ID node.
 """
+import argparse
 import os
 from pathlib import Path
 import shutil
@@ -64,6 +65,10 @@ console.log("ARCHIVED_CALC_PLAZA_WASM_RECOVERY_PASSED");
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-host", type=Path, help="also run the trusted id-worlds archived_calc example")
+    args = parser.parse_args()
+    native_host = args.native_host.resolve(strict=True) if args.native_host else None
     subprocess.run(
         [sys.executable, "-I", str(ID / "scripts/preservation-fixture.py"), "verify", str(FIXTURE)],
         check=True,
@@ -83,6 +88,12 @@ def main() -> None:
              str(FIXTURE / "save/calc-basic.snapshot.json"), str(RUNTIME)],
             input=ORACLE, text=True, check=True, cwd=scratch,
         )
+        if native_host is not None:
+            subprocess.run(
+                [str(native_host), str(program / "calc-basic.wasm"),
+                 str(FIXTURE / "save/calc-basic.snapshot.json")],
+                check=True, cwd=scratch,
+            )
 
 
 if __name__ == "__main__":
