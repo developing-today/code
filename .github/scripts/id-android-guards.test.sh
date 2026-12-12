@@ -343,6 +343,27 @@ else
   echo "ok: drive fails closed on implausible density before probes"
 fi
 
+# Symlink anchor (#24082): invoking a symlinked tap-demo copy must
+# anchor the repo root (and thus the default output dir) to the
+# script's own tree, not the decoy tree beside the symlink. drive
+# then refuses the missing host.env, but the output dir it created
+# shows which tree it anchored to.
+mkdir -p "$TMP/anchor-real/.github/scripts" "$TMP/anchor-decoy/.github/scripts" \
+  "$TMP/anchor-runner-temp"
+cp "$TAP" "$TMP/anchor-real/.github/scripts/id-android-tap-demo.sh"
+ln -s "$TMP/anchor-real/.github/scripts/id-android-tap-demo.sh" \
+  "$TMP/anchor-decoy/.github/scripts/id-android-tap-demo.sh"
+RUNNER_TEMP="$TMP/anchor-runner-temp" \
+  bash "$TMP/anchor-decoy/.github/scripts/id-android-tap-demo.sh" drive \
+  >/dev/null 2>&1 || true
+if [[ -e $TMP/anchor-decoy/id-android-tap-demo ]]; then
+  note_fail "symlinked tap-demo anchored to the decoy tree"
+elif [[ ! -d $TMP/anchor-real/id-android-tap-demo ]]; then
+  note_fail "symlinked tap-demo did not anchor to the script tree"
+else
+  echo "ok: symlinked tap-demo anchors to the script tree, not the decoy tree"
+fi
+
 if ((failures > 0)); then
   echo "FAIL: $failures id-android guard contract(s) broken"
   exit 1
