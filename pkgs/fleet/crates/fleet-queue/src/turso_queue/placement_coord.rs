@@ -1924,7 +1924,7 @@ mod placement_coord_tests {
     }
 
     #[test]
-    fn confirmed_github_success_releases_once_and_grants_fifo() {
+    fn coordinator_sweep_confirmed_github_success_releases_once_and_grants_fifo() {
         let t = fake_backend();
         let run_id = 7001;
         seed_confirmed_github_with_waiter(&t, run_id);
@@ -1951,7 +1951,7 @@ mod placement_coord_tests {
     }
 
     #[test]
-    fn confirmed_github_live_and_uncertain_states_keep_reservation() {
+    fn coordinator_sweep_confirmed_github_live_and_uncertain_states_keep_reservation() {
         for state in [
             CoordRunState::Live,
             CoordRunState::OtherTerminal,
@@ -1977,7 +1977,7 @@ mod placement_coord_tests {
     }
 
     #[test]
-    fn confirmed_github_partial_live_list_and_detail_errors_keep_reservation() {
+    fn coordinator_sweep_confirmed_github_partial_live_list_and_detail_errors_keep_reservation() {
         let t = fake_backend();
         let run_id = 7200;
         seed_confirmed_github_with_waiter(&t, run_id);
@@ -2004,7 +2004,7 @@ mod placement_coord_tests {
     }
 
     #[test]
-    fn confirmed_github_live_list_membership_wins_over_stale_terminal_detail() {
+    fn coordinator_sweep_confirmed_github_live_list_membership_wins_over_stale_terminal_detail() {
         let t = fake_backend();
         let run_id = 7300;
         seed_confirmed_github_with_waiter(&t, run_id);
