@@ -36,6 +36,10 @@ jobs:
         run: |
           test -f pkgs/id/scripts/test_update_nixpkgs_inputs.py
           python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v
+      - name: Run update-nixpkgs-inputs wrapper boundary tests (#24223)
+        run: |
+          test -f scripts/update-nixpkgs-inputs-wrapper-test.sh
+          bash scripts/update-nixpkgs-inputs-wrapper-test.sh
       - name: Run research-book checker unit tests (#24171)
         run: |
           test -f pkgs/id/scripts/test_check_research_book.py
