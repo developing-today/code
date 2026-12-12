@@ -996,3 +996,70 @@ fn tenant_and_native_keep_conflict_proof_and_voided_state_after_reopen() {
     verify_reopened(&native, &first, &rival);
     verify_reopened(&tenant, &first, &rival);
 }
+
+
+/// Nested waiting descendants release as a chain, not as separate arrivals.
+#[test]
+fn tenant_and_native_release_nested_waiting_chain_across_two_reopens() {
+    fn hold<B: EventStoreStorage>(store: &mut EventStore<B>, child: &Event, grandchild: &Event) {
+        for input in [grandchild, child] {
+            assert!(matches!(
+                store.ingest(&input.bytes, 100).unwrap(),
+                Ingest::Waiting { id } if id == input.id
+            ));
+        }
+    }
+
+    fn release<B: EventStoreStorage>(store: &mut EventStore<B>, chain: &[Event; 3]) {
+        let [root, child, grandchild] = chain;
+        assert!(!store.event_applied(&child.id).unwrap());
+        assert!(!store.event_applied(&grandchild.id).unwrap());
+        match store.ingest(&root.bytes, 200).unwrap() {
+            Ingest::Accepted { id, mut released } => {
+                assert_eq!(id, root.id);
+                released.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+                let mut expected = [child.id, grandchild.id];
+                expected.sort_unstable_by(|left, right| left.as_bytes().cmp(right.as_bytes()));
+                assert_eq!(released.as_slice(), expected.as_slice());
+            }
+            other => panic!("root did not release the waiting chain: {other:?}"),
+        }
+    }
+
+    fn verify_reopen<B: EventStoreStorage>(store: &mut EventStore<B>, chain: &[Event; 3]) {
+        for input in chain {
+            assert!(store.event_applied(&input.id).unwrap());
+            assert_eq!(store.event_by_id(&input.id).unwrap().unwrap().bytes, input.bytes);
+            assert!(matches!(
+                store.ingest(&input.bytes, 500).unwrap(),
+                Ingest::Duplicate { id, .. } if id == input.id
+            ));
+        }
+    }
+
+    let key = SigningKey::from_bytes(&[73; 32]);
+    let root = event("root", None);
+    let child = sign(&key, 1, Some(root.id), None, root.header.extensions.clone()).unwrap();
+    let grandchild =
+        sign(&key, 2, Some(child.id), None, root.header.extensions.clone()).unwrap();
+    let chain = [root, child, grandchild];
+    let dir = tempfile::tempdir().unwrap();
+    let limits = id_core::waiting::WaitingLimits::default;
+    let transport = SqliteEndpoint::new();
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 0).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 0).unwrap();
+        hold(&mut native, &chain[1], &chain[2]);
+        hold(&mut tenant, &chain[1], &chain[2]);
+    }
+    {
+        let mut native = EventStore::open(dir.path(), limits(), 150).unwrap();
+        let mut tenant = TenantEventStore::open_tenant(transport.clone(), limits(), 150).unwrap();
+        release(&mut native, &chain);
+        release(&mut tenant, &chain);
+    }
+    let mut native = EventStore::open(dir.path(), limits(), 300).unwrap();
+    let mut tenant = TenantEventStore::open_tenant(transport, limits(), 300).unwrap();
+    verify_reopen(&mut native, &chain);
+    verify_reopen(&mut tenant, &chain);
+}
