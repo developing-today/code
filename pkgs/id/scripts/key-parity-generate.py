@@ -26,11 +26,29 @@ import sys
 MIN_CASES = 40
 MIN_BROWSER_CASES = 20
 
+# The exact Modifier / NamedKey variants of examples/roc-world/Key.roc.
+# Fixture values are spliced into generated Roc code, so anything outside
+# these sets is refused rather than interpolated.
+MODIFIERS = {"Shift", "Alt", "Control", "Super", "Hyper", "Meta", "CapsLock", "NumLock"}
+NAMED_KEYS = {
+    "Enter", "Tab", "Backspace", "Escape", "Insert", "Delete", "Up", "Down",
+    "Left", "Right", "Home", "End", "PageUp", "PageDown",
+    *(f"F{number}" for number in range(1, 13)),
+}
+
+
+def refuse(message: str) -> None:
+    raise SystemExit(f"key-parity-generate: {message}")
+
 
 def roc_str(value: str) -> str:
+    if not isinstance(value, str):
+        refuse(f"expected a string fixture value, found {type(value).__name__}")
     out = []
     for ch in value:
         code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            refuse("fixture string contains a lone surrogate")
         if ch == "\\":
             out.append("\\\\")
         elif ch == '"':
@@ -49,19 +67,34 @@ def roc_str(value: str) -> str:
 
 
 def event_expr(event: dict) -> str:
+    if not isinstance(event, dict) or set(event) not in ({"unknown"}, {"press"}):
+        refuse(f"event must carry exactly one of unknown/press: {event!r}")
     if "unknown" in event:
         return f"EventUnknown({roc_str(event['unknown'])})"
     press = event["press"]
+    if not isinstance(press, dict) or set(press) != {"key", "modifiers", "kind"}:
+        refuse(f"press event must carry exactly key/modifiers/kind: {press!r}")
     if press["kind"] != "Press":
-        raise SystemExit(f"unsupported event kind in corpus: {press['kind']!r}")
-    modifiers = "[" + ", ".join(press["modifiers"]) + "]"
+        refuse(f"unsupported event kind in corpus: {press['kind']!r}")
+    names = press["modifiers"]
+    if not isinstance(names, list) or any(not isinstance(name, str) or name not in MODIFIERS for name in names):
+        refuse(f"modifiers must be a list of known modifier names: {names!r}")
+    if len(set(names)) != len(names):
+        refuse(f"duplicate modifiers in corpus: {names!r}")
+    modifiers = "[" + ", ".join(names) + "]"
     key = press["key"]
+    if not isinstance(key, dict) or set(key) not in ({"named"}, {"scalar"}):
+        refuse(f"key must carry exactly one of named/scalar: {key!r}")
     if "named" in key:
+        if not isinstance(key["named"], str) or key["named"] not in NAMED_KEYS:
+            refuse(f"unknown named key in corpus: {key['named']!r}")
         return f"Key.event_named(Named{key['named']}, {modifiers}, \"\")"
     return f"Key.event_scalar({roc_str(key['scalar'])}, {modifiers}, \"\")"
 
 
 def expected_expr(events: list) -> str:
+    if not isinstance(events, list):
+        refuse(f"expected must be a list of events: {events!r}")
     return "[" + ", ".join(event_expr(e) for e in events) + "]"
 
 
@@ -88,6 +121,8 @@ def main() -> None:
     fixtures_path, key_path, out_path = sys.argv[1:4]
     with open(fixtures_path, encoding="utf-8") as fh:
         corpus = json.load(fh)
+    if not isinstance(corpus, dict) or not isinstance(corpus.get("cases"), list):
+        refuse("corpus must be an object carrying a cases list")
     cases = corpus["cases"]
     if len(cases) < MIN_CASES:
         raise SystemExit(
@@ -97,11 +132,17 @@ def main() -> None:
     lines = []
     browser_cases = 0
     for case in cases:
+        if not isinstance(case, dict) or "input" not in case or "expected" not in case:
+            refuse(f"case must be an object carrying input/expected: {case!r}")
         lines.append(
             f"expect parity_events({roc_str(case['input'])}) "
             f"== {expected_expr(case['expected'])}"
         )
         browser = case.get("browser")
+        if browser is not None and (
+            not isinstance(browser, dict) or "bytes" not in browser
+        ):
+            refuse(f"browser must be an object carrying bytes: {browser!r}")
         if browser:
             browser_cases += 1
             lines.append(
