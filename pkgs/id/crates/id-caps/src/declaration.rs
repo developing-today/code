@@ -806,6 +806,7 @@ pub struct DeclarationRegistry {
     highest: HashMap<(ProviderIdentity, String), (u64, u64)>,
     highest_live: HashMap<(ProviderIdentity, String, u64), u64>,
     heartbeat_at: HashMap<String, u64>,
+    sessions: HashMap<String, String>,
     federation_scopes: BTreeSet<String>,
 }
 
@@ -1055,6 +1056,46 @@ impl DeclarationRegistry {
         Ok(())
     }
 
+    /// Activate a session declaration and bind it to a host-owned session ID.
+    ///
+    /// The host must supply an authenticated, currently open session identity
+    /// that is never reused after closure. This is reference lifetime
+    /// bookkeeping, not session authentication or grant issuance.
+    pub fn mark_live_for_session(
+        &mut self,
+        digest: &str,
+        session: &str,
+    ) -> Result<(), DeclarationRefusal> {
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
+        if record.declaration.ttl_class != TtlClass::Session || session.trim().is_empty() {
+            return Err(DeclarationRefusal::ProhibitedContent);
+        }
+        self.mark_live(digest)?;
+        self.sessions.insert(digest.to_owned(), session.to_owned());
+        Ok(())
+    }
+
+    /// Make the live or suspended declarations for this exact session stale.
+    ///
+    /// A second close is a no-op. Declarations not explicitly bound by
+    /// `mark_live_for_session` and records for other sessions are unchanged.
+    pub fn end_session(&mut self, session: &str) -> usize {
+        let mut expired = 0;
+        self.sessions.retain(|digest, owner| {
+            if owner != session {
+                return true;
+            }
+            if let Some(record) = self.records.get_mut(digest)
+                && matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+            {
+                record.state = LifecycleState::Stale;
+                expired += 1;
+            }
+            false
+        });
+        expired
+    }
+
     /// Suspend a live declaration (D5/D6): a registry-side state —
     /// contents unchanged, the manifest is not edited (I9).
     pub fn suspend(&mut self, digest: &str) -> Result<(), DeclarationRefusal> {
@@ -1131,6 +1172,9 @@ impl DeclarationRegistry {
             }
         }
         self.heartbeat_at.retain(|digest, _| self.records.get(digest).is_some_and(|record| {
+            matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+        }));
+        self.sessions.retain(|digest, _| self.records.get(digest).is_some_and(|record| {
             matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
         }));
     }
@@ -1747,6 +1791,43 @@ mod tests {
                 .state,
             LifecycleState::Tombstoned
         );
+    }
+
+    #[test]
+    fn ending_a_session_only_stales_its_bound_declarations() {
+        fn filed(registry: &mut DeclarationRegistry, seed: u8, name: &str) -> (String, ProviderDeclaration) {
+            let provider = key(seed);
+            let mut offer = declaration(&provider, name, 1);
+            offer.ttl_class = TtlClass::Session;
+            let signed = SignedManifest::sign(offer.clone(), &provider);
+            let digest = registry.file_signed(&signed, 200).unwrap();
+            registry.admit(&digest, "registry", 200).unwrap();
+            (digest, offer)
+        }
+
+        let mut registry = DeclarationRegistry::new();
+        let (live, original) = filed(&mut registry, 26, "session-live.provider");
+        let (suspended, _) = filed(&mut registry, 27, "session-suspended.provider");
+        let (other, _) = filed(&mut registry, 28, "session-other.provider");
+        let (untracked, _) = filed(&mut registry, 29, "session-untracked.provider");
+        assert_eq!(registry.mark_live_for_session(&live, " "), Err(DeclarationRefusal::ProhibitedContent));
+        registry.mark_live_for_session(&live, "first").unwrap();
+        registry.mark_live_for_session(&suspended, "first").unwrap();
+        registry.mark_live_for_session(&other, "second").unwrap();
+        registry.mark_live(&untracked).unwrap();
+        registry.suspend(&suspended).unwrap();
+
+        assert_eq!(registry.end_session("first"), 2);
+        assert_eq!(registry.end_session("first"), 0);
+        assert_eq!(registry.resume(&suspended), Err(DeclarationRefusal::WrongLifecycleState));
+        let retained = registry.fetch_by_digest(&live).unwrap();
+        assert_eq!(retained.declaration, original);
+        assert_eq!(retained.state, LifecycleState::Stale);
+        assert_eq!(registry.fetch_by_digest(&suspended).unwrap().state, LifecycleState::Stale);
+        let visible: BTreeSet<_> = registry.declaration_view().into_iter().map(|card| card.digest).collect();
+        assert_eq!(visible, BTreeSet::from([other, untracked]));
+        registry.sweep_tombstones();
+        assert_eq!(registry.fetch_by_digest(&live).unwrap().state, LifecycleState::Tombstoned);
     }
 
     #[test]
