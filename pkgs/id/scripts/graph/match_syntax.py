@@ -129,7 +129,13 @@ class _Reader:
 
 def parse(text: str) -> Pattern:
     """Parse MATCH (a)-[e:TYPE]->(b) [WHERE ...] RETURN ... [LIMIT n]."""
-    if not isinstance(text, str) or len(text) > _MAX_QUERY or len(text.encode()) > _MAX_QUERY:
+    if not isinstance(text, str) or len(text) > _MAX_QUERY:
+        raise ValueError("expected a MATCH query of at most 16 KiB")
+    try:
+        size = len(text.encode())
+    except UnicodeEncodeError:
+        raise ValueError("expected a MATCH query of at most 16 KiB") from None
+    if size > _MAX_QUERY:
         raise ValueError("expected a MATCH query of at most 16 KiB")
     r = _Reader(text)
     if not r.keyword("MATCH"):
@@ -161,6 +167,9 @@ def parse(text: str) -> Pattern:
             if len(filters) == 16:
                 r.error("at most 16 filters")
             name, field = r.field(bound)
+            if any((name, field) == (seen_name, seen_field)
+                   for seen_name, seen_field, _ in filters):
+                r.error("duplicate filter field")
             r.expect("=")
             filters.append((name, field, r.scalar()))
             if not r.keyword("AND"):
