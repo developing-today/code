@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import {test} from "node:test";
+import {validClientId,verifyGoogle} from "../src/google.mjs";
+import {renderGoogle} from "../store/google.mjs";
+
+const clientId = "123456789-example.apps.googleusercontent.com";
+const nonce = "abcdef0123456789".repeat(4);
+const encode = obj=>Buffer.from(JSON.stringify(obj)).toString("base64url");
+
+test("Google sign-in requires a web client ID and a signed, current nonce for this client", async t=>{
+  // Oracle: only the signed subject bound to this exact issuer, clock,
+  // client and challenge is accepted. Email is not part of the identity.
+  for (const bad of [null,"",42,"example.com",clientId+".invalid","https://"+clientId])
+    assert.equal(validClientId(bad),false);
+  assert.equal(validClientId(clientId),true);
+  const algorithm = {name:"RSASSA-PKCS1-v1_5",hash:"SHA-256",modulusLength:2048,publicExponent:new Uint8Array([1,0,1])};
+  const pair = await crypto.subtle.generateKey(algorithm,true,["sign","verify"]);
+  const key = {...await crypto.subtle.exportKey("jwk",pair.publicKey),kid:"fixture",use:"sig"};
+  let fetches = 0;
+  t.mock.method(globalThis,"fetch",async (url,options)=>{
+    assert.equal(url,"https://www.googleapis.com/oauth2/v3/certs");
+    assert.equal(options.redirect,"error");
+    fetches++;
+    return Response.json({keys:[key]},{headers:{"Cache-Control":"public, max-age=3600"}});
+  });
+  const now = Math.floor(Date.now()/1000);
+  const claims = {sub:"subject-A",iss:"https://accounts.google.com",aud:clientId,
+    nonce,iat:now-5,exp:now+3600,email:"someone@example.com"};
+  async function token(changes={},header={}) {
+    const input = encode({alg:"RS256",kid:key.kid,...header})+"."+encode({...claims,...changes});
+    const signature = await crypto.subtle.sign(algorithm,pair.privateKey,Buffer.from(input));
+    return input+"."+Buffer.from(signature).toString("base64url");
+  }
+  const verify = credential=>verifyGoogle(credential,clientId,nonce);
+  const good = await token();
+  assert.equal(await verify(good),"subject-A");
+  assert.equal(await verify(await token({iss:"accounts.google.com",azp:clientId,email:"different@example.com"})),"subject-A");
+  assert.equal(await verify(await token({sub:"subject-B"})),"subject-B");
+  await assert.rejects(verifyGoogle(good,clientId,nonce+"x"));
+  await assert.rejects(verifyGoogle(good,"",nonce));
+  await assert.rejects(verifyGoogle(good,clientId,""));
+  await assert.rejects(verify(good.replace(encode(claims),encode({...claims,sub:"subject-C"}))));
+  for (const changes of [
+    {iss:"https://example.com"},{exp:now-1},{exp:undefined},{iat:now+300},{iat:undefined},
+    {nbf:now+300},{sub:""},{sub:"a".repeat(256)},{sub:12345},{sub:undefined},
+    {aud:"other"},{azp:"other"},{nonce:undefined},{nonce:"different"},
+  ]) await assert.rejects(verify(await token(changes)));
+  for (const header of [{alg:"none"},{alg:"HS256"},{kid:"changed"},{kid:undefined},{crit:["extra"]}])
+    await assert.rejects(verify(await token({},header)));
+  for (const malformed of [null,"","a.b.c",".".repeat(100),"x".repeat(16385)])
+    await assert.rejects(verify(malformed));
+  assert.equal(fetches,1,"a cached key set serves repeated attempts, even a new kid");
+});
+
+test("only the most recent visible Google button can finish a challenge once",async t=>{
+  // Oracle: stale, dismissed and duplicate completions do not call the account API.
+  const configs = [], calls = [], errors = [];
+  const id = {
+    initialize:config=>configs.push(config),
+    renderButton:(_,options)=>assert.equal(options.type,"standard"),
+  };
+  const previous = globalThis.window;
+  t.after(()=>{ if (previous === undefined) delete globalThis.window; else globalThis.window = previous; });
+  globalThis.window = {google:{accounts:{id}}};
+  const box = {isConnected:true,closest:()=>null,replaceChildren(){}};
+  const open = nonce=>renderGoogle(box,{clientId,nonce},credential=>calls.push(credential),e=>errors.push(e));
+  await open(nonce);
+  await open(nonce+"2");
+  assert.equal(configs[1].nonce,nonce+"2");
+  assert.equal(configs[1].auto_select,false);
+  await configs[0].callback({credential:"stale"});
+  await configs[1].callback({credential:"current"});
+  await configs[1].callback({credential:"duplicate"});
+  await open(nonce+"3");
+  box.isConnected = false;
+  await configs[2].callback({credential:"dismissed"});
+  assert.deepEqual(calls,["current"]);
+  assert.deepEqual(errors,[]);
+});
