@@ -102,8 +102,25 @@ async function exercise(browser, width) {
     assert.equal(launched.searchParams.get("dns"),"target.example");
     assert.equal(launched.searchParams.get("app"),"irc");
     await page.frameLocator("#session").locator("body[data-state=ready]").waitFor();
+    const room = page.frameLocator("#session");
+    await room.locator("#copies summary").click();
+    await room.locator("#copy-save").click();
+    await room.locator("#copy-load:enabled").waitFor();
     await command("leave","#stop");
+    await page.locator("#directory").waitFor();
+    assert.equal(await page.inputValue("#directory-search"),"messaging");
+    assert.equal(await page.inputValue("#directory-category"),"Social");
+    assert.equal(await page.locator('[data-tab=saved]').getAttribute("aria-pressed"),"true");
+    await page.selectOption("#directory-category","Games");
+    await page.fill("#directory-search","cloud cobbler");
+    await page.locator('#directory-list button[data-id="cloud-cobbler"]').waitFor();
+    // Escape in a focused search input clears the query first. Exercise
+    // the touch close action, then keyboard dismissal from the dialog.
+    await page.click("#directory-close");
     await page.click("#all-apps");
+    await page.selectOption("#directory-category","copies");
+    assert.equal(await rows.count(),1);
+    assert.equal(await rows.first().getAttribute("data-id"),"irc");
     await page.keyboard.press("Escape");
     await page.locator("#directory").waitFor({state:"hidden"});
 
@@ -215,6 +232,12 @@ async function exercise(browser, width) {
     assert.equal(await page.locator("#player").isVisible(),false);
     await page.locator("#title").filter({hasText:name}).waitFor();
 
+    // Checking in to a download never redirects to a publisher site.
+    await command("ping","#launch");
+    assert.match(await page.locator("#external").innerText(),/Run the downloaded app/);
+    await command("leave","#stop");
+    await page.locator("#player").waitFor({state:"hidden"});
+
     // Oracle: both curation controls persist against the selected opaque ID.
     await command("feature", "#feature");
     assert.equal((await read()).listings.find(entry => entry.id === item.id).featured, true);
@@ -227,6 +250,27 @@ async function exercise(browser, width) {
     }
     await page.click('[data-tab="featured"]');
     await page.locator("#cards button").filter({ hasText: name }).first().waitFor();
+    // An artifact can change without a new version string. The user
+    // reviews the current package by digest, independently of aliases.
+    await command("bookmark","#bookmark");
+    await page.locator('#bookmark[aria-pressed=true]').waitFor();
+    const replacement = await storeResponse(new Request(api, {
+      method:"POST", headers:{origin,"content-type":"application/json"},
+      body:JSON.stringify({op:"publish",listing:item,filename:item.filename,base64:"YWJj"}),
+    }),storage,actor,assets);
+    assert.equal(replacement.status,200);
+    await page.reload();
+    await page.click('[data-tab="saved"]');
+    await page.click('[data-shelf="updates"]');
+    await page.locator("#review").waitFor();
+    assert.equal(await page.locator("#cards button").count(),1);
+    assert.match(await page.locator(".update").innerText(),/1\.0/);
+    await checkView("updates");
+    await command("bookmark","#review");
+    await page.getByText("No saved releases have changed.").waitFor();
+    await page.click('[data-shelf="saved"]');
+    await command("bookmark","#bookmark");
+    assert.deepEqual((await read()).library,[]);
     assert.deepEqual(errors, []);
     console.log("Verified Launchpad at width", width);
   } catch (error) {

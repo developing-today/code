@@ -37,6 +37,14 @@
           <option value="">All platforms</option>
         </select>
       </div>
+      <section id="shelf" aria-label="My library" hidden>
+        <div>
+          <button data-shelf="saved">Saved</button>
+          <button data-shelf="updates">Updates</button>
+          <button data-shelf="published">My releases</button>
+        </div>
+        <small id="sync-label"></small>
+      </section>
       <div id="scope" hidden></div>
       <div id="notice" role="status">Opening the store…</div>
       <noscript
@@ -96,6 +104,7 @@
         <small id="directory-count" role="status"></small>
         <button id="directory-reset">Reset</button>
       </div>
+      <a id="game-gallery" href="/try/player/?app=midway" hidden>Browse Midway games by genre →</a>
       <ul id="directory-list" aria-label="Available releases"></ul>
     </dialog>
     <dialog id="modal" aria-label="Publishing tools">

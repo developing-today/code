@@ -6,7 +6,10 @@ import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs"
 import { formInput, toolbarForm } from "./forms.mjs";
 import { renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
+import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
+import { clubBoard } from "./club/view.mjs";
 import { makeTiles } from "./tiles.mjs";
+import { installSaves, portable } from "./saves.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -21,10 +24,13 @@ const id = edition ? (midway.has(selected) ? selected : "switchback") :
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (appId!==id && midway.has(id)) url.searchParams.delete("seed");
   return url.href;
 }
 const surface = $("surface");
 const game = midway.get(id);
+const drawClub = game?.family ? clubBoard() : null;
+let browsing = false;
 const drawTiles = game && makeTiles(keys=>{
   if (!keys) return;
   update(()=>{
@@ -48,6 +54,7 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const examples = {
   "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
   "calc-units-fx":"1 mi to km", "calc-sci-rpn":"0.1 0.2 +", "bill-split":"split 42.50 3 18",
+  "unit-price":"compare 3.75 12 6.50 24", "savings-goal":"plan 500 125 8",
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
   "timers":"start tea 4m", "poll":"ask When should we meet?", "notion":"open p1",
   "lending":"checkout DRILL-01 BORROWER-ALICE", "checklist":"add one Buy milk",
@@ -104,6 +111,7 @@ function controls(kind) {
     const b = document.createElement("button");
     b.dataset.key = key;
     b.textContent = pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key;
+    if (game?.family) b.dataset.bind=key.toUpperCase();
     b.title = key === " " ? "Space" : key;
     b.onclick = () => {
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
@@ -181,7 +189,7 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? "Resume" : "Pause";
-  const wanted = paused || document.hidden ? [] : intervals;
+  const wanted = paused || browsing || document.hidden ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -359,7 +367,8 @@ function paint(preserve = false) {
     surface.style.setProperty("--columns",String(columns));
     if (game) {
       const pre = surface.querySelector(".plain-pre");
-      const availableArt = id === "loomdeep" || drawTiles(pre,id,illustrated);
+      const availableArt = drawClub ? drawClub(pre,id,game.family,illustrated)
+        : id === "loomdeep" || drawTiles(pre,id,illustrated);
       if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
       $("graphics").hidden = !availableArt;
       if (!availableArt || !illustrated) highlightBoard(surface,id);
@@ -400,26 +409,48 @@ function gameShelf() {
     surface.focus({preventScroll:true});
   };
   const picker = $("games");
-  for (const [key,entry] of midway) picker.add(new Option(entry.name,key));
+  populatePicker(picker);
   picker.value = id;
-  picker.onchange = ()=>{
-    if (edition) location.hash = picker.value;
-    else location.assign(appLink(picker.value));
+  const dialog=$("game-dialog");
+  const choose = target=>{
+    if (target===id) return dialog.close();
+    if (edition) location.hash = target;
+    else location.assign(appLink(target));
+  };
+  picker.onchange = ()=>choose(picker.value);
+  dialog.onclose=()=>{
+    browsing=false;
+    syncClocks();
+    surface.focus({preventScroll:true});
+  };
+  $("browse").onclick=async()=>{
+    browsing=true;
+    syncClocks();
+    dialog.showModal();
+    if (!dialog.childElementCount) {
+      await gallery(dialog,{choose,current:id,close:()=>dialog.close(),download:!edition});
+    }
   };
   $("offline").hidden = Boolean(edition);
   $("midway").hidden = false;
   // A browser may deny storage in an embedded or file:// context. Keep
   // one in-memory checkpoint usable even in that case.
   const slot = "id-midway/v1/"+id;
-  let checkpoint;
-  try { checkpoint = localStorage.getItem(slot); } catch {}
+  let checkpoint, savedLink;
+  try {
+    checkpoint = localStorage.getItem(slot);
+    const info = JSON.parse(localStorage.getItem(slot+"/deal"));
+    if (info?.save===checkpoint && /^\d{1,16}$/.test(info?.seed)) savedLink=info.seed;
+  } catch {}
   const load = $("resume");
   load.disabled = !checkpoint || checkpoint.length > 2048;
   $("save").onclick = ()=>{
     checkpoint = app.snapshot();
+    if (!$("deal").hidden) savedLink=new URL($("deal-url").value).searchParams.get("seed");
     load.disabled = false;
     try {
       localStorage.setItem(slot,checkpoint);
+      if (savedLink) localStorage.setItem(slot+"/deal",JSON.stringify({save:checkpoint,seed:savedLink}));
       $("status").textContent = "Checkpoint saved in this browser.";
     } catch {
       $("status").textContent = "Checkpoint available until you leave this page.";
@@ -429,6 +460,18 @@ function gameShelf() {
   load.onclick = ()=>{
     update(()=>{
       app.restore(checkpoint);
+      if (!$("deal").hidden) {
+        if (savedLink) {
+          const link=new URL($("deal-url").value);
+          link.searchParams.set("seed",savedLink);
+          $("deal-url").value=link.href;
+          $("deal-copy").textContent="Copy link";
+        } else {
+          // A checkpoint saved without a matching seed must never share
+          // a different deal from the current session.
+          $("deal").hidden=true;
+        }
+      }
       paused = parseTickIntervals(app.wants()).length > 0;
       $("status").textContent = paused ? "Loaded · Resume when ready." : "Checkpoint loaded.";
     });
@@ -436,7 +479,104 @@ function gameShelf() {
   };
 }
 
+// One explicit device save per app version. Only the Roc guest's snapshot
+// is serialized. Form drafts, the public discussion panel and publisher
+// identity never enter the save. The Midway edition keeps its own slots.
+function localProgress(instantiate) {
+  // Host-scheduled alarms and the launcher catalog are not guest state.
+  if (meta.permissions?.includes("schedule.at") || id === "launchpad" ||
+      id === "lending" || id === "basalt-borough") return;
+  const slot = "id-progress/v1/"+id+"/"+meta.version;
+  const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
+  const notice = $("progress-note");
+  let stored = null;
+  try { stored = localStorage.getItem(slot); } catch {}
+  const busy = value => {
+    save.disabled = value;
+    load.disabled = forget.disabled = value || stored === null;
+  };
+  $("progress").hidden = false;
+  busy(false);
+  if (stored !== null) notice.textContent = "A save is available for this version.";
+
+  const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= 4;
+  async function checkpoint(writing) {
+    busy(true);
+    try {
+      const value = writing ? {id,version:meta.version,player,seats:[...seated],state:app.snapshot()} : JSON.parse(stored);
+      if (value?.id !== id || value.version !== meta.version ||
+          !validSeat(value.player) || !Array.isArray(value.seats) ||
+          value.seats.length > 4 || !value.seats.every(validSeat) ||
+          typeof value.state !== "string" || !value.state || value.state === "{}") {
+        throw new Error("No usable snapshot.");
+      }
+      if (value.state.length > 512 * 1024) {
+        notice.textContent = "This session is too large to save or restore here.";
+        return;
+      }
+      // Guests may silently reset on bad input. Check canonical round-trip
+      // in an isolated instance before replacing a good slot or running app.
+      const candidate = await instantiate();
+      candidate.restore(value.state);
+      if (candidate.snapshot() !== value.state || !candidate.view()) throw new Error("Invalid snapshot.");
+      if (writing) {
+        stored = JSON.stringify(value);
+        try {
+          localStorage.setItem(slot,stored);
+          notice.textContent = "Progress saved in this browser.";
+        } catch {
+          notice.textContent = "Saved for this session only. Browser storage is unavailable.";
+        }
+      } else {
+        const previous = {app,player,paused,seats:[...seated]};
+        try {
+          app = candidate;
+          seated.clear();
+          for (player of value.seats) join();
+          player = value.player;
+          paused = parseTickIntervals(app.wants()).length > 0;
+          controls(paint());
+          $("seat").value = String(player);
+          notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
+        } catch (error) {
+          ({app,player,paused} = previous);
+          seated.clear();
+          for (const seat of previous.seats) seated.add(seat);
+          controls(paint());
+          throw error;
+        }
+      }
+    } catch {
+      notice.textContent = writing ? "This app cannot save its current state." :
+        "This save could not be restored. Your session is unchanged.";
+    } finally {
+      busy(false);
+    }
+  }
+  save.onclick = ()=>checkpoint(true);
+  load.onclick = ()=>checkpoint(false);
+  forget.onclick = ()=>{
+    try {
+      localStorage.removeItem(slot);
+      notice.textContent = "Save removed. The current session is still open.";
+    } catch {
+      notice.textContent = "Cleared this session’s copy. Browser storage is unavailable.";
+    }
+    stored = null;
+    busy(false);
+  };
+}
+
 async function start() {
+  if (id==="midway" && !edition) {
+    document.title="Midway · Game library";
+    document.body.classList.add("arcade-library");
+    const main=document.querySelector("main");
+    main.classList.add("game-gallery");
+    await gallery(main,{choose:key=>location.assign(appLink(key)),download:true});
+    document.body.dataset.state="library";
+    return;
+  }
   if (!knownId(id)) throw new Error("Choose an app in Launchpad.");
   if (edition) {
     catalog = edition.catalog;
@@ -452,10 +592,32 @@ async function start() {
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
   const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  const seed = BigInt(Date.now());
-  app = edition
-    ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
-    : await WebWasmApp.load("./apps/"+id+"-web.wasm",seed);
+  const challenge = game && !edition ? new URL(location.href).searchParams.get("seed") : null;
+  const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
+  const url = "./apps/"+id+"-web.wasm";
+  if (!edition && !game) {
+    // Keep one local copy of this guest so restoring needs no second fetch.
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Could not load the app.");
+    const bytes = await response.arrayBuffer();
+    const instantiate = () => WebWasmApp.instantiate(bytes,seed);
+    app = await instantiate();
+    if (!portable.has(id)) localProgress(instantiate);
+    else installSaves(meta,{
+      current:()=>app, instantiate,
+      replace(candidate) {
+        const previous = app;
+        app = candidate;
+        try { paint(); }
+        catch (error) { app = previous; paint(true); throw error; }
+        $("command").value = "";
+      },
+    });
+  } else {
+    app = edition
+      ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
+      : await WebWasmApp.load(url,seed);
+  }
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
     $("keys").className = "keypad";
@@ -474,10 +636,44 @@ async function start() {
     document.body.dataset.midway = id;
     watchControllers(surface,id,input);
     gameShelf();
+    if (game.family) {
+      document.body.dataset.family=game.family;
+      $("keys").classList.add("club-keys");
+      $("keys").style.setProperty("--key-count",String(game.keys.length>5 ? Math.ceil(game.keys.length/2) : game.keys.length));
+    }
+    if (["cards","dice","casino"].includes(game.family) && !edition) {
+      // Share only the initial deal. Never forward saves, local state,
+      // room parameters, peer addresses or other query strings.
+      const replay=new URL(location.pathname,location.origin);
+      replay.searchParams.set("app",id);
+      replay.searchParams.set("seed",String(seed));
+      $("deal-url").value=replay.href;
+      $("deal").hidden=false;
+      $("deal-url").onclick=e=>e.target.select();
+      $("deal-copy").onclick=async()=>{
+        $("deal-url").select();
+        try {
+          await navigator.clipboard.writeText($("deal-url").value);
+          $("deal-copy").textContent="Copied";
+        } catch {
+          $("deal-url").focus();
+          $("deal-url").select();
+          $("deal-copy").textContent="Select link";
+        }
+      };
+      $("redeal").onclick=()=>{
+        const fresh=new URL(location.href);
+        fresh.searchParams.delete("seed");
+        location.assign(fresh.href);
+      };
+    }
   }
   const kind = paint();
   controls(kind);
-  $("status").textContent = ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
+  $("status").textContent = game?.family
+    ? [modeOf(id,game),game.caps.includes("time.tick") ? "Live" : "Turn-based",
+       game.family==="casino" ? "Fictional chips only" : "Local play",challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : ""].filter(Boolean).join(" · ")
+    : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
   document.body.dataset.state = "ready";
   if (!document.querySelector("[data-public-room][data-primary]")) surface.focus({preventScroll:true});
 }

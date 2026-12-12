@@ -16,7 +16,7 @@
   <body>
     <main>
       <nav id="midway" class="row" aria-label="Midway games" hidden>
-        <strong>MIDWAY</strong>
+        <button id="browse" aria-haspopup="dialog">Games</button>
         <select id="games" aria-label="Choose a game"></select>
         <a id="offline" href="/try/midway.download" download="ID-Midway.html"
           >Download games ↓</a
@@ -55,6 +55,48 @@
           <button class="primary" type="submit">Send</button>
         </form>
         <p id="hint"></p>
+        <details id="deal" hidden>
+          <summary>Replay or share this deal</summary>
+          <p>Start from the same shuffle or dice sequence. This link excludes moves and saves.</p>
+          <div class="row">
+            <input id="deal-url" readonly aria-label="Starting deal link" />
+            <button id="deal-copy">Copy link</button>
+            <button id="redeal">New deal</button>
+          </div>
+        </details>
+        <section id="progress" hidden aria-label="Local progress">
+          <div class="row">
+            <button id="save-local">Save here</button>
+            <button id="load-local" disabled>Restore</button>
+            <button id="forget-local" disabled>Forget save</button>
+          </div>
+          <p id="progress-note" role="status">Save local progress on this browser.</p>
+          <small>Shared by anyone using this browser profile. Each save replaces the last for this version.</small>
+        </section>
+        <details id="copies" hidden>
+          <summary>Save &amp; move</summary>
+          <p>
+            A copy can include earlier edits, deleted items and names. Finish
+            any drafts first. Public room posts stay separate. Anyone using
+            this browser profile can open a saved copy.
+          </p>
+          <fieldset id="copy-actions">
+            <legend>In this browser</legend>
+            <div class="row">
+              <button id="copy-save" class="primary">Save here</button>
+              <button id="copy-load" disabled>Open saved</button>
+              <button id="copy-clear" disabled>Remove saved</button>
+            </div>
+            <p>To move a copy, open the file in this app on another device. Files are unencrypted. Only open files you trust.</p>
+            <div class="row">
+              <button id="copy-download">Download file</button>
+              <button id="copy-share" hidden>Share file</button>
+              <button id="copy-open">Open file</button>
+              <input id="copy-file" type="file" accept=".json,application/json" hidden />
+            </div>
+          </fieldset>
+          <p id="copy-status" role="status"></p>
+        </details>
         <details>
           <summary>Session details</summary>
           <p>
@@ -67,5 +109,6 @@
       </section>
       <aside data-public-room></aside>
     </main>
+    <dialog class="game-gallery" id="game-dialog" aria-label="Midway games"></dialog>
   </body>
 </html>

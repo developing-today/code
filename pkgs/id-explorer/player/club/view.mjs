@@ -1,0 +1,51 @@
+// Painting a guest view must never send an order or advance a clock.
+import { draw as boards } from "./boards.mjs";
+import { draw as cards } from "./cards.mjs";
+import { draw as dice } from "./dice.mjs";
+import { draw as casino } from "./casino.mjs";
+import { draw as arcade } from "./arcade.mjs";
+import { draw as consoleGames } from "./console.mjs";
+
+const renderers = { boards, cards, dice, casino, arcade, console: consoleGames };
+
+export function clubBoard() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 480;
+  canvas.height = 288;
+  canvas.className = "midway-scene club-art";
+  canvas.setAttribute("aria-hidden","true");
+  const ctx = canvas.getContext("2d", {alpha:false});
+  return (pre,id,family,enabled)=>{
+    if (!pre || !ctx || !Object.hasOwn(renderers,family)) return false;
+    if (!enabled) return true;
+    const lines = pre.textContent.split("\n");
+    ctx.save();
+    let region;
+    try {
+      ctx.fillStyle="#10182b";
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.beginPath();
+      region=renderers[family](ctx,id,lines);
+    } catch (error) {
+      // The original Roc view still works if the layout changes.
+      console.warn("Using the text board for "+id,error);
+      return false;
+    } finally {
+      ctx.restore();
+    }
+    if (!Array.isArray(region)) return false;
+    const [first,last] = region;
+    if (!Number.isInteger(first) || !Number.isInteger(last)
+      || first<1 || last<first || last>=lines.length) return false;
+    const title=document.createElement("span");
+    title.className="midway-title";
+    title.textContent=lines[0];
+    const hidden=document.createElement("span");
+    hidden.className="midway-source";
+    hidden.textContent="\n"+lines.slice(first,last+1).join("\n")+(last+1<lines.length?"\n":"");
+    const heading=first>1 ? "\n"+lines.slice(1,first).join("\n") : "";
+    pre.classList.add("illustrated");
+    pre.replaceChildren(title,heading,hidden,canvas,lines.slice(last+1).join("\n"));
+    return true;
+  };
+}

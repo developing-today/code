@@ -32,6 +32,18 @@ pub enum NoticeError {
     SunsetBeforeDeprecation,
 }
 
+/// Informational phase of an announcement, not a resource availability decision.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoticePhase {
+    /// The deprecation effective time has not arrived.
+    Scheduled,
+    /// Deprecation is effective, without a reached announced sunset.
+    Deprecated,
+    /// The announced sunset time was reached. This does not mean the
+    /// resource is unavailable or that retained artifacts cannot replay.
+    AnnouncedSunsetReached,
+}
+
 impl VersionNotice<'_> {
     /// Project the notice only onto its exact subject.
     ///
@@ -46,21 +58,44 @@ impl VersionNotice<'_> {
         if self.subject != resource {
             return Ok(None);
         }
-        utc_second(self.deprecates_at)?;
-        let sunset = match self.sunsets_at {
-            Some(second) => {
-                let instant = utc_second(second)?;
-                if second < self.deprecates_at {
-                    return Err(NoticeError::SunsetBeforeDeprecation);
-                }
-                Some(instant.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
-            }
-            None => None,
-        };
+        let sunset = self.checked_sunset()?.map(|instant| {
+            instant.format("%a, %d %b %Y %H:%M:%S GMT").to_string()
+        });
         Ok(Some(NoticeHeaders {
             deprecation: format!("@{}", self.deprecates_at),
             sunset,
         }))
+    }
+
+    /// Report an exact subject's notice phase at a caller-supplied UTC second.
+    /// Matching and phase do not confer authority or change routing/replay.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid matching schedule or observation time.
+    pub fn phase_at(self, resource: &str, now: i64) -> Result<Option<NoticePhase>, NoticeError> {
+        if self.subject != resource {
+            return Ok(None);
+        }
+        let sunset = self.checked_sunset()?;
+        let now = utc_second(now)?;
+        if now.timestamp() < self.deprecates_at {
+            Ok(Some(NoticePhase::Scheduled))
+        } else if sunset.is_some_and(|second| now >= second) {
+            Ok(Some(NoticePhase::AnnouncedSunsetReached))
+        } else {
+            Ok(Some(NoticePhase::Deprecated))
+        }
+    }
+
+    fn checked_sunset(self) -> Result<Option<DateTime<Utc>>, NoticeError> {
+        utc_second(self.deprecates_at)?;
+        self.sunsets_at.map(|second| {
+            let instant = utc_second(second)?;
+            if second < self.deprecates_at {
+                return Err(NoticeError::SunsetBeforeDeprecation);
+            }
+            Ok(instant)
+        }).transpose()
     }
 }
 
@@ -107,6 +142,26 @@ mod tests {
                 sunset: None,
             }))
         );
+    }
+
+    #[test]
+    fn informational_phase_changes_at_exact_boundaries_without_implying_shutdown() {
+        let sunset = 1_803_859_200;
+        for (second, phase) in [
+            (FIXTURE.deprecates_at - 1, NoticePhase::Scheduled),
+            (FIXTURE.deprecates_at, NoticePhase::Deprecated),
+            (sunset - 1, NoticePhase::Deprecated),
+            (sunset, NoticePhase::AnnouncedSunsetReached),
+        ] {
+            assert_eq!(FIXTURE.phase_at(FIXTURE.subject, second), Ok(Some(phase)));
+        }
+        let no_sunset = VersionNotice { sunsets_at: None, ..FIXTURE };
+        assert_eq!(no_sunset.phase_at(FIXTURE.subject, sunset), Ok(Some(NoticePhase::Deprecated)));
+        assert_eq!(FIXTURE.phase_at("world-api:v2", sunset), Ok(None));
+        assert_eq!(FIXTURE.phase_at(FIXTURE.subject, -1), Err(NoticeError::DateOutOfRange));
+
+        let invalid = VersionNotice { sunsets_at: Some(FIXTURE.deprecates_at - 1), ..FIXTURE };
+        assert_eq!(invalid.phase_at(FIXTURE.subject, 0), Err(NoticeError::SunsetBeforeDeprecation));
     }
 
     #[test]
