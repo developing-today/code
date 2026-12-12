@@ -393,12 +393,14 @@ type SupervisorOptions struct {
 
 // supervisor is the runtime state of RunSupervisor.
 type supervisor struct {
-	opts    SupervisorOptions
-	child   *exec.Cmd
-	stdin   *os.File
-	stdoutR *os.File
-	stderr  *ringBuffer
-	closeLn func()
+	opts       SupervisorOptions
+	child      *exec.Cmd
+	stdin      *os.File
+	stdoutR    *os.File
+	stderrR    *os.File
+	stderrDone chan struct{}
+	stderr     *ringBuffer
+	closeLn    func()
 
 	mu           sync.Mutex
 	attached     *connWriter
@@ -545,10 +547,23 @@ func (s *supervisor) launchWatchers(gen int, pumpDone, waitDone chan struct{}) {
 	s.mu.Lock()
 	child := s.child
 	outR := s.stdoutR
+	errR := s.stderrR
+	errDone := s.stderrDone
 	s.mu.Unlock()
 	go s.pumpStdout(outR, pumpDone)
 	go func() {
 		err := child.Wait()
+		// cmd.Wait only reaps the child; stderr is drained by a separate
+		// goroutine. Do not publish the exit report until that goroutine has
+		// copied the child's final diagnostic into the tail. A descendant may
+		// have inherited stderr and keep the pipe open, so bound the wait and
+		// close our read end if it does not reach EOF in time.
+		select {
+		case <-errDone:
+		case <-time.After(defaults.StdioDrainGrace):
+			_ = errR.Close()
+			<-errDone
+		}
 		s.mu.Lock()
 		if gen == s.generation {
 			s.exitErr = err
@@ -644,10 +659,14 @@ func (s *supervisor) spawnChild() error {
 	s.stdin = stdinW
 	// The stdout pump reads outR; keep it on the supervisor.
 	s.stdoutR = outR
+	s.stderrR = errR
+	s.stderrDone = make(chan struct{})
+	errDone := s.stderrDone
 	s.mu.Unlock()
 	go func() {
+		defer close(errDone)
+		defer errR.Close()
 		_, _ = io.Copy(s.stderr, errR)
-		_ = errR.Close()
 	}()
 	return nil
 }
@@ -941,6 +960,7 @@ func (s *supervisor) restartChild() error {
 	}
 	oldChild := s.child
 	oldStdin := s.stdin
+	oldStderrR := s.stderrR
 	oldPumpDone := s.pumpDone
 	oldWaitDone := s.waitDone
 	wasExited := s.exited
@@ -983,6 +1003,9 @@ func (s *supervisor) restartChild() error {
 	}
 	if oldStdin != nil {
 		_ = oldStdin.Close()
+	}
+	if oldStderrR != nil {
+		_ = oldStderrR.Close()
 	}
 	s.buf.Drain()
 
