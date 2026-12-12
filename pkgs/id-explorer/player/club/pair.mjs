@@ -50,7 +50,9 @@ function turn(id,app,last) {
   return 0;
 }
 
-export const canPair = (id,game)=>Boolean(game) || extra.has(id);
+// The four-seat Playhouse tables own a local CPU scheduler and may
+// include concealed hands. Only their solo siblings share a controller.
+export const canPair = (id,game)=>game ? !game.playhouse || game.mode==="Solo" : extra.has(id);
 
 export function installPair({id,game,version,name,instantiate,paint,busy,swap,canJoin=true}) {
   if (!canJoin || !canPair(id,game)) return null;

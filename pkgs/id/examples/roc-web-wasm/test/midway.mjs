@@ -27,11 +27,17 @@ async function verify([id, tape, expected, fields]) {
   const web = await WebWasmApp.instantiate(wasm);
   const world = await worldModule(await readFile(path("program/"+id+".wasm")));
   const initial = web.snapshot();
+  assert.equal(web.records().app_result.outcome,"in_progress",id+" starts active");
   assert.ok(web.view().trim());
   assert.equal(web.records().app_result.app_id,id);
   assert.equal(web.view(),world.view());
   const lines = [];
-  for (const key of tape) {
+  for (let key of tape) {
+    if (key==="?") {
+      const r=web.records();
+      if (r.app_result.outcome!=="in_progress") break;
+      key=r.cpu?"c":"b";
+    }
     if (key === ".") {
       const [interval] = parseTickIntervals(web.wants());
       assert.ok(interval, id+" must have an active clock");
@@ -57,7 +63,26 @@ async function verify([id, tape, expected, fields]) {
     }
   }
   const result = web.records();
-  assert.equal(result.app_result.outcome,expected,id+" "+web.recordsRaw());
+  if (expected===null) {
+    assert.match(result.app_result.outcome,/^(p[1-4]|draw)$/,id+" "+web.recordsRaw());
+    assert.equal(result.cpu,false);
+    const points=[result.p1,result.p2,result.p3,result.p4];
+    assert.ok(points.every(n=>Number.isSafeInteger(n) && n>=0));
+    if (id==="compass-flip") assert.equal(points.reduce((a,b)=>a+b),16+result.turns);
+    if (id==="euchre-table") {
+      assert.equal(points[0],points[2]);
+      assert.equal(points[1],points[3]);
+      assert.ok(Math.max(...points)>=10);
+    }
+    if (result.app_result.outcome!=="draw") assert.equal(result[result.app_result.outcome],Math.max(...points),id);
+  } else assert.equal(result.app_result.outcome,expected,id+" "+web.recordsRaw());
+  if (midway.get(id).playhouse) {
+    assert.equal(web.layout(360,820),web.view());
+    assert.deepEqual(web.wants().subscribe,[]);
+    const final=web.snapshot();
+    web.update(1,"x");
+    assert.equal(web.snapshot(),final);
+  }
   for (const [k,v] of Object.entries(fields)) assert.equal(result[k],v,id+" "+k);
   assert.deepEqual(world.records(),result);
   world.restore(web.snapshot());
@@ -122,6 +147,37 @@ async function verify([id, tape, expected, fields]) {
     }
   }
   assert.ok(maxSave < 2048);
+  if (midway.get(id).playhouse) {
+    // Generate every supported human count and difficulty. Check that
+    // every reported computer turn advances and saves replay on a separate host.
+    const solo=midway.get(id).mode==="Solo";
+    for (const humans of solo?[1]:[1,2,3,4]) for (const level of [2,3,1]) {
+      web.reset(BigInt(101*humans+level));
+      for (const key of "u".repeat(humans-1)+"v".repeat((level+1)%3)) web.update(1,key);
+      const label=id+" humans "+humans+" level "+level;
+      assert.equal(web.records().humans,humans,label);
+      assert.equal(web.records().difficulty,level,label);
+      if (solo) {
+        for (const k of tape) web.update(1,k);
+      } else {
+        for (let t=0;t<660;t++) {
+          const r=web.records();
+          if (r.app_result.outcome!=="in_progress") break;
+          assert.equal(r.cpu,r.seat>humans,label);
+          const before=web.snapshot();
+          web.update(1,r.cpu?"c":"b");
+          assert.notEqual(web.snapshot(),before,label+" stalled at "+t);
+        }
+        assert.notEqual(web.records().app_result.outcome,"in_progress",label);
+      }
+      const save=web.snapshot();
+      assert.ok(save.length<=2048,label);
+      world.restore(save);
+      assert.equal(world.snapshot(),save,label);
+      assert.equal(world.view(),web.view(),label);
+      assert.deepEqual(world.records(),web.records(),label);
+    }
+  }
   samples.sort((a,b)=>a-b);
   console.log(id, expected, "web/plaza/stdio OK", wasm.length, "bytes, max sampled save", maxSave,
     "bytes, update + view p95", samples[Math.floor(.95*samples.length)].toFixed(3), "ms");

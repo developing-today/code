@@ -1,3 +1,5 @@
+import { midway } from "../midway.mjs";
+import { draw as playhouse } from "./playhouse.mjs";
 // Painting a guest view must never send an order or advance a clock.
 import { wireBoard } from "./tap.mjs";
 import { draw as boards } from "./boards.mjs";
@@ -17,8 +19,8 @@ export function clubBoard(gameId,send) {
   canvas.setAttribute("aria-hidden","true");
   if (send) wireBoard(canvas,gameId,()=>canvas.closest(".plain-pre")?.textContent || "",send);
   const ctx = canvas.getContext("2d", {alpha:false});
-  return (pre,id,family,enabled)=>{
-    if (!pre || !ctx || !Object.hasOwn(renderers,family)) return false;
+  return (pre,id,family,enabled,style)=>{
+    if (!pre || !ctx || (!midway.get(id)?.playhouse && !Object.hasOwn(renderers,family))) return false;
     if (!enabled) return true;
     const lines = pre.textContent.split("\n");
     const density=pre.isConnected ? Math.max(1,Math.min(3,window.devicePixelRatio||1)) : Number(pre.dataset.scale||1);
@@ -34,7 +36,9 @@ export function clubBoard(gameId,send) {
       ctx.fillStyle="#10182b";
       ctx.fillRect(0,0,480,288);
       ctx.beginPath();
-      region=renderers[family](ctx,id,lines);
+      region=midway.get(id)?.playhouse
+        ? playhouse(ctx,id,lines,style)
+        : renderers[family](ctx,id,lines);
     } catch (error) {
       // The original Roc view still works if the layout changes.
       console.warn("Using the text board for "+id,error);

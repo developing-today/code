@@ -184,7 +184,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 cistern-keep cloud-cobbler codenames colony connect-four crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go hearts honey-run lantern-boxes lantern-karts light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun rain-diver reversi shutter-nine space-invaders spades summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines trio-drop twin-banco velvet-twenty-one yacht"],
+  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco velvet-twenty-one volt-vault yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -211,7 +211,13 @@ const keywords = new Map([
   ["cloud-cobbler","platformer puzzle bridge"],
   ["lantern-karts","racing go kart go-karts gokarts"],
   ["drift-salvage","arcade space"], ["switchback","arcade road"],
-  ["garden","online collective million shared flowers gardening"],
+  ["lantern-lanes","bowling sports"], ["rune-caverns","dungeon crawler"],
+  ["tide-merge","sliding tiles"], ["burrow-bell","tunnel chase"],
+  ["volt-vault","platformer adventure"], ["comet-rally","circuit racing kart"],
+  ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
+  ["compass-flip","disc capture"], ["citadel-race","pawn race"],
+  ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
+  ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
   ["light-trails","arcade multiplayer local 2 3 4 players"],
   ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
   ["pairs-parlor","memory matching cards"], ["pebble-sow","mancala"],

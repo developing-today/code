@@ -56,7 +56,7 @@ await writeFile(join(dir,"tables.download"),workshop);
 // catalog entries, identity code, live rooms or external URLs travel with it.
 const { midway } = await import("../id/examples/roc-web-wasm/web/midway.mjs");
 const { plays, seeds } = await import("./legacy-plays.mjs");
-const { routes } = await import("../id/examples/roc-web-wasm/test/playthroughs.mjs");
+const { routes, replayKeys } = await import("../id/examples/roc-web-wasm/test/playthroughs.mjs");
 const tapes = new Map(routes.map(([id,tape])=>[id,Array.from(tape)]));
 const ids = new Set([...midway.keys(),...Object.keys(plays)]);
 const games = JSON.parse(await read("player/catalog.json","utf8")).filter(g=>ids.has(g.id));
@@ -79,7 +79,7 @@ for (const {id} of games) {
   }
   record();
   let now = 0;
-  for(const cmd of tapes.get(id) ?? plays[id]) {
+  for(const cmd of replayKeys(guest,tapes.get(id) ?? plays[id])) {
     if (cmd==="." && midway.has(id)) {
       const [interval]=parseTickIntervals(guest.wants());
       now += interval;

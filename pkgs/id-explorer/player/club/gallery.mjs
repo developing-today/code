@@ -13,9 +13,24 @@ export const hasInvite = id=>canPair(id,midway.get(id));
 const groups = new Map([
   ["boards","Board games"],["cards","Cards"],["dice","Dice"],
   ["casino","Casino"],["arcade","Arcade"],["console","16-bit adventures"],
-  ["strategy","Strategy"],["puzzles","Puzzles"],
+  ["sports","Sports"],["strategy","Strategy"],["puzzles","Puzzles"],
 ]);
 const rules = {
+  "lantern-lanes": "Ten-pin bowling",
+  "tide-merge": "Sliding tiles",
+  "rune-caverns": "Dungeon crawler",
+
+  "euchre-table": "Partnership Euchre",
+  "quarry-four": "Four-way alignment",
+  "compass-flip": "Disc capture",
+  "citadel-race": "Four-way pawn race",
+  "coral-casino": "Twenty-One tournament",
+  "summit-bluff": "Liar’s dice",
+  "harbor-auction": "Sealed bids",
+  "burrow-bell": "Tunnel chase",
+  "volt-vault": "Platform adventure",
+  "comet-rally": "Circuit racing",
+
   "morris-mill": "Three men's morris",
   "pebble-sow": "Sowing & capture",
   "lantern-boxes": "Dots and boxes",
@@ -148,8 +163,13 @@ export async function gallery(host,{choose,current,close,download}) {
   });
   invites.setAttribute("aria-pressed","false");
   invites.hidden=!publicLinks;
+  const four=button("shelf-four","Four players",()=>{
+    four.setAttribute("aria-pressed",String(four.getAttribute("aria-pressed")!=="true"));
+    filter();
+  });
+  four.setAttribute("aria-pressed","false");
   const tools=elem("div","shelf-tools");
-  tools.append(search,duo,invites);
+  tools.append(search,duo,four,invites);
   const tabs=elem("nav","shelf-tabs");
   tabs.setAttribute("aria-label","Game categories");
   let selected="";
@@ -168,11 +188,13 @@ export async function gallery(host,{choose,current,close,download}) {
   function filter() {
     const term=search.value.trim().toLowerCase();
     const friends=invites.getAttribute("aria-pressed")==="true";
+    const quartet=four.getAttribute("aria-pressed")==="true";
     const multiplayer=duo.getAttribute("aria-pressed")==="true";
     for(const tab of tabs.children) tab.setAttribute("aria-pressed",String(tab.dataset.family===selected));
     let found=0;
     for (const row of entries) {
       const match=(!selected || selected===row.key) && (!friends || row.invite) &&
+        (!quartet || row.mode==="1–4 players") &&
         (!multiplayer || !["Solo","Sandbox"].includes(row.mode)) && row.index.includes(term);
       row.btn.hidden=!match;
       if(match) found++;

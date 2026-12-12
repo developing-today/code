@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
 import { WebWasmApp, parseTickIntervals, parseView } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { midway } from "../../id/examples/roc-web-wasm/web/midway.mjs";
-import { routes } from "../../id/examples/roc-web-wasm/test/playthroughs.mjs";
+import { routes, replayKeys } from "../../id/examples/roc-web-wasm/test/playthroughs.mjs";
 import { plays, seeds } from "../legacy-plays.mjs";
 import { classics } from "../player/club/classics.mjs";
 
@@ -68,7 +68,7 @@ async function measure({id,commands,outcome,fields}) {
   let now=0;
   // Resolve clocks only on the first pass. The next passes must request
   // the same subscriptions, and send the same queued input at every step.
-  for (const command of commands) {
+  for (const command of replayKeys(guest,commands)) {
     let event;
     if (command==="." && midway.has(id)) {
       const [interval]=parseTickIntervals(guest.wants());
@@ -81,7 +81,8 @@ async function measure({id,commands,outcome,fields}) {
     send();
     const expected=state(guest,id,guest.view());
     trace.push(expected);
-    if (events.length===Math.ceil(commands.length/2) || events.length===commands.length) {
+    if (outcome===null ? events.length===3 || guest.records().app_result.outcome!=="in_progress" :
+        events.length===Math.ceil(commands.length/2) || events.length===commands.length) {
       for (const [w,h] of [[40,22],[120,44]]) shape(guest.layout(w,h));
       checkpoints.push({step:events.length,expected,snapshot:guest.snapshot()});
     }
@@ -89,7 +90,10 @@ async function measure({id,commands,outcome,fields}) {
   assert.ok(trace.some(frame=>frame.view!==initial.view || frame.records!==initial.records),"no observed move");
   if (outcome!==undefined) {
     const result=guest.records();
-    assert.equal(result.app_result.outcome,outcome,"playthrough result");
+    if(outcome===null) {
+      assert.match(result.app_result.outcome,/^(p[1-4]|draw)$/,"practice table reached a result");
+      assert.equal(result.cpu,false);
+    } else assert.equal(result.app_result.outcome,outcome,"playthrough result");
     for (const [field,value] of Object.entries(fields)) assert.deepEqual(result[field],value,field);
   }
   const samples=[];

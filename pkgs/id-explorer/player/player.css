@@ -723,6 +723,28 @@ body:has(#game-dialog[open]) {overflow:hidden}
   #midway select {flex-basis:99px;width:99px}
 }
 
+/* The scoreboard is a sibling of the game, never a keyboard target within it. */
+#scorebook {margin:12px 0;padding:0 12px;background:var(--surface);border:1px solid var(--border);border-radius:12px}
+#scorebook summary {padding:13px 0;font-weight:650}
+#scorebook section {padding-block:6px 10px;border-top:1px solid var(--border)}
+#scorebook form {display:grid;grid-template-columns:auto minmax(80px,1fr) 36px minmax(70px,1fr) auto auto;gap:6px;padding:6px 0}
+#scorebook :is(input,select,button) {font-size:.88rem;padding:6px 8px;min-height:44px}
+#scorebook .row {margin:8px auto}
+#scorebook .row a {padding:8px}
+#scorebook ol {padding:0;margin:.5rem 0;max-height:21rem;overflow-y:auto}
+#scorebook li,.score-turn {display:flex;align-items:center;gap:8px;padding:6px 0;font-variant-numeric:tabular-nums}
+#scorebook li+li {border-top:1px solid var(--border)}
+#scorebook li span {min-width:30px}
+#scorebook bdi,.score-turn bdi {overflow-wrap:anywhere;flex:1;min-width:0;color:var(--text)}
+#scorebook strong,.score-turn span {color:var(--accent)}
+#scorebook canvas,.score-turn canvas {width:36px;height:36px;flex-shrink:0}
+.score-turn {font-size:.92rem;font-weight:600}
+@media(max-width:660px){
+  #scorebook form {grid-template-columns:36px minmax(60px,1fr) auto auto}
+  #scorebook form select:first-of-type {grid-column:2/-1}
+  #scorebook li {gap:5px}
+}
+
 /* Keep the pad and the board together when the phone rotates. */
 #keys button[data-hold] {
   touch-action: none;
@@ -741,6 +763,7 @@ body:has(#game-dialog[open]) {overflow:hidden}
 }
 [data-focus] :is(#midway, #restart, #deal, #hint, #progress, #copies),
 [data-focus][data-state="ready"] #status,
+[data-focus] .score-turn,
 [data-focus] #controls > details,
 [data-focus]:not([data-midway="loomdeep"]) #line {
   display: none;

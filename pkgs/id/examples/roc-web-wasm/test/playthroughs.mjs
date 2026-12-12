@@ -4,6 +4,17 @@ const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");
 export const routes = [
+  ["tide-merge","aawwwaaxaw","won",{p1:771,slides:9}],
+  ["rune-caverns","d".repeat(10)+"s".repeat(6)+"a".repeat(10)+"s".repeat(6),"won",{seat:1,p1:474}],
+  ["burrow-bell","d".repeat(10)+"s".repeat(8)+"a".repeat(10)+"w".repeat(8),"won",{p1:441}],
+  ["volt-vault","ddwdddddxdddwddddd"+"dddwddddxddwdddddd"+"dwddddddxdddwddddd","won",{p1:776}],
+  ["comet-rally","awxdwxdwxawxawxdwx","won",{p1:730}],
+  ["quarry-four","uuu"+"xdxddxdddx".repeat(3)+"x","p1",{p1:136,p2:3,p3:3,p4:3,turns:13}],
+  ["citadel-race","uuu"+[1,0,0,0,0,0,2,0,0,0,2,0,2,3,0,0,0,0].map(k=>"d".repeat(k)+"x").join(""),"p1",{p1:59,p2:8,p3:0,p4:8,turns:18}],
+  // The guest picks legal practice moves for humans, explicit c steps
+  // for the three rivals. Check bounded termination on every host.
+  ...["lantern-lanes","compass-flip","euchre-table","harbor-auction","coral-casino","summit-bluff"]
+    .map(id=>[id,"?".repeat(640),null,{humans:1,difficulty:2}]),
   ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
   ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
   ["lantern-boxes","xxxdxxxxxxxxx","B",{"turns":12,"a_score":0,"b_score":4}],
@@ -43,3 +54,14 @@ export const routes = [
   ["cairn", "zsxwxsxwdxsaxwdxsxwxsxwdxsax", "X", {x_score:11, o_score:8}],
   ["tide-lines", "xsxwddxsxwxsxwddx", "X", {plays:7}],
 ];
+
+// The six practice tables choose a legal move from the current public
+// turn. Stop immediately on a result, just as the cross-host oracle does.
+export function* replayKeys(guest, tape) {
+  for (const key of tape) {
+    if (key!=="?") { yield key; continue; }
+    const frame=guest.records();
+    if (frame.app_result.outcome!=="in_progress") return;
+    yield frame.cpu ? "c" : "b";
+  }
+}
