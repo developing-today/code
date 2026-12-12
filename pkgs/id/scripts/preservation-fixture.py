@@ -8,11 +8,22 @@ This command reads only; it starts no subprocess and writes no files.
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 
 SCHEMA = "id-preservation-fixture/v1"
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+MAX_MANIFEST_BYTES = 1_048_576
+
+
+def _reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate manifest key: {key}")
+        result[key] = value
+    return result
 
 
 def _safe_relative(root: Path, raw: object) -> Path | None:
@@ -43,11 +54,20 @@ def _has_rights_evidence(value: object) -> bool:
     return isinstance(license_name, str) and bool(license_name.strip()) and evidence_ok
 
 
-def verify_fixture(fixture: Path) -> dict[str, object]:
+def verify_fixture(fixture: Path | str | os.PathLike[str]) -> dict[str, object]:
     """Verify bundled bytes and report identifier-only dependencies separately."""
     errors: list[str] = []
     verified_bytes: list[str] = []
     identifier_only: list[str] = []
+    if not isinstance(fixture, (str, os.PathLike)):
+        return {
+            "ok": False,
+            "errors": ["fixture path must be a filesystem path"],
+            "verified_bytes": verified_bytes,
+            "identifier_only": identifier_only,
+            "unmanifested_files": [],
+        }
+    fixture = Path(fixture)
     root = fixture.resolve()
     if not root.is_dir():
         return {
@@ -60,8 +80,14 @@ def verify_fixture(fixture: Path) -> dict[str, object]:
 
     manifest_path = root / "manifest.json"
     try:
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        with manifest_path.open("rb") as stream:
+            raw_manifest = stream.read(MAX_MANIFEST_BYTES + 1)
+        if len(raw_manifest) > MAX_MANIFEST_BYTES:
+            raise ValueError(f"manifest.json exceeds {MAX_MANIFEST_BYTES} bytes")
+        manifest = json.loads(
+            raw_manifest.decode("utf-8"), object_pairs_hook=_reject_duplicate_keys
+        )
+    except (OSError, UnicodeError, ValueError) as error:
         return {
             "ok": False,
             "errors": [f"cannot read manifest.json: {error}"],
