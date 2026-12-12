@@ -1,0 +1,288 @@
+app [program] {
+    pf: platform "../../../examples/roc-web-wasm/platform.roc",
+    game: "../game/main.roc",
+}
+
+import game.Game
+
+# Seat n is always index n-1. World time and sequential seat allocation
+# come from the authoritative host. No client can supply a clock value.
+Site : {
+    hall : Game.Hall, x : U64, y : U64, tx : U64, ty : U64,
+    link : U64, falls : U64, aid : U64, next_aid : U64,
+}
+Model : { world : U64, day : U64, sites : List(Site) }
+Bid : { id : U64, rank : U64 }
+
+program = { init, update, view, layout, records, wants, snapshot, restore }
+
+init : U64 -> Model
+init = |seed| { world: if seed >= 1 and seed <= 16 { seed } else { 1 }, day: 0, sites: [] }
+
+# Four neighbouring founders per valley, with 32 valleys across the map.
+found : U64, U64 -> Site
+found = |world, id| {
+    valley = (id - 1) / 4
+    x = ((valley % 8) * 512 + world * 173 + ((id - 1) % 2) * 80) % 4096
+    y = ((valley / 8) * 1024 + world * 263 + ((id - 1) % 4 / 2) * 80) % 4096
+    {
+        hall: (Game.rules.assign)((Game.rules.start)(Game.rules.builder), id),
+        x: x, y: y, tx: x, ty: y, link: 0, falls: 0, aid: 0, next_aid: 0,
+    }
+}
+
+get : List(Site), U64 -> Site
+get = |sites, id| match List.get(sites, id - 1) {
+    Ok(site) => site
+    Err(_) => crash "missing seat in validated roster"
+}
+
+put : List(Site), Site -> List(Site)
+put = |sites, site| match List.set(sites, site.hall.owner - 1, site) {
+    Ok(updated) => updated
+    Err(_) => crash "missing seat in validated roster"
+}
+
+distance : U64, U64 -> U64
+distance = |a, b| {
+    d = (b + 4096 - a) % 4096
+    if d <= 2048 { d } else { 4096 - d }
+}
+
+near : Site, Site -> Bool
+near = |a, b| distance(a.x, b.x) <= 128 and distance(a.y, b.y) <= 128
+
+move_axis : U64, U64 -> U64
+move_axis = |a, b|
+    if distance(a, b) <= 32 { b }
+    else if (b + 4096 - a) % 4096 <= 2048 { (a + 32) % 4096 }
+    else { (a + 4064) % 4096 }
+
+terrain : U64, Site -> U64
+terrain = |world, s| {
+    x = s.x / 64
+    y = s.y / 64
+    (x * 7 + y * 11 + x * y + world) % 5
+}
+
+# Aid is an atomic transfer. The daily allowance belongs to the sender.
+give : Model, Site, Site -> Model
+give = |m, sender, receiver| {
+    a = sender.hall
+    b = receiver.hall
+    if !near(sender, receiver) or sender.next_aid > m.day or a.food < 5 or a.ore < 5 or b.food > 43 or b.ore > 43 {
+        m
+    } else {
+        debit = { ..sender, hall: { ..a, food: a.food - 5, ore: a.ore - 5 }, aid: sender.aid + 1, next_aid: m.day + 1 }
+        credit = { ..receiver, hall: { ..b, food: b.food + 5, ore: b.ore + 5 } }
+        { ..m, sites: put(put(m.sites, debit), credit) }
+    }
+}
+
+order : Model, Site, Str -> Model
+order = |m, s, key|
+    if (Game.rules.valid)(key, Bool.False) {
+        h = (Game.rules.install)(s.hall, key)
+        { ..m, sites: put(m.sites, { ..s, hall: h }) }
+    } else {
+        parts = Str.split_on(key, " ")
+        a = (Game.rules.num)(parts, 1)
+        b = (Game.rules.num)(parts, 2)
+        if a < 4096 and b < 4096 and key == "go ${a.to_str()} ${b.to_str()}" {
+            { ..m, sites: put(m.sites, { ..s, tx: a, ty: b }) }
+        } else if a > List.len(m.sites) or a == s.hall.owner {
+            m
+        } else if key == "link ${a.to_str()}" {
+            { ..m, sites: put(m.sites, { ..s, link: a }) }
+        } else if a > 0 and key == "aid ${a.to_str()}" {
+            give(m, s, get(m.sites, a))
+        } else { m }
+    }
+
+# Each receiver has one write port. Rotate the starting seat daily.
+# Resolving direct links avoids scanning every pair of colonies.
+ports : Model -> List(Bid)
+ports = |m| {
+    n = List.len(m.sites)
+    blank = { id: 0, rank: n }
+    List.fold(m.sites, List.repeat(blank, n), |rows, site|
+        if site.link == 0 or !near(site, get(m.sites, site.link)) {
+            rows
+        } else {
+            index = site.link - 1
+            rank = (site.hall.owner - 1 + n - m.day % n) % n
+            previous = match List.get(rows, index) {
+                Ok(item) => item
+                Err(_) => blank
+            }
+            if rank < previous.rank {
+                match List.set(rows, index, { id: site.hall.owner, rank: rank }) {
+                    Ok(updated) => updated
+                    Err(_) => rows
+                }
+            } else { rows }
+        }
+    )
+}
+
+shift : Model, Site -> Game.Shift
+shift = |m, s| {
+    rival = if s.link == 0 { s } else { get(m.sites, s.link) }
+    h = s.hall
+    tile = terrain(m.world, s)
+    supplied = if tile == 0 { { ..h, food: (Game.rules.cap)(h.food + 1, 48) } }
+        else if tile == 1 { { ..h, ore: (Game.rules.cap)(h.ore + 1, 48) } }
+        else if tile == 2 and (m.day + 1) % 12 == 0 { { ..h, hp: (Game.rules.cap)(h.hp + 1, 20) } }
+        else { h }
+    (Game.rules.work)(supplied, if near(s, rival) { rival.hall } else { h }, m.day)
+}
+
+settle : Site, Game.Shift, Game.Shift, U64 -> Site
+settle = |s, own, incoming, day| {
+    h = (Game.rules.commit)(own, incoming, day)
+    moved = { ..s, hall: h, x: move_axis(s.x, s.tx), y: move_axis(s.y, s.ty) }
+    if h.hp == 0 {
+        fresh = (Game.rules.start)(Game.rules.builder)
+        restored = { ..fresh, depth: h.depth, works: h.works, owner: h.owner }
+        { ..moved, hall: restored, link: 0, falls: s.falls + 1, tx: moved.x, ty: moved.y }
+    } else { moved }
+}
+
+tick : Model -> Model
+tick = |m| {
+    receivers = ports(m)
+    actions = List.map(m.sites, |s| shift(m, s))
+    sites = List.map_with_index(m.sites, |s, i| {
+        own = match List.get(actions, i) {
+            Ok(a) => a
+            Err(_) => crash "one shift per seat"
+        }
+        sender = match List.get(receivers, i) {
+            Ok(bid) => bid.id
+            Err(_) => 0
+        }
+        incoming = if sender == 0 {
+            { ..own, incoming: s.hall.ram, hit: 0 }
+        } else {
+            match List.get(actions, sender - 1) {
+                Ok(a) => a
+                Err(_) => crash "one shift per sender"
+            }
+        }
+        settle(s, own, incoming, m.day + 1)
+    })
+    { ..m, sites: sites, day: m.day + 1 }
+}
+
+update : Model, U64, Str -> Model
+update = |m, pid, key| {
+    n = List.len(m.sites)
+    if pid == 0 {
+        if key == "day" and n > 0 and m.day < 1000000000000 { tick(m) } else { m }
+    } else if pid == n + 1 and n < 128 and key == "join" {
+        { ..m, sites: List.append(m.sites, found(m.world, pid)) }
+    } else if pid <= n and List.len(Str.to_utf8(key)) <= 32 {
+        order(m, get(m.sites, pid), key)
+    } else { m }
+}
+
+# Host checkpoint. The envelope is private to the server and never
+# deserialized from a player order. Verify canonical form on restart.
+encode : Site -> Str
+encode = |s| Str.join_with([
+    (Game.rules.pack)(s.hall), s.x.to_str(), s.y.to_str(), s.tx.to_str(), s.ty.to_str(),
+    s.link.to_str(), s.falls.to_str(), s.aid.to_str(), s.next_aid.to_str(),
+], ":")
+
+snapshot : Model -> Str
+snapshot = |m| {
+    rows = List.map(m.sites, encode)
+    Str.join_with(List.concat(["LR1", m.world.to_str(), m.day.to_str()], rows), "|")
+}
+
+decode : Str -> Site
+decode = |line| {
+    f = Str.split_on(line, ":")
+    {
+        hall: (Game.rules.unpack)((Game.rules.at)(f, 0)),
+        x: (Game.rules.num)(f, 1), y: (Game.rules.num)(f, 2),
+        tx: (Game.rules.num)(f, 3), ty: (Game.rules.num)(f, 4),
+        link: (Game.rules.num)(f, 5), falls: (Game.rules.num)(f, 6),
+        aid: (Game.rules.num)(f, 7), next_aid: (Game.rules.num)(f, 8),
+    }
+}
+
+sane : Site, U64, U64, U64 -> Bool
+sane = |s, id, n, day|
+    s.hall.owner == id and s.hall.ready == 0 and s.hall.cursor == 0 and s.hall.hp > 0
+    and s.x < 4096 and s.y < 4096 and s.tx < 4096 and s.ty < 4096
+    and s.link <= n and s.link != id and s.falls <= day and s.next_aid <= day + 1
+    and s.aid <= s.next_aid and (Game.rules.sane)(s.hall, day)
+
+restore : Str -> Model
+restore = |raw| if List.len(Str.to_utf8(raw)) > 32768 { init(1) } else {
+    f = Str.split_on(raw, "|")
+    world = (Game.rules.num)(f, 1)
+    day = (Game.rules.num)(f, 2)
+    if List.len(f) > 131 or day > 1000000000000 or world < 1 or world > 16 { init(1) }
+    else {
+        sites = List.map(List.drop_first(f, 3), decode)
+        n = List.len(sites)
+        m = { world: world, day: day, sites: sites }
+        checks = List.map_with_index(sites, |s, i| sane(s, i + 1, n, day))
+        if List.all(checks, |ok| ok) and snapshot(m) == raw { m } else { init(1) }
+    }
+}
+
+# Only integer counters and validated ASCII instructions enter the feed.
+row : Site -> Str
+row = |s| {
+    h = s.hall
+    "{\"id\":${h.owner.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"tx\":${s.tx.to_str()},\"ty\":${s.ty.to_str()},\"link\":${s.link.to_str()},\"food\":${h.food.to_str()},\"ore\":${h.ore.to_str()},\"hp\":${h.hp.to_str()},\"depth\":${h.depth.to_str()},\"works\":${h.works.to_str()},\"falls\":${s.falls.to_str()},\"aid\":${s.aid.to_str()},\"plan\":\"${h.plan}\",\"ram\":\"${h.ram}\",\"a\":${h.a.to_str()},\"b\":${h.b.to_str()},\"c\":${h.c.to_str()},\"crew\":${(Game.rules.crew)(h).to_str()}}"
+}
+
+records : Model -> Str
+records = |m| {
+    lines = Str.join_with(List.map(m.sites, row), ",")
+    total = List.fold(m.sites, 0, |sum, s| sum + s.hall.depth + s.aid)
+    "{\"world\":${m.world.to_str()},\"day\":${m.day.to_str()},\"progress\":${total.to_str()},\"sites\":[${lines}]}"
+}
+
+view : Model -> Str
+view = |m| "Loomdeep Realms · world ${m.world.to_str()} · day ${m.day.to_str()} · ${List.len(m.sites).to_str()} halls"
+
+layout : Model, U64, U64 -> Str
+layout = |m, _w, _h| view(m)
+
+wants : Model -> Str
+wants = |_m| "{}"
+
+# Rule oracles: wraparound, late join, clock authority, checkpoint
+# equivalence, and fair rotation at a contested port.
+pair = update(update(init(3), 1, "join"), 2, "join")
+expect distance(4090, 5) == 11 and move_axis(4090, 80) == 26 and move_axis(4, 4050) == 4068
+expect update(pair, 7, "join") == pair and update(pair, 1, "day") == pair
+expect update(pair, 1, "go 4096 9") == pair and update(pair, 2, "link 2") == pair
+expect update(pair, 1, "go 01 9") == pair and update(pair, 1, "aid 0") == pair
+expect {
+    later = tick(update(pair, 1, "link 2"))
+    grown = update(later, 3, "join")
+    List.len(grown.sites) == 3 and restore(snapshot(grown)) == grown
+    and tick(restore(snapshot(grown))) == tick(grown)
+}
+expect {
+    three = update(pair, 3, "join")
+    rivals = update(update(three, 1, "link 3"), 2, "link 3")
+    before = List.get(ports(rivals), 2)
+    after = List.get(ports(tick(rivals)), 2)
+    before == Ok({ id: 1, rank: 0 }) and after == Ok({ id: 2, rank: 0 })
+}
+expect {
+    stock = tick(pair)
+    paid = update(stock, 1, "aid 2")
+    donor = get(paid.sites, 1)
+    target = get(paid.sites, 2)
+    donor.aid == 1 and target.hall.food == get(stock.sites, 2).hall.food + 5
+    and donor.hall.ore + 5 == get(stock.sites, 1).hall.ore and update(paid, 1, "aid 2") == paid
+}
+expect restore("bad") == init(1)
