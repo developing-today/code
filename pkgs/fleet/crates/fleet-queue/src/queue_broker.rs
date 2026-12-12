@@ -2232,6 +2232,92 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn coordinator_sweep_run_detail_parser_requires_correlated_success() {
+        use crate::turso_queue::{CoordGh, CoordRunState};
+        // Oracle: cached GitHub response fixtures exercise the production
+        // adapter without credentials or a network. Only the requested ID
+        // with completed/success proves a successful terminal run.
+        for (body, expected) in [
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Succeeded,
+            ),
+            (
+                json!({"id": 8, "status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"status": "completed", "conclusion": "success"}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "in_progress"}),
+                CoordRunState::Live,
+            ),
+            (json!({"id": 7, "status": "queued"}), CoordRunState::Live),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": "failure"}),
+                CoordRunState::OtherTerminal,
+            ),
+            (
+                json!({"id": 7, "status": "completed", "conclusion": null}),
+                CoordRunState::Unknown,
+            ),
+            (
+                json!({"id": 7, "status": "unexpected"}),
+                CoordRunState::Unknown,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs/7".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.run_state("test/runner", 7), Ok(expected), "{body}");
+        }
+    }
+
+    #[test]
+    fn coordinator_sweep_live_list_parser_rejects_partial_or_malformed_evidence() {
+        // Oracle: each count and every positive ID must match the complete
+        // page; missing/truncated/malformed data is not an empty live set.
+        for (body, expected) in [
+            (json!({"total_count": 0, "workflow_runs": []}), Some(vec![])),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 7}]}),
+                Some(vec![7]),
+            ),
+            (
+                json!({"total_count": 101, "workflow_runs": [{"id": 7}]}),
+                None,
+            ),
+            (json!({"workflow_runs": []}), None),
+            (json!({"total_count": 0}), None),
+            (
+                json!({"total_count": 1, "workflow_runs": [{"id": 0}]}),
+                None,
+            ),
+        ] {
+            let gh = BrokerCoordGh {
+                secrets_url: String::new(),
+                secrets_token: String::new(),
+                agent: ureq::agent(),
+                token: Mutex::new(None),
+                pass: Mutex::new(std::collections::HashMap::from([(
+                    "/repos/test/runner/actions/runs?status=queued&per_page=100".to_string(),
+                    body.clone(),
+                )])),
+            };
+            assert_eq!(gh.ids_for("test/runner", "queued").ok(), expected, "{body}");
+        }
+    }
+
     fn test_state() -> State {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)

@@ -1159,6 +1159,24 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                 let Some(run_id) = row.get("run_id").and_then(|v| v.as_i64()) else {
                     continue;
                 };
+                // Rotate every examined row, even when live or inconclusive:
+                // otherwise the same first 50 claims starve all later rows.
+                // This is observation bookkeeping, not terminal evidence.
+                if let Err(e) = t.exec(
+                    "UPDATE placement_claims SET updated_at = ? \
+                    WHERE handle = ? AND state = 'confirmed' AND kind = 'github-actions' \
+                    AND owner = ? AND surface = ? AND run_id = ?",
+                    &[
+                        Arg::Text(now.to_string()),
+                        Arg::Text(handle.to_string()),
+                        Arg::Text(owner.to_string()),
+                        Arg::Text(surface.to_string()),
+                        Arg::Int(run_id),
+                    ],
+                ) {
+                    errors.push(json!(format!("observe {handle}: {e}")));
+                    continue;
+                }
                 let Some(live) = live_by_owner.get(owner) else {
                     // The owner refresh failed or was incomplete.
                     continue;
@@ -1348,6 +1366,21 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                     ],
                 )?;
                 if changed.affected == 0 {
+                    // Another sweep won the queued->granted transition. Undo
+                    // only the budget reservation made by this losing attempt.
+                    if kind == "blacksmith" && !bmonth.is_empty() && bmonth == month {
+                        t.exec(
+                            "UPDATE placement_budgets \
+                            SET reserved_minutes = MAX(0, reserved_minutes - ?), updated_at = ? \
+                            WHERE month = ? AND surface = ?",
+                            &[
+                                Arg::Float(est),
+                                Arg::Text(now.to_string()),
+                                Arg::Text(bmonth.clone()),
+                                Arg::Text(surface.clone()),
+                            ],
+                        )?;
+                    }
                     return Ok(false);
                 }
                 t.exec(
@@ -1761,6 +1794,7 @@ mod placement_coord_tests {
             run_states: HashMap::new(),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
         for i in 0..9 {
             let out = claim(&t, &format!("gh{i:02}"), "fleet-org", json!({}));
@@ -1884,6 +1918,7 @@ mod placement_coord_tests {
         run_states: HashMap<(String, i64), CoordRunState>,
         run_errors: HashMap<(String, i64), String>,
         terminal: HashMap<(String, i64), f64>,
+        run_calls: Mutex<Vec<i64>>,
     }
 
     impl CoordGh for FakeGh {
@@ -1897,6 +1932,7 @@ mod placement_coord_tests {
             Ok(self.live.get(repo).cloned().unwrap_or_default())
         }
         fn run_state(&self, repo: &str, run_id: i64) -> Result<CoordRunState, String> {
+            self.run_calls.lock().unwrap().push(run_id);
             let key = (repo.to_string(), run_id);
             if let Some(error) = self.run_errors.get(&key) {
                 return Err(error.clone());
@@ -1925,6 +1961,14 @@ mod placement_coord_tests {
         }
         let queued = claim(t, "gh-waiter", "fleet-org", json!({}));
         assert_eq!(queued["status"], "queued", "{queued}");
+        let younger = claim(t, "gh-waiter-younger", "fleet-org", json!({}));
+        assert_eq!(younger["status"], "queued", "{younger}");
+        // Oracle: deterministic FIFO ages, independent of wall-clock resolution.
+        t.exec(
+            "UPDATE placement_claims SET created_at = ? WHERE handle = 'gh-waiter'",
+            &[Arg::Text("2020-01-01T00:00:00Z".to_string())],
+        )
+        .unwrap();
     }
 
     fn confirmed_state(t: &TursoBackend, handle: &str) -> String {
@@ -1932,6 +1976,49 @@ mod placement_coord_tests {
             .as_str()
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn coordinator_sweep_bounded_scan_rotates_past_fifty_unknown_claims() {
+        // Oracle: two bounded passes must reach the 51st row even while
+        // the first 50 remain unresolved. Each pass reads at most 50 details.
+        let t = fake_backend();
+        let now = now_iso();
+        let old = coord_iso_from_epoch(coord_parse_iso(&now).unwrap() - 10);
+        for id in 1..=51 {
+            t.exec(
+                "INSERT INTO placement_claims \
+                (handle, owner, surface, kind, seat, state, run_id, created_at, updated_at) \
+                VALUES (?, 'developing-today', 'fleet-org', 'github-actions', 'test', 'confirmed', ?, ?, ?)",
+                &[
+                    Arg::Text(format!("rotate-{id:03}")),
+                    Arg::Int(id),
+                    Arg::Text(old.clone()),
+                    Arg::Text(old.clone()),
+                ],
+            ).unwrap();
+        }
+        let repo = coord_surface_repo(&coord_registry().unwrap(), "fleet-org");
+        let gh = FakeGh {
+            loads: HashMap::new(),
+            live: HashMap::new(),
+            live_errors: HashMap::new(),
+            run_states: HashMap::from([((repo, 51), CoordRunState::Succeeded)]),
+            run_errors: HashMap::new(),
+            terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
+        };
+        let first = coordinator_sweep(&t, &gh, &now);
+        assert_eq!(first["github_released"], 0, "{first}");
+        assert_eq!(gh.run_calls.lock().unwrap().len(), 50);
+        gh.run_calls.lock().unwrap().clear();
+        let later = coord_iso_from_epoch(coord_parse_iso(&now).unwrap() + 1);
+        let second = coordinator_sweep(&t, &gh, &later);
+        assert_eq!(second["github_released"], 1, "{second}");
+        assert!(gh.run_calls.lock().unwrap().contains(&51));
+        assert!(gh.run_calls.lock().unwrap().len() <= 50);
+        assert_eq!(confirmed_state(&t, "rotate-051"), "released");
+        assert_eq!(confirmed_state(&t, "rotate-001"), "confirmed");
     }
 
     #[test]
@@ -1947,18 +2034,21 @@ mod placement_coord_tests {
             run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
 
-        let first = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+        let first = coordinator_sweep(&t, &gh, &now_iso());
         assert_eq!(first["github_released"], 1, "{first}");
         assert_eq!(first["granted"], 1, "{first}");
         assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
 
-        let second = coordinator_sweep(&t, &gh, "2026-12-12T20:00:20Z");
+        let second = coordinator_sweep(&t, &gh, &now_iso());
         assert_eq!(second["github_released"], 0, "{second}");
         assert_eq!(second["granted"], 0, "{second}");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
     }
 
     #[test]
@@ -1974,6 +2064,7 @@ mod placement_coord_tests {
             run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         });
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(3));
         let workers: Vec<_> = (0..2)
@@ -1983,7 +2074,7 @@ mod placement_coord_tests {
                 let barrier = barrier.clone();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    coordinator_sweep(&t, gh.as_ref(), "2026-12-12T20:00:00Z")
+                    coordinator_sweep(&t, gh.as_ref(), &now_iso())
                 })
             })
             .collect();
@@ -2010,6 +2101,7 @@ mod placement_coord_tests {
         );
         assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
         let load = verb_placement_load(&t, &json!({}));
         let owner = load["owners"]
             .as_array()
@@ -2038,8 +2130,9 @@ mod placement_coord_tests {
                 run_states: HashMap::from([((repo, run_id), state)]),
                 run_errors: HashMap::new(),
                 terminal: HashMap::new(),
+                run_calls: Mutex::new(Vec::new()),
             };
-            let summary = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+            let summary = coordinator_sweep(&t, &gh, &now_iso());
             assert_eq!(summary["github_released"], 0, "{state:?}: {summary}");
             assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
             assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
@@ -2054,16 +2147,17 @@ mod placement_coord_tests {
         let registry = coord_registry().unwrap();
         let repo = coord_surface_repo(&registry, "fleet-org");
         let owner_repo = coord_hosts(&registry)["developing-today"][0].clone();
-        let gh = FakeGh {
+        let mut gh = FakeGh {
             loads: HashMap::new(),
             live: HashMap::new(),
             live_errors: HashMap::from([(owner_repo, "partial GitHub live-list read".to_string())]),
             run_states: HashMap::from([((repo.clone(), run_id), CoordRunState::Succeeded)]),
             run_errors: HashMap::from([((repo, run_id), "GitHub detail unavailable".to_string())]),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
 
-        let summary = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+        let summary = coordinator_sweep(&t, &gh, &now_iso());
         assert_eq!(summary["github_released"], 0, "{summary}");
         assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
@@ -2071,6 +2165,14 @@ mod placement_coord_tests {
             !summary["errors"].as_array().unwrap().is_empty(),
             "{summary}"
         );
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+        // Independently exercise a detail error after a complete list.
+        gh.live_errors.clear();
+        let failed_detail = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(*gh.run_calls.lock().unwrap(), vec![run_id]);
+        assert_eq!(failed_detail["github_released"], 0, "{failed_detail}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
     }
 
     #[test]
@@ -2080,19 +2182,34 @@ mod placement_coord_tests {
         seed_confirmed_github_with_waiter(&t, run_id);
         let registry = coord_registry().unwrap();
         let repo = coord_surface_repo(&registry, "fleet-org");
-        let gh = FakeGh {
-            loads: HashMap::new(),
+        let mut gh = FakeGh {
+            // The complete live snapshot carries one running job; it replaces
+            // the confirmed reservation in occupancy rather than freeing it.
+            loads: HashMap::from([(repo.clone(), (1, 0))]),
             live: HashMap::from([(repo.clone(), vec![run_id])]),
             live_errors: HashMap::new(),
             run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
 
-        let summary = coordinator_sweep(&t, &gh, "2026-12-12T20:00:00Z");
+        let summary = coordinator_sweep(&t, &gh, &now_iso());
         assert_eq!(summary["github_released"], 0, "{summary}");
         assert_eq!(confirmed_state(&t, "gh-held-00"), "confirmed");
         assert_eq!(confirmed_state(&t, "gh-waiter"), "queued");
+        assert!(gh.run_calls.lock().unwrap().is_empty());
+
+        // Oracle: the same client never polls; the next complete snapshot
+        // moves live -> successful terminal and admits only the oldest waiter.
+        gh.loads.clear();
+        gh.live.clear();
+        let terminal = coordinator_sweep(&t, &gh, &now_iso());
+        assert_eq!(terminal["github_released"], 1, "{terminal}");
+        assert_eq!(terminal["granted"], 1, "{terminal}");
+        assert_eq!(confirmed_state(&t, "gh-held-00"), "released");
+        assert_eq!(confirmed_state(&t, "gh-waiter"), "granted");
+        assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
     }
 
     /// Test 4: saturation queues, and the sweep grants FIFO as
@@ -2121,6 +2238,7 @@ mod placement_coord_tests {
             run_states: HashMap::new(),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
+            run_calls: Mutex::new(Vec::new()),
         };
         let now = now_iso();
         let sum = coordinator_sweep(&t, &gh, &now);
