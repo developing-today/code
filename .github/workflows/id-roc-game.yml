@@ -192,6 +192,9 @@ jobs:
       - name: Checkers tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/program/main.roc
 
+      - name: Harbor Hex tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/harbor-hex/program/main.roc
+
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
 
