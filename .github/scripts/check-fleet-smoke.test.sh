@@ -112,6 +112,55 @@ make_fixture "$MUT"
 printf 'x-custom:\n  pull_request:\n' >>"$MUT/.github/workflows/fleet-smoke.yml"
 expect_pass "$MUT" "pull_request key outside on: is not a trigger (#23805)"
 
+# Branch filter, trailing comments, duplicate keys (#23945): the push
+# trigger must be scoped to exactly main, evidence in a trailing
+# comment certifies nothing, and a duplicate registry key must not
+# last-win its way to "mapped".
+MUT="$TMP/branches-dev"
+make_fixture "$MUT"
+sed -i 's/branches: \[main\]/branches: [dev]/' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "push branches [dev] instead of [main] (#23945)"
+
+MUT="$TMP/branches-ignore-main"
+make_fixture "$MUT"
+sed -i 's/branches: \[main\]/branches-ignore: [main]/' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "push branches-ignore [main] (#23945)"
+
+MUT="$TMP/no-branches"
+make_fixture "$MUT"
+sed -i '/branches: \[main\]/d' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "push trigger with no branches filter (#23945)"
+
+MUT="$TMP/branches-block-list"
+make_fixture "$MUT"
+python3 - "$MUT/.github/workflows/fleet-smoke.yml" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+text = text.replace("    branches: [main]", "    branches:\n      - main")
+open(path, "w").write(text)
+PYEOF
+expect_pass "$MUT" "push branches block list naming only main (#23945)"
+
+MUT="$TMP/trailing-comment-evidence"
+make_fixture "$MUT"
+sed -i 's|.*bash pkgs/fleet/smoke.sh.*|      - run: echo hi # bash pkgs/fleet/smoke.sh|' "$MUT/.github/workflows/fleet-smoke.yml"
+expect_fail "$MUT" "suite invocation only in a trailing comment (#23945)"
+
+MUT="$TMP/registry-duplicate-status"
+make_fixture "$MUT"
+python3 - "$MUT/.github/test-suite-registry.json" <<'PYEOF'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+row = text.find('"fleet.smoke"')
+status = text.find('"status": "mapped"', row)
+assert row >= 0 and status >= 0
+text = text[:status] + '"status": "uncovered", ' + text[status:]
+open(path, "w").write(text)
+PYEOF
+expect_fail "$MUT" "registry row with duplicate status keys (#23945)"
+
 # Argument contract: empty/extra/non-directory/option-like ROOT is a
 # usage error (exit 2), never a silent default or an ignored argument.
 expect_usage_error() { # expect_usage_error <label> [args...]

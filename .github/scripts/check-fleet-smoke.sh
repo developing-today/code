@@ -58,8 +58,11 @@ err() {
 
 # Evidence must be live workflow text (#23805): a commented-out line
 # certifies nothing, and a trigger key counts only under `on:` -- a
-# `push:` key under some other mapping is not a trigger.
-wf_live() { grep -v '^[[:space:]]*#' "$WF"; }
+# `push:` key under some other mapping is not a trigger. A trailing
+# comment is not evidence either (#23945): `- run: echo hi # bash
+# pkgs/fleet/smoke.sh` runs echo, not the suite, so strip everything
+# from a whitespace-preceded '#' before matching.
+wf_live() { grep -v '^[[:space:]]*#' "$WF" | sed 's/[[:space:]][[:space:]]*#.*$//'; }
 wf_has() { wf_live | grep -qF "$1"; }
 on_block="$(awk '/^on:/{inon=1; print; next} inon && /^[^[:space:]#]/{inon=0} inon{print}' "$WF" | grep -v '^[[:space:]]*#' || true)"
 has_trigger() {
@@ -89,6 +92,29 @@ for trigger in pull_request pull_request_target merge_group; do
     err "workflow declares the ${trigger} trigger - main-only CI policy forbids PR triggers"
   fi
 done
+# The push trigger must be scoped to main exactly (#23945): the
+# branch filter was never read, so branches: [dev],
+# branches-ignore: [main], and no filter at all (push to any branch)
+# all certified a workflow that no longer runs on main.
+push_block="$(printf '%s\n' "$on_block" | awk '
+  function indent(line) { match(line, /^[[:space:]]*/); return RLENGTH }
+  /^[[:space:]]+push:/ { inpush=1; push_indent=indent($0); print; next }
+  inpush && /^[[:space:]]*[A-Za-z_-]+:/ && indent($0) <= push_indent { inpush=0 }
+  inpush { print }')"
+if printf '%s\n' "$push_block" | grep -qE '^[[:space:]]+(branches|tags)-ignore:'; then
+  err "push trigger uses branches-ignore/tags-ignore - main-only CI policy requires an explicit branches: [main] filter"
+fi
+branches_line="$(printf '%s\n' "$push_block" | grep -E '^[[:space:]]+branches:' | head -1 || true)"
+if [ -z "$branches_line" ]; then
+  err "push trigger has no branches filter - it would run on pushes to any branch, not only main"
+elif ! printf '%s' "$branches_line" | grep -qE 'branches:[[:space:]]*\[[[:space:]]*"?main"?[[:space:]]*\][[:space:]]*$'; then
+  # Block-list form: branches: followed by `- main` entries only.
+  branch_entries="$(printf '%s\n' "$push_block" | awk '/^[[:space:]]+branches:[[:space:]]*$/{inb=1; next} inb && /^[[:space:]]+-/{print; next} inb{inb=0}')"
+  if [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-[[:space:]]+"?main"?[[:space:]]*$' || true)" -ne 1 ] ||
+    [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-' || true)" -ne 1 ]; then
+    err "push trigger branches filter does not name exactly main: ${branches_line#*branches:}"
+  fi
+fi
 if ! wf_has '"pkgs/fleet/**"'; then
   err "workflow path filter does not cover pkgs/fleet/** — a Fleet change could silently skip the suite"
 fi
@@ -120,8 +146,25 @@ python3 - "$REGISTRY" <<'PYEOF' || err "registry row fleet.smoke is not mapped t
 import json
 import sys
 
-with open(sys.argv[1]) as fh:
-    registry = json.load(fh)
+
+def no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.load, so a row saying
+    # "status":"uncovered","status":"mapped" would certify coverage
+    # the registry does not unambiguously state (#23945; same guard
+    # as check-suite-registry.sh, #23906).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in registry JSON")
+        obj[key] = value
+    return obj
+
+
+try:
+    with open(sys.argv[1]) as fh:
+        registry = json.load(fh, object_pairs_hook=no_duplicate_keys)
+except Exception:
+    sys.exit(1)
 rows = [s for s in registry["suites"] if s["id"] == "fleet.smoke"]
 if len(rows) != 1:
     sys.exit(1)

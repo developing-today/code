@@ -147,4 +147,29 @@ printf '\n  \n' >"$TMP/blank.files"
 expect_usage "all-blank files-file" --title "fix: x" \
   --body-file "$TMP/usage.body" --files-file "$TMP/blank.files"
 
+# 13. Fail-open seams (#23947): quoted attestation, padded paths,
+#     and a tab after `fix` must not slip the guard.
+run_case fenced-attestation "fix: stop the daemon leaking sockets" false \
+  "$(printf '```\nNo test: example only\n```')" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "No test attestation inside a fenced code block (#23947)"
+
+run_case html-comment-attestation "fix: stop the daemon leaking sockets" false \
+  "$(printf '<!--\nNo test: commented out\n-->')" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "No test attestation inside an HTML comment (#23947)"
+
+run_case indented-attestation "fix: stop the daemon leaking sockets" false \
+  "    No test: indented code block" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "No test attestation in an indented code block (#23947)"
+
+run_case padded-path "fix: stop the daemon leaking sockets" false "" \
+  " pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "padded changed-file path still in scope (#23947)"
+
+run_case tab-after-fix "$(printf 'fix\t(mcpx): stop the daemon leaking sockets')" false "" \
+  "pkgs/mcpx/internal/daemon/registry.go"
+expect_fail "tab after fix still a fix title (#23947)"
+
 echo "check-mcpx-fix-test.test.sh: all contract tests passed"
