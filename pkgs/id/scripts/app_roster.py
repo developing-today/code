@@ -41,6 +41,10 @@ def _path(value: object, name: str) -> Path:
     text = os.fspath(value)
     if not isinstance(text, str) or not text or "\x00" in text:
         raise RosterError(f"expected a non-empty {name} path")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise RosterError(f"expected a UTF-8 {name} path") from exc
     return Path(text)
 
 
@@ -60,7 +64,10 @@ def tracked_manifest_paths(repo_root: Path) -> list[Path]:
     for raw in result.stdout.split(b"\0"):
         if not raw:
             continue
-        relative = Path(raw.decode("utf-8"))
+        try:
+            relative = Path(raw.decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise RosterError("tracked path under pkgs/id/apps is not UTF-8") from exc
         if (
             relative.parts[:3] == ("pkgs", "id", "apps")
             and len(relative.parts) == 5
@@ -167,9 +174,13 @@ def _str_list(value: object, name: str) -> list[str]:
 def _rows(rows: object, fields: tuple[str, ...]) -> list[dict[str, object]]:
     if not isinstance(rows, list):
         raise RosterError("expected a list of app rows")
+    seen: set[str] = set()
     for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
-            raise RosterError("expected app rows with a string id")
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+            raise RosterError("expected app rows with a non-empty string id")
+        if row["id"] in seen:
+            raise RosterError(f"duplicate app row id {row['id']!r}")
+        seen.add(row["id"])
         for field in fields:
             _str_list(row.get(field), field)
     return rows
@@ -281,6 +292,10 @@ def execution_matrix(result: dict, index: dict) -> dict:
             for name in sorted(set(names)):
                 key = f"{kind}:{name}"
                 receipts = index.get((app["id"], key), [])
+                if not isinstance(receipts, list) or not all(
+                    isinstance(receipt, dict) for receipt in receipts
+                ):
+                    raise RosterError("expected receipt lists of objects in the index")
                 surfaces.append({
                     "surface": key,
                     "status": "historical-receipt" if receipts else "unverified",

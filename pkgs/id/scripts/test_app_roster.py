@@ -210,6 +210,33 @@ class AppRosterTests(unittest.TestCase):
             with self.assertRaises(RosterError):
                 call()
 
+    def test_surrogate_paths_and_malformed_evidence_fail_closed(self):
+        # Oracle: malformed shapes raise RosterError (the only error main
+        # catches), never UnicodeEncode/DecodeError, and non-list receipts
+        # never mark a surface historical-receipt.
+        manifest = write_app(self.apps, "alpha", "alpha", ("roc-world",))
+        for call in (
+            lambda: scan_manifests([manifest], str(self.apps) + "\ud800"),
+            lambda: scan_apps(str(self.apps) + "\ud800"),
+            lambda: load_receipts("receipts\ud800.toml"),
+            lambda: render_roster(
+                [{"id": "a", "source": "s", "hosts": []},
+                 {"id": "a", "source": "s", "hosts": []}], "rev"),
+            lambda: render_roster([{"id": "", "source": "s", "hosts": []}], "rev"),
+            lambda: execution_matrix(
+                {"apps": [{"id": "a", "hosts": ["h"], "interfaces": []}]},
+                {("a", "host:h"): "notalist"}),
+            lambda: execution_matrix(
+                {"apps": [{"id": "a", "hosts": ["h"], "interfaces": []}]},
+                {("a", "host:h"): ["notadict"]}),
+        ):
+            with self.assertRaises(RosterError):
+                call()
+        fake = unittest.mock.Mock(returncode=0, stdout=b"pkgs/id/apps/\xff/app.toml\0", stderr=b"")
+        with patch("app_roster.subprocess.run", return_value=fake):
+            with self.assertRaises(RosterError):
+                tracked_manifest_paths(self.apps)
+
 
 if __name__ == "__main__":
     unittest.main()
