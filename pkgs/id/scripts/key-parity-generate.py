@@ -61,8 +61,9 @@ def roc_str(value: str) -> str:
             out.append("\\t")
         elif code < 0x20 or code == 0x7F:
             out.append(f"\\u({code:x})")
-        elif ch == "$" and value[index + 1:index + 2] == "{":
-            # Roc string interpolation is ${...}: a fixture value must
+        elif ch == "$" and value[index + 1:index + 2] in ("{", "("):
+            # Roc string interpolation is ${...} in this dialect (and $(...)
+            # in classic Roc): a fixture value must
             # stay literal text, never a live interpolation expression.
             out.append("\\u(24)")
         else:
