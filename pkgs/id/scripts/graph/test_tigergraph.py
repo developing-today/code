@@ -105,6 +105,14 @@ class TigerGraphTest(unittest.TestCase):
                 tigergraph.export(self.collection, bad)
         self.assertFalse(self.path.exists())
 
+    def test_malformed_collection_fails_closed(self):
+        # Oracle (BE757): a malformed collection raises ValueError and
+        # leaves no bundle behind, never AttributeError.
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                tigergraph.export(bad, self.path)
+        self.assertFalse(self.path.exists())
+
     def test_no_overwrite(self):
         # Oracle: even a valid empty collection cannot replace existing output.
         self.assertEqual(tigergraph.export(self.collection, self.path), 0)
