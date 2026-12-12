@@ -35,17 +35,17 @@ Even inside sandboxed runtimes, "deterministic" replay can diverge across machin
 
 ## 5. Verification Checklist for `ID-PCAP-v1` Implementations
 
-| Risk | Concrete Mitigation | Grounded Precedent |
-|---|---|---|
-| Signature malleability on metadata | Sign PAE-framed `payloadType` + exact bytes | DSSE (S5) |
-| Secret leakage in shared captures | Boundary-tagged salted BLAKE3 redaction sentinels | Track G §3.4 + salted commitments |
-| x86-64 vs. ARM64 float divergence | Enable Wasm NaN canonicalization + fixed fuel ceiling | WebAssembly Core Spec Appendix (S3) |
-| Divergent app module hashes | Clamp build timestamps via `SOURCE_DATE_EPOCH` | Reproducible Builds (S4) |
+| Risk                               | Concrete Mitigation                                   | Grounded Precedent                  |
+| ---------------------------------- | ----------------------------------------------------- | ----------------------------------- |
+| Signature malleability on metadata | Sign PAE-framed `payloadType` + exact bytes           | DSSE (S5)                           |
+| Secret leakage in shared captures  | Boundary-tagged salted BLAKE3 redaction sentinels     | Track G §3.4 + salted commitments   |
+| x86-64 vs. ARM64 float divergence  | Enable Wasm NaN canonicalization + fixed fuel ceiling | WebAssembly Core Spec Appendix (S3) |
+| Divergent app module hashes        | Clamp build timestamps via `SOURCE_DATE_EPOCH`        | Reproducible Builds (S4)            |
 
 ## 6. Verified Primary Sources
 
-- **S1:** SLSA, *Provenance Specification v1.0* — <https://slsa.dev/spec/v1.0/provenance>
-- **S2:** in-toto, *Attestation Framework Specification* — <https://github.com/in-toto/attestation>
-- **S3:** W3C WebAssembly Core Specification, *Implementation Limitations & Non-Determinism* — <https://webassembly.github.io/spec/core/appendix/implementation.html>
-- **S4:** Reproducible Builds, *SOURCE_DATE_EPOCH Specification* — <https://reproducible-builds.org/docs/source-date-epoch/>
-- **S5:** Secure Systems Lab / OpenSSF, *Dead Simple Signing Envelope (DSSE)* — <https://github.com/dsse-lf/dsse>
+- **S1:** SLSA, _Provenance Specification v1.0_ — <https://slsa.dev/spec/v1.0/provenance>
+- **S2:** in-toto, _Attestation Framework Specification_ — <https://github.com/in-toto/attestation>
+- **S3:** W3C WebAssembly Core Specification, _Implementation Limitations & Non-Determinism_ — <https://webassembly.github.io/spec/core/appendix/implementation.html>
+- **S4:** Reproducible Builds, _SOURCE_DATE_EPOCH Specification_ — <https://reproducible-builds.org/docs/source-date-epoch/>
+- **S5:** Secure Systems Lab / OpenSSF, _Dead Simple Signing Envelope (DSSE)_ — <https://github.com/dsse-lf/dsse>

@@ -168,14 +168,35 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
             inventory = pathlib.Path(directory) / "workers.json"
             inventory.write_text('{"workers":[{"name":"one","state":"in service"}]}')
             output = pathlib.Path(directory) / "snapshot.json"
-            base = ["--workers-json", str(inventory), "--main-rev", "a" * 40, "--output", str(output)]
+            base = [
+                "--workers-json",
+                str(inventory),
+                "--main-rev",
+                "a" * 40,
+                "--output",
+                str(output),
+            ]
 
             for duplicate in ("--workers-json", "--main-rev", "--output"):
-                args = base + [duplicate, str(inventory) if duplicate != "--main-rev" else "b" * 40]
+                args = base + [
+                    duplicate,
+                    str(inventory) if duplicate != "--main-rev" else "b" * 40,
+                ]
                 with self.subTest(option=duplicate):
-                    with patch.dict(snapshot.os.environ, {"CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "test-token"}):
+                    with patch.dict(
+                        snapshot.os.environ,
+                        {
+                            "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                            "CLOUDFLARE_API_TOKEN": "test-token",
+                        },
+                    ):
                         with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                            with patch.object(snapshot.Path, "read_text") as read_inventory, patch.object(snapshot, "urlopen") as request:
+                            with (
+                                patch.object(
+                                    snapshot.Path, "read_text"
+                                ) as read_inventory,
+                                patch.object(snapshot, "urlopen") as request,
+                            ):
                                 with self.assertRaises(SystemExit) as raised:
                                     snapshot.main(args)
                     self.assertEqual(raised.exception.code, 2)
@@ -190,9 +211,7 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
 
         def open_api(request, timeout):
             self.assertEqual(timeout, 10)
-            self.assertEqual(
-                request.get_header("Authorization"), "Bearer test-token"
-            )
+            self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
             requests.append(request.full_url)
             if "/workers/scripts/one/deployments?" in request.full_url:
                 return io.BytesIO(
@@ -203,7 +222,10 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                                 "deployments": [
                                     {
                                         "versions": [
-                                            {"version_id": version_id, "percentage": 100}
+                                            {
+                                                "version_id": version_id,
+                                                "percentage": 100,
+                                            }
                                         ]
                                     }
                                 ]
@@ -226,7 +248,9 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                 )
             if "/workers/scripts/two/deployments?" in request.full_url:
                 raise TimeoutError("offline")
-            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+            raise AssertionError(
+                f"unexpected Cloudflare API request: {request.full_url}"
+            )
 
         workers = [
             {
@@ -290,7 +314,9 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                         }
                     ).encode()
                 )
-            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+            raise AssertionError(
+                f"unexpected Cloudflare API request: {request.full_url}"
+            )
 
         resolved = type("Completed", (), {"returncode": 0, "stdout": sha + "\n"})()
         with (
@@ -328,7 +354,10 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                                 "deployments": [
                                     {
                                         "versions": [
-                                            {"version_id": version_id, "percentage": 100}
+                                            {
+                                                "version_id": version_id,
+                                                "percentage": 100,
+                                            }
                                         ]
                                     }
                                 ]
@@ -347,12 +376,16 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                                     "workers/tag": tag_secret,
                                     "private/key": token_secret,
                                 },
-                                "metadata": {"annotations": {"workers/tag": "git-short"}},
+                                "metadata": {
+                                    "annotations": {"workers/tag": "git-short"}
+                                },
                             },
                         }
                     ).encode()
                 )
-            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+            raise AssertionError(
+                f"unexpected Cloudflare API request: {request.full_url}"
+            )
 
         diagnostics = {}
         worker = [{"name": "decision-events", "state": "in service"}]
@@ -378,7 +411,10 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
             with (
                 patch.dict(
                     snapshot.os.environ,
-                    {"CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "test-token"},
+                    {
+                        "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                        "CLOUDFLARE_API_TOKEN": "test-token",
+                    },
                 ),
                 patch.object(snapshot, "urlopen", side_effect=open_api),
                 contextlib.redirect_stdout(io.StringIO()) as stdout,

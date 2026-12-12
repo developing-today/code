@@ -31,6 +31,19 @@ A host runs code it did not write, so the design gives modules a provenance chai
 - `2026-10-16T09-30-00Z_feature_world_module_provenance` (2026-10-16, 09:30) designs world module build provenance — the provenance recorded at build time. The two records share a timestamp prefix and a name; the survey counts them as distinct records, observed provenance and build provenance.
 - `2026-11-02T00-31-45Z_design_module_trust` (2026-11-02) designs module trust as an admin trust list plus an install-time signature check. The survey homes this record in the identity chapter; it is cross-linked here because install-time trust is a runtime gate. See [Design: identity, directory, groups and delegation](identity-directory-groups.md).
 
+The implementation separates three facts a launcher or operator may need:
+
+| Fact | What it means |
+| --- | --- |
+| Install policy | Source-only mode is opt-in for world serving. It refuses raw module installation, including streaming uploads. |
+| Observed install | The active-module query reports installation provenance. A successful install under a configured trust list reflects that host's policy, not approval by every host or a license statement. |
+| Source build | A successful source compile can record compiler identity and digest, platform and source digests, target and arguments. Do not infer missing build information from the installed bytes or publisher. |
+
+The existing session tests cover source-only refusal, trust-list decisions and
+active provenance readback. They establish host behavior with fixtures, not that
+any public listing, hosted environment or third-party artifact was verified. A
+separate compiler fixture is required to prove a source build end to end.
+
 Licensing constrains hosting: `2026-11-05T15-08-16Z_research_id5986_agpl_gpl_hosting` (2026-11-05) researches AGPL/GPL hosting — inspectable worlds, uploads, and self-hosting (#5986, under #5955). The design position the research supports is that world source stays inspectable when a world is hosted for others.
 
 ## The guest runtime: Roc support libraries and the authoring loop

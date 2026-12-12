@@ -8,14 +8,14 @@
 
 ## 1. Why this supplement exists
 
-Track G §4 introduces a formal purity product lattice $\mathcal{L}$ with a fail-closed top element ($	op$) and proves two crucial composition results: **Theorem 1 (`Integrate`: $A owtie B$)** and **Theorem 2 (`Embed`: $A 	riangleright B$)**, refuting both naive `max(A, B)` and naive "embedding isolates everything". Grounding these lattice laws in **order theory**, **SafeHaskell**, **Koka algebraic effects**, **Roc platforms**, and **Information Flow Control (IFC)** makes the admission rules concrete and auditable for `id-caps`.
+Track G §4 introduces a formal purity product lattice $\mathcal{L}$ with a fail-closed top element ($ op$) and proves two crucial composition results: **Theorem 1 (`Integrate`: $A owtie B$)** and **Theorem 2 (`Embed`: $A riangleright B$)**, refuting both naive `max(A, B)` and naive "embedding isolates everything". Grounding these lattice laws in **order theory**, **SafeHaskell**, **Koka algebraic effects**, **Roc platforms**, and **Information Flow Control (IFC)** makes the admission rules concrete and auditable for `id-caps`.
 
 ## 2. Order-theoretic & language-design precedents
 
-### Join-semilattices and fail-closed $	op$ (source S4)
+### Join-semilattices and fail-closed $ op$ (source S4)
 
-- A bounded lattice $(\mathcal{L}, \sqsubseteq, \sqcup, ot, 	op)$ guarantees that every pair of elements $(a, b)$ has a unique least upper bound $a \sqcup b$ (join), with $ot$ representing pure deterministic computation and $	op$ representing **untrusted / unknown / fail-closed** (source S4).
-- **Soundness invariant:** Whenever a provider, capability, or foreign module lacks a verified purity annotation, the evaluator MUST assign $	op$ rather than guessing an intermediate level. Because $x \sqcup 	op = 	op$, unknown effects poison any composition until explicitly audited or sandboxed.
+- A bounded lattice $(\mathcal{L}, \sqsubseteq, \sqcup, ot, op)$ guarantees that every pair of elements $(a, b)$ has a unique least upper bound $a \sqcup b$ (join), with $ot$ representing pure deterministic computation and $ op$ representing **untrusted / unknown / fail-closed** (source S4).
+- **Soundness invariant:** Whenever a provider, capability, or foreign module lacks a verified purity annotation, the evaluator MUST assign $ op$ rather than guessing an intermediate level. Because $x \sqcup op = op$, unknown effects poison any composition until explicitly audited or sandboxed.
 
 ### SafeHaskell trust inference (source S1)
 
@@ -26,7 +26,7 @@ Track G §4 introduces a formal purity product lattice $\mathcal{L}$ with a fail
 - **Koka (source S2)** tracks side effects (`div`, `exn`, `ndet`, `io`) directly in function type signatures via effect rows; composing two functions computes the row union (join) of their effects, and only an explicit **effect handler** can discharge an effect.
 - **Roc platforms (source S5)** push all I/O and effectful primitives into the host platform, keeping application code strictly pure except where it returns effectful `Task`s to the host. **ID mapping:** A pure ID app can only become impure through explicit host-platform capabilities, making static purity classification checkable from `app.toml` + imports alone.
 
-## 3. Why `Embed` ($A 	riangleright B$) is neither naive `max` nor naive isolation (source S3)
+## 3. Why `Embed` ($A riangleright B$) is neither naive `max` nor naive isolation (source S3)
 
 Information Flow Control theory (source S3) explains why Track G Theorem 2 rejects both oversimplifications when a host app $A$ embeds a child widget/world $B$:
 
@@ -36,17 +36,17 @@ Information Flow Control theory (source S3) explains why Track G Theorem 2 rejec
 
 ## 4. Composition Summary Matrix
 
-| Composition Mode | Data Flow | Resulting Reducer Purity | User Capability Disclosure |
-|---|---|---|---|
-| `Integrate` ($A owtie B$) | Bidirectional shared state/calls | $P(A) \sqcup P(B)$ (join, S4) | Union of $A$ and $B$ caps |
-| Data-coupled `Embed` ($A 	riangleright_{	ext{data}} B$) | $A 	o B$ secrets or $B 	o A$ events | $P(A) \sqcup P(B)$ (IFC taint, S3) | Union + explicit exfiltration warning |
-| Viewport-only `Embed` ($A 	riangleright_{	ext{view}} B$) | Isolated pane; no state coupling | Preserves $P(A)$ for $A$'s reducer | Discloses $B$'s caps in separate pane badge |
-| Unknown / unannotated provider | Any | Fail-closed $	op$ (S1, S4) | Rejected unless explicitly waived |
+| Composition Mode                                        | Data Flow                         | Resulting Reducer Purity           | User Capability Disclosure                  |
+| ------------------------------------------------------- | --------------------------------- | ---------------------------------- | ------------------------------------------- |
+| `Integrate` ($A owtie B$)                               | Bidirectional shared state/calls  | $P(A) \sqcup P(B)$ (join, S4)      | Union of $A$ and $B$ caps                   |
+| Data-coupled `Embed` ($A riangleright_{ ext{data}} B$)  | $A o B$ secrets or $B o A$ events | $P(A) \sqcup P(B)$ (IFC taint, S3) | Union + explicit exfiltration warning       |
+| Viewport-only `Embed` ($A riangleright_{ ext{view}} B$) | Isolated pane; no state coupling  | Preserves $P(A)$ for $A$'s reducer | Discloses $B$'s caps in separate pane badge |
+| Unknown / unannotated provider                          | Any                               | Fail-closed $ op$ (S1, S4)         | Rejected unless explicitly waived           |
 
 ## 5. Verified Primary Sources
 
-- **S1:** GHC User's Guide, *Safe Haskell* — <https://ghc.gitlab.haskell.org/ghc/doc/users_guide/exts/safe_haskell.html>
-- **S2:** Microsoft Research / Daan Leijen, *The Koka Programming Language (Effect Types & Handlers)* — <https://koka-lang.github.io/koka/doc/book.html>
-- **S3:** Wikipedia, *Information Flow (Security & Lattice Models)* — <https://en.wikipedia.org/wiki/Information_flow_(information_theory)>
-- **S4:** Wikipedia, *Lattice (Order Theory — Bounded Join-Semilattices)* — <https://en.wikipedia.org/wiki/Lattice_(order)>
-- **S5:** Roc Language Documentation, *Platforms and Applications* — <https://www.roc-lang.org/docs/stable/langref/platforms/>
+- **S1:** GHC User's Guide, _Safe Haskell_ — <https://ghc.gitlab.haskell.org/ghc/doc/users_guide/exts/safe_haskell.html>
+- **S2:** Microsoft Research / Daan Leijen, _The Koka Programming Language (Effect Types & Handlers)_ — <https://koka-lang.github.io/koka/doc/book.html>
+- **S3:** Wikipedia, _Information Flow (Security & Lattice Models)_ — <https://en.wikipedia.org/wiki/Information_flow_(information_theory)>
+- **S4:** Wikipedia, _Lattice (Order Theory — Bounded Join-Semilattices)_ — <https://en.wikipedia.org/wiki/Lattice_(order)>
+- **S5:** Roc Language Documentation, _Platforms and Applications_ — <https://www.roc-lang.org/docs/stable/langref/platforms/>

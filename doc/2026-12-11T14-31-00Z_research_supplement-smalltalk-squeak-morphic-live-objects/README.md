@@ -26,7 +26,7 @@ Pharo and OpenSmalltalk preserve the classic Smalltalk model where code, running
 
 The Self language introduced prototype-based objects and the Morphic UI framework, where every visible element on screen is a live, inspectable graphical object ("morph") that users can pick up, embed inside other morphs, and modify directly (see [Self Language](https://selflanguage.org/)).
 
-Glamorous Toolkit extends this tradition into *moldable development*: domain objects define lightweight contextual inspector views (graphs, tables, previews) directly alongside their methods so developers inspect data in domain-appropriate representations rather than raw field dumps (see [Glamorous Toolkit](https://gtoolkit.com/)).
+Glamorous Toolkit extends this tradition into _moldable development_: domain objects define lightweight contextual inspector views (graphs, tables, previews) directly alongside their methods so developers inspect data in domain-appropriate representations rather than raw field dumps (see [Glamorous Toolkit](https://gtoolkit.com/)).
 
 ### 2.3 Newspeak Capability-Scoped Modules (A30)
 
@@ -37,12 +37,12 @@ Newspeak redesigns Smalltalk modularity around object-capability security (see [
 
 ## 3. Comparative Summary
 
-| System | Persistence Model | Inspection / UI Model | Authority / Modularity | Key Lesson for ID |
-| --- | --- | --- | --- | --- |
-| Pharo / OpenSmalltalk | Snapshot image + source sync | Live browser and debugger | Global class dictionary | Pair live state with reproducible declarative logs |
-| Self / Morphic | Prototype object graph | Direct-manipulation composable morphs | Prototype delegation | Make UI widgets inspectable, composable entities |
-| Glamorous Toolkit | Live image + Git repos | Moldable per-object contextual views | Smalltalk reflection | Let domain types declare custom inspector views |
-| Newspeak | Stateless module classes | Live IDE + object mirrors | Zero globals; injected platform caps | Pass platform capabilities explicitly at instantiation |
+| System                | Persistence Model            | Inspection / UI Model                 | Authority / Modularity               | Key Lesson for ID                                      |
+| --------------------- | ---------------------------- | ------------------------------------- | ------------------------------------ | ------------------------------------------------------ |
+| Pharo / OpenSmalltalk | Snapshot image + source sync | Live browser and debugger             | Global class dictionary              | Pair live state with reproducible declarative logs     |
+| Self / Morphic        | Prototype object graph       | Direct-manipulation composable morphs | Prototype delegation                 | Make UI widgets inspectable, composable entities       |
+| Glamorous Toolkit     | Live image + Git repos       | Moldable per-object contextual views  | Smalltalk reflection                 | Let domain types declare custom inspector views        |
+| Newspeak              | Stateless module classes     | Live IDE + object mirrors             | Zero globals; injected platform caps | Pass platform capabilities explicitly at instantiation |
 
 ## 4. Design Takeaways for ID
 

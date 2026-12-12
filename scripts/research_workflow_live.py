@@ -7,7 +7,9 @@ Loaded by research_workflow.py through EXTENSIONS. `ready` plans waves from the
 committed state plus live leases. Leases are never committed: they live in
 `$(git rev-parse --git-common-dir)/agent-work/locks/`, shared by every worktree,
 or in the profile's `agent_work_dir` when that is not writable (collaboration
-rule 5). RESEARCH_WORKFLOW_NOW (YYYY-MM-DDTHH:MM:SSZ) pins the clock for tests.
+rule 5). A package's own stage and package directories,
+`agent-work/<package>-<stage>/locks/` and `agent-work/<package>/locks/`, hold
+that package's leases too. RESEARCH_WORKFLOW_NOW (YYYY-MM-DDTHH:MM:SSZ) pins the clock for tests.
 """
 
 import hashlib
@@ -165,34 +167,65 @@ def read_owner(lock):
     }
 
 
-def leases(base, moment=None):
+def guard_age(lock):
+    """Seconds since the freshest evidence the lock is alive.
+
+    Renewal rewrites the `owner` file in place, which does not touch the lock
+    directory's mtime, so the owner's mtime counts too; a lock with no owner
+    file at all is judged by the directory alone.
+    """
+    owner = lock / "owner"
+    if owner.exists():
+        return min(age(owner), age(lock))
+    return age(lock)
+
+
+def leases(base, moment=None, package=None):
     """Every lock under base/locks, expired ones included and flagged.
 
     A lock is `<resource>.lock`, or `<resource>@<package>.lock` when scoped to
     one package. A lock whose owner file is not written yet counts as live for
-    GUARD_STALE seconds: its holder is still writing it.
+    GUARD_STALE seconds: its holder is still writing it. When an owner file
+    exists but cannot be parsed — a renewal caught mid-rewrite — its own
+    mtime decides liveness, because renewal rewrites the owner in place
+    without touching the lock directory.
+
+    When `package` names a research package, that package's own directories
+    count too: `base/<package>/locks/` and `base/<package>-<stage>/locks/`
+    (collaboration rule 5). A lock there without an `@package` suffix belongs
+    to that package; an `@package` suffix still wins, so a lock filed under
+    the wrong package stays scoped to the package it names.
     """
     moment = moment or now()
     found = []
-    for lock in sorted((base / "locks").glob("*.lock")):
-        if lock.name.startswith(".") or lock.is_symlink() or not lock.is_dir():
-            continue
-        resource, _, package = lock.name.removesuffix(".lock").partition("@")
-        owner = read_owner(lock)
-        found.append(
-            {
-                "resource": resource,
-                "package": package or None,
-                "name": owner["name"] if owner else None,
-                "acquired": stamp(owner["acquired"]) if owner else None,
-                "expires": stamp(owner["expires"]) if owner else None,
-                "purpose": owner["purpose"] if owner else None,
-                "expired": owner["expires"] <= moment
-                if owner
-                else age(lock) >= GUARD_STALE,
-                "lock": lock.name,
-            }
+    scopes = [(base / "locks", None)]
+    if package:
+        scopes.append((base / package / "locks", package))
+        scopes.extend(
+            (stage / "locks", package)
+            for stage in sorted(base.glob(f"{package}-*"))
+            if stage.is_dir() and not stage.is_symlink()
         )
+    for locks_dir, directory_package in scopes:
+        for lock in sorted(locks_dir.glob("*.lock")):
+            if lock.name.startswith(".") or lock.is_symlink() or not lock.is_dir():
+                continue
+            resource, _, suffix_package = lock.name.removesuffix(".lock").partition("@")
+            owner = read_owner(lock)
+            found.append(
+                {
+                    "resource": resource,
+                    "package": suffix_package or directory_package,
+                    "name": owner["name"] if owner else None,
+                    "acquired": stamp(owner["acquired"]) if owner else None,
+                    "expires": stamp(owner["expires"]) if owner else None,
+                    "purpose": owner["purpose"] if owner else None,
+                    "expired": owner["expires"] <= moment
+                    if owner
+                    else guard_age(lock) >= GUARD_STALE,
+                    "lock": lock.name,
+                }
+            )
     return found
 
 
@@ -287,7 +320,7 @@ def ready_command(args, root, config, package):
             exclude(task["concept"], f"task {task.get('id')} {task['status']}{stage}")
     try:
         base = live_dir(root, config)
-        for lease in leases(base):
+        for lease in leases(base, package=package.name):
             found = CONCEPT_LEASE.fullmatch(lease["resource"])
             if (
                 found
@@ -300,7 +333,16 @@ def ready_command(args, root, config, package):
         source = str(base)
     except ValueError as error:
         source = f"unavailable: {error}"
-    plan = waves(state, set(excluded) - hints, hints)
+    # A hint that is also running, claimed, or leased stays in the busy set:
+    # a concept sharing files with it must not enter wave 1 beside it. A
+    # hint held only for being a hint stays out of busy, so it remains held
+    # with everything that requires it.
+    hint_only = {
+        concept
+        for concept in hints
+        if all(reason.startswith("type hint:") for reason in excluded.get(concept, []))
+    }
+    plan = waves(state, set(excluded) - hint_only, hints)
     result.update(
         {
             "ready": plan["waves"][0] if plan["waves"] else [],

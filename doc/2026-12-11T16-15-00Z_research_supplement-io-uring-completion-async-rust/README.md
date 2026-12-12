@@ -26,7 +26,7 @@ High-throughput local storage engines and relays on Linux spend substantial CPU 
 
 Rust's dominant async runtime `tokio` uses a work-stealing multi-threaded executor built around OS readiness notifications (`epoll`, `kqueue`, `wepoll`) and borrowed-slice traits (`AsyncRead::poll_read(&mut buf)`) (see [tokio-rs/tokio Repository](https://github.com/tokio-rs/tokio)).
 
-Completion-based runtimes -- such as `monoio` (Linux `io_uring` + `epoll` fallback, thread-per-core) and `compio` (cross-platform `io_uring`, Windows IOCP, macOS `kqueue`) -- pass *buffer ownership* into the I/O operation and return the buffer alongside the completion result `(BufResult<usize, B>)` (see [bytedance/monoio Repository](https://github.com/bytedance/monoio) and [compio-rs/compio Repository](https://github.com/compio-rs/compio)).
+Completion-based runtimes -- such as `monoio` (Linux `io_uring` + `epoll` fallback, thread-per-core) and `compio` (cross-platform `io_uring`, Windows IOCP, macOS `kqueue`) -- pass _buffer ownership_ into the I/O operation and return the buffer alongside the completion result `(BufResult<usize, B>)` (see [bytedance/monoio Repository](https://github.com/bytedance/monoio) and [compio-rs/compio Repository](https://github.com/compio-rs/compio)).
 
 ### 2.3 Cancellation Safety and Soundness (D33)
 
@@ -36,11 +36,11 @@ In Rust, dropping a `Future` cancels it synchronously. With readiness I/O (`epol
 
 ## 3. Comparative Summary
 
-| Runtime / Model | OS Backends | Scheduling Model | Buffer Ownership | Best Fit in ID |
-| --- | --- | --- | --- | --- |
-| `tokio` (Readiness) | `epoll`, `kqueue`, IOCP(afd) | Work-stealing multi-threaded | Borrowed `&mut [u8]` | General CLI, HTTP/QUIC services, broad crate ecosystem |
-| `monoio` (Completion) | Linux `io_uring` / `epoll` | Thread-per-core (`!Send` tasks) | Owned `Buf` passed and returned | High-IOPS Linux relay/storage nodes |
-| `compio` (Completion) | `io_uring`, IOCP, `kqueue` | Thread-per-core / driver | Owned `Buf` passed and returned | Cross-platform async disk + net engines |
+| Runtime / Model       | OS Backends                  | Scheduling Model                | Buffer Ownership                | Best Fit in ID                                         |
+| --------------------- | ---------------------------- | ------------------------------- | ------------------------------- | ------------------------------------------------------ |
+| `tokio` (Readiness)   | `epoll`, `kqueue`, IOCP(afd) | Work-stealing multi-threaded    | Borrowed `&mut [u8]`            | General CLI, HTTP/QUIC services, broad crate ecosystem |
+| `monoio` (Completion) | Linux `io_uring` / `epoll`   | Thread-per-core (`!Send` tasks) | Owned `Buf` passed and returned | High-IOPS Linux relay/storage nodes                    |
+| `compio` (Completion) | `io_uring`, IOCP, `kqueue`   | Thread-per-core / driver        | Owned `Buf` passed and returned | Cross-platform async disk + net engines                |
 
 ## 4. Design Takeaways for ID
 
