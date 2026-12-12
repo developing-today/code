@@ -66,6 +66,16 @@ This packages the inputs for both presenters. The browser and stdio hosts do not
 yet load these files or switch locale at runtime. Verify the package via Fleet
 with `cargo test --locked -p id-core --test checklist_catalogue` from `pkgs/id`.
 
+To preview the same packaged messages in a terminal, open `pkgs/id` and run:
+
+```sh
+cargo run --locked -p id-core --example checklist_locale -- ar --demo-overlay
+```
+
+Omit `--demo-overlay` to see the packaged fallback, even when asking for Arabic.
+The preview shows the source of each message, including the demonstration
+publisher. It uses a fixed example list and does not open or edit your checklist.
+
 ### Wearable shortcut policy (host model only)
 
 A phone-side adapter can validate a device-local pin before opening the exact
