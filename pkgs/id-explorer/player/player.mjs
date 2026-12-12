@@ -313,7 +313,6 @@ function paint(preserve = false) {
     onInput:input,onAction:action,onNavigate:navigate,onFormResult:submit,onFormSubmit:submit,
     preserveFormState:preserve,
   });
-  if (game) highlightBoard(surface,id);
   surface.dataset.kind = kind;
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
@@ -333,6 +332,20 @@ function paint(preserve = false) {
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
+    if (game) {
+      highlightBoard(surface,id);
+      // Actual monospace advances vary by OS, fallback font and zoom.
+      // Fit the unwrapped grid to the content box, including on resize.
+      const pre = surface.querySelector(".plain-pre");
+      if (pre) {
+        const available = pre.parentElement.clientWidth - 2;
+        const width = pre.getBoundingClientRect().width;
+        if (width > available && available > 0) {
+          const size = parseFloat(getComputedStyle(pre).fontSize);
+          pre.style.fontSize = Math.floor(100 * size * available / width) / 100 + "px";
+        }
+      }
+    }
   }
   // Composition slots may navigate to another bundled app. Never fetch
   // a guest-supplied module URL or grant it additional capabilities.

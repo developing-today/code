@@ -6,10 +6,16 @@ import { readFile, readdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
+import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
+
+// Optional --midway runs the same tests against the focused staging tree.
+const focused = process.argv[2] === "--midway";
+if (process.argv.length !== (focused ? 3 : 2)) throw new Error("usage: player-browser.mjs [--midway]");
+const root = focused ? process.env.MIDWAY_STAGE : "built";
 const base = "https://id.test/try/player/";
-const dir = "built/try/player";
+const dir = root+"/try/player";
 const catalog = JSON.parse(await readFile(dir+"/catalog.json","utf8"));
-const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service);
+const expected = JSON.parse(await readFile("src/packaged.json","utf8")).filter(x=>!x.service && (!focused || midway.has(x.id)));
 assert.ok(expected.length);
 assert.deepEqual(catalog.map(x=>x.id).sort(), expected.map(x=>x.id).sort());
 assert.deepEqual((await readdir(dir+"/apps")).filter(x=>x.endsWith(".wasm")).sort(),
@@ -18,7 +24,7 @@ const assets = {
   async fetch(req) {
     assert.ok(req.url.startsWith(base),req.url);
     const path = new URL(req.url).pathname;
-    const file = "built" + (path.endsWith("/") ? path+"index.html" : path);
+    const file = root + (path.endsWith("/") ? path+"index.html" : path);
     const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
     return new Response(await readFile(file),{headers:{"content-type":mime[file.split(".").pop()]}});
   },
@@ -26,7 +32,7 @@ const assets = {
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
-try {
+async function exercise() {
   const page = await browser.newPage({hasTouch:true,viewport:{width:360,height:820}});
   page.setDefaultTimeout(8000);
   const requests = [], errors = [];
@@ -97,7 +103,7 @@ try {
   offline.setDefaultTimeout(7000);
   const documentUrl = "https://offline.test/ID-Midway.html";
   const extra = [];
-  const file = await readFile("built/try/midway.download");
+  const file = await readFile(root+"/try/midway.download");
   offline.on("pageerror", err=>extra.push(err.message));
   await offline.route("**/*",async route=>{
     if (route.request().url().split("#")[0] === documentUrl) {
@@ -126,6 +132,11 @@ try {
   assert.deepEqual(extra,[]);
   console.log("Offline anthology OK",file.length,"bytes");
   await offline.close();
+
+  if (focused) {
+    assert.deepEqual(errors,[]);
+    return;
+  }
 
   // Unknown IDs must not trigger any module fetch, including valid-looking names.
   for (const bad of ["unknown-package", "../store/launchpad"]) {
@@ -219,6 +230,9 @@ try {
   assert.equal(after,before+1);
   assert.deepEqual(errors,[]);
   console.log("Verified",expected.length,"Roc launches plus touch, keyboard, seat, clock and form input");
+}
+try {
+  await exercise();
 } finally {
   await browser.close();
 }
