@@ -96,13 +96,12 @@ async fn measure(members: usize, rate: usize) -> Result<()> {
     let live = world.snapshot(token.clone()).await?;
     ensure!(live.current_sequence == append.count && !live.events.is_empty());
     world.shutdown().await?;
-    // Shutdown replies before the actor drops its journal. Wait for channel
-    // closure and reject any extra events at the end of a stream.
+    let (_journal, entries) = FileJournal::open_with_ack_mode(&path, ID, mode)?;
+    // Reject any extra events at the end of a stream.
     drop(world);
     for receiver in &mut receivers {
         ensure!(matches!(receiver.recv().await, Err(RecvError::Closed)));
     }
-    let (_journal, entries) = FileJournal::open_with_ack_mode(&path, ID, mode)?;
     let restored = WorldHandle::spawn(WorldCore::restore(ID, limits, entries)?.core);
     let recovered = restored.snapshot(token).await?;
     ensure!(live.current_sequence == recovered.current_sequence && live.events == recovered.events);
