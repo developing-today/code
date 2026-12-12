@@ -36,6 +36,13 @@ interface TextField {
   set(value: string): void;
 }
 
+function textPriority(key: string): number {
+  if (key === "body") return 0;
+  if (key === "title") return 1;
+  if (["text", "message", "summary", "description"].includes(key)) return 2;
+  return 3;
+}
+
 /** Serialize a Web Push body, shortening display strings on a JSON-safe UTF-8 boundary. */
 export function serializePushPayload(payload: unknown): string {
   const serialized = JSON.stringify(payload);
@@ -53,14 +60,7 @@ export function serializePushPayload(payload: unknown): string {
     key: string,
   ): void => {
     if (typeof value === "string") {
-      const priority =
-        key === "body"
-          ? 0
-          : key === "title"
-            ? 1
-            : ["text", "message", "summary", "description"].includes(key)
-              ? 2
-              : 3;
+      const priority = textPriority(key);
       if (setText) {
         fields.push({
           priority,
