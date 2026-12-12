@@ -52,7 +52,7 @@ interface Env {
   STARTER: Fetcher;
   STORE: DurableObjectNamespace;
   COMMUNITY?: DurableObjectNamespace;
-  PACKAGES: R2Bucket;
+  PACKAGES?: R2Bucket;
   // Optional additional Access-verified humans. Never grants workspace access.
   STORE_MEMBERS?: string;
   ID_EXPLORER: DurableObjectNamespace<IdExplorerContainer>;
@@ -259,7 +259,11 @@ export default {
       if (community && (!actor.admin || !env.COMMUNITY)) return json({error:"Public catalog administration unavailable"},403);
       if (community) headers.set("x-explorer-curator",actor.id);
       const binding = community ? env.COMMUNITY! : env.STORE;
-      return binding.get(binding.idFromName("catalog")).fetch(new Request(request,{headers}));
+      const response = await binding.get(binding.idFromName("catalog")).fetch(new Request(request,{headers}));
+      if (!actor.admin || !env.COMMUNITY || request.method !== "GET") return response;
+      const result = new Response(response.body,response);
+      result.headers.set("X-Launchpad-Curation","enabled");
+      return result;
     }
     if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL) {
       // Store members can open bundled apps, never the private container.

@@ -31,12 +31,13 @@ function report(error) {
   (out || $("#notice")).textContent = error.message;
 }
 const community = new URL(location.href).searchParams.get("community") === "1";
-let accounts = false;
+let accounts = false, curation = false;
 async function api(command) {
   const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave",
   } : {cache:"no-store"});
+  if (!command) curation = res.headers.get("X-Launchpad-Curation") === "enabled";
   if (!command) accounts = res.headers.get("X-Launchpad-Accounts") === "passkeys";
   if (!res.ok) throw new Error((await res.json()).error || "Store unavailable");
   return command?.op === "download" ? res.blob() : res.json();
@@ -372,7 +373,7 @@ async function start() {
       $("#identity").textContent = "Guest · Sign in to publish";
     }
   }
-  if (data.actor.admin) {
+  if (data.actor.admin && curation) {
     const scope = $("#scope");
     scope.hidden = false;
     const swap = el("a",community ? "Open private store" : "Manage public store");

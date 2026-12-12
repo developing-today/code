@@ -32,13 +32,14 @@ on:
     branches: [main]
     paths:
       - "pkgs/id-explorer/**"
-      - "pkgs/id/apps/launchpad/**"
-      - "pkgs/id/apps/bill-split/**"
-      - "pkgs/id/apps/recipe-scaler/**"
+      - "pkgs/id/apps/**"
       - "pkgs/id/packages/id-portions/**"
       - "pkgs/id/peer-explorer/**"
       - "pkgs/id/examples/flock-view/**"
-      - "pkgs/id/examples/roc-web-wasm/web/runtime.mjs"
+      - "pkgs/id/examples/roc-*/**"
+      - "pkgs/id/examples/flock-roc/**"
+      - "pkgs/id/examples/*-counter/**"
+      - "pkgs/id/scripts/graph/**"
       - ".github/workflows/id-explorer-deploy.yml"
 
 permissions:
@@ -139,8 +140,10 @@ jobs:
         working-directory: pkgs/id-explorer
         run: |
           set -euo pipefail
+          python3 catalog.py --write
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          node test/store-worker.mjs
           node ../id/examples/roc-web-wasm/test/portions.mjs
 
       - name: Select the Cloudflare token
@@ -154,6 +157,18 @@ jobs:
           echo "::add-mask::$token"
           echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
           echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+
+      # The default remains Access-only. The public Worker has no container
+      # binding. Deploy its Durable Object before binding the private curator.
+      - name: Enable the community store and private package storage
+        if: vars.ID_LAUNCHPAD_MODE == 'public'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          node prepare-community.mjs
+          wrangler=node_modules/.bin/wrangler
+          "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
+          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA:0:12}"
 
       - name: Release the Worker
         working-directory: pkgs/id-explorer
