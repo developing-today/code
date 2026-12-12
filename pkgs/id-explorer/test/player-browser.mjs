@@ -348,7 +348,12 @@ async function exercise() {
   // builds both stairs, lights all targets, and reaches each gate at par.
   await open("basalt-borough");
   const go = key=>page.tap('[data-key="'+key+'"]');
-  const walk = (row,col)=>page.tap('[data-room="'+row+'-'+col+'"]');
+  const walk = async (row,col)=>{
+    // Tapping the occupied room is an action. A zero-length route must
+    // not accidentally light the beacon before the explicit Light step.
+    const {worker} = await records();
+    if (worker.depth!==row || worker.slot!==col) await page.tap('[data-room="'+row+'-'+col+'"]');
+  };
   await walk(2,1);
   assert.equal((await records()).moves,0);
   for (const key of ["stair-01","step","stair-12","step"]) await go(key);
@@ -374,6 +379,7 @@ async function exercise() {
   await page.tap("#focus-game");
   for(let stage=2;stage<=12;stage++) {
     const r = await records();
+    console.log("Walking district",r.stage,"par",r.par);
     assert.equal(r.stage,stage);
     assert.equal(r.stars,2*(stage-1));
     assert.equal(r.moves,0);
