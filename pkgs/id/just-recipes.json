@@ -827,7 +827,7 @@
         "windows_shell": null,
         "working_directory": null
       },
-      "source": "/home/user/git/fleet/14503-s2/root.just",
+      "source": "/home/user/git/fleet/task-28238-22773-rapier-replay-20261212T010023Z-84be080c/root.just",
       "unexports": [],
       "warnings": []
     }
@@ -2853,10 +2853,11 @@
         ["cargo test --manifest-path examples/rust-cells/Cargo.toml --locked"],
         ["cargo test --manifest-path examples/rust-orbit/Cargo.toml --locked"],
         ["cargo test --manifest-path examples/rust-colony/Cargo.toml --locked"],
-        ["cargo test --manifest-path examples/rust-sketch/Cargo.toml"]
+        ["cargo test --manifest-path examples/rust-sketch/Cargo.toml"],
+        ["cargo test --manifest-path examples/flock-rapier-replay/Cargo.toml --locked"]
       ],
       "dependencies": [],
-      "doc": "Run the Rust example-guest unit tests (#7904, #13656): plaza-sdk (examples/rust-world, 9 tests), rust-counter (examples/rust-counter, 2 tests), rust-cells (examples/rust-cells), rust-orbit (examples/rust-orbit; the #13606 Orbit Arcade guest), rust-colony (examples/rust-colony; the #13605 Colony guest) and rust-sketch (examples/rust-sketch; the literal-vector guest slice of #13608) are standalone crates outside the pkgs/id workspace, so the workspace test recipes never run them.",
+      "doc": "members, including the standalone guests and the Rapier replay slice (#22773).",
       "name": "test-rust-examples",
       "parameters": [],
       "priors": 0,
@@ -3490,7 +3491,7 @@
     "windows_shell": null,
     "working_directory": null
   },
-  "source": "/home/user/git/fleet/14503-s2/pkgs/id/justfile",
+  "source": "/home/user/git/fleet/task-28238-22773-rapier-replay-20261212T010023Z-84be080c/pkgs/id/justfile",
   "unexports": [],
   "warnings": []
 }
