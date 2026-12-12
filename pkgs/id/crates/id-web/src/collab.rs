@@ -5369,7 +5369,7 @@ mod tests {
         assert_eq!(record.heads.len(), 1);
         assert_eq!(
             record
-                .revision(record.heads.first().unwrap())
+                .revision(record.heads[0])
                 .unwrap()
                 .content,
             expected_content
