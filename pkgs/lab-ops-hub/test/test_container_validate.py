@@ -1108,6 +1108,12 @@ class TestValidateCrawlUrl(unittest.TestCase):
         self.assertAccepted(
             "http://xn--example-u17c.com/"
         )  # ex\u20acample (euro sign, Sc)
+        # #24047: uppercase Cherokee letters (U+13A0-U+13F4) have no
+        # UTS-46 case mapping \u2014 WHATWG preserves them \u2014 so a decoded
+        # A-label carrying one IS its own mapped form, even though
+        # Python's str.lower() folds it to the Cherokee lowercase
+        # block. The issue's reproduction stays accepted.
+        self.assertAccepted("http://xn--ab-y8l.com/")  # a\u13a0b
 
     def test_judges_length_and_blocked_names_on_the_mapped_form(self):
         # UTS-46 mapping deletes the "ignored" codepoints before any
