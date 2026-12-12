@@ -99,7 +99,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 codenames colony connect-four craps drift-salvage emberhold farkle faultline go hearts lantern-karts light-trails mancala orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tide-lines trio-drop yacht"],
+  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow cairn cells checkers chess chip8 cistern-keep cloud-cobbler codenames colony connect-four craps delta-works dockyard-dash drift-salvage emberhold farkle faultline glass-orchard go hearts lantern-karts light-trails mancala night-ferryman orbit pacifism paddle-ball patience prism-quay reversi space-invaders spades switchback territory tic-tac-toe tidal-abbey tide-lines trio-drop yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -114,6 +114,9 @@ const keywords = new Map([
   ["graph","connections graph sharing public collections"],
   ["sheets","spreadsheet formulas"], ["jira","tasks issues kanban"],
   ["instagram","photos pictures"], ["twitter","microblog feed"],
+  ["cloud-cobbler","platformer puzzle bridge"],
+  ["lantern-karts","racing go kart go-karts gokarts"],
+  ["drift-salvage","arcade space"], ["switchback","arcade road"],
   ["cal-personal","calendar"], ["cal-shared","calendar"],
 ]);
 function matches(x, query) {
@@ -125,9 +128,26 @@ function matches(x, query) {
 }
 const directory = $("#directory");
 const entries = () => data.listings.filter(x=>!x.hidden);
+const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
+// Share a filtered directory via the address bar. Keep the selected listing,
+// community scope and all explicit destinations intact, including empty ones.
+let addressTimer;
+function directoryAddress() {
+  const url = new URL(location.href);
+  for (const key of ["apps","category","q"]) url.searchParams.delete(key);
+  if (directory.open) {
+    const group = $("#directory-category").value;
+    const query = $("#directory-search").value.trim();
+    url.searchParams.set("apps","1");
+    if (group) url.searchParams.set("category",categorySlug(group));
+    if (query) url.searchParams.set("q",query);
+  }
+  if (url.href !== location.href) history.replaceState(null,"",url);
+}
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
+  $("#directory-reset").disabled = !group && !query;
   const rows = entries().filter(x=>(!group || category(x) === group) && matches(x,query))
     .sort((a,b)=>a.title.localeCompare(b.title));
   const list = $("#directory-list");
@@ -154,13 +174,30 @@ function renderDirectory() {
   }));
   if (!rows.length) list.append(el("li","No matches. Try another category or a shorter search.","empty"));
   list.scrollTop = 0;
+  clearTimeout(addressTimer);
+  addressTimer = setTimeout(directoryAddress,180);
 }
-$("#all-apps").onclick = ()=>{
-  $("#directory-search").value = "";
+function openDirectory(slug = "", query = "") {
+  const search = $("#directory-search");
+  search.value = query.slice(0,search.maxLength);
   const options = [...new Set(entries().map(category))].sort();
   $("#directory-category").replaceChildren(new Option("All categories",""),...options.map(x=>new Option(x,x)));
+  $("#directory-category").value = options.find(label=>categorySlug(label)===slug.toLowerCase()) || "";
   renderDirectory();
   directory.showModal();
+  directoryAddress();
+}
+$("#all-apps").onclick = ()=>openDirectory();
+$("#games").onclick = ()=>openDirectory("games");
+$("#directory-reset").onclick = ()=>{
+  $("#directory-search").value = "";
+  $("#directory-category").value = "";
+  renderDirectory();
+  $("#directory-search").focus();
+};
+directory.onclose = ()=>{
+  clearTimeout(addressTimer);
+  directoryAddress();
 };
 $("#directory-search").oninput = $("#directory-category").onchange = renderDirectory;
 $("#directory-close").onclick = ()=>directory.close();
@@ -177,7 +214,8 @@ function browse(prefer = app.snapshot()) {
   for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
   $("#all-apps").textContent = "All apps · "+entries().length;
-  $("#all-apps").disabled = false;
+  $("#all-apps").disabled = $("#games").disabled = false;
+  $("#count").hidden = visible.length === entries().length;
   $("#count").textContent = visible.length + (visible.length === 1 ? " release" : " releases");
   $("#cards").replaceChildren(...visible.map(x=>{
     const b = button("",()=>choose("select\t"+x.id));
@@ -237,7 +275,7 @@ function show() {
   const url = new URL(location.href);
   url.search = new URLSearchParams({id:x.id});
   if (community) url.searchParams.set("community","1");
-  history.replaceState(null,"",withTarget(url.href));
+  if (!directory.open) history.replaceState(null,"",withTarget(url.href));
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
@@ -466,6 +504,11 @@ async function start() {
   });
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
   browse(id);
+  if (accounts && data.actor.guest && params.get("signin")==="1") {
+    accountDialog();
+  } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
+    openDirectory(params.get("category") || "",params.get("q") || "");
+  }
   // Refresh the counters in place, preserving the current form or selection.
   setInterval(async ()=>{
     if (document.hidden || $("dialog[open]")) return;

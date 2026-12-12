@@ -49,6 +49,10 @@ export type FormSurface = {
 export type FormResultFrame = {
   type: "form_result";
   form_id: string;
+  /** Form revision pinned by the host presentation token. */
+  revision: number;
+  /** Stable identity reused after a lost acknowledgement and presenter reload. */
+  attempt_id?: string;
   /** Host token binds this answer to the exact form revision. */
   presentation_token: string;
   action: string;
@@ -259,6 +263,7 @@ export function formResultFrame(
   form: FormSurface,
   actionId: string,
   values: Record<string, string | number | boolean | null>,
+  attemptId?: string,
 ): FormResultFrame | null {
   const token = form.presentation_token;
   if (!token || !safeFormToken(token)) return null;
@@ -267,6 +272,8 @@ export function formResultFrame(
   const frame: FormResultFrame = {
     type: "form_result",
     form_id: form.form_id,
+    revision: form.revision ?? 1,
+    ...(attemptId ? { attempt_id: attemptId } : {}),
     presentation_token: token,
     action: action.id,
     // A cancel abandons the form: the reference presenter sends no values.
@@ -308,6 +315,8 @@ export type FormPresenterOptions = {
   send: (frame: FormResultFrame) => boolean;
   /** Override the browser's localStorage (or pass null to disable persistence). */
   storage?: Pick<Storage, "getItem" | "setItem" | "removeItem"> | null;
+  /** Test seam for the random ID of a new submission attempt. */
+  createAttemptId?: () => string;
 };
 
 export type FormPresenter = {
@@ -324,6 +333,8 @@ export type FormPresenter = {
 type NormalizedStatus = {
   form_id: string;
   ok: boolean;
+  attempt_id: string | null;
+  revision: number | null;
   presentation_token: string | null;
   error: string;
   reason: string;
@@ -340,6 +351,8 @@ function parseStatus(status: unknown): NormalizedStatus | null {
   return {
     form_id: value.form_id,
     ok: value.ok === true,
+    attempt_id: typeof value.attempt_id === "string" ? value.attempt_id : null,
+    revision: Number.isInteger(value.revision) && Number(value.revision) > 0 ? Number(value.revision) : null,
     presentation_token: token,
     error: typeof value.error === "string" ? value.error : "form_unavailable",
     reason: typeof value.reason === "string" ? value.reason : "unknown",
@@ -355,6 +368,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
   const storage = options.storage === undefined ? browserLocalStorage() : options.storage;
   let active: FormSurface | null = null;
   let restoredValues: Record<string, string | number | boolean | null> = {};
+  let pendingAttempt: StoredSubmissionAttempt | null = null;
   let storedMismatch: FormSurface | null = null;
   let pendingRevision: {
     previous: FormSurface;
@@ -376,9 +390,10 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       if (surface === null || surface === undefined) {
         // A non-form view replaced the form; clear only if we were rendering
         // one, so an ordinary screen/text redraw is left untouched.
-        if (active === null && pendingRevision === null && storedMismatch === null) return false;
+        if (active === null && pendingRevision === null && storedMismatch === null && pendingAttempt === null) return false;
         active = null;
         restoredValues = {};
+        pendingAttempt = null;
         storedMismatch = null;
         pendingRevision = null;
         retryAlias = null;
@@ -390,6 +405,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
         // widget, only the escape-free text projection.
         active = null;
         restoredValues = {};
+        pendingAttempt = null;
         storedMismatch = null;
         retryAlias = null;
         clear();
@@ -439,6 +455,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       const saved = readStoredDraft(form);
       if (saved.kind === "mismatch") {
         active = null;
+        pendingAttempt = null;
         retryAlias = null;
         storedMismatch = form;
         renderStoredDraftWarning(form);
@@ -447,6 +464,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       active = form;
       storedMismatch = null;
       restoredValues = saved.kind === "match" ? saved.values : {};
+      pendingAttempt = saved.kind === "match" ? saved.attempt : null;
       render();
       return true;
     },
@@ -456,10 +474,18 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       if (!parsed || !active || active.form_id !== parsed.form_id) {
         return { ...accepted, closed: true };
       }
+      if (
+        (pendingAttempt &&
+          (parsed.attempt_id !== pendingAttempt.attempt_id || parsed.revision !== pendingAttempt.revision)) ||
+        (!pendingAttempt && parsed.attempt_id !== null)
+      ) {
+        return { ...accepted, closed: false };
+      }
       if (parsed.ok) {
         clearStoredDraft(active);
         active = null;
         restoredValues = {};
+        pendingAttempt = null;
         retryAlias = null;
         clear();
         return { accepted: true, rejected: false, closed: true };
@@ -475,11 +501,14 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
           retryAlias = { formId: parsed.form_id, viewToken, currentToken: parsed.presentation_token };
         }
         active = { ...active, presentation_token: parsed.presentation_token };
+        pendingAttempt = null;
+        writeStoredDraft(active, restoredValues, null);
         render();
         return { accepted: false, rejected: true, closed: false };
       }
       active = null;
       restoredValues = {};
+      pendingAttempt = null;
       retryAlias = null;
       clear();
       return { accepted: false, rejected: false, closed: true };
@@ -586,6 +615,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       control.setAttribute("data-world-form-field", field.id);
       const saved = restoredValues[field.id];
       if (saved !== undefined) control.value = saved === null ? "" : String(saved);
+      control.disabled = pendingAttempt !== null;
       control.addEventListener("input", saveCurrentDraft);
       control.addEventListener("change", saveCurrentDraft);
       control.addEventListener("change", updateBranchVisibility);
@@ -599,13 +629,42 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       const kind = action.kind ?? "submit";
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = action.label;
+      button.textContent = pendingAttempt?.action === action.id ? "Retry submission" : action.label;
+      button.disabled = pendingAttempt !== null && pendingAttempt.action !== action.id;
       button.setAttribute("data-world-form-action", action.id);
       if (kind === "cancel") button.className = "id-world-form-cancel";
       button.addEventListener("click", () => {
         const current: FormSurface = active && active.form_id === form.form_id ? active : form;
-        const frame = formResultFrame(current, action.id, collect(current));
-        if (frame && options.send(frame) && kind === "cancel") clearStoredDraft(current);
+        if (kind === "cancel") {
+          const frame = formResultFrame(current, action.id, collect(current));
+          if (frame && options.send(frame)) clearStoredDraft(current);
+          return;
+        }
+        const existing = pendingAttempt;
+        const values = existing ? existing.values : collect(current);
+        const attempt = existing ?? {
+          attempt_id: (options.createAttemptId ?? randomSubmissionAttemptId)(),
+          revision: formRevision(current),
+          action: action.id,
+          values,
+        };
+        // Persist identity and exact answer bytes before the transport can
+        // deliver the request. A lost acknowledgement therefore retries this
+        // same event rather than creating a new response.
+        pendingAttempt = attempt;
+        restoredValues = attempt.values;
+        if (!writeStoredDraft(current, restoredValues, attempt)) {
+          pendingAttempt = null;
+          render();
+          const warning = document.createElement("p");
+          warning.setAttribute("data-world-form-persistence-error", "true");
+          warning.textContent = "This browser could not save the submission retry state. The form was not sent.";
+          root.prepend(warning);
+          return;
+        }
+        const frame = formResultFrame(current, action.id, attempt.values, attempt.attempt_id);
+        if (frame) options.send(frame);
+        render();
       });
       actions.append(button);
     }
@@ -615,9 +674,9 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     updateBranchVisibility();
 
     function saveCurrentDraft(): void {
-      if (active?.form_id !== form.form_id || storedMismatch) return;
+      if (active?.form_id !== form.form_id || storedMismatch || pendingAttempt) return;
       restoredValues = collect(form);
-      writeStoredDraft(form, restoredValues);
+      writeStoredDraft(form, restoredValues, null);
     }
 
     function updateBranchVisibility(): void {
@@ -644,8 +703,12 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
     restart.setAttribute("data-world-form-restart", "true");
     restart.textContent = `Discard draft and restart with revision ${formRevision(pending.next)}`;
     restart.addEventListener("click", () => {
+      const previous = pendingRevision?.previous;
       const next = pendingRevision?.next;
       pendingRevision = null;
+      pendingAttempt = null;
+      restoredValues = {};
+      clearStoredDraft(previous ?? null);
       if (!next) return;
       active = next;
       render();
@@ -660,6 +723,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       storedMismatch = null;
       active = form;
       restoredValues = {};
+      pendingAttempt = null;
       render();
       return;
     }
@@ -675,6 +739,7 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       clearStoredDraft(form);
       storedMismatch = null;
       restoredValues = {};
+      pendingAttempt = null;
       active = form;
       render();
     });
@@ -685,31 +750,39 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
   function writeStoredDraft(
     form: FormSurface,
     values: Record<string, string | number | boolean | null>,
-  ): void {
-    if (!storage) return;
+    attempt: StoredSubmissionAttempt | null,
+  ): boolean {
+    if (!storage) return false;
     const record = {
       version: 1,
       form_id: form.form_id,
       revision: formRevision(form),
       definition: formDefinitionKey(form),
-      values,
+      values: attempt?.values ?? values,
+      ...(attempt ? { attempt } : {}),
     };
     try {
       const encoded = JSON.stringify(record);
       if (new TextEncoder().encode(encoded).length > MAX_FORM_DRAFT_BYTES) {
         clearStoredDraft(form);
-        return;
+        return false;
       }
       storage.setItem(formDraftStorageKey(form.form_id), encoded);
+      return true;
     } catch {
-      // Storage can be disabled or full; the in-memory form remains usable.
+      // Storage can be disabled or full; a submission attempt must not be sent.
+      return false;
     }
   }
 
   function readStoredDraft(form: FormSurface):
     | { kind: "none" }
     | { kind: "mismatch" }
-    | { kind: "match"; values: Record<string, string | number | boolean | null> } {
+    | {
+        kind: "match";
+        values: Record<string, string | number | boolean | null>;
+        attempt: StoredSubmissionAttempt | null;
+      } {
     const record = readRawStoredDraft(storage, formDraftStorageKey(form.form_id));
     if (!record) return { kind: "none" };
     if (record.revision !== formRevision(form) || record.definition !== formDefinitionKey(form))
@@ -721,7 +794,16 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
       if (value === null && !field.required) values[field.id] = null;
       else if (validFieldValue(field, value)) values[field.id] = value as string | number | boolean;
     }
-    return { kind: "match", values };
+    let attempt: StoredSubmissionAttempt | null = null;
+    if (record.attempt !== undefined) {
+      if (!validStoredSubmissionAttempt(record.attempt, form) ||
+          JSON.stringify(record.attempt.values) !== JSON.stringify(record.values)) {
+        return { kind: "mismatch" };
+      }
+      attempt = record.attempt;
+      return { kind: "match", values: attempt.values, attempt };
+    }
+    return { kind: "match", values, attempt };
   }
 
   function clearStoredDraft(form: FormSurface | null): void {
@@ -770,7 +852,41 @@ export function createFormPresenter(root: HTMLElement, options: FormPresenterOpt
   return presenter;
 }
 
-type RawFormDraft = { revision: number; definition: string; values: Record<string, unknown> };
+type StoredSubmissionAttempt = {
+  attempt_id: string;
+  revision: number;
+  action: string;
+  values: Record<string, string | number | boolean | null>;
+};
+
+type RawFormDraft = {
+  revision: number;
+  definition: string;
+  values: Record<string, unknown>;
+  attempt?: unknown;
+};
+
+function validStoredSubmissionAttempt(value: unknown, form: FormSurface): value is StoredSubmissionAttempt {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const attempt = value as Record<string, unknown>;
+  if (
+    typeof attempt.attempt_id !== "string" ||
+    attempt.attempt_id.length === 0 ||
+    attempt.attempt_id.length > 64 ||
+    !/^[A-Za-z0-9_-]+$/.test(attempt.attempt_id) ||
+    attempt.revision !== (form.revision ?? 1) ||
+    typeof attempt.action !== "string" ||
+    !form.actions.some((action) => action.id === attempt.action && (action.kind ?? "submit") === "submit") ||
+    !attempt.values ||
+    typeof attempt.values !== "object" ||
+    Array.isArray(attempt.values)
+  ) return false;
+  for (const [fieldId, answer] of Object.entries(attempt.values as Record<string, unknown>)) {
+    const field = form.fields.find((candidate) => candidate.id === fieldId);
+    if (!field || (answer === null ? field.required : !validFieldValue(field, answer))) return false;
+  }
+  return true;
+}
 
 function readRawStoredDraft(storage: Pick<Storage, "getItem"> | null, key: string): RawFormDraft | null {
   if (!storage) return null;
@@ -796,10 +912,18 @@ function readRawStoredDraft(storage: Pick<Storage, "getItem"> | null, key: strin
       revision: value.revision as number,
       definition: value.definition,
       values: value.values as Record<string, unknown>,
+      ...(Object.hasOwn(value, "attempt") ? { attempt: value.attempt } : {}),
     };
   } catch {
     return null;
   }
+}
+
+function randomSubmissionAttemptId(): string {
+  if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 function browserLocalStorage(): Pick<Storage, "getItem" | "setItem" | "removeItem"> | null {

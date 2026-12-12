@@ -74,6 +74,10 @@ jobs:
         run: bash .github/scripts/check-ci-policy-agreement.test.sh
       - name: CI-policy agreement check (#7089)
         run: bash .github/scripts/check-ci-policy-agreement.sh
+      - name: Contract tests for the CORS policy checker (#24281)
+        run: bash .github/scripts/check-cors-policy.test.sh
+      - name: CORS policy check (#24281)
+        run: bash .github/scripts/check-cors-policy.sh
       - name: Contract tests for the suite-registry ratchet (#6188)
         run: bash .github/scripts/check-suite-registry.test.sh
       - name: Coverage ratchet — registry vs tree and venues (#6188)

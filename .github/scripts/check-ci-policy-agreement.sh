@@ -869,6 +869,12 @@ if [ ! -f "$POLICY" ]; then
   exit 1
 fi
 
+# treefmt can change YAML quote style. Match only a complete path entry
+# in the roster guard, never a substring of a comment or a broader glob.
+has_roster_path() {
+  grep -Fxq -e "      - '$2'" -e "      - \"$2\"" "$1"
+}
+
 # Automatic CI remains main-only except for the named id-docs roster guard:
 # its pull_request trigger is restricted by workflow path filters and enforced
 # again by scripts/docs-check/tests/test_workflows.py.
@@ -880,7 +886,7 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   fi
   triggers="$(triggers_of "$wf")"
   if printf '%s\n' "$triggers" | grep -Eq '^(pull_request.*|merge_group)$'; then
-    if [ "$(basename "$wf")" != "id-docs.yml" ] || ! printf '%s\n' "$triggers" | grep -qx pull_request || printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' || ! grep -Fq "'pkgs/id/apps/**/app.toml'" "$wf" || ! grep -Fq "'pkgs/id/book/reference/app-roster.md'" "$wf"; then
+    if [ "$(basename "$wf")" != "id-docs.yml" ] || ! printf '%s\n' "$triggers" | grep -qx pull_request || printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' || ! has_roster_path "$wf" "pkgs/id/apps/**/app.toml" || ! has_roster_path "$wf" "pkgs/id/book/reference/app-roster.md"; then
       printf '::error::PR-derived trigger forbidden outside the path-limited id-docs roster guard: %q\n' "$wf"
       fail=1
     fi

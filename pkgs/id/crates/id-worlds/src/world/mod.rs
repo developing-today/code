@@ -313,6 +313,27 @@ pub struct WorldEvent {
     pub kind: WorldEventKind,
 }
 
+/// Stable identity for one browser form submission, pinned to the form
+/// revision that supplied its answers. Replays of the same identity can
+/// return the host's recorded acknowledgement without delivering twice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormSubmissionAttempt {
+    pub id: String,
+    pub revision: u32,
+}
+
+impl FormSubmissionAttempt {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.revision > 0
+            && !self.id.is_empty()
+            && self.id.len() <= 64
+            && self
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }
+}
+
 /// Outcome of submitting a deferred result to a pending form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormSubmissionStatus {

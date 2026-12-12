@@ -15,7 +15,7 @@ web=../id/examples/roc-web-wasm
 mkdir -p "$dest/player/apps"
 cp starter/{index.html,app.mjs,model.mjs,style.css} "$dest/"
 cp "$web/web/runtime.mjs" "$dest/"
-cp player/{index.html,player.mjs,forms.mjs,commands.mjs,player.css} "$dest/player/"
+cp player/{index.html,player.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
