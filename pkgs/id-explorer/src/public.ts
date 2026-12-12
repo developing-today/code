@@ -158,7 +158,7 @@ export default {
             el.prepend('<a href="/try/realms/">Play Realms ↗</a>', { html: true });
           },
         });
-      if (room !== "store" && room !== "realms")
+      if (room !== "store" && room !== "realms" && room !== "tables")
         rewrite.on("body", {
           element(el) {
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);

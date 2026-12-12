@@ -935,3 +935,171 @@ surface = "host:roc-world"
 task = "resume between web and Plaza over 4096 commands and 25 fresh instances per title"
 revision = "e7d8c170472606d3e9d34cb3666fc72493063896"
 run = "https://github.com/developing-today-forks/fleet/actions/runs/49027060983"
+
+[[receipt]]
+app = "bill-split"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "bill-split"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "bill-split"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "recipe-scaler"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "recipe-scaler"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "recipe-scaler"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "unit-price"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "unit-price"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "unit-price"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "savings-goal"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "savings-goal"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "savings-goal"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "sale-price"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "sale-price"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "sale-price"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "trip-cost"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "trip-cost"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "trip-cost"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "shift-hours"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "shift-hours"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "shift-hours"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "paint-plan"
+surface = "host:roc-web-wasm"
+task = "calculate an example, edit and restore the result from Plaza in a fresh instance"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "paint-plan"
+surface = "host:roc-world"
+task = "restore the web snapshot, edit and compare with the uninterrupted guest"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "paint-plan"
+surface = "host:roc-stdio"
+task = "run the form example and verify a second edit using the native binary"
+revision = "c12758582accb28389af98bb1dd097eaabbea64b"
+run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
