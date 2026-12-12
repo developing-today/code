@@ -38,7 +38,12 @@ def _object(pairs):
 
 def loads(encoded):
     """Parse receipt JSON, refusing ambiguous duplicate keys at any level."""
-    return json.loads(encoded, object_pairs_hook=_object)
+    if not isinstance(encoded, (str, bytes, bytearray)):
+        raise ValueError("receipt must be JSON text or bytes")
+    try:
+        return json.loads(encoded, object_pairs_hook=_object)
+    except RecursionError:
+        raise ValueError("receipt JSON is nested too deeply") from None
 
 
 def validate(receipt):

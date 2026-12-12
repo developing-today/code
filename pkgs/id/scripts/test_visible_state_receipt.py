@@ -68,6 +68,16 @@ class ReceiptTests(unittest.TestCase):
                     self.assertRaisesRegex(ValueError, "duplicate receipt key"):
                 MODULE.loads(encoded)
 
+    def test_loads_refuses_non_json_input_types(self):
+        for encoded in (None, 123, [], {}, True):
+            with self.subTest(encoded=encoded), \
+                    self.assertRaisesRegex(ValueError, "receipt must be JSON"):
+                MODULE.loads(encoded)
+
+    def test_loads_refuses_deeply_nested_json(self):
+        with self.assertRaisesRegex(ValueError, "nested too deeply"):
+            MODULE.loads("[" * 10000 + "]" * 10000)
+
     def test_loads_accepts_a_valid_receipt(self):
         encoded = json.dumps(fixture()).encode()
         self.assertEqual(MODULE.validate(MODULE.loads(encoded)), (12, 60))
