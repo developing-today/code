@@ -4888,6 +4888,7 @@ mod tests {
         state.collab = Arc::new(collab);
         let (token, identity) = state.identity.register(Some("reader".to_owned())).await.unwrap();
         let reader = note_author_key_for_client(&identity.client_id);
+        let original_head = state.collab.note_head_content(note).await.unwrap();
         let app = Router::new()
             .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
             .with_state(state.clone());
@@ -4905,6 +4906,28 @@ mod tests {
             ))
             .await
             .unwrap();
+        ungranted
+            .send(ClientMessage::Binary(
+                CollabMessage::Steps {
+                    version: 0,
+                    steps: vec![serde_json::json!({
+                        "stepType": "replace", "from": 0, "to": 0, "text": "unauthorized"
+                    })],
+                    client_id: 99,
+                }
+                .encode()
+                .into(),
+            ))
+            .await
+            .unwrap();
+        ungranted
+            .send(ClientMessage::Binary(
+                CollabMessage::Checkpoint { text: "# Unauthorized checkpoint".to_owned() }
+                    .encode()
+                    .into(),
+            ))
+            .await
+            .unwrap();
         assert!(matches!(wait_for_message(&mut ungranted, "auth_ok").await, CollabMessage::AuthOk { .. }));
         let denied = tokio::time::timeout(std::time::Duration::from_secs(5), ungranted.next())
             .await
@@ -4916,6 +4939,7 @@ mod tests {
             state.collab.documents.read().await.is_empty(),
             "a denied socket must not hydrate or create a note document",
         );
+        assert_eq!(state.collab.note_head_content(note).await.unwrap(), original_head);
 
         let unknown_url = format!(
             "ws://{addr}/ws/collab/{}",
