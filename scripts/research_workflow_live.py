@@ -319,7 +319,19 @@ def ready_command(args, root, config, package):
         source = str(base)
     except ValueError as error:
         source = f"unavailable: {error}"
-    plan = waves(state, set(excluded) - hints, hints)
+    # A hint that is also running, claimed, or leased stays in the busy set:
+    # a concept sharing files with it must not enter wave 1 beside it. A
+    # hint held only for being a hint stays out of busy, so it remains held
+    # with everything that requires it.
+    hint_only = {
+        concept
+        for concept in hints
+        if all(
+            reason.startswith("type hint:")
+            for reason in excluded.get(concept, [])
+        )
+    }
+    plan = waves(state, set(excluded) - hint_only, hints)
     result.update(
         {
             "ready": plan["waves"][0] if plan["waves"] else [],
