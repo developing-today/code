@@ -102,6 +102,14 @@ id-native-shell/linux-x86_64)
   manifest="$idroot/crates/$app/Cargo.toml"
   run_hint="$app --help"
   ;;
+id-native-shell/macos-aarch64)
+  kind=nix
+  system=aarch64-darwin
+  package=$app
+  gate_checks=(test-native-shell)
+  manifest="$idroot/crates/$app/Cargo.toml"
+  run_hint="$app --help"
+  ;;
 id-tui-shell/linux-x86_64)
   kind=nix
   system=x86_64-linux
@@ -252,7 +260,7 @@ printf '%s\n' "$out" >"$outdir/$base.storepath"
 cat >"$outdir/$base.INSTALL.txt" <<NOTE
 $app $version for $platform (tag $tag)
 
-Install on a Linux machine with Nix:
+Install on a $platform machine with Nix:
   zstd -dc $base.closure.zst | nix-store --import
   nix profile install $out
 

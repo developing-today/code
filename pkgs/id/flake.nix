@@ -410,7 +410,13 @@
               # rustls-native-certs honours SSL_CERT_FILE.
               SSL_CERT_FILE = testSslCertFile;
               src = ./.;
-              buildInputs = if needsBuildInputs then buildInputs else [ ];
+              buildInputs =
+                if !needsBuildInputs then
+                  [ ]
+                else if pkgs.stdenv.hostPlatform.isDarwin then
+                  [ pkgs.openssl ]
+                else
+                  buildInputs;
               nativeBuildInputs =
                 checkBaseNativeBuildInputs
                 ++ pkgs.lib.optionals needsRustToolchain [ rustToolchain ]
@@ -501,11 +507,13 @@
           ];
         };
 
-        # Native shell (F13.6, #12819 slice 1): the installable Bevy client,
-        # Linux first per the Q1 platform order on #6297. A separate output
-        # so the default `id` packages never acquire Bevy. Tests stay in the
-        # test-native-shell check; this derivation only builds and wraps.
-        nativeShellPackages = pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        # Native shell (F13.6, #12819): the installable Bevy client. Keep
+        # Linux first in the platform order, and add the Apple-Silicon Darwin
+        # package as the next desktop leg. A separate output means the default
+        # `id` packages never acquire Bevy; tests stay in test-native-shell.
+        nativeShellPackages = pkgs.lib.optionalAttrs (
+          pkgs.stdenv.hostPlatform.isLinux || system == "aarch64-darwin"
+        ) {
           id-native-shell = pkgs.rustPlatform.buildRustPackage {
             pname = "id-native-shell";
             version = "0.1.0";
@@ -525,10 +533,11 @@
             doCheck = false;
             dontUseCmakeConfigure = true;
 
-            # nix-common's buildInputs carry the GUI system libraries the
-            # Bevy window/render features link (wayland, X11, xkbcommon,
-            # Vulkan) next to OpenSSL.
-            inherit buildInputs;
+            # The Bevy window/render system libraries and runtime loader are
+            # Linux-only. Darwin uses its native frameworks and only needs
+            # OpenSSL from this package's explicit build inputs.
+            buildInputs =
+              if pkgs.stdenv.hostPlatform.isLinux then buildInputs else [ pkgs.openssl ];
             nativeBuildInputs = [
               pkgs.pkg-config
               pkgs.cmake
@@ -540,9 +549,9 @@
             inherit (opensslEnv) OPENSSL_LIB_DIR;
             inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
 
-            # winit and wgpu dlopen these at runtime; the dev shell sets the
-            # same LD_LIBRARY_PATH in nix-common's shellHook.
-            postFixup = ''
+            # winit and wgpu dlopen these at runtime on Linux. Darwin links
+            # against its native windowing and Metal frameworks instead.
+            postFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
               wrapProgram $out/bin/id-native-shell \
                 --prefix LD_LIBRARY_PATH : ${
                   pkgs.lib.makeLibraryPath [
@@ -560,7 +569,11 @@
             meta = commonMeta // {
               description = "Native reference shell for id: a Bevy client speaking the F13.1 shell contract";
               mainProgram = "id-native-shell";
-              platforms = pkgs.lib.platforms.linux;
+              platforms =
+                if pkgs.stdenv.hostPlatform.isLinux then
+                  pkgs.lib.platforms.linux
+                else
+                  [ "aarch64-darwin" ];
             };
           };
 
