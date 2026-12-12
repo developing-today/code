@@ -1,0 +1,14 @@
+Snapshot commit: 22ef14b4bc9ce1289afb0cfaf14869acdb410d4f
+Source file: pkgs/id/book/research/idea-inventory.toml
+
+id = "IDEA-0186"
+title = "Wire conflict-report expiry into the persisted federation replica"
+statement = "ConflictStore::expire is not reachable through a Replica, so report expiry is not wired into the persisted node; wiring it is later work."
+area = "store-and-data"
+kind = "todo"
+size = "S"
+tier = 3
+status = "recorded"
+sources = ["pkgs/id/crates/id-sync/src/federation/record_store.rs:87"]
+depends_on = "federation record store (landed)"
+unblocks = "bounded conflict-report storage"
