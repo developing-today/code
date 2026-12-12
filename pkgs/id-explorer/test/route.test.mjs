@@ -67,11 +67,18 @@ test("oracle: store links retain the alias and embedded apps are restricted to t
   url.searchParams.set("alias","Chess / 棋");
   const canonical = await starterResponse(new Request(url));
   assert.equal(canonical.headers.get("location"),base + "/" + url.search);
-  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/peers/","/try/"]) {
+  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/peers/","/try/tables/","/try/"]) {
     const response = await starterResponse(new Request(new URL(path,base)),{fetch:()=>new Response("app")});
     const csp = response.headers.get("content-security-policy");
     assert.match(csp,path === "/try/store/" ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);
   }
+});
+
+test("Table Workshop is sent as an attachment only",async()=>{
+  const response = await starterResponse(new Request("https://example.org/try/tables.download"),
+    {fetch:()=>new Response("tables")});
+  assert.equal(response.headers.get("content-disposition"), 'attachment; filename="ID-Tables.html"');
+  assert.equal(response.headers.get("content-type"),"application/octet-stream");
 });
 
 test("oracle: Midway is a downloadable HTML file, never a same-origin executable",async()=>{
