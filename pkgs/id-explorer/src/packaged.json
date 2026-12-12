@@ -2065,6 +2065,21 @@
     "surface": "semantic"
   },
   {
+    "id": "sky-courier",
+    "title": "Sky Courier",
+    "version": "0.1.0",
+    "description": "Trade cargo across three spaceports, grow a companion and complete delivery routes in as few flights as possible.",
+    "service": false,
+    "permissions": [],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "semantic"
+  },
+  {
     "id": "space-invaders",
     "title": "Space Invaders",
     "version": "0.1.0",
