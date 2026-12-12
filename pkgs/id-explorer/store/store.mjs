@@ -56,7 +56,7 @@ function artwork(item, small = false) {
     art.classList.add("tone"+tone);
   }
   art.setAttribute("aria-hidden","true");
-  if (item.image) {
+  if (item.image && !small && !item.hidden) {
     const image = el("img");
     image.alt = "";
     image.referrerPolicy = "no-referrer";
@@ -169,6 +169,7 @@ function show() {
   title.id = "title";
   const body = el("div",null,"body");
   const meta = el("div",null,"tags");
+  if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
   for (const tag of [x.kind,...x.platforms,x.version]) meta.append(el("span",tag));
   body.append(meta,title,el("small",x.namespace+" / "+x.name,"path"),el("p",x.description,"desc"));
@@ -180,10 +181,10 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (x.filename) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
+  if (x.launch && !x.hidden) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
+  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
-  if (!x.launch && !data.actor.guest) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
+  if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{
     if (saved.has(x.id)) saved.delete(x.id); else saved.add(x.id);
     browse();
@@ -194,7 +195,7 @@ function show() {
     body.append(el("small","Publisher upload · Check the file before running it." +
       (x.launch ? " Opens "+new URL(x.launch).host : " Check in while using the downloaded app.")));
   }
-  if (x.video) body.append(link("Watch video ↗",x.video));
+  if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
   for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
@@ -219,7 +220,7 @@ function show() {
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
   ]));
   if (x.shards > 1) body.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
-  if (x.sha256) body.append(el("small",x.filename+" · SHA-256 "+x.sha256,"path"));
+  if (x.sha256) body.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
   for (const page of x.pages) body.append(markdown(page));
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
   if (data.actor.admin) body.append(curation(x));
@@ -249,6 +250,8 @@ function curation(x) {
   section.append(el("h2","Store admin"),
     button(x.featured ? "Unfeature" : "Feature",()=>curate({op:"feature",id:x.id,featured:!x.featured}),"feature"),
     input,assign);
+  if (x.namespace !== "id") section.append(button(x.hidden ? "Restore release" : "Hide release",
+    ()=>curate({op:"hide",id:x.id,hidden:!x.hidden}),"hide-release"));
   for (const alias of aliases(x)) section.append(button("Remove · "+alias,()=>curate({op:"alias",alias,id:""})));
   return section;
 }

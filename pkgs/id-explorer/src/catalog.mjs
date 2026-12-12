@@ -42,6 +42,7 @@ export class Catalog {
       token TEXT PRIMARY KEY, actor TEXT NOT NULL, namespace TEXT NOT NULL, name TEXT NOT NULL,
       size INTEGER NOT NULL, phase TEXT NOT NULL, expires INTEGER, metadata TEXT, release_id TEXT)`);
     this.rows("CREATE UNIQUE INDEX IF NOT EXISTS package_release ON package_objects(release_id)");
+    this.rows("CREATE TABLE IF NOT EXISTS hidden_releases (id TEXT PRIMARY KEY)");
     this.rows("CREATE TABLE IF NOT EXISTS aliases (name TEXT PRIMARY KEY, id TEXT NOT NULL)");
     this.rows(`CREATE TABLE IF NOT EXISTS counters (
       id TEXT PRIMARY KEY, featured INTEGER, downloads INTEGER NOT NULL DEFAULT 0,
@@ -66,10 +67,12 @@ export class Catalog {
         groups.get(namespace).push(member);
       }
     }
+    const hidden = new Set(this.rows("SELECT id FROM hidden_releases").map(r=>r.id));
     const releases = this.rows(`SELECT r.id, r.namespace, r.name, r.manifest, r.filename, r.sha256,
       coalesce(o.size, length(r.package)) AS size FROM releases r
       LEFT JOIN package_objects o ON o.release_id = r.id ORDER BY r.namespace, r.name`)
-      .map(({ manifest, ...row }) => ({ ...JSON.parse(manifest), ...row }));
+      .filter(row => actor.admin || !hidden.has(row.id))
+      .map(({ manifest, ...row }) => ({ ...JSON.parse(manifest), ...row, hidden:hidden.has(row.id) }));
     const counters = new Map(this.rows("SELECT * FROM counters").map(row => [row.id, row]));
     const users = new Map(this.rows("SELECT id, count(*) AS n FROM visits GROUP BY id")
       .map(row => [row.id, row.n]));
@@ -175,7 +178,7 @@ export class Catalog {
     requireValue(!actor.guest, "Sign in to change the catalog.", 403);
     const { op, id, namespace, member, featured, shard } = command ?? {};
     if (op === "publish") return this.publish(actor, command);
-    if (["grant", "revoke", "feature", "alias"].includes(op)) {
+    if (["grant", "revoke", "feature", "alias", "hide"].includes(op)) {
       requireValue(actor.admin === true, "Administrator required.", 403);
     }
     if (op === "grant" || op === "revoke") {
@@ -188,6 +191,13 @@ export class Catalog {
         this.rows("DELETE FROM publishers WHERE namespace = ? AND member = ?", namespace, member);
       }
       return { namespace };
+    }
+    if (op === "hide") {
+      this.lookup(id);
+      requireValue(typeof command.hidden === "boolean" && !this.seeds.has(id), "Choose a publisher release.");
+      if (command.hidden) this.rows("INSERT OR IGNORE INTO hidden_releases(id) VALUES(?)",id);
+      else this.rows("DELETE FROM hidden_releases WHERE id=?",id);
+      return {id};
     }
     if (op === "alias") {
       const alias = checkedName(command.alias);
@@ -210,6 +220,7 @@ export class Catalog {
     }
     requireValue(op === "ping" || op === "leave", "Unknown catalog command.");
     const listing = this.lookup(id);
+    requireValue(!this.one("SELECT id FROM hidden_releases WHERE id=?",id), "Listing unavailable.",404);
     requireValue(Number.isSafeInteger(shard) && shard >= 1 && shard <= listing.shards, "Invalid shard.");
     if (op === "leave") {
       this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ? AND shard = ?", id, actor.id, shard);
@@ -229,6 +240,7 @@ export class Catalog {
 
   remote(id) {
     requireValue(typeof id === "string" && id.length <= 256, "Invalid listing ID.");
+    requireValue(!this.one("SELECT id FROM hidden_releases WHERE id=?",id), "Listing unavailable.",404);
     return this.one(`SELECT o.token, o.size, r.sha256 FROM package_objects o
       JOIN releases r ON r.id = o.release_id WHERE o.release_id = ? AND o.phase = 'live'`, id);
   }
