@@ -794,14 +794,11 @@ mod tests {
                     let _nested_entered = nested.enter();
                     tracing::info!(answer = 43, "structured logging nested probe");
                 }
-                tokio::spawn(
-                    async {
-                        tracing::info!(answer = 44, "structured logging async probe");
-                    }
-                    .instrument(nested),
-                )
-                .await
-                .expect("async task");
+                async {
+                    tracing::info!(answer = 44, "structured logging async probe");
+                }
+                .instrument(nested)
+                .await;
             });
         });
 
