@@ -356,10 +356,32 @@ def read_log(path: Path) -> list[dict[str, object]]:
     return records
 
 
+def _operator_env() -> dict[str, str]:
+    """Environment for operator-side git/gh/nix/selector subprocesses.
+
+    Inherited GIT_* (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE,
+    GIT_CONFIG_*) redirects git at another repo/index, GH_REPO/GH_HOST
+    redirect gh pr view/merge at another repo/host, and LD_*/DYLD_*
+    preloads ride into every operator tool. Empty/relative PATH
+    entries resolve bare git/gh/nix from the cwd or a relative dir
+    (a planted ./git); keep only absolute PATH entries (#24051).
+    """
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("GIT_", "LD_", "DYLD_"))
+        and key not in ("GH_REPO", "GH_HOST")
+    }
+    entries = [e for e in env.get("PATH", "").split(os.pathsep) if os.path.isabs(e)]
+    env["PATH"] = os.pathsep.join(entries) if entries else os.defpath
+    return env
+
+
 def _run_git(args: list[str], *, cwd: Path | None = None, **_: object) -> str:
     result = subprocess.run(
         ["git", *args],
         cwd=cwd,
+        env=_operator_env(),
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -372,6 +394,7 @@ def _run_gh(args: list[str], *, cwd: Path | None = None, **_: object) -> str:
     result = subprocess.run(
         ["gh", *args],
         cwd=cwd,
+        env=_operator_env(),
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -403,7 +426,7 @@ def _run_devshell(command: str, *, cwd: Path | None = None, **_: object) -> int:
         "-c",
         command,
     ]
-    result = subprocess.run(argv, cwd=root)
+    result = subprocess.run(argv, cwd=root, env=_operator_env())
     return result.returncode
 
 
@@ -449,18 +472,33 @@ def run_batch(
                         paths = git(
                             ["diff", "--name-only", f"origin/main...{oid}"], cwd=repo
                         )
-                        # Trusted selector only (#23983): the candidate
-                        # tree is merged PR code, so executing its
-                        # affected-crates.py would run candidate code
-                        # on the operator host, outside the dev shell,
-                        # before batch_command ever validates its
-                        # output. Run the operator tree's selector
-                        # (the tree this gate.py came from); a selector
-                        # change takes effect only after it merges.
-                        selector = repo / "scripts/id/affected-crates.py"
+                        # Trusted selector only (#23983, #24051): the
+                        # candidate tree is merged PR code, so executing
+                        # its affected-crates.py would run candidate
+                        # code on the operator host, outside the dev
+                        # shell, before batch_command ever validates
+                        # its output. The operator working tree is not
+                        # trusted either: its selector file may be
+                        # symlinked or carry unmerged edits. Run the
+                        # selector as merged on origin/main, materialized
+                        # in the evaluation temp dir; a selector change
+                        # takes effect only after it merges.
+                        selector = Path(temp) / "affected-crates.py"
+                        selector.write_text(
+                            git(
+                                [
+                                    "show",
+                                    "origin/main:scripts/id/affected-crates.py",
+                                ],
+                                cwd=repo,
+                            )
+                            + "\n",
+                            encoding="utf-8",
+                        )
                         selected = subprocess.run(
                             [sys.executable, "-I", str(selector), "-"],
                             cwd=repo,
+                            env=_operator_env(),
                             input=paths,
                             text=True,
                             check=True,
