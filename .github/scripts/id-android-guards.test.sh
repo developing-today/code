@@ -18,8 +18,10 @@
 # not-on-PATH/not-executable, while a space-bearing executable path
 # is still accepted (#24084), and address/capability values outside
 # the shapes live_host emits (~ + / = symbols, out-of-range port)
-# are refused before adb (#24086), and a newline-bearing
-# ANDROID_NDK_HOME cannot forge a verdict line (#24163).
+# are refused before adb (#24086), and the positive manifest-comment
+# case does not require a working JDK (#24156), and a
+# newline-bearing ANDROID_NDK_HOME cannot forge a verdict
+# line (#24163).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -306,7 +308,19 @@ fi
 cp "$TMP/MainActivity.orig" "$MAIN_ACTIVITY"
 
 sed -i 's#</manifest>#<!-- no VpnService here --></manifest>#' "$MANIFEST"
-if timeout 60 bash "$SHELL_CHECK" >/dev/null 2>&1; then
+# This is the suite's only positive shell-check case, so it alone
+# reaches the trailing javac/java NdefUriDecoder fixture stage.
+# Stub both: the case asserts the structural verdict, and requiring
+# a working JDK made it false-fail (blaming the manifest comment)
+# wherever javac is absent or broken (#24156). The Java fixture
+# stays gated by the direct check-android-shell.sh invocation that
+# precedes this suite in scripts-test.yml / the suite registry.
+mkdir -p "$TMP/jdk-stubbin"
+for jdk_tool in javac java; do
+  printf '#!/bin/sh\nexit 0\n' >"$TMP/jdk-stubbin/$jdk_tool"
+  chmod +x "$TMP/jdk-stubbin/$jdk_tool"
+done
+if PATH="$TMP/jdk-stubbin:$PATH" timeout 60 bash "$SHELL_CHECK" >/dev/null 2>&1; then
   echo "ok: manifest comment mentioning VpnService does not false-fail"
 else
   note_fail "manifest comment mentioning VpnService false-fails the structural check"
