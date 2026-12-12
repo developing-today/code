@@ -1,0 +1,88 @@
+"""Regression tests for research-book navigation/rendered checks."""
+
+import importlib.util
+import tempfile
+import unittest
+from pathlib import Path
+
+SPEC = importlib.util.spec_from_file_location(
+    "check_research_book", Path(__file__).with_name("check-research-book.py")
+)
+checker = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(checker)
+prose_lines = checker.prose_lines
+check = checker.check
+
+
+class ProseLinesTests(unittest.TestCase):
+    def test_fenced_code_is_skipped(self):
+        text = "# Title\n\n```\n[bad](missing.md)\n```\nprose\n~~~\ncode\n~~~\nend\n"
+        self.assertEqual(
+            list(prose_lines(text)),
+            [(1, "# Title"), (2, ""), (6, "prose"), (10, "end")],
+        )
+
+    def test_non_string_text_fails_closed(self):
+        for value in (None, 123, b"# Title\n", ["# Title"], {"a": 1}, True):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "prose text must be a string"):
+                    list(prose_lines(value))
+
+
+class CheckTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        root = Path(self.temp.name).resolve()
+        self.book = root / "book"
+        (self.book / "research").mkdir(parents=True)
+        (self.book / "SUMMARY.md").write_text(
+            "- [Alpha](research/alpha.md)\n- [Beta](research/beta.md)\n"
+        )
+        (self.book / "research/alpha.md").write_text(
+            "# Alpha\n\n[beta](beta.md) and [data](evidence.txt)\n"
+            "```\n[bad](missing.md)\n```\n"
+        )
+        (self.book / "research/beta.md").write_text("# Beta\n")
+        (self.book / "research/evidence.txt").write_text("evidence\n")
+        self.rendered = root / "rendered"
+        (self.rendered / "research").mkdir(parents=True)
+        for name in ("alpha.html", "beta.html", "evidence.txt"):
+            (self.rendered / "research" / name).write_text("rendered\n")
+        self.original_book = checker.BOOK
+        checker.BOOK = self.book
+        self.addCleanup(setattr, checker, "BOOK", self.original_book)
+
+    def test_source_only_and_rendered_books_pass(self):
+        check(None)
+        check(self.rendered)
+        check(str(self.rendered))
+
+    def test_missing_rendered_page_is_reported(self):
+        (self.rendered / "research/beta.html").unlink()
+        with self.assertRaisesRegex(
+            SystemExit, r"Rendered book is missing research/beta\.html"
+        ):
+            check(self.rendered)
+
+    def test_malformed_rendered_path_fails_closed(self):
+        for value in (123, [], True, "", b"rendered"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(
+                    ValueError, "rendered book path must be"
+                ):
+                    check(value)
+
+    def test_nonexistent_rendered_directory_fails_closed(self):
+        with self.assertRaisesRegex(
+            ValueError, "rendered book directory does not exist"
+        ):
+            check(self.rendered / "nope")
+        with self.assertRaisesRegex(
+            ValueError, "rendered book directory does not exist"
+        ):
+            check(self.book / "SUMMARY.md")
+
+
+if __name__ == "__main__":
+    unittest.main()
