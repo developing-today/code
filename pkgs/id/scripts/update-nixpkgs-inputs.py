@@ -163,6 +163,44 @@ def hydra_cached_revision(base_url=None):
         raise HydraGateError(f"cannot fetch {base + '/eval/' + str(eval_id)!r}: {e!r}") from e
     return parse_eval_revision(eval_data), eval_id
 
+# The closed schema of a github locked entry in flake.lock. pin_input
+# writes the locked dict back verbatim, so every field must be checked
+# before it can reach the lock: a non-scalar lastModified/type/owner/
+# repo, an unknown key, or a wrong owner/repo/type value would corrupt
+# or redirect the pinned input, and a missing field would replace a
+# complete entry with an incomplete one.
+_LOCKED_FIELDS = {"lastModified", "narHash", "owner", "repo", "rev", "type"}
+
+
+def _locked_entry_ok(locked, *, require_complete):
+    """True iff `locked` is a well-typed github:NixOS/nixpkgs locked
+    entry. With require_complete (the fetch path) every field must be
+    present; otherwise (pin_input's minimal-pin contract) present
+    fields are type/value-checked and unknown keys refused."""
+    if not isinstance(locked, dict) or not set(locked) <= _LOCKED_FIELDS:
+        return False
+    if require_complete and set(locked) != _LOCKED_FIELDS:
+        return False
+    if not isinstance(locked.get("rev"), str) or not locked["rev"]:
+        return False
+    if "narHash" in locked and (not isinstance(locked["narHash"], str)
+                                 or not locked["narHash"]):
+        return False
+    if "lastModified" in locked and (
+            isinstance(locked["lastModified"], bool)
+            or not isinstance(locked["lastModified"], int)
+            or locked["lastModified"] < 0):
+        return False
+    if "type" in locked and locked["type"] != "github":
+        return False
+    if "owner" in locked and not (
+            isinstance(locked["owner"], str)
+            and locked["owner"].lower() == "nixos"):
+        return False
+    if "repo" in locked and locked["repo"] != "nixpkgs":
+        return False
+    return True
+
 
 def fetch_locked_for_rev(rev):
     """Fetch github:NixOS/nixpkgs@<rev> with nix and return the locked
@@ -190,8 +228,8 @@ def fetch_locked_for_rev(rev):
     # `nix flake metadata` annotates its result with __final; flake.lock
     # locked entries do not carry it.
     locked = {k: v for k, v in locked.items() if k != "__final"}
-    if locked.get("rev") != rev or not isinstance(locked.get("narHash"), str) \
-            or not locked["narHash"]:
+    if locked.get("rev") != rev or not _locked_entry_ok(
+            locked, require_complete=True):
         return None
     return locked
 
@@ -386,7 +424,7 @@ def pin_input(input_name, repo_dir, locked):
     input's ref — and therefore discovery — is preserved). The dump
     format matches nix's own flake.lock formatting byte for byte.
     Returns True on success."""
-    if not isinstance(locked, dict) or not isinstance(locked.get("rev"), str):
+    if not _locked_entry_ok(locked, require_complete=False):
         return False
     lock_data = load_flake_lock(repo_dir)
     node = get_input_node(lock_data, input_name)
