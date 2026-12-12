@@ -1,6 +1,7 @@
 """A portable, single-reader ID collection. Object identity never includes placement."""
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -35,8 +36,20 @@ def unique(pairs):
     return result
 
 
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def _reject_constant(name):
+    raise ValueError("non-finite JSON number")
+
+
 def decode(data):
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique,
+                      parse_constant=_reject_constant, parse_float=_finite_float)
 
 
 def encode(value):
