@@ -60,7 +60,7 @@ def converged_report() -> dict:
 def attention_report() -> dict:
     return {
         "total": 3,
-        "counts": {"converged": 1, "pending": 1, "held": 1, "drifted": 1},
+        "counts": {"converged": 1, "pending": 0, "held": 1, "drifted": 1},
         "silent": False,
         "needs_you": ["restic", "pm-aggregator"],
         "rows": [
@@ -127,7 +127,7 @@ class FormattingTests(unittest.TestCase):
 
     def test_full_counts_line_covers_quiet_rows(self):
         body = report_mod.render_markdown(attention_report(), None)
-        self.assertIn("converged=1, pending=1, held=1, drifted=1", body)
+        self.assertIn("converged=1, pending=0, held=1, drifted=1", body)
 
 
 class SilenceTests(unittest.TestCase):
