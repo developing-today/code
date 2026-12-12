@@ -145,6 +145,14 @@ check(
   browserLinkedDeck.cards[0].source_relation.source.revision_id !== browserLinkedDeck.cards[1].source_relation.source.revision_id,
   "identical prompts remain attached to distinct immutable source revisions",
 );
+check(!("grant" in browserLinkedDeck.cards[0].source_relation), "a source relation contains no permission or authority field");
+const defaultReference = await WebWasmApp.instantiate(wasm, 0n);
+const defaultReferenceDeck = { v: 2, cards: [{ id: "default", front: "Question", source_relation: relation("r3") }] };
+defaultReference.update(1, JSON.stringify({ kind: "submit", action_id: "import_deck", values: { deck: JSON.stringify(defaultReferenceDeck) } }));
+check(
+  JSON.parse(defaultReference.records().deck_export).cards[0].answer_mode === "reference-only",
+  "a linked card without an answer mode defaults to reference-only on export",
+);
 
 const linkedTerminal = runTerminal(`import ${JSON.stringify(linkedDeck)}\ndeck\nquit\n`);
 const linkedTerminalLine = linkedTerminal.split("\n").find((line) => line.includes("DECK_JSON "));

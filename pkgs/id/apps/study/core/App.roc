@@ -363,13 +363,14 @@ parse_card = |item, version| {
             Ok({ id: id, front: front, back: back, answer_mode: RetainedCopy, source_relation: None })
         }
     } else {
-        mode = json_str_or(item, "answer_mode", "")
+        has_mode = match RocJson.get(item, "answer_mode") { Ok(_) => Bool.True, Err(_) => Bool.False }
         has_relation = match RocJson.get(item, "source_relation") { Ok(_) => Bool.True, Err(_) => Bool.False }
         has_back = match RocJson.get(item, "back") { Ok(_) => Bool.True, Err(_) => Bool.False }
+        mode = json_str_or(item, "answer_mode", "reference-only")
         fields_ok = if mode == "reference-only" {
-            has_relation and !has_back and json_has_exact_fields(item, ["id", "front", "answer_mode", "source_relation"], [])
+            has_relation and !has_back and json_has_exact_fields(item, ["id", "front", "source_relation"], ["answer_mode"])
         } else if mode == "retained-copy" {
-            has_back and json_has_exact_fields(item, ["id", "front", "answer_mode", "back"], ["source_relation"])
+            has_mode and has_back and json_has_exact_fields(item, ["id", "front", "answer_mode", "back"], ["source_relation"])
         } else {
             Bool.False
         }

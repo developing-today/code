@@ -29,10 +29,12 @@ by SHA-256 digests, not copied quotation/context plaintext. It is a citation
 record only; it does not grant access, permission, or authority. Existing v1
 decks still import and are exported as v2.
 
-Answer storage is explicit in v2. `reference-only` cards have no `back` field,
-so the quoted answer is not serialized and cannot be revealed offline. A
-`retained-copy` card must explicitly include its `back`; that local plaintext
-is a disclosure and is not silently inferred from a citation. Invalid or
+V2 defaults a source-linked card with no `answer_mode` or `back` to
+`reference-only`; exports make that mode explicit. Reference-only cards have no
+`back` field, so the quoted answer is not serialized and cannot be revealed
+offline. A `retained-copy` card must explicitly set `answer_mode` and include
+its `back`; that local plaintext is a disclosure and is not silently inferred
+from a citation. Invalid or
 extra fields are rejected before an import changes the deck. A source-linked
 reference uses the same exact revision relation even when another revision
 contains identical text.
