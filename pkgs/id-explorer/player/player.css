@@ -722,3 +722,59 @@ body:has(#game-dialog[open]) {overflow:hidden}
   #midway button {padding-inline:6px;font-size:13px}
   #midway select {flex-basis:99px;width:99px}
 }
+
+/* Keep the pad and the board together when the phone rotates. */
+#keys button[data-hold] {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+}
+#keys button[data-held] {
+  border-color: #7dfbda;
+  box-shadow: inset 0 0 14px #7dfbda40;
+  transform: translateY(2px);
+}
+#midway #slot { flex: 0 1 7rem; padding-inline: 6px; font-size: 14px; }
+[data-focus] main {
+  max-width: 70rem;
+  padding: 6px;
+}
+[data-focus] :is(#midway, #restart, #deal, #hint, #progress, #copies),
+[data-focus][data-state="ready"] #status,
+[data-focus] #controls > details,
+[data-focus]:not([data-midway="loomdeep"]) #line {
+  display: none;
+}
+[data-focus] header {
+  margin-bottom: 6px;
+  gap: 5px;
+}
+[data-focus] header button { padding: 7px; font-size: 13px; }
+[data-focus] #focus-game { color: var(--accent); }
+[data-focus] header h1 {
+  font-size: .95rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  flex: 1 1 0;
+}
+[data-focus] #surface { padding: 5px; }
+[data-focus] #controls { margin-top: 6px; }
+[data-focus] #surface .midway-scene { max-height: 55dvh; margin: 0 auto; }
+@media (min-aspect-ratio: 5/4) and (min-width: 600px) {
+  [data-focus] main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(17rem, 35%);
+    gap: 0 10px;
+    align-items: start;
+  }
+  [data-focus] header, [data-focus] aside, [data-focus] #status { grid-column: 1/-1; }
+  [data-focus] #surface {
+    min-width: 0;
+    max-height: calc(100dvh - 66px);
+  }
+  [data-focus] #surface .midway-scene { max-height: calc(100dvh - 106px); }
+  [data-focus] #controls { margin: 0; min-width: 0; }
+  [data-focus] #keys button::before { display: none; }
+  [data-focus] #keys button { font-size: 12px; }
+}

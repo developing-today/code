@@ -19,7 +19,7 @@ cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs
 mkdir -p "$dest/player/club"
 cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console}.mjs "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/saves.mjs "$dest/player/"
+cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
