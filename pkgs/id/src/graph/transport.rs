@@ -82,11 +82,11 @@ pub(super) async fn accept(
 ) -> Result<(Connection, SendStream, RecvStream)> {
     let incoming = endpoint.accept().await.context("graph listener closed")?;
     let conn = incoming.await?;
-    allow(&conn.remote_id().to_string())?;
     let (send, mut recv) = conn.accept_bi().await?;
     let mut preface = [0u8; PREFACE.len()];
     recv.read_exact(&mut preface).await?;
     ensure!(preface == PREFACE, "bad graph transfer preface");
+    allow(&conn.remote_id().to_string())?;
     Ok((conn, send, recv))
 }
 

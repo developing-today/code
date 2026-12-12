@@ -15,6 +15,11 @@ use id_core::portable_graph::{
 
 use super::{GraphStore, storage::read_object};
 
+const CANDIDATES: &str = "SELECT id,descriptor FROM objects
+             WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
+             AND json_extract(CAST(descriptor AS TEXT), '$.key') GLOB 'id.name.v1.*'
+             AND json_extract(CAST(descriptor AS TEXT), '$.key') BETWEEN ?1 AND ?2";
+
 fn parts(path: &str) -> Vec<String> {
     path.split('/').map(str::to_owned).collect()
 }
@@ -60,12 +65,7 @@ impl GraphStore {
             let prefix = names::prefix(owner)?;
             (prefix.clone(), format!("{prefix}g"))
         };
-        let mut stmt = self.db.prepare(
-            "SELECT id,descriptor FROM objects
-             WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
-             AND json_extract(CAST(descriptor AS TEXT), '$.key') GLOB 'id.name.v1.*'
-             AND json_extract(CAST(descriptor AS TEXT), '$.key') BETWEEN ?1 AND ?2",
-        )?;
+        let mut stmt = self.db.prepare(CANDIDATES)?;
         let mut rows = stmt.query(params![low, high])?;
         let mut heads = BTreeMap::<String, Vec<Binding>>::new();
         let mut remaining = 16384usize;
@@ -170,6 +170,23 @@ impl GraphStore {
 mod tests {
     use super::*;
     use id_core::portable_graph::{cid, file};
+
+    #[test]
+    fn test_signed_lookup_uses_index() -> Result<()> {
+        // Oracle: SQLite must use an index search, not scan all descriptors.
+        let root = tempfile::tempdir()?;
+        let db = GraphStore::open(root.path(), 0)?;
+        let name = names::key(&"12".repeat(32), "chat")?;
+        let explain = format!("EXPLAIN QUERY PLAN {CANDIDATES}");
+        let detail: String = db
+            .db
+            .query_row(&explain, params![name, name], |r| r.get(3))?;
+        assert!(
+            detail.contains("SEARCH") && detail.contains("graph_name_key"),
+            "{detail}"
+        );
+        Ok(())
+    }
 
     #[test]
     fn test_area_conflict_and_confirmed_replacement() -> Result<()> {

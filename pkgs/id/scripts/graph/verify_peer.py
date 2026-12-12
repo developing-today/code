@@ -44,7 +44,7 @@ def verify(binary, root):
           all(re.fullmatch("[0-9a-f]{64}", key) for key in (alice, bob, eve)),
           "expected three different Iroh identities")
 
-    def exchange(label, *, content=True, recipient="bob", deny=False):
+    def exchange(label, *, content=True, recipient="bob", deny=False, extra=()):
         ticket = root / f"{label}.json"
         flags = ["--content"] if content else []
         offer = cmd("alice", "offer", "--owner", alice, "--prefix", "apps", "--peer", bob,
@@ -59,7 +59,7 @@ def verify(binary, root):
                     check(time.monotonic() < deadline, "listener ticket timed out")
                     time.sleep(0.05)
                 reply = run(cmd(recipient, "fetch", ticket, "--from", alice,
-                                "--timeout", "20", *flags), fail=deny)
+                                "--timeout", "20", *flags, *extra), fail=deny)
                 out, err = peer.communicate(timeout=25)
                 check(peer.returncode > 0 if deny else peer.returncode == 0,
                       f"unexpected offer result {peer.returncode}: {out} {err}")
@@ -121,6 +121,19 @@ def verify(binary, root):
           "replicated generation did not resolve")
     check(query("bob", "resolve", "apps/chat", "--owner", bob)["heads"] == [local],
           "Alice's update replaced Bob's answer")
+    # Oracle: a large multi-frame source is rejected before any descriptor
+    # commits on a small budget, then transferred exactly once with room.
+    larger = bytes(range(256)) * 2049
+    source.write_bytes(larger)
+    big = run(cmd("alice", "add", source, "--label", "binary"))
+    query("alice", "bind", "apps/large", big)
+    before = query("bob", "snapshot")
+    exchange("budget", deny=True, extra=("--max-bytes", "1024"))
+    check(query("bob", "snapshot") == before, "byte budget failure changed the graph")
+    check(exchange("multi") == len(larger), "incorrect large source count")
+    run(cmd("bob", "get", big, root / "multi"))
+    check((root / "multi").read_bytes() == larger, "multi-frame source changed")
+    check(exchange("warm") == 0, "large payload was sent twice")
     print("Verified Iroh peer refusal, scoped names, deduplication, cache repair and owner fallback")
 
 
