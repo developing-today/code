@@ -22,6 +22,7 @@ import tomllib
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))
 import basic_html
+import citation
 from provider import SessionAtlas, running_atlas
 
 
@@ -267,6 +268,19 @@ class Notebook:
             raise Refused()
         return opened
 
+    def quote(self, payload):
+        session = payload["session"]
+        if "selector" in payload:
+            opened = self.open(payload["token"], payload["index"], session)
+            record = citation.create(opened, payload["selector"])
+        else:
+            record = payload["citation"]
+        reader = self.reader(session)
+        result = citation.resolve(self.documents(reader), record)
+        if self.reader(session) != reader:
+            raise Refused()
+        return result
+
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, code, body, mime="application/json", attachment=False):
@@ -342,12 +356,13 @@ class Handler(BaseHTTPRequestHandler):
         base = "/api" + self.server.route
         if self.path not in {
             base + "/session", base + "/publish", base + "/grant", base + "/revoke",
-            base + "/search", base + "/open", base + "/export",
+            base + "/search", base + "/open", base + "/export", base + "/cite", base + "/resolve",
         }:
             return self.reply(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 4096:
+            limit = 8192 if self.path.endswith(("/cite", "/resolve")) else 4096
+            if not 0 < length <= limit:
                 return self.reply(413, {})
             payload = json.loads(self.rfile.read(length))
             if self.path.endswith("/session"):
@@ -381,6 +396,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, {})
                 operation = self.server.notebook.grant if self.path.endswith("/grant") else self.server.notebook.revoke
                 result = operation(payload["session"])
+            elif self.path.endswith(("/cite", "/resolve")):
+                mint = self.path.endswith("/cite")
+                fields = {"session", "token", "index", "selector"} if mint else {"session", "citation"}
+                if (not isinstance(payload, dict) or set(payload) != fields
+                        or not isinstance(payload["session"], str)
+                        or (mint and (not isinstance(payload["token"], str)
+                                     or type(payload["index"]) is not int or payload["index"] < 0))):
+                    return self.reply(400, {})
+                result = self.server.notebook.quote(payload)
             elif self.path.endswith("/search"):
                 if (
                     not isinstance(payload, dict)
@@ -413,7 +437,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(
                 409, {"error": "Result is stale or unavailable. Search again."}
             )
-        except (ValueError, UnicodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
             return self.reply(400, {"error": "Invalid request or policy."})
         except (OSError, KeyError, TypeError, subprocess.SubprocessError):
             return self.reply(503, {"error": "Provider or policy unavailable."})

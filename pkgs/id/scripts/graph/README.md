@@ -24,7 +24,7 @@ python3 graph.py --store phone get "$a" recovered.json
 
 Transfer packs and requests with your approved file transport. With a configured ID peer, the pack is an ordinary file for `id put <node_id> refs.idpack` and `id get refs.idpack` on the receiving end. Review requests before fulfilling them. The sender includes **all** file descriptors and source hints for each requested hash in that collection. Hashes can disclose what someone has or wants.
 
-- For one transfer use `pack everything.idpack --full`. Without `--full`, the pack has zero source bytes. Use `--hash content/raw-blake3-256.<hex>` to select all file descriptors for one hash. Filtered packs omit links. Send an unfiltered reference pack first to carry annotations.
+- For one transfer use `pack everything.idpack --full`. Without `--full`, the pack has zero source bytes. Use `--hash content/raw-blake3-256.<hex>` to select all file descriptors for one hash. Hash-filtered packs omit links. To carry particular links and annotations, [share selected IDs or paths](#share-selected-ids-or-paths).
 - For an existing hash use `ref HASH LABEL --size BYTES --source LOCATOR`. Repeat `--source` for alternatives. Locators are inert. Supply an independently obtained file with `hydrate HASH PATH`. This fills every local reference after checking byte length and hash.
 - `list` shows current placement. `missing` reads and verifies each unique payload and requests absent or damaged bytes once. Reimporting a reference pack preserves already cached content. A full import stages bytes on disk and checks the complete stream before publishing database rows.
 - The default inline threshold is 4096 bytes. Larger files use a local bucket at `blobs/<digest>`. The threshold applies on write. Zero still permits an empty blob inline. Repacking the same collection on another device preserves IDs. An abandoned bucket file after interruption or a change to inline placement can consume space until removed. Keep the directory private and avoid concurrent maintenance.
@@ -62,6 +62,9 @@ From this directory, a stdio, SSH or other host can request one JSON page when t
 ```sh
 python3 public_graph.py room chat
 python3 public_graph.py room forum --before 100
+python3 public_graph.py room forum --topics
+python3 public_graph.py room forum --thread "$topic_id"
+python3 public_graph.py room chat --after 100
 python3 public_graph.py get "$object_id"
 python3 public_graph.py blob "$object_id" message.txt
 python3 public_graph.py room connections
@@ -69,6 +72,8 @@ python3 public_graph.py pack "$pin" refs.idpack
 python3 public_graph.py pack "$pin" full.idpack --full
 python3 graph.py --store public-copy --inline 0 unpack full.idpack
 ```
+
+For a discussion, take a top-level post's `id` as `topic_id`. The thread page contains the original message in `parent` and direct replies in `items`. Follow a reply's own ID to see the next level. Use `--after` with the largest `seq` already received for the same view to read newer posts in ascending order. Use the same filters and the page's non-null `next` as `--after` to continue forward. A cursor excludes the item it names.
 
 Use a file descriptor's `id` for `blob`, including when a message omits inline text. A collection card's `id` is its pack pin. Check that pin through a trusted channel before relying on the contents. Both pack modes verify the canonical reference digest. Full downloads also verify every payload. The reader refuses to replace files and limits each response to 16 MiB. Discovery cards, actor names, times and room membership are server claims. Render all returned text as data.
 
@@ -104,11 +109,62 @@ python3 graph.py --store laptop link "$citation" supports "$edge"
 python3 graph.py --store laptop show "$edge"
 ```
 
-Values are JSON strings up to 4096 UTF-8 bytes, booleans or integers from −9007199254740991 to 9007199254740991. Keys are nonblank and up to 128 UTF-8 bytes. For richer values, attach a JSON file and link to its ID. **Reference packs include all properties**, including values and annotation text. Keep private data in a separate collection.
+Values are JSON strings up to 4096 UTF-8 bytes, booleans or integers from −9007199254740991 to 9007199254740991. Keys are nonblank and up to 128 UTF-8 bytes. For richer values, attach a JSON file and link to its ID. **Whole-collection reference packs include all properties**, including values and annotation text. Keep private data in a separate collection.
+
+## Share selected IDs or paths
+
+Use `share` without an output to review every selected descriptor and its **reference pin**. Run the examples above first. This query selects the support link, which connects a citation to a symmetric link. Both links and their endpoints must travel together. Only the confidence assertion is requested. The separate review and category stay behind.
+
+```sh
+pattern='MATCH (a)-[e:cites]->(b), (e)-[s:supports]->(r) RETURN s'
+python3 graph.py --store laptop share --match "$pattern" --key confidence > preview.json
+cat preview.json
+pin=$(python3 -c 'import json; print(json.load(open("preview.json"))["pin"])')
+python3 graph.py --store laptop share --match "$pattern" --key confidence \
+  --expect-pin "$pin" --pack selected.idpack
+```
+
+Review the preview before exporting. Send the pack and communicate its pin through a trusted channel. For a single transfer add `--full`. The same pin identifies the descriptors with or without payloads. It does not authenticate the sender or guarantee payload availability. Each included payload is verified separately. If the selection changes between preview and export, `--expect-pin` stops the export.
+
+| Selection | What travels |
+| --- | --- |
+| `--root ID` (repeatable) | Each selected descriptor, both endpoints of every selected link, and the subject of every selected assertion, recursively |
+| `--match 'MATCH … RETURN e,f'` | Returned IDs and their dependencies. Return every link in a path to keep it intact. Returning only an endpoint excludes neighboring links. |
+| `--aliases` | All file descriptors sharing any selected content hash, including their labels and sources |
+| `--key confidence` (repeatable) | Assertions with these exact keys on selected descriptors, also applied to newly included assertions and aliases |
+| `--properties` | All assertions on the selection, including nested annotations |
+
+Choose either roots or a query. Extra aliases and properties are opt-in. Annotations embedded in a link's note and source labels embedded in a file descriptor always travel with that ID. Keys used in a filter do not automatically travel. Use `--key` to include those assertions. The MATCH row limit applies before ID deduplication. Only variables or their `.id` fields can appear in RETURN. A query with no matches stops before writing a pack or opening a bucket.
+
+To start with search, use the same search and embedding options as `match`. For example, `share --match 'MATCH (a)~[e:related]~(b) RETURN e'` with `--seed e --search 95 --via-property confidence` also includes the matching assertion because the seed is returned. Search ranks, query strings and cached vectors stay local.
+
+### Request just the missing bytes
+
+On the receiving device, keep the reference pack and the generated request. Send a copy of the request to the sender. Use the same selection there and return the reply pack. The last command uses the receiver's original request to check the response.
+
+```sh
+python3 graph.py --store tablet unpack selected.idpack --expect-pin "$pin"
+python3 graph.py --store tablet missing --pack selected.idpack > request.json
+python3 graph.py --store laptop share --match "$pattern" --key confidence \
+  --expect-pin "$pin" --pack reply.idpack --full --requested request.json
+python3 graph.py --store tablet --inline 0 unpack reply.idpack --requested request.json
+```
+
+`missing --pack` checks only hashes in this reference pack, including locally damaged copies. It emits the selection pin, a list of missing hashes and the expected reply pin. If the list is empty, the transfer is complete. Requests can reveal what content a recipient lacks. The sender checks the request against the current selection. The reply includes only selected file descriptors for the requested hashes and one copy of each payload. The receiver rejects extra descriptors, even aliases of the same bytes, and requires a full reply. The older unscoped `missing` and `pack --requested` commands use a different list format.
+
+For a shared directory or S3-compatible bucket, use the same selection and let `pull --full` check the cache. The bucket publisher writes payloads before the reference manifest. A failed upload may leave unreferenced blobs.
+
+```sh
+python3 graph.py --store laptop share --match "$pattern" --key confidence \
+  --expect-pin "$pin" --publish shared-notes --full
+python3 graph.py --store phone pull shared-notes "$pin" --full
+```
+
+Selection uses the existing ID, file hash and property indexes. It shares the graph reader's visit, byte and lookup limits across the dependency walk. A MATCH and optional search each have separate limits. The pack header must fit 8 MiB. Use at most 50,000 roots and 32 explicit keys.
 
 ## Indexed MATCH queries
 
-`match` reads a single relationship pattern using syntax shared with [GQL](https://www.iso.org/standard/76120.html) and [Cypher](https://neo4j.com/docs/cypher-manual/current/clauses/match/). ID implements the limited profile below. It does not claim full dialect compatibility. Use SPARQL for joins and longer paths.
+`match` reads one to six connected relationship patterns using syntax shared with [GQL](https://www.iso.org/standard/76120.html) and [Cypher](https://neo4j.com/docs/cypher-manual/current/clauses/match/). ID implements the limited profile below. It does not claim full dialect compatibility. Use SPARQL for longer paths and joins over RDF predicates. This command operates on a local collection.
 
 ```sh
 python3 graph.py --store laptop match \
@@ -128,11 +184,31 @@ python3 graph.py --store laptop query 'SELECT ?edge ?claim ?score WHERE {
 | `(a)-[e]-(b)` | Either orientation of any link |
 | `(a)~[e]~(b)` | Either orientation of shared undirected links only |
 
-For either-orientation queries both ordered bindings appear, except that self-loops appear once. Bind one endpoint by ID for a neighborhood. The optional `:relation` is case-sensitive. Three distinct variable names are required. Backticks quote identifiers such as `copy-of`. Filters are typed equality comparisons joined with AND. A multi-valued field matches if any value matches. RETURN yields JSON rows with `variable.field` keys. A bare variable returns its ID. Absent fields produce null, a single property produces its scalar and multiple values produce a sorted array. Structural names always win. To request a custom property named id, write ``e.`prop:id` `` with the field enclosed in backticks. The prefix can also escape keys beginning with `prop:`.
+For either-orientation queries both ordered bindings appear, except that self-loops appear once. Bind one endpoint by ID for a neighborhood. The optional `:relation` is case-sensitive. Each hop requires three distinct variable names. Backticks quote identifiers such as `copy-of`. Filters are typed equality comparisons joined with AND. A multi-valued field matches if any value matches. RETURN yields JSON rows with `variable.field` keys. A bare variable returns its ID. Absent fields produce null, a single property produces its scalar and multiple values produce a sorted array. Structural names always win. To request a custom property named id, write ``e.`prop:id` `` with the field enclosed in backticks. The prefix can also escape keys beginning with `prop:`.
 
-The default row limit is 100. LIMIT accepts 1 through 1000 and ordering is unspecified. Queries allow 16 KiB of UTF-8, 16 filters, 32 result fields, 100,000 descriptor visits, 64 MiB of visited descriptors and 8 MiB of projected fields. No evaluation, writes, procedure calls or remote queries are supported.
+### Follow paths and search for evidence
 
-SQLite with JSON functions is required. The first open indexes existing descriptors. Indexes on both endpoints plus relation, relation alone, subject plus property key and file hash trade disk space and write cost for faster lookups. ID-based patterns avoid materializing the whole collection. An unanchored filter on a custom value can still visit all candidate links. The RDF view is generated separately. Run `python3 benchmark_patterns.py` through Fleet for a reproducible warm comparison with identical results on 2,000 files and 10,000 links.
+Chain hops at a shared endpoint or use a comma to join on an earlier variable. The first query returns to the original file via a different link. The second uses the citation itself as the source of a `supports` link, then searches the confidence assertions on the target.
+
+```sh
+python3 graph.py --store laptop match \
+  'MATCH (a)-[e:cites]->(b)~[r:related]~(a) RETURN a.label,b.label,e.id,r.id'
+pattern='MATCH (a)-[e:cites]->(b), (e)-[s:supports]->(r) RETURN a.label,e.id,r.relation,r.confidence'
+python3 graph.py --store laptop match "$pattern" --search 95 --seed r --via-property confidence
+python3 graph.py --store laptop match "$pattern" --search 95 --seed r --via-property confidence --explain
+```
+
+Give every relationship a fresh variable. A vertex can recur, but a path cannot use the same link ID twice, even in reverse. Parallel facts and different paths can produce identical rows. Return link IDs to distinguish them. Independent patterns without a shared variable are rejected.
+
+`--search TEXT` binds ranked IDs to the first node by default. Use `--seed VARIABLE` to start at any endpoint or link. With `--via-property KEY`, only that exact key's assertions enter ranking. Each text contains the key, a space and the JSON value. The query binds the subject of each matching assertion. For exact numeric comparisons use `WHERE r.confidence=95`. The search text `95` can also match `195`.
+
+Rows follow search rank, with unspecified order within a hit. Each ranked row carries `@search` with the original hit ID, lexical and vector ranks, score, variable and bound ID. Multiple matching assertions can support the same path. No hits produce an empty result. Search evidence stays out of the stored graph. See [Names and search](#names-and-search) for Atlas and vector options.
+
+`--explain` shows the join order, bound variables and SQLite access plans without invoking search or following links. The planner prefers a known link ID, then known endpoints, then an exact relation. It can start at the last hop and work backwards. Property search scans the existing subject-first property index. General search still reads the collection before traversal.
+
+The default row limit is 100. LIMIT accepts 1 through 1000 across all hits. Without search, ordering is unspecified. Queries allow 16 KiB of UTF-8, 16 filters and 32 result fields. Traversal shares a budget of 100,000 SQL lookups including misses, 100,000 descriptor visits, 64 MiB of visited descriptors and 8 MiB of output across all paths and hits. Exceeding a budget fails the query without emitting partial rows. No evaluation, writes, procedure calls or remote queries are supported.
+
+SQLite with JSON functions is required. The first open indexes existing descriptors. Indexes on both endpoints plus relation, relation alone, subject plus property key and file hash trade disk space and write cost for faster lookups. ID-based patterns avoid materializing the whole collection. An unanchored filter on a custom value can still visit all candidate links. The RDF view is generated separately. Run `python3 benchmark_patterns.py` through Fleet for a reproducible warm comparison with identical results on 2,000 files and 10,000 links. The benchmark also checks 125 three-hop paths against the known input graph.
 
 RDF predicates under `prop:` (`urn:id:property:`) use percent-encoded keys. Each subject also has `id:property` links to the assertion IDs. Each symmetric fact projects both directions with a single `id:undirected true` link descriptor. A direct RDF triple can collapse multiple facts. Query their IDs for provenance. Property keys and values are searchable under the assertion ID. Join that ID back to its subject to combine Atlas results with graph traversal.
 
@@ -195,7 +271,7 @@ Each owner has an independent, ordered list. Only an absent exact name falls thr
 
 `search TEXT` uses local keyword matching. Add `--atlas-binary /path/to/atlas-search` to run the existing [Atlas Notes provider](../../apps/atlas-notes/provider.py) over a temporary index of this collection. Search indexes verified UTF-8 text, JSON (the original text field for Atlas Notes exports), annotation notes or relations, and labels for other objects. Equal text shares one transient session and expands back to every matching ID. Atlas Notes returns up to ten text hits.
 
-Both search and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without adding derived facts to the collection.
+`search`, `match --search TEXT` and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without adding derived facts to the collection.
 
 ## Generate vectors locally with Atlas
 

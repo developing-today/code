@@ -1,4 +1,4 @@
-import type { AngularRateSample } from "./tilt";
+import type { AngularRateSample, createBrowserTiltProvider } from "./tilt";
 
 export type TiltNavigationAction = "left" | "right";
 
@@ -79,5 +79,27 @@ export function createTiltNavigationMapper({ triggerRadS, neutralRadS, maxGapUs 
       armed = false;
       return rate > 0 ? "right" : "left";
     },
+  };
+}
+
+type TiltActionSource = Pick<ReturnType<typeof createBrowserTiltProvider>, "subscribe" | "subscribeDiscontinuity">;
+
+/** Bind a caller-owned, explicitly activated provider to ordinary navigation actions. */
+export function bindTiltNavigation(
+  source: TiltActionSource,
+  options: TiltNavigationOptions,
+  angle: () => number,
+  navigate: (action: TiltNavigationAction) => void,
+): () => void {
+  const mapper = createTiltNavigationMapper(options);
+  const disposeReset = source.subscribeDiscontinuity(mapper.reset);
+  const disposeSamples = source.subscribe((sample) => {
+    const action = mapper.accept(sample, angle());
+    if (action !== null) navigate(action);
+  });
+  return () => {
+    disposeSamples();
+    disposeReset();
+    mapper.reset();
   };
 }

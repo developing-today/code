@@ -1,5 +1,7 @@
 // Map the hosted controls to the event vocabulary in each game/Game.roc.
 // Only the guest owns simulation state. Read its records for the next move.
+import { boroughCommands, boroughPad } from "./borough.mjs";
+
 const directions = [
   ["w","arrowup","n","↑",0,-1], ["a","arrowleft","w","←",-1,0],
   ["s","arrowdown","s","↓",0,1], ["d","arrowright","e","→",1,0],
@@ -13,9 +15,14 @@ export function commandPad(id) {
       keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
       hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Use load followed by ROM hex to try another program.",
     };
+    case "basalt-borough": return boroughPad;
     case "cells": return {
       keys:[["step","Step"],["clear","Clear"],reset],
       hint:"Space or Enter advances a generation. C clears the grid and R restores the glider.",
+    };
+    case "cloud-cobbler": return {
+      keys:[["stitch","Stitch"],["east","East →"],["wait","Wait"],reset],
+      hint:"Stitch a bridge across ~ and move @ east to the perch P. Space stitches, → moves east, W waits and R resets.",
     };
     case "burrow": return {
       keys:[...moves("Dig"),...moves("Walk"),reset],
@@ -73,6 +80,7 @@ export function commands(id, token, records) {
   if (typeof token !== "string") return [];
   if (token.trimStart().startsWith("{")) return [token];
   const key = token === " " ? token : token.trim().toLowerCase();
+  if (id === "basalt-borough") return boroughCommands(token,records);
   if (id === "chip8") {
     // Clear, draw a square at (4,14), then advance one column per four instructions.
     if (key === "sample") return ["load 00E06004610EA212D01400E07001D014120AF09090F0",event("Step",{count:5})];
@@ -83,6 +91,13 @@ export function commands(id, token, records) {
       return [event("KeyDown",{key:code}),"step",event("KeyUp",{key:code})];
     }
     return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
+  }
+  if (id === "cloud-cobbler") {
+    if (["stitch","s"," "].includes(key)) return ["stitch"];
+    if (["east","moveeast","arrowright","d"].includes(key)) return ["east"];
+    if (key === "wait" || key === "w") return ["wait"];
+    if (key === "reset" || key === "r") return ["reset"];
+    return [];
   }
   if (id === "cells") {
     if (["step"," ","enter","s"].includes(key)) return ["step"];

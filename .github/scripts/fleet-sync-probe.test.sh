@@ -215,11 +215,14 @@ echo "pass: malformed runs file reports an invalid-JSON diagnostic"
 # or startup_failure latest runs, malformed run entries, and non-regular
 # runs files must never produce a pass.
 expect_usage() { # expect_usage <name> <args..>
-  local name="$1"; shift
+  local name="$1"
+  shift
   RC=0
   python3 "$PROBE" "$@" >"$TMP/out" 2>&1 || RC=$?
   if [ "$RC" -ne 2 ]; then
-    echo "FAIL: $name should exit 2 (got $RC)" >&2; cat "$TMP/out" >&2; exit 1
+    echo "FAIL: $name should exit 2 (got $RC)" >&2
+    cat "$TMP/out" >&2
+    exit 1
   fi
   echo "pass: $name exits 2"
 }
@@ -248,7 +251,8 @@ echo '["not-a-run"]' >"$TMP/non-object.json"
 run_probe "$TMP/non-object.json"
 expect_fail_with "non-object run entry" "every run must be an object"
 if grep -q "Traceback" "$TMP/out"; then
-  echo "FAIL: non-object run entry produced a traceback" >&2; exit 1
+  echo "FAIL: non-object run entry produced a traceback" >&2
+  exit 1
 fi
 echo "pass: non-object run entry has no traceback"
 
@@ -262,10 +266,14 @@ mkfifo "$TMP/runs.fifo"
 RC=0
 timeout 5 python3 "$PROBE" --repo a/b --runs-json "$TMP/runs.fifo" --now "$NOW" >"$TMP/out" 2>&1 || RC=$?
 if [ "$RC" -eq 0 ] || [ "$RC" -eq 124 ]; then
-  echo "FAIL: FIFO runs file should be refused promptly (got $RC)" >&2; exit 1
+  echo "FAIL: FIFO runs file should be refused promptly (got $RC)" >&2
+  exit 1
 fi
-grep -qF "not a regular file" "$TMP/out" || { echo "FAIL: FIFO refusal unnamed" >&2; cat "$TMP/out" >&2; exit 1; }
+grep -qF "not a regular file" "$TMP/out" || {
+  echo "FAIL: FIFO refusal unnamed" >&2
+  cat "$TMP/out" >&2
+  exit 1
+}
 echo "pass: FIFO runs file refused promptly"
-
 
 echo "fleet-sync-probe.test: all contract tests passed"

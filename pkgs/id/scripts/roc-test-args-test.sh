@@ -5,7 +5,11 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/roc-test.sh"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || tmp=""
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "roc-test-args-test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$tmp"' EXIT
 
 fail() {
@@ -69,5 +73,23 @@ rm -f "$TRACE"
 bash "$tmp/wrong/scripts/verify-midway.sh" >"$tmp/out3" 2>&1 || true
 grep -q "tool-ran $tmp/real" "$TRACE" ||
   fail "symlinked verify-midway.sh anchored to the wrong tree: $(cat "$TRACE" 2>/dev/null)"
+
+# Empty mktemp output (#24252): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp, never deriving
+# root-anchored fixture paths from an empty tmp.
+empty_mktemp_bin="$tmp/empty-mktemp-bin"
+mkdir -p "$empty_mktemp_bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
+chmod +x "$empty_mktemp_bin/mktemp"
+if PATH="$empty_mktemp_bin:$PATH" bash "$(dirname "$script")/roc-test-args-test.sh" \
+  >"$tmp/empty-mktemp.out" 2>&1; then
+  echo "FAIL: empty mktemp output unexpectedly succeeded" >&2
+  exit 1
+fi
+if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
+  cat "$tmp/empty-mktemp.out" >&2
+  echo "FAIL: empty mktemp failure did not name mktemp" >&2
+  exit 1
+fi
 
 echo "roc-test-args tests passed"

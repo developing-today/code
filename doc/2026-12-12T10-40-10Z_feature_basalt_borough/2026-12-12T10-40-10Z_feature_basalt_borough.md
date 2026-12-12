@@ -20,9 +20,15 @@ This PR takes only Basalt Borough; the remaining seven games stay unchecked on t
 
 The first bounded slice implements room-to-room movement in the pure game reducer: the two rooms on one depth share a corridor, a vertical move is refused with `isolated-room` unless the corresponding stair is present, and only room slots in the three-depth map are accepted. The existing failing-first expect covers the missing-stair case; added expects cover corridor movement and a connected stair. This does **not** yet make Basalt Borough a complete or registered playable app.
 
+## Slice 2 — manual stair work orders and basalt ledger
+
+`OrderStair` creates a bounded-domain work order for `stair_01` or `stair_12`, assigning a monotonically increasing insertion ID and recording numeric priority/readiness. Invalid or duplicate stair orders are refused without changing the links or ledger. `ReadyOrder` marks a pending order ready. Each `Step` advances the manual clock once and completes at most one ready order, selected by lowest numeric priority and then lowest insertion ID. A completed stair costs one basalt block; unready and unaffordable orders do not change links or ledger. Roc expects cover first-insertion ties, priority ordering, one-order-per-step, resource conservation, rejected orders, and unready/unaffordable behavior.
+
+Verification status: the red-first baseline is terminal. Fleet run `48995070071` tested the test-only ref `b9366b77c164` and reported 36 passed, 8 expected stair/work-order expect failures, and zero compiler errors. The final pinned Roc test passed all 46 expects on implementation commit `53324c049de3a1715fc2f0705bbed991f1052c8c` in [Fleet run `49006498055`](https://github.com/developing-today-forks/fleet/actions/runs/49006498055). The remote log records the target HEAD and `All (46) tests passed in 140.5 ms`.
+
 ## Remaining before Basalt Borough is complete
 
-Build stair work orders and the basalt ledger, add the manual clock and deterministic priority queue, implement bounded versioned snapshot/restore and result records, add app metadata plus world/browser/stdio hosts and playability smoke, and register the game in the catalog. The eight-game parent checklist remains open.
+Implement bounded versioned snapshot/restore and complete result records, then add app metadata plus world/browser/stdio hosts and playability smoke, and register the game in the catalog. The eight-game parent checklist remains open.
 
 ## Full game verification target
 
@@ -31,3 +37,4 @@ Build stair work orders and the basalt ledger, add the manual clock and determin
 ## Change log
 
 - 2026-12-12T10-40-10Z: Initial slice design recorded before implementation.
+- 2026-12-12T18-01Z: Recorded terminal Fleet verification for slice 2 on `53324c049de3a1715fc2f0705bbed991f1052c8c`.

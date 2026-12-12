@@ -6,7 +6,9 @@ const seeds = [
   ["flight", "Flight Recorder", "Follow a bird through a flock. Scrub through a sample or explore your own recording.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], null],
   ["bill-split", "Bill Split", "Divide a restaurant bill, tip and leftover cents between friends.", "/try/#bill-split", "Groups dining together", ["WebAssembly"], "/try/everyday.download"],
   ["recipe-scaler", "Recipe Scaler", "Resize ingredients for a different number of servings. Save a local copy for later.", "/try/#recipe-scaler", "Home cooks", ["WebAssembly"], "/try/everyday.download"],
-  ["peers", "Compare Copies", "Inspect two ID bridge exports. Trace changes and recover cited files.", "/try/peers/", "ID workspace owners", [], null],
+  ["unit-price", "Unit Price", "Compare two package sizes to see which costs less per unit.", "/try/#unit-price", "Shoppers", ["WebAssembly"], "/try/everyday.download"],
+  ["savings-goal", "Savings Goal", "See what to set aside each period to reach your savings target.", "/try/#savings-goal", "People planning a purchase", ["WebAssembly"], "/try/everyday.download"],
+  ["peers", "Compare Copies", "Compare two ID exports, send just the missing changes or save a combined copy.", "/try/peers/", "ID workspace owners", [], null],
   ["graph", "Connections", "Link files, annotate relationships and share a graph pack with or without source data.", "/try/graph/", "People organizing research and notes", [], null],
   ["web-wasm", "Roc Web Platform", "Download the JavaScript host for WebWasmApp modules. See it in action with the Everyday apps.", "/try/", "Roc developers", ["WebAssembly"], "/try/runtime.mjs"],
 ].map(([id,title,description,launch,audience,required,asset], i) => ({

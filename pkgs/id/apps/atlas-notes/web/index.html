@@ -46,6 +46,24 @@
       <p id="identity"></p>
       <p id="provenance"></p>
       <pre id="text"></pre>
+      <form id="cite">
+        <h3>Quote a passage</h3>
+        <label>Exact quotation <textarea name="exact" required></textarea></label>
+        <label>Immediately before (optional) <textarea name="prefix"></textarea></label>
+        <label>Immediately after (optional) <textarea name="suffix"></textarea></label>
+        <button>Create citation</button>
+      </form>
+    </section>
+    <section aria-labelledby="citation-title">
+      <h2 id="citation-title">Reopen a quotation</h2>
+      <p>Copies contain the quoted text and context. Readers need their own permission to reopen it.</p>
+      <form id="resolve">
+        <label>Citation JSON <textarea id="citation" required rows="4"></textarea></label>
+        <button type="button" id="copy">Copy citation</button>
+        <button>Open passage</button>
+      </form>
+      <p id="passage-info" tabindex="-1"></p>
+      <pre id="passage"></pre>
     </section>
     <p><a href="/atlas-notes/basic">Search using basic HTML</a></p>
   </main>

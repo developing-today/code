@@ -1,0 +1,21 @@
+[app]
+id = "crank-castle"
+name = "Crank Castle"
+version = "0.1.0"
+description = "Two clocksmiths ride one moving floor to rescue the castle chimes."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/crank-castle"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/crank-castle-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

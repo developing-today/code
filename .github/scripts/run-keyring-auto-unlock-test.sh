@@ -43,7 +43,15 @@ if [ $# -ne 0 ]; then
   exit 2
 fi
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Resolve symlinks before anchoring (#24126): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would stage/run the decoy tree's suite.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [ -z "$script_path" ] || [ ! -f "$script_path" ]; then
+  echo "run-keyring-auto-unlock-test: usage error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
 cd "${ROOT}"
 
 SUITE="nixos/services/keyring-auto-unlock/keyring-auto-unlock.test.sh"
@@ -56,7 +64,14 @@ for f in "${SUITE}" "${STASH_SRC}" "${UNLOCK_SRC}" ".github/scripts/dbus-session
   }
 done
 
-STAGE="$(mktemp -d "${TMPDIR:-/tmp}/keyring-ci.XXXXXX")"
+# Guard the mktemp result before use (#24242): an empty result
+# would make the install targets below root paths
+# (/keyring-password-stash) and export an empty KEYRING_CI_STAGE.
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/keyring-ci.XXXXXX")" || STAGE=""
+if [ -z "${STAGE}" ] || [ ! -d "${STAGE}" ]; then
+  echo "run-keyring-auto-unlock-test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "${STAGE}"' EXIT
 install -m 0755 "${STASH_SRC}" "${STAGE}/keyring-password-stash"
 install -m 0755 "${UNLOCK_SRC}" "${STAGE}/keyring-auto-unlock"

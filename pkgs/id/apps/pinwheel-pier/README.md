@@ -1,0 +1,12 @@
+# Pinwheel Pier
+
+Tilt a two-marble table under the lights of a seaside pier. Score 16 points before the third round drains or the pier closes in 64 beats.
+
+- **A / D** add left or right momentum to both marbles. Momentum persists and bounces off the sides. **S** cancels sideways motion. At launch **S** serves both straight down.
+- **X** pulses a pair of linked flippers for a single beat. Use it when either ball is on row 7 and moving down. Each catch scores two points. A pulse takes six beats to recharge, even if it misses.
+- Pins score one point each. Arrows redirect the marble, spring pins (^) send it up and stars (*) score on the top rail. The two marbles travel independently and can overlap (8). Their headings are below the board.
+- A missed catch costs one round and serves a new pair. If both drain together only one round is lost. Odd seeds add a second pair of springs.
+
+This is a solo game. Commands queue until the next 430 ms beat. Any valid key starts play. On line hosts send **tick** manually. Send **reset** to reopen the same table. The P1 checkpoint keeps a pending command and at most 64 completed beats.
+
+For a seed-zero jackpot, serve straight and flip on beats 7 and 23. Each period in `s......x................x.` stands for a tick. This earns 16 points with all three rounds intact.

@@ -495,3 +495,70 @@ test("author across both hosts, replace a shared revision and reopen the local n
     rmSync(work, { recursive: true, force: true });
   }
 });
+
+test("reader-scoped quote round trips between the browser and terminal", async ({ page }) => {
+  test.skip(!process.env.ATLAS_NOTES_SESSION_ATLAS, "Run verify_hosts.sh with Atlas FTS");
+  const work = mkdtempSync(join(tmpdir(), "id-citations-"));
+  const service = await startRevocationService(join(work, "notebook.json"), 0, undefined, true);
+  const terminal = (input: string) => {
+    const result = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000, input: input + "\nquit\n",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  try {
+    const note = "Orchard 🍎 café and cafe\u0301 share a table";
+    expect(terminal("publish a " + note)).toContain("Created note-a@r1");
+    await page.goto(service.url + "/atlas-notes");
+    const status = page.getByRole("status");
+    await expect(status).toContainText("Reader A ID session active");
+    await search(page, "orchard");
+    await inspectFirst(page);
+    await page.getByRole("button", { name: "Open exact revision" }).click();
+    await page.getByLabel("Exact quotation").fill("café");
+    await page.getByRole("button", { name: "Create citation" }).click();
+    await expect(status).toContainText("Ambiguous");
+    await page.getByLabel("Immediately before").fill("and ");
+    await page.getByRole("button", { name: "Create citation" }).click();
+    await expect(page.locator("#passage-info")).toContainText("[19, 23)");
+    await expect(page.locator("#passage")).toHaveText("café");
+    const input = page.getByLabel("Citation JSON");
+    const record = await input.inputValue();
+    expect(JSON.parse(record)).toEqual({
+      format: "id.atlas-quote.v1", source: { source_id: "note-a", revision_id: "r1" },
+      provenance_id: "pub-local-note-a-r1", sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      selector: { type: "TextQuoteSelector", exact: "café", prefix: "and " },
+    });
+    const open = "reader b\nresolve " + record;
+    expect(terminal(open)).toContain("Cited revision unavailable");
+    const copy = terminal("grant\n" + open + '\nsearch orchard\ncite 1 {"exact":"cafe\u0301","suffix":" and"}');
+    expect(copy).toContain("Passage: note-a @ r1 [19,23)");
+    expect(copy).toContain("Passage: note-a @ r1 [10,14)");
+    const other = copy.split("Citation: ").at(-1)!.split("\n")[0];
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(status).toContainText("Reader B session active");
+    await expect(input).toHaveValue("");
+    await expect(page.locator("#passage")).toHaveText("");
+    await input.fill(other);
+    const resolve = page.getByRole("button", { name: "Open passage" });
+    await resolve.click();
+    await expect(page.locator("#passage-info")).toContainText("[10, 14)");
+    expect(terminal("revoke")).toContain("Revoked");
+    await resolve.click();
+    await expect(status).toContainText("Cited revision unavailable");
+    await expect(page.locator("#passage")).toHaveText("");
+    expect(terminal(open)).toContain("Cited revision unavailable");
+    expect(terminal("publish a " + note + " corrected\ngrant")).toContain("Granted Reader B access to note-a@r2");
+    expect(terminal(open + "\nsearch orchard\ncite 1 corrected")).toContain("Passage: note-a @ r2");
+    expect(terminal(open)).toContain("Cited revision unavailable");
+    const refusal = page.waitForResponse(r => r.url().endsWith("/resolve"));
+    await resolve.click();
+    expect(await (await refusal).json()).toEqual({ kind: "unavailable" });
+    await expect(status).toContainText("Cited revision unavailable");
+    await expect(page.locator("#passage")).toHaveText("");
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
+});

@@ -28,3 +28,27 @@ test("reject malformed files before changing the form", () => {
   assert.throws(() => parseFile(" ".repeat(17000)));
   assert.throws(() => calculate({ update() { assert.fail(); } }, { ...recipe, base: "0" }), /numbers/);
 });
+
+
+const price = { version: 1, app: "unit-price", priceA: "3.75", sizeA: "12", priceB: "6.50", sizeB: "24" };
+const goal = { version: 1, app: "savings-goal", goal: "500", saved: "125", weeks: "8" };
+
+test("new calculators keep portable inputs and regenerate each Roc command", () => {
+  // Oracle: the documented single-line commands, with the numeric inputs
+  // preserved exactly and any supplied result or executable text discarded.
+  for (const [input, command] of [[price, "compare 3.75 12 6.50 24"], [goal, "plan 500 125 8"]]) {
+    const exported = JSON.stringify({ ...input, result: ["bad"], commands: ["reset"] });
+    const canonical = parseFile(exported);
+    assert.deepEqual(canonical, input);
+    const calls = [];
+    calculate({
+      update: (...args) => calls.push(args),
+      records: () => ({ app_id: input.app, lines: ["ok"], ok: true }),
+    }, canonical);
+    assert.deepEqual(calls, [[1, command]]);
+  }
+  for (const invalid of [
+    { ...price, sizeA: "0" }, { ...price, priceA: "1.001" }, { ...price, sizeB: "3.1\nreset" },
+    { ...goal, saved: "-1" }, { ...goal, goal: "0" }, { ...goal, weeks: "1.5" }, { ...goal, weeks: "5201" },
+  ]) assert.throws(() => parseFile(JSON.stringify(invalid)));
+});

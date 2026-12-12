@@ -5,7 +5,9 @@ import lib.Ui
 ## Local-first flashcards with portable deck content and private progress.
 ## The scheduler is an explicit-day Leitner box model with fixed intervals.
 
-Card : { id : Str, front : Str, back : Str }
+AnswerMode := [ReferenceOnly, RetainedCopy]
+SourceRelation : { source_id : Str, revision_id : Str, provenance_id : Str, sha256 : Str, selector_exact_sha256 : Str, selector_prefix_sha256 : Str, selector_suffix_sha256 : Str }
+Card : { id : Str, front : Str, back : Str, answer_mode : AnswerMode, source_relation : [None, Some(SourceRelation)] }
 Review : { card_id : Str, box : U64, due_day : U64, interval : U64 }
 Progress : { day : U64, reviews : List(Review) }
 
@@ -124,11 +126,14 @@ update_line = |model, raw| {
             { ..base, last_msg: "ERR usage: add <front> | <back>" }
         }
     } else if cmd == "show" or cmd == "reveal" {
-        if selected_card(model) == None {
-            { ..base, last_msg: "ERR no_cards" }
-        } else {
-            next = !model.revealed
-            { ..base, revealed: next, last_msg: if next { "ANSWER_REVEALED" } else { "ANSWER_HIDDEN" } }
+        match selected_card(model) {
+            None => { ..base, last_msg: "ERR no_cards" }
+            Some(card) => if has_answer(card) {
+                next = !model.revealed
+                { ..base, revealed: next, last_msg: if next { "ANSWER_REVEALED" } else { "ANSWER_HIDDEN" } }
+            } else {
+                unavailable(base)
+            }
         }
     } else if cmd == "remember" {
         grade(base, Bool.True)
@@ -146,8 +151,13 @@ update_line = |model, raw| {
         } else if due == 0 {
             { ..base, last_msg: "NO_DUE day=${U64.to_str(model.day)}" }
         } else {
-            index = first_due_index(model.cards, model.reviews, model.day, 0)
-            { ..base, selected: index, revealed: Bool.False, last_msg: "NEXT due=${U64.to_str(due)}" }
+            index = first_due_index(model.cards, model.reviews, model.day, 0, Bool.True)
+            if index == List.len(model.cards) {
+                first = first_due_index(model.cards, model.reviews, model.day, 0, Bool.False)
+                unavailable({ ..base, selected: first })
+            } else {
+                { ..base, selected: index, revealed: Bool.False, last_msg: "NEXT due=${U64.to_str(due)}" }
+            }
         }
     } else if cmd == "deck" {
         { ..base, last_msg: "DECK_JSON ${deck_export(model.cards)}" }
@@ -178,7 +188,7 @@ add_card = |model, front, back| {
         { ..model, last_msg: "ERR card_text" }
     } else {
         chosen = fresh_id(model.cards, model.next_id)
-        card = { id: chosen.id, front: front, back: back }
+        card = { id: chosen.id, front: front, back: back, answer_mode: RetainedCopy, source_relation: None }
         review = { card_id: chosen.id, box: 0, due_day: model.day, interval: 0 }
         cards = List.append(model.cards, card)
         reviews = List.append(model.reviews, review)
@@ -216,11 +226,24 @@ fresh_id = |cards, candidate| {
     }
 }
 
+## Only an explicitly retained answer is available to the offline guest.
+## A citation records identity but cannot authorize a read.
+has_answer : Card -> Bool
+has_answer = |card| match card.answer_mode {
+    ReferenceOnly => Bool.False
+    RetainedCopy => Bool.True
+}
+
+unavailable : Model -> Model
+unavailable = |model| { ..model, revealed: Bool.False, last_msg: "ERR source_unavailable" }
+
 grade : Model, Bool -> Model
 grade = |model, remembered| {
     match selected_card(model) {
         None => { ..model, last_msg: "ERR no_cards" }
-        Some(card) => if !model.revealed {
+        Some(card) => if !has_answer(card) {
+            unavailable(model)
+        } else if !model.revealed {
             { ..model, last_msg: "ERR reveal_first" }
         } else if review_for(model.reviews, card.id).due_day > model.day {
             { ..model, last_msg: "ERR card_not_due" }
@@ -283,13 +306,15 @@ selected_card = |model| {
     }
 }
 
-first_due_index : List(Card), List(Review), U64, U64 -> U64
-first_due_index = |cards, reviews, day, idx| {
-    if idx >= List.len(cards) {
-        0
+## Return the deck length when there is no match. Next may skip a blocked
+## reference without moving its due date or modifying the imported order.
+first_due_index : List(Card), List(Review), U64, U64, Bool -> U64
+first_due_index = |cards, reviews, day, idx, require_answer| match List.get(cards, idx) {
+    Err(_) => List.len(cards)
+    Ok(card) => if (!require_answer or has_answer(card)) and review_for(reviews, card.id).due_day <= day {
+        idx
     } else {
-        card = List.get(cards, idx) ?? { id: "", front: "", back: "" }
-        if review_for(reviews, card.id).due_day <= day { idx } else { first_due_index(cards, reviews, day, idx + 1) }
+        first_due_index(cards, reviews, day, idx + 1, require_answer)
     }
 }
 
@@ -301,7 +326,8 @@ import_deck = |model, raw| match decode_deck(raw) {
     Err(reason) => { ..model, last_msg: "ERR import_${reason}" }
     Ok(cards) => {
         kept_reviews = List.keep_if(model.reviews, |r| List.any(cards, |card| card.id == r.card_id and List.any(model.cards, |previous| previous == card)))
-        selected = if List.len(cards) == 0 { 0 } else { first_due_index(cards, kept_reviews, model.day, 0) }
+        first = first_due_index(cards, kept_reviews, model.day, 0, Bool.False)
+        selected = if first == List.len(cards) { 0 } else { first }
         { ..model, cards: cards, reviews: kept_reviews, selected: selected, revealed: Bool.False, import_input: "", last_msg: "IMPORTED cards=${U64.to_str(List.len(cards))}" }
     }
 }
@@ -309,8 +335,11 @@ import_deck = |model, raw| match decode_deck(raw) {
 decode_deck = |raw| match RocJson.decode(raw) {
     Err(_) => Err("invalid_json")
     Ok(doc) => {
-        if json_u64_or(doc, "v", 0) != 1 {
+        version = json_u64_or(doc, "v", 0)
+        if version != 1 and version != 2 {
             Err("version")
+        } else if !json_has_exact_fields(doc, ["v", "cards"], []) {
+            Err("deck_fields")
         } else {
             match RocJson.get(doc, "cards") {
                 Err(_) => Err("cards_missing")
@@ -319,7 +348,7 @@ decode_deck = |raw| match RocJson.decode(raw) {
                     Ok(items) => if List.len(items) > max_cards {
                         Err("deck_limit")
                     } else {
-                        parse_cards(items, 0, [])
+                        parse_cards(items, 0, [], version)
                     }
                 }
             }
@@ -327,21 +356,96 @@ decode_deck = |raw| match RocJson.decode(raw) {
     }
 }
 
-parse_cards : List(RocJson), U64, List(Card) -> [Ok(List(Card)), Err(Str)]
-parse_cards = |items, idx, acc| {
+parse_cards : List(RocJson), U64, List(Card), U64 -> [Ok(List(Card)), Err(Str)]
+parse_cards = |items, idx, acc, version| {
     if idx >= List.len(items) {
         if deck_fits(acc) { Ok(acc) } else { Err("deck_size") }
     } else {
         item = List.get(items, idx) ?? RocJson.Null
-        id = json_str_or(item, "id", "")
-        front = json_str_or(item, "front", "")
-        back = json_str_or(item, "back", "")
-        if id == "" or front == "" or back == "" or text_bytes(id) > 128 or text_bytes(front) > max_text_bytes or text_bytes(back) > max_text_bytes {
+        match parse_card(item, version) {
+            Err(reason) => Err(reason)
+            Ok(card) => if List.any(acc, |previous| previous.id == card.id) {
+                Err("duplicate_id")
+            } else {
+                parse_cards(items, idx + 1, List.append(acc, card), version)
+            }
+        }
+    }
+}
+
+parse_card : RocJson, U64 -> [Ok(Card), Err(Str)]
+parse_card = |item, version| {
+    id = json_str_or(item, "id", "")
+    front = json_str_or(item, "front", "")
+    back = json_str_or(item, "back", "")
+    if version == 1 {
+        if !json_has_exact_fields(item, ["id", "front", "back"], []) {
             Err("card_fields")
-        } else if List.any(acc, |card| card.id == id) {
-            Err("duplicate_id")
+        } else if id == "" or front == "" or back == "" or text_bytes(id) > 128 or text_bytes(front) > max_text_bytes or text_bytes(back) > max_text_bytes {
+            Err("card_fields")
         } else {
-            parse_cards(items, idx + 1, List.append(acc, { id: id, front: front, back: back }))
+            Ok({ id: id, front: front, back: back, answer_mode: RetainedCopy, source_relation: None })
+        }
+    } else {
+        has_mode = match RocJson.get(item, "answer_mode") { Ok(_) => Bool.True, Err(_) => Bool.False }
+        has_relation = match RocJson.get(item, "source_relation") { Ok(_) => Bool.True, Err(_) => Bool.False }
+        has_back = match RocJson.get(item, "back") { Ok(_) => Bool.True, Err(_) => Bool.False }
+        mode = json_str_or(item, "answer_mode", "reference-only")
+        fields_ok = if mode == "reference-only" {
+            has_relation and !has_back and json_has_exact_fields(item, ["id", "front", "source_relation"], ["answer_mode"])
+        } else if mode == "retained-copy" {
+            has_mode and has_back and json_has_exact_fields(item, ["id", "front", "answer_mode", "back"], ["source_relation"])
+        } else {
+            Bool.False
+        }
+        relation = if has_relation { parse_source_relation(json_value_or(item, "source_relation")) } else { Ok(None) }
+        if !fields_ok or id == "" or front == "" or text_bytes(id) > 128 or text_bytes(front) > max_text_bytes {
+            Err("card_fields")
+        } else if mode == "retained-copy" and (back == "" or text_bytes(back) > max_text_bytes) {
+            Err("card_fields")
+        } else {
+            match relation {
+                Err(reason) => Err(reason)
+                Ok(source_relation) => Ok({
+                    id: id,
+                    front: front,
+                    back: if mode == "retained-copy" { back } else { "" },
+                    answer_mode: if mode == "reference-only" { ReferenceOnly } else { RetainedCopy },
+                    source_relation: source_relation,
+                })
+            }
+        }
+    }
+}
+
+parse_source_relation : RocJson -> [Ok([None, Some(SourceRelation)]), Err(Str)]
+parse_source_relation = |value| {
+    source = json_value_or(value, "source")
+    selector = json_value_or(value, "selector")
+    if !json_has_exact_fields(value, ["format", "citation_format", "source", "provenance_id", "sha256", "selector"], [])
+        or json_str_or(value, "format", "") != "id.study-source-relation.v1"
+        or json_str_or(value, "citation_format", "") != "id.atlas-quote.v1"
+        or !json_has_exact_fields(source, ["source_id", "revision_id"], [])
+        or !json_has_exact_fields(selector, ["type", "exact_sha256"], ["prefix_sha256", "suffix_sha256"])
+        or json_str_or(selector, "type", "") != "TextQuoteSelector"
+    {
+        Err("source_relation_fields")
+    } else {
+        source_id = json_str_or(source, "source_id", "")
+        revision_id = json_str_or(source, "revision_id", "")
+        provenance_id = json_str_or(value, "provenance_id", "")
+        sha256 = json_str_or(value, "sha256", "")
+        exact_hash = json_str_or(selector, "exact_sha256", "")
+        prefix_hash = json_str_or(selector, "prefix_sha256", "")
+        suffix_hash = json_str_or(selector, "suffix_sha256", "")
+        if !bounded_nonempty(source_id, 1024) or !bounded_nonempty(revision_id, 1024) or !bounded_nonempty(provenance_id, 1024)
+            or !valid_sha256(sha256) or !valid_sha256(exact_hash)
+            or (prefix_hash != "" and !valid_sha256(prefix_hash)) or (suffix_hash != "" and !valid_sha256(suffix_hash))
+        {
+            Err("source_relation_fields")
+        } else {
+            Ok(Some({ source_id: source_id, revision_id: revision_id, provenance_id: provenance_id, sha256: sha256,
+                selector_exact_sha256: exact_hash, selector_prefix_sha256: prefix_hash, selector_suffix_sha256: suffix_hash }))
         }
     }
 }
@@ -403,14 +507,80 @@ parse_reviews = |items, idx, acc| {
     }
 }
 
-deck_export : List(Card) -> Str
-deck_export = |cards| encode_json_safe(RocJson.Object([
-    { key: "v", value: RocJson.Number("1") },
-    { key: "cards", value: RocJson.Array(List.map(cards, |card| RocJson.Object([
+json_has_exact_fields : RocJson, List(Str), List(Str) -> Bool
+json_has_exact_fields = |value, required, optional| match RocJson.as_object(value) {
+    Err(_) => Bool.False
+    Ok(fields) => {
+        allowed = List.concat(required, optional)
+        List.len(fields) >= List.len(required) and List.len(fields) <= List.len(allowed)
+            and List.all(required, |key| json_field_count(fields, key) == 1)
+            and List.all(fields, |field| json_field_count(fields, field.key) == 1 and List.any(allowed, |key| key == field.key))
+    }
+}
+
+json_field_count : List({ key : Str, value : RocJson }), Str -> U64
+json_field_count = |fields, key| List.len(List.keep_if(fields, |field| field.key == key))
+
+bounded_nonempty : Str, U64 -> Bool
+bounded_nonempty = |text, limit| text != "" and text_bytes(text) <= limit
+
+valid_sha256 : Str -> Bool
+valid_sha256 = |text| {
+    bytes = Str.to_utf8(text)
+    List.len(bytes) == 64 and List.all(bytes, |byte| (byte >= 48 and byte <= 57) or (byte >= 97 and byte <= 102))
+}
+
+source_relation_json : SourceRelation -> RocJson
+source_relation_json = |relation| RocJson.Object([
+    { key: "format", value: RocJson.String("id.study-source-relation.v1") },
+    { key: "citation_format", value: RocJson.String("id.atlas-quote.v1") },
+    { key: "source", value: RocJson.Object([
+        { key: "source_id", value: RocJson.String(relation.source_id) },
+        { key: "revision_id", value: RocJson.String(relation.revision_id) },
+    ]) },
+    { key: "provenance_id", value: RocJson.String(relation.provenance_id) },
+    { key: "sha256", value: RocJson.String(relation.sha256) },
+    { key: "selector", value: RocJson.Object(List.concat(
+        [
+            { key: "type", value: RocJson.String("TextQuoteSelector") },
+            { key: "exact_sha256", value: RocJson.String(relation.selector_exact_sha256) },
+        ],
+        List.concat(
+            if relation.selector_prefix_sha256 == "" { [] } else { [{ key: "prefix_sha256", value: RocJson.String(relation.selector_prefix_sha256) }] },
+            if relation.selector_suffix_sha256 == "" { [] } else { [{ key: "suffix_sha256", value: RocJson.String(relation.selector_suffix_sha256) }] },
+        ),
+    )) },
+])
+
+deck_card_json : Card -> RocJson
+deck_card_json = |card| {
+    is_reference_only = match card.answer_mode { ReferenceOnly => Bool.True, RetainedCopy => Bool.False }
+    base = [
         { key: "id", value: RocJson.String(card.id) },
         { key: "front", value: RocJson.String(card.front) },
-        { key: "back", value: RocJson.String(card.back) },
-    ]))) },
+        { key: "answer_mode", value: RocJson.String(if is_reference_only { "reference-only" } else { "retained-copy" }) },
+    ]
+    fields = if is_reference_only {
+        List.concat(base, match card.source_relation {
+            None => []
+            Some(relation) => [{ key: "source_relation", value: source_relation_json(relation) }]
+        })
+    } else {
+        List.concat(
+            List.concat(base, [{ key: "back", value: RocJson.String(card.back) }]),
+            match card.source_relation {
+                None => []
+                Some(relation) => [{ key: "source_relation", value: source_relation_json(relation) }]
+            },
+        )
+    }
+    RocJson.Object(fields)
+}
+
+deck_export : List(Card) -> Str
+deck_export = |cards| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.Number("2") },
+    { key: "cards", value: RocJson.Array(List.map(cards, deck_card_json)) },
 ]))
 
 progress_export : U64, List(Review) -> Str
@@ -457,12 +627,16 @@ restore = |raw| {
                             }
                             Err(_) => Bool.False
                         }
+                        can_show = match List.get(cards, selected) {
+                            Ok(card) => has_answer(card)
+                            Err(_) => Bool.False
+                        }
                         valid = List.all(progress.reviews, |r| List.any(cards, |c| c.id == r.card_id))
                         if !valid or selected > List.len(cards) {
                             fresh
                         } else {
                             { ..fresh, cards: cards, reviews: progress.reviews, day: progress.day,
-                                selected: selected, revealed: revealed, next_id: 1, last_msg: "RESUMED study" }
+                                selected: selected, revealed: revealed and can_show, next_id: 1, last_msg: "RESUMED study" }
                         }
                     }
                 }
@@ -521,7 +695,7 @@ render_semantic = |model| {
             Ui.heading(2.U8, "Prompt"),
             Ui.text(card.front),
             Ui.heading(2.U8, "Answer"),
-            Ui.text(if model.revealed { card.back } else { "Reveal to see the answer" }),
+            Ui.text(if !has_answer(card) { "Source unavailable. Use Next Due Card to review saved answers." } else if model.revealed { card.back } else { "Reveal to see the answer" }),
             Ui.text("Box ${U64.to_str(review_for(model.reviews, card.id).box)} · due day ${U64.to_str(review_for(model.reviews, card.id).due_day)}"),
         ])
     }
@@ -568,7 +742,7 @@ stdio_view = |model| {
         Some(card) => [
             "CARD: ${card.id}",
             "FRONT: ${card.front}",
-            if model.revealed { "BACK: ${card.back}" } else { "BACK: (hidden; enter show)" },
+            if !has_answer(card) { "BACK: Source unavailable. Enter next to review saved answers." } else if model.revealed { "BACK: ${card.back}" } else { "BACK: (hidden; enter show)" },
             "BOX: ${U64.to_str(review_for(model.reviews, card.id).box)} DUE: ${U64.to_str(review_for(model.reviews, card.id).due_day)}",
         ]
     }
@@ -696,7 +870,10 @@ expect {
     event = "{\"kind\":\"submit\",\"action_id\":\"add_card\",\"values\":{\"front\":\"猫\",\"back\":\"cat\"}}"
     made = update(init(0), 1, event)
     List.len(made.cards) == 1
-        and List.get(made.cards, 0) == Ok({ id: "card-1", front: "猫", back: "cat" })
+        and match List.get(made.cards, 0) {
+            Ok(card) => card.id == "card-1" and card.front == "猫" and card.back == "cat"
+            Err(_) => Bool.False
+        }
 }
 
 # Scheduler model oracle: miss is due next day; a recall at box 0 advances to a one-day interval.
@@ -721,7 +898,7 @@ expect {
 expect {
     m0 = update(init(0), 1, "add Original | Answer")
     m1 = update(m0, 1, "import {\"v\":1,\"cards\":[{\"id\":\"ok\",\"front\":\"New\",\"back\":\"Card\"},{\"id\":\"bad\",\"front\":\"missing answer\"}]}")
-    m1.cards == m0.cards
+    deck_export(m1.cards) == deck_export(m0.cards)
         and Str.contains(m1.last_msg, "ERR import_card_fields")
 }
 
@@ -745,8 +922,13 @@ expect {
     restored = update(exchanged, 1, "restore ${saved}")
     card = selected_card(restored)
     state = review_for(restored.reviews, "card-1")
-    card == Some({ id: "card-1", front: "Nouveau", back: "New answer" })
-        and restored.day == remembered.day
+    card_matches = match card {
+        Some(c) => c.id == "card-1" and c.front == "Nouveau" and c.back == "New answer"
+            and match c.answer_mode { RetainedCopy => Bool.True, ReferenceOnly => Bool.False }
+            and match c.source_relation { None => Bool.True, Some(_) => Bool.False }
+        None => Bool.False
+    }
+    card_matches and restored.day == remembered.day
         and state.box == 1
         and state.due_day == 1
 }
@@ -756,11 +938,37 @@ expect {
     start = update(init(0), 1, "add 猫 | cat")
     marked = update(update(start, 1, "show"), 1, "remember")
     round_trip = restore(snapshot(marked))
-    round_trip.cards == marked.cards
+    deck_export(round_trip.cards) == deck_export(marked.cards)
         and round_trip.reviews == marked.reviews
         and round_trip.day == marked.day
         and !Str.contains(deck_export(marked.cards), "due_day")
         and Str.contains(progress_export(marked.day, marked.reviews), "\"box\"")
+}
+
+# Source-revision oracle: the strict v2 model preserves exact source identity and explicit answer mode.
+expect {
+    source_deck = "{\"v\":2,\"cards\":[{\"id\":\"ref\",\"front\":\"What grew in spring?\",\"answer_mode\":\"reference-only\",\"source_relation\":{\"format\":\"id.study-source-relation.v1\",\"citation_format\":\"id.atlas-quote.v1\",\"source\":{\"source_id\":\"note-a\",\"revision_id\":\"r1\"},\"provenance_id\":\"pub-r1\",\"sha256\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"selector\":{\"type\":\"TextQuoteSelector\",\"exact_sha256\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}}}]}"
+    match decode_deck(source_deck) {
+        Ok(cards) => deck_export(cards) == source_deck
+        Err(_) => Bool.False
+    }
+}
+
+# Offline review oracle: even a legacy revealed flag grants no grade.
+expect {
+    local = update(init(0), 1, "add orchard | spring")
+    match selected_card(local) {
+        None => Bool.False
+        Some(card) => {
+            blocked = { ..card, answer_mode: ReferenceOnly, back: "" }
+            mixed = { ..local, cards: [blocked, { ..card, id: "other" }], revealed: Bool.True }
+            denied = List.fold(["remember", "show", "miss", "reveal"], mixed, |m, cmd| update(m, 1, cmd))
+            next = update(denied, 1, "next")
+            !denied.revealed and denied.reviews == mixed.reviews
+                and denied.last_msg == "ERR source_unavailable"
+                and next.selected == 1 and !next.revealed
+        }
+    }
 }
 
 # Invalid progress restore oracle: malformed snapshots leave day and grades intact.

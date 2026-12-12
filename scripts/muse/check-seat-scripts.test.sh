@@ -55,4 +55,50 @@ if grep -q '^MATCH' "$tmp/out"; then
   echo 'unexpected MATCH with failing sha256sum' >&2
   exit 1
 fi
+# #24009: symlink-decoy regression. With no explicit TRACKED_DIR, a
+# symlinked checker must compare against its real tracked tree, not
+# decoy init.sh/init-ensure.sh beside the link (which match tools).
+mkdir -p "$tmp/decoy"
+printf 'decoy-init\n' >"$tmp/decoy/init.sh"
+printf 'decoy-ensure\n' >"$tmp/decoy/init-ensure.sh"
+cp "$tmp/decoy/init.sh" "$tmp/decoy/init-ensure.sh" "$tmp/tools/"
+ln -s "$script" "$tmp/decoy/check-seat-scripts.sh"
+status=0
+bash "$tmp/decoy/check-seat-scripts.sh" "$tmp/tools" >"$tmp/out" 2>&1 || status=$?
+if [[ $status -eq 0 ]]; then
+  echo "unexpected success: symlinked checker certified decoy tree (#24009)" >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+grep -q '^DRIFT init\.sh' "$tmp/out"
+if grep -q '^MATCH' "$tmp/out"; then
+  echo 'unexpected MATCH against decoy tracked tree (#24009)' >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+# #24218: empty-output mktemp must fail the heal oracle by name, never
+# derive /heal-function.sh from an empty tmp dir.
+cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tools/"
+mkdir -p "$tmp/emptybin"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/emptybin/mktemp"
+chmod +x "$tmp/emptybin/mktemp"
+status=0
+PATH="$tmp/emptybin:$PATH" bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1 || status=$?
+if [[ $status -ne 1 ]]; then
+  echo "unexpected status $status (want 1): empty mktemp" >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+grep -q 'TEST FAIL (#19390): mktemp failed to create heal-oracle temp dir' "$tmp/out"
+if grep -q '^TEST PASS' "$tmp/out"; then
+  echo 'unexpected TEST PASS with empty mktemp' >&2
+  exit 1
+fi
+# #24218: init.sh and handoff/deploy.sh mktemp sites carry the same
+# named fail-closed guards (whole-script runs are not fixture-safe).
+grep -Fq 'LAT_TMP=$(mktemp -d) || LAT_TMP=""' "$here/init.sh"
+grep -Fq 'SS_TMP=$(mktemp) || SS_TMP=""' "$here/init.sh"
+grep -Fq 'mktemp could not create log temp file' "$here/init.sh"
+grep -Fq 'DEPLOY_LOG="$(mktemp)" || DEPLOY_LOG=""' "$here/handoff/deploy.sh"
+grep -Fq 'handoff deploy: mktemp failed to create deploy log temp file' "$here/handoff/deploy.sh"
 echo 'check-seat-scripts tests passed'

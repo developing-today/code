@@ -576,6 +576,12 @@ pub(crate) enum ClientFrame {
         presentation_token: String,
         action: String,
         values: serde_json::Map<String, serde_json::Value>,
+        /// Stable browser retry identity, persisted before the first send.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<String>,
+        /// Form definition revision pinned by the presentation token.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         /// Stale-decision token; see [`ClientFrame::Chat`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         screen_revision: Option<u64>,
@@ -820,6 +826,10 @@ pub(crate) enum ServerFrame<'a> {
     FormResultStatus {
         form_id: &'a str,
         ok: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        attempt_id: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        revision: Option<u32>,
         #[serde(skip_serializing_if = "Option::is_none")]
         presentation_token: Option<&'a str>,
         #[serde(skip_serializing_if = "Option::is_none")]

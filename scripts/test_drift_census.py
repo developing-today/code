@@ -205,6 +205,23 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                     request.assert_not_called()
                     self.assertFalse(output.exists())
 
+    def test_snapshot_rejects_duplicate_in_service_worker_names(self):
+        # #24106: a duplicated in-service name must fail closed, not
+        # silently overwrite the first probe in observed/diagnostics.
+        workers = [
+            {"name": "one", "state": "in service"},
+            {"name": "one", "state": "in service"},
+        ]
+        with patch.object(
+            snapshot,
+            "_active_revision_details",
+            return_value=("a" * 40, "diag"),
+        ):
+            with self.assertRaisesRegex(ValueError, "duplicate in-service"):
+                snapshot.observe_workers(
+                    workers, "0" * 32, "test-token", diagnostics={}
+                )
+
     def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
         version_id = "12345678-1234-1234-1234-123456789abc"
         requests = []
@@ -804,7 +821,6 @@ class SandboxVersionArgvTests(unittest.TestCase):
             self.assertEqual(census.sandbox_pins(pathlib.Path(tmp))["fleet"], "abc1234")
 
 
-
 class SnapshotBoundaryTests23977(unittest.TestCase):
     """#23977: output write unguarded; observe_workers ValueError
     tracebacked main on a nameless in-service Worker."""
@@ -822,17 +838,24 @@ class SnapshotBoundaryTests23977(unittest.TestCase):
             ):
                 with contextlib.redirect_stderr(io.StringIO()) as stderr:
                     with patch.object(snapshot, "urlopen") as request:
-                        rc = snapshot.main([
-                            "--workers-json", str(inventory),
-                            "--main-rev", "a" * 40,
-                            "--output", str(output),
-                        ])
+                        rc = snapshot.main(
+                            [
+                                "--workers-json",
+                                str(inventory),
+                                "--main-rev",
+                                "a" * 40,
+                                "--output",
+                                str(output),
+                            ]
+                        )
             return rc, stderr.getvalue(), request
 
     def test_nameless_in_service_worker_named_error_not_traceback(self):
-        for worker in ({"state": "in service"},
-                       {"name": "", "state": "in service"},
-                       {"name": 7, "state": "in service"}):
+        for worker in (
+            {"state": "in service"},
+            {"name": "", "state": "in service"},
+            {"name": 7, "state": "in service"},
+        ):
             with tempfile.TemporaryDirectory() as directory:
                 output = pathlib.Path(directory) / "snapshot.json"
                 rc, stderr, request = self._run_main([worker], output)
@@ -843,9 +866,11 @@ class SnapshotBoundaryTests23977(unittest.TestCase):
 
     def test_output_directory_and_missing_parent_named_error(self):
         worker = {"name": "one", "state": "in service"}
+
         # Probe fails offline -> unreadable, still reaches the write.
         def offline(request, timeout):
             raise TimeoutError("offline")
+
         with tempfile.TemporaryDirectory() as directory:
             outdir = pathlib.Path(directory) / "outdir"
             outdir.mkdir()
@@ -861,17 +886,20 @@ class SnapshotBoundaryTests23977(unittest.TestCase):
                         },
                     ):
                         with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                            with patch.object(
-                                snapshot, "urlopen", side_effect=offline
-                            ):
-                                rc = snapshot.main([
-                                    "--workers-json", str(inventory),
-                                    "--main-rev", "a" * 40,
-                                    "--output", str(output),
-                                ])
+                            with patch.object(snapshot, "urlopen", side_effect=offline):
+                                rc = snapshot.main(
+                                    [
+                                        "--workers-json",
+                                        str(inventory),
+                                        "--main-rev",
+                                        "a" * 40,
+                                        "--output",
+                                        str(output),
+                                    ]
+                                )
                     self.assertEqual(rc, 1, output)
-                    self.assertIn("cannot write snapshot output",
-                                  stderr.getvalue())
+                    self.assertIn("cannot write snapshot output", stderr.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

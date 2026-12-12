@@ -112,3 +112,49 @@ fn optional_integer_request_field_is_type_checked() {
         "{output}"
     );
 }
+
+#[test]
+#[ignore = "requires ID_ROC_PINNED and a fresh ID_ROC_FIXTURE_DIR; run on Fleet"]
+fn optional_provider_keeps_its_required_string_field() {
+    let compiler = std::path::PathBuf::from(env::var_os("ID_ROC_PINNED").unwrap());
+    let root = std::path::PathBuf::from(env::var_os("ID_ROC_FIXTURE_DIR").unwrap());
+    let requirements = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::AllOf(vec![]),
+        optional: vec![id_caps::cap_expr::OptionalClause {
+            id: "fetch".into(),
+            expr: CapExpr::atom("http.fetch"),
+            degrade_note: None,
+        }],
+    };
+    let declaration = generate_cap_req(&requirements, PurityLevel::UnscopedImpure).unwrap();
+    const TAG: &str = "Req687474702E6665746368";
+    let fixture = |record: &str| {
+        format!(
+            "Fixture := {{}}.{{}}\n\n{declaration}\n\
+             request : CapReq\nrequest = {TAG}({record})\n\n\
+             expect match request {{\n    {TAG}(_) => Bool.True\n}}\n"
+        )
+    };
+
+    let (passed, output) = run_roc(
+        &compiler,
+        &root.join("required-present"),
+        &fixture("{ url: \"https://example.invalid/fixture\" }"),
+    );
+    println!("Required field compiler result:\n{output}");
+    assert!(passed && output.contains("All (1) tests passed"), "{output}");
+
+    for (case, record) in [
+        ("required-field-absent", "{ other: \"not the URL field\" }"),
+        ("required-field-number", "{ url: 7 }"),
+    ] {
+        let (passed, output) = run_roc(&compiler, &root.join(case), &fixture(record));
+        println!("Invalid required field compiler result ({case}):\n{output}");
+        let diagnostic = output.to_lowercase();
+        assert!(
+            !passed && diagnostic.contains("type mismatch") && diagnostic.contains("url"),
+            "{output}"
+        );
+    }
+}

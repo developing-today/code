@@ -74,7 +74,6 @@ cp "$SCRIPT_DIR/doc/fleet-schedule-registry.md" "$FIX/doc/"
 rm "$FIX/scripts/muse/fleet-binary-keeper.sh"
 expect_leg_failure "keeper missing" "required file missing: scripts/muse/fleet-binary-keeper.sh"
 
-
 # Argument contract: empty/extra/non-directory/option-like ROOT is a
 # usage error (exit 2), never a silent default or an ignored argument.
 expect_usage_error() { # expect_usage_error <label> [args...]

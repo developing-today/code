@@ -3,7 +3,7 @@
 from itertools import product
 import unittest
 
-from match_syntax import Pattern, parse
+from match_syntax import Pattern, Step, parse
 
 
 class MatchSyntaxTests(unittest.TestCase):
@@ -40,13 +40,64 @@ class MatchSyntaxTests(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 parse(base + extra)
 
+    def test_paths_and_evidence(self):
+        # Oracle: repeated nodes close a cycle, the earlier edge is itself
+        # an endpoint, and a later filter can address the evidence.
+        pattern = parse(
+            "MATCH (a)-[e:cites]->(b) <-[f]-(c) ~[g:related]~(a), "
+            "(proof)-[s:supports]->(e)-[m]-(f) "
+            "WHERE s.ok=true AND proof.label='source' RETURN a,e,f,m,proof LIMIT 4")
+        expected = (
+            Step("a", "e", "b", "cites", "out"),
+            Step("b", "f", "c", None, "in"),
+            Step("c", "g", "a", "related", "undirected"),
+            Step("proof", "s", "e", "supports", "out"),
+            Step("e", "m", "f", None, "either"),
+        )
+        self.assertEqual(pattern.hops, expected)
+        self.assertEqual(pattern.steps, expected[1:])
+        self.assertEqual(pattern.filters, [("s", "ok", True), ("proof", "label", "source")])
+        self.assertEqual(pattern.returns, [(v, "id") for v in ("a", "e", "f", "m", "proof")])
+        self.assertEqual(pattern.limit, 4)
+
+    def test_generated_connected_trails(self):
+        # Oracle: equivalent chains and explicit joins have identical bindings
+        # for all four directions. Folding the first hop into Pattern is lossless.
+        forms = [("-[e{}:r]->", "out"), ("<-[e{}:r]-", "in"),
+                 ("-[e{}:r]-", "either"), ("~[e{}:r]~", "undirected")]
+        for arcs in product(forms, repeat=4):
+            steps = tuple(Step(f"n{i}", f"e{i}", f"n{i+1}", "r", direction)
+                          for i, (_, direction) in enumerate(arcs))
+            parts = [f"{arc.format(i)}(n{i+1})" for i, (arc, _) in enumerate(arcs)]
+            chain = parse("MATCH (n0)" + "".join(parts) + " RETURN n4")
+            joined = parse("MATCH " + ", ".join(f"(n{i}){part}" for i, part in enumerate(parts))
+                           + " RETURN n4")
+            self.assertEqual(chain.hops, steps)
+            self.assertEqual(chain, joined)
+
+    def test_path_bounds_and_binding_errors(self):
+        # Oracle: six connected hops including the first, with no reset at commas.
+        for separator in ("", ", (n{})"):
+            body = "MATCH (n0)-[e0]->(n1)"
+            for i in range(1, 6):
+                body += separator.format(i) + f"-[e{i}]->(n{i+1})"
+            self.assertEqual(len(parse(body + " RETURN n6").hops), 6)
+            with self.assertRaises(ValueError):
+                parse(body + separator.format(6) + "-[e6]->(n7) RETURN n7")
+        for suffix in [", (x)-[f]->(y)", ", (x)-[f]->(y)-[g]->(a)", ", (x)-[a]->(b)",
+                       ", (e)-[a]->(c)", ", (x)-[e]->(a)", "-[b]->(c)", "-[e]->(c)",
+                       "-[f]->(b)", "-[f]->(f)", "-[f]->(c)-[a]->(d)", ",", ", (b)",
+                       "-[f]->(c) WHERE f.x = 1 AND f.x = true", "-[f]->(c) WHERE y.k = 1"]:
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                parse("MATCH (a)-[e]->(b)" + suffix + " RETURN e")
+
     def test_reject_out_of_profile(self):
         # Oracle: malformed, unbound and unsupported constructs cannot yield a pattern.
         base = "MATCH (a)-[e]->(b) "
         for bad in [None, b"", "", "CREATE (a)", "MATCH(a)-[e]->(a) RETURN e",
                     "MATCH(a)-[a]->(b) RETURN a", "MATCH(a)<-[e]->(b) RETURN a",
                     "MATCH(a)~[e]-(b) RETURN a", "MATCH(a)-[e:]-(b) RETURN a",
-                    "MATCH(a)-[:R]-(b) RETURN a", "MATCH(a)-[e]-(b)-[f]-(c) RETURN a",
+                    "MATCH(a)-[:R]-(b) RETURN a", "MATCH(a)-[e]-(b)-[f]-(c) RETURN z",
                     "MATCH(a)-[`a.b`]-(b) RETURN a.`b.c`, `a.b`.c",
                     base + "RETURN z", base + "RETURN A", base + "RETURN a.``",
                     base + "WHERE c.id = 1 RETURN e", base + "WHERE a = 1 RETURN e",

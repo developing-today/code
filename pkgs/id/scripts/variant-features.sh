@@ -8,9 +8,19 @@
 #                      build WITH cargo defaults on, e.g. a bare
 #                      `cargo build --features ...`).
 #
-# Output: a comma-separated feature list on stdout (no trailing newline
-# on the value, one terminating newline), suitable for
-# `--features "$(variant-features.sh web)"`.
+# Output: a comma-separated feature list on stdout (one terminating
+# newline). With --minus-defaults the output MAY BE EMPTY (lib: its
+# features equal the root defaults, #24074) — empty is success, not an
+# error. Callers must therefore guard before passing --features,
+# following scripts/build.sh, instead of interpolating blindly
+# (`--features ""` is not the lib build):
+#
+#   feature_flags="$(variant-features.sh "$variant" --minus-defaults)"
+#   if [[ -n "$feature_flags" ]]; then
+#     cargo build --features "$feature_flags"
+#   else
+#     cargo build
+#   fi
 #
 # Operator-script argument contract (#3352 / #10567): the whole command
 # line is declared above; anything else is a usage error before any file

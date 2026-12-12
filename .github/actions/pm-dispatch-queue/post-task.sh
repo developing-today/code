@@ -112,15 +112,15 @@ case "${RETRYABLE:-false}" in
 true | false) ;;
 *) malformed "RETRYABLE must be exactly true or false" ;;
 esac
-if [[ ! ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^[0-9]+$ ]] \
-  || [[ ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^0+$ ]]; then
+if [[ ! ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^[0-9]+$ ]] ||
+  [[ ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^0+$ ]]; then
   malformed "PM_DISPATCH_MAX_ATTEMPTS must be a positive integer"
 fi
 if [[ ! ${PM_DISPATCH_RETRY_DELAY:-10} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
   malformed "PM_DISPATCH_RETRY_DELAY must be a non-negative number"
 fi
-if [[ ! ${PM_DISPATCH_MAX_TIME:-60} =~ ^[0-9]+(\.[0-9]+)?$ ]] \
-  || [[ ${PM_DISPATCH_MAX_TIME:-60} =~ ^0+(\.0+)?$ ]]; then
+if [[ ! ${PM_DISPATCH_MAX_TIME:-60} =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
+  [[ ${PM_DISPATCH_MAX_TIME:-60} =~ ^0+(\.0+)?$ ]]; then
   malformed "PM_DISPATCH_MAX_TIME must be a positive number"
 fi
 

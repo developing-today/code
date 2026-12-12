@@ -28,10 +28,14 @@ wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
-cp player/{index.html,player.mjs,forms.mjs,commands.mjs,player.css} "$dest/player/"
+cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
+mkdir -p "$dest/player/club"
+cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console}.mjs "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
+cp player/saves.mjs "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";
+import { everyday } from "./src/everyday.mjs";
 const target = process.argv[2];
 const entries = JSON.parse(readFileSync("src/packaged.json","utf8")).filter(x=>!x.service);
 for (const {id} of entries) {
@@ -39,10 +43,8 @@ for (const {id} of entries) {
   copyFileSync("../id/examples/roc-web-wasm/web/apps/"+wasm, target+"/apps/"+wasm);
 }
 writeFileSync(target+"/catalog.json", JSON.stringify(entries));
+for (const id of everyday) copyFileSync(target+"/apps/"+id+"-web.wasm",target+"/../"+id+".wasm");
 JS
-for app in bill-split recipe-scaler; do
-  cp "$dest/player/apps/$app-web.wasm" "$dest/$app.wasm"
-done
 cp "$dest/player/apps/launchpad-web.wasm" "$dest/store/launchpad.wasm"
 cp -r services "$dest/services"
 bash platforms/stage.sh "$dest"

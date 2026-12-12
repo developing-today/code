@@ -5,8 +5,14 @@
 set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 sweep="$here/model-deprecation-watch-sweep.sh"
-tmp="$(mktemp -d)" || { echo "FAIL: mktemp -d failed" >&2; exit 1; }
-[[ -n $tmp && -d $tmp ]] || { echo "FAIL: mktemp -d returned no directory" >&2; exit 1; }
+tmp="$(mktemp -d)" || {
+  echo "FAIL: mktemp -d failed" >&2
+  exit 1
+}
+[[ -n $tmp && -d $tmp ]] || {
+  echo "FAIL: mktemp -d returned no directory" >&2
+  exit 1
+}
 trap 'rm -rf "$tmp"' EXIT
 failures=0
 check() { # name expected_rc actual_rc

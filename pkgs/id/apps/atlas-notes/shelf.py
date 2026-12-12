@@ -5,7 +5,9 @@ source excerpts or grants; callers must resolve every reference with current ID
 session authority before showing or exporting its source.
 """
 
+import argparse
 from contextlib import contextmanager
+import heapq
 import json
 import os
 from pathlib import Path
@@ -226,8 +228,56 @@ class Shelf:
             raise ValueError("unknown citation")
         return sorted(tag for tag, assigned in state["tags"].items() if citation_id in assigned)
 
+    def browse_ids(self, *, collection=None, tag=None, after=None, limit=25):
+        """Return one read-only page of local IDs, not references or source text.
+
+        Filters intersect and the cursor is the last returned ID. Counts and
+        IDs are private shelf metadata. Separate calls read the current file;
+        this cursor is not a stable snapshot or any form of reader authority.
+        """
+        if type(limit) is not int or not (1 <= limit <= 100):
+            raise ValueError("limit must be between 1 and 100")
+        for name in (collection, tag, after):
+            if name is not None:
+                self._name(name)
+        state = self._read()
+        eligible = state["citations"] if collection is None else (
+            citation_id for citation_id, collection_id in state["memberships"]
+            if collection_id == collection
+        )
+        tagged = set(state["tags"].get(tag, ())) if tag is not None else None
+        page = heapq.nsmallest(limit + 1, (
+            citation_id for citation_id in eligible
+            if (after is None or citation_id > after)
+            and (tagged is None or citation_id in tagged)
+        ))
+        return {"citation_ids": page[:limit], "next_after": page[limit - 1] if len(page) > limit else None}
+
     def citation(self, citation_id):
         try:
             return self._read()["citations"][citation_id]
         except KeyError as exc:
             raise ValueError("unknown citation") from exc
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Browse an existing private Atlas shelf by local IDs.")
+    parser.add_argument("file", type=Path)
+    parser.add_argument("--collection")
+    parser.add_argument("--tag")
+    parser.add_argument("--after")
+    parser.add_argument("--limit", type=int, default=25)
+    args = parser.parse_args()
+    if not args.file.is_file():
+        parser.error("expected an existing local shelf file")
+    try:
+        page = Shelf(args.file).browse_ids(
+            collection=args.collection, tag=args.tag, after=args.after, limit=args.limit,
+        )
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(page, ensure_ascii=False, separators=(",", ":")))
+
+
+if __name__ == "__main__":
+    main()

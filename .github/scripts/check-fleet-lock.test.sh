@@ -125,6 +125,22 @@ else
   echo "ok: a newline MANIFEST cannot forge an OK verdict line"
 fi
 
+# Symlink anchor (#24080): invoking a symlinked copy with no
+# MANIFEST must resolve the default manifest in the script's own
+# tree, not the decoy tree beside the symlink (no manifest there).
+ANCHOR_REAL="$TMP/anchor-real"
+mkdir -p "$ANCHOR_REAL/.github/scripts"
+cp -r "$TMP/pkgs" "$ANCHOR_REAL/pkgs"
+cp "$CHECK" "$ANCHOR_REAL/.github/scripts/check-fleet-lock.sh"
+mkdir -p "$TMP/anchor-decoy/.github/scripts"
+ln -s "$ANCHOR_REAL/.github/scripts/check-fleet-lock.sh" \
+  "$TMP/anchor-decoy/.github/scripts/check-fleet-lock.sh"
+if bash "$TMP/anchor-decoy/.github/scripts/check-fleet-lock.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation checks the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should check the script tree"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-fleet-lock.test: $failures failure(s)"
   exit 1

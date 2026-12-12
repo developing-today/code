@@ -15,6 +15,13 @@ if [[ $# -ne 0 ]]; then
   usage
 fi
 
+# Caller-set git redirection variables would anchor repo_root to
+# another repository than the checkout this smoke was invoked in
+# (#24108, the #23879 pattern): a leaked GIT_DIR/GIT_WORK_TREE makes
+# rev-parse certify a decoy tree.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 repo_root="$(git rev-parse --show-toplevel)"
 for tool in nix bun python3 curl sha256sum base64 od tr cut sed tar find; do
   if ! command -v "$tool" >/dev/null 2>&1; then

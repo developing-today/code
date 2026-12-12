@@ -52,6 +52,57 @@ class ReaderTests(unittest.TestCase):
                 client.main(["room", "forum", "--before", "0"])
             get.assert_not_called()
 
+    def test_room_filter_and_cursor_oracle(self):
+        # Oracle: these are the exact Worker parameters and event shapes.
+        root = dict(self.item, actor="u-" + "a"*64, created=1797022215000, hasReplies=True)
+        obj = dict(root["object"], label="answer")
+        reply = dict(root, seq=10, object=obj, id=validate(obj), replyTo=root["id"],
+                     hasReplies=False)
+        for argv, query, page in (
+            (["--topics", "--before", "9"], dict(topics=1, before=9), dict(items=[root])),
+            (["--thread", root["id"], "--after", "8"],
+             dict(thread=root["id"], after=8), dict(parent=root, items=[reply])),
+            (["--after", "7"], dict(after=7), dict(items=[root, reply])),
+        ):
+            with patch("public_graph.fetch", return_value=encode(page)) as get:
+                with redirect_stdout(io.StringIO()) as out:
+                    client.main(["room", "forum", *argv])
+                get.assert_called_once_with(client.PUBLIC, dict(room="forum", **query))
+                self.assertEqual(json.loads(out.getvalue()), page)
+        for argv, bad in (
+            (["--thread", root["id"]], dict(items=[])),
+            (["--thread", root["id"]], dict(parent=reply, items=[])),
+            (["--thread", root["id"]], dict(parent=root, items=[root])),
+            (["--topics"], dict(items=[reply])),
+            (["--after", "7"], dict(items=[reply, root])),
+            (["--after", "8"], dict(items=[root])),
+            (["--before", "8"], dict(items=[root])),
+        ):
+            with patch("public_graph.fetch", return_value=encode(bad)):
+                with self.assertRaises(ValueError):
+                    client.main(["room", "forum", *argv])
+
+    def test_invalid_filters_never_reach_network(self):
+        # Oracle: every rejected selector leaves the transport untouched.
+        with patch("public_graph.fetch") as get, redirect_stderr(io.StringIO()):
+            for args in (["--topics", "--thread", self.item["id"]],
+                         ["--thread", "invalid"], ["--thread="], ["--thr", self.item["id"]],
+                         ["--after", "8", "--before", "12"], ["--after", "0"],
+                         ["--after", "1_0"], ["--after", str(2**53)]):
+                with self.subTest(args=args), self.assertRaises(SystemExit):
+                    client.main(["room", "forum", *args])
+            get.assert_not_called()
+
+    def test_server_event_shape_oracle(self):
+        # Oracle: accept real collection cards without accepting arbitrary metadata.
+        card = dict(kind="pack", label="2 objects", size=260)
+        client.check_item(dict(object=card, id=cid(b"pin")))
+        for bad in (dict(actor="fake"), dict(created=True), dict(replyTo="garbage"),
+                    dict(hasReplies=1), dict(object=card | {"size": False}),
+                    dict(object=card | {"extra": 1}), dict(object=card | {"label": ""})):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                client.check_item(dict(object=card, id=cid(b"pin")) | bad)
+
     def test_descriptor_and_content_digest_oracles(self):
         with patch("public_graph.fetch", return_value=encode(self.item)):
             with self.assertRaises(ValueError):
@@ -100,8 +151,8 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(dest.read_bytes(), source.read_bytes())
 
     def test_check_item_refuses_extra_keys_and_malformed_seq(self):
-        # Oracle (#23494): server items carry exactly object/id plus
-        # optional text/seq; seq is a cursor in 1..2**53-1.
+        # Oracle (#23494): server items carry only documented fields.
+        # seq is an exact integer cursor in 1..2**53-1.
         client.check_item(self.item)
         client.check_item({k: v for k, v in self.item.items() if k != "seq"})
         for bad in (self.item | {"evil": 1}, {**self.item, 1: 2},
@@ -157,6 +208,10 @@ class ReaderTests(unittest.TestCase):
             params = {"room": "chat", "before": client.MAX_PARAM_INT}
             self.assertEqual(client.fetch(client.PUBLIC, params), b"ok")
             opener.return_value.open.assert_called_once()
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, client.PUBLIC + "?room=chat&before=" + str(client.MAX_PARAM_INT))
+            self.assertEqual(request.get_header("Accept"), "application/json")
+            self.assertTrue(request.get_header("User-agent").startswith("ID-Public-Graph/"))
 
     def test_fetch_refuses_misshapen_param_keys_before_network(self):
         # Oracle (#23714): padded, internal-space and control/NUL param

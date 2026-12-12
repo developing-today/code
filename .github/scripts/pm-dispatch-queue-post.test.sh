@@ -131,7 +131,6 @@ expect "retryable 404 is never retried" 1 1
 run_post true '500|boom' '201|{"task_id":15}'
 expect "retryable 500 is never retried" 1 1
 
-
 # Malformed env fails closed before any request (#23900): padded /
 # whitespace / newline tokens, garbage or duplicate-key payloads,
 # and malformed retry knobs must exit 2 with no curl call.

@@ -2481,11 +2481,11 @@ mod tests {
         cache_snapshot, do_refresh_from_list, end_refresh_progress, entry_revision_unix,
         fetch_one_with_runner, fetch_through_with, handle_request, handle_request_with_body,
         handle_request_with_body_and_readthrough, hmac_sha256, install_list_refresh,
-        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
-        parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
-        open_cache_payload, pre_body_refusal, read_cache_snapshot_file, refresh_with_upstream,
-        resolve_list_id, restore_cache_snapshot, seal_cache_payload, secrets_list_prefix,
-        secrets_list_project, url_decode, write_cache_snapshot_file,
+        keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, open_cache_payload,
+        parse_delta_entries, parse_list_entries, parse_peer_secrets, parse_rfc3339_unix,
+        parse_ttl_s, persist_watermark, pre_body_refusal, read_cache_snapshot_file,
+        refresh_with_upstream, resolve_list_id, restore_cache_snapshot, seal_cache_payload,
+        secrets_list_prefix, secrets_list_project, url_decode, write_cache_snapshot_file,
     };
     use serde_json::{Value, json};
     use std::sync::Mutex as StdMutex;
@@ -3059,7 +3059,10 @@ mod tests {
             !raw.contains("alpha"),
             "cache file must not contain a name in the clear"
         );
-        assert!(raw.contains("\"sealed\""), "cache file is a sealed envelope");
+        assert!(
+            raw.contains("\"sealed\""),
+            "cache file is a sealed envelope"
+        );
         let state = empty_state();
         assert!(restore_cache_snapshot(&state, &path).unwrap());
         assert_eq!(
@@ -3084,7 +3087,11 @@ mod tests {
         let pos = raw
             .rfind(|c: char| c.is_ascii_hexdigit())
             .expect("sealed payload is hex");
-        let replacement = if raw.as_bytes()[pos] == b'0' { "1" } else { "0" };
+        let replacement = if raw.as_bytes()[pos] == b'0' {
+            "1"
+        } else {
+            "0"
+        };
         raw.replace_range(pos..pos + 1, replacement);
         std::fs::write(&path, &raw).unwrap();
         assert!(
@@ -3247,7 +3254,8 @@ mod tests {
             .insert("alpha".to_string(), "project-a".to_string());
         *state.last_refresh.write().unwrap() = Some(300);
         *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
-        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok").expect("seed disk snapshot");
+        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok")
+            .expect("seed disk snapshot");
         let before_memory = cache_snapshot(&state);
         let before_disk = std::fs::read(&path).unwrap();
 
@@ -3278,7 +3286,8 @@ mod tests {
             .insert("alpha".to_string(), "project-a".to_string());
         *state.last_refresh.write().unwrap() = Some(300);
         *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
-        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok").expect("seed disk snapshot");
+        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok")
+            .expect("seed disk snapshot");
         let before_memory = cache_snapshot(&state);
         let before_disk = std::fs::read(&path).unwrap();
         let partial = json!([

@@ -667,6 +667,99 @@ async fn interrupted_remote_commit_keeps_destination_pending() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn interrupted_page_commit_keeps_destination_pending() {
+    // Match the event-count batch bound, then include one event from the next page.
+    const RANGE_BATCH_EVENTS: usize = 256;
+
+    let client_dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let journal =
+        ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[12; 32])).unwrap();
+    let remote_store = world(remote_dir.path());
+    // A remote event gives the acceptor an outgoing record at which to cut,
+    // after its first committed batch.
+    let remote_event = remote_store
+        .lock()
+        .await
+        .publish("text/plain", b"already on destination", &[])
+        .unwrap()
+        .id;
+    let mut mine = Vec::with_capacity(RANGE_BATCH_EVENTS + 1);
+    for index in 0..=RANGE_BATCH_EVENTS {
+        mine.push(
+            journal
+                .save("text/plain", format!("page event {index}").as_bytes())
+                .await
+                .unwrap(),
+        );
+    }
+
+    let server = endpoint().await;
+    let router = Router::builder(server.clone())
+        .accept(
+            ALPN,
+            EventSyncProtocol::new(remote_store.clone()).with_test_cut_after_commit(),
+        )
+        .spawn();
+    let client = endpoint().await;
+    let peer = endpoint().await;
+    let route = JournalRoute::Primary(loopback(&server));
+
+    let interrupted = journal
+        .reconnect_via(&client, route.clone(), &open_gate(), 20)
+        .await;
+    assert!(
+        interrupted.is_err(),
+        "the range cut returned a clean session"
+    );
+    let committed = {
+        let remote_store = remote_store.lock().await;
+        mine.iter()
+            .copied()
+            .filter(|id| remote_store.history(*id).is_ok())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        committed.len(),
+        RANGE_BATCH_EVENTS,
+        "the cut should preserve one full committed page and interrupt before the next"
+    );
+    let committed_id = committed[0];
+    assert!(remote_store.lock().await.history(committed_id).is_ok());
+    let server_pending = journal.unsynchronized_for(server.id()).await.unwrap();
+    assert_eq!(server_pending.len(), mine.len());
+    assert!(
+        committed.iter().all(|id| server_pending.contains(id)),
+        "every committed page event is still pending destination acknowledgement"
+    );
+    assert!(server_pending.contains(&committed_id));
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), mine);
+
+    let reconciled = journal
+        .reconnect_via(&client, route, &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(
+        reconciled.sync.clean,
+        "no clean reconciliation: {reconciled:?}"
+    );
+    assert!(journal.holds(remote_event).await);
+    assert!(
+        journal
+            .unsynchronized_for(server.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), mine);
+
+    router.shutdown().await.unwrap();
+    client.close().await;
+    peer.close().await;
+    server.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
     use id_events::event_sync::gate;
     use id_events::pull_policy::PullPolicy;

@@ -79,11 +79,11 @@ set -euo pipefail
 # a usage error before any file read (operator-script argument
 # contract, #3352).
 usage() {
-  printf 'usage: %s\n' "$(basename "$0")" >&2
+  printf 'usage: %q\n' "$(basename "$0")" >&2
 }
 
 if [[ $# -ne 0 ]]; then
-  printf '%s: unexpected argument: %s\n' "$(basename "$0")" "$1" >&2
+  printf '%q: unexpected argument: %q\n' "$(basename "$0")" "$1" >&2
   usage
   exit 2
 fi
@@ -93,7 +93,7 @@ fi
 # symlinked invocation would certify the wrong tree.
 script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
 if [[ -z $script_path ]]; then
-  echo "check-proxy-port-fallbacks: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  printf 'check-proxy-port-fallbacks: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
   exit 2
 fi
 repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
@@ -110,7 +110,7 @@ proxies=(
 # (#23690).
 for guarded in "$nix_file" "$config_file"; do
   if [[ ! -f $guarded ]]; then
-    echo "::error::guarded file is missing or not a regular file: $guarded"
+    printf '::error::guarded file is missing or not a regular file: %q\n' "$guarded"
     exit 1
   fi
 done

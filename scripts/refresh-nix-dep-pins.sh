@@ -66,6 +66,11 @@
 #      closed: an unreadable tree is never "refreshed").
 set -euo pipefail
 
+# Strip caller git-redirection env (#24142): inherited GIT_DIR etc.
+# would redirect git -C "$repo" diff/status/hash-object/checkout to a
+# decoy repo/index instead of the named --repo tree.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
+
 usage() {
   cat <<'EOF'
 Usage: scripts/refresh-nix-dep-pins.sh [options]
@@ -428,6 +433,10 @@ refresh_npm() {
   # Rewrite the single assignment line in place.
   local tmp
   tmp="$(mktemp)"
+  if [[ -z $tmp || ! -f $tmp ]]; then
+    echo "::error::Refresh FAILED for $dir: mktemp failed creating the rewrite temp file (pin left untouched)." >&2
+    return 1
+  fi
   sed -E "s|(${attr}[[:space:]]*=[[:space:]]*\")sha256-[A-Za-z0-9+/]+={0,2}(\")|\1${computed}\2|" "$cfile" >"$tmp"
   if ! grep -qF "${attr}" "$tmp" || ! grep -qF "$computed" "$tmp"; then
     rm -f "$tmp"

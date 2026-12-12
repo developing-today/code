@@ -9,7 +9,7 @@ import time
 
 from collection import Collection, cid
 from match_syntax import parse
-from patterns import candidates, match
+from patterns import candidates, explain, match
 
 
 MAX_COUNT = 10000
@@ -86,6 +86,21 @@ def benchmark(c):
         if result != reference:
             raise ValueError("result changed")
         print(f"Lookup {name} median {elapsed} ms, {len(result)} IDs")
+    chain = parse("MATCH (a)-[e:near]->(b)-[f:near]->(c)-[g:near]->(d) "
+                  f"WHERE d.id='{files[200]}' RETURN a,b,c LIMIT 1000")
+
+    def paths():
+        return sorted((r["a.id"], r["b.id"], r["c.id"]) for r in match(c, chain))
+
+    # Oracle from construction: each predecessor is one to five places
+    # earlier. Keep all combinations, including paths with equal endpoints.
+    expected = sorted((files[200-i-j-k], files[200-i-j], files[200-i])
+                      for i in range(1, 6) for j in range(1, 6) for k in range(1, 6))
+    result, elapsed = measure(paths, 21)
+    if result != expected:
+        raise ValueError("three-hop results differ from the constructed paths")
+    print("Path order", [s["edge"] for s in explain(c, chain)])
+    print(f"Path three-hop median {elapsed} ms, {len(result)} paths")
     pages = c.db.execute("PRAGMA page_count").fetchone()[0]
     size = c.db.execute("PRAGMA page_size").fetchone()[0]
     print("Database bytes with indexes", pages * size)

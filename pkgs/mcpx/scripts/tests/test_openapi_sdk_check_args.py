@@ -65,13 +65,9 @@ class OpenApiSdkCheckArgsTest(unittest.TestCase):
                 proc, called, tmpdir_contents = self.run_script(args)
                 self.assertEqual(proc.returncode, 2, proc.stderr)
                 self.assertIn("Usage: scripts/openapi-sdk-check.sh", proc.stderr)
-                self.assertIn(
-                    f"unexpected argument: {args[0]}", proc.stderr
-                )
+                self.assertIn(f"unexpected argument: {args[0]}", proc.stderr)
                 self.assertEqual(called, [], "a side-effect tool was invoked")
-                self.assertEqual(
-                    tmpdir_contents, [], "a temp dir was created"
-                )
+                self.assertEqual(tmpdir_contents, [], "a temp dir was created")
 
 
 if __name__ == "__main__":

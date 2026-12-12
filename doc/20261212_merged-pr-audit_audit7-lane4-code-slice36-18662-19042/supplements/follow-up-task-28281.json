@@ -61,13 +61,8 @@
         "Keep the grant authority, attenuation, cost/audience, and bucket-transition invariants explicit; do not claim the production gap is completed by the fixed-default rate carrier alone."
       ],
       "scope": {
-        "include": [
-          "Triage of developing-today/code#23196 and a live follow-on task if needed"
-        ],
-        "exclude": [
-          "Reopening issue #18853",
-          "Production rollout or Cloudflare configuration"
-        ]
+        "include": ["Triage of developing-today/code#23196 and a live follow-on task if needed"],
+        "exclude": ["Reopening issue #18853", "Production rollout or Cloudflare configuration"]
       },
       "risk": {
         "level": "medium",
@@ -91,11 +86,7 @@
         "Oracle: the issue note names the first slice command, oracle and exact owned paths.",
         "Oracle: if the issue remains open, a live queue successor covers it."
       ],
-      "labels": [
-        "app/id",
-        "effort/l",
-        "kind/feature"
-      ],
+      "labels": ["app/id", "effort/l", "kind/feature"],
       "max_attempts": 1000
     },
     "park_kind": null,
@@ -105,11 +96,7 @@
     "blocked_deps": null,
     "dep_next_recheck_at": null,
     "dep_blocked_until": null,
-    "labels": [
-      "app/id",
-      "effort/l",
-      "kind/feature"
-    ],
+    "labels": ["app/id", "effort/l", "kind/feature"],
     "labels_synced_at": "2026-12-12T03:17:32Z"
   }
 }

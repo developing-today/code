@@ -143,7 +143,6 @@ for spec in full lower badrepo; do
   [ "$code" -eq 2 ] || fail "$spec should exit 2 (got $code)"
 done
 
-
 # Case 10 (#23987): a zero-padded RUN_ID canonicalizes and still
 # matches the canonical run URL (never a duplicate filing); all-zero
 # and over-long RUN_IDs and an over-long BID are usage errors.

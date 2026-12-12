@@ -7,6 +7,16 @@ _NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 _INTEGER = re.compile(r"-?(?:0|[1-9][0-9]*)(?![A-Za-z_0-9])")
 _MAX_INTEGER = 2**53 - 1
 _MAX_QUERY = 16 << 10
+MAX_HOPS = 6
+
+
+@dataclass(frozen=True)
+class Step:
+    left: str
+    edge: str
+    right: str
+    relation: str | None
+    direction: str
 
 
 @dataclass
@@ -19,6 +29,13 @@ class Pattern:
     filters: list[tuple[str, str, str | bool | int]]
     returns: list[tuple[str, str]]
     limit: int
+    steps: tuple[Step, ...] = ()
+
+    @property
+    def hops(self) -> tuple[Step, ...]:
+        """Preserve the legacy first-hop constructor and expose every hop in order."""
+        first = Step(self.left, self.edge, self.right, self.relation, self.direction)
+        return (first, *self.steps)
 
 
 class _Reader:
@@ -119,6 +136,31 @@ class _Reader:
         self.expect(")")
         return name
 
+    def step(self, left, bound):
+        if self.take("<-"):
+            direction = "in"
+        elif self.take("~"):
+            direction = "undirected"
+        else:
+            self.expect("-")
+            direction = "either"
+        self.expect("[")
+        edge = self.name()
+        relation = self.name() if self.take(":") else None
+        self.expect("]")
+        if direction == "either" and self.take("->"):
+            direction = "out"
+        else:
+            self.expect("~" if direction == "undirected" else "-")
+        right = self.node()
+        if len({left, edge, right}) != 3:
+            self.error("expected three distinct variables per hop")
+        if edge in bound:
+            self.error("expected a fresh relationship variable")
+        if bound and left not in bound and right not in bound:
+            self.error("disconnected pattern")
+        return Step(left, edge, right, relation, direction)
+
     def field(self, bound, *, shorthand=False):
         name = self.name()
         if name not in bound:
@@ -131,7 +173,7 @@ class _Reader:
 
 
 def parse(text: str) -> Pattern:
-    """Parse MATCH (a)-[e:TYPE]->(b) [WHERE ...] RETURN ... [LIMIT n]."""
+    """Parse one to six connected hops, optional filters, returns and a row limit."""
     if not isinstance(text, str) or len(text) > _MAX_QUERY:
         raise ValueError("expected a MATCH query of at most 16 KiB")
     try:
@@ -143,26 +185,21 @@ def parse(text: str) -> Pattern:
     r = _Reader(text)
     if not r.keyword("MATCH"):
         r.error("expected MATCH")
+    bound = set()
+    hops = []
     left = r.node()
-    if r.take("<-"):
-        direction = "in"
-    elif r.take("~"):
-        direction = "undirected"
-    else:
-        r.expect("-")
-        direction = "either"
-    r.expect("[")
-    edge = r.name()
-    relation = r.name() if r.take(":") else None
-    r.expect("]")
-    if direction == "either" and r.take("->"):
-        direction = "out"
-    else:
-        r.expect("~" if direction == "undirected" else "-")
-    right = r.node()
-    bound = {left, edge, right}
-    if len(bound) != 3:
-        r.error("expected three distinct variables")
+    while True:
+        if len(hops) == MAX_HOPS:
+            r.error(f"at most {MAX_HOPS} hops")
+        step = r.step(left, bound)
+        hops.append(step)
+        bound.update((step.left, step.edge, step.right))
+        if r.take(","):
+            left = r.node()
+        elif r.text.startswith(("-", "<-", "~"), r.pos):
+            left = step.right
+        else:
+            break
 
     filters = []
     if r.keyword("WHERE"):
@@ -200,4 +237,6 @@ def parse(text: str) -> Pattern:
     r.skip()
     if r.pos != len(text):
         r.error("unexpected trailing input")
-    return Pattern(left, edge, right, relation, direction, filters, returns, limit)
+    first = hops[0]
+    return Pattern(first.left, first.edge, first.right, first.relation, first.direction,
+                   filters, returns, limit, tuple(hops[1:]))

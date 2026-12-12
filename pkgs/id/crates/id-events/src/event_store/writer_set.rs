@@ -34,6 +34,8 @@
 //! resolved under a different snapshot than it was.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::ops::Bound::{Excluded, Unbounded};
 
 use p2panda_core::Hash;
 use redb::{ReadableDatabase, ReadableTable};
@@ -370,6 +372,55 @@ impl EventStore {
         }
         Ok(hits)
     }
+
+    /// Bound the existing local writer-set discovery to at most 256 examined
+    /// retained rows (and one key of lookahead). `after` is an exclusive
+    /// event-ID cursor. The returned cursor is after the last examined row,
+    /// so a filtered page can contain zero hits and still have a continuation.
+    /// Cursors are local to a caller holding the same scope and resolution;
+    /// separate calls do not provide a snapshot over concurrent writes.
+    /// The cursor may name a filtered row and is not for a public response.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first read or projection error from this page.
+    pub fn discover_writer_sets_page(
+        &self,
+        scope: Option<&str>,
+        resolution: &Hash,
+        after: Option<&Hash>,
+        scan_limit: NonZeroUsize,
+    ) -> Result<(Vec<DiscoveredWriterSet>, Option<Hash>), WriterSetStoreError> {
+        let limit = scan_limit.get().min(256);
+        let bound = after.map_or(Unbounded, |id| Excluded(id.as_bytes().as_slice()));
+        let mut ids = Vec::new();
+        let more = {
+            let txn = self.db.begin_read().map_err(StoreError::from)?;
+            let bodies = txn.open_table(WRITER_SET_BODIES).map_err(StoreError::from)?;
+            let mut rows = bodies.range((bound, Unbounded)).map_err(StoreError::from)?;
+            for row in rows.by_ref().take(limit) {
+                let (key, _) = row.map_err(StoreError::from)?;
+                let bytes: [u8; 32] = key.value().try_into().map_err(|_| {
+                    StoreError::Corrupt("a writer-set body key is not a hash".to_owned())
+                })?;
+                ids.push(Hash::from(bytes));
+            }
+            rows.next().transpose().map_err(StoreError::from)?.is_some()
+        };
+        let next = if more { ids.last().copied() } else { None };
+        let mut hits = Vec::new();
+        for id in ids {
+            let Some(set) = self.stored_writer_set(&id)? else {
+                continue;
+            };
+            if scope.is_some() && set.scope.as_deref() != scope {
+                continue;
+            }
+            let expanded = self.expand_stored_writer_set(&id, resolution, false)?;
+            hits.push(DiscoveredWriterSet { event_id: id, set, expanded });
+        }
+        Ok((hits, next))
+    }
 }
 
 #[cfg(test)]
@@ -489,6 +540,38 @@ mod tests {
             prop_assert_eq!(after.uncounted.len(), usize::from(!include_history));
             prop_assert!(store.event_by_id(&claim).unwrap().is_some());
         }
+    }
+
+    #[test]
+    fn bounded_discovery_resumes_after_an_empty_filtered_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let mut ordered = Vec::new();
+        for (seed, scope) in [(42_u8, "alpha"), (43_u8, "beta")] {
+            let owner = SigningKey::from_bytes(&[seed; 32]);
+            let owner_key = *owner.verifying_key().as_bytes();
+            let body = encode_writer_body(&WriterSet {
+                set_id: WriterSet::derive_set_id(&owner_key, scope),
+                version: 0,
+                owner: owner_key,
+                scope: Some(scope.to_owned()),
+                entries: Vec::new(),
+                excludes: Excludes::default(),
+            }).unwrap();
+            let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::WRITER_KIND, Some(&body));
+            ordered.push((id, scope));
+        }
+        ordered.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let resolution = Hash::digest(b"pager");
+        let scope = Some(ordered[1].1);
+        let one = NonZeroUsize::new(1).unwrap();
+        let (first, next) = store.discover_writer_sets_page(scope, &resolution, None, one).unwrap();
+        assert!(first.is_empty());
+        assert_eq!(next, Some(ordered[0].0));
+        let (second, end) = store.discover_writer_sets_page(scope, &resolution, next.as_ref(), one).unwrap();
+        assert_eq!(second, store.discover_writer_sets(scope, &resolution).unwrap());
+        assert_eq!(second.iter().map(|row| row.event_id).collect::<Vec<_>>(), vec![ordered[1].0]);
+        assert_eq!(end, None);
     }
 
     #[test]

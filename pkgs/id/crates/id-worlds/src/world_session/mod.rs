@@ -1654,8 +1654,29 @@ async fn handle_client_frame<I: SessionIo>(
             presentation_token,
             action,
             values,
+            attempt_id,
+            revision,
             ..
         } => {
+            if attempt_id.is_some() != revision.is_some() {
+                return send_json(
+                    service.frame_meter(),
+                    io,
+                    &ServerFrame::FormResultStatus {
+                        form_id: &form_id,
+                        ok: false,
+                        attempt_id: attempt_id.as_deref(),
+                        revision,
+                        presentation_token: None,
+                        error: Some("bad_args"),
+                        reason: Some("invalid_submission_attempt"),
+                    },
+                )
+                .await;
+            }
+            let attempt = attempt_id
+                .zip(revision)
+                .map(|(id, revision)| crate::world::FormSubmissionAttempt { id, revision });
             let result = id_core::world_presentation::FormResult {
                 form_id: form_id.clone(),
                 presentation_token,
@@ -1663,11 +1684,12 @@ async fn handle_client_frame<I: SessionIo>(
                 values,
             };
             match world
-                .submit_form_result_for_session(
+                .submit_form_result_for_session_with_attempt(
                     token.clone(),
                     session_id,
                     caller_account.map(str::to_owned),
                     result,
+                    attempt.clone(),
                 )
                 .await
             {
@@ -1678,6 +1700,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: true,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: None,
                             reason: None,
@@ -1692,6 +1716,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: Some(&presentation_token),
                             error: Some("bad_args"),
                             reason: Some("field_invalid"),
@@ -1706,6 +1732,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: Some(error),
                             reason: Some(reason),

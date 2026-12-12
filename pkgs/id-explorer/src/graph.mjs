@@ -50,6 +50,7 @@ async function init(db) {
       seq INTEGER PRIMARY KEY, room TEXT NOT NULL, id TEXT NOT NULL, actor TEXT NOT NULL,
       created INTEGER NOT NULL, reply TEXT, UNIQUE(room,id,actor))`,
     "CREATE INDEX IF NOT EXISTS timeline ON events(room,seq)",
+    "CREATE INDEX IF NOT EXISTS room_replies ON events(room,reply,seq)",
     "CREATE INDEX IF NOT EXISTS event_object ON events(id,seq)",
     "CREATE TABLE IF NOT EXISTS members(root TEXT, member TEXT, PRIMARY KEY(root,member)) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS containing ON members(member,root)",
@@ -166,6 +167,7 @@ function item(row) {
   const {seq,id,actor,created,reply,body}=row, object=JSON.parse(body);
   const result={seq,id,actor,created,object};
   if (reply) result.replyTo=reply;
+  if (row.children!=null) result.hasReplies=!!row.children;
   if (object.format==="text" && row.data!=null && row.size===object.size) {
     const bytes=new Uint8Array(row.data);
     if (digest(bytes)===object.hash) result.text=new TextDecoder("utf-8",{ignoreBOM:true}).decode(bytes);
@@ -173,10 +175,25 @@ function item(row) {
   return result;
 }
 
+// The room event (not a raw object or link) is the authority for membership.
+// Only direct children are fetched. Opening a nested reply costs one page,
+// independent of the depth or age of the conversation.
+const roomRows = `SELECT e.*,o.body,b.data,b.size,
+    EXISTS(SELECT 1 FROM events c WHERE c.room=e.room AND c.reply=e.id) AS children
+  FROM events e JOIN objects o ON e.id=o.id
+  LEFT JOIN blobs b ON o.hash=b.hash WHERE e.room=?`;
+
 async function read(db,bucket,p,viewer) {
   const modes=["pack","blob","id","node","hash","room","subject","member"].filter(k=>p.has(k));
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
+  for (const key of ["room","topics","thread","before","after","limit"]) {
+    check(p.getAll(key).length<=1,"Duplicate page parameter");
+  }
+  const topics=p.has("topics"), thread=p.has("thread"), newer=p.has("after");
+  check(mode==="room" || !(topics || thread || newer),"Expected a room query");
+  check(!topics || (!thread && p.get("topics")==="1"),"Choose topics=1 or thread");
+  check(!newer || !p.has("before"),"Choose before or after");
   const query=mode==="room"?room(p.get("room")??"general"):id(p.get(mode));
   if (mode==="pack") {
     check(["0","1",null].includes(p.get("full")),"Choose full=0 or full=1");
@@ -194,11 +211,22 @@ async function read(db,bucket,p,viewer) {
   }
   const limit=number(p.get("limit")??"25",50);
   const before=number(p.get("before")??String(Number.MAX_SAFE_INTEGER),Number.MAX_SAFE_INTEGER);
-  let statement;
+  let statement, parent;
   if (mode==="room") {
-    statement=db.prepare(`SELECT e.*,o.body,b.data,b.size FROM events e JOIN objects o ON e.id=o.id
-      LEFT JOIN blobs b ON o.hash=b.hash WHERE e.room=? AND e.seq<? ORDER BY e.seq DESC LIMIT ?`)
-      .bind(query,before,limit+1);
+    let sql=roomRows;
+    const args=[query];
+    if (thread) {
+      const target=id(p.get("thread"));
+      const row=await db.prepare(roomRows+" AND e.id=? LIMIT 1").bind(query,target).first();
+      check(row,"Post not found in this room",404);
+      parent=item(row);
+      sql+=" AND e.reply=?";
+      args.push(target);
+    } else if (topics) {
+      sql+=" AND e.reply IS NULL";
+    }
+    sql+=newer ? " AND e.seq>? ORDER BY e.seq ASC LIMIT ?" : " AND e.seq<? ORDER BY e.seq DESC LIMIT ?";
+    statement=db.prepare(sql).bind(...args,newer?number(p.get("after"),Number.MAX_SAFE_INTEGER):before,limit+1);
   } else {
     const direction=p.get("direction")??"both";
     check(["in","out","both"].includes(direction),"Expected in, out or both");
@@ -210,7 +238,7 @@ async function read(db,bucket,p,viewer) {
       .bind(query,before,limit+1);
   }
   const {results}=await statement.all();
-  return json({items:results.slice(0,limit).map(item),next:results.length>limit?results[limit-1].seq:null,viewer});
+  return json({parent,items:results.slice(0,limit).map(item),next:results.length>limit?results[limit-1].seq:null,viewer});
 }
 
 export async function graphResponse(request,env,actor=null,admit=null) {

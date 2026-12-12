@@ -8,6 +8,11 @@ if (($# != 0)); then
   exit 2
 fi
 set -euo pipefail
+# Caller-set git redirection variables would make every git call below
+# certify/operate on some other tree than the cwd worktree (#24071,
+# the #24007/#23879 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 REPO="$(git rev-parse --show-toplevel)"
 DOC="$REPO/doc/2026-12-04_design_id6381_provider-disclosure.md"

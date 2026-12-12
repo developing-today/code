@@ -36,11 +36,23 @@ usage_error() {
 # An explicitly empty or option-like ROOT is unaccounted for, not a
 # request for the default root: silently substituting the repo root
 # would certify a tree the caller never named (#23670).
-if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
   usage_error
 fi
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Symlink anchor (#24080): resolve the script file before anchoring
+# the default ROOT, or a symlinked invocation certifies the decoy
+# tree beside the symlink. An explicit ROOT is unchanged.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path || ! -f $script_path ]]; then
+    echo "check-root-status-files: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 
 if [ ! -d "$ROOT" ]; then
   printf '::error::root status guard: root not found: %q\n' "$ROOT"
@@ -50,7 +62,14 @@ fi
 # Capture the listing with find's exit status checked: inside a
 # process substitution a failed find (unreadable root) is invisible
 # and the guard would pass having checked zero files (#23670).
-listing="$(mktemp)"
+# Guard the mktemp result before use (#24242): an empty result
+# would make the redirect below fail as a misleading "cannot list
+# root", and a nonzero mktemp exit would die unnamed under set -e.
+listing="$(mktemp)" || listing=""
+if [[ -z $listing || ! -f $listing ]]; then
+  echo "check-root-status-files: mktemp failed" >&2
+  exit 1
+fi
 trap 'rm -f "$listing"' EXIT
 # Every entry type counts (#23801): restricting the scan to regular
 # files/symlinks let the banned names evade the guard as a directory

@@ -884,15 +884,23 @@ def validate_quota(record) -> dict:
             continue
         value = record[key]
         if isinstance(value, str):
-            if not value or value != value.strip() or any(
-                ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value
+            if (
+                not value
+                or value != value.strip()
+                or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
             ):
-                raise QuotaError(f"quota record malformed: {key!r} is not one clean line")
+                raise QuotaError(
+                    f"quota record malformed: {key!r} is not one clean line"
+                )
         elif type(value) in (int, float):
             if not math.isfinite(value) or value < 0:
-                raise QuotaError(f"quota record malformed: {key!r} is not a finite count")
+                raise QuotaError(
+                    f"quota record malformed: {key!r} is not a finite count"
+                )
         else:
-            raise QuotaError(f"quota record malformed: {key!r} is not a string or number")
+            raise QuotaError(
+                f"quota record malformed: {key!r} is not a string or number"
+            )
     return record
 
 
@@ -982,8 +990,7 @@ def validate_fixture(fixture) -> tuple[list[dict], dict, dict | None]:
     if not isinstance(events, list):
         raise FixtureError("fixture malformed: 'events' is not a list")
     if not isinstance(watermarks, dict) or any(
-        not isinstance(k, str) or not isinstance(v, str)
-        for k, v in watermarks.items()
+        not isinstance(k, str) or not isinstance(v, str) for k, v in watermarks.items()
     ):
         raise FixtureError("fixture malformed: 'watermarks' is not a string map")
     seen: set[int] = set()
@@ -991,7 +998,9 @@ def validate_fixture(fixture) -> tuple[list[dict], dict, dict | None]:
         if not isinstance(event, dict):
             raise FixtureError("fixture malformed: an event is not an object")
         if type(event.get("id")) is not int or event["id"] <= 0:
-            raise FixtureError("fixture malformed: an event id is not a positive integer")
+            raise FixtureError(
+                "fixture malformed: an event id is not a positive integer"
+            )
         if event["id"] in seen:
             raise FixtureError(f"fixture malformed: duplicate event id {event['id']}")
         seen.add(event["id"])
@@ -1043,7 +1052,11 @@ def main(argv: list[str] | None = None) -> int:
         description="C2 event drain runner (#9570 slice C2-S2)", allow_abbrev=False
     )
     ap.add_argument(
-        "--run", action=_Once, nargs=0, default=False, help="actually drain (default: observe-only)"
+        "--run",
+        action=_Once,
+        nargs=0,
+        default=False,
+        help="actually drain (default: observe-only)",
     )
     ap.add_argument(
         "--kind",
@@ -1058,14 +1071,26 @@ def main(argv: list[str] | None = None) -> int:
         default=False,
         help="drain every queued kind, signal or not",
     )
-    ap.add_argument("--turso-url", action=_Once, default=os.environ.get("TURSO_QUEUE_URL", ""))
     ap.add_argument(
-        "--token-file", action=_Once, default=os.environ.get("TURSO_QUEUE_TOKEN_FILE", "")
+        "--turso-url", action=_Once, default=os.environ.get("TURSO_QUEUE_URL", "")
     )
-    ap.add_argument("--fleet", action=_Once, default=os.environ.get("FLEET_BIN", "fleet"))
-    ap.add_argument("--broker-url", action=_Once, default=os.environ.get("REPO_QUEUE_BROKER_URL", ""))
     ap.add_argument(
-        "--queue-token-file", action=_Once, default=os.environ.get("REPO_QUEUE_TOKEN_FILE", "")
+        "--token-file",
+        action=_Once,
+        default=os.environ.get("TURSO_QUEUE_TOKEN_FILE", ""),
+    )
+    ap.add_argument(
+        "--fleet", action=_Once, default=os.environ.get("FLEET_BIN", "fleet")
+    )
+    ap.add_argument(
+        "--broker-url",
+        action=_Once,
+        default=os.environ.get("REPO_QUEUE_BROKER_URL", ""),
+    )
+    ap.add_argument(
+        "--queue-token-file",
+        action=_Once,
+        default=os.environ.get("REPO_QUEUE_TOKEN_FILE", ""),
     )
     ap.add_argument(
         "--fixture",
@@ -1079,17 +1104,28 @@ def main(argv: list[str] | None = None) -> int:
         help='JSON quota record ({"current": ..., "projected": ...}) sourcing the report\'s quota lines; env EVENT_DRAIN_QUOTA_FILE',
     )
     ap.add_argument(
-        "--now", action=_Once, help="ISO8601 timestamp to stamp the drain with (default: now, UTC)"
+        "--now",
+        action=_Once,
+        help="ISO8601 timestamp to stamp the drain with (default: now, UTC)",
     )
     args = ap.parse_args(argv)
 
     for name in (
-        "turso_url", "token_file", "fleet", "broker_url",
-        "queue_token_file", "fixture", "quota_file", "now",
+        "turso_url",
+        "token_file",
+        "fleet",
+        "broker_url",
+        "queue_token_file",
+        "fixture",
+        "quota_file",
+        "now",
     ):
         value = getattr(args, name)
         if value is not None and value != "" and value != value.strip():
-            print(f"--{name.replace('_', '-')} value is padded: {value!r}", file=sys.stderr)
+            print(
+                f"--{name.replace('_', '-')} value is padded: {value!r}",
+                file=sys.stderr,
+            )
             return 2
     for name in ("fixture", "quota_file", "now", "fleet"):
         if getattr(args, f"_seen_{name}", False) and getattr(args, name) == "":

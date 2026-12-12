@@ -201,8 +201,8 @@ else
   [[ -n $REPO ]] || REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
   # Merge pages preserving the API total_count so the truncation
   # check below can compare it against the merged array (#23882).
-  gh api "repos/$REPO/actions/runs?status=queued&per_page=100" --paginate \
-    | jq -s '{total_count: (map(.total_count) | max // 0),
+  gh api "repos/$REPO/actions/runs?status=queued&per_page=100" --paginate |
+    jq -s '{total_count: (map(.total_count) | max // 0),
               workflow_runs: (map(.workflow_runs) | add // [])}' >"$TMP/queued.json"
 fi
 
@@ -214,8 +214,8 @@ if [[ -n $INPROGRESS_JSON ]]; then
   cp "$INPROGRESS_JSON" "$TMP/in_progress.json"
 else
   [[ -n $REPO ]] || REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
-  gh api "repos/$REPO/actions/runs?status=in_progress&per_page=100" --paginate \
-    | jq -s '{total_count: (map(.total_count) | max // 0),
+  gh api "repos/$REPO/actions/runs?status=in_progress&per_page=100" --paginate |
+    jq -s '{total_count: (map(.total_count) | max // 0),
               workflow_runs: (map(.workflow_runs) | add // [])}' >"$TMP/in_progress.json"
 fi
 
@@ -243,7 +243,7 @@ for snapshot in queued in_progress; do
              and . <= 9007199254740991)
         and ((has("status") | not) or (.status == $expected))
         and (.event | type == "string" and test("^[A-Za-z0-9_.-]+$")))' \
-      "$TMP/$snapshot.json" >/dev/null 2>&1; then
+    "$TMP/$snapshot.json" >/dev/null 2>&1; then
     echo "ci-queue-snapshot: $snapshot input is not an object with a workflow_runs array of runs with created_at" >&2
     exit 1
   fi
@@ -261,7 +261,7 @@ done
 
 # A run cannot be both queued and in progress (#23882).
 if ! jq -e -n --slurpfile q "$TMP/queued.json" --slurpfile p "$TMP/in_progress.json" \
-    '([$q[0].workflow_runs[].id] - [$p[0].workflow_runs[].id] | length)
+  '([$q[0].workflow_runs[].id] - [$p[0].workflow_runs[].id] | length)
      == ($q[0].workflow_runs | length)' >/dev/null 2>&1; then
   echo "ci-queue-snapshot: a run id appears in both queued and in-progress inputs" >&2
   exit 1

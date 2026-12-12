@@ -1383,6 +1383,140 @@ fn write_output_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Generat
     }
 }
 
+/// A POSIX ustar archive sink for one public artifact and its separate
+/// secret, written to a single byte stream.
+///
+/// The archive carries exactly three entries, in order:
+///
+/// - `receipt.json` (mode 0644): a JSON object holding both artifacts'
+///   material-free [`GeneratedArtifact::receipt`] values under `public`
+///   and `secret` keys.
+/// - `public.bin` (mode 0644): the public artifact's material bytes.
+/// - `secret.bin` (mode 0600): the secret artifact's material bytes.
+///
+/// Public and secret material therefore stay separated inside one
+/// archive the same way [`FilePairSink`] separates them on disk: by
+/// entry name and by the entry permission mode a standard tar reader
+/// reports. The secret bytes pass through the same
+/// [`OutputPolicy::reveal_secret`] gate as every other sink: without an
+/// explicit reveal the archive is refused before any byte is written.
+/// Headers are deterministic (zero mtime, uid and gid, no owner names),
+/// so the same pair of artifacts always archives to the same bytes.
+/// The format is written directly — no compression and no external
+/// archive crate — and entry data is never buffered beyond the
+/// caller's own material slices.
+pub struct ArchiveSink<W> {
+    writer: W,
+}
+
+impl<W: Write> ArchiveSink<W> {
+    /// Wrap a byte writer that receives the archive stream.
+    pub fn new(writer: W) -> Self {
+        Self { writer }
+    }
+
+    /// Return the wrapped writer after archiving.
+    pub fn into_inner(self) -> W {
+        self.writer
+    }
+
+    /// Write the public and secret artifacts as one ustar archive.
+    ///
+    /// The caller must explicitly allow revealing secret material.
+    /// Classification and policy are both checked before any byte
+    /// reaches the writer, so a refused archive leaves it untouched.
+    pub fn materialize_archive(
+        &mut self,
+        public: &GeneratedArtifact,
+        secret: &GeneratedArtifact,
+        policy: OutputPolicy,
+    ) -> Result<(), GenerateError> {
+        if public.classification() != Classification::Public {
+            return Err(GenerateError::SinkDenied(
+                "public output requires public material",
+            ));
+        }
+        if secret.classification() != Classification::Secret {
+            return Err(GenerateError::SinkDenied(
+                "secret output requires secret material",
+            ));
+        }
+        let public_bytes = material_bytes(public, policy)?;
+        let secret_bytes = material_bytes(secret, policy)?;
+        let receipts = serde_json::json!({
+            "public": public.receipt(),
+            "secret": secret.receipt(),
+        });
+        let receipt_bytes = serde_json::to_vec(&receipts)
+            .map_err(|_| GenerateError::SinkFailure("unable to serialize archive receipt"))?;
+        write_archive_entry(&mut self.writer, "receipt.json", 0o644, &receipt_bytes)?;
+        write_archive_entry(&mut self.writer, "public.bin", 0o644, public_bytes)?;
+        write_archive_entry(&mut self.writer, "secret.bin", 0o600, secret_bytes)?;
+        self.writer
+            .write_all(&[0u8; 1024])
+            .map_err(|_| GenerateError::SinkFailure("unable to write archive material"))
+    }
+}
+
+/// Write one ustar entry: a 512-byte header, the data, and zero
+/// padding up to the next 512-byte boundary.
+fn write_archive_entry<W: Write>(
+    writer: &mut W,
+    name: &str,
+    mode: u32,
+    data: &[u8],
+) -> Result<(), GenerateError> {
+    let header = archive_header(name, mode, data.len() as u64)?;
+    writer
+        .write_all(&header)
+        .and_then(|()| writer.write_all(data))
+        .map_err(|_| GenerateError::SinkFailure("unable to write archive material"))?;
+    let padding = (512 - data.len() % 512) % 512;
+    if padding > 0 {
+        writer
+            .write_all(&[0u8; 512][..padding])
+            .map_err(|_| GenerateError::SinkFailure("unable to write archive material"))?;
+    }
+    Ok(())
+}
+
+/// Build one deterministic POSIX ustar header. Entry names are the
+/// fixed names of [`ArchiveSink`], always far below the 100-byte
+/// ustar name field; the size field holds 11 octal digits, far above
+/// the largest artifact this module can generate.
+fn archive_header(name: &str, mode: u32, size: u64) -> Result<[u8; 512], GenerateError> {
+    let mut header = [0u8; 512];
+    let name_bytes = name.as_bytes();
+    if name_bytes.len() > 100 {
+        return Err(GenerateError::SinkDenied("archive entry name is too long"));
+    }
+    header[..name_bytes.len()].copy_from_slice(name_bytes);
+    // Octal fields are zero-padded ASCII with a NUL terminator, per
+    // the ustar layout; the checksum field is spaces while summing.
+    fn write_octal(header: &mut [u8; 512], offset: usize, width: usize, value: u64) {
+        let text = format!("{:0width$o}", value, width = width - 1);
+        header[offset..offset + width - 1].copy_from_slice(text.as_bytes());
+        header[offset + width - 1] = 0;
+    }
+    write_octal(&mut header, 100, 8, u64::from(mode));
+    write_octal(&mut header, 108, 8, 0);
+    write_octal(&mut header, 116, 8, 0);
+    write_octal(&mut header, 124, 12, size);
+    write_octal(&mut header, 136, 12, 0);
+    header[148..156].fill(b' ');
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    write_octal(&mut header, 329, 8, 0);
+    write_octal(&mut header, 337, 8, 0);
+    let checksum: u64 = header.iter().map(|byte| u64::from(*byte)).sum();
+    let text = format!("{checksum:06o}");
+    header[148..154].copy_from_slice(text.as_bytes());
+    header[154] = 0;
+    header[155] = b' ';
+    Ok(header)
+}
+
 // ---------------------------------------------------------------------
 // GEN-02 slice 1 (#18658): uniform ASCII password policy sampler.
 //
@@ -2980,6 +3114,230 @@ mod tests {
         ));
         assert!(!public_path.exists(), "denied output created a public file");
         assert!(!secret_path.exists(), "denied output created a secret file");
+    }
+
+    /// Parse one ustar entry at `offset` in an archive-sink test stream,
+    /// verifying the header checksum and magic against the ustar layout.
+    /// Returns (name, mode, data, next_offset).
+    fn parse_archive_entry(stream: &[u8], offset: usize) -> (String, u32, Vec<u8>, usize) {
+        let header = &stream[offset..offset + 512];
+        let name_end = header[..100].iter().position(|b| *b == 0).unwrap();
+        let name = String::from_utf8(header[..name_end].to_vec()).unwrap();
+        let parse_octal = |field: &[u8]| {
+            let text: String = field
+                .iter()
+                .take_while(|b| **b != 0 && **b != b' ')
+                .map(|b| *b as char)
+                .collect();
+            u64::from_str_radix(text.trim(), 8).unwrap()
+        };
+        let mode = parse_octal(&header[100..108]) as u32;
+        let size = parse_octal(&header[124..136]) as usize;
+        // Oracle: the stored checksum is the sum of the header bytes
+        // with the checksum field itself counted as spaces.
+        let stored = parse_octal(&header[148..156]);
+        let computed: u64 = header
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                if (148..156).contains(&i) {
+                    u64::from(b' ')
+                } else {
+                    u64::from(*b)
+                }
+            })
+            .sum();
+        assert_eq!(stored, computed, "ustar checksum oracle");
+        assert_eq!(&header[257..263], b"ustar\0", "ustar magic oracle");
+        let data = stream[offset + 512..offset + 512 + size].to_vec();
+        let next = offset + 512 + size.div_ceil(512) * 512;
+        (name, mode, data, next)
+    }
+
+    fn archive_test_pair() -> (GeneratedArtifact, GeneratedArtifact) {
+        let mut public_entropy = CountingEntropy::new(0x10);
+        let public = generate(
+            &GenerateRequest {
+                classification: Classification::Public,
+                ..GenerateRequest::secret_random_bytes(16)
+            },
+            &mut public_entropy,
+            None,
+        )
+        .unwrap();
+        let mut secret_entropy = CountingEntropy::new(0x80);
+        let secret = generate(
+            &GenerateRequest::secret_random_bytes(24),
+            &mut secret_entropy,
+            None,
+        )
+        .unwrap();
+        (public, secret)
+    }
+
+    /// Oracle: the archive holds exactly a material-free receipt entry
+    /// (0644), the public material entry (0644) and the secret material
+    /// entry (0600), in that order, followed by the zero end blocks;
+    /// parsing the entries back recovers both materials byte-exactly.
+    #[test]
+    fn archive_sink_separates_public_and_secret_entries() {
+        let (public, secret) = archive_test_pair();
+        let mut sink = ArchiveSink::new(Vec::new());
+        sink.materialize_archive(
+            &public,
+            &secret,
+            OutputPolicy {
+                reveal_secret: true,
+            },
+        )
+        .unwrap();
+        let stream = sink.into_inner();
+        assert_eq!(stream.len() % 512, 0, "archive is block aligned");
+
+        let (name, mode, data, next) = parse_archive_entry(&stream, 0);
+        assert_eq!(name, "receipt.json");
+        assert_eq!(mode, 0o644, "receipt entry mode oracle");
+        let receipts: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(receipts["public"], public.receipt());
+        assert_eq!(receipts["secret"], secret.receipt());
+        let receipt_text = String::from_utf8(data).unwrap();
+        assert_no_material(&receipt_text, secret.secret().unwrap().expose());
+        assert_no_material(&receipt_text, public.public().unwrap());
+
+        let (name, mode, data, next) = parse_archive_entry(&stream, next);
+        assert_eq!(name, "public.bin");
+        assert_eq!(mode, 0o644, "public entry mode oracle");
+        assert_eq!(data, public.public().unwrap());
+
+        let (name, mode, data, next) = parse_archive_entry(&stream, next);
+        assert_eq!(name, "secret.bin");
+        assert_eq!(mode, 0o600, "secret entry mode oracle");
+        assert_eq!(data, secret.secret().unwrap().expose());
+
+        assert_eq!(stream.len() - next, 1024, "two zero end blocks");
+        assert!(stream[next..].iter().all(|b| *b == 0));
+    }
+
+    /// Oracle: a denied secret reveal — or a misclassified pair —
+    /// writes no archive bytes at all.
+    #[test]
+    fn archive_sink_refuses_without_reveal_or_on_misclassification() {
+        let (public, secret) = archive_test_pair();
+
+        let mut denied = ArchiveSink::new(Vec::new());
+        assert!(matches!(
+            denied.materialize_archive(&public, &secret, OutputPolicy::default()),
+            Err(GenerateError::SinkDenied(_))
+        ));
+        assert!(denied.into_inner().is_empty(), "denied archive wrote bytes");
+
+        let mut swapped = ArchiveSink::new(Vec::new());
+        assert!(matches!(
+            swapped.materialize_archive(
+                &secret,
+                &public,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            ),
+            Err(GenerateError::SinkDenied(
+                "public output requires public material"
+            ))
+        ));
+        assert!(swapped.into_inner().is_empty());
+
+        let mut wrong_secret = ArchiveSink::new(Vec::new());
+        assert!(matches!(
+            wrong_secret.materialize_archive(
+                &public,
+                &public,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            ),
+            Err(GenerateError::SinkDenied(
+                "secret output requires secret material"
+            ))
+        ));
+        assert!(wrong_secret.into_inner().is_empty());
+    }
+
+    /// Oracle: writer failures surface only the static archive reason,
+    /// never the writer's own message.
+    #[test]
+    fn archive_sink_redacts_writer_errors() {
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("sensitive-writer-message"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (public, secret) = archive_test_pair();
+        let error = ArchiveSink::new(FailingWriter)
+            .materialize_archive(
+                &public,
+                &secret,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            error,
+            GenerateError::SinkFailure("unable to write archive material")
+        );
+        assert!(!error.to_string().contains("sensitive-writer-message"));
+        assert!(!format!("{error:?}").contains("sensitive-writer-message"));
+    }
+
+    proptest! {
+        // Oracle: for arbitrary material lengths — including lengths
+        // crossing the 512-byte block boundary — parsing the archive
+        // entries back recovers both materials byte-exactly, with the
+        // secret entry at mode 0600 and the public entry at 0644.
+        #[test]
+        fn archive_sink_binary_round_trip(
+            public_len in 16usize..600,
+            secret_len in 16usize..600,
+        ) {
+            let mut public_entropy = CountingEntropy::new(0x10);
+            let public = generate(
+                &GenerateRequest {
+                    classification: Classification::Public,
+                    ..GenerateRequest::secret_random_bytes(public_len)
+                },
+                &mut public_entropy,
+                None,
+            )
+            .unwrap();
+            let mut secret_entropy = CountingEntropy::new(0x80);
+            let secret = generate(
+                &GenerateRequest::secret_random_bytes(secret_len),
+                &mut secret_entropy,
+                None,
+            )
+            .unwrap();
+            let mut sink = ArchiveSink::new(Vec::new());
+            sink.materialize_archive(
+                &public,
+                &secret,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            )
+            .unwrap();
+            let stream = sink.into_inner();
+            let (_, _, _, next) = parse_archive_entry(&stream, 0);
+            let (_, mode, data, next) = parse_archive_entry(&stream, next);
+            prop_assert_eq!(mode, 0o644);
+            prop_assert_eq!(data, public.public().unwrap());
+            let (_, mode, data, _) = parse_archive_entry(&stream, next);
+            prop_assert_eq!(mode, 0o600);
+            prop_assert_eq!(data, secret.secret().unwrap().expose());
+        }
     }
 
     /// Oracle: stdout contains exactly the selected material bytes; receipts

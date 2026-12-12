@@ -133,7 +133,10 @@ def load_runs(path):
             sys.exit(1)
         run_id = run.get("id")
         if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
-            print("fleet-sync-probe: every run needs a positive integer id", file=sys.stderr)
+            print(
+                "fleet-sync-probe: every run needs a positive integer id",
+                file=sys.stderr,
+            )
             sys.exit(1)
         if run_id in seen_ids:
             print(f"fleet-sync-probe: duplicate run id {run_id}", file=sys.stderr)
@@ -146,7 +149,9 @@ def load_runs(path):
             or event != event.strip()
             or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in event)
         ):
-            print("fleet-sync-probe: every run needs a clean event name", file=sys.stderr)
+            print(
+                "fleet-sync-probe: every run needs a clean event name", file=sys.stderr
+            )
             sys.exit(1)
         conclusion = run.get("conclusion")
         if conclusion is not None and conclusion not in KNOWN_CONCLUSIONS:

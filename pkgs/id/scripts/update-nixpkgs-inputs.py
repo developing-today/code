@@ -54,6 +54,16 @@ HYDRA_LATEST_FINISHED_PATH = "/job/nixos/unstable/tested/latest-finished"
 REV_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
+def _display(value):
+    """An untrusted lock/argv/env value safe for one log line: itself
+    when printable, else its repr (newline/CR/ANSI/surrogate values
+    must not forge summary lines or crash the print)."""
+    text = str(value)
+    if all(ch.isprintable() for ch in text):
+        return text
+    return repr(text)
+
+
 class HydraGateError(Exception):
     """The Hydra cache gate could not produce a trustworthy revision."""
 
@@ -144,14 +154,52 @@ def hydra_cached_revision(base_url=None):
         latest = fetch_hydra_json(base + HYDRA_LATEST_FINISHED_PATH)
     except Exception as e:
         raise HydraGateError(
-            f"cannot fetch {base + HYDRA_LATEST_FINISHED_PATH}: {e}"
+            f"cannot fetch {base + HYDRA_LATEST_FINISHED_PATH!r}: {e!r}"
         ) from e
     eval_id = parse_latest_finished_eval_id(latest)
     try:
         eval_data = fetch_hydra_json(f"{base}/eval/{eval_id}")
     except Exception as e:
-        raise HydraGateError(f"cannot fetch {base}/eval/{eval_id}: {e}") from e
+        raise HydraGateError(f"cannot fetch {base + '/eval/' + str(eval_id)!r}: {e!r}") from e
     return parse_eval_revision(eval_data), eval_id
+
+# The closed schema of a github locked entry in flake.lock. pin_input
+# writes the locked dict back verbatim, so every field must be checked
+# before it can reach the lock: a non-scalar lastModified/type/owner/
+# repo, an unknown key, or a wrong owner/repo/type value would corrupt
+# or redirect the pinned input, and a missing field would replace a
+# complete entry with an incomplete one.
+_LOCKED_FIELDS = {"lastModified", "narHash", "owner", "repo", "rev", "type"}
+
+
+def _locked_entry_ok(locked, *, require_complete):
+    """True iff `locked` is a well-typed github:NixOS/nixpkgs locked
+    entry. With require_complete (the fetch path) every field must be
+    present; otherwise (pin_input's minimal-pin contract) present
+    fields are type/value-checked and unknown keys refused."""
+    if not isinstance(locked, dict) or not set(locked) <= _LOCKED_FIELDS:
+        return False
+    if require_complete and set(locked) != _LOCKED_FIELDS:
+        return False
+    if not isinstance(locked.get("rev"), str) or not locked["rev"]:
+        return False
+    if "narHash" in locked and (not isinstance(locked["narHash"], str)
+                                 or not locked["narHash"]):
+        return False
+    if "lastModified" in locked and (
+            isinstance(locked["lastModified"], bool)
+            or not isinstance(locked["lastModified"], int)
+            or locked["lastModified"] < 0):
+        return False
+    if "type" in locked and locked["type"] != "github":
+        return False
+    if "owner" in locked and not (
+            isinstance(locked["owner"], str)
+            and locked["owner"].lower() == "nixos"):
+        return False
+    if "repo" in locked and locked["repo"] != "nixpkgs":
+        return False
+    return True
 
 
 def fetch_locked_for_rev(rev):
@@ -164,9 +212,10 @@ def fetch_locked_for_rev(rev):
             capture_output=True,
             text=True,
         )
-    except OSError:
-        # No nix binary (or not executable): the fetch failed, which is
-        # exactly what returning None already means to the caller.
+    except (OSError, ValueError):
+        # No nix binary (or not executable), or non-UTF-8 nix output
+        # (UnicodeDecodeError while decoding text=True): the fetch
+        # failed, which is exactly what returning None already means.
         return None
     if result.returncode != 0:
         return None
@@ -179,8 +228,8 @@ def fetch_locked_for_rev(rev):
     # `nix flake metadata` annotates its result with __final; flake.lock
     # locked entries do not carry it.
     locked = {k: v for k, v in locked.items() if k != "__final"}
-    if locked.get("rev") != rev or not isinstance(locked.get("narHash"), str) \
-            or not locked["narHash"]:
+    if locked.get("rev") != rev or not _locked_entry_ok(
+            locked, require_complete=True):
         return None
     return locked
 
@@ -196,7 +245,7 @@ def load_flake_lock(repo_dir):
         with open(repo_dir / "flake.lock", encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError, RecursionError) as e:
-        raise FlakeLockError(f"cannot read {repo_dir / 'flake.lock'}: {e}") from e
+        raise FlakeLockError(f"cannot read {str(repo_dir / 'flake.lock')!r}: {e!r}") from e
 
 
 # --- flake.lock shape discipline (#6847) -----------------------------------
@@ -375,7 +424,7 @@ def pin_input(input_name, repo_dir, locked):
     input's ref — and therefore discovery — is preserved). The dump
     format matches nix's own flake.lock formatting byte for byte.
     Returns True on success."""
-    if not isinstance(locked, dict) or not isinstance(locked.get("rev"), str):
+    if not _locked_entry_ok(locked, require_complete=False):
         return False
     lock_data = load_flake_lock(repo_dir)
     node = get_input_node(lock_data, input_name)
@@ -390,7 +439,11 @@ def pin_input(input_name, repo_dir, locked):
         payload = json.dumps(lock_data, indent=2) + "\n"
     except (ValueError, RecursionError):
         return False
-    fd, tmp_name = tempfile.mkstemp(dir=repo_dir, prefix=".flake.lock.", suffix=".tmp")
+    try:
+        fd, tmp_name = tempfile.mkstemp(
+            dir=repo_dir, prefix=".flake.lock.", suffix=".tmp")
+    except OSError:
+        return False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(payload)
@@ -418,19 +471,23 @@ def format_result_lines(results):
     lines = []
     for url in url_order:
         lines.append("")
-        lines.append(f" {url}")
+        lines.append(f" {_display(url)}")
         lines.append(f" {'─' * len(url)}")
         for r in url_groups[url]:
             if r["status"] == "updated":
                 lines.append(
-                    f"   ✓ {r['name']}  {r['old_rev']} → {r['new_rev']}  [ref: {r['ref']}]"
+                    f"   ✓ {_display(r['name'])}  {_display(r['old_rev'])}"
+                    f" → {_display(r['new_rev'])}  [ref: {_display(r['ref'])}]"
                 )
             elif r["status"] == "skipped":
                 lines.append(
-                    f"   - {r['name']}  {r['old_rev']}  [ref: {r['ref']}] (already up-to-date)"
+                    f"   - {_display(r['name'])}  {_display(r['old_rev'])}"
+                    f"  [ref: {_display(r['ref'])}] (already up-to-date)"
                 )
             elif r["status"] == "failed":
-                lines.append(f"   ✗ {r['name']}  {r['old_rev']}  [ref: {r['ref']}]")
+                lines.append(
+                    f"   ✗ {_display(r['name'])}  {_display(r['old_rev'])}"
+                    f"  [ref: {_display(r['ref'])}]")
     return lines
 
 
@@ -442,7 +499,7 @@ def print_ref_summary(label, results, not_found_refs=None):
 
     print()
     print("=" * 40)
-    print(f" Summary: NixOS/nixpkgs ({label}) inputs")
+    print(f" Summary: NixOS/nixpkgs ({_display(label)}) inputs")
     print("=" * 40)
     print(f" Total:   {len(results)}")
     print(f" Updated: {len(updated)}")
@@ -457,7 +514,7 @@ def print_ref_summary(label, results, not_found_refs=None):
         print()
         print(" No inputs found for:")
         for nf in not_found_refs:
-            print(f"   · {nf}")
+            print(f"   · {_display(nf)}")
 
     print()
     print("=" * 40)
@@ -484,7 +541,7 @@ def print_combined_summary(all_ref_data):
     print(sep)
     print(f" Overall Summary")
     print(sep)
-    print(f" Categories: {', '.join(ref_labels)}")
+    print(f" Categories: {', '.join(_display(r) for r in ref_labels)}")
     print(f" Total:      {len(all_results)}")
     print(f" Updated:    {len(updated)}")
     print(f" Skipped:    {len(skipped)}")
@@ -498,7 +555,7 @@ def print_combined_summary(all_ref_data):
         print()
         print(" No inputs found for:")
         for nf in not_found_refs:
-            print(f"   · {nf}")
+            print(f"   · {_display(nf)}")
 
     print()
     print(sep)
@@ -574,10 +631,11 @@ def _main():
             all_ref_data.append(ref_data)
             continue
 
-        print(f"Updating NixOS/nixpkgs ({label}) inputs: {' '.join(new_inputs)}")
+        print(f"Updating NixOS/nixpkgs ({_display(label)}) inputs: "
+              f"{' '.join(_display(i) for i in new_inputs)}")
 
         for input_name in new_inputs:
-            print(f"--- Updating {input_name} ---")
+            print(f"--- Updating {_display(input_name)} ---")
 
             lock_data = load_flake_lock(repo_dir)
             old_rev, source_url, input_ref = get_input_info(lock_data, input_name)
@@ -619,7 +677,7 @@ def _main():
                         }
                     )
                     print(
-                        f"WARNING: failed to pin {input_name} to {gate_rev}",
+                        f"WARNING: failed to pin {_display(input_name)} to {gate_rev}",
                         file=sys.stderr,
                     )
                 continue
@@ -661,7 +719,7 @@ def _main():
                         "ref": input_ref,
                     }
                 )
-                print(f"WARNING: failed to update {input_name}", file=sys.stderr)
+                print(f"WARNING: failed to update {_display(input_name)}", file=sys.stderr)
 
         all_ref_data.append(ref_data)
 

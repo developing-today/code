@@ -209,8 +209,15 @@ if [[ -z $candidate ]]; then
 fi
 
 if [[ $seen_version_checker == true ]]; then
-  version_file="$(mktemp)"
-  view_error_file="$(mktemp)"
+  # Guard mktemp results before use (#24118): an empty result would
+  # redirect wrangler output to an empty path and surface as a
+  # misleading metadata failure instead of naming mktemp.
+  version_file="$(mktemp)" || version_file=""
+  view_error_file="$(mktemp)" || view_error_file=""
+  if [[ -z $version_file || ! -f $version_file || -z $view_error_file || ! -f $view_error_file ]]; then
+    echo "$worker: mktemp failed for version-checker files; binding checker was not run; serving deployment is unchanged" >&2
+    exit 1
+  fi
   trap 'rm -f "$version_file" "$view_error_file"' EXIT
   # Keep metadata/API failures distinct from binding rejections. Never print
   # arbitrary CLI stderr or response bodies: either can contain binding values.

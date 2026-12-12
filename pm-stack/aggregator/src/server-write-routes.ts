@@ -144,7 +144,12 @@ export async function handleSpacesTimelineRead(
     return json({ spaces: buildProjectSpaces(projectPool, projectPoolAvailable) });
   }
   if (path === "/spaces") {
-    return styledPage("Project spaces", renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)), 200, "/spaces");
+    return styledPage(
+      "Project spaces",
+      renderProjectSpaces(buildProjectSpaces(projectPool, projectPoolAvailable)),
+      200,
+      "/spaces",
+    );
   }
   try {
     const records = await readReportRecords(reportRecordsLocation);
