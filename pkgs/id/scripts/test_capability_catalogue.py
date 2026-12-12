@@ -1,6 +1,7 @@
 """Regression tests for capability-catalogue snapshot validation."""
 
 import csv
+import os
 import runpy
 import tempfile
 import unittest
@@ -74,6 +75,36 @@ class CatalogueTests(unittest.TestCase):
                 self.write(self.entry | {"registry_url": url})
                 with self.assertRaisesRegex(ValueError, "registry_url needs a source URL"):
                     validate_catalogue(self.path)
+
+    def test_filesystem_shape_paths_fail_closed(self):
+        # Boundary (#23640): missing/directory/overlong paths raise
+        # ValueError, and a FIFO is refused instead of blocking in open.
+        for bad in (self.path.parent / "missing.csv", self.path.parent,
+                    self.path.parent / ("x" * 5000)):
+            with self.subTest(bad=str(bad)[:40]):
+                with self.assertRaisesRegex(ValueError, "catalogue path must be"):
+                    validate_catalogue(bad)
+        if hasattr(os, "mkfifo"):
+            fifo = self.path.parent / "fifo"
+            os.mkfifo(fifo)
+            with self.assertRaisesRegex(ValueError, "catalogue path must be"):
+                validate_catalogue(fifo)
+
+    def test_malformed_csv_and_encoding_fail_closed(self):
+        self.write(self.entry | {"name": "p" * 200000})
+        with self.assertRaisesRegex(ValueError, "not valid CSV"):
+            validate_catalogue(self.path)
+        self.path.write_bytes(b"\xff\xfe not utf-8")
+        with self.assertRaisesRegex(ValueError, "UTF-8"):
+            validate_catalogue(self.path)
+
+    def test_malformed_url_and_control_name_get_diagnostics(self):
+        self.write(self.entry | {"registry_url": "https://[::1"})
+        with self.assertRaisesRegex(ValueError, "registry_url needs a source URL"):
+            validate_catalogue(self.path)
+        self.write(self.entry | {"name": "bad\x00name"})
+        with self.assertRaisesRegex(ValueError, "control-character provider name"):
+            validate_catalogue(self.path)
 
     def test_blank_target_disposition_fails(self):
         self.write(self.entry | {"web": " "})
