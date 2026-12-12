@@ -20,7 +20,7 @@ not a static site — Pages cannot host it.
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
 from **App store** in Explorer. Search by title, namespace, capability or
 alias. Select a release or use the arrow keys and Enter. **Library** saves
-bookmarks in this browser profile. The five bundled listings open inside
+bookmarks in this browser profile. The six bundled listings open inside
 the launcher. The two calculators share one downloadable offline edition.
 
 Choose **Publish** to upload a file under your ID or an authorized group.
@@ -81,6 +81,7 @@ start the container.
   exports to compare signed changes and recover cited files. A saved filter
   is an ID Willow Area, with no access rights. See the
   [comparison contract](../../doc/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer.md).
+- **[Connections](https://id-explorer.developing-today.workers.dev/try/graph/)** opens [portable graph collections](../id/scripts/graph/README.md). Try the field notebook, add your own files, or merge a pack. Select an object to see up to six neighbors, then follow any relationship from the list. Add a link with an optional annotation. Download references or a complete copy before leaving. Reference packs still carry names, sources and annotations. Contents remain in memory in this tab. The editor accepts up to 1,000 objects and 16 MiB including the header.
 - **Flight recorder** lets you follow a bird in the built-in sample or
   inspect a local recording.
 

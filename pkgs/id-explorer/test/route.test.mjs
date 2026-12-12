@@ -22,7 +22,7 @@ test("only a read of the bare asset path reaches the asset binding", async () =>
   }
 });
 test("canonical folders resolve relative links and leave other routes alone", async () => {
-  for (const path of ["/try", "/try/flight", "/try/peers", "/try/store"]) {
+  for (const path of ["/try", "/try/flight", "/try/peers", "/try/graph", "/try/store"]) {
     const url = "https://example.org" + path;
     assert.equal((await starterResponse(new Request(url))).headers.get("location"), url + "/");
   }
@@ -67,7 +67,7 @@ test("oracle: store links retain the alias and embedded apps are restricted to t
   url.searchParams.set("alias","Chess / 棋");
   const canonical = await starterResponse(new Request(url));
   assert.equal(canonical.headers.get("location"),base + "/" + url.search);
-  for (const path of ["/try/store/","/try/flight/","/try/peers/","/try/"]) {
+  for (const path of ["/try/store/","/try/graph/","/try/flight/","/try/peers/","/try/"]) {
     const response = await starterResponse(new Request(new URL(path,base)),{fetch:()=>new Response("app")});
     const csp = response.headers.get("content-security-policy");
     assert.match(csp,path === "/try/store/" ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);

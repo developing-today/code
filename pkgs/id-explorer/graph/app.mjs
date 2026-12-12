@@ -1,0 +1,297 @@
+import { MAX_PACK, descriptor, digest, merge, pack, unpack } from "./pack.mjs";
+
+const $ = id => document.getElementById(id);
+const blank = () => ({ objects: new Map(), blobs: new Map() });
+const utf8 = new TextEncoder();
+let state = blank();
+let selected;
+let busy = false;
+let dirty = false;
+
+function status(message, error = false) {
+  $("status").textContent = message;
+  $("status").dataset.state = error ? "error" : "ok";
+}
+
+async function action(fn) {
+  if (busy) return;
+  busy = true;
+  try {
+    await fn();
+  } catch (error) {
+    status(error.message || "Could not complete that action.", true);
+  } finally {
+    busy = false;
+  }
+}
+
+function el(tag, text) {
+  const item = document.createElement(tag);
+  item.textContent = text;
+  return item;
+}
+
+function short(text, max = 18) {
+  const chars = Array.from(text);
+  return chars.length > max ? chars.slice(0, max - 1).join("") + "…" : text;
+}
+
+function title(obj) {
+  return obj.kind === "file" ? obj.label : "Link · " + obj.relation;
+}
+
+function available(obj) {
+  return obj.kind === "file" && state.blobs.has(obj.hash);
+}
+
+function missing() {
+  const keys = new Set();
+  for (const obj of state.objects.values()) {
+    if (obj.kind === "file" && !available(obj)) keys.add(obj.hash);
+  }
+  return [...keys].sort();
+}
+
+function add(delta, obj) {
+  const id = descriptor(obj);
+  delta.objects.set(id, obj);
+  return id;
+}
+
+function file(delta, label, data, format = "text") {
+  const hash = digest(data);
+  delta.blobs.set(hash, data);
+  return add(delta, { kind:"file", hash, size:data.byteLength, label, sources:[], format });
+}
+
+function commit(delta, focus, message) {
+  state = merge(state, delta);
+  selected = focus || selected || state.objects.keys().next().value;
+  dirty = true;
+  $("filter").value = "";
+  render();
+  status(message);
+}
+
+function choose(id) {
+  selected = id;
+  render();
+}
+
+function selectButton(id, heading, detail) {
+  const row = el("button", heading);
+  row.append(el("small", detail));
+  row.setAttribute("aria-pressed", String(id === selected));
+  row.onclick = () => choose(id);
+  return row;
+}
+
+function inventory() {
+  const term = $("filter").value.trim().toLowerCase();
+  const list = $("list");
+  list.replaceChildren();
+  for (const [id, obj] of state.objects) {
+    if (term && ![id, obj.label, obj.hash, obj.note, obj.relation, ...(obj.sources || [])]
+      .some(s => s?.toLowerCase().includes(term))) continue;
+    const tag = obj.kind === "link" ? "Link" : available(obj) ? "On hand" : "Reference";
+    list.append(selectButton(id, title(obj), tag + " · " + id.slice(-8)));
+  }
+  if (!list.childElementCount) list.append(el("p", term ? "No matches." : "No objects yet."));
+}
+
+function svg(tag, attrs, text) {
+  const item = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [key, value] of Object.entries(attrs)) item.setAttribute(key, value);
+  if (text !== undefined) item.textContent = text;
+  return item;
+}
+
+// Up to six unique neighbors. The list below retains every edge and direction.
+function map(links) {
+  const view = $("view");
+  view.replaceChildren();
+  const neighbors = new Map();
+  const obj = state.objects.get(selected);
+  if (obj.kind === "link") {
+    neighbors.set(obj.from, "from");
+    neighbors.set(obj.to, "to");
+  }
+  for (const [, edge] of links) {
+    if (edge.from === selected) neighbors.set(edge.to, edge.relation + " →");
+    if (edge.to === selected) neighbors.set(edge.from, "← " + edge.relation);
+  }
+  neighbors.delete(selected);
+  const positions = [[437,150],[83,150],[397,45],[123,255],[123,45],[397,255]];
+  function tile(id, x, y) {
+    const item = state.objects.get(id);
+    const group = svg("g", { role:"button", tabindex:0, "aria-label": title(item) });
+    const fill = id === selected ? "#ffd698" : item.kind === "link" ? "#dbd7ff" : "#c6eed7";
+    group.append(svg("rect", { x:x-75, y:y-24, width:150, height:48, rx:15, fill }),
+      svg("text", { x, y:y+5, fill:"#133932" }, short(title(item), 14)));
+    group.addEventListener("click", () => choose(id));
+    group.addEventListener("keydown", event => {
+      if (["Enter"," "].includes(event.key)) { event.preventDefault(); choose(id); }
+    });
+    view.append(group);
+  }
+  const nearby = [...neighbors].slice(0, positions.length);
+  nearby.forEach(([id, verb], i) => {
+    const [x,y] = positions[i];
+    const labelY = i < 2 ? y - 35 : (y + 150) / 2 + 3;
+    view.append(svg("line", { x1:260, y1:150, x2:x, y2:y, stroke:"#8dbba6", "stroke-width":2 }),
+      svg("text", { x:i < 2 ? x : (x+260)/2, y:labelY, class:"verb" }, short(verb, 15)));
+    tile(id,x,y);
+  });
+  tile(selected,260,150);
+  if (!nearby.length) view.append(svg("text", { x:260, y:214, class:"verb" }, "No neighbors yet"));
+}
+
+function inspect(obj, links) {
+  map(links);
+  $("name").textContent = title(obj);
+  $("get").hidden = !available(obj);
+  $("info").textContent = obj.kind === "link" ? obj.note || "No annotation" :
+    obj.size.toLocaleString() + " bytes · " + (available(obj) ? "Content verified" : "Reference only") +
+    (obj.format === "record" ? " · Use the CLI to verify signatures" : "");
+  $("preview").hidden = true;
+  $("preview").textContent = "";
+  if (available(obj) && ["text", "json"].includes(obj.format)) {
+    const data = state.blobs.get(obj.hash);
+    $("preview").textContent = new TextDecoder().decode(data.subarray(0, 2000)) +
+      (data.length > 2000 ? "…" : "");
+    $("preview").hidden = false;
+  }
+  const ids = $("ids");
+  ids.replaceChildren("Object ID", el("code", selected));
+  if (obj.hash) ids.append("Content ID", el("code", obj.hash));
+  for (const source of obj.sources || []) ids.append("Source", el("code", source));
+}
+
+function render() {
+  inventory();
+  const links = [...state.objects].filter(([,obj]) => obj.kind === "link");
+  $("counts").textContent = (state.objects.size - links.length) + " files · " + links.length + " links";
+  const count = missing().length;
+  $("missing").textContent = count + " missing";
+  $("request").disabled = !count;
+  $("refs").disabled = !selected;
+  $("full").disabled = !selected || count > 0;
+  $("link").disabled = !selected;
+  $("empty").hidden = Boolean(selected);
+  $("view").toggleAttribute("hidden", !selected);
+  $("inspector").hidden = !selected;
+  if (selected) inspect(state.objects.get(selected), links);
+  const previous = $("to").value;
+  for (const select of [$("from"), $("to")]) {
+    select.replaceChildren();
+    for (const [id, obj] of state.objects) {
+      select.add(new Option(short(title(obj), 32) + " · " + id.slice(-6), id));
+    }
+  }
+  if (selected) {
+    $("from").value = selected;
+    $("to").value = previous && previous !== selected ? previous :
+      [...state.objects.keys()].find(id => id !== selected) || selected;
+  }
+  const relations = $("relations");
+  relations.replaceChildren();
+  for (const [id, edge] of links) {
+    const from = title(state.objects.get(edge.from));
+    const to = title(state.objects.get(edge.to));
+    relations.append(selectButton(id, from + " → " + edge.relation + " → " + to, edge.note));
+  }
+  if (!links.length) relations.append(el("p","Choose two objects and describe how they connect."));
+}
+
+function download(data, name) {
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(new Blob([data], {type:"application/octet-stream"}));
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function input(id, accept) {
+  $(id).onchange = event => {
+    const files = [...event.target.files];
+    event.target.value = "";
+    if (!files.length) return;
+    action(async () => {
+      if (files.length > 1000 || files.reduce((sum,f) => sum + f.size,0) > MAX_PACK)
+        throw new Error("Choose at most 1,000 files and 16 MiB at a time.");
+      await accept(files);
+    });
+  };
+}
+
+input("open", async ([source]) => {
+  const delta = unpack(new Uint8Array(await source.arrayBuffer()));
+  commit(delta, null, "Pack verified and merged. Existing files are preserved.");
+});
+
+input("files", async files => {
+  const delta = blank();
+  const wanted = new Set(missing());
+  for (const source of files) {
+    const bytes = new Uint8Array(await source.arrayBuffer());
+    const hash = digest(bytes);
+    if (wanted.has(hash)) {
+      delta.blobs.set(hash, bytes);
+      wanted.delete(hash);
+    } else {
+      const format = /\.json$/i.test(source.name) ? "json" :
+        source.type.startsWith("text/") || /\.(txt|md)$/i.test(source.name) ? "text" : "bytes";
+      file(delta, source.name, bytes, format);
+    }
+  }
+  commit(delta, null, "Files added. Each matching reference now has its content.");
+});
+
+$("filter").oninput = inventory;
+$("compose").onsubmit = event => {
+  event.preventDefault();
+  action(() => {
+    const delta = blank();
+    const id = file(delta, $("title").value, utf8.encode($("text").value));
+    commit(delta, id, "Note added. Include files when sharing the note text.");
+    $("compose").reset();
+    $("new").open = false;
+  });
+};
+$("connect").onsubmit = event => {
+  event.preventDefault();
+  action(() => {
+    const delta = blank();
+    const edge = { kind:"link", from:$("from").value, to:$("to").value,
+      relation:$("relation").value.trim(), note:$("note").value.trim() };
+    add(delta, edge);
+    commit(delta, edge.from, "Link saved in this tab. Export a pack to keep it.");
+    $("note").value = "";
+  });
+};
+$("sample").onclick = () => action(() => {
+  const delta = blank();
+  const fileId = (name, text) => file(delta, name, utf8.encode(text));
+  const sighting = fileId("Heron sighting", "A great blue heron landed on a fallen log at the bend in the river.");
+  const trail = fileId("River trail", "North fork · 2.3 miles. Check the water level before setting out.");
+  const photos = fileId("Photo list", "Frame 12 · heron on log\nFrame 14 · river bend");
+  add(delta, {kind:"link", from:sighting, relation:"seen-on", to:trail, note:"Near the footbridge"});
+  add(delta, {kind:"link", from:photos, relation:"documents", to:sighting, note:"See frame 12"});
+  commit(delta, sighting, "Sample loaded. Select a neighbor to explore it.");
+});
+$("get").onclick = () => {
+  const obj = state.objects.get(selected);
+  if (available(obj)) download(state.blobs.get(obj.hash), "id-" + obj.hash.slice(-12) + ".bin");
+};
+$("request").onclick = () => download(JSON.stringify(missing()), "wanted.json");
+for (const id of ["full","refs"]) $(id).onclick = () => action(() => {
+  const full = id === "full";
+  download(pack(state, full), full ? "collection.idpack" : "references.idpack");
+  if (full || !state.blobs.size) dirty = false;
+  status(full ? "Complete pack prepared." : "Reference pack prepared. Original file bytes are excluded.");
+});
+window.addEventListener("beforeunload", event => {
+  if (dirty) { event.preventDefault(); event.returnValue = true; }
+});
+render();
