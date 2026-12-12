@@ -52,6 +52,7 @@ members = [
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
   "crates/id-transport-nats",
+  "examples/flock-rapier-replay",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
