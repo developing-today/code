@@ -238,7 +238,9 @@ class PortableTests(unittest.TestCase):
         self.assertEqual(set(self.b.objects()), {x, y})
         self.assertEqual(self.b.read(self.b.objects()[x]), self.data)
         self.assertEqual(len(list(self.b.bucket.iterdir())), 1)
-        with self.assertRaises(FileExistsError):
+        # Existing pack (#23763): exclusive_output refuses with
+        # ValueError since #23639, never a leaked FileExistsError.
+        with self.assertRaises(ValueError):
             self.b.pack(self.pack)
 
     def test_corrupt_input_atomicity(self):

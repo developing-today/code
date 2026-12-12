@@ -93,7 +93,9 @@ class ReaderTests(unittest.TestCase):
                 client.main(["pack", pin, str(dest)] + (["--full"] if mode else []))
                 get.assert_called_once_with(client.PUBLIC, {"pack": pin, "full": int(mode)})
             self.assertEqual(dest.read_bytes(), source.read_bytes())
-            with self.assertRaises(FileExistsError):
+            # Existing dest (#23763): exclusive_output refuses with
+            # ValueError since #23639, never a leaked FileExistsError.
+            with self.assertRaises(ValueError):
                 client.save_pack(data, pin, True, dest)
             self.assertEqual(dest.read_bytes(), source.read_bytes())
 
