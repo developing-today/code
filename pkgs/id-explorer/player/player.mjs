@@ -288,6 +288,8 @@ function submit(payload) {
 // Never let a toolbar label become a chat message or replace the open note.
 const commandPrompts = new Map([
   ["mind-map/add_node",["add ","Enter add <new ID> <parent ID> <name>. The root is R."]],
+  ["sketch/confirm_stroke",["rect ","Enter rect <new ID> <x> <y>, or replace rect with line, circle or text."]],
+  ["sketch/undo_own",["undo ","Enter undo <stroke ID>. Use copy <new ID> <stroke ID> to restore a shape."]],
   ["mind-map/add_link",["link ","Enter link <source ID> <target ID>."]],
   ["core-graph/object",["object ","Enter object <ID> <body>."]],
   ["core-graph/transclude",["transclude live ","Enter transclude live <target ID> or transclude snapshot <target ID>."]],

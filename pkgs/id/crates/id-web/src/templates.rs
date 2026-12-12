@@ -963,6 +963,7 @@ pub fn render_world_page(assets: &AssetUrls, world_socket: Option<&str>) -> Stri
             <input data-world-working-set-max-bytes class="input input-bordered input-sm" type="number" min="0" step="1" value="1048576" aria-label="Maximum offline working-set bytes">
           </label>
           <button data-world-working-set-plan class="btn btn-secondary btn-sm self-end" type="button" disabled>Check readiness</button>
+          <button data-world-working-set-forget class="btn btn-ghost btn-sm self-end" type="button">Forget saved working set</button>
         </div>
         <output data-world-working-set-status role="status" aria-live="polite" class="text-sm opacity-70">Join to check current authorization and local availability.</output>
         <ol data-world-working-set-results class="space-y-1 text-sm" aria-live="polite"></ol>

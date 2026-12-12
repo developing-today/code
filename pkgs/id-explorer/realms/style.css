@@ -114,7 +114,39 @@ progress {
 }
 #welcome small { color: var(--mint) }
 #welcome h2 { margin-top: 6px; font-size: 22px }
-#welcome a { font-size: 14px; margin-left: 10px }
+.solo {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  border-top: 1px solid #35504d;
+  padding-top: 12px;
+  margin-top: 16px;
+  align-items: center;
+}
+.solo p { grid-column: 1 / -1; margin-top: 0 }
+#solo { padding: 10px 12px; background: #25453f; border-radius: 8px; font-weight: 650 }
+#orders { border-color: #32605b; background: linear-gradient(145deg, #14312f, #141e2d 55%) }
+#stock { color: var(--mint); margin-top: 6px }
+#mission { margin-top: 12px; padding: 12px; background: #0c1724; border-radius: 8px }
+#mission h3, #mission p { margin-top: 4px }
+#mission.met h3, #mission.met strong { color: var(--mint) }
+#questCount { font: 14px var(--mono) }
+#orders > h3 { margin: 14px 0 8px; color: inherit; font-size: 14px }
+#styles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px }
+#styles button { display: grid; align-content: start; gap: 4px; font: 13px/1.3 system-ui, sans-serif; text-align: left }
+#styles strong { font-size: 15px }
+#styles button[aria-pressed="true"] {
+  background: #1a403c;
+  border-color: var(--mint);
+  color: var(--mint);
+  opacity: 1;
+}
+#styles button[aria-pressed="true"] strong::after { content: " ✓" }
+details > summary { color: var(--mint); font-size: 14px; padding-block: 6px }
+#advanced { margin-top: 10px }
+#seek { margin-top: 14px; flex-wrap: wrap }
+#seek button { font-size: 13px; padding-inline: 7px; flex: 1 }
+#orders, #hint, #stock { overflow-wrap: anywhere }
 #terms { color: #edf4ff; margin-bottom: 14px }
 #map {
   display: block;
@@ -170,12 +202,12 @@ progress {
 #history { padding: 0; margin: 8px 0 0; list-style: none; font-size: 14px; color: #c3d3e6 }
 #history li { padding: 6px 0; border-top: 1px solid var(--line) }
 .ledger > div { min-width: 0; overflow-wrap: anywhere }
-#edit, #contact, #sendAid { margin-top: 14px }
+#edit, #sendAid { margin-top: 14px }
 #edit label, #contact label { margin-bottom: 6px }
 #plan { flex: 1; letter-spacing: .1em; text-transform: uppercase }
 #presets { margin-top: 8px; flex-wrap: wrap }
 #presets button { padding-inline: 7px; flex: 1 }
-#contact { border-top: 1px solid var(--line); padding-top: 14px }
+#contact { margin-top: 12px }
 #link { flex: 1 }
 footer { flex-wrap: wrap; padding-block: 12px 24px }
 dialog { width: min(92%, 540px); color: inherit; padding: 20px; max-height: 86dvh }
@@ -200,8 +232,8 @@ dialog p { color: #c3d3e6 }
 @media (min-width: 880px) {
   .layout { grid-template-columns: minmax(0, 1fr) 38%; gap: 18px; align-items: start }
   .atlas { grid-area: 1 / 1 / 3 / 2 }
-  #welcome, .stack { grid-column: 2 }
-  #welcome:not([hidden]) + .atlas + .stack { grid-row: 2 }
+  #orders, #welcome { grid-area: 1 / 2 }
+  .stack { grid-area: 2 / 2 }
   .layout { grid-template-rows: auto 1fr }
   .stack { gap: 18px }
   header .row { min-height: 72px }

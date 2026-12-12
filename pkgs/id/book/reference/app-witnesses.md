@@ -23,6 +23,24 @@ Adding `--host roc-stdio` makes this example fail. Stdio ran in the [38-game pla
 
 `--require-complete` requires at least one explicit app and a full receipt SHA. It returns 1 for missing evidence, an empty match or an unsupported app in that requested set. The report compares the **current manifest set** to the **recorded revision**. It never fetches historical manifests or runs an app. A recorded task provides evidence only for that action. Browser release checks are tracked under [#24400](https://github.com/developing-today/code/issues/24400) and [multi-room recovery](https://github.com/developing-today/code/issues/24399) needs its own measurements.
 
+## Move a save to a fresh browser profile
+
+The [portable guest run](https://github.com/dezren39/fleet/actions/runs/49033173633) exercised all 12 entries in the player's Save & move list at `4d99d50235608aa143e35426cf24c21121f0ac5c`. The test builds the actual Roc web modules. It serves each module through the isolated player route in two independent Chromium contexts with a 360 × 820 touch viewport. After the initial load, each context goes offline. Every request during editing or transfer fails the test.
+
+The first context edits an app, saves it locally, downloads the file and continues. The second starts empty, imports the file and repeats the next action. The test compares the visible result and guest records after import and the full records after the next step. The calculator replaces its last result status with `RESTORED`. Its display, memory and tape must remain identical. The test rejects a different app, a different app version and 524,289 bytes without replacing the open session. A valid file padded with trailing spaces to 524,288 bytes still opens. Restoring connectivity and restarting must return to the original fresh state.
+
+From `pkgs/id-explorer`, install `playwright-core@1.63.0` and run `nix-shell starter-tools.nix --arg browser true --run 'bash test/portable-browser.sh'` on Fleet. To check the receipt set from the repository root, run
+
+```sh
+python3 -I pkgs/id/scripts/app_roster.py --coverage --require-complete \
+  --at-revision 4d99d50235608aa143e35426cf24c21121f0ac5c --host roc-web-wasm \
+  --app checklist --app obsidian --app sheets --app jira \
+  --app mind-map --app sticky-didit --app phpbb --app irc \
+  --app calc-basic --app sketch --app cloud-cobbler --app basalt-borough
+```
+
+This covers offline editing after loading the shell. A cold offline launch, a physical phone, cross-browser compatibility and the public deployment remain separate checks. Chat and Forum use only local guest data.
+
 ## Find candidates for a host pair
 
 From a repository checkout with Python 3.11 or later, ask for the intersection

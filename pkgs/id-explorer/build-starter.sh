@@ -27,7 +27,9 @@ python3 catalog.py --write
 web=../id/examples/roc-web-wasm
 bash "$web/build-apps.sh"
 bash ../id/apps/loomdeep/realm/build.sh
+bash ../id/apps/loomdeep/trail/build.sh
 mkdir -p "$dest/realms"
+cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
 cp realms/{index.html,style.css,app.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs > "$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
