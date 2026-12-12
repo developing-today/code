@@ -9,6 +9,7 @@ missing bytes, never treated as present from its content identifier.
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -176,6 +177,25 @@ class PreservationFixtureTest(unittest.TestCase):
                 any("non-empty" in error for error in report["errors"]),
                 report["errors"],
             )
+
+    def test_fifo_manifest_and_misshapen_fixture_paths_fail_closed(self):
+        # Boundary (#23669): a FIFO manifest must be reported, never
+        # block on open; surrogate/overlong fixture paths must return
+        # an ok=False report, never leak UnicodeEncodeError/OSError.
+        for bad in ("bad\ud800", "x" * 300):
+            report = verify_fixture(bad)
+            self.assertFalse(report["ok"], bad)
+        if hasattr(os, "mkfifo"):
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                os.mkfifo(root / "manifest.json")
+                report = verify_fixture(root)
+                self.assertFalse(report["ok"])
+                self.assertTrue(
+                    any("not a regular file" in e for e in report["errors"]),
+                    report["errors"],
+                )
+
 
     def test_deeply_nested_manifest_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
