@@ -2,7 +2,79 @@
 
 A collection is a private directory for one reader. Add a document under two labels, attach a note explaining the relationship, then carry the links to a second device. Both labels point to the same BLAKE3 content ID. The receiving device chooses where to keep the bytes.
 
-This companion uses Python 3.11+, SQLite and two optional packages for this tool only. From `pkgs/id/scripts/graph`, use a virtual environment with `python3 -m pip install -r requirements.txt`. Use a new private directory per sharing scope. New collections and exported files are owner-only on POSIX. Existing directories keep their permissions. **Only include material approved for export together.** Reference packs include file names, source labels, sizes, hashes, links, annotation text and property values. Avoid credentials or private paths in these fields. A recipient can keep and redistribute a copy. There is no encryption, sender authentication or remote revocation in the pack format.
+The [native CLI](#native-graph-in-the-main-id-binary) needs only the ID binary. The Python companion uses Python 3.11+, SQLite and two optional packages for this tool only. From `pkgs/id/scripts/graph`, use a virtual environment with `python3 -m pip install -r requirements.txt`. Use a new private directory per sharing scope. New collections and exported files are owner-only on POSIX. Existing directories keep their permissions. **Only include material approved for export together.** Reference packs include file names, source labels, sizes, hashes, links, annotation text and property values. Avoid credentials or private paths in these fields. A recipient can keep and redistribute a copy. There is no encryption, sender authentication or remote revocation in the pack format.
+
+## Native graph in the main ID binary
+
+`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection.
+
+### One proposal, two hosts
+
+Any app can send the following JSON on stdin. Save it as `proposal.json`. A reference like `$0` means the result of an earlier operation in this batch, numbered from zero.
+
+```json
+{
+  "operations": [
+    {"op":"document","label":"Notebook","format":"text","text":"The orchard ledger"},
+    {"op":"document","label":"Observation","format":"text","text":"Spring grafts"},
+    {"op":"link","from":"$0","relation":"cites","to":"$1"},
+    {"op":"property","subject":"$2","key":"confidence","value":95}
+  ]
+}
+```
+
+```sh
+id graph eval < proposal.json
+id graph --store laptop apply < proposal.json
+id graph --store laptop snapshot
+pattern='MATCH (a)-[e:cites]->(b) WHERE e.confidence=95 RETURN e'
+id graph --store laptop match "$pattern"
+id graph --store laptop share --match "$pattern" --key confidence
+```
+
+* **Pure evaluation.** `eval` accepts an optional `objects` map from a snapshot, `operations` and an optional structured `query`. It returns the updated descriptor map, ordered result IDs and any requested rows. There are no file reads for payloads, database writes, network calls or content lookups. The output describes documents by hash. Keep the original proposal if you want to store the bytes.
+* **Explicit effects.** `apply` accepts only the operations envelope. The host checks all references and sizes and commits a batch atomically in SQLite. The result contains the same ordered IDs. Replaying an accepted batch coalesces identical objects. The host controls storage and may choose `--inline 0` to keep nonempty files in the bucket.
+* **Inputs.** Use `document` for up to 1 MiB of UTF-8 text or JSON per document. JSON is checked and its exact bytes are retained. Use `ref` with `hash`, `size`, `label`, `format` and optional `sources` to describe existing content. A link can carry `note` and `undirected`. A property accepts a JSON string, safe integer or boolean. Supply existing descriptor IDs or earlier results for endpoints and subjects. Plans allow 1,024 operations and CLI JSON input is capped at 8 MiB. Use `add` for a larger local file.
+* **Permissions.** Each store is one scope. Pass only an authorized snapshot to a pure app. A proposal has no field for a destination, a command to execute or an access grant. Trusted hosts must authorize proposals before applying them. A descriptor ID does not authenticate a claim. Signed records, live subscriptions, revocation and the `id nav` typed graph retain their existing access rules.
+
+### Queries and app interfaces
+
+Native MATCH supports one through six connected hops, exact filters, four directions and RETURN of variables or `.id`. A bare variable becomes a key in the JSON result, such as `{"e":"content/raw-blake3-256.…"}`. Use `show ID` for structural fields and assertions. The equivalent app query below can be passed to `id graph --store laptop query` on stdin or used in `eval` as the value of `query`.
+
+```json
+{
+  "match": [{"from":"a","edge":"e","to":"b","relation":"cites","direction":"out"}],
+  "where": [{"var":"e","key":"confidence","value":95}],
+  "return": ["e"],
+  "limit": 100
+}
+```
+
+Use `bind` to map variables to known IDs. The native store can use primary-key and endpoint indexes to restrict a bound query to a connected neighborhood. Unbound queries load a validated snapshot and build in-memory indexes. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
+
+| Caller | Entry point |
+| --- | --- |
+| Pure Rust | `id_core::portable_graph` provides descriptor constructors, `plan::evaluate`, `syntax::parse`, `query::query` and `query::select` |
+| Native Rust host | `id::graph::GraphStore` opens one scope and exposes apply, query, selection, file and pack operations |
+| Pure Roc | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links |
+| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query`. [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
+| Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
+
+### Share and repair from the native CLI
+
+Review the preview above, then set `pin` to its reference pin. Send the reference pack to the other device. Keep the receiving device's original request file for checking the reply.
+
+```sh
+id graph --store laptop share --match "$pattern" --key confidence --expect-pin "$pin" --pack selected.idpack
+id graph --store phone unpack selected.idpack --expect-pin "$pin"
+id graph --store phone missing --pack selected.idpack > request.json
+id graph --store laptop share --match "$pattern" --key confidence --pack reply.idpack --full --requested request.json
+id graph --store phone --inline 0 unpack reply.idpack --requested request.json
+```
+
+Use `share --root ID` repeatedly for explicit roots, `--aliases` for same-hash file descriptors and `--properties` for all nested annotations. For one-step transfers use `--pack PATH --full` and omit `--requested`. `add`, `ref`, `link`, `property`, `hydrate` and `get` use the same argument order as the companion. Transfer a pack using the existing ID file transport or another channel you trust.
+
+The companion below also supports arbitrary property projections, Atlas ranking, SPARQL, Neo4j and TigerGraph exports, signed names and S3 publication. Those options remain separate from the native CLI. On Fleet, run `python3 scripts/graph/verify_native.py target/debug/id` from `pkgs/id` with the companion dependencies to compare the two implementations.
 
 ## Move a collection
 

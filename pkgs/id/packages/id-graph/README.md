@@ -37,6 +37,8 @@ plan = Graph.plan([
 ])
 ```
 
+Use `Document(label, text)` to propose an inline UTF-8 document. The native host computes the hash and chooses local placement. Within a plan, `"$0"` refers to the first result, so the same batch can create, link and annotate documents. The host checks the 1 MiB per-document limit.
+
 `Link` takes source, relation, target, note and a flag for a single
 undirected fact. Any descriptor, including a link, can be the subject
 of a property or either endpoint. Integer property values must fit the

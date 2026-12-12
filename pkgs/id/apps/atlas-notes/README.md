@@ -75,6 +75,18 @@ After searching, expand the result and choose **Export revision as JSON**. In th
 
 The format uses [RFC 8259 JSON](https://www.rfc-editor.org/rfc/rfc8259) and `application/json`. Keep the source, revision and publication identities together. The [Web Annotation Data Model](https://www.w3.org/TR/annotation-model/) distinguishes a source from a more specific target. An annotation exchange adapter would need an explicit identifier and selector mapping.
 
+## Save a revision to a native graph
+
+To enable graph export for the terminal, start it with both paths set to trusted absolute locations.
+
+```sh
+ID_GRAPH_BIN=/path/to/id ID_GRAPH_STORE=/path/to/private-collection id-atlas-notes text --port 18690
+```
+
+After a search, enter `graph 1` to save the first result. The terminal asks the service for the same fresh export permission as `export`. It checks the selected source and publication, then sends the approved JSON revision and three metadata assertions to [id graph apply](../../scripts/graph/README.md#one-proposal-two-hosts). Use the resulting ID with `id graph --store /path/to/private-collection show ID`.
+
+Choose a separate private destination for each sharing scope. This is an explicit copy. A later grant revocation does not delete an exported copy. The exported text stays searchable by the portable graph companion.
+
 ## Retrieval and authority
 
 The default launches the local ID session/grant helper when it is installed beside the app launcher. Its session tokens are checked by `DirectoryAuth` for every search and open; the `note-a@r2` grant is checked by `GrantSet` to construct Reader B's scope. Opaque search receipts bind to the exact session that produced them. In this mode, the service filters the local corpus through ID's exact Rust reader-scoped search/open interfaces. The optional `--atlas-binary /path/to/atlas-search` mode retains the isolated SQLite FTS fixture. The `--fixture` mode exercises ID's exact Rust reference with no Atlas process.
