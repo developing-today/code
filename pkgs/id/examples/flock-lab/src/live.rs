@@ -9,7 +9,11 @@ const GOLD: Color = color_u8!(255, 183, 83, 255);
 const MUTED: Color = color_u8!(128, 161, 185, 255);
 const BUDGET: usize = 24_000;
 
-pub fn open(opts: Options, rules: Vec<Rule>) {
+pub fn open(opts: Options, rules: Vec<Rule>) -> crate::Result<()> {
+    #[cfg(feature="roc")]
+    let pilot = opts.wasm.as_deref().map(crate::pilot::Pilot::open).transpose()?;
+    let flight = Flight { rules, #[cfg(feature="roc")] pilot };
+
     macroquad::Window::from_config(
         Conf {
             window_title: "ID / Flock Observatory".into(),
@@ -17,15 +21,35 @@ pub fn open(opts: Options, rules: Vec<Rule>) {
             window_height: 820,
             ..Default::default()
         },
-        fly(opts, rules),
+        async move {
+            if let Err(e) = fly(opts, flight).await {
+                eprintln!("flight stopped before the next movement: {e}");
+                std::process::exit(1);
+            }
+        },
     );
+    Ok(())
+}
+
+struct Flight {
+    rules: Vec<Rule>,
+    #[cfg(feature="roc")]
+    pilot: Option<crate::pilot::Pilot>,
+}
+
+impl Flight {
+    fn step(&mut self, tick: usize) -> crate::Result<Rule> {
+        #[cfg(feature="roc")]
+        if let Some(pilot) = &mut self.pilot { return pilot.step(tick); }
+        Ok(self.rules[tick % self.rules.len()])
+    }
 }
 
 fn label(s: &str, x: f32, y: f32, size: f32, color: Color) {
     draw_text(s, x, y, size, color);
 }
 
-async fn fly(opts: Options, rules: Vec<Rule>) {
+async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
     let mut grid = Grid::new(opts.birds);
     let mut backend = opts.backend.unwrap_or(Backend::Bevy);
     let mut host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
@@ -40,6 +64,8 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
     let stride = opts.birds.div_ceil(BUDGET);
     let smoke = std::env::var_os("ID_FLOCK_WINDOW_CHECK").is_some();
     let mut frames = 0;
+    let mut replay = Vec::new();
+    let mut rule = Rule::default();
     loop {
         if is_key_pressed(KeyCode::Escape) {
             break;
@@ -49,6 +75,10 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
         }
         if is_key_pressed(KeyCode::R) {
             host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
+            #[cfg(feature="roc")]
+            if let Some(pilot) = &mut flight.pilot { pilot.reset()?; }
+            replay.clear();
+            rule = Rule::default();
             tick = 0;
             due = 0.0;
         }
@@ -62,6 +92,12 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
                 backend = next;
             }
         }
+        #[cfg(feature="roc")]
+        if let Some(pilot) = &mut flight.pilot {
+            for (frame, key, command) in [(1,KeyCode::S,"scatter"), (4,KeyCode::G,"glide"), (7,KeyCode::C,"regroup"), (10,KeyCode::M,"migrate")] {
+                if is_key_pressed(key) || (smoke && frames == frame) { pilot.select(command); }
+            }
+        }
         let mut steps = 0;
         if smoke || (paused && is_key_pressed(KeyCode::Right)) {
             steps = 1;
@@ -72,7 +108,9 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
             due -= steps as f32;
         }
         for _ in 0..steps {
-            host.tick(&mut grid, rules[tick % rules.len()]);
+            rule = flight.step(tick)?;
+            if smoke { replay.push(rule); }
+            host.tick(&mut grid, rule);
             tick += 1;
         }
 
@@ -81,7 +119,7 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
         let h = screen_height();
         let narrow = w < 720.0;
         let size = (if narrow {
-            w.min(h - 206.0)
+            w.min(h - 230.0)
         } else {
             (w - 298.0).min(h)
         } - 48.0)
@@ -150,7 +188,7 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
             mesh.indices.clear();
         }
 
-        let rule = rules[tick.saturating_sub(1) % rules.len()];
+
         let x = if narrow { 18.0 } else { origin.x + size + 30.0 };
         let y = if narrow {
             origin.y + size + 28.0
@@ -205,8 +243,17 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
                 GOLD,
             );
         }
+        #[cfg(feature="roc")]
+        if let Some(pilot) = &flight.pilot {
+            let top = if narrow { y+103.0 } else { y+108.0 };
+            label(&format!("Roc  /  {}", pilot.display()), x, top, 17.0, MINT);
+            if !narrow && h > 590.0 {
+                label("S scatter    G glide",x,y+354.0,17.0,INK);
+                label("C regroup    M migrate",x,y+376.0,17.0,INK);
+            }
+        }
         let keys = if narrow {
-            y + 104.0
+            y + 124.0
         } else {
             (h - 101.0).max(y + 105.0)
         };
@@ -218,8 +265,14 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
         if smoke && frames == 12 {
             let mut reference =
                 Host::new(Backend::Packed, initial(opts.birds, opts.seed, grid.side()));
-            for n in 0..tick {
-                reference.tick(&mut grid, rules[n % rules.len()]);
+            for &row in &replay { reference.tick(&mut grid, row); }
+            #[cfg(feature="roc")]
+            if flight.pilot.is_some() {
+                assert_eq!(replay[1].separation,16);
+                assert_eq!(replay[4].separation,0);
+                assert_eq!(replay[7].cohesion,16);
+                assert_eq!(replay[10].cohesion,2);
+                println!("roc_window=pass commands=scatter,glide,regroup,migrate");
             }
             assert_eq!(host.snapshot(), reference.snapshot());
             let image = get_screen_data();
@@ -237,4 +290,5 @@ async fn fly(opts: Options, rules: Vec<Rule>) {
         }
         next_frame().await;
     }
+    Ok(())
 }

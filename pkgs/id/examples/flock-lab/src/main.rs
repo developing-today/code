@@ -3,13 +3,15 @@ mod hosts;
 #[cfg(feature = "live")]
 mod live;
 mod model;
+#[cfg(feature = "roc")]
+mod pilot;
 
 use hosts::{Backend, Host};
 use model::{Grid, Rule, State, initial, parse_plan};
 use std::io::{BufWriter, Read, Write};
 use std::time::Instant;
 
-const HELP: &str = "id-flock [--live] [--backend compare|bevy|hecs|packed|parallel] [--birds 10000] [--ticks 120] [--seed 7] [--plan FILE|-] [--switch TICK:BACKEND] [--record FILE]";
+const HELP: &str = "id-flock [--live [--wasm FILE]] [--backend compare|bevy|hecs|packed|parallel] [--birds 10000] [--ticks 120] [--seed 7] [--plan FILE|-] [--switch TICK:BACKEND] [--record FILE]";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Options {
@@ -17,6 +19,7 @@ struct Options {
     ticks: usize,
     seed: u64,
     policy: Option<String>,
+    wasm: Option<String>,
     backend: Option<Backend>,
     switch: Option<(usize, Backend)>,
     record: Option<String>,
@@ -28,6 +31,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
         ticks: 120,
         seed: 7,
         policy: None,
+        wasm: None,
         backend: None,
         switch: None,
         record: None,
@@ -45,6 +49,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
             "--birds" => opts.birds = value.parse()?,
             "--ticks" => opts.ticks = value.parse()?,
             "--seed" => opts.seed = value.parse()?,
+            "--wasm" => opts.wasm = Some(value),
             "--plan" => opts.policy = Some(value),
             "--record" => opts.record = Some(value),
             "--backend" if value == "compare" => (),
@@ -71,6 +76,7 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Options> {
     if opts.record.is_some() && 20 + 8 * opts.birds as u64 * opts.ticks as u64 > 512 * 1024 * 1024 {
         return Err("recording exceeds 512 MiB".into());
     }
+    if opts.wasm.is_some() && (opts.policy.is_some() || seen.contains("--ticks")) { return Err("a live Wasm policy supplies its own tick stream, omit --ticks and --plan".into()); }
     Ok(opts)
 }
 
@@ -179,13 +185,14 @@ fn main() -> Result<()> {
     let mut args = std::env::args().skip(1).peekable();
     let live = args.next_if(|arg| arg == "--live").is_some();
     let opts = parse(args)?;
+    if opts.wasm.is_some() && (!live || !cfg!(feature = "roc")) { return Err("use --features roc and --live with --wasm".into()); }
     let rules = policy(&opts)?;
     if live {
         if opts.switch.is_some() || opts.record.is_some() {
             return Err("use the headless runner for scheduled switches and recording".into());
         }
         #[cfg(feature = "live")]
-        return Ok(live::open(opts, rules));
+        return live::open(opts, rules);
         #[cfg(not(feature = "live"))]
         return Err("enable the live feature to open the window".into());
     }
