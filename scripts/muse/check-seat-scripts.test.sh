@@ -76,4 +76,29 @@ if grep -q '^MATCH' "$tmp/out"; then
   cat "$tmp/out" >&2
   exit 1
 fi
+# #24218: empty-output mktemp must fail the heal oracle by name, never
+# derive /heal-function.sh from an empty tmp dir.
+cp "$tmp/tracked/init.sh" "$tmp/tracked/init-ensure.sh" "$tmp/tools/"
+mkdir -p "$tmp/emptybin"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/emptybin/mktemp"
+chmod +x "$tmp/emptybin/mktemp"
+status=0
+PATH="$tmp/emptybin:$PATH" bash "$script" "$tmp/tools" "$tmp/tracked" >"$tmp/out" 2>&1 || status=$?
+if [[ $status -ne 1 ]]; then
+  echo "unexpected status $status (want 1): empty mktemp" >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+grep -q 'TEST FAIL (#19390): mktemp failed to create heal-oracle temp dir' "$tmp/out"
+if grep -q '^TEST PASS' "$tmp/out"; then
+  echo 'unexpected TEST PASS with empty mktemp' >&2
+  exit 1
+fi
+# #24218: init.sh and handoff/deploy.sh mktemp sites carry the same
+# named fail-closed guards (whole-script runs are not fixture-safe).
+grep -Fq 'LAT_TMP=$(mktemp -d) || LAT_TMP=""' "$here/init.sh"
+grep -Fq 'SS_TMP=$(mktemp) || SS_TMP=""' "$here/init.sh"
+grep -Fq 'mktemp could not create log temp file' "$here/init.sh"
+grep -Fq 'DEPLOY_LOG="$(mktemp)" || DEPLOY_LOG=""' "$here/handoff/deploy.sh"
+grep -Fq 'handoff deploy: mktemp failed to create deploy log temp file' "$here/handoff/deploy.sh"
 echo 'check-seat-scripts tests passed'

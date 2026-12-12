@@ -612,5 +612,164 @@ class CensusNameValidationTests24107(unittest.TestCase):
         )
 
 
+class DuplicateFullNameTests24141(unittest.TestCase):
+    """#24141: build() silently last-won duplicate full_name
+    entries, flipping fork/class/watch."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_duplicate_full_name_rejected(self):
+        owned = repo("acme/widgets")
+        fork = repo("acme/widgets", fork=True)
+        case_variant = repo("Acme/Widgets", fork=True)
+        for org, user in (
+            ([owned, fork], []),
+            ([], [owned, fork]),
+            ([owned, case_variant], []),
+        ):
+            with self.assertRaises(ValueError, msg=repr((org, user))):
+                self.gen.build(org, user, CENSUS, "lbl", {})
+
+    def test_cross_list_overlap_is_org_first_wins(self):
+        # Same repo in both captures: org entry wins, the user
+        # duplicate cannot flip fork/class (old behaviour: last-won).
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [repo("acme/widgets", fork=True)],
+            CENSUS, "lbl", {},
+        )
+        self.assertIn(
+            "- name: acme/widgets\n    url: https://github.com/acme/widgets"
+            "\n    class: owned",
+            artifact,
+        )
+
+    def test_distinct_repos_still_build(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [repo("acme/gadgets")],
+            CENSUS, "lbl", {},
+        )
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("- name: acme/gadgets", artifact)
+
+
+class CensusCaseVariantTests24173(unittest.TestCase):
+    """#24173: census/GitHub case-variant names are one repo."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_census_case_variant_merges_into_github_entry(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [],
+            "see https://github.com/Acme/Widgets end\n", "lbl", {},
+        )
+        self.assertEqual(artifact.count("- name: "), 1)
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("sources: [github, census]", artifact)
+
+    def test_parse_census_merges_case_variants(self):
+        found = self.gen.parse_census(
+            "https://github.com/Acme/Widgets \n"
+            "| /x/repo-archive/y | https://github.com/acme/widgets \n"
+        )
+        self.assertEqual(list(found), ["Acme/Widgets"])
+        self.assertTrue(found["Acme/Widgets"]["nested"])
+
+    def test_merge_repos_dedupes_case_variants(self):
+        merged = self.gen.merge_repos(
+            [repo("acme/widgets")], [repo("Acme/Widgets", fork=True)]
+        )
+        self.assertEqual([r["full_name"] for r in merged], ["acme/widgets"])
+        self.assertFalse(merged[0]["fork"])
+
+    def test_classify_owned_owner_case_insensitive(self):
+        self.assertEqual(
+            self.gen.classify("Developing-Today/Foo", None, {"nested": False}),
+            "owned",
+        )
+
+
+class OverrideCaseTests24174(unittest.TestCase):
+    """#24174: case-mismatched overrides apply; case-variant
+    duplicate overrides are rejected."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_case_mismatched_override_applies_in_build(self):
+        artifact = self.gen.build(
+            [repo("acme/widgets")], [], "", "lbl",
+            {"Acme/Widgets": {"watch": "inventory-only"}},
+        )
+        self.assertIn("- name: acme/widgets", artifact)
+        self.assertIn("    watch: inventory-only\n    sources:", artifact)
+
+    def test_parse_overrides_rejects_case_variant_duplicate(self):
+        with self.assertRaises(ValueError):
+            self.gen.parse_overrides(
+                "overrides:\n  a/b:\n    watch: issues\n"
+                "  A/B:\n    watch: inventory-only\n"
+            )
+
+    def test_build_rejects_case_variant_duplicate_overrides(self):
+        with self.assertRaises(ValueError):
+            self.gen.build(
+                [repo("a/b")], [], "", "lbl",
+                {"a/b": {"watch": "issues"},
+                 "A/B": {"watch": "inventory-only"}},
+            )
+
+
+class GhTimeoutTests24192(unittest.TestCase):
+    """#24192: generate.py's gh calls are timeout-bounded like the
+    checker/pull-in siblings, so a hung gh fails instead of hanging
+    --live regeneration forever."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_authenticated_login_passes_timeout(self):
+        done = subprocess.CompletedProcess([], 0, stdout='{"login": "dezren39"}')
+        with mock.patch.object(self.gen.subprocess, "run", return_value=done) as run:
+            self.assertEqual(self.gen.authenticated_login(), "dezren39")
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
+
+    def test_fetch_live_passes_timeout(self):
+        done = subprocess.CompletedProcess([], 0, stdout="[]")
+        with mock.patch.object(self.gen.subprocess, "run", return_value=done) as run:
+            self.assertEqual(self.gen.fetch_live("orgs/x/repos"), [])
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
+
+class ExpectedAccountCaseTests24222(unittest.TestCase):
+    """#24222: require_expected_account compares logins
+    case-insensitively; a different account still refuses."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_case_variant_login_passes(self):
+        with mock.patch.object(
+            self.gen, "authenticated_login", return_value="DezRen39"
+        ):
+            self.gen.require_expected_account()  # must not raise
+
+    def test_different_account_still_refused(self):
+        with mock.patch.object(
+            self.gen, "authenticated_login", return_value="someone-else"
+        ):
+            with self.assertRaises(SystemExit):
+                self.gen.require_expected_account()
+
 if __name__ == "__main__":
     unittest.main()

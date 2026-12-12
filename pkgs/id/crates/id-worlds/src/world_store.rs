@@ -80,6 +80,29 @@ pub const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
 /// enough to cut syncs per input by ~64x where sync latency binds.
 pub const JOURNAL_ACK_BATCH_SIZE: u64 = 64;
 
+/// One materialization of a pinned journal snapshot source: reads the
+/// pinned inode at an explicit position, so concurrent readers of cloned
+/// sources never share a file offset (#24004).
+struct PinnedSnapshotReader {
+    file: Arc<File>,
+    position: u64,
+}
+
+impl Read for PinnedSnapshotReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        #[cfg(unix)]
+        let read = std::os::unix::fs::FileExt::read_at(&*self.file, buf, self.position)?;
+        #[cfg(not(unix))]
+        let read = {
+            let mut file = self.file.try_clone()?;
+            file.seek(SeekFrom::Start(self.position))?;
+            file.read(buf)?
+        };
+        self.position += read as u64;
+        Ok(read)
+    }
+}
+
 /// Append-only JSON-lines journal, synced per its [`JournalAckMode`]
 /// (fsynced per append in the default mode).
 #[derive(Debug)]
@@ -834,16 +857,25 @@ impl WorldJournal for FileJournal {
         // Open a separate descriptor while the actor still owns the journal.
         // It pins the current inode across compaction, and the captured length
         // excludes appends that happen after the actor returns to its loop.
+        // The source is re-openable: every materialization reads the pinned
+        // inode from its own position, so a reset source cloned to several
+        // subscribers is read independently by each of them (#24004).
         let file = File::open(&self.path)
             .with_context(|| format!("open world journal snapshot {}", self.path.display()))?;
         let byte_len = file
             .metadata()
             .with_context(|| format!("stat world journal snapshot {}", self.path.display()))?
             .len();
-        Ok(crate::world::JournalSnapshotSource::from_reader(
+        let file = Arc::new(file);
+        Ok(crate::world::JournalSnapshotSource::from_opener(
             self.version,
             byte_len,
-            file,
+            move || {
+                Ok(Box::new(PinnedSnapshotReader {
+                    file: Arc::clone(&file),
+                    position: 0,
+                }) as Box<dyn Read + Send>)
+            },
         ))
     }
 
@@ -4119,7 +4151,8 @@ mod tests {
             second_updates.recv().await.unwrap(),
         ] {
             match update {
-                crate::world::ReplicationUpdate::Reset(snapshot) => {
+                crate::world::ReplicationUpdate::Reset(source) => {
+                    let snapshot = source.read().unwrap();
                     assert_eq!(
                         snapshot.header_version,
                         crate::world::JOURNAL_VERSION_APPEND_STAMP

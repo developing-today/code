@@ -244,5 +244,20 @@ class RefGuardTest(unittest.TestCase):
         self.assertIn("ls-remote failed", proc.stderr)
 
 
+    def test_newline_argument_cannot_forge_log_lines(self):
+        # #24206: unexpected arguments are %q-quoted; a
+        # newline-bearing argument must not forge ::error::
+        # workflow-command lines.
+        proc = self.run_guard_raw(
+            json.dumps(single(CODE, "main")),
+            args=("x\n::error::forged\nPASS: forged",))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("unexpected argument", proc.stderr)
+        for line in (proc.stdout + proc.stderr).splitlines():
+            self.assertFalse(line.startswith("::error::"), line)
+            self.assertFalse(line.startswith("PASS:"), line)
+        self.assertEqual(self.call_lines(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

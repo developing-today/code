@@ -14,11 +14,13 @@ counts/bytes sum to the tip totals.
 """
 
 import json
+import os
 import random
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -206,6 +208,51 @@ class MalformedInputTest(unittest.TestCase):
         self.assertEqual(
             check_tip.classify(check_tip._unquote_git(quoted)), "log"
         )
+
+
+class LeakedGitEnvTest(unittest.TestCase):
+    def test_leaked_git_dir_does_not_census_decoy(self):
+        # #24210: GIT_DIR/GIT_WORK_TREE/... pointing at a decoy repo
+        # must not redirect the census away from --repo-dir.
+        def make_repo(root, filename):
+            root.mkdir()
+            env = {
+                k: v
+                for k, v in os.environ.items()
+                if not k.startswith("GIT_")
+            }
+            def git(*args):
+                subprocess.run(
+                    ["git", "-C", str(root), *args],
+                    check=True,
+                    capture_output=True,
+                    env=env,
+                )
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "t")
+            git("config", "user.email", "t@example.invalid")
+            (root / filename).write_text("x\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", filename)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp) / "real"
+            decoy = Path(tmp) / "decoy"
+            make_repo(real, "real.txt")
+            make_repo(decoy, "decoy.txt")
+            leaked = {
+                "GIT_DIR": str(decoy / ".git"),
+                "GIT_WORK_TREE": str(decoy),
+                "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
+                "GIT_OBJECT_DIRECTORY": str(decoy / ".git" / "objects"),
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(
+                    decoy / ".git" / "objects"
+                ),
+                "GIT_COMMON_DIR": str(decoy / ".git"),
+            }
+            with unittest.mock.patch.dict(os.environ, leaked):
+                entries = check_tip.entries_from_git(str(real), "HEAD")
+            self.assertEqual([e["path"] for e in entries], ["real.txt"])
 
 
 if __name__ == "__main__":

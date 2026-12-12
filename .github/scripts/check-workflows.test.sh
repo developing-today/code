@@ -6,7 +6,8 @@
 # runs section, and on action metadata with an unsupported runtime.
 # It also pins the explicit-file contract (#6872): relative FILE args
 # resolve against the caller's cwd, and a missing action file reports
-# a cannot-read diagnostic instead of a shape misdiagnosis.
+# a cannot-read diagnostic instead of a shape misdiagnosis. A
+# newline-bearing argument/path cannot forge a verdict line (#24189).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -364,5 +365,35 @@ if [ "$RC" -ne 0 ] || ! grep -q "actionlint over 1 workflow" "$TMP/out"; then
   exit 1
 fi
 echo "pass: symlinked invocation lints the script tree, not the decoy tree"
+
+# Newline-bearing caller values cannot forge a verdict line (#24189):
+# diagnostics %q-quote the argument/path, so the forged PASS stays
+# escaped on the diagnostic line while the exit code stays 2.
+run_check "$(printf -- '-x\nPASS: forged-workflows')"
+if [ "$RC" -ne 2 ] || ! grep -q "unexpected argument" "$TMP/out" \
+  || grep -q '^PASS: forged-workflows' "$TMP/out"; then
+  echo "FAIL: newline-bearing unexpected argument forged a verdict or misreported" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing unexpected argument cannot forge a verdict line"
+forge_dir="$TMP/wfdir"$'\n'"PASS: forged-wf2"
+mkdir -p "$forge_dir"
+run_check "$forge_dir"
+if [ "$RC" -ne 2 ] || ! grep -q "is not a regular file" "$TMP/out" \
+  || grep -q '^PASS: forged-wf2' "$TMP/out"; then
+  echo "FAIL: newline-bearing non-regular path forged a verdict or misreported" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing non-regular path cannot forge a verdict line"
+run_check "$forge_dir/action.yml" "$forge_dir/action.yml"
+if [ "$RC" -ne 2 ] || ! grep -q "duplicate file argument" "$TMP/out" \
+  || grep -q '^PASS: forged-wf2' "$TMP/out"; then
+  echo "FAIL: newline-bearing duplicate argument forged a verdict or misreported" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: newline-bearing duplicate argument cannot forge a verdict line"
 
 echo "check-workflows.test: all contract tests passed"

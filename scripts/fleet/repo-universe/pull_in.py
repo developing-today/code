@@ -134,7 +134,10 @@ def class_label(repo_class: str) -> str:
 
 
 def source_key(repo: str, number: int) -> str:
-    return f"{repo}#{number}"
+    # Canonical lower case (#24199): GitHub names are
+    # case-insensitive, so the dedupe identity must not change when
+    # the inventory spelling's case does.
+    return f"{repo.lower()}#{number}"
 
 
 def marker_for(repo: str, number: int) -> str:
@@ -183,9 +186,11 @@ def parse_inventory_classes(text: str) -> list[dict]:
     FetchError here too, never a `universe/<bogus>` label.
     """
     overrides, repos = check_issues.parse_inventory_sections(text)
+    # Case-mismatched override still applies (#24174).
+    overrides_by_lower = {k.lower(): v for k, v in overrides.items()}
     watched = []
     for repo in repos:
-        over = overrides.get(repo["name"], {})
+        over = overrides_by_lower.get(repo["name"].lower(), {})
         if over.get("watch", repo.get("watch")) == "issues":
             watched.append(
                 {
@@ -248,7 +253,7 @@ class GhMirrorStore:
             raise MirrorError("unparseable gh issue list output") from exc
         for cand in candidates:
             m = MARKER_RE.search(cand.get("body") or "")
-            if m and m.group(1) == key:
+            if m and m.group(1).lower() == key.lower():
                 return {
                     "number": cand["number"],
                     "title": cand["title"],
@@ -341,7 +346,7 @@ class FixtureMirrorStore:
     def find_mirror(self, key: str) -> dict | None:
         for mirror in self.mirrors:
             m = MARKER_RE.search(mirror.get("body") or "")
-            if m and m.group(1) == key:
+            if m and m.group(1).lower() == key.lower():
                 return mirror
         return None
 
@@ -467,7 +472,18 @@ def run_pull_in(
     actions: list[str] = []
     for repo_info in repos:
         repo, repo_class = repo_info["name"], repo_info["class"]
-        prior_entry = prior_repos.get(repo)
+        prior_key, prior_entry, ambiguous = check_issues.lookup_prior_entry(
+            prior_repos, repo
+        )
+        if ambiguous:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(
+                "- ERROR: persisted state holds case-variant duplicate "
+                "entries for this repo; repo skipped, state left untouched"
+            )
+            lines.append("")
+            continue
         if prior_entry is not None and not check_issues._valid_prior_entry(prior_entry):
             had_error = True
             lines.append(f"## {repo}")
@@ -484,15 +500,25 @@ def run_pull_in(
             lines.append(f"- ERROR: fetch failed: {exc}")
             lines.append("")
             continue
-        result = check_issues.diff_repo(
-            prior_entry["issues"] if prior_entry else None, issues
-        )
+        try:
+            result = check_issues.diff_repo(
+                prior_entry["issues"] if prior_entry else None, issues
+            )
+        except check_issues.FetchError as exc:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(f"- ERROR: {exc}; repo skipped, state left untouched")
+            lines.append("")
+            continue
         entry = {
             "watermark": max((i["updated_at"] or "" for i in issues), default=None),
             "issues": result["state"],
         }
         if prior_entry and prior_entry.get("issues") == result["state"]:
             entry["watermark"] = prior_entry.get("watermark")
+        # Migrate a case-changed spelling (#24195), as in the checker.
+        if prior_key is not None and prior_key != repo:
+            new_repos.pop(prior_key, None)
         new_repos[repo] = entry
         lines.append(f"## {repo}")
         if result["baseline"]:
@@ -503,7 +529,7 @@ def run_pull_in(
             )
             lines.append("")
             continue
-        if repo == target_repo:
+        if repo.lower() == target_repo.lower():  # case-insensitive (#24197)
             lines.append("- target repo: its issues live here already; never mirrored")
             lines.append("")
             continue

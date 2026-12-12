@@ -79,7 +79,13 @@ def tracked_manifest_paths(repo_root: Path) -> list[Path]:
             check=False,
             capture_output=True,
             env=env,
+            timeout=60,
         )
+    except subprocess.TimeoutExpired as exc:
+        # Boundary (#24153): a hung git (fsmonitor/index-lock stall)
+        # must fail closed as RosterError, not block forever or leak
+        # a TimeoutExpired traceback.
+        raise RosterError("git ls-files timed out after 60s") from exc
     except OSError as exc:
         raise RosterError(f"git ls-files failed: {exc}") from exc
     if result.returncode != 0:

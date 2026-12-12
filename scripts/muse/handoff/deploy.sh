@@ -59,7 +59,11 @@ unset BWS_ACCESS_TOKEN
 export CLOUDFLARE_API_TOKEN="$CF_TOKEN"
 unset CF_TOKEN
 
-DEPLOY_LOG="$(mktemp)"
+DEPLOY_LOG="$(mktemp)" || DEPLOY_LOG=""
+if [ -z "$DEPLOY_LOG" ]; then
+  echo "handoff deploy: mktemp failed to create deploy log temp file" >&2
+  exit 1
+fi
 trap 'rm -f "$DEPLOY_LOG"' EXIT
 wrangler deploy 2>&1 | tee "$DEPLOY_LOG"
 ORIGIN="$(grep -Eo 'https://muse-agent-handoff\.[[:alnum:].-]+\.workers\.dev' "$DEPLOY_LOG" | tail -n 1 || true)"

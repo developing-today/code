@@ -125,6 +125,16 @@ RC=0; ID_FLAKE_CHECKS_FILE='' bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 
 grep -q "ID_FLAKE_CHECKS_FILE '' is not a regular file" "$TMP/out"
 echo "pass: empty ID_FLAKE_CHECKS_FILE refused with exit 2"
 
+# 9b. Newline-forging (#24237): a newline-bearing ID_FLAKE_CHECKS_FILE
+# must be %q-quoted, never echoed raw where it would forge an
+# ::error:: workflow-command line.
+RC=0; ID_FLAKE_CHECKS_FILE=$'x\n::error::FORGED' bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 2 ] || { echo "FAIL: newline ID_FLAKE_CHECKS_FILE exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+if grep -qx '::error::FORGED' "$TMP/out"; then
+  echo "FAIL: newline-bearing ID_FLAKE_CHECKS_FILE forged a log line" >&2; cat "$TMP/out" >&2; exit 1
+fi
+echo "pass: newline-bearing ID_FLAKE_CHECKS_FILE cannot forge log lines"
+
 # 10. Symlink anchor (#23948): invoking a symlinked copy with no
 # list-file must read the script tree's id-pr-checks.txt, not the
 # decoy tree's (which lists only alpha and would fail as unlisted).

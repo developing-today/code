@@ -206,7 +206,9 @@ def merge_repos(*groups: list[dict]) -> list[dict]:
     for group_no, group in enumerate(groups):
         for i, repo in enumerate(group):
             repo = validate_entry(repo, f"merge_repos group {group_no}", i)
-            merged.setdefault(repo["full_name"], repo)
+            # GitHub names are case-insensitive (#24173): A/B in a
+            # later capture is the same repo as a/b, not a second one.
+            merged.setdefault(repo["full_name"].lower(), repo)
     return list(merged.values())
 
 
@@ -214,11 +216,14 @@ EXPECTED_USER_LOGIN = "dezren39"
 
 
 def authenticated_login() -> str:
+    # timeout=300 like the checker/pull-in gh calls (#24192): a hung
+    # gh must fail as a named error, not hang --live forever.
     out = subprocess.run(
         ["gh", "api", "user"],
         capture_output=True,
         text=True,
         check=True,
+        timeout=300,
     ).stdout
     return json.loads(out)["login"]
 
@@ -229,7 +234,9 @@ def require_expected_account() -> None:
     silently overwrite the artifact with the wrong universe. Fail
     before fetching or writing anything."""
     login = authenticated_login()
-    if login != EXPECTED_USER_LOGIN:
+    # GitHub logins are case-insensitive (#24222): a case-variant
+    # spelling of the expected login is the same account.
+    if not isinstance(login, str) or login.lower() != EXPECTED_USER_LOGIN.lower():
         raise SystemExit(
             f"error: --live must run authenticated as {EXPECTED_USER_LOGIN} "
             f"(authenticated as {login!r}); refusing to regenerate the "
@@ -243,6 +250,7 @@ def fetch_live(endpoint: str) -> list[dict]:
         capture_output=True,
         text=True,
         check=True,
+        timeout=300,
     ).stdout
     # --paginate concatenates one JSON array per page.
     return decode_pages(out, source=f"live enumeration {endpoint}")
@@ -251,6 +259,7 @@ def fetch_live(endpoint: str) -> list[dict]:
 def parse_census(text: str) -> dict[str, dict]:
     """full_name -> {url, nested} from census table rows / URL mentions."""
     found: dict[str, dict] = {}
+    spelling: dict[str, str] = {}
     for line in text.splitlines():
         m = URL_RE.search(line)
         if not m:
@@ -276,8 +285,12 @@ def parse_census(text: str) -> dict[str, dict]:
             if "|" in line
             else "/repo-archive/" in line
         )
+        # GitHub names are case-insensitive (#24173): a census
+        # mentioning both Acme/Widgets and acme/widgets names ONE
+        # repo; merge onto the first spelling, OR-ing nested.
+        key = spelling.setdefault(full.lower(), full)
         entry = found.setdefault(
-            full, {"url": f"https://github.com/{full}", "nested": False}
+            key, {"url": f"https://github.com/{key}", "nested": False}
         )
         entry["nested"] = entry["nested"] or nested
     return found
@@ -290,7 +303,7 @@ def classify(full_name: str, gh_repo: dict | None, census_entry: dict | None) ->
         return "owned"
     if census_entry and census_entry["nested"]:
         return "archive-nested"
-    if full_name.split("/")[0] in OWNED_OWNERS:
+    if full_name.split("/")[0].lower() in OWNED_OWNERS:
         # Census-only but under an owned owner (e.g. a private repo an
         # enumeration endpoint cannot see): it is ours.
         return "owned"
@@ -317,7 +330,9 @@ def parse_overrides(text: str) -> dict[str, dict]:
             m = re.match(r"^  ([^\s#][^:]*):\s*$", line)
             if m:
                 current = m.group(1).strip()
-                if current in overrides:
+                # GitHub names are case-insensitive (#24174): A/B
+                # duplicates a/b just as an exact repeat does.
+                if current.lower() in {k.lower() for k in overrides}:
                     # A repeated override header silently reset the
                     # first entry's class/watch (#23976).
                     raise ValueError(
@@ -363,7 +378,16 @@ def build(
     # class/watch was perpetuated on every regeneration.
     if not isinstance(overrides, dict):
         raise ValueError(f"overrides is not a mapping: {overrides!r:.80}")
+    seen_override_names: set[str] = set()
     for name, override in overrides.items():
+        if isinstance(name, str):
+            # Case-variant duplicate overrides (#24174) would emit
+            # two contradictory headers; reject like parse_overrides.
+            if name.lower() in seen_override_names:
+                raise ValueError(
+                    f"duplicate overrides entry: {name!r:.80}"
+                )
+            seen_override_names.add(name.lower())
         if (
             not isinstance(name, str)
             or not FULL_NAME_RE.fullmatch(name)
@@ -398,15 +422,40 @@ def build(
     gh: dict[str, dict] = {}
     # build re-indexes by full_name, so it validates entries itself:
     # a caller that bypassed decode_pages/merge_repos gets the same
-    # named error, not a bare KeyError (#6716).
-    for i, repo in enumerate(org_repos):
-        repo = validate_entry(repo, "build org_repos", i)
-        gh[repo["full_name"]] = repo
-    for i, repo in enumerate(user_repos):
-        repo = validate_entry(repo, "build user_repos", i)
-        gh[repo["full_name"]] = repo
+    # named error, not a bare KeyError (#6716). Duplicate full_name
+    # entries are rejected (#24141): plain assignment was silently
+    # last-won, so a duplicated capture entry could flip the fork
+    # flag and thus the class/watch. GitHub names are
+    # case-insensitive, so A/B duplicates a/b. A repo appearing in
+    # BOTH lists is first-capture-wins (org beats user, like
+    # merge_repos deduping the two org captures, #5615), never the
+    # old user-last-won flip.
+    seen: set[str] = set()
+    for label, group in (("org_repos", org_repos), ("user_repos", user_repos)):
+        group_seen: set[str] = set()
+        for i, repo in enumerate(group):
+            repo = validate_entry(repo, f"build {label}", i)
+            key = repo["full_name"].lower()
+            if key in group_seen:
+                raise ValueError(
+                    f"duplicate full_name in build {label} entry {i}: "
+                    f"{repo['full_name']!r:.80}"
+                )
+            group_seen.add(key)
+            if key not in seen:
+                seen.add(key)
+                gh[repo["full_name"]] = repo
 
-    names = sorted(set(gh) | set(census), key=str.lower)
+    # Union case-insensitively (#24173): a census mention whose
+    # case differs from the enumeration's full_name is the same
+    # repo, not a second inventory entry. The GitHub spelling
+    # wins; census-only repos keep their census spelling.
+    canonical: dict[str, str] = {}
+    for full in list(gh) + list(census):
+        canonical.setdefault(full.lower(), full)
+    names = sorted(canonical.values(), key=str.lower)
+    gh_by_lower = {full.lower(): repo for full, repo in gh.items()}
+    census_by_lower = {full.lower(): entry for full, entry in census.items()}
     lines: list[str] = []
     lines.append(
         "# Repo universe inventory — maintained artifact (#1650, piece 1 of #1511)."
@@ -436,11 +485,14 @@ def build(
     else:
         lines.append("  {}")
     lines.append("repos:")
+    overrides_by_lower = {k.lower(): v for k, v in overrides.items()}
     for full in names:
-        repo = gh.get(full)
-        centry = census.get(full)
+        repo = gh_by_lower.get(full.lower())
+        centry = census_by_lower.get(full.lower())
         cls = classify(full, repo, centry)
-        ov = overrides.get(full, {})
+        # A case-mismatched override still names this repo
+        # (#24174); silently ignoring it dropped the hand edit.
+        ov = overrides_by_lower.get(full.lower(), {})
         if "class" in ov and ov["class"] in CLASSES:
             cls = ov["class"]
         # The watch default follows the FINAL class (an override that

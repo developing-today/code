@@ -245,6 +245,39 @@ ln -s "$(cd "$(dirname "$TOOL")" && pwd)/$(basename "$TOOL")" "$WORK/decoy/pinne
 out="$("$WORK/decoy/pinned-binaries.sh" --validate 2>&1)"
 check_rc "symlink-decoy-table-ignored" 0 $?
 
+# --- #24180: empty mktemp results in --stage fail by name, closed ---
+mkdir -p "$WORK/shims"
+printf '#!/bin/sh\nexit 0\n' >"$WORK/shims/mktemp"
+chmod +x "$WORK/shims/mktemp"
+out="$(PATH="$WORK/shims:$PATH" "$TOOL" --stage --stage-dir "$WORK/empty-mktemp-stage" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check_rc "empty-mktemp-staging-exits-1" 1 "$rc"
+printf '%s' "$out" | grep -q 'mktemp -d failed creating the staging directory'
+check_rc "empty-mktemp-staging-fails-by-name" 0 $?
+empty_stage_published=0
+[ -e "$WORK/empty-mktemp-stage" ] && empty_stage_published=1
+check_rc "empty-mktemp-staging-not-published" 0 "$empty_stage_published"
+# Second mktemp empty (the download archive): first delegates to real.
+real_mktemp="$(command -v mktemp)"
+cat >"$WORK/shims/mktemp" <<SHIM
+#!/bin/sh
+count=0
+[ -f "$WORK/mktemp-count" ] && count=\$(cat "$WORK/mktemp-count")
+count=\$((count + 1))
+printf '%s' "\$count" >"$WORK/mktemp-count"
+if [ "\$count" -eq 1 ]; then exec "$real_mktemp" "\$@"; fi
+exit 0
+SHIM
+chmod +x "$WORK/shims/mktemp"
+out="$(FIXTURES="$FIXTURES" PATH="$WORK/shims:$WORK/fakebin:$PATH" "$TOOL" --stage --stage-dir "$WORK/empty-archive-stage" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check_rc "empty-mktemp-archive-exits-1" 1 "$rc"
+printf '%s' "$out" | grep -q 'mktemp failed creating the download temp file'
+check_rc "empty-mktemp-archive-fails-by-name" 0 $?
+empty_archive_published=0
+[ -e "$WORK/empty-archive-stage" ] && empty_archive_published=1
+check_rc "empty-mktemp-archive-not-published" 0 "$empty_archive_published"
+
 if [ "$fails" -eq 0 ]; then
   echo "ALL PASS"
   exit 0

@@ -52,13 +52,13 @@ if [[ $# -eq 1 ]]; then
 else
   script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
   if [[ -z $script_path ]]; then
-    echo "check-fleet-search-parity: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    printf 'check-fleet-search-parity: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
     exit 2
   fi
   ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
 fi
 if [ ! -d "$ROOT" ]; then
-  echo "check-fleet-search-parity: REPO_ROOT is not a directory: $ROOT" >&2
+  printf 'check-fleet-search-parity: REPO_ROOT is not a directory: %q\n' "$ROOT" >&2
   exit 2
 fi
 
@@ -127,7 +127,13 @@ FLEET_HEADER_CONFIG='//! Rehomed verbatim copy of pkgs/atlas-search'\''s server_
 //! limit: mirror every change in both copies. Drift guard:
 //! .github/scripts/check-fleet-search-parity.sh.'
 
-TMP="$(mktemp -d)"
+# Guard the mktemp result before use (#24127): an empty result
+# would turn every "$TMP/..." path into a root-relative write.
+TMP="$(mktemp -d)" || TMP=""
+if [[ -z $TMP || ! -d $TMP ]]; then
+  echo "check-fleet-search-parity: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$TMP"' EXIT
 
 fail=0
@@ -141,7 +147,7 @@ normalize_server_home_error() { # <file> <binary-name>
   count="$(grep -F -o "$expected" "$file" | wc -l || true)"
   count="${count//[[:space:]]/}"
   if [ "$count" != "1" ]; then
-    echo "::error::check-fleet-search-parity: expected exactly one #5640 HOME diagnostic for $binary in $file (found $count)"
+    printf '::error::check-fleet-search-parity: expected exactly one #5640 HOME diagnostic for %q in %q (found %q)\n' "$binary" "$file" "$count"
     return 1
   fi
   sed -i "s|$expected|$normalized|" "$file"
@@ -155,7 +161,7 @@ check_pair() {
   local f
   for f in "$atlas" "$fleet"; do
     if [ ! -f "$f" ]; then
-      echo "::error::check-fleet-search-parity: missing file: $f (#5920)"
+      printf '::error::check-fleet-search-parity: missing file: %q (#5920)\n' "$f"
       fail=1
       return
     fi
@@ -166,11 +172,11 @@ check_pair() {
   got_atlas="$(sed -n '2,5p' "$atlas")"
   got_fleet="$(sed -n '2,5p' "$fleet")"
   if [ "$got_atlas" != "$ATLAS_HEADER" ]; then
-    echo "::error::check-fleet-search-parity: parity header changed or missing in $atlas -- the header is pinned by this guard; update the header and this script together (#5920)"
+    printf '::error::check-fleet-search-parity: parity header changed or missing in %q -- the header is pinned by this guard; update the header and this script together (#5920)\n' "$atlas"
     fail=1
   fi
   if [ "$got_fleet" != "$FLEET_HEADER" ]; then
-    echo "::error::check-fleet-search-parity: parity header changed or missing in $fleet -- the header is pinned by this guard; update the header and this script together (#5920)"
+    printf '::error::check-fleet-search-parity: parity header changed or missing in %q -- the header is pinned by this guard; update the header and this script together (#5920)\n' "$fleet"
     fail=1
   fi
 

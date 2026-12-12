@@ -4,6 +4,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -374,6 +375,12 @@ class AppRosterTests(unittest.TestCase):
             self.assertEqual(tracked_manifest_paths(root), [])
         env = run.call_args.kwargs["env"]
         self.assertFalse([key for key in env if key.startswith("GIT_")])
+        self.assertEqual(run.call_args.kwargs["timeout"], 60)
+        # Boundary (#24153): hung git fails closed as RosterError.
+        with patch("app_roster.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired("git", 60)):
+            with self.assertRaisesRegex(RosterError, "timed out"):
+                tracked_manifest_paths(root)
 
 
 if __name__ == "__main__":

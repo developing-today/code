@@ -17,6 +17,7 @@ Model : {
     borrower_input : Str,
     message : Str,
     ok : Bool,
+    preview : Bool,
 }
 
 App := {}.{
@@ -62,6 +63,7 @@ init = |_seed| {
     borrower_input: "",
     message: "Try checkout DRILL-01 BORROWER-ALICE, then return DRILL-01 BORROWER-ALICE.",
     ok: Bool.True,
+    preview: Bool.False,
 }
 
 active_for : Model, Str -> List(Loan)
@@ -150,7 +152,13 @@ apply_form_event = |model, doc| {
     values = json_value_or(doc, "values")
     equipment_code = json_str_or(values, "equipment", "")
     borrower_code = json_str_or(values, "borrower", "")
-    if action == "checkout" or kind == "checkout" {
+    if action == "glance" {
+        { ..model, preview: Bool.True }
+    } else if action == "desk" {
+        { ..model, preview: Bool.False }
+    } else if model.preview {
+        model
+    } else if action == "checkout" or kind == "checkout" {
         checkout_item(model, equipment_code, borrower_code)
     } else if action == "return" or kind == "return" {
         return_item(model, equipment_code, borrower_code)
@@ -170,7 +178,13 @@ update_line = |model, raw| {
     command = word_at(words, 0)
     equipment_code = word_at(words, 1)
     borrower_code = word_at(words, 2)
-    if command == "checkout" and List.len(words) == 3 {
+    if command == "glance" and List.len(words) == 1 {
+        { ..model, preview: Bool.True }
+    } else if command == "desk" and List.len(words) == 1 {
+        { ..model, preview: Bool.False }
+    } else if model.preview {
+        model
+    } else if command == "checkout" and List.len(words) == 3 {
         checkout_item(model, equipment_code, borrower_code)
     } else if command == "return" and List.len(words) == 3 {
         return_item(model, equipment_code, borrower_code)
@@ -183,7 +197,7 @@ update_line = |model, raw| {
     } else if command == "" {
         model
     } else {
-        { ..model, ok: Bool.False, message: "ERR usage: checkout <equipment-code> <borrower-code> | return <equipment-code> <borrower-code> | list | reset" }
+        { ..model, ok: Bool.False, message: "ERR usage: checkout <equipment-code> <borrower-code> | return <equipment-code> <borrower-code> | list | glance | reset" }
     }
 }
 
@@ -209,7 +223,13 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 layout : Model, U64, U64 -> Str
-layout = |model, _width, _height| {
+layout = |model, _width, _height| if model.preview {
+    heading = "Equipment availability"
+    body = List.concat([Ui.heading(1.U8, heading)], List.map(model.equipment, |item| Ui.text(glance_line(model, item))))
+    Ui.render_json(Ui.doc(heading, Ui.document([Ui.page(heading, body)]), [
+        Ui.action("desk", "desk", "Back to Lending Desk"),
+    ]))
+} else {
     equipment_rows = List.map(model.equipment, |item| Ui.text(availability_line(model, item)))
     lending_form = Ui.form("lending", [
         Ui.field("text", "Equipment code", "equipment", model.equipment_input),
@@ -224,14 +244,24 @@ layout = |model, _width, _height| {
     ], List.concat(equipment_rows, [lending_form, Ui.text(model.message)]))
     Ui.render_json(Ui.doc(title, Ui.document([Ui.page(title, body)]), [
         Ui.action("list", "list", "Refresh availability"),
+        Ui.action("glance", "glance", "Preview availability"),
         Ui.action("reset", "reset", "Reset sample loans"),
     ]))
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| {
+stdio_view = |model| if model.preview {
+    rows = List.map(model.equipment, |item| glance_line(model, item))
+    Line.format_lines(List.concat(["Equipment availability"], List.append(rows, "Type desk to return.")))
+} else {
     rows = List.map(model.equipment, |item| availability_line(model, item))
     Line.format_lines(List.concat([title], List.append(rows, model.message)))
+}
+
+glance_line : Model, Equipment -> Str
+glance_line = |model, item| {
+    status = if available(model, item.code) { "available" } else { "unavailable" }
+    "${item.code} · ${item.name} · ${status}"
 }
 
 availability_line : Model, Equipment -> Str
@@ -247,7 +277,23 @@ wants : Model -> Str
 wants = |_model| "{}"
 
 records : Model -> Str
-records = |model| match RocJson.encode(RocJson.Object([
+records = |model| if model.preview {
+    match RocJson.encode(RocJson.Object([
+        { key: "equipment", value: RocJson.Array(List.map(model.equipment, |item| RocJson.Object([
+            { key: "code", value: RocJson.String(item.code) },
+            { key: "name", value: RocJson.String(item.name) },
+            { key: "available", value: RocJson.Bool(available(model, item.code)) },
+        ]))) },
+    ])) {
+        Ok(text) => text
+        Err(_) => "{}"
+    }
+} else {
+    desk_records(model)
+}
+
+desk_records : Model -> Str
+desk_records = |model| match RocJson.encode(RocJson.Object([
     { key: "app_id", value: RocJson.String(app_id) },
     { key: "message", value: RocJson.String(model.message) },
     { key: "ok", value: RocJson.Bool(model.ok) },
@@ -321,4 +367,31 @@ expect {
     and available(unknown_borrower, "DRILL-01")
     and !wrong_return.ok
     and !available(wrong_return, "DRILL-01")
+}
+
+## Two distinct borrowers with identical availability produce identical preview
+## output. Neither presenter can mutate loans without leaving the preview.
+expect {
+    initial = init(0)
+    alice = update_line(initial, "checkout DRILL-01 BORROWER-ALICE")
+    bob = update_line(initial, "checkout DRILL-01 BORROWER-BOB")
+    a = update(alice, 1, form_event("glance", "", ""))
+    b = update_line(bob, "glance")
+    blocked = update(a, 1, form_event("return", "DRILL-01", "BORROWER-ALICE"))
+    blocked_again = update_line(blocked, "reset")
+    desk = update_line(blocked_again, "desk")
+    released = update_line(desk, "return DRILL-01 BORROWER-ALICE")
+    a.preview
+    and b.preview
+    and view(a) == view(b)
+    and stdio_view(a) == stdio_view(b)
+    and records(a) == records(b)
+    and Str.contains(view(a), "DRILL-01 · Cordless drill · unavailable")
+    and Str.contains(stdio_view(a), "DRILL-01 · Cordless drill · unavailable")
+    and !Str.contains(view(a), "Borrower code")
+    and !Str.contains(records(a), "borrower_code")
+    and !Str.contains(records(a), "message")
+    and !available(blocked_again, "DRILL-01")
+    and !desk.preview
+    and available(released, "DRILL-01")
 }

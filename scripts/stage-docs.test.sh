@@ -2,6 +2,14 @@
 # Contract tests for stage-docs.sh (#23809): empty/nonexistent/magic
 # PATH and help-junk are usage errors; normal dry-run still works.
 set -euo pipefail
+
+# Caller-set git redirection variables would retarget every fixture
+# git call below at the caller's repository instead of the hermetic
+# temp fixture (#24162, the #23879 pattern). Explicit redirected-env
+# cases set GIT_DIR inline for the subprocess under test, so this
+# top-level unset does not affect them.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CHECK="$SCRIPT_DIR/stage-docs.sh"
 TMP="$(mktemp -d)"

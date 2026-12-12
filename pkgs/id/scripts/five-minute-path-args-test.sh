@@ -6,7 +6,11 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "$0")" && pwd)/five-minute-path.sh"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || tmp=""
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "five-minute-path-args-test: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$tmp"' EXIT
 
 fail() {
@@ -111,5 +115,23 @@ if (cd "$tmp" && bash "$script" --id-bin "$tmp/bin/id-stub" --dir "$tmp/run-fail
 fi
 grep -q 'serve exited' "$tmp/serve-err" || fail "dying serve printed no serve failure"
 grep -q 'STUB-SERVE-FATAL-MARKER' "$tmp/serve-err" || fail "serve log was not echoed into the script output"
+
+# Empty mktemp output (#24252): a stub mktemp printing nothing
+# (exit 0) must fail closed naming mktemp, never deriving
+# root-anchored fixture paths from an empty tmp.
+empty_mktemp_bin="$tmp/empty-mktemp-bin"
+mkdir -p "$empty_mktemp_bin"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
+chmod +x "$empty_mktemp_bin/mktemp"
+if PATH="$empty_mktemp_bin:$PATH" bash "$(dirname "$script")/five-minute-path-args-test.sh" \
+  >"$tmp/empty-mktemp.out" 2>&1; then
+  echo "FAIL: empty mktemp output unexpectedly succeeded" >&2
+  exit 1
+fi
+if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
+  cat "$tmp/empty-mktemp.out" >&2
+  echo "FAIL: empty mktemp failure did not name mktemp" >&2
+  exit 1
+fi
 
 echo "five-minute-path-args tests passed"

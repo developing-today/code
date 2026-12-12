@@ -77,6 +77,47 @@ impl ExpandedWriters {
     }
 }
 
+/// A binary operation over two resolved writer-set expansions.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WriterSetOp {
+    /// Membership in either operand.
+    Union,
+    /// Membership in both operands.
+    Intersection,
+    /// Membership in the left operand but not the right.
+    Difference,
+}
+
+/// Evaluate an operation only over the caller-provided finite candidates.
+///
+/// Both expansions must be complete at their pinned references; a missing
+/// operand is not an empty set. Source exclusions are handled by each
+/// expansion, and the explicit outer exclusions apply to the result.
+/// This does not discover new authors, resolve references, build derivation
+/// paths, or grant access.
+#[must_use]
+pub fn evaluate_writer_set_candidates(
+    op: WriterSetOp,
+    left: &ExpandedWriters,
+    right: &ExpandedWriters,
+    candidates: &BTreeSet<AuthorKey>,
+    outer_exclusions: &BTreeSet<AuthorKey>,
+) -> BTreeSet<AuthorKey> {
+    candidates
+        .difference(outer_exclusions)
+        .filter(|&author| {
+            let a = left.contains(author);
+            let b = right.contains(author);
+            match op {
+                WriterSetOp::Union => a || b,
+                WriterSetOp::Intersection => a && b,
+                WriterSetOp::Difference => a && !b,
+            }
+        })
+        .copied()
+        .collect()
+}
+
 /// A projection or discovery input cannot be evaluated as specified.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProjectionError {
@@ -368,6 +409,52 @@ mod tests {
 
         assert!(expanded.is_public());
         assert!(!expanded.contains(&author(2)));
+    }
+
+    #[test]
+    fn resolved_writer_algebra_preserves_candidate_bounds_and_exclusions() {
+        let resolution = hash(12);
+        let group = hash(10);
+        let key = |n| Entry::Key { author: author(n), include_history: true };
+        let left = expand_set(
+            &set(vec![Entry::Public { include_history: true }], vec![key(2)]),
+            &[],
+            &resolution,
+            &[],
+            false,
+        )
+        .unwrap();
+        let group_members = GroupMembers::new(
+            group,
+            vec![],
+            resolution,
+            BTreeMap::from([(author(1), Role::Write), (author(2), Role::Write),
+                (author(3), Role::Write), (author(9), Role::Write)]),
+        );
+        let right = expand_set(
+            &set(vec![Entry::Group {
+                id: group,
+                role_min: Role::Write,
+                include_history: true,
+            }], vec![key(3)]),
+            &[],
+            &resolution,
+            &[group_members],
+            false,
+        )
+        .unwrap();
+        let candidates = BTreeSet::from([author(1), author(2), author(3), author(4)]);
+        let outer = BTreeSet::from([author(4)]);
+        for (op, expected) in [
+            (WriterSetOp::Union, BTreeSet::from([author(1), author(2), author(3)])),
+            (WriterSetOp::Intersection, BTreeSet::from([author(1)])),
+            (WriterSetOp::Difference, BTreeSet::from([author(3)])),
+        ] {
+            assert_eq!(evaluate_writer_set_candidates(op, &left, &right, &candidates, &outer), expected);
+        }
+        assert!(evaluate_writer_set_candidates(
+            WriterSetOp::Union, &left, &right, &BTreeSet::new(), &outer
+        ).is_empty());
     }
 
     #[test]
