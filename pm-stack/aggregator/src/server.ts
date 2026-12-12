@@ -1059,8 +1059,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     const usage = await source.usage().catch(() => emptyUsageView());
     const svc = usage.services.find((s) => s.id === serviceMatch[1]);
     if (svc) return html(renderServiceDetail(svc, usage.history[svc.id] ?? [], prov(), provDetail()));
+    // #23518: render through the page layout (stylesheet/nav) like a
+    // known service page, not as a bare fragment (cf. #23455).
     return html(
-      `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+        prov(),
+        "/quota",
+      ),
       404,
     );
   }
@@ -2098,8 +2105,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #4969 (Codex on PR #5283): an unresolved /api/item/<id>.json id
     // gets the structured JSON 404, not the HTML page response.
     if (itemJsonMatch) return notFoundResponse(path);
+    // #23518: same layout treatment as the unknown-project 404
+    // (#23455); the JSON twin above stays structured.
     return html(
-      `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+        prov(),
+        "/board",
+      ),
       404,
     );
   }
