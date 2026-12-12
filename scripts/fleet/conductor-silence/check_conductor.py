@@ -62,6 +62,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import math
 import os
 import re
 import subprocess
@@ -518,23 +519,56 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixture", help="offline fixture JSON (see module docstring)")
     args = parser.parse_args(argv)
 
-    now = parse_ts(args.now) if args.now else datetime.now(timezone.utc)
+    # Argument contract (#3352/#23851): nan/inf thresholds make
+    # `age > threshold` always false and emit invalid JSON; empty
+    # explicit values must not silently select another source.
+    if not math.isfinite(args.threshold_hours) or args.threshold_hours <= 0:
+        parser.error("--threshold-hours must be a finite number > 0")
+    for flag, value in (
+        ("--door-url", args.door_url),
+        ("--token-file", args.token_file),
+        ("--log-file", args.log_file),
+        ("--fixture", args.fixture),
+    ):
+        if value is not None and not value.strip():
+            parser.error(f"{flag} must not be empty")
+    if args.now is not None:
+        try:
+            now = parse_ts(args.now)
+        except ValueError:
+            parser.error(f"--now must be ISO8601, got {args.now!r}")
+    else:
+        now = datetime.now(timezone.utc)
 
     fixture = None
-    if args.fixture:
-        with open(args.fixture) as fh:
-            fixture = json.load(fh)
+    if args.fixture is not None:
+        try:
+            with open(args.fixture) as fh:
+                fixture = json.load(fh)
+        except (OSError, ValueError) as err:
+            parser.error(f"--fixture is not readable JSON: {err}")
+        if not isinstance(fixture, dict):
+            parser.error("--fixture must be a JSON object")
 
     evaluation = None
     tracking = None
     dispatch = unavailable_dispatch_evidence("no dispatch evidence has been read yet")
     if fixture is not None:
         source = {"kind": "fixture"}
-        if "door_cycles" in fixture:
-            cycles = cycles_from_door_rows(fixture["door_cycles"])
-            dispatch = dispatch_evidence(fixture["door_cycles"], now)
-        else:
-            cycles = [parse_ts(c) for c in fixture.get("cycles", [])]
+        try:
+            if "door_cycles" in fixture:
+                cycles = cycles_from_door_rows(fixture["door_cycles"])
+                dispatch = dispatch_evidence(fixture["door_cycles"], now)
+            else:
+                raw_cycles = fixture.get("cycles", [])
+                if not isinstance(raw_cycles, list) or not all(
+                    isinstance(c, str) for c in raw_cycles
+                ):
+                    parser.error("--fixture cycles must be a list of ISO8601 strings")
+                cycles = [parse_ts(c) for c in raw_cycles]
+        except ValueError as err:
+            parser.error(f"--fixture is malformed: {err}")
+        if "door_cycles" not in fixture:
             dispatch = unavailable_dispatch_evidence(
                 "fixture carries legacy cycle timestamps, not dispatch counts"
             )
@@ -604,6 +638,7 @@ def main(argv: list[str] | None = None) -> int:
                 "apply_errors": apply_errors,
             },
             indent=2,
+            allow_nan=False,
         )
     )
     # Silence is a finding, not a failure: a completed pass exits 0

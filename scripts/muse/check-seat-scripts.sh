@@ -170,7 +170,9 @@ EOF
     _proxy_env_drift_cleanup
     return 1
   fi
-  if ! grep -Fq 'if [ ! -S "$SB_SOCK" ] || ! pgrep -f' "$TRACKED_DIR/init-ensure.sh" ||
+  if ! grep -Fq 'if [ -n "$SB_PID" ] && [ -S "$SB_SOCK" ] &&' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq 'curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq '"serving":true' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq '"$FLEET_BIN_OK" serve secrets-broker' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq 'SB_HEALTHY_PID="$SB_PID"' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq 'run_laptop_channel_heal "$LAPTOP_CHANNEL_HEAL" "$SB_HEALTHY_PID"' "$TRACKED_DIR/init-ensure.sh"; then
