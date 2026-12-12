@@ -267,6 +267,47 @@ class RecordWorkerDeployTest(unittest.TestCase):
         self.assertEqual(git(clone, "rev-parse", "HEAD").stdout.strip(), head_before)
         self.assertEqual(git(clone, "status", "--porcelain").stdout, "")
 
+    def test_misshapen_env_rejected_before_any_mutation(self):
+        """Explicitly-empty env, a FIFO/missing WORKERS_JSON, and
+        out-of-range attempt/retry counts are usage errors (exit 2)
+        before any git or file mutation — never a silent default, a
+        hang, a traceback, or a misleading FAILED-after-attempts."""
+        clone = self.clone("misshapen-env")
+        head_before = git(clone, "rev-parse", "HEAD").stdout.strip()
+        fifo = clone / "workers.fifo"
+        os.mkfifo(fifo)
+        cases = [
+            {"WORKFLOW": ""},
+            {"WORKERS_JSON": ""},
+            {"REMOTE": ""},
+            {"TARGET_BRANCH": ""},
+            {"MAX_ATTEMPTS": ""},
+            {"RETRY_BASE_SECONDS": ""},
+            {"MAX_ATTEMPTS": "9" * 26},
+            {"MAX_ATTEMPTS": "0"},
+            {"RETRY_BASE_SECONDS": "9" * 23},
+            {"WORKERS_JSON": str(fifo)},
+            {"WORKERS_JSON": "no-such-workers.json"},
+        ]
+        for extra in cases:
+            result = self.run_script(
+                clone, "github-ci", "e" * 40, extra_env=extra
+            )
+            self.assertEqual(result.returncode, 2, f"{extra}: {result.stderr}")
+            self.assertNotIn("Traceback", result.stderr, extra)
+        self.assertEqual(git(clone, "rev-parse", "HEAD").stdout.strip(), head_before)
+        self.assertEqual(
+            git(clone, "diff", "--quiet", check=False).returncode, 0
+        )
+
+    def test_malformed_workers_json_is_named_error_not_traceback(self):
+        clone = self.clone("malformed-workers")
+        (clone / REL_WORKERS_JSON).write_text("{not json\n")
+        result = self.run_script(clone, "github-ci", "e" * 40)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("cannot parse", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

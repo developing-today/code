@@ -24,12 +24,33 @@
 # Usage: check-fleet-static-release.sh [ROOT]   (default: repo root)
 set -euo pipefail
 
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any file is read. An explicitly empty or
+# option-like ROOT is unaccounted for, not a request for the
+# default root: silently substituting the script's own tree would
+# certify a tree the caller never named.
+usage_error() {
+  echo "Usage: check-fleet-static-release.sh [ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+  usage_error
+fi
+
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 WF="$ROOT/.github/workflows/fleet-static-release.yml"
 REGISTRY="$ROOT/.github/test-suite-registry.json"
 SCHEDULES="$ROOT/doc/fleet-schedule-registry.md"
 KEEPER="$ROOT/scripts/muse/fleet-binary-keeper.sh"
 PUBLISHER="$ROOT/scripts/muse/publish-fleet.sh"
+
+if [ ! -d "$ROOT" ]; then
+  echo "check-fleet-static-release: ROOT is not a directory: $ROOT" >&2
+  exit 2
+fi
 
 fail=0
 err() {

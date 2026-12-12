@@ -21,6 +21,16 @@ QUEUED_JSON=""
 INPROGRESS_JSON=""
 NOW=""
 REPO=""
+SEEN_QUEUED_JSON=0
+SEEN_INPROGRESS_JSON=0
+SEEN_NOW=0
+SEEN_REPO=0
+
+duplicate_option() {
+  echo "ci-queue-snapshot: $1 may only be specified once" >&2
+  usage
+  exit 2
+}
 
 usage() {
   echo "Usage: ci-queue-snapshot.sh [--queued-json FILE] [--in-progress-json FILE] [--now ISO-8601] [--repo OWNER/REPO]" >&2
@@ -35,6 +45,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_QUEUED_JSON -eq 0 ]] || duplicate_option --queued-json
+    SEEN_QUEUED_JSON=1
     QUEUED_JSON="${1#*=}"
     shift
     ;;
@@ -44,6 +56,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_QUEUED_JSON -eq 0 ]] || duplicate_option --queued-json
+    SEEN_QUEUED_JSON=1
     QUEUED_JSON="$2"
     shift 2
     ;;
@@ -53,6 +67,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_INPROGRESS_JSON -eq 0 ]] || duplicate_option --in-progress-json
+    SEEN_INPROGRESS_JSON=1
     INPROGRESS_JSON="${1#*=}"
     shift
     ;;
@@ -62,6 +78,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_INPROGRESS_JSON -eq 0 ]] || duplicate_option --in-progress-json
+    SEEN_INPROGRESS_JSON=1
     INPROGRESS_JSON="$2"
     shift 2
     ;;
@@ -71,6 +89,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_NOW -eq 0 ]] || duplicate_option --now
+    SEEN_NOW=1
     NOW="${1#*=}"
     shift
     ;;
@@ -80,6 +100,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_NOW -eq 0 ]] || duplicate_option --now
+    SEEN_NOW=1
     NOW="$2"
     shift 2
     ;;
@@ -89,6 +111,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_REPO -eq 0 ]] || duplicate_option --repo
+    SEEN_REPO=1
     REPO="${1#*=}"
     shift
     ;;
@@ -98,6 +122,8 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 2
     }
+    [[ $SEEN_REPO -eq 0 ]] || duplicate_option --repo
+    SEEN_REPO=1
     REPO="$2"
     shift 2
     ;;
@@ -127,7 +153,10 @@ trap 'rm -rf "$TMP"' EXIT
 if [[ -z $NOW ]]; then
   NOW="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 fi
-now_epoch="$(date -u -d "$NOW" +%s)"
+now_epoch="$(date -u -d "$NOW" +%s 2>/dev/null)" || {
+  echo "ci-queue-snapshot: invalid --now value: $NOW" >&2
+  exit 2
+}
 
 if [[ -n $QUEUED_JSON ]]; then
   [[ -f $QUEUED_JSON ]] || {
@@ -152,6 +181,24 @@ else
   gh api "repos/$REPO/actions/runs?status=in_progress&per_page=100" --paginate \
     --jq '{total_count: ([.workflow_runs] | length), workflow_runs: ([.workflow_runs] | add // [])}' >"$TMP/in_progress.json"
 fi
+
+# Validate both inputs before summarizing: a misshapen document is a
+# named input error, never a raw jq/date failure or a vacuous summary.
+for snapshot in queued in_progress; do
+  if ! jq -e 'type == "object" and (.workflow_runs | type == "array")
+      and all(.workflow_runs[]; type == "object"
+        and (.created_at | type == "string"))' \
+      "$TMP/$snapshot.json" >/dev/null 2>&1; then
+    echo "ci-queue-snapshot: $snapshot input is not an object with a workflow_runs array of runs with created_at" >&2
+    exit 1
+  fi
+  while IFS= read -r created; do
+    date -u -d "$created" +%s >/dev/null 2>&1 || {
+      echo "ci-queue-snapshot: invalid created_at in $snapshot input: $created" >&2
+      exit 1
+    }
+  done < <(jq -r '.workflow_runs[].created_at' "$TMP/$snapshot.json")
+done
 
 # Totals come from the run arrays (paginate-safe), not the page's total_count.
 queued_total="$(jq -r '.workflow_runs | length' "$TMP/queued.json")"

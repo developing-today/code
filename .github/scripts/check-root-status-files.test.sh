@@ -95,6 +95,45 @@ else
   echo "ok: an extra argument is a usage error (exit 2, usage printed)"
 fi
 
+# An explicitly empty or option-like ROOT is a usage error, not a
+# silent request to certify the default repo root (#23670).
+for bad_arg in "" "--help"; do
+  rc=0
+  out=$(bash "$CHECK" "$bad_arg" 2>&1) || rc=$?
+  if [ "$rc" -ne 2 ]; then
+    note_fail "ROOT argument '$bad_arg' should exit 2 (usage error), got $rc"
+  elif ! printf '%s' "$out" | grep -qF 'Usage:'; then
+    note_fail "ROOT argument '$bad_arg' failure should print the usage message"
+    printf '%s\n' "$out" | sed 's/^/       /'
+  else
+    echo "ok: ROOT argument '$bad_arg' is a usage error (exit 2, usage printed)"
+  fi
+done
+
+# An unreadable root must fail closed, not pass with zero files
+# checked when find's failure is hidden (#23670). Root reads through
+# mode 000, so this case only bites for a non-root test runner.
+if [ "$(id -u)" -ne 0 ]; then
+  NOREAD="$TMP/noread"
+  mkdir -p "$NOREAD"
+  : >"$NOREAD/TASK_COMPLETE.md"
+  chmod 000 "$NOREAD"
+  if bash "$CHECK" "$NOREAD" >/dev/null 2>&1; then
+    note_fail "an unreadable root should fail, not pass vacuously"
+  else
+    echo "ok: an unreadable root fails closed"
+  fi
+  chmod 755 "$NOREAD"
+fi
+
+# Vacuous pass (#23747): an existing but empty root must fail.
+mkdir -p "$TMP/empty-root"
+if bash "$CHECK" "$TMP/empty-root" >/dev/null 2>&1; then
+  note_fail "an empty root should fail, not pass vacuously"
+else
+  echo "ok: an empty root fails closed"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-root-status-files.test: $failures failure(s)"
   exit 1

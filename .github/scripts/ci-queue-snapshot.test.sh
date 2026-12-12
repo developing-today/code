@@ -56,4 +56,41 @@ fi
 grep -q "stray" "$TMP/err2"
 echo "pass: stray positional rejected"
 
+# Duplicate options are usage errors, never a silent overwrite of the
+# earlier snapshot; misshapen JSON is a named input error (exit 1),
+# never a raw jq/date failure.
+expect_reject() {
+  local name="$1" want_rc="$2" needle="$3"
+  shift 3
+  local rc=0
+  bash "$SCRIPT" "$@" >"$TMP/$name.out" 2>"$TMP/$name.err" || rc=$?
+  if [[ $rc -ne $want_rc ]] || ! grep -q "$needle" "$TMP/$name.err"; then
+    echo "FAIL: $name expected exit $want_rc naming '$needle', got $rc" >&2
+    cat "$TMP/$name.out" "$TMP/$name.err" >&2
+    exit 1
+  fi
+  echo "pass: $name rejected"
+}
+expect_reject duplicate-queued 2 "may only be specified once" \
+  --queued-json "$TMP/missing.json" --queued-json "$TMP/queued.json" \
+  --in-progress-json "$TMP/in_progress.json"
+expect_reject duplicate-now 2 "may only be specified once" \
+  --queued-json "$TMP/queued.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z" --now=2026-11-23T04:35:00Z
+printf '%s' '{"total_count": 5}' >"$TMP/no-runs.json"
+expect_reject missing-workflow-runs 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/no-runs.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' 'null' >"$TMP/null.json"
+expect_reject null-document 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/queued.json" --in-progress-json "$TMP/null.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":1,"event":"push","created_at":"bad"}]}' >"$TMP/bad-created.json"
+expect_reject malformed-created-at 1 "invalid created_at" \
+  --queued-json "$TMP/bad-created.json" --in-progress-json "$TMP/in_progress.json" \
+  --now "2026-11-23T04:35:00Z"
+expect_reject malformed-now 2 "invalid --now value" \
+  --queued-json "$TMP/queued.json" --in-progress-json "$TMP/in_progress.json" \
+  --now garbage
+
 echo 'PASS ci-queue-snapshot fixtures'

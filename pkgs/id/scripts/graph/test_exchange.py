@@ -203,6 +203,41 @@ class ExchangeTest(unittest.TestCase):
         self.assertTrue((self.root / "path-bucket").is_dir())
         self.assertIsNotNone(bucket)
 
+    def test_open_bucket_rejects_file_fifo_and_dangling_symlink_locations(self):
+        # Filesystem-shape locations fail closed with ValueError, never
+        # a raw FileExistsError/NotADirectoryError from mkdir.
+        import os
+        plain = self.root / "plain-file"
+        plain.write_bytes(b"x")
+        fifo = self.root / "fifo"
+        os.mkfifo(fifo)
+        dangling = self.root / "dangling"
+        dangling.symlink_to(self.root / "missing-target")
+        link_to_file = self.root / "link-to-file"
+        link_to_file.symlink_to(plain)
+        for bad in [plain, fifo, dangling, link_to_file,
+                    plain / "child", plain / "a" / "b"]:
+            with self.subTest(location=str(bad)), \
+                    self.assertRaisesRegex(ValueError, "private bucket"):
+                open_bucket(bad)
+        # Legitimate locations still open: fresh nested and existing.
+        nested = open_bucket(self.root / "fresh" / "nested")
+        self.assertTrue((self.root / "fresh" / "nested").is_dir())
+        self.assertIsNotNone(nested)
+        self.assertIsNotNone(open_bucket(self.location))
+
+
+    def test_open_bucket_rejects_surrogate_and_overlong_inputs(self):
+        # Boundary: no UnicodeEncodeError/OSError leaks from mkdir,
+        # and no surrogate/unbounded endpoint reaches the S3 client.
+        for bad in ["\ud800bucket", "x" * 4097]:
+            with self.assertRaises(ValueError) as caught:
+                open_bucket(bad)
+            self.assertIs(type(caught.exception), ValueError)
+        for bad_endpoint in ["https://\ud800.example",
+                             "https://example.com/" + "a" * 2048]:
+            with self.assertRaises(ValueError):
+                open_bucket("s3://example", bad_endpoint)
 
 if __name__ == "__main__":
     unittest.main()

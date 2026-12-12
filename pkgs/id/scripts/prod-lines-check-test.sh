@@ -125,6 +125,16 @@ check_pass 2500 'grandfather at allowance passes'
 printf 'one more line\n' >>"$tmp/crates/id-directory/src/directory.rs"
 check_fail 2500 'grandfather growth fails' 'grandfathered file grew: 2611 production lines (allowance 2610'
 
+# A malformed limit must be refused, not silently disable the guard:
+# a non-integer limit makes the -gt comparison error, which the elif
+# treats as false, so every file used to pass (#23642).
+reset_tree
+write_small src
+check_pass 003 'leading-zero limit is decimal'
+for bad_limit in abc 10x -1 0 99999999999999999999999; do
+  check_fail "$bad_limit" "malformed limit refused: $bad_limit" 'PROD_LINES_LIMIT must be a positive integer'
+done
+
 # Empty scan is a broken scan, not a pass.
 reset_tree
 mkdir -p "$tmp/empty"

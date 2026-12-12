@@ -1,12 +1,18 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
-const id = new URL(location.href).searchParams.get("app");
+// Only the offline build embeds this constant. Its modules are the same
+// nine repository-built files shipped in the player, with no user content.
+const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
+const selected = location.hash.slice(1);
+const id = edition ? (midway.has(selected) ? selected : "switchback") :
+  new URL(location.href).searchParams.get("app");
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
 function appLink(appId) {
@@ -15,7 +21,8 @@ function appLink(appId) {
   return url.href;
 }
 const surface = $("surface");
-const pad = commandPad(id);
+const game = midway.get(id);
+const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta;
 let player = 1;
@@ -120,7 +127,10 @@ function input(text) {
   if (typeof text !== "string") return;
   update(()=>{
     join();
-    if (pad) {
+    if (game) {
+      const key = gameKey(text);
+      if (key) app.update(player,key);
+    } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
     } else app.update(player,text);
     if (id === "launchpad" && text === "launch") {
@@ -322,6 +332,20 @@ function paint(preserve = false) {
   if (kind === "screen" || kind === "text") {
     const columns = parsed.width || Math.max(1,...parsed.text.split("\n").slice(0,500).map(x=>x.length));
     surface.style.setProperty("--columns",String(columns));
+    if (game) {
+      highlightBoard(surface,id);
+      // Actual monospace advances vary by OS, fallback font and zoom.
+      // Fit the unwrapped grid to the content box, including on resize.
+      const pre = surface.querySelector(".plain-pre");
+      if (pre) {
+        const available = pre.parentElement.clientWidth - 2;
+        const width = pre.getBoundingClientRect().width;
+        if (width > available && available > 0) {
+          const size = parseFloat(getComputedStyle(pre).fontSize);
+          pre.style.fontSize = Math.floor(100 * size * available / width) / 100 + "px";
+        }
+      }
+    }
   }
   // Composition slots may navigate to another bundled app. Never fetch
   // a guest-supplied module URL or grant it additional capabilities.
@@ -339,18 +363,64 @@ function paint(preserve = false) {
   return kind;
 }
 
+function gameShelf() {
+  const picker = $("games");
+  for (const [key,entry] of midway) picker.add(new Option(entry.name,key));
+  picker.value = id;
+  picker.onchange = ()=>{
+    if (edition) location.hash = picker.value;
+    else location.assign(appLink(picker.value));
+  };
+  $("offline").hidden = Boolean(edition);
+  $("midway").hidden = false;
+  // A browser may deny storage in an embedded or file:// context. Keep
+  // one in-memory checkpoint usable even in that case.
+  const slot = "id-midway/v1/"+id;
+  let checkpoint;
+  try { checkpoint = localStorage.getItem(slot); } catch {}
+  const load = $("resume");
+  load.disabled = !checkpoint || checkpoint.length > 2048;
+  $("save").onclick = ()=>{
+    checkpoint = app.snapshot();
+    load.disabled = false;
+    try {
+      localStorage.setItem(slot,checkpoint);
+      $("status").textContent = "Checkpoint saved in this browser.";
+    } catch {
+      $("status").textContent = "Checkpoint available until you leave this page.";
+    }
+    surface.focus({preventScroll:true});
+  };
+  load.onclick = ()=>{
+    update(()=>{
+      app.restore(checkpoint);
+      paused = parseTickIntervals(app.wants()).length > 0;
+      $("status").textContent = paused ? "Loaded · Resume when ready." : "Checkpoint loaded.";
+    });
+    surface.focus({preventScroll:true});
+  };
+}
+
 async function start() {
   if (!knownId(id)) throw new Error("Choose an app in Launchpad.");
-  const response = await fetch("./catalog.json");
-  if (!response.ok) throw new Error("Could not read the bundled catalog.");
-  catalog = (await response.json()).filter(entry=>knownId(entry.id));
+  if (edition) {
+    catalog = edition.catalog;
+    window.addEventListener("hashchange",()=>location.reload());
+  } else {
+    const response = await fetch("./catalog.json");
+    if (!response.ok) throw new Error("Could not read the bundled catalog.");
+    catalog = (await response.json()).filter(entry=>knownId(entry.id));
+  }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
   const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
-  app = await WebWasmApp.load("./apps/"+id+"-web.wasm",BigInt(Date.now()));
+  const seed = BigInt(Date.now());
+  app = edition
+    ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
+    : await WebWasmApp.load("./apps/"+id+"-web.wasm",seed);
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
     $("keys").className = "keypad";
@@ -364,6 +434,11 @@ async function start() {
     $("seats").hidden = false;
     for (let i=1;i<=4;i++) $("seat").add(new Option("P"+i,i));
     join();
+  }
+  if (game) {
+    document.body.dataset.midway = id;
+    watchControllers(surface,id,input);
+    gameShelf();
   }
   const kind = paint();
   controls(kind);
@@ -387,6 +462,7 @@ $("pause").onclick = () => { paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
+  if (game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();

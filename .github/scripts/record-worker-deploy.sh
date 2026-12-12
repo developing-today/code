@@ -50,12 +50,21 @@ fi
 
 WORKER="${WORKER:-}"
 DEPLOYED_COMMIT="${DEPLOYED_COMMIT:-}"
-WORKFLOW="${WORKFLOW:-cf-worker-versions-release.yml}"
-WORKERS_JSON="${WORKERS_JSON:-pm-stack/platform/workers.json}"
-REMOTE="${REMOTE:-origin}"
-TARGET_BRANCH="${TARGET_BRANCH:-main}"
-MAX_ATTEMPTS="${MAX_ATTEMPTS:-8}"
-RETRY_BASE_SECONDS="${RETRY_BASE_SECONDS:-2}"
+# Defaults apply only when unset: an explicitly empty value is a
+# configuration error, never a silent default.
+WORKFLOW="${WORKFLOW-cf-worker-versions-release.yml}"
+WORKERS_JSON="${WORKERS_JSON-pm-stack/platform/workers.json}"
+REMOTE="${REMOTE-origin}"
+TARGET_BRANCH="${TARGET_BRANCH-main}"
+MAX_ATTEMPTS="${MAX_ATTEMPTS-8}"
+RETRY_BASE_SECONDS="${RETRY_BASE_SECONDS-2}"
+for env_name in WORKFLOW WORKERS_JSON REMOTE TARGET_BRANCH MAX_ATTEMPTS RETRY_BASE_SECONDS; do
+  if [ -z "${!env_name}" ]; then
+    echo "record-worker-deploy: $env_name must not be empty" >&2
+    usage
+    exit 2
+  fi
+done
 
 if [ -z "$WORKER" ]; then
   echo "record-worker-deploy: WORKER is required" >&2
@@ -72,13 +81,20 @@ if ! [[ $WORKFLOW =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$ ]]; then
   usage
   exit 2
 fi
-if ! [[ $MAX_ATTEMPTS =~ ^[0-9]+$ ]] || [ "$MAX_ATTEMPTS" -lt 1 ]; then
-  echo "record-worker-deploy: MAX_ATTEMPTS must be an integer >= 1 (got '${MAX_ATTEMPTS}')" >&2
+if ! [[ $MAX_ATTEMPTS =~ ^[0-9]{1,3}$ ]] || [ "$((10#$MAX_ATTEMPTS))" -lt 1 ]; then
+  echo "record-worker-deploy: MAX_ATTEMPTS must be an integer between 1 and 999 (got '${MAX_ATTEMPTS}')" >&2
   usage
   exit 2
 fi
-if ! [[ $RETRY_BASE_SECONDS =~ ^[0-9]+$ ]]; then
-  echo "record-worker-deploy: RETRY_BASE_SECONDS must be an integer >= 0 (got '${RETRY_BASE_SECONDS}')" >&2
+MAX_ATTEMPTS="$((10#$MAX_ATTEMPTS))"
+if ! [[ $RETRY_BASE_SECONDS =~ ^[0-9]{1,4}$ ]]; then
+  echo "record-worker-deploy: RETRY_BASE_SECONDS must be an integer between 0 and 9999 (got '${RETRY_BASE_SECONDS}')" >&2
+  usage
+  exit 2
+fi
+RETRY_BASE_SECONDS="$((10#$RETRY_BASE_SECONDS))"
+if [ ! -f "$WORKERS_JSON" ] || [ ! -r "$WORKERS_JSON" ]; then
+  echo "record-worker-deploy: WORKERS_JSON is not a readable regular file: $WORKERS_JSON" >&2
   usage
   exit 2
 fi
@@ -89,12 +105,19 @@ fi
 write_record() {
   WORKER="$WORKER" DEPLOYED_COMMIT="$DEPLOYED_COMMIT" WORKFLOW="$WORKFLOW" WORKERS_JSON="$WORKERS_JSON" \
     python3 - <<'PY'
-import json, os
+import json, os, sys
 path = os.environ["WORKERS_JSON"]
-with open(path) as fh:
-    data = json.load(fh)
-for entry in data["workers"]:
-    if entry["name"] == os.environ["WORKER"]:
+try:
+    with open(path) as fh:
+        data = json.load(fh)
+    workers = data["workers"]
+    if not isinstance(workers, list):
+        raise ValueError("workers is not a list")
+except Exception as exc:
+    print(f"record-worker-deploy: cannot parse {path}: {exc}", file=sys.stderr)
+    sys.exit(1)
+for entry in workers:
+    if isinstance(entry, dict) and entry.get("name") == os.environ["WORKER"]:
         entry["deploy"] = "actions"
         entry["workflow"] = os.environ["WORKFLOW"]
         entry["lastDeployedCommit"] = os.environ["DEPLOYED_COMMIT"]

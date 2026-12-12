@@ -70,12 +70,23 @@ for d in tests/*/; do
     targets+=("$(basename "$d")")
   fi
 done
+if ((${#targets[@]} == 0)); then
+  # An empty target set (no tests/*.rs under the caller's CWD) must
+  # refuse before cargo, like an empty selection below. Sorting via
+  # printf would otherwise turn the empty array into one empty-string
+  # target and invoke cargo with a bogus empty --test argument.
+  printf '%s: no test targets found under tests/ (shard %s/%s)\n' \
+    "$(basename "$0")" "${shard}" "${count}" >&2
+  exit 1
+fi
 mapfile -t targets < <(printf '%s\n' "${targets[@]}" | sort)
 
 args=()
 for i in "${!targets[@]}"; do
   if [ $((i % count)) -eq "$shard" ]; then
-    args+=(--test "${targets[$i]}")
+    # --test=<name> form: a dash-prefixed target file (tests/-foo.rs)
+    # must reach cargo as a target name, not be parsed as a flag.
+    args+=("--test=${targets[$i]}")
   fi
 done
 

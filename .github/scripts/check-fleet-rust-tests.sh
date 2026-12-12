@@ -18,6 +18,10 @@
 # Usage: check-fleet-rust-tests.sh [ROOT]   (default: repo root)
 set -euo pipefail
 
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; }; then
+  echo "usage: check-fleet-rust-tests.sh [ROOT]" >&2
+  exit 2
+fi
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 WF="$ROOT/.github/workflows/fleet-rust-tests.yml"
 POLICY="$ROOT/.github/ci-policy.md"

@@ -75,6 +75,19 @@
 # its row here on purpose.
 set -euo pipefail
 
+# Usage: check-proxy-port-fallbacks.sh (no arguments). Anything else is
+# a usage error before any file read (operator-script argument
+# contract, #3352).
+usage() {
+  printf 'usage: %s\n' "$(basename "$0")" >&2
+}
+
+if [[ $# -ne 0 ]]; then
+  printf '%s: unexpected argument: %s\n' "$(basename "$0")" "$1" >&2
+  usage
+  exit 2
+fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 nix_file="$repo_root/home/common/default.nix"
 config_file="$repo_root/.opencode/opencode.jsonc"
@@ -83,9 +96,26 @@ config_file="$repo_root/.opencode/opencode.jsonc"
 proxies=(
 )
 
+# The guard certifies agreement between these files; if either is
+# missing or misshapen (directory, FIFO, unreadable shape) there is
+# nothing to certify and grep's exit 2 must not read as "no match"
+# (#23690).
+for guarded in "$nix_file" "$config_file"; do
+  if [[ ! -f $guarded ]]; then
+    echo "::error::guarded file is missing or not a regular file: $guarded"
+    exit 1
+  fi
+done
+
 failed=0
 for entry in "${proxies[@]}"; do
   IFS='|' read -r var let_name script has_config <<<"$entry"
+
+  if [[ ! -f $repo_root/$script ]]; then
+    echo "::error::$script is missing or not a regular file."
+    failed=1
+    continue
+  fi
 
   let_port="$(grep -E "^[[:space:]]*${let_name} = [0-9]+;" "$nix_file" | grep -oE '[0-9]+' | head -1 || true)"
   if [[ -z $let_port ]]; then
@@ -112,8 +142,16 @@ for entry in "${proxies[@]}"; do
   fi
 done
 
-if grep -qE '127\.0\.0\.1:187(4[0-9]|5[01])' "$config_file"; then
+# The same hardcoded port in localhost or IPv6-loopback spelling drifts
+# just as silently; a longer port that merely starts with a guarded one
+# (187440) is a different port and must not match.
+literal_status=0
+grep -qE '(127\.0\.0\.1|localhost|\[::1\]):187(4[0-9]|5[01])([^0-9]|$)' "$config_file" || literal_status=$?
+if [[ $literal_status -eq 0 ]]; then
   echo "::error::.opencode/opencode.jsonc hardcodes a literal proxy port — use {env:<VAR>:-<port>} so the copies cannot drift (#435)."
+  failed=1
+elif [[ $literal_status -ne 1 ]]; then
+  echo "::error::could not scan .opencode/opencode.jsonc for literal proxy ports (grep exit $literal_status)."
   failed=1
 fi
 

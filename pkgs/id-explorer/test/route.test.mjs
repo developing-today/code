@@ -73,3 +73,10 @@ test("oracle: store links retain the alias and embedded apps are restricted to t
     assert.match(csp,path === "/try/store/" ? /frame-ancestors 'none'/ : /frame-ancestors 'self'/);
   }
 });
+
+test("oracle: Midway is a downloadable HTML file, never a same-origin executable",async()=>{
+  const res = await starterResponse(new Request("https://example.org/try/midway.download"),
+    {fetch:()=>new Response("arcade")});
+  assert.equal(res.headers.get("content-disposition"), 'attachment; filename="ID-Midway.html"');
+  assert.equal(res.headers.get("content-type"),"application/octet-stream");
+});

@@ -77,8 +77,31 @@
 # Usage: check-openclaw-unit-wants.sh [repo-root]
 set -euo pipefail
 
+# Strict argument contract (#3352, #23698): zero arguments checks this
+# script's tree; one non-empty argument names the tree to check. An
+# empty root must not silently retarget the guard at its own tree, and
+# extra arguments must not be ignored.
+usage() {
+  printf 'usage: %s [repo-root]\n' "$(basename "$0")" >&2
+}
+
+if [[ $# -gt 1 ]]; then
+  printf '%s: unexpected argument: %s\n' "$(basename "$0")" "$2" >&2
+  usage
+  exit 2
+fi
+if [[ $# -eq 1 && -z $1 ]]; then
+  printf '%s: repo-root must not be empty\n' "$(basename "$0")" >&2
+  usage
+  exit 2
+fi
 repo_root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 repo_root="${repo_root%/}"
+if [[ ! -d $repo_root ]]; then
+  printf '%s: repo-root is not a directory: %s\n' "$(basename "$0")" "$repo_root" >&2
+  usage
+  exit 2
+fi
 common_nix="$repo_root/home/common/default.nix"
 
 # consumer | allowed proxy Wants (space-separated)

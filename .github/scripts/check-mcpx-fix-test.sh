@@ -42,23 +42,49 @@ TITLE=""
 BODY_FILE=""
 FILES_FILE=""
 LINKED_BUG="false"
+SEEN_TITLE=0
+SEEN_BODY_FILE=0
+SEEN_FILES_FILE=0
+SEEN_LINKED_BUG=0
+
+# Argument contract (#3352, #23736): every flag takes exactly one
+# value, no flag repeats, and --linked-bug is exactly true/false.
+# Anything else is a usage error (exit 2) before any file is read:
+# a duplicate --files-file silently overwriting the first, or a
+# --linked-bug spelling other than "true" silently reading as
+# false, would pass a fix PR this guard exists to stop.
+usage_error() {
+  echo "::error::check-mcpx-fix-test: usage error: $1" >&2
+  echo "usage: check-mcpx-fix-test.sh --title <title> --body-file <file> --files-file <file> [--linked-bug true|false]" >&2
+  exit 2
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
-  --title)
-    TITLE="$2"
-    shift 2
-    ;;
-  --body-file)
-    BODY_FILE="$2"
-    shift 2
-    ;;
-  --files-file)
-    FILES_FILE="$2"
-    shift 2
-    ;;
-  --linked-bug)
-    LINKED_BUG="$2"
+  --title | --body-file | --files-file | --linked-bug)
+    [ $# -ge 2 ] || usage_error "$1 requires a value"
+    case "$1" in
+    --title)
+      [ "$SEEN_TITLE" -eq 0 ] || usage_error "duplicate --title"
+      SEEN_TITLE=1
+      TITLE="$2"
+      ;;
+    --body-file)
+      [ "$SEEN_BODY_FILE" -eq 0 ] || usage_error "duplicate --body-file"
+      SEEN_BODY_FILE=1
+      BODY_FILE="$2"
+      ;;
+    --files-file)
+      [ "$SEEN_FILES_FILE" -eq 0 ] || usage_error "duplicate --files-file"
+      SEEN_FILES_FILE=1
+      FILES_FILE="$2"
+      ;;
+    --linked-bug)
+      [ "$SEEN_LINKED_BUG" -eq 0 ] || usage_error "duplicate --linked-bug"
+      SEEN_LINKED_BUG=1
+      LINKED_BUG="$2"
+      ;;
+    esac
     shift 2
     ;;
   *)
@@ -68,12 +94,24 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$LINKED_BUG" in
+true | false) ;;
+*) usage_error "--linked-bug must be true or false, got: $LINKED_BUG" ;;
+esac
+
 if [ -z "$FILES_FILE" ] || [ ! -f "$FILES_FILE" ]; then
   echo "::error::check-mcpx-fix-test: --files-file <file> is required and must exist" >&2
   exit 2
 fi
+# A named --body-file must be a regular file: silently reading a
+# missing or FIFO body as empty would drop the `No test:`
+# attestation (or the bug link context) without naming the cause.
+if [ "$SEEN_BODY_FILE" -eq 1 ] && [ ! -f "$BODY_FILE" ]; then
+  echo "::error::check-mcpx-fix-test: --body-file must name a regular file: $BODY_FILE" >&2
+  exit 2
+fi
 BODY=""
-if [ -n "$BODY_FILE" ] && [ -f "$BODY_FILE" ]; then
+if [ -n "$BODY_FILE" ]; then
   BODY="$(cat "$BODY_FILE")"
 fi
 

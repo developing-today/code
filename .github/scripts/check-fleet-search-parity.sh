@@ -29,7 +29,28 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any file is read. An explicitly empty or
+# option-like REPO_ROOT is unaccounted for, not a request for the
+# default root: silently substituting the script's own tree would
+# certify a tree the caller never named.
+usage_error() {
+  echo "Usage: check-fleet-search-parity.sh [REPO_ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+  usage_error
+fi
+
 ROOT="${1:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+if [ ! -d "$ROOT" ]; then
+  echo "check-fleet-search-parity: REPO_ROOT is not a directory: $ROOT" >&2
+  exit 2
+fi
+
 
 ATLAS_DIR="$ROOT/pkgs/atlas-search/crates/atlas-search/src"
 FLEET_DIR="$ROOT/pkgs/fleet/crates/fleet-search/src"

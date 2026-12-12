@@ -102,4 +102,32 @@ run_case outsidetest "fix(mcpx): stop the daemon leaking sockets" false "" \
   "pkgs/id/tests/registry_test.go"
 expect_fail "test change outside pkgs/mcpx"
 
+# 11. Argument contract (#23736): misshapen invocations are usage
+#     errors (exit 2), never a silent pass or an unbound crash.
+expect_usage() { # expect_usage <name> <args...>
+  local name="$1"
+  shift
+  RC=0
+  bash "$SCRIPT" "$@" >"$TMP/out" 2>&1 || RC=$?
+  if [ "$RC" -ne 2 ]; then
+    echo "FAIL: $name should exit 2 (got $RC)" >&2
+    cat "$TMP/out" >&2
+    exit 1
+  fi
+  echo "pass: $name is a usage error"
+}
+printf 'pkgs/mcpx/internal/daemon/registry.go\n' >"$TMP/usage.files"
+printf 'Fixes #4242\n' >"$TMP/usage.body"
+expect_usage "flag with no value" --title
+expect_usage "linked-bug yes" --title "mcpx: x" --body-file "$TMP/usage.body" \
+  --files-file "$TMP/usage.files" --linked-bug yes
+expect_usage "missing body file" --title "mcpx: x" \
+  --body-file "$TMP/no-such-body" --files-file "$TMP/usage.files"
+mkfifo "$TMP/usage.fifo"
+expect_usage "FIFO body file" --title "mcpx: x" \
+  --body-file "$TMP/usage.fifo" --files-file "$TMP/usage.files"
+printf 'README.md\n' >"$TMP/usage2.files"
+expect_usage "duplicate files-file" --title "fix: x" \
+  --files-file "$TMP/usage.files" --files-file "$TMP/usage2.files"
+
 echo "check-mcpx-fix-test.test.sh: all contract tests passed"
