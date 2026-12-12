@@ -275,6 +275,26 @@ rm "$no_hosts/nixos/hosts/default.nix"
 expect_fail "a missing hosts file fails instead of passing" "$no_hosts" \
   "nixos/hosts/default.nix" "not found"
 
+# --- argument contract (#23698) ---------------------------------------------
+# An empty root must not silently retarget the guard at its own tree,
+# extra arguments must not be ignored, and a non-directory root is a
+# usage error before any file read.
+expect_usage_error() {
+  local label=$1
+  shift
+  local status=0 output
+  output="$("$GUARD" "$@" 2>&1)" || status=$?
+  if [[ $status -eq 2 && $output == *"usage:"* ]]; then
+    pass "$label"
+  else
+    fail "$label (status $status, output: $output)"
+  fi
+}
+expect_usage_error "an empty repo-root is a usage error" ""
+expect_usage_error "an extra argument is a usage error" "$control" extra
+expect_usage_error "a non-directory repo-root is a usage error" "$control/home/common/default.nix"
+expect_usage_error "a missing repo-root is a usage error" "$TMP_ROOT/no-such-tree"
+
 echo
 if [[ $failures -ne 0 ]]; then
   echo "$failures case(s) failed"
