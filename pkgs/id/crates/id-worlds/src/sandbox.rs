@@ -1957,7 +1957,7 @@ mod tests {
 
     #[test]
     fn test_guest_profile_negotiation_absent_pair_is_legacy() {
-        let world = compile(ECHO, SandboxLimits::default())
+        let mut world = compile(ECHO, SandboxLimits::default())
             .unwrap()
             .instantiate(7)
             .unwrap();
