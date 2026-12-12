@@ -430,10 +430,16 @@ pub fn verify(
     fixture: &Fixture,
     allow_partial: bool,
 ) -> Result<Verification> {
-    let (first, first_steps) = replay_collecting(runner, seed, fixture, allow_partial)?;
-    let (second, second_steps) = replay_collecting(runner, seed, fixture, allow_partial)?;
-    let steps = first_steps.len().max(second_steps.len());
-    let divergence = first_divergence(&first_steps, &second_steps);
+    let mut first_stream = ReplaySnapshotStream::new(runner, seed, fixture, allow_partial)?;
+    let mut second_stream = ReplaySnapshotStream::new(runner, seed, fixture, allow_partial)?;
+    let (divergence, steps) =
+        compare_snapshot_streams(&mut first_stream, &mut second_stream, compare_snapshot_pair)?;
+    let first = first_stream
+        .take_replayed()
+        .expect("a fully consumed replay stream has a final result");
+    let second = second_stream
+        .take_replayed()
+        .expect("a fully consumed replay stream has a final result");
     Ok(Verification {
         first,
         second,
@@ -442,72 +448,202 @@ pub fn verify(
     })
 }
 
-/// Replay a fixture exactly as [`replay`] does, also collecting the records
-/// after every event the program sees (and at the head) as snapshots.
-/// `records` is documented as a pure function of state and the sandbox resets
-/// fuel per guest call, so reading it per step cannot disturb the replay.
+/// Replay one fixture incrementally, yielding one records snapshot at a time.
+/// The stream owns only its current world and the most recently yielded
+/// snapshot, so verification can compare two replays without retaining their
+/// histories.
 #[cfg(feature = "sandbox-exec")]
-fn replay_collecting(
-    runner: &Sandbox,
+struct ReplaySnapshotStream<'a> {
+    runner: &'a Sandbox,
     seed: u64,
-    fixture: &Fixture,
-    allow_partial: bool,
-) -> Result<(Replayed, Vec<RecordSnapshot>)> {
-    let header = &fixture.header;
-    ensure!(
-        header.complete || allow_partial,
-        "the fixture is partial: its history does not start at sequence 1, so a fresh replay cannot reproduce it; pass --allow-partial to replay the retained window; its records are compared only when the window still covers the final program epoch"
-    );
-    ensure!(
-        header.module_hash.is_some(),
-        "the fixture records no active module, so there is nothing to replay"
-    );
-    let segments = segments(&fixture.events)?;
-    let mut world = runner.instantiate(seed)?;
-    let mut snapshots = Vec::new();
-    for (index, segment) in segments.iter().enumerate() {
-        if index > 0 {
-            world = runner.instantiate(seed)?;
+    fixture: &'a Fixture,
+    next_event: usize,
+    world: Option<crate::sandbox::WorldInstance>,
+    last_snapshot_sequence: Option<u64>,
+    pending_head_snapshot: Option<RecordSnapshot>,
+    finalized: bool,
+    replayed: Option<Replayed>,
+}
+
+#[cfg(feature = "sandbox-exec")]
+impl<'a> ReplaySnapshotStream<'a> {
+    fn new(
+        runner: &'a Sandbox,
+        seed: u64,
+        fixture: &'a Fixture,
+        allow_partial: bool,
+    ) -> Result<Self> {
+        let header = &fixture.header;
+        ensure!(
+            header.complete || allow_partial,
+            "the fixture is partial: its history does not start at sequence 1, so a fresh replay cannot reproduce it; pass --allow-partial to replay the retained window; its records are compared only when the window still covers the final program epoch"
+        );
+        ensure!(
+            header.module_hash.is_some(),
+            "the fixture records no active module, so there is nothing to replay"
+        );
+        // Validate event kinds without allocating a second, event-sized list
+        // of segment slices. Installs reset the world as the stream advances.
+        for event in &fixture.events {
+            if let FixtureEvent::Other { sequence, name } = event {
+                ensure!(
+                    name == INSTALL_NAME,
+                    "event kind `{name}` at sequence {sequence} cannot be replayed"
+                );
+            }
         }
-        for event in *segment {
+        Ok(Self {
+            runner,
+            seed,
+            fixture,
+            next_event: 0,
+            world: Some(runner.instantiate(seed)?),
+            last_snapshot_sequence: None,
+            pending_head_snapshot: None,
+            finalized: false,
+            replayed: None,
+        })
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        let world = self.world.as_mut().expect("unfinished replay has a world");
+        let records = WorldProgram::records(world).context("replay records")?;
+        let view = String::from_utf8(world.view()?).context("the replayed view is not UTF-8")?;
+        let header = &self.fixture.header;
+        let replay_verdict = verdict(
+            header,
+            records.as_deref(),
+            final_epoch_covered(header, &self.fixture.events),
+        )?;
+        let final_records = match records.as_deref() {
+            Some(text) => parse_records(text).context("the replayed records")?,
+            None => Records::new(),
+        };
+        if self.last_snapshot_sequence != Some(header.current_sequence) {
+            self.pending_head_snapshot = Some(RecordSnapshot {
+                sequence: header.current_sequence,
+                records: final_records,
+            });
+        }
+        self.replayed = Some(Replayed {
+            records,
+            view: Some(view),
+            verdict: replay_verdict,
+        });
+        self.world = None;
+        Ok(())
+    }
+
+    fn take_replayed(&mut self) -> Option<Replayed> {
+        self.replayed.take()
+    }
+}
+
+#[cfg(feature = "sandbox-exec")]
+impl Iterator for ReplaySnapshotStream<'_> {
+    type Item = Result<RecordSnapshot>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(snapshot) = self.pending_head_snapshot.take() {
+            return Some(Ok(snapshot));
+        }
+        if self.finalized {
+            return None;
+        }
+        while let Some(event) = self.fixture.events.get(self.next_event) {
+            let index = self.next_event;
+            self.next_event += 1;
+            if index > 0 && is_install(event) {
+                match self.runner.instantiate(self.seed) {
+                    Ok(world) => self.world = Some(world),
+                    Err(error) => return Some(Err(error)),
+                }
+            }
             if let Some(world_event) = replay_event(event) {
-                WorldProgram::update(&mut world, &world_event)
-                    .with_context(|| format!("replay sequence {}", world_event.sequence))?;
-                snapshots.push(RecordSnapshot {
+                let world = self.world.as_mut().expect("active replay has a world");
+                if let Err(error) = WorldProgram::update(world, &world_event)
+                    .with_context(|| format!("replay sequence {}", world_event.sequence))
+                {
+                    return Some(Err(error));
+                }
+                let records = match snapshot_records(world) {
+                    Ok(records) => records,
+                    Err(error) => return Some(Err(error)),
+                };
+                self.last_snapshot_sequence = Some(world_event.sequence);
+                return Some(Ok(RecordSnapshot {
                     sequence: world_event.sequence,
-                    records: snapshot_records(&mut world)?,
-                });
+                    records,
+                }));
+            }
+        }
+        match self.finish() {
+            Ok(()) => {
+                self.finalized = true;
+                self.pending_head_snapshot.take().map(Ok)
+            }
+            Err(error) => {
+                self.finalized = true;
+                Some(Err(error))
             }
         }
     }
-    let records = WorldProgram::records(&mut world).context("replay records")?;
-    let view = String::from_utf8(world.view()?).context("the replayed view is not UTF-8")?;
-    let verdict = verdict(
-        header,
-        records.as_deref(),
-        final_epoch_covered(header, &fixture.events),
-    )?;
-    let final_records = match records.as_deref() {
-        Some(text) => parse_records(text).context("the replayed records")?,
-        None => Records::new(),
-    };
-    if snapshots
-        .last()
-        .is_none_or(|snapshot| snapshot.sequence != header.current_sequence)
-    {
-        snapshots.push(RecordSnapshot {
-            sequence: header.current_sequence,
-            records: final_records,
-        });
+}
+
+/// Compare two snapshot streams while keeping only their current pair alive.
+/// Both streams are drained after a divergence so final replay values and
+/// errors retain the same behavior as ordinary replay.
+#[cfg(feature = "sandbox-exec")]
+fn compare_snapshot_streams<T, First, Second>(
+    first: &mut First,
+    second: &mut Second,
+    compare: impl Fn(Option<&T>, Option<&T>) -> Option<Divergence>,
+) -> Result<(Option<Divergence>, usize)>
+where
+    First: Iterator<Item = Result<T>>,
+    Second: Iterator<Item = Result<T>>,
+{
+    let mut first_steps = 0;
+    let mut second_steps = 0;
+    let mut divergence = None;
+    loop {
+        let first_snapshot = first.next().transpose()?;
+        let second_snapshot = second.next().transpose()?;
+        if let Some(snapshot) = &first_snapshot {
+            first_steps += 1;
+            if divergence.is_none() && second_snapshot.is_none() {
+                divergence = compare(Some(snapshot), None);
+            }
+        }
+        if let Some(snapshot) = &second_snapshot {
+            second_steps += 1;
+            if divergence.is_none() && first_snapshot.is_none() {
+                divergence = compare(None, Some(snapshot));
+            }
+        }
+        if divergence.is_none() {
+            divergence = compare(first_snapshot.as_ref(), second_snapshot.as_ref());
+        }
+        if first_snapshot.is_none() && second_snapshot.is_none() {
+            break;
+        }
     }
-    Ok((
-        Replayed {
-            records,
-            view: Some(view),
-            verdict,
-        },
-        snapshots,
-    ))
+    Ok((divergence, first_steps.max(second_steps)))
+}
+
+#[cfg(feature = "sandbox-exec")]
+fn compare_snapshot_pair(
+    first: Option<&RecordSnapshot>,
+    second: Option<&RecordSnapshot>,
+) -> Option<Divergence> {
+    match (first, second) {
+        (Some(first), Some(second)) => {
+            first_divergence(std::slice::from_ref(first), std::slice::from_ref(second))
+        }
+        (Some(first), None) => first_divergence(std::slice::from_ref(first), &[]),
+        (None, Some(second)) => first_divergence(&[], std::slice::from_ref(second)),
+        (None, None) => None,
+    }
 }
 
 /// The records of a replay in progress; a program that keeps none reads as
@@ -1108,6 +1244,104 @@ mod tests {
         assert_eq!(divergence.sequence, 2);
         assert_eq!(divergence.key, "plays");
         assert_eq!(divergence.second, None);
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[test]
+    fn verify_streams_snapshots_with_bounded_retention_and_keeps_earliest_divergence() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct TrackedSnapshot {
+            snapshot: RecordSnapshot,
+            live: Arc<AtomicUsize>,
+            peak: Arc<AtomicUsize>,
+        }
+
+        impl TrackedSnapshot {
+            fn new(
+                snapshot: RecordSnapshot,
+                live: &Arc<AtomicUsize>,
+                peak: &Arc<AtomicUsize>,
+            ) -> Self {
+                let current = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(current, Ordering::SeqCst);
+                Self {
+                    snapshot,
+                    live: Arc::clone(live),
+                    peak: Arc::clone(peak),
+                }
+            }
+        }
+
+        impl Drop for TrackedSnapshot {
+            fn drop(&mut self) {
+                self.live.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+
+        let tracked = |count: u64,
+                       mismatch_at: Option<u64>,
+                       live: Arc<AtomicUsize>,
+                       peak: Arc<AtomicUsize>| {
+            (0..count).map(move |sequence| {
+                let alpha = if mismatch_at == Some(sequence) {
+                    sequence + 100
+                } else {
+                    sequence
+                };
+                let records = format!(r#"{{"alpha":{alpha},"zeta":{sequence}}}"#);
+                Ok(TrackedSnapshot::new(
+                    snapshot(sequence, &records),
+                    &live,
+                    &peak,
+                ))
+            })
+        };
+        let compare = |first: Option<&TrackedSnapshot>, second: Option<&TrackedSnapshot>| {
+            compare_snapshot_pair(
+                first.map(|snapshot| &snapshot.snapshot),
+                second.map(|snapshot| &snapshot.snapshot),
+            )
+        };
+
+        let live = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let mut first = tracked(4096, None, Arc::clone(&live), Arc::clone(&peak));
+        let mut second = tracked(4096, None, Arc::clone(&live), Arc::clone(&peak));
+        let (divergence, steps) =
+            compare_snapshot_streams(&mut first, &mut second, compare).unwrap();
+        assert_eq!(divergence, None);
+        assert_eq!(steps, 4096);
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        assert!(peak.load(Ordering::SeqCst) <= 2);
+
+        peak.store(0, Ordering::SeqCst);
+        let mut first = tracked(4096, None, Arc::clone(&live), Arc::clone(&peak));
+        let mut second = tracked(4096, Some(11), Arc::clone(&live), Arc::clone(&peak));
+        let (divergence, steps) =
+            compare_snapshot_streams(&mut first, &mut second, compare).unwrap();
+        let divergence = divergence.unwrap();
+        assert_eq!(steps, 4096);
+        assert_eq!(divergence.sequence, 11);
+        assert_eq!(divergence.key, "alpha");
+        assert_eq!(divergence.first, Some(serde_json::json!(11)));
+        assert_eq!(divergence.second, Some(serde_json::json!(111)));
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        assert!(peak.load(Ordering::SeqCst) <= 2);
+
+        peak.store(0, Ordering::SeqCst);
+        let mut first = tracked(4097, None, Arc::clone(&live), Arc::clone(&peak));
+        let mut second = tracked(4096, None, Arc::clone(&live), Arc::clone(&peak));
+        let (divergence, steps) =
+            compare_snapshot_streams(&mut first, &mut second, compare).unwrap();
+        let divergence = divergence.unwrap();
+        assert_eq!(steps, 4097);
+        assert_eq!(divergence.sequence, 4096);
+        assert_eq!(divergence.key, "alpha");
+        assert_eq!(divergence.second, None);
+        assert_eq!(live.load(Ordering::SeqCst), 0);
+        assert!(peak.load(Ordering::SeqCst) <= 2);
     }
 
     #[test]
