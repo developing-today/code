@@ -403,7 +403,7 @@ async function exercise() {
     ["basalt-borough",["stair-01","step","down","stair-12","step","down","right"],
       r=>r.worker.depth===2 && r.worker.slot===1 && r.basalt_available===0 && r.clock===2],
     ["cells",["step"],r=>r.generation===1],
-    ["slipstream-sleds",["a","k"],r=>r.round===1 && r.distance_p1===1 && r.distance_p2===1],
+    ["slipstream-sleds",["a","k","a","k","a","k","a","l"],r=>r.round===4 && r.distance_p1===4 && r.distance_p2===5],
     // A loose stitch expires on tick five. Restarting must clear the fallen state.
     ["cloud-cobbler",["stitch","wait","wait","wait","east"],r=>r.tick===5 && r.phase==="fallen"],
     ["cloud-cobbler",["east","reset","stitch","east","east","east"],r=>r.tick===4 && r.player_x===5 && r.phase==="complete"],

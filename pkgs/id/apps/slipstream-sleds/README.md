@@ -2,10 +2,11 @@
 
 Slipstream Sleds is a two-rider, hotseat race. Each round records one choice
 for each rider, then resolves both choices together. On straight rounds,
-`draft` gains one heat when that rider starts behind. On every fourth round,
-`boost` spends two heat to move three spaces instead of one. The track is
-twelve spaces long; riders crossing the line in the same round tie, even if
-their distances differ. Sleds never occupy or block one another, so a boost
+`draft` gains one heat when that rider starts behind. When riders are tied, a
+drafting sled tucks in and holds position while a coasting sled moves ahead.
+On every fourth round, `boost` spends two heat to move three spaces instead
+of one. The track is twelve spaces long; riders crossing the line in the same
+round tie, even if their distances differ. Sleds never occupy or block one another, so a boost
 can pass a trailing sled without contact.
 
 The pure rules live in `game/Game.roc`. The `program/`, `web/`, and `stdio/`
