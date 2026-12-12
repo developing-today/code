@@ -47,6 +47,7 @@ on:
       - "pkgs/id/apps/light-trails/**"
       - "pkgs/id/apps/trio-drop/**"
       - "pkgs/id/apps/patience/**"
+      - "pkgs/id/apps/galley-rush/**"
       - "pkgs/id/examples/roc-world/**"
       - "pkgs/id/examples/roc-web-wasm/**"
       - "pkgs/id/e2e/checklist-resize.*"
@@ -166,6 +167,62 @@ jobs:
         with:
           name: space-invaders-${{ github.sha }}
           path: pkgs/id/apps/space-invaders
+          if-no-files-found: error
+
+  galley-rush:
+    name: "Galley Rush build + model tests + host checks"
+    needs: [artifact-source]
+    if: ${{ needs.artifact-source.outputs.reuse != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            accept-flake-config = true
+            fallback = true
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+
+      - name: Roc module tests
+        run: nix develop ./pkgs/id --command bash pkgs/id/scripts/roc-test.sh
+
+      - name: Galley Rush executable model oracles
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/galley-rush/program/main.roc
+
+      - name: Build the ID world module
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/galley-rush/program/build.sh
+
+      - name: Build the browser WASM module
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/galley-rush/web/build.sh
+
+      - name: Build the line-oriented host
+        run: nix develop ./pkgs/id --command bash pkgs/id/apps/galley-rush/stdio/build.sh
+
+      - name: Record bundle checksums
+        run: |
+          {
+            echo "## Galley Rush"
+            echo ""
+            for wasm in pkgs/id/apps/galley-rush/program/galley-rush.wasm pkgs/id/apps/galley-rush/web/galley-rush-web.wasm; do
+              size=$(stat -c%s "$wasm")
+              sha=$(sha256sum "$wasm" | cut -d' ' -f1)
+              echo "- \`$wasm\` (${size} bytes, sha256 \`${sha}\`)"
+            done
+            echo "- \`pkgs/id/apps/galley-rush/stdio/galley-rush-stdio\` built for x64musl"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the Galley Rush bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: galley-rush-${{ github.sha }}
+          path: pkgs/id/apps/galley-rush
           if-no-files-found: error
 
   board-games:

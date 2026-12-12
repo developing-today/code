@@ -288,6 +288,25 @@
       "status": "mapped"
     },
     {
+      "id": "id.roc.galley-rush",
+      "paths": [
+        "pkgs/id/apps/galley-rush/app.toml",
+        "pkgs/id/apps/galley-rush/game/Game.roc",
+        "pkgs/id/apps/galley-rush/program/main.roc",
+        "pkgs/id/apps/galley-rush/web/main.roc",
+        "pkgs/id/apps/galley-rush/stdio/main.roc"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/galley-rush/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "galley-rush / Galley Rush executable model oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Inline Roc oracles cover one-bake oven contention, same-seed replay, versioned bounded saves and touch release; the workflow builds the shared ID world, browser WASM and stdio hosts."
+    },
+    {
       "id": "id.roc.flock.host-parity",
       "paths": [
         "pkgs/id/examples/flock-roc/core/Flight.roc",
