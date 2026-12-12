@@ -256,4 +256,21 @@ done < <(grep -oE '^[[:space:]]*\["[^"]+"\]' "$SCRIPT" | sed -E 's/.*\["([^"]+)"
 [ "$stale_keys" -eq 0 ]
 echo "pass: every grandfather entry names an existing file"
 
+# Boundary contract (#23696): a bogus or empty tree must not pass
+# vacuously, and the command line is exactly the one optional ROOT.
+mkdir -p "$TMP/empty/pkgs"
+for args in "$TMP/does-not-exist" "$TMP/empty" "$TMP/ok extra-arg" "--help"; do
+  # shellcheck disable=SC2086 # deliberate word-splitting of the arg list
+  if bash "$SCRIPT" $args >"$TMP/boundary.out" 2>&1; then
+    echo "FAIL: guard accepted boundary args: [$args]" >&2
+    cat "$TMP/boundary.out" >&2
+    exit 1
+  fi
+done
+if bash "$SCRIPT" "" >"$TMP/boundary.out" 2>&1; then
+  echo "FAIL: guard accepted an empty ROOT" >&2
+  exit 1
+fi
+echo "pass: bogus/empty roots and malformed command lines fail closed"
+
 echo "check-production-line-limit.test.sh: all contract tests passed"
