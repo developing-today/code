@@ -153,6 +153,19 @@ class Shelf:
                 state["memberships"].append(pair)
                 state["memberships"].sort()
 
+    def remove_from_collection(self, citation_id, collection_id):
+        """Detach one membership without deleting the citation or collection."""
+        self._name(citation_id)
+        self._name(collection_id)
+        with self._edit() as state:
+            if citation_id not in state["citations"] or collection_id not in state["collections"]:
+                raise ValueError("unknown citation or collection")
+            pair = [citation_id, collection_id]
+            if pair not in state["memberships"]:
+                return False
+            state["memberships"].remove(pair)
+            return True
+
     def remove_collection(self, collection_id):
         with self._edit() as state:
             if collection_id not in state["collections"]:
