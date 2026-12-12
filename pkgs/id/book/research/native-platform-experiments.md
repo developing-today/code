@@ -22,7 +22,7 @@ The [component experiment](https://github.com/developing-today/code/issues/22774
 
 ## A useful GUI comparison
 
-Start with [Study Cards in egui](https://github.com/developing-today/code/issues/22763). Reuse its proposed guest driver without the window feature in [Iced and Slint](https://github.com/developing-today/code/issues/22770). A presenter reads `web_records` and sends action strings. Keep scheduling, grading, card selection and the day counter inside Roc.
+Start with [Study Cards in egui](https://github.com/developing-today/code/issues/22763). The [Rust adapter](https://github.com/developing-today/code/pull/22777) exposes `id_roc_web_guest` from package `id-study-egui`. Set `default-features = false` on that dependency to omit the windowing stack in [Iced and Slint](https://github.com/developing-today/code/issues/22770). A presenter reads `web_records` and sends action strings. Keep scheduling, grading, card selection and the day counter inside Roc.
 
 1. Load the SI-prefix deck. Choose next, reveal, remember, next, reveal, miss, advance day and next. Save the ordered visible records and available actions at every step.
 2. Move a snapshot after the first grade to another host. Replay the suffix. Compare the next card, due counts and available grades. Run a stale action twice and check the same rejection or transition as the reference.
@@ -67,6 +67,20 @@ Start with [Reynolds' local flocking rules](https://www.red3d.com/cwr/boids/). L
 3. Replay one input tape at 0%, 1% and 10% membership churn per tick. Measure initialization, spawn and removal, index maintenance, neighbor queries, updates and canonical export separately. Include binding calls and copies. For GPU runs check [adapter limits](https://docs.rs/wgpu/latest/wgpu/struct.Limits.html) before allocation and include upload, synchronization and checkpoint readback.
 4. Warm up, then shuffle backend order within each seed and repeat in fresh processes. Preserve raw samples and report median, p95 tick latency, peak memory and completed ticks per second. Separate the no-draw path from input-to-display measurements. At 60 Hz the whole tick has about 16.7 ms, including scheduling and I/O.
 5. Compare canonical state ordered by stable identity, including velocities, after each small-case tick and at large-case checkpoints. Compare the next 100 ticks after migration. Reject a faster implementation on the first unexplained difference. If measurements overlap, keep the simplest working backend and publish the uncertainty.
+
+### Inspect one flight two ways
+
+Use a checkout that includes the [Roc migration trace](https://github.com/developing-today/code/pull/22776), the [Rust lab and optional Macroquad window](https://github.com/developing-today/code/pull/22780) and the [browser player](https://github.com/developing-today/code/pull/22775). The following commands start at the repository root. Run builds and headless comparisons through Fleet. The window needs an interactive graphical desktop.
+
+```sh
+cd pkgs/id/examples/flock-lab
+plan=../flock-roc/migration.flock
+cargo run --locked --release -- --backend compare --birds 10000 --ticks 256 --plan "$plan"
+cargo run --locked --release -- --backend bevy --birds 10000 --ticks 256 --plan "$plan" --record flight.bin
+cargo run --locked --release --features live -- --live --backend bevy --birds 10000 --ticks 256 --plan "$plan"
+```
+
+Choose an unused output path for each capture. Open `pkgs/id/examples/flock-view/index.html` and load `flight.bin` from the lab directory. Inspect a single bird before and after the flock converges. The initial synthetic preview is separate from the exported data. The live command runs the simulation again and requires `--live` first. Both paths use the same policy file. Omitting `--plan` selects the host's default rules.
 
 ## Separate the viewing stream from recovery
 
