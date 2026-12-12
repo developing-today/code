@@ -136,6 +136,7 @@ export function drawLoom(surface,state,player,send) {
     : auto ? "Running · Stop to edit"
     : moss.ready || iris.ready ? "Waiting for "+(moss.ready?"Iris":"Moss")+" to order a turn"
     : !owned ? "Spectating · "+(day===0 && !duel?"Join to play Iris":"Switch to your seat")
+    : side.ram[side.cursor] !== side.plan[side.cursor] ? "Slot "+side.cursor+" locked · Run P with 2 ore to repair"
     : active+" "+side.cursor+" · "+guide[side.plan[side.cursor]];
   root.append(node("div","ld-tip",wake));
   const forecast = mode==="Arena" ? (48-day)+" days to scoring" : wins+" rivals outlasted";
@@ -150,7 +151,7 @@ export function loomGuide() {
   panel.append(node("summary","","Programming guide & victory conditions"),
     node("p","","Keep Moss alive. Arena ends at day 48 or on collapse. Score 10 per floor, 2 per HP, 1 per food and ore. In a solo expedition each fallen rival is replaced. In a duel the last hall standing wins."),
     node("p","","Workers A and B start at slots 0 and 6. Worker C joins at slot 3 after three floors. Workers move one cell daily and can cross into rival code. Lowercase markers show visitors. Red cells differ from the plan."),
-    node("p","","Tap a cell and use Op + or Op − to edit it. Build, Keep and Raid load full plans. Or send 12 instructions, such as FMFMBJMGFMPJ. Edits preserve corruption. A patch recovers it."),
+    node("p","","Tap a cell and use Op + or Op − to edit it. Build, Keep and Raid load full plans. Or send 12 instructions, such as FMFMBJMGFMPJ. Damaged slots stay locked. A patch recovers it."),
     node("p","","Works replaces one farm with V in the Build plan. Stock 10 food and 10 ore. A cellar at floor 6 doubles winter farm yield. A mill at 18 gives +1 ore per mine. Pillars at 36 absorb 1 quake damage."),
     node("p","","Every second day each worker eats one food. Missing meals cost 2 HP each. Quakes hit for 2 every 12 days and 5 at year end. Run stops at each new year. Save before you leave."));
   for (const [op,description] of Object.entries(guide)) {

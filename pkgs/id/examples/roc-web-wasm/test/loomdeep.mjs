@@ -94,9 +94,9 @@ assert.ok(web.records().moss.depth >= 3);
 console.log("After 20 years",web.recordsRaw());
 reset(1);
 both(1,"r");
-assert.deepEqual(parseTickIntervals(web.wants()),[400]);
+assert.deepEqual(parseTickIntervals(web.wants()),[1000]);
 for (let i=0;i<48;i++) {
-  web.sendHostEvent({cap:"time.tick",interval:400,now:i*400});
+  web.sendHostEvent({cap:"time.tick",interval:1000,now:i*1000});
   world.update(0,"tick");
   same();
 }

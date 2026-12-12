@@ -53,7 +53,7 @@ Food and ore cap at 48 each. The maximum health is 20. Every even day each worke
 
 Hotseat play uses the browser's player selector. Choose the mode first. Select P1 and press **Join**, then select P2 and press **Join**. Each player edits their own plan and chooses Day, +12 or Run. The shorter request wins. The first order locks that player's editor until the other side commits or the first retracts. Either player can stop a running clock. Programs and pending orders are visible to both sides.
 
-A complete new plan changes undamaged slots in place. Corruption remains until a patch. In the inspector the large letters are live code, the small letters are workers about to execute it, and lowercase letters mark visiting workers. A red slot differs from the plan. If you lose every patch instruction, change a healthy cell to P and keep two ore on hand.
+A complete new plan changes undamaged slots in place. Each damaged slot keeps its previous plan and live instruction until a patch. Other slots remain editable. In the inspector the large letters are live code, the small letters are workers about to execute it, and lowercase letters mark visiting workers. A red slot differs from the plan. If you lose every patch instruction, change a healthy cell to P and keep two ore on hand.
 
 ## Hosts and persistence
 

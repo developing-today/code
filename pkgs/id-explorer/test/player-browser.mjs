@@ -132,6 +132,11 @@ async function exercise() {
   assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   // Oracle: a phone can install a whole program, pick a slot, play
   // both seats and restore the pending shorter-of-two-orders decision.
+  for (const invalid of ["F","R","MMFFGJMMFFGJF","MMFFGJMMFFG!"]) {
+    await command(invalid);
+    assert.equal(await page.locator("#command").evaluate(input=>input.validity.valid),false);
+    assert.deepEqual(await records(),original);
+  }
   await command("mmffgjmmffgj");
   assert.equal((await records()).moss.plan,"MMFFGJMMFFGJ");
   await page.locator("button.ld-cell").nth(9).tap();

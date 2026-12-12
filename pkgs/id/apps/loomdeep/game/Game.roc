@@ -239,11 +239,14 @@ advance = |m, count| if count == 1 { step(m) } else { List.fold(slots, m, |state
 # repairs corruption. New instructions take effect at the current PC.
 install : Colony, Str -> Colony
 install = |h, plan| {
-    live = List.fold(slots, "", |s, i| {
-        old = letter(h.ram, i)
-        Str.concat(s, if old == letter(h.plan, i) { letter(plan, i) } else { old })
-    })
-    { ..h, plan: plan, ram: live }
+    # Lock the damaged slot in both images. Otherwise a player could
+    # match a copied instruction, then change it back without a patch.
+    List.fold(slots, h, |acc, i|
+        if letter(h.ram, i) == letter(h.plan, i) {
+            op = letter(plan, i)
+            { ..acc, plan: write(acc.plan, i, op), ram: write(acc.ram, i, op) }
+        } else { acc }
+    )
 }
 
 rotate : Str, U64 -> Str
@@ -351,7 +354,7 @@ update = |m, pid, key|
 
 wants : Model -> Str
 wants = |m| if m.auto {
-    "{\"v\":1,\"subscribe\":[\"players\",\"time.tick:400\"],\"requests\":[]}"
+    "{\"v\":1,\"subscribe\":[\"players\",\"time.tick:1000\"],\"requests\":[]}"
 } else {
     "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"
 }
@@ -588,4 +591,28 @@ expect {
     full = { ..normal, hp: 20 }
     work(full, full, 0).hall.a == 2 and work(normal, full, 0).hall.a == 1
     and rotate("D", 1) == "F" and rotate("F", 13) == "D"
+}
+
+# Adopting the copied letter, then restoring the original plan, must
+# not repair its live slot or alter its saved template.
+expect {
+    camp = start(builder)
+    infected = { ..camp, ram: write(builder, 3, "J") }
+    adopted = install(infected, infected.ram)
+    reverted = install(adopted, builder)
+    adopted == infected and reverted == infected and install(infected, keeper).ram != keeper
+}
+
+# The first quake ends an arena but the expedition gains a new rival.
+expect {
+    initial = update(init(0), 1, "p")
+    rival = initial.iris
+    weak = { ..rival, hp: 2 }
+    before = { ..initial, day: 11, iris: weak }
+    expedition = step(before)
+    arena = step({ ..before, arena: Bool.True })
+    expedition.wins == 1 and expedition.iris == start(builder)
+    and expedition.day == 12 and expedition.moss == arena.moss
+    and restore(snapshot(expedition)) == expedition
+    and arena.wins == 0 and outcome(arena) == "Moss"
 }

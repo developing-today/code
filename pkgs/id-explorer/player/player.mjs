@@ -117,7 +117,8 @@ function controls(kind) {
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
   if (id === "loomdeep") {
     $("command").placeholder = "FMFMBJMGFMPJ";
-    $("command").maxLength = 12;
+    $("command").pattern = "[FfMmBbGgSsPpCcJjHh?NnOoVvDd]{12}";
+    $("command").title = "Enter exactly 12 instructions from F M B G S P C J H ? N O V D";
     $("command").spellcheck = false;
     $("command").setAttribute("aria-label","12 instruction program");
     $("line").after(loomGuide());
@@ -176,6 +177,7 @@ function tick(ms) {
 }
 function syncClocks() {
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
+  if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? "Resume" : "Pause";
   const wanted = paused || document.hidden ? [] : intervals;
