@@ -243,7 +243,15 @@ async function exercise() {
     console.log("Verified form",id);
   }
   for (const [id,keys,check] of [
+    // Oracle: both stair builds consume the initial two blocks and enable
+    // reaching the isolated chamber, crossing an unbuilt stair is refused.
+    ["basalt-borough",["down"],r=>r.outcome==="isolated-room" && r.worker.depth===0],
+    ["basalt-borough",["stair-01","step","down","stair-12","step","down","right"],
+      r=>r.worker.depth===2 && r.worker.slot===1 && r.basalt_available===0 && r.clock===2],
     ["cells",["step"],r=>r.generation===1],
+    // A loose stitch expires on tick five. Restarting must clear the fallen state.
+    ["cloud-cobbler",["stitch","wait","wait","wait","east"],r=>r.tick===5 && r.phase==="fallen"],
+    ["cloud-cobbler",["east","reset","stitch","east","east","east"],r=>r.tick===4 && r.player_x===5 && r.phase==="complete"],
     ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
     ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
     ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
