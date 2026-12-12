@@ -443,8 +443,11 @@ class Collection:
 
     def missing(self):
         """Ask for only absent or damaged hashes, never paths or private labels."""
+        return self.missing_from(self.objects())
+
+    def missing_from(self, objects):
         result = []
-        for key, size in inventory(self.objects()).items():
+        for key, size in inventory(objects).items():
             try:
                 self.write_content(dict(hash=key, size=size), None)
             except (FileNotFoundError, ValueError):
@@ -467,6 +470,11 @@ class Collection:
             objects = {i: o for i, o in objects.items() if o.get("hash") in wanted}
             if set(inventory(objects)) != wanted:
                 raise ValueError("unknown requested hash")
+        return self.pack_selected(path, objects, full)
+
+    def pack_selected(self, path, objects, full=False):
+        """Write a closed selection without widening it to other aliases."""
+        _require_bool(full, "full")
         sizes = inventory(objects)
         header = encode({"objects": objects, "full": full})
         if len(header) > MAX_HEADER or (full and sum(sizes.values()) > MAX_PACK):

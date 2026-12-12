@@ -5,13 +5,16 @@ from collection import MAX_HEADER, digest, encode, inventory, label
 from patterns import DescriptorReader, match
 
 
-def validate_options(roots, aliases, properties, keys):
-    if type(aliases) is not bool or type(properties) is not bool:
-        raise ValueError("expected boolean selection flags")
+def validate_roots(roots):
     if not isinstance(roots, (tuple, list)) or not 1 <= len(roots) <= 50000:
         raise ValueError("expected 1 to 50000 root IDs")
     for root in roots:
         digest(root)
+
+
+def validate_expansion(aliases, properties, keys):
+    if type(aliases) is not bool or type(properties) is not bool:
+        raise ValueError("expected boolean selection flags")
     if not isinstance(keys, (tuple, list)) or len(keys) > 32 or (keys and properties):
         raise ValueError("choose all properties or up to 32 property keys")
     for key in keys:
@@ -20,7 +23,8 @@ def validate_options(roots, aliases, properties, keys):
 
 def select(collection, roots, *, aliases=False, properties=False, keys=()):
     """Follow structural dependencies and opt-in aliases/assertions to a fixed point."""
-    validate_options(roots, aliases, properties, keys)
+    validate_roots(roots)
+    validate_expansion(aliases, properties, keys)
     reader = DescriptorReader(collection)
     objects = {}
     pending = deque()
@@ -84,3 +88,22 @@ def matched_roots(collection, pattern, *, seed=None, hits=None, via_property=Non
             if via_property is not None and variable == seed:
                 roots.add(row["@search"]["id"])
     return sorted(roots)
+
+
+def requested_files(objects, pin, request):
+    """A reader can narrow a pinned selection to hashes, never expand it."""
+    if not isinstance(request, dict) or set(request) != {"pin", "hashes"}:
+        raise ValueError("expected a scoped request from missing --pack")
+    digest(pin)
+    if request["pin"] != pin:
+        raise ValueError("request pin does not match this selection")
+    hashes = request["hashes"]
+    if not isinstance(hashes, list) or len(hashes) > 50000:
+        raise ValueError("expected a list of requested hashes")
+    for key in hashes:
+        digest(key)
+    wanted = set(hashes)
+    if len(wanted) != len(hashes) or not wanted.issubset(inventory(objects)):
+        raise ValueError("duplicate or out-of-scope hash")
+    return {i: obj for i, obj in objects.items()
+            if obj["kind"] == "file" and obj["hash"] in wanted}
