@@ -439,6 +439,13 @@ who made the file. Transfer only trusted copies. Snapshots can include earlier
 edits and deleted items. Finish drafts first. Only local chat and forum data
 travel in these files. Public posts are separate.
 
+**Download saved copy** exports the last browser save exactly as stored,
+even when an update can no longer open it. **Download file** and **Share file**
+use the current session instead. If **Replace saved** is blocked, download
+both files and verify the saved copy in a compatible app version before
+using **Remove saved**. The backup preserves damage too. It cannot convert
+a save to a different version or recover data after the slot is removed.
+
 The private Worker authenticates before the static binding for every path under
 `/try/`. The page loads the shared WebWasmApp runtime and compiled Roc
 modules on demand. No HTML is interpreted from a calculation or a file.
