@@ -2,6 +2,9 @@ const search = document.querySelector("#search");
 const query = document.querySelector("#query");
 const reader = document.querySelector("#reader");
 const publish = document.querySelector("#publish");
+const author = document.querySelector("#author");
+const editor = document.querySelector("#editor");
+const draft = document.querySelector("#draft");
 const grant = document.querySelector("#grant");
 const revoke = document.querySelector("#revoke");
 const status = document.querySelector("#status");
@@ -18,6 +21,15 @@ revoke.disabled = true;
 async function openSession(account) {
   const result = await post("session", { account });
   session = result.session;
+  const local = result.local_notebook === true;
+  publish.hidden = local;
+  author.hidden = !local;
+  editor.hidden = account !== "reader-a";
+  draft.value = "";
+  if (local) {
+    grant.textContent = "Grant current Note A to Reader B";
+    revoke.textContent = "Revoke Reader B grant";
+  }
   activeToken = undefined;
   list.replaceChildren();
   results.hidden = true;
@@ -39,14 +51,38 @@ reader.addEventListener("change", async () => {
   }
 });
 
+editor.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!session || reader.value !== "reader-a") return;
+  const current = session;
+  const text = draft.value;
+  if (!text.trim() || new TextEncoder().encode(text).length > 1024) {
+    status.textContent = "Enter note text of at most 1,024 UTF-8 bytes.";
+    return;
+  }
+  const source = document.querySelector("#source").value;
+  try {
+    const result = await post("publish", { session, source, text });
+    if (session !== current) return;
+    if (draft.value === text) draft.value = "";
+    activeToken = undefined;
+    list.replaceChildren();
+    results.hidden = true;
+    clearOpened();
+    status.textContent = "Published " + result.published[0] + ". Search again.";
+  } catch {
+    status.textContent = "Could not publish. Check the note length and current account.";
+  }
+});
+
 grant.addEventListener("click", async () => {
   if (!session || reader.value !== "reader-a") return;
-  status.textContent = "Granting Reader B access to note-a@r2…";
+  status.textContent = "Granting Reader B access…";
   try {
     const result = await post("grant", { session });
     status.textContent = result.already_active
-      ? "Reader B already has the note-a@r2 grant."
-      : "Granted Reader B access to note-a@r2.";
+      ? "Reader B already has the " + result.granted + " grant."
+      : "Granted Reader B access to " + result.granted + ".";
   } catch {
     status.textContent = "Reader A's current ID session could not grant access.";
   }
@@ -54,12 +90,12 @@ grant.addEventListener("click", async () => {
 
 revoke.addEventListener("click", async () => {
   if (!session || reader.value !== "reader-a") return;
-  status.textContent = "Revoking Reader B's note-a@r2 grant…";
+  status.textContent = "Revoking Reader B access…";
   try {
     const result = await post("revoke", { session });
     status.textContent = result.revoked
-      ? "Revoked Reader B's note-a@r2 grant."
-      : "Reader B has no active note-a@r2 grant.";
+      ? "Revoked Reader B's " + result.scope + " grant."
+      : "Reader B has no active " + result.scope + " grant.";
   } catch {
     status.textContent = "Reader A's current ID session could not revoke access.";
   }
@@ -209,7 +245,9 @@ search.addEventListener("submit", async (event) => {
 });
 
 openSession(reader.value).then(() => {
-  status.textContent = "Reader A ID session active. Create the sample notes to begin.";
+  status.textContent = author.hidden
+    ? "Reader A ID session active. Create the sample notes to begin."
+    : "Reader A ID session active. Write a note or search this local notebook.";
 }).catch(() => {
   status.textContent = "Could not open the ID session.";
 });

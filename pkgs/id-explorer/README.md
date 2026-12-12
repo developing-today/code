@@ -2,7 +2,7 @@
 
 The browser UI for `id` (pkgs/id, WEB.md) deployed on the fleet
 Cloudflare account as a **Worker + Container**: a thin Worker
-(`src/index.ts`) forwards every request to one Cloudflare Container
+(`src/index.ts`) serves browser apps directly and forwards workspace requests to a Cloudflare Container
 running the `id` binary built with `--features web`. It is a server,
 not a static site — Pages cannot host it.
 
@@ -14,6 +14,44 @@ not a static site — Pages cannot host it.
   in the image's entrypoint). It is a fresh public-network node with
   a browser UI — never a copy of, or a window into, any operator's
   node data.
+
+## Start with a browser app
+
+Sign in and choose **Try ID apps** from the workspace navigation, or open
+[Everyday apps](https://id-explorer.developing-today.workers.dev/try/).
+These pages stay behind the existing Access check. Opening them does not
+start the container.
+
+- **Bill Split** divides a bill and tip, including leftover cents.
+- **Recipe Scaler** resizes up to 32 ingredients from their original quantities.
+- **Compare copies** opens a sample automatically. Open one or two ID bridge
+  exports to compare signed changes and recover cited files. A saved filter
+  is an ID Willow Area, with no access rights. See the
+  [comparison contract](../../doc/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer.md).
+- **Flight recorder** lets you follow a bird in the built-in sample or
+  inspect a local recording.
+
+**Download both calculators for offline use** produces a self-contained
+HTML file with both Roc modules, the browser runtime and clean examples.
+It works without a network connection or ID account. The file has no
+account information, saved inputs or links into the private workspace.
+Browser storage for local HTML files varies. Use JSON downloads to
+keep copies across browsers.
+
+Bill and recipe inputs start in memory. **Save here** keeps one copy per app
+in this browser profile. **Forget saved** removes the saved version, leaving
+the open form alone. **Download file** saves editable inputs as plain JSON.
+Use **Open file** on another device to calculate again. Opening valid inputs
+replaces the open form for that app and leaves the saved copy alone.
+Clearing browser storage can remove saved inputs. Keep a downloaded copy
+for anything important. The tools never upload your inputs or backups.
+
+The Worker authenticates before the static binding for every path under
+`/try/`. The page loads the shared WebWasmApp runtime and compiled Roc
+modules on demand. No HTML is interpreted from a calculation or a file.
+The production release contains only selected assets in `built/try`.
+The native container remains the backend for all workspace routes.
+The separate hosted-worker attachment audit does not run on a page view.
 
 ## Auth
 
@@ -85,10 +123,28 @@ Image and Worker releases run through GitHub Actions
 Actions (no sandbox/laptop builds) and pushed to the account
 registry, then the Worker is released with `deploy.mjs`. The
 workflow runs on changes to this package and on manual dispatch;
-changes under pkgs/id alone do not refresh the shipped binary —
+the listed starter paths also trigger a release. For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
 
-By hand (same steps the workflow runs):
+Before deploying by hand, build the starter bundle on a Linux Fleet
+runner from the same commit. The Nix shell uses the ID lockfile and the
+same pinned Roc compiler as both apps. Run from `pkgs/id-explorer`:
+
+```sh
+npm install --no-fund --no-audit
+node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
+nix-shell starter-tools.nix --run 'bash build-starter.sh'
+node ../id/examples/roc-web-wasm/test/portions.mjs
+node deploy.mjs --dry-run
+```
+
+For the optional end-to-end test, install the Playwright version used by
+`pkgs/id/e2e` with `npm install --no-save playwright-core@1.63.0`, then run
+`nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`.
+It drives the compiled apps with a simulated static binding at phone and
+desktop widths, with no account or production traffic.
+
+Release commands from the repo root:
 
 ```bash
 .github/workflows/id-explorer-deploy.yml   # dispatch: build + push + deploy

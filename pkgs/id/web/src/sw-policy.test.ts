@@ -310,6 +310,32 @@ describe("createShellWorker", () => {
     expect((await worker.respond(navigate("/")))?.status).toBe(503);
   });
 
+  it("forgets a previously saved page when the origin now says no-store", async () => {
+    let disconnected = false;
+    let withdraw = false;
+    const { worker } = setup(async (request) => {
+      if (disconnected) throw new TypeError("offline");
+      const path = new URL(keyOf(request)).pathname;
+      if (withdraw && path === "/visited") {
+        return html("online-only", { headers: { "cache-control": "max-age=0, No-Store" } });
+      }
+      return html("cached " + path);
+    });
+
+    await worker.respond(navigate("/visited"));
+    await worker.respond(navigate("/other"));
+    withdraw = true;
+    const live = await worker.respond(navigate("/visited"));
+    expect(await live!.text()).toBe("online-only");
+
+    disconnected = true;
+    const withdrawn = await worker.respond(navigate("/visited"));
+    expect(withdrawn?.status).toBe(503);
+    expect(await withdrawn!.text()).not.toContain("cached /visited");
+    const retained = await worker.respond(navigate("/other"));
+    expect(await retained!.text()).toBe("cached /other");
+  });
+
   it("keeps at most MAX_CACHED_PAGES pages, dropping the least recent", async () => {
     const { worker, caches } = setup(async (input) => html(String(input instanceof Request ? input.url : input)));
     for (let i = 0; i <= MAX_CACHED_PAGES; i += 1) {

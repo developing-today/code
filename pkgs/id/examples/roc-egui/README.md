@@ -41,11 +41,11 @@ The browser's storage and the desktop process stay separate.
 Use the package as a path dependency with `default-features = false` to omit
 eframe and the windowing stack. The library target is `id_roc_web_guest`.
 `Guest::new(bytes)` initializes the existing v1 ABI with seed zero,
-`update(input)` sends participant 1's command or form event, and
-`records()` returns owned JSON. The module has no host imports. The adapter
+`update(input)` sends participant 1's command or form event, `records()` returns owned JSON and
+`view()` returns the guest view as owned UTF-8. The module has no host imports. The adapter
 limits guest memory to 64 MiB, each call group to 500 million interpreter fuel
 units, input to 256 KiB and records to 1 MiB. Stop using an instance after a trap.
-This is the records-based subset of the [web ABI](../roc-web-wasm/README.md).
+This is a subset of the [web ABI](../roc-web-wasm/README.md).
 It does not implement a general semantic renderer or the full network shell.
 
 Keep app-specific code at the presentation boundary. For example the Study

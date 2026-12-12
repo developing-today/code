@@ -355,6 +355,7 @@ test-rust-examples:
     cargo test --manifest-path examples/rust-colony/Cargo.toml --locked
     cargo test --manifest-path examples/rust-sketch/Cargo.toml
     cargo test --manifest-path examples/flock-rapier-replay/Cargo.toml --locked
+    cargo test --manifest-path examples/flock-component/Cargo.toml --locked
 
 # Run the Sketch host load/play fixture (#13656): the regular ID host loads the checked-in examples/rust-sketch/sketch.wasm, plays the six-step #13608 vector, and asserts snapshot/restore plus next-operation equivalence.
 [group('test')]

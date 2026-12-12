@@ -15,6 +15,7 @@ package's front door.
 
 ## Features
 
+- [Portable graph collections](scripts/graph/README.md) — share references or verified files, link objects, query with SPARQL and combine Atlas search with graph filters.
 - **P2P File Sharing**: Store and retrieve files using content-addressed hashes over the Iroh network
 - **Named Tags**: Reference files by human-readable names instead of hashes
 - **Metadata Tags**: Attach arbitrary key-value metadata to files with binary-safe keys/values and structured search syntax

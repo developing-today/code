@@ -73,7 +73,11 @@ def terminal(port, app):
         raise ValueError("expected atlas-notes manifest")
     print(display(app["name"]))
     account = "reader-a"
-    session = request(port, app_id, "session", {"account": account})["session"]
+    initial = request(port, app_id, "session", {"account": account})
+    session = initial["session"]
+    if initial.get("local_notebook"):
+        print("Local notebook with selectable demo accounts. Use non-sensitive notes.")
+        print("Publish a replacement with: publish a TEXT or publish b TEXT")
     print("ID session: Reader A")
     print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | quit")
     hits = []
@@ -101,18 +105,29 @@ def terminal(port, app):
                 result = request(port, app_id, command, {"session": session})
                 if command == "grant":
                     print(
-                        "Reader B already has the note-a@r2 grant."
+                        f"Reader B already has the {result['granted']} grant."
                         if result.get("already_active")
-                        else "Granted Reader B access to note-a@r2."
+                        else f"Granted Reader B access to {result['granted']}."
                     )
                 else:
                     print(
-                        "Revoked Reader B's note-a@r2 grant."
+                        f"Revoked Reader B's {result['scope']} grant."
                         if result["revoked"]
-                        else "Reader B has no active note-a@r2 grant."
+                        else f"Reader B has no active {result['scope']} grant."
                     )
             elif command == "publish":
-                result = request(port, app_id, "publish", {"session": session})
+                fields = {"session": session}
+                if initial.get("local_notebook"):
+                    slot, _, text = argument.partition(" ")
+                    if slot not in ("a", "b") or not text.strip():
+                        print("Use publish a TEXT or publish b TEXT")
+                        continue
+                    fields.update(source="note-" + slot, text=text)
+                elif argument:
+                    print("Start the server with --notebook PATH to publish your own notes.")
+                    continue
+                result = request(port, app_id, "publish", fields)
+                hits, token = [], None
                 print("Created " + " and ".join(display(item) for item in result["published"]))
             elif command == "search" and argument:
                 hits, token = [], None

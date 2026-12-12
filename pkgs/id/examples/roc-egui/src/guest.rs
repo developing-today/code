@@ -80,20 +80,32 @@ impl Guest {
 
     /// Copy the records document while the guest output buffer is valid.
     pub fn records(&mut self) -> Result<Value> {
+        Ok(serde_json::from_slice(&self.read_output("web_records")?)?)
+    }
+
+    /// Return the guest's current view as owned UTF-8 without assuming a schema.
+    pub fn view(&mut self) -> Result<String> {
+        Ok(String::from_utf8(self.read_output("web_view")?)?)
+    }
+
+    fn read_output(&mut self, export: &str) -> Result<Vec<u8>> {
         let s = &mut self.store;
         s.set_fuel(FUEL)?;
         let ptr = self
             .instance
-            .get_typed_func::<i32, i32>(&*s, "web_records")?
+            .get_typed_func::<i32, i32>(&*s, export)?
             .call(&mut *s, self.model.context("guest has stopped")?)? as u32
             as usize;
         let len = self
             .instance
             .get_typed_func::<(), i32>(&*s, "web_out_len")?
             .call(&mut *s, ())? as u32 as usize;
-        ensure!(len <= 1024 * 1024, "records exceed desktop output limit");
+        ensure!(
+            len <= 1024 * 1024,
+            "guest document exceeds desktop output limit"
+        );
         let mut bytes = vec![0; len];
         self.memory.read(&*s, ptr, &mut bytes)?;
-        Ok(serde_json::from_slice(&bytes)?)
+        Ok(bytes)
     }
 }
