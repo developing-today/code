@@ -165,7 +165,7 @@ view = |model| {
     } else {
         "Manual step ${model.position.to_str()} of 4 — ${route}."
     }
-    "Copper Current\n${polarity}\n${result}\n[Switch polarity] Press P or click row 0.\n[Step ahead] Press Space/Enter or click row 1.\nU undoes; R resets. Switch before step 2 for the bonus route."
+    "Copper Current\n${polarity}\n${result}\nControls: P switches polarity; Space/Enter advances one segment.\nU undoes; R resets. Switch before step 2 for the bonus route."
 }
 
 layout : Model, U64, U64 -> Str
