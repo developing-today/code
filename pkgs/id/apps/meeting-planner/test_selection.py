@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from selection import (
     ACTION,
@@ -83,17 +84,36 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(draft.status, "draft")
         self.assertEqual(value, original)
 
+    def test_ready_preview_cannot_create_a_draft_at_expiry(self):
+        value = fixture()
+        original = json.loads(json.dumps(value))
+        selection = DateSelection.parse(value, now=NOW)
+        handlers = [MEETING_PLANNER_HANDLER]
+        preview = resolve_handler(selection, handlers)
+        self.assertEqual(preview.status, "ready")
+
+        with patch("selection.plan") as planner:
+            with self.assertRaisesRegex(ValueError, "Selection has expired"):
+                create_meeting_draft(
+                    value, handlers, recipient=preview.recipient.id, now=selection.expires_at)
+            planner.assert_not_called()
+        self.assertEqual(value, original)
+
     def test_unknown_version_extra_source_data_and_expiry_cannot_create_draft(self):
         for mutate in (
             lambda value: value.update(version=2),
             lambda value: value.update(note_body="private source text"),
+            lambda value: value["selection"].update(note_body="nested private text"),
             lambda value: value.update(expires_at="2026-03-08T12:00:00Z"),
         ):
             value = fixture()
             mutate(value)
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                create_meeting_draft(value, [MEETING_PLANNER_HANDLER], now=NOW)
-            self.assertNotIn("draft", value)
+            original = json.loads(json.dumps(value))
+            with self.subTest(value=value), patch("selection.plan") as planner:
+                with self.assertRaises(ValueError):
+                    create_meeting_draft(value, [MEETING_PLANNER_HANDLER], now=NOW)
+                planner.assert_not_called()
+                self.assertEqual(value, original)
 
     def test_expiry_requires_timezone(self):
         value = fixture()
