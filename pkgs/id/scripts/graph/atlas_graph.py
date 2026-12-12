@@ -179,5 +179,5 @@ def validate_hits(hits):
                 raise ValueError("malformed search hit rank")
         score = hit["score"]
         if score is not None and (type(score) not in (int, float)
-                                  or not -1e308 <= score <= 1e308):
+                                  or not -math.inf < score < math.inf):
             raise ValueError("malformed search hit score")

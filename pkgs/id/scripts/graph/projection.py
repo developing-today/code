@@ -9,7 +9,7 @@ from urllib.parse import quote
 from pyoxigraph import Literal, NamedNode, Quad, Store
 
 from atlas_graph import validate_hits
-from collection import MAX_INLINE, decode, inventory, label
+from collection import MAX_INLINE, decode, inventory, label, validate
 
 NS = "urn:id:"
 PREFIXES = {"id": NS, "rel": NS + "relation:", "field": NS + "field:", "prop": NS + "property:"}
@@ -165,17 +165,37 @@ def query(store, sparql):
     return store.query(sparql, prefixes=PREFIXES)
 
 
+def _assertions_for_search(collection, key):
+    # Reuse the partial property index. It is subject-first, so searching
+    # by key still scans assertions, but avoids decoding every link and file.
+    db = getattr(collection, "db", None)
+    if not callable(getattr(db, "execute", None)):
+        raise ValueError("expected a collection with a database")
+    sql = """SELECT id,descriptor FROM objects INDEXED BY graph_subject
+             WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'"""
+    params = []
+    if "\0" not in key:
+        sql += " AND json_extract(CAST(descriptor AS TEXT), '$.key')=?"
+        params.append(key)
+    for identifier, raw in db.execute(sql, params):
+        assertion = decode(raw)
+        if validate(assertion) != identifier:
+            raise ValueError("descriptor digest mismatch")
+        # SQLite versions differ on JSON strings containing embedded NUL.
+        if assertion["key"] == key:
+            yield identifier, assertion
+
+
 def searchable(collection, *, property_key=None):
     _require_collection(collection)
     if property_key is not None:
         label(property_key, 128, exact=True)
+        entries = _assertions_for_search(collection, property_key)
+    else:
+        entries = collection.objects().items()
     docs = {}
     total = 0
-    for key, obj in collection.objects().items():
-        # Filter before loading any other text or sending it to an encoder.
-        if property_key is not None and (
-                obj["kind"] != "property" or obj["key"] != property_key):
-            continue
+    for key, obj in entries:
         if obj["kind"] == "link":
             text = obj["note"] or obj["relation"]
         elif obj["kind"] == "property":
