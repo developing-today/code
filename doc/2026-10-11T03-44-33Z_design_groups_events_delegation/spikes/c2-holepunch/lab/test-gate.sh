@@ -31,6 +31,7 @@ trap 'rm -rf "$WORK"' EXIT
 SPIKE="$WORK/spike"
 mkdir -p "$SPIKE/lab" "$WORK/target" "$WORK/bin"
 cp "$LAB_DIR/reproduce.sh" "$SPIKE/lab/reproduce.sh"
+chmod +x "$SPIKE/lab/reproduce.sh" # plain cp drops the source's exec bit; the gate executes this copy (line 83)
 
 # Stub cell runner: same contract as the real run.sh, instant and hermetic.
 cat >"$SPIKE/lab/run.sh" <<'EOF'
