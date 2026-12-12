@@ -44,9 +44,10 @@ def roc_str(value: str) -> str:
     out = []
     for index, ch in enumerate(value):
         code = ord(ch)
-        if ch == "$" and value[index + 1 : index + 2] == "(":
-            # Roc string interpolation: a literal $( in fixture data must
-            # not splice an expression into the generated expect.
+        if ch == "$" and value[index + 1 : index + 2] in ("{", "("):
+            # Roc string interpolation (${...} in this codebase's dialect):
+            # a literal ${ in fixture data must not splice an expression
+            # into the generated expect.
             out.append("\\u(24)")
             continue
         if 0xD800 <= code <= 0xDFFF:
