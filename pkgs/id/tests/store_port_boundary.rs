@@ -294,13 +294,24 @@ fn flattened_documentation_rows_cannot_pass_on_words_elsewhere() {
     let blob = entries[0];
     let event = entries[1];
     let row = |entry: PortEntry, authority: &str| {
-        format!("| {} | `{}` | type | storage | {authority} |", entry.kind, entry.owner_crate)
+        format!(
+            "| {} | `{}` | type | storage | {authority} |",
+            entry.kind, entry.owner_crate
+        )
     };
-    let valid = format!("{}\n{}", row(blob, blob.authority), row(event, event.authority));
+    let valid = format!(
+        "{}\n{}",
+        row(blob, blob.authority),
+        row(event, event.authority)
+    );
     assert!(documented_port_row_matches(&valid, blob));
     assert!(documented_port_row_matches(&valid, event));
 
-    let swapped = format!("{}\n{}", row(blob, event.authority), row(event, blob.authority));
+    let swapped = format!(
+        "{}\n{}",
+        row(blob, event.authority),
+        row(event, blob.authority)
+    );
     assert!(!documented_port_row_matches(&swapped, blob));
     assert!(!documented_port_row_matches(&swapped, event));
 
@@ -320,7 +331,10 @@ fn architecture_doc_names_each_store_separately() {
     let (_, table) = section
         .split_once("### Seam-map classification\n")
         .expect("boundary section must contain the seam-map classification");
-    let table = table.split("\n### ").next().expect("classification section");
+    let table = table
+        .split("\n### ")
+        .next()
+        .expect("classification section");
     for entry in classification() {
         assert!(
             documented_port_row_matches(table, entry),
