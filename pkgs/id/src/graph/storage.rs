@@ -18,6 +18,25 @@ use id_core::portable_graph::{
 const MAX_INLINE: u64 = 1 << 20;
 const MAX_READ: usize = 64 << 20;
 
+const RELATION_IDS: &str = "SELECT id FROM objects
+    WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
+    AND json_extract(CAST(descriptor AS TEXT), '$.relation')=?1";
+
+/// Push a validated, closed candidate set into the union. Shared objects cost
+/// one slot regardless of the number of collections that contain them.
+fn extend_scope(scope: &mut Objects, remaining: &mut usize, candidates: Objects) -> Result<()> {
+    for (id, descriptor) in candidates {
+        if !scope.contains_key(&id) {
+            ensure!(scope.len() < 100_000, "query scope exceeds 100000 objects");
+            *remaining = remaining
+                .checked_sub(canonical(&descriptor)?.len())
+                .context("query scope exceeds 64 MiB")?;
+            scope.insert(id, descriptor);
+        }
+    }
+    Ok(())
+}
+
 /// Native host handle. The caller chooses a private collection per authorization scope.
 #[derive(Debug)]
 pub struct GraphStore {
@@ -56,6 +75,18 @@ fn regular(path: &Path) -> Result<File> {
 }
 
 impl GraphStore {
+    /// Open an existing additional collection without creating or migrating it.
+    pub fn open_read_only(root: &Path) -> Result<Self> {
+        let db = Connection::open_with_flags(
+            root.join("graph.sqlite3"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        Ok(Self {
+            db,
+            bucket: root.join("blobs"),
+            inline: 0,
+        })
+    }
     /// Open the same database, indexes and bucket layout as graph.py.
     pub fn open(root: &Path, inline: u64) -> Result<Self> {
         ensure!(
@@ -85,9 +116,8 @@ impl GraphStore {
         digest(id)?;
         let raw: Vec<u8> = self
             .db
-            .query_row("SELECT descriptor FROM objects WHERE id=?1", [id], |r| {
-                r.get(0)
-            })
+            .prepare_cached("SELECT descriptor FROM objects WHERE id=?1")?
+            .query_row([id], |r| r.get(0))
             .context("unknown graph ID")?;
         read_object(id, &raw)
     }
@@ -114,10 +144,118 @@ impl GraphStore {
         Ok(objects)
     }
 
+    /// Return a closed set of local candidates for a validated query. For
+    /// exact relations this contains the matching relation families, their
+    /// dependencies and assertions for predicate keys. Wildcards retain the
+    /// full snapshot bounds. Candidates may be private, nonmatching records.
+    /// Never send this intermediate set as a result or access grant.
+    pub fn query_scope(&self, request: &Value) -> Result<Objects> {
+        let _ = super::query::neighborhood(request)?;
+        let scope = Self::candidates(&[self], request)?;
+        inventory(&scope)?;
+        Ok(scope)
+    }
+
+    /// Evaluate a query once over the union of up to eight explicitly
+    /// authorized local collections. A trail may span multiple stores. The
+    /// caller must be allowed to correlate descriptors across all of them.
+    pub fn query_union(stores: &[&Self], request: &Value) -> Result<Value> {
+        ensure!(
+            (1..=8).contains(&stores.len()),
+            "expected one to eight collections"
+        );
+        if let [store] = stores {
+            return store.query(request);
+        }
+        // Validate, but do not prune to each store's local neighborhood.
+        // A later hop may be in a store without the first hop's bound ID.
+        let _ = super::query::neighborhood(request)?;
+        super::query::query(&Self::candidates(stores, request)?, request)
+    }
+
+    // Only called after the same request has passed the pure query parser.
+    fn candidates(stores: &[&Self], request: &Value) -> Result<Objects> {
+        let relations = request["match"]
+            .as_array()
+            .context("expected graph hops")?
+            .iter()
+            .map(|hop| hop["relation"].as_str())
+            .collect::<Option<BTreeSet<_>>>();
+        let mut scope = Objects::new();
+        let mut remaining = MAX_READ;
+        let Some(relations) = relations else {
+            if let [store] = stores {
+                return store.snapshot();
+            }
+            for store in stores {
+                extend_scope(&mut scope, &mut remaining, store.snapshot()?)?;
+            }
+            return Ok(scope);
+        };
+        for store in stores {
+            let mut stmt = store.db.prepare_cached(RELATION_IDS)?;
+            let mut roots = Vec::new();
+            for relation in &relations {
+                let mut rows = stmt.query([*relation])?;
+                while let Some(row) = rows.next()? {
+                    ensure!(roots.len() < 100_000, "relation query work limit");
+                    roots.push(row.get::<_, String>(0)?);
+                }
+            }
+            if !roots.is_empty() {
+                let objects = store.dependencies(&roots, false, false, &[])?;
+                extend_scope(&mut scope, &mut remaining, objects)?;
+            }
+        }
+        // Join assertions after collecting all edges. A third store may
+        // hold the only assertion about a node shared by the first two.
+        let keys: BTreeSet<_> = request["where"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["key"].as_str())
+            .map(|key| key.strip_prefix("prop:").unwrap_or(key))
+            .collect();
+        if !keys.is_empty() && !scope.is_empty() {
+            let subjects: Vec<_> = scope.keys().cloned().collect();
+            // There are at most 16 predicate keys. Only the number of
+            // placeholders enters the SQL text. All values are bound.
+            let marks = std::iter::repeat_n("?", keys.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT id,descriptor FROM objects
+                 WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
+                 AND json_extract(CAST(descriptor AS TEXT), '$.subject')=?
+                 AND json_extract(CAST(descriptor AS TEXT), '$.key') IN ({marks})"
+            );
+            for store in stores {
+                let mut stmt = store.db.prepare_cached(&sql)?;
+                for subject in &subjects {
+                    let params = std::iter::once(subject.as_str()).chain(keys.iter().copied());
+                    let mut rows = stmt.query(rusqlite::params_from_iter(params))?;
+                    while let Some(row) = rows.next()? {
+                        let id: String = row.get(0)?;
+                        if !scope.contains_key(&id) {
+                            ensure!(scope.len() < 100_000, "query scope exceeds 100000 objects");
+                            let bytes = row.get_ref(1)?.as_blob()?;
+                            remaining = remaining
+                                .checked_sub(bytes.len())
+                                .context("query scope exceeds 64 MiB")?;
+                            let obj = read_object(&id, bytes)?;
+                            scope.insert(id, obj);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(scope)
+    }
+
     /// Query a bounded snapshot without changing it.
     pub fn query(&self, request: &Value) -> Result<Value> {
         let Some(scope) = super::query::neighborhood(request)? else {
-            return super::query::query(&self.snapshot()?, request);
+            return super::query::query(&Self::candidates(&[self], request)?, request);
         };
         // The grammar guarantees a connected pattern. After n expansions
         // every possible binding lies in this neighborhood. Include the
@@ -455,6 +593,122 @@ impl GraphStore {
 mod tests {
     use super::*;
     use id_core::portable_graph::cid;
+
+    #[test]
+    fn test_indexed_relation_larger_than_snapshot_limit() -> Result<()> {
+        // Oracle: the relational lookup uses the partial expression index.
+        // The unrelated file count alone would exceed a full snapshot.
+        let dir = tempfile::tempdir()?;
+        let mut store = GraphStore::open(dir.path(), 0)?;
+        let tx = store.db.transaction()?;
+        {
+            let mut stmt = tx.prepare("INSERT INTO objects(id,descriptor) VALUES(?1,?2)")?;
+            let hash = cid(b"x");
+            for n in 0..100_001 {
+                // Canonical descriptor bytes, inserted in bulk so this tests
+                // indexed reads rather than timing 100001 individual commits.
+                let bytes = format!(
+                    r#"{{"format":"bytes","hash":"{hash}","kind":"file","label":"{n}","size":1,"sources":[]}}"#
+                );
+                let id = cid(bytes.as_bytes());
+                if n == 0 {
+                    assert_eq!(
+                        read_object(&id, bytes.as_bytes())?,
+                        file(&hash, 1, "0", &[], "bytes")?
+                    );
+                }
+                stmt.execute(params![id, bytes.as_bytes()])?;
+            }
+        }
+        tx.commit()?;
+        let a = store.insert(file(&cid(b"a"), 1, "A", &[], "bytes")?)?;
+        let b = store.insert(file(&cid(b"b"), 1, "B", &[], "bytes")?)?;
+        let link = store.insert(id_core::portable_graph::link(&a, "rare", &b, "", false)?)?;
+        let explain = format!("EXPLAIN QUERY PLAN {RELATION_IDS}");
+        let detail: String = store.db.query_row(&explain, ["rare"], |r| r.get(3))?;
+        assert!(
+            detail.contains("SEARCH") && detail.contains("graph_relation"),
+            "{detail}"
+        );
+        let req = serde_json::json!({"match":[{"from":"x","edge":"e","to":"y","relation":"rare"}],"return":["e"]});
+        assert_eq!(store.query_scope(&req)?.len(), 3);
+        assert_eq!(store.query(&req)?, serde_json::json!([{"e":link}]));
+        Ok(())
+    }
+
+    #[test]
+    fn test_union_join_with_third_store_evidence() -> Result<()> {
+        use id_core::portable_graph::{link, property};
+        use serde_json::json;
+        // Oracle: a query over the full closed union includes a second hop
+        // from a store that lacks the bound start and a predicate from a
+        // store that contains no links. Repeated stores introduce no rows.
+        let dir = tempfile::tempdir()?;
+        let mut left = GraphStore::open(&dir.path().join("left"), 0)?;
+        let mut right = GraphStore::open(&dir.path().join("right"), 0)?;
+        let mut annotations = GraphStore::open(&dir.path().join("annotations"), 0)?;
+        let a = left.insert(file(&cid(b"a"), 1, "A", &[], "bytes")?)?;
+        let shared = file(&cid(b"b"), 1, "B", &[], "bytes")?;
+        let b = left.insert(shared.clone())?;
+        right.insert(shared.clone())?;
+        annotations.insert(shared)?;
+        let c = right.insert(file(&cid(b"c"), 1, "C", &[], "bytes")?)?;
+        let first = left.insert(link(&a, "cites", &b, "", false)?)?;
+        let second = right.insert(link(&b, "cites", &c, "", false)?)?;
+        annotations.insert(property(&b, "id", json!(7))?)?;
+        left.insert(link(&a, "unrelated", &first, "", false)?)?;
+        let mut req = json!({
+            "match":[{"from":"x","edge":"e","to":"y","relation":"cites"},
+                     {"from":"y","edge":"f","to":"z","relation":"cites"}],
+            "bind":{"x":a},
+            "where":[{"var":"y","key":"prop:id","value":7}],
+            "return":["e","f"]
+        });
+        let stores = [&left, &right, &annotations, &left];
+        let full = [left.snapshot()?, right.snapshot()?, annotations.snapshot()?]
+            .into_iter()
+            .flatten()
+            .collect::<Objects>();
+        let expected = json!([{"e":first,"f":second}]);
+        assert_eq!(super::super::query::query(&full, &req)?, expected);
+        assert_eq!(GraphStore::query_union(&stores, &req)?, expected);
+        assert_eq!(GraphStore::query_union(&[&left, &right], &req)?, json!([]));
+        assert!(GraphStore::query_union(&[], &req).is_err());
+        assert!(GraphStore::query_union(&[&left; 9], &req).is_err());
+        req["match"][1] = json!({"from":"y","edge":"f","to":"z"});
+        assert_eq!(GraphStore::query_union(&stores, &req)?, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn test_indexed_links_to_links_and_shared_edges() -> Result<()> {
+        use id_core::portable_graph::{link, property};
+        use serde_json::json;
+        // Oracle: exact-relation extraction agrees with the pure query on
+        // a full snapshot for an edge endpoint and attached annotation.
+        let dir = tempfile::tempdir()?;
+        let mut db = GraphStore::open(dir.path(), 0)?;
+        let a = db.insert(file(&cid(b"a"), 1, "A", &[], "bytes")?)?;
+        let b = db.insert(file(&cid(b"b"), 1, "B", &[], "bytes")?)?;
+        let shared = db.insert(link(&a, "same", &b, "", true)?)?;
+        let evidence = db.insert(link(&b, "supports", &shared, "", false)?)?;
+        let score = db.insert(property(&shared, "score", json!(95))?)?;
+        let unrelated = db.insert(property(&shared, "unrelated", json!("no"))?)?;
+        let req = json!({
+            "match":[{"from":"x","edge":"e","to":"y","relation":"same","direction":"undirected"},
+                     {"from":"y","edge":"proof","to":"e","relation":"supports"}],
+            "where":[{"var":"e","key":"score","value":95}],
+            "return":["proof"]
+        });
+        let scope = db.query_scope(&req)?;
+        assert!(scope.contains_key(&score) && !scope.contains_key(&unrelated));
+        assert_eq!(
+            db.query(&req)?,
+            super::super::query::query(&db.snapshot()?, &req)?
+        );
+        assert_eq!(db.query(&req)?, json!([{"proof":evidence}]));
+        Ok(())
+    }
 
     #[test]
     fn test_many_aliases_and_inconsistent_batch_rollback() -> Result<()> {

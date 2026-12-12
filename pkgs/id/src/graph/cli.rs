@@ -21,7 +21,7 @@ fn input(source: impl Read) -> Result<Value> {
     )?)?)
 }
 
-fn request(path: &Path) -> Result<Value> {
+pub(super) fn request(path: &Path) -> Result<Value> {
     ensure!(path.is_file(), "expected a regular request file");
     input(File::open(path)?)
 }
@@ -105,7 +105,7 @@ pub async fn dispatch(args: GraphArgs) -> Result<()> {
     use GraphCommand as Cmd;
     if !matches!(
         args.command,
-        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_)
+        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) | Cmd::Federate(_) | Cmd::QueryHost(_)
     ) {
         return run(args);
     }
@@ -114,6 +114,14 @@ pub async fn dispatch(args: GraphArgs) -> Result<()> {
         .context("choose a private collection with id graph --store PATH")?;
     let mut store = GraphStore::open(&root, args.inline)?;
     let report = match args.command {
+        Cmd::Federate(opts) => {
+            let query = match &opts.pattern {
+                Some(pattern) => syntax::parse(pattern)?,
+                None => input(io::stdin().lock())?,
+            };
+            super::federation::run(&mut store, &query, &opts).await?
+        }
+        Cmd::QueryHost(opts) => super::federation::host(&store, &opts).await?,
         Cmd::Bind {
             path,
             target,
@@ -189,7 +197,7 @@ pub fn run(args: GraphArgs) -> Result<()> {
                 a.before
             )?)?
         ),
-        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) => {
+        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) | Cmd::Federate(_) | Cmd::QueryHost(_) => {
             anyhow::bail!("use graph::dispatch for identity and peer commands")
         }
         Cmd::Snapshot => println!("{}", json!({"objects":store.snapshot()?})),
@@ -243,8 +251,10 @@ pub fn run(args: GraphArgs) -> Result<()> {
             let value = parse_json_without_duplicate_keys(&value)?;
             println!("{}", store.insert(property(&subject, &key, value)?)?);
         }
-        Cmd::Match { pattern } => println!("{}", store.query(&syntax::parse(&pattern)?)?),
-        Cmd::Query => println!("{}", store.query(&input(io::stdin().lock())?)?),
+        Cmd::Match { pattern, also } => {
+            println!("{}", combined(&store, &syntax::parse(&pattern)?, also)?)
+        }
+        Cmd::Query { also } => println!("{}", combined(&store, &input(io::stdin().lock())?, also)?),
         Cmd::Share(options) => println!("{}", share(&store, options)?),
         Cmd::Missing { pack: path } => {
             let objects = pack::read_reference(&path)?;
@@ -265,4 +275,16 @@ pub fn run(args: GraphArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn combined(store: &GraphStore, query: &Value, also: Vec<std::path::PathBuf>) -> Result<Value> {
+    ensure!(also.len() <= 7, "expected at most seven additional stores");
+    let other = also
+        .iter()
+        .map(|p| GraphStore::open_read_only(p))
+        .collect::<Result<Vec<_>>>()?;
+    let all = std::iter::once(store)
+        .chain(other.iter())
+        .collect::<Vec<_>>();
+    GraphStore::query_union(&all, query)
 }
