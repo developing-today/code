@@ -13,6 +13,13 @@ Model : {
     dealt : List(List(U64)),
     commitment : Str,
     viewer : Str,
+    auction_calls : List(Str),
+    auction_turn : U64,
+    highest_contract : U64,
+    highest_bidder : U64,
+    doubled : U64,
+    consecutive_passes : U64,
+    auction_closed : Bool,
     last_msg : Str,
 }
 
@@ -49,6 +56,13 @@ init = |seed| deal({
     dealt: [[], [], [], []],
     commitment: "",
     viewer: "n",
+    auction_calls: [],
+    auction_turn: 0,
+    highest_contract: 0,
+    highest_bidder: 4,
+    doubled: 0,
+    consecutive_passes: 0,
+    auction_closed: Bool.False,
     last_msg: "",
 })
 
@@ -67,7 +81,14 @@ deal = |m| {
         hands,
         dealt: hands,
         commitment: commit,
-        last_msg: "DEALT hand ${U64.to_str(hand_no)}; 13 cards per seat; commitment ${commit}",
+        auction_calls: [],
+        auction_turn: (hand_no + 3) % 4,
+        highest_contract: 0,
+        highest_bidder: 4,
+        doubled: 0,
+        consecutive_passes: 0,
+        auction_closed: Bool.False,
+        last_msg: "DEALT hand ${U64.to_str(hand_no)}; dealer ${seat_name((hand_no + 3) % 4)}; 13 cards per seat; commitment ${commit}",
     }
 }
 
@@ -109,9 +130,128 @@ update = |m, _pid, raw| {
             if value == 0 { { ..m, last_msg: "ERROR: invalid_seed" } }
             else { deal({ ..m, seed: value % 1000000007, hand_no: 0 }) }
         }
-        "help" => { ..m, last_msg: "COMMANDS: as n|e|s|w|spectator | new <seed> | help" }
+        "bid" => handle_bid(m, List.first(cmd.args) ?? "")
+        "help" => { ..m, last_msg: "COMMANDS: as n|e|s|w|spectator | bid <1C..7NT|pass|double|redouble> | new <seed> | help" }
         "quit" => { ..m, last_msg: "BYE bridge" }
         _ => { ..m, last_msg: "ERROR: unknown_command" }
+    }
+}
+
+contract_calls : List(Str)
+contract_calls = [
+    "1C", "1D", "1H", "1S", "1NT",
+    "2C", "2D", "2H", "2S", "2NT",
+    "3C", "3D", "3H", "3S", "3NT",
+    "4C", "4D", "4H", "4S", "4NT",
+    "5C", "5D", "5H", "5S", "5NT",
+    "6C", "6D", "6H", "6S", "6NT",
+    "7C", "7D", "7H", "7S", "7NT",
+]
+
+call_rank : Str -> U64
+call_rank = |text| {
+    if text == "pass" or text == "Pass" or text == "PASS" {
+        0
+    } else if text == "double" or text == "DOUBLE" or text == "X" {
+        36
+    } else if text == "redouble" or text == "REDOUBLE" or text == "XX" {
+        37
+    } else {
+        find_call_rank(contract_calls, 1, text)
+    }
+}
+
+find_call_rank : List(Str), U64, Str -> U64
+find_call_rank = |calls, rank, wanted| match List.first(calls) {
+    Err(_) => 99
+    Ok(head) => if head == wanted { rank } else { find_call_rank(List.drop_first(calls, 1), rank + 1, wanted) }
+}
+
+call_text : U64 -> Str
+call_text = |rank| {
+    if rank == 0 { "Pass" }
+    else if rank == 36 { "X" }
+    else if rank == 37 { "XX" }
+    else { List.get(contract_calls, rank - 1) ?? "?" }
+}
+
+seat_name : U64 -> Str
+seat_name = |seat| List.get(seat_names, seat) ?? "?"
+
+handle_bid : Model, Str -> Model
+handle_bid = |m, raw_call| {
+    seat = seat_index(m.viewer)
+    rank = call_rank(raw_call)
+    if m.auction_closed {
+        { ..m, last_msg: "ERROR: auction_closed" }
+    } else if seat >= 4 {
+        { ..m, last_msg: "ERROR: spectator_cannot_bid" }
+    } else if seat != m.auction_turn {
+        { ..m, last_msg: "ERROR: not_your_turn ${seat_name(m.auction_turn)}" }
+    } else if rank == 99 {
+        { ..m, last_msg: "ERROR: invalid_call" }
+    } else if rank == 0 {
+        passes = m.consecutive_passes + 1
+        closed = if m.highest_contract == 0 { passes >= 4 } else { passes >= 3 }
+        next = {
+            ..m,
+            auction_calls: List.append(m.auction_calls, "Pass"),
+            auction_turn: (seat + 1) % 4,
+            consecutive_passes: passes,
+            auction_closed: closed,
+        }
+        if closed {
+            if m.highest_contract == 0 {
+                { ..next, last_msg: "AUCTION CLOSED: PASSED OUT" }
+            } else {
+                { ..next, last_msg: "AUCTION CLOSED: CONTRACT ${call_text(m.highest_contract)}${if m.doubled == 1 { " X" } else if m.doubled == 2 { " XX" } else { "" }}" }
+            }
+        } else {
+            { ..next, last_msg: "BID ${seat_name(seat)} Pass NEXT ${seat_name(next.auction_turn)}" }
+        }
+    } else if rank <= 35 {
+        if rank <= m.highest_contract {
+            { ..m, last_msg: "ERROR: bid_not_higher" }
+        } else {
+            next = {
+                ..m,
+                auction_calls: List.append(m.auction_calls, call_text(rank)),
+                auction_turn: (seat + 1) % 4,
+                highest_contract: rank,
+                highest_bidder: seat,
+                doubled: 0,
+                consecutive_passes: 0,
+            }
+            { ..next, last_msg: "BID ${seat_name(seat)} ${call_text(rank)} NEXT ${seat_name(next.auction_turn)}" }
+        }
+    } else if rank == 36 {
+        if m.highest_contract == 0 {
+            { ..m, last_msg: "ERROR: double_without_contract" }
+        } else if m.doubled != 0 {
+            { ..m, last_msg: "ERROR: already_doubled" }
+        } else if seat % 2 == m.highest_bidder % 2 {
+            { ..m, last_msg: "ERROR: double_same_partnership" }
+        } else {
+            next = {
+                ..m,
+                auction_calls: List.append(m.auction_calls, "X"),
+                auction_turn: (seat + 1) % 4,
+                doubled: 1,
+                consecutive_passes: 0,
+            }
+            { ..next, last_msg: "BID ${seat_name(seat)} X NEXT ${seat_name(next.auction_turn)}" }
+        }
+    } else if m.doubled != 1 or seat % 2 != m.highest_bidder % 2 {
+        { ..m, last_msg: "ERROR: invalid_redouble" }
+    } else {
+        next = {
+            ..m,
+            auction_calls: List.append(m.auction_calls, "XX"),
+            auction_turn: (seat + 1) % 4,
+            doubled: 2,
+            consecutive_passes: 0,
+        }
+        { ..next, last_msg: "BID ${seat_name(seat)} XX NEXT ${seat_name(next.auction_turn)}" }
     }
 }
 
@@ -131,22 +271,61 @@ projection = |m| {
         "east: ${if own == 1 { cards_text(List.get(m.hands, 1) ?? []) } else { "13 cards" }}",
         "south: ${if own == 2 { cards_text(List.get(m.hands, 2) ?? []) } else { "13 cards" }}",
         "west: ${if own == 3 { cards_text(List.get(m.hands, 3) ?? []) } else { "13 cards" }}",
+        "auction: ${auction_text(m)}",
+        "auction turn: ${seat_name(m.auction_turn)}",
         "deck commitment ${m.commitment}",
         m.last_msg,
     ]
 }
 
+auction_text : Model -> Str
+auction_text = |m| {
+    dealer = (m.hand_no + 3) % 4
+    Str.join_with(List.map(seq(List.len(m.auction_calls)), |i| "${seat_name((dealer + i) % 4)}:${List.get(m.auction_calls, i) ?? "?"}"), " ")
+}
+
 records : Model -> Str
-records = |m| "{\"game\":\"bridge\",\"hand\":${U64.to_str(m.hand_no)},\"hand_counts\":[13,13,13,13],\"deck_commitment\":\"${m.commitment}\"}"
+records = |m| encode_json_safe(RocJson.Object([
+    { key: "game", value: RocJson.String("bridge") },
+    { key: "hand", value: RocJson.Number(U64.to_str(m.hand_no)) },
+    { key: "hand_counts", value: RocJson.Array([RocJson.Number("13"), RocJson.Number("13"), RocJson.Number("13"), RocJson.Number("13")]) },
+    { key: "deck_commitment", value: RocJson.String(m.commitment) },
+    { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+    { key: "contract", value: RocJson.String(if m.highest_contract == 0 { "" } else { call_text(m.highest_contract) }) },
+    { key: "doubled", value: RocJson.Number(U64.to_str(m.doubled)) },
+    { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
+]))
 
 wants : Model -> Str
 wants = |_m| "{}"
 
 snapshot : Model -> Str
-snapshot = |m| U64.to_str(m.seed)
+snapshot = |m| encode_json_safe(RocJson.Object([
+    { key: "v", value: RocJson.String("BRIDGE1") },
+    { key: "seed", value: RocJson.Number(U64.to_str(m.seed)) },
+    { key: "viewer", value: RocJson.String(m.viewer) },
+    { key: "auction_calls", value: RocJson.Array(List.map(m.auction_calls, |call| RocJson.String(call))) },
+]))
 
 restore : Str -> Model
-restore = |s| init(parse_u64_or(s, 1))
+restore = |raw| match RocJson.decode(raw) {
+    Err(_) => init(0)
+    Ok(obj) => {
+        seed = json_u64_or(obj, "seed", 0)
+        viewer = json_str_or(obj, "viewer", "n")
+        if json_str_or(obj, "v", "") != "BRIDGE1" or seed == 0 or seed >= 1000000007 or (!List.any(seat_names, |seat| seat == viewer) and viewer != "spectator") {
+            init(0)
+        } else {
+            replayed = List.fold(json_array(obj, "auction_calls"), { model: init(seed), valid: Bool.True }, |acc, value| {
+                call = json_as_str(value)
+                acting = { ..acc.model, viewer: seat_name(acc.model.auction_turn) }
+                next = update(acting, 0, "bid ${call}")
+                { model: next, valid: acc.valid and !Str.starts_with(next.last_msg, "ERROR:") }
+            })
+            if replayed.valid { { ..replayed.model, viewer: viewer } } else { init(0) }
+        }
+    }
+}
 
 cards_text : List(U64) -> Str
 cards_text = |cards| Str.join_with(List.map(cards, card_name), " ")
@@ -414,6 +593,7 @@ sha256_hex = |bytes| {
 ## three passes after a bid close the auction.
 expect {
     north = update(init(17), 0, "bid 1C")
+    out_of_turn = update(north, 0, "bid 1D")
     east = update(north, 0, "as e")
     east_bid = update(east, 0, "bid 1D")
     south = update(east_bid, 0, "as s")
@@ -422,10 +602,43 @@ expect {
     west_pass = update({ ..south_pass, viewer: "w" }, 0, "bid pass")
     north_pass = update({ ..west_pass, viewer: "n" }, 0, "bid pass")
     Str.contains(north.last_msg, "BID n 1C NEXT e")
+    and Str.contains(out_of_turn.last_msg, "ERROR: not_your_turn e")
     and Str.contains(east_bid.last_msg, "BID e 1D NEXT s")
     and Str.contains(rejected.last_msg, "ERROR: bid_not_higher")
     and Str.contains(records(rejected), "1C")
     and Str.contains(north_pass.last_msg, "CONTRACT 1D")
     and Str.contains(north_pass.last_msg, "AUCTION CLOSED")
+}
+
+## The oracle is Bridge partnership law: only the opponents of the current
+## contract may double, only its partnership may redouble, and three passes
+## after the redouble close the doubled state; snapshots replay public calls.
+expect {
+    opening = update(init(23), 0, "bid 1NT")
+    east = update({ ..opening, viewer: "e" }, 0, "bid double")
+    south = update({ ..east, viewer: "s" }, 0, "bid redouble")
+    west = update({ ..south, viewer: "w" }, 0, "bid pass")
+    north = update({ ..west, viewer: "n" }, 0, "bid pass")
+    closed = update({ ..north, viewer: "e" }, 0, "bid pass")
+    restored = restore(snapshot(closed))
+    Str.contains(closed.last_msg, "CONTRACT 1NT XX")
+    and Str.contains(records(closed), "XX")
+    and closed.auction_closed
+    and restored.auction_closed
+    and restored.highest_contract == closed.highest_contract
+    and List.len(restored.auction_calls) == List.len(closed.auction_calls)
+    and restored.viewer == closed.viewer
+    and snapshot(restored) == snapshot(closed)
+}
+
+## Four opening passes are the passed-out auction; no contract is invented.
+expect {
+    n = update(init(29), 0, "bid pass")
+    e = update({ ..n, viewer: "e" }, 0, "bid pass")
+    s = update({ ..e, viewer: "s" }, 0, "bid pass")
+    w = update({ ..s, viewer: "w" }, 0, "bid pass")
+    Str.contains(w.last_msg, "PASSED OUT")
+    and w.highest_contract == 0
+    and w.auction_closed
 }
 
