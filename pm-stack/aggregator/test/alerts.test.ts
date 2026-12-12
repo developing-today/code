@@ -41,6 +41,8 @@ import {
   type PushOutcome,
   type PushTarget,
   recordSwProbe,
+  serializePushPayload,
+  MAX_WEB_PUSH_PAYLOAD_BYTES,
   swProbeSummary,
 } from "../src/push.ts";
 import { renderAlerts } from "../src/render.ts";
@@ -394,6 +396,25 @@ describe("payload + deep link (design §3)", () => {
     const esc = buildIncidentPayload(incident, "https://amd-6.example.ts.net", true);
     expect(esc.escalation).toBe(true);
     expect(esc.title).toStartWith("Escalation:");
+  });
+
+  test("serialized push payloads stay within the UTF-8 budget without mutating incident diagnostics", () => {
+    for (const body of ["diagnostic output ".repeat(400), "診断出力🔧".repeat(500)]) {
+      const longIncident = { ...incident, body };
+      const payload = buildIncidentPayload(longIncident, "https://amd-6.example.ts.net", false);
+      const serialized = serializePushPayload(payload);
+
+      expect(new TextEncoder().encode(serialized).byteLength).toBeLessThanOrEqual(MAX_WEB_PUSH_PAYLOAD_BYTES);
+      expect(JSON.parse(serialized).body.length).toBeLessThan(payload.body.length);
+      // Intake/storage keeps the original diagnostic; only the display copy is bounded.
+      expect(longIncident.body).toBe(body);
+      expect(payload.body).toContain(body);
+    }
+  });
+
+  test("short notifications retain their exact serialized shape", () => {
+    const payload = buildIncidentPayload(incident, "https://amd-6.example.ts.net", false);
+    expect(serializePushPayload(payload)).toBe(JSON.stringify(payload));
   });
 });
 
