@@ -144,9 +144,13 @@ $("file").onchange=async()=>{
 };
 async function boot() {
   try {
-    const response=await fetch("../player/apps/sky-courier-web.wasm");
-    if (!response.ok) throw new Error();
-    bytes=await response.arrayBuffer();
+    if (typeof SKY_COURIER_BYTES==="string") {
+      bytes=Uint8Array.from(atob(SKY_COURIER_BYTES),s=>s.charCodeAt(0)).buffer;
+    } else {
+      const response=await fetch("../player/apps/sky-courier-web.wasm");
+      if (!response.ok) throw new Error();
+      bytes=await response.arrayBuffer();
+    }
     guest=await WebWasmApp.instantiate(bytes);
     try {
       lastSave=localStorage.getItem(key);
@@ -160,5 +164,13 @@ async function boot() {
     $("coach").textContent="Couldn’t start the ship. Check your connection, then reload this page.";
   }
 }
-setupDock(pets,names);
+if (typeof OFFLINE_SITE==="string") {
+  for (const [id,path] of [["social","haven/?dock=1"],["puzzle","signal/"],["planner","crew/"]]) {
+    const link=$(id);
+    link.href=OFFLINE_SITE+"/try/"+path;
+    link.target="_blank";
+    link.rel="noopener noreferrer";
+  }
+  $("solo").setAttribute("aria-current","page");
+} else setupDock(pets,names);
 boot();

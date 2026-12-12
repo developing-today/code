@@ -2,7 +2,9 @@ import { address, arms, hint, lastBoard, neighbor, powered, puzzle, turn, undo }
 
 const $ = id => document.getElementById(id);
 const { board, dock } = address(location.search);
-const invited = new URLSearchParams(location.search).get("relay") === "1";
+const offline = typeof OFFLINE_SITE === "string";
+const site = offline ? OFFLINE_SITE : location.origin;
+const invited = !offline && new URLSearchParams(location.search).get("relay") === "1";
 const bestKey = "id.signal-loom.best.v1";
 const readScores = () => {
   try {
@@ -15,7 +17,7 @@ const scores = readScores();
 let game, cells, selected, help, solved;
 let challengeVersion = 0;
 
-$("home").href = "/try/haven/?dock=" + dock;
+$("home").href = (offline ? site : "") + "/try/haven/?dock=" + dock;
 $("dock").textContent = "Dock " + String(dock).padStart(2,"0");
 const challenge = () => "/try/signal/?dock=" + dock + "&board=" + game.board;
 const row = i => Math.floor(i / game.size) + 1;
@@ -137,7 +139,7 @@ function start(n, navigate = true) {
   $("board").replaceChildren(...cells);
   render();
   if (navigate) {
-    history.replaceState(null,"",challenge() + (invited && game.board === board ? "&relay=1" : ""));
+    if (!offline) history.replaceState(null,"",challenge() + (invited && game.board === board ? "&relay=1" : ""));
     $("number").scrollIntoView({block:"nearest"});
     focus(selected);
   }
@@ -194,7 +196,7 @@ $("post-relay").onclick = async () => {
 };
 $("share").onclick = async () => {
   const version = challengeVersion;
-  const link = location.origin + challenge();
+  const link = site + challenge();
   $("link").value = link;
   $("link").hidden = false;
   try {

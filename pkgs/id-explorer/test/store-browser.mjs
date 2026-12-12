@@ -243,7 +243,7 @@ async function exercise(browser, width) {
       ["sale-price","#sale-price .primary"],["trip-cost","#trip-cost .primary"],
       ["shift-hours","#shift-hours .primary"],["paint-plan","#paint-plan .primary"],
       ["table-workshop","#sample"],["sky-courier","[data-command=\"buy 0\"]"],
-      ["signal-loom",".tile"],["crew-calls","h1"],
+      ["signal-loom","#board .tile:first-child"],["crew-calls","#title"],
       ["floor-pack","#floor-pack .primary"],
       ["drive-time","#drive-time .primary"],
       ["power-cost","#power-cost .primary"],

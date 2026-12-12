@@ -26,7 +26,7 @@ function guard(fn) {
     note(error instanceof DOMException ? "Browser storage is unavailable. Keep the call open in this tab." : error.message);
   }
 }
-const origin=location.origin;
+const origin=typeof OFFLINE_SITE==="string" ? OFFLINE_SITE : location.origin;
 const localKey="id.crew.v1";
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
 for (const node of document.querySelectorAll(".zone")) node.textContent=zone;
@@ -188,7 +188,7 @@ function present(data,isGuest,unsaved) {
   $("event").textContent=call.title;
   $("duration").textContent=call.minutes+" minutes";
   $("visit").hidden=!call.dock;
-  $("visit").href="/try/haven/?dock="+call.dock;
+  $("visit").href=(typeof OFFLINE_SITE==="string" ? OFFLINE_SITE : "")+"/try/haven/?dock="+call.dock;
   $("visit").textContent="Open Drift Haven · Dock "+call.dock+" ↗";
   $("invite").value=origin+"/try/crew/"+invitation(call);
   $("reply-tip").textContent=guest?"Send the reply code back to your organizer in your chat. It includes your name, answers and invitation.":"Save your choices alongside those of your crew.";

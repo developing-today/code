@@ -22,6 +22,10 @@ Choose **Shared dock** on public Launchpad. Sign in with your Launchpad account 
 - Open the crew puzzle from a dock and finish in 150 turns or fewer to post a score. The Worker replays each move and keeps only your best turn count for that beacon. The first solution earns one star. Lighting the beacon starts a new board. A regular challenge link stays independent of the scoreboard.
 - Solo credit, cargo and file imports stay separate. The public world accepts only game actions. A companion chosen in your public cabin is independent of the one on your ship.
 
+## Play without a connection
+
+Download Sky Courier from **How to play & keep your voyage**, Signal Loom from **How to play & controls**, or Crew Calls from the planner footer. Open each HTML file in a browser with JavaScript enabled. It contains the application alone. Move an existing voyage using **Save to file** and **Open voyage**. Shared docks and links sent to friends open the public website online.
+
 ## Verification
 
 Run through Fleet from `pkgs/id-explorer` in the existing Chromium shell with dependencies installed.

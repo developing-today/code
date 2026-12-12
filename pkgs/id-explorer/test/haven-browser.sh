@@ -13,6 +13,7 @@ bash "$web/build-apps.sh" sky-courier
 mkdir -p "$dest/player/apps"
 cp "$web/web/apps/sky-courier-web.wasm" "$dest/player/apps/"
 cp "$web/web/runtime.mjs" "$dest/"
+node haven/portable.mjs "$dest"
 export HAVEN_STAGE="$stage"
 export CHROME_BIN="$(command -v chromium)"
 node test/haven-browser.mjs

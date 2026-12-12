@@ -2,7 +2,10 @@
 // has its own workerd, temporary SQLite and R2 storage, and virtual passkey.
 import assert from "node:assert/strict";
 if (process.argv.length!==2) throw new Error("Usage: node test/haven-browser.mjs");
-import { readFile } from "node:fs/promises";
+import { readFile, copyFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
@@ -98,6 +101,52 @@ async function voyage(page,width) {
   assert.match(await page.innerText("#pack"),/0\/4/);
   console.log("Verified first voyage, pet, cargo, recovery, replay and reset",width);
 }
+async function portable(browser,mf) {
+  const files=await mkdtemp(join(tmpdir(),"haven-editions-"));
+  const page=await browser.newPage({hasTouch:true,viewport:{width:360,height:840},serviceWorkers:"block"});
+  page.setDefaultTimeout(8000);
+  const problems=[];
+  page.on("pageerror",e=>problems.push(e.message));
+  page.on("request",req=>{if(/^https?:/.test(req.url())) problems.push("External request");});
+  await page.context().setOffline(true);
+  try {
+    for(const [app,title] of [["haven","Sky-Courier"],["signal","Signal-Loom"],["crew","Crew-Calls"]]) {
+      const res=await mf.dispatchFetch(origin+"/try/"+app+".download");
+      const filename="ID-"+title+".html";
+      assert.equal(res.status,200);
+      assert.equal(res.headers.get("content-disposition"),'attachment; filename="'+filename+'"');
+      const local=join(files,filename);
+      await writeFile(local,await res.text());
+      await page.goto(pathToFileURL(local).href);
+      assert.equal(await page.locator("[data-copy]").count(),0);
+      if (app==="haven") {
+        await page.locator("body[data-ready]").waitFor();
+        await page.tap('[data-command="buy 0"]');
+        assert.equal(await page.innerText("#wallet b"),"21 cr");
+        assert.match(await page.getAttribute("#social","href"),/^https:\/\/id-launchpad\..*\/try\/haven\/\?dock=1$/);
+      } else if (app==="signal") {
+        for(const i of [5,7,1]) await page.locator(".tile").nth(i).tap();
+        await page.tap("#share");
+        assert.match(await page.inputValue("#link"),/^https:\/\/id-launchpad\..*board=1$/);
+        await page.tap("#next");
+        assert.equal(await page.innerText("#number"),"2");
+      } else {
+        await page.waitForSelector("#times input");
+        await page.fill("#title","Game night");
+        await page.tap("#create");
+        await page.waitForSelector("#invite");
+        assert.match(await page.inputValue("#invite"),/^https:\/\/id-launchpad\..*\/try\/crew\/#crew1\./);
+      }
+      assert.deepEqual(problems,[]);
+      if (shots) await copyFile(local,join(shots,filename));
+      console.log("Verified offline",title);
+    }
+  } finally {
+    await page.context().close();
+    await rm(files,{recursive:true,force:true});
+  }
+}
+
 async function register(page) {
 
   const cdp = await page.context().newCDPSession(page);
@@ -239,6 +288,7 @@ try {
     await voyage(pages[0],360);
     await voyage(pages[1],1200);
     await together(...pages);
+    await portable(browser,mf);
     assert.deepEqual(errors,[]);
   } catch(error) {
     console.error(errors);
