@@ -393,7 +393,8 @@ test("author across both hosts, replace a shared revision and reopen the local n
   };
   const ready = async () => {
     await page.goto(new URL("/atlas-notes", service.url).href);
-    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    await expect(page.getByRole("status")).toContainText("Write a note or search this local notebook.");
+    await expect(page.getByRole("button", { name: "Create Reader A sample notes" })).toBeHidden();
   };
   const switchToReader = async () => {
     await page.getByLabel("ID session").selectOption("reader-b");
@@ -402,6 +403,9 @@ test("author across both hosts, replace a shared revision and reopen the local n
   };
   try {
     await ready();
+    await page.getByLabel("New revision").fill("界".repeat(342));
+    await page.getByRole("button", { name: "Publish revision" }).click();
+    await expect(page.getByRole("status")).toContainText("at most 1,024 UTF-8 bytes");
     await page.getByLabel("New revision").fill("Lantern café — 東京");
     await page.getByRole("button", { name: "Publish revision" }).click();
     await expect(page.getByRole("status")).toContainText("Published note-a@r1");

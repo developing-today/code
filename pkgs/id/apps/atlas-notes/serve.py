@@ -59,7 +59,6 @@ class SessionAuthority:
 class Notebook:
     def __init__(self, binary, policy_path, access_binary=None, state_path=None, local=False):
         self.binary = binary
-        self.book = json.loads((APP / "notebook.json").read_text())
         self.policy_path = policy_path
         self.local = local
         self.authority = SessionAuthority(access_binary, state_path, local) if access_binary else None
@@ -68,6 +67,8 @@ class Notebook:
             # Confirm the state was loaded and the writer lock acquired
             # before announcing a listening URL.
             self.authority.call({"op": "ready"})
+        else:
+            self.book = json.loads((APP / "notebook.json").read_text())
         self.published = local or self.authority is None
         self.fixture_reader = self.book["reader"]
         self.initial_reader = self.reader()
@@ -446,7 +447,7 @@ def main():
     )
     modes.add_argument(
         "--session-atlas-binary", type=Path,
-        help="Use real Atlas FTS over the current ID session's permitted sample notes",
+        help="Use real Atlas FTS over the current ID session's permitted notes",
     )
     modes.add_argument(
         "--fixture",

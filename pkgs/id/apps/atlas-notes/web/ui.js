@@ -56,6 +56,10 @@ editor.addEventListener("submit", async (event) => {
   if (!session || reader.value !== "reader-a") return;
   const current = session;
   const text = draft.value;
+  if (!text.trim() || new TextEncoder().encode(text).length > 1024) {
+    status.textContent = "Enter note text of at most 1,024 UTF-8 bytes.";
+    return;
+  }
   const source = document.querySelector("#source").value;
   try {
     const result = await post("publish", { session, source, text });
@@ -241,7 +245,9 @@ search.addEventListener("submit", async (event) => {
 });
 
 openSession(reader.value).then(() => {
-  status.textContent = "Reader A ID session active. Create the sample notes to begin.";
+  status.textContent = author.hidden
+    ? "Reader A ID session active. Create the sample notes to begin."
+    : "Reader A ID session active. Write a note or search this local notebook.";
 }).catch(() => {
   status.textContent = "Could not open the ID session.";
 });
