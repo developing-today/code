@@ -74,7 +74,8 @@ export class Realm {
     const { members, nextAt, checkpoint } = data;
     if (!validInt(nextAt) || !nextAt || !Array.isArray(members) || !members.length ||
         members.length > capacityFor(this.world) || new Set(members.map(m => m.id)).size !== members.length ||
-        members.some(m => !/^u-[0-9a-f]{64}$/.test(m.id) || !validInt(m.version) || !m.version) ||
+        members.some((m, i) => !/^u-[0-9a-f]{64}$/.test(m.id) || !validInt(m.version) ||
+          (m.version - 1) % capacityFor(this.world) !== i) ||
         typeof checkpoint !== "string" || !checkpoint.startsWith("LR1|" + this.world + "|"))
       throw new Error("Invalid realm envelope");
     return data;

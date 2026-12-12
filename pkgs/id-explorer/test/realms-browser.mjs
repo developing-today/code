@@ -85,7 +85,9 @@ async function verify(mf, world, limit) {
       body: JSON.stringify({command, version, ...extra})});
   const read = async (target, cookie) => (await ok(mf.dispatchFetch(target, {headers: cookie ? {cookie} : {}}))).json();
   const first = await signIn(mf);
-  const check = (cookie, tag) => mf.dispatchFetch(url, {headers: {cookie, "if-none-match": tag}});
+  const check = (cookie, tag) => mf.dispatchFetch(url, {
+    headers: { ...(cookie ? {cookie} : {}), "if-none-match": tag },
+  });
   const guest = await ok(mf.dispatchFetch(url));
   const oldTag = guest.headers.get("etag");
   assert.ok(oldTag);

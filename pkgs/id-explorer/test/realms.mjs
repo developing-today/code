@@ -202,4 +202,22 @@ console.log("FRONTIER RECOVERY", JSON.stringify({
   checkpointBytes: reference.snapshot().length, envelopeBytes: Buffer.byteLength(row),
   fullBytes, idlePolls: 4096, idleBodyBytes: 0, idleWrites: writes - beforeIdle - timings.length,
 }));
+// Large but valid late-game counters push the real LR1 text past the
+// original 32 KiB limit. The same bytes must not open as a legacy world.
+const high = 1_000_000_000_000;
+const large = ["LR1", 20, high, ...Array.from({length:256}, (_, i) => {
+  const hall = [i+1, 0, 0, plans[0], plans[0], 23, 23, 23, 20, 48, 48, high, 3].join(",");
+  return [hall, 4095, 4095, 4095, 4095, i === 255 ? 255 : 256, high, high, high].join(":");
+})].join("|");
+assert.ok(large.length > 32768 && large.length <= 65536);
+const edge = await WebWasmApp.instantiate(bytes, 20);
+edge.restore(large);
+assert.equal(edge.snapshot(), large);
+edge.restore(large.replace("LR1|20|", "LR1|16|"));
+assert.equal(edge.snapshot(), "LR1|1|0");
+const wrong = JSON.parse(row);
+wrong.members[128].version = 257;
+db.prepare("UPDATE realm SET data = ?").run(JSON.stringify(wrong));
+assert.throws(() => frontier().play("", null, future17), /envelope/);
+console.log("FRONTIER LIMIT verified late-game bytes and rejected wrong seat stride", large.length);
 db.close();
