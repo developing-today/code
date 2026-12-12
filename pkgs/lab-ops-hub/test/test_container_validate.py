@@ -1973,6 +1973,15 @@ class TestFetchCrawl(unittest.TestCase):
                     self.send_header("content-length", "0")
                     self.end_headers()
                     return
+                if self.path == "/to-cross-origin":
+                    self.send_response(302)
+                    location = (
+                        f"http://localhost:{self.server.server_address[1]}/landing"
+                    )
+                    self.send_header("Location", location)
+                    self.send_header("content-length", "0")
+                    self.end_headers()
+                    return
                 if self.path == "/loop":
                     self.send_response(302)
                     self.send_header("Location", "/loop")
@@ -2143,9 +2152,9 @@ class TestFetchCrawl(unittest.TestCase):
             self.assertEqual(self.seen, [("/x", expected_auth)], userinfo)
 
     def test_redirect_to_userinfo_target_fetches_with_its_auth(self):
-        # #622: redirect targets carrying userinfo fetch the same way
-        # as userinfo start URLs, and a credentialed start URL's
-        # Authorization is not carried onto a plain redirect target.
+        # #622 / #23203: explicit redirect-target userinfo replaces
+        # source credentials, same-origin relative redirects preserve
+        # them, and cross-origin redirects do not inherit them.
         # The validating handler refuses 127.0.0.1 targets by design,
         # so validation is stubbed to isolate the redirect/auth
         # mechanics (the same reason the #576 test uses a plain
@@ -2176,7 +2185,23 @@ class TestFetchCrawl(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(
                 self.seen,
-                [("/to-plain", basic(b"first:secret")), ("/landing", None)],
+                [
+                    ("/to-plain", basic(b"first:secret")),
+                    ("/landing", basic(b"first:secret")),
+                ],
+            )
+
+            self.seen.clear()
+            status, _ = app._fetch_crawl(
+                f"http://first:secret@127.0.0.1:{self.port}/to-cross-origin"
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                self.seen,
+                [
+                    ("/to-cross-origin", basic(b"first:secret")),
+                    ("/landing", None),
+                ],
             )
 
     def test_ascii_punctuation_percent_encoded_per_component(self):

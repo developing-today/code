@@ -1362,6 +1362,15 @@ def _apply_userinfo_auth(req):
     return req
 
 
+def _origin(url):
+    parsed = urlsplit(url)
+    scheme = parsed.scheme.lower()
+    port = parsed.port
+    if port is None:
+        port = 443 if scheme == "https" else 80
+    return scheme, (parsed.hostname or "").lower(), port
+
+
 class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
     # Keep in sync with src/lib.ts's fetchFollowingValidatedRedirects:
     # max_redirections=10, max_repeats=4, and only 301/302/303/307/308.
@@ -1373,12 +1382,28 @@ class _ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         # target is validated raw (no Worker normalisation in between),
         # and a percent-encoded target must be fetched as the decoded
         # host that was judged (#529).
+        source_auth = req.get_header("Authorization")
+        source_origin = _origin(req.full_url)
+        location = headers.get("Location") if headers is not None else None
+        location_parts = urlsplit(location or "")
+        is_relative_location = not location_parts.scheme and not location_parts.netloc
         newurl = validate_crawl_url(newurl)
         followed = super().redirect_request(req, fp, code, msg, headers, newurl)
         if followed is not None:
             # A redirect target carrying userinfo fetches the same way
-            # as a start URL with userinfo (#622).
+            # as a start URL with userinfo (#622). For a same-origin
+            # relative Location, URL resolution also retains the source
+            # URL's credentials; restore that Basic header after target
+            # userinfo handling has cleared urllib's copied header.
+            _, target_auth = _split_userinfo(followed.full_url)
             _apply_userinfo_auth(followed)
+            if (
+                target_auth is None
+                and source_auth is not None
+                and is_relative_location
+                and _origin(followed.full_url) == source_origin
+            ):
+                followed.add_header("Authorization", source_auth)
         return followed
 
 
