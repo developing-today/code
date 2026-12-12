@@ -1,3 +1,4 @@
+import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -52,6 +53,7 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path === reachPath) return serveReach(this,this.state,request);
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
@@ -83,6 +85,7 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === reachPath) return routeReach(request,env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
     if (url.pathname === "/try/player/profile") {
       if (request.method !== "GET") return new Response(null,{status:405});
@@ -169,7 +172,7 @@ export default {
           element(el) {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
-                '<strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
+                '<a href="/try/reach/">Aurora Reach</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
                 '<a href="/try/player/?app=phpbb">Forum</a>' +
                 '<a href="/try/graph/">Connections</a></nav>',
               { html: true },
@@ -192,7 +195,7 @@ export default {
             el.setAttribute("data-league", "1");
           },
         });
-      if (room !== "store" && room !== "realms" && room !== "tables")
+      if (room !== "store" && room !== "reach" && room !== "realms" && room !== "tables")
         rewrite.on("body", {
           element(el) {
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
