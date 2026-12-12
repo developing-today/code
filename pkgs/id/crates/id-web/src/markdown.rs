@@ -2805,6 +2805,51 @@ mod tests {
     }
 
     #[test]
+    fn test_image_alt_literal_markdown_characters_roundtrip() {
+        let original = r"![literal \~\~strike\~\~ and \&amp; and \&#65;](/x.png)";
+        let expected_alt = r"literal \~\~strike\~\~ and \&amp; and \&#65;";
+
+        let doc = markdown_to_prosemirror(original);
+        let img = &doc["content"][0]["content"][0];
+        assert_eq!(img["attrs"]["alt"], expected_alt, "stored literal alt");
+
+        let saved = prosemirror_to_markdown(&doc).expect("save converts");
+        let reparsed = markdown_to_prosemirror(&saved);
+        assert_eq!(
+            reparsed["content"][0]["content"][0]["attrs"]["alt"],
+            expected_alt,
+            "literal tildes and entity-like text survive save and reparse"
+        );
+    }
+
+    #[test]
+    fn test_image_alt_nested_destinations_with_spaces_roundtrip() {
+        for (original, expected_alt) in [
+            (
+                "![link [text](<two words>)](/x.png)\n",
+                "link [text](<two words>)",
+            ),
+            (
+                "![image ![nested](<two words>)](/x.png)\n",
+                "image ![nested](<two words>)",
+            ),
+        ] {
+            let doc = markdown_to_prosemirror(original);
+            let img = &doc["content"][0]["content"][0];
+            assert_eq!(img["attrs"]["alt"], expected_alt, "stored alt for {original}");
+
+            let saved = prosemirror_to_markdown(&doc).expect("save converts");
+            assert_eq!(saved.trim(), original.trim(), "round-trip for {original}");
+            let reparsed = markdown_to_prosemirror(&saved);
+            assert_eq!(
+                reparsed["content"][0]["content"][0]["attrs"]["alt"],
+                expected_alt,
+                "spaced nested destination survives save and reparse for {original}"
+            );
+        }
+    }
+
+    #[test]
     fn test_image_alt_markup_pm_to_md() {
         // #1417, save direction alone: a PM image whose alt attr is in
         // markdown form emits that markup inside the image brackets.
