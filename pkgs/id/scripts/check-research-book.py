@@ -62,11 +62,13 @@ def check(rendered):
         if not path.is_relative_to(research):
             continue
         for number, line in lines:
-            matches = [(m[1], m[2]) for m in LINK.finditer(line)]
+            # Prose can link to a chapter by a descriptive phrase or to
+            # a particular subsection. Only the sidebar owns chapter titles.
+            matches = [m[2] for m in LINK.finditer(line)]
             definition = DEFINITION.match(line)
             if definition:
-                matches.append((None, definition[1]))
-            for label, raw_url in matches:
+                matches.append(definition[1])
+            for raw_url in matches:
                 url = urlsplit(raw_url.strip("<>"))
                 if url.scheme or url.netloc or not url.path:
                     continue
@@ -75,11 +77,8 @@ def check(rendered):
                     errors.append(f"{path.name}:{number}: missing or out-of-tree {raw_url}")
                     continue
                 linked.add(dest)
-                if dest.suffix == ".md":
-                    if dest not in titles:
-                        errors.append(f"{path.name}:{number}: unlisted Markdown target {raw_url}")
-                    elif label is not None and label != titles[dest]:
-                        errors.append(f"{path.name}:{number}: link title disagrees with {raw_url}")
+                if dest.suffix == ".md" and dest not in titles:
+                    errors.append(f"{path.name}:{number}: unlisted Markdown target {raw_url}")
 
     if rendered:
         for target in sorted(set(titles) | linked):
