@@ -961,6 +961,13 @@ pub(super) fn load_packet(path: &str) -> Value {
     }
 }
 
+/// Progress for heartbeat / checkpoint / park / block.
+///
+/// #23215: plain text is a progress note, not an error. The tutorial
+/// documents `--progress "halfway through the fix"`, and `show`
+/// surfaces `progress.note` as the latest checkpoint note, so input
+/// that is not valid JSON wraps as `{"note": raw}`. Input that parses
+/// as JSON keeps the old contract: it must be an object.
 pub(super) fn progress_arg(args: &Args) -> Option<Value> {
     let raw = args.get("progress");
     let pfile = args.get("progress-file");
@@ -978,7 +985,7 @@ pub(super) fn progress_arg(args: &Args) -> Option<Value> {
     let raw = raw?;
     let val: Value = match serde_json::from_str(&raw) {
         Ok(v) => v,
-        Err(e) => die(2, &format!("--progress is not valid JSON: {e}")),
+        Err(_) => return Some(json!({"note": raw})),
     };
     if !val.is_object() {
         die(2, "--progress must be a JSON object");
@@ -1637,4 +1644,66 @@ pub(super) fn fill_completion_telemetry(task_id: i64, result_obj: &mut Value) {
     let session = session_id.as_deref().and_then(fetch_session_record);
     let derived = derive_completion_telemetry(&claim, session.as_ref());
     merge_completion_telemetry(result_obj, derived);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args_with_progress(raw: &str) -> Args {
+        let mut opts = Map::new();
+        opts.insert("progress".to_string(), json!(raw));
+        Args { pos: vec![], opts }
+    }
+
+    #[test]
+    fn progress_arg_wraps_plain_text_as_note() {
+        // #23215: the tutorial's `--progress "halfway through the fix"`
+        // used to die with "--progress is not valid JSON".
+        let args = args_with_progress("halfway through the fix");
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "halfway through the fix"}))
+        );
+        let args = args_with_progress("fix written; tests running");
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "fix written; tests running"}))
+        );
+    }
+
+    #[test]
+    fn progress_arg_keeps_json_objects_unchanged() {
+        let args = args_with_progress(r#"{"pct": 40, "note": "halfway"}"#);
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"pct": 40, "note": "halfway"}))
+        );
+    }
+
+    #[test]
+    fn progress_arg_absent_is_none() {
+        let args = Args {
+            pos: vec![],
+            opts: Map::new(),
+        };
+        assert_eq!(progress_arg(&args), None);
+    }
+
+    #[test]
+    fn progress_file_plain_text_wraps_as_note() {
+        let path = std::env::temp_dir().join(format!("be696-progress-{}.txt", std::process::id()));
+        std::fs::write(&path, "Created isolated worktree; inspecting conventions").unwrap();
+        let mut opts = Map::new();
+        opts.insert(
+            "progress-file".to_string(),
+            json!(path.to_string_lossy().as_ref()),
+        );
+        let args = Args { pos: vec![], opts };
+        assert_eq!(
+            progress_arg(&args),
+            Some(json!({"note": "Created isolated worktree; inspecting conventions"}))
+        );
+        std::fs::remove_file(&path).unwrap();
+    }
 }
