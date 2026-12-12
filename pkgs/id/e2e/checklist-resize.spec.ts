@@ -175,6 +175,7 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
 
     const restoredEdit = restartedPage.getByRole("textbox", { name: "Edit task" });
     await expect(restoredEdit).toHaveValue(checkpoint.draft);
+    await expect(restoredEdit).toBeVisible();
     await expect(restoredEdit).toBeFocused();
     await expect.poll(() => restoredEdit.evaluate((element: HTMLInputElement) => element.selectionStart)).toBe(11);
     await expect(restartedPage.getByText("Selected: resume-1")).toBeVisible();
