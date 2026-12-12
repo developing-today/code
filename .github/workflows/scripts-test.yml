@@ -36,6 +36,22 @@ jobs:
         run: |
           test -f pkgs/id/scripts/test_update_nixpkgs_inputs.py
           python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v
+      - name: Run research-book checker unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_check_research_book.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_check_research_book.py' -v
+      - name: Run key-parity generator unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_key_parity_generate.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_key_parity_generate.py' -v
+      - name: Run term-parity generator unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_term_parity_generate.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_term_parity_generate.py' -v
+      - name: Run visible-state receipt unit tests (#24171)
+        run: |
+          test -f pkgs/id/scripts/test_visible_state_receipt.py
+          python3 -m unittest discover -s pkgs/id/scripts -p 'test_visible_state_receipt.py' -v
       - name: Run fleet per-seat bootstrap contract tests (#12236)
         run: |
           test -f scripts/tests/test_fleet_bootstrap.py
