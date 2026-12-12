@@ -14,7 +14,7 @@ Track A §1.4–1.5 and §2.1–2.8 survey the lineage from Lucasfilm's Habitat 
 
 ### Lucasfilm's Habitat (Morningstar & Farmer, 1990)
 
-In *The Lessons of Lucasfilm's Habitat* (source S1), Morningstar and Farmer documented three architectural realities that still bind shared worlds:
+In _The Lessons of Lucasfilm's Habitat_ (source S1), Morningstar and Farmer documented three architectural realities that still bind shared worlds:
 
 - **Decouple presentation from authoritative state:** Habitat ran on 64 KB Commodore 64 clients over 300–1200 baud dial-up links while the Q-Link host maintained authoritative world state. Clients cached artwork locally and exchanged compact object-level messages rather than raw screen updates.
 - **Data-driven object classes beat bespoke protocol verbs:** Treating every world item (doors, coins, tokens, avatars) as an instance of a typed class with a small set of standard verbs (`DO`, `GET`, `PUT`, `TALK`) allowed new world mechanics to ship without rewriting the host protocol (source S1).
@@ -47,14 +47,14 @@ Roblox enforces a strict client-server replication boundary (source S5) paired w
 
 ## 4. Comparative Matrix — Mechanisms Worth Adopting vs. Rejecting in ID
 
-| Platform | Mechanism | Adopt / Adapt / Reject for ID | Concrete ID Mapping |
-|---|---|---|---|
-| Habitat (S1) | Compact object-verb protocol + local asset cache | **Adopt** | Typed journal/graph commands + content-addressed blob cache |
-| Second Life (S3–S4) | Per-script memory caps & per-region throttles | **Adopt** | Explicit host fuel/memory/rate quotas in `app.toml` and hub admission |
-| Second Life (S4) | Opaque live VM heap migration across regions | **Reject** | Journal-replayed deterministic state instead of live heap serialization |
-| Roblox / Luau (S5–S7) | Server-validated RPCs + frozen-global sandbox | **Adopt** | Capability-only host imports; zero ambient globals; server/host validation |
-| Minecraft Anvil (S8) | Spatial chunk-grouped region snapshots | **Adapt** | Chunk-keyed snapshot blobs alongside append-only event journals |
-| VRChat (S9–S10) | Client-selectable performance rank cutoffs | **Adopt** | Declarative asset/shader cost metadata + shell-side fallback slots |
+| Platform              | Mechanism                                        | Adopt / Adapt / Reject for ID | Concrete ID Mapping                                                        |
+| --------------------- | ------------------------------------------------ | ----------------------------- | -------------------------------------------------------------------------- |
+| Habitat (S1)          | Compact object-verb protocol + local asset cache | **Adopt**                     | Typed journal/graph commands + content-addressed blob cache                |
+| Second Life (S3–S4)   | Per-script memory caps & per-region throttles    | **Adopt**                     | Explicit host fuel/memory/rate quotas in `app.toml` and hub admission      |
+| Second Life (S4)      | Opaque live VM heap migration across regions     | **Reject**                    | Journal-replayed deterministic state instead of live heap serialization    |
+| Roblox / Luau (S5–S7) | Server-validated RPCs + frozen-global sandbox    | **Adopt**                     | Capability-only host imports; zero ambient globals; server/host validation |
+| Minecraft Anvil (S8)  | Spatial chunk-grouped region snapshots           | **Adapt**                     | Chunk-keyed snapshot blobs alongside append-only event journals            |
+| VRChat (S9–S10)       | Client-selectable performance rank cutoffs       | **Adopt**                     | Declarative asset/shader cost metadata + shell-side fallback slots         |
 
 ## 5. Concrete Suggestions for ID Design & Follow-Up
 
@@ -63,13 +63,13 @@ Roblox enforces a strict client-server replication boundary (source S5) paired w
 
 ## 6. Verified Primary Sources
 
-- **S1:** Chip Morningstar & F. Randall Farmer, *The Lessons of Lucasfilm's Habitat* (1990) — <https://www.fudco.com/chip/lessons.html>
+- **S1:** Chip Morningstar & F. Randall Farmer, _The Lessons of Lucasfilm's Habitat_ (1990) — <https://www.fudco.com/chip/lessons.html>
 - **S2:** Meridian 59 open-source repository (`Blakod` server and client) — <https://github.com/Meridian59/Meridian59>
-- **S3:** Linden Lab, *LSL Portal (Linden Scripting Language)* — <https://wiki.secondlife.com/wiki/LSL_Portal>
-- **S4:** Linden Lab, *Second Life Limits* (script memory, prim, and throttle ceilings) — <https://wiki.secondlife.com/wiki/Limits>
-- **S5:** Roblox Creator Documentation, *Client-Server Runtime* — <https://create.roblox.com/docs/projects/client-server>
-- **S6:** Roblox, *Luau Language Overview* — <https://luau.org/>
-- **S7:** Roblox, *Luau Sandboxing* — <https://luau.org/sandbox/>
-- **S8:** Minecraft Wiki, *Anvil File Format* — <https://minecraft.wiki/w/Anvil_file_format>
-- **S9:** VRChat Creator Documentation, *Udon Overview* — <https://creators.vrchat.com/worlds/udon/>
-- **S10:** VRChat Creator Documentation, *Avatar Performance Ranking System* — <https://creators.vrchat.com/avatars/avatar-performance-ranking-system/>
+- **S3:** Linden Lab, _LSL Portal (Linden Scripting Language)_ — <https://wiki.secondlife.com/wiki/LSL_Portal>
+- **S4:** Linden Lab, _Second Life Limits_ (script memory, prim, and throttle ceilings) — <https://wiki.secondlife.com/wiki/Limits>
+- **S5:** Roblox Creator Documentation, _Client-Server Runtime_ — <https://create.roblox.com/docs/projects/client-server>
+- **S6:** Roblox, _Luau Language Overview_ — <https://luau.org/>
+- **S7:** Roblox, _Luau Sandboxing_ — <https://luau.org/sandbox/>
+- **S8:** Minecraft Wiki, _Anvil File Format_ — <https://minecraft.wiki/w/Anvil_file_format>
+- **S9:** VRChat Creator Documentation, _Udon Overview_ — <https://creators.vrchat.com/worlds/udon/>
+- **S10:** VRChat Creator Documentation, _Avatar Performance Ranking System_ — <https://creators.vrchat.com/avatars/avatar-performance-ranking-system/>

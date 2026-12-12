@@ -685,9 +685,7 @@ class ListCallFailureTests(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as td:
                 state_path = str(Path(td) / "state.json")
-                rc = wd.main(
-                    ["--state", state_path, "--repo", REPO, "--repo", other]
-                )
+                rc = wd.main(["--state", state_path, "--repo", REPO, "--repo", other])
                 saved = wd.load_state(state_path)
         finally:
             wd.GhClient = real_client

@@ -4,6 +4,7 @@
 Command line contract: exactly one of --validate-only or --enqueue. argparse
 rejects all other arguments before filesystem access, subprocesses, or writes.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -46,10 +47,19 @@ for row in packets:
         text=True,
         capture_output=True,
     )
-    validated.append({"packet": row["packet"], "stdout": result.stdout, "stderr": result.stderr})
+    validated.append(
+        {"packet": row["packet"], "stdout": result.stdout, "stderr": result.stderr}
+    )
 
 validation_path = SUPPLEMENTS / "packet-validation.json"
-validation_path.write_text(json.dumps({"manifest": str(manifest_path.relative_to(ROOT)), "results": validated}, indent=2, sort_keys=True) + "\n")
+validation_path.write_text(
+    json.dumps(
+        {"manifest": str(manifest_path.relative_to(ROOT)), "results": validated},
+        indent=2,
+        sort_keys=True,
+    )
+    + "\n"
+)
 print(f"validated {len(validated)} packets / {manifest['total_pr_ids']} PR IDs")
 
 if args.enqueue:
@@ -58,12 +68,33 @@ if args.enqueue:
     for row in packets:
         path = ROOT / row["packet"]
         result = subprocess.run(
-            ["fleet", "queue", "enqueue", str(path), "--queue", "repo-health-code-pilot"],
+            [
+                "fleet",
+                "queue",
+                "enqueue",
+                str(path),
+                "--queue",
+                "repo-health-code-pilot",
+            ],
             check=True,
             text=True,
             capture_output=True,
         )
-        entry = {"packet": row["packet"], "repo": row["repo"], "slice": row["number"], "pr_count": row["count"], "stdout": result.stdout.strip(), "stderr": result.stderr.strip()}
+        entry = {
+            "packet": row["packet"],
+            "repo": row["repo"],
+            "slice": row["number"],
+            "pr_count": row["count"],
+            "stdout": result.stdout.strip(),
+            "stderr": result.stderr.strip(),
+        }
         outcomes.append(entry)
-        output_path.write_text(json.dumps({"manifest": manifest, "enqueues": outcomes}, indent=2, sort_keys=True) + "\n")
-    print(f"enqueued {len(outcomes)} exact frontier slices; receipt: {output_path.relative_to(ROOT)}")
+        output_path.write_text(
+            json.dumps(
+                {"manifest": manifest, "enqueues": outcomes}, indent=2, sort_keys=True
+            )
+            + "\n"
+        )
+    print(
+        f"enqueued {len(outcomes)} exact frontier slices; receipt: {output_path.relative_to(ROOT)}"
+    )

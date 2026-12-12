@@ -947,9 +947,9 @@ export class Edge {
 
   /** The switch is on and queue plus one complete GitHub credential is here. */
   private directCapable(): boolean {
-    const githubReady = Boolean(this.direct?.githubToken) || Boolean(
-      this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId,
-    );
+    const githubReady =
+      Boolean(this.direct?.githubToken) ||
+      Boolean(this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId);
     return this.direct?.enabled === true && githubReady && Boolean(this.direct.queueToken);
   }
 
@@ -1770,9 +1770,9 @@ export class Edge {
         edge: true,
         configured: cfg !== null,
         directEnabled: this.direct?.enabled === true,
-        githubTokenConfigured: Boolean(this.direct?.githubToken) || Boolean(
-          this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId,
-        ),
+        githubTokenConfigured:
+          Boolean(this.direct?.githubToken) ||
+          Boolean(this.direct?.githubAppId && this.direct.githubAppPrivateKey && this.direct.githubAppInstallationId),
         queueTokenConfigured: Boolean(this.direct?.queueToken),
         // This side does the core itself: the switch and the tokens are
         // here, and a machine has said who may sign in. `directReady` is

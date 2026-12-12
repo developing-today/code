@@ -1203,17 +1203,25 @@ class TestStaleBinding(unittest.TestCase):
                     "type": "ok",
                     "response": {
                         "result": {
-                            "cols": [{"name": name} for name in (
-                                "task_id", "session_id", "assigned_lane",
-                                "executed_lane", "updated_at",
-                            )],
-                            "rows": [[
-                                {"type": "integer", "value": "4924"},
-                                {"type": "text", "value": "ses_x"},
-                                {"type": "text", "value": "opencode"},
-                                {"type": "null", "value": None},
-                                {"type": "text", "value": "2026-11-04T13:00:59Z"},
-                            ]],
+                            "cols": [
+                                {"name": name}
+                                for name in (
+                                    "task_id",
+                                    "session_id",
+                                    "assigned_lane",
+                                    "executed_lane",
+                                    "updated_at",
+                                )
+                            ],
+                            "rows": [
+                                [
+                                    {"type": "integer", "value": "4924"},
+                                    {"type": "text", "value": "ses_x"},
+                                    {"type": "text", "value": "opencode"},
+                                    {"type": "null", "value": None},
+                                    {"type": "text", "value": "2026-11-04T13:00:59Z"},
+                                ]
+                            ],
                         }
                     },
                 },
@@ -1266,14 +1274,18 @@ class TestStaleBinding(unittest.TestCase):
     def test_fetch_ledger_bindings_fails_closed_without_token(self):
         with (
             patch.dict(os.environ, {}, clear=True),
-            patch.object(poll.subprocess, "run", side_effect=OSError("no fleet helper")),
+            patch.object(
+                poll.subprocess, "run", side_effect=OSError("no fleet helper")
+            ),
         ):
             self.assertIsNone(poll.fetch_ledger_bindings([4924]))
 
     def test_ledger_url_rejects_non_gateway_hosts(self):
         with patch.dict(
             os.environ,
-            {"FLEET_QUEUE_D1_URL": "https://fleet-queue-dezren39.aws-us-east-1.turso.io"},
+            {
+                "FLEET_QUEUE_D1_URL": "https://fleet-queue-dezren39.aws-us-east-1.turso.io"
+            },
         ):
             with self.assertRaises(ValueError):
                 poll._ledger_url()

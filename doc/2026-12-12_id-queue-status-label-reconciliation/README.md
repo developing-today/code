@@ -45,12 +45,12 @@ status axis says the item cannot move.
 
 Queries run against open issues in `developing-today/code`:
 
-| Combination | Result |
-| --- | --- |
-| `queue/queued` + `status/blocked` | **4 issues: #9489, #9441, #9133, #9109** |
-| `queue/queued` + `queue/blocked` | 0 |
-| `queue/claimed` + `queue/queued` | 0 |
-| `queue/in-progress` + `queue/queued` | 0 |
+| Combination                          | Result                                   |
+| ------------------------------------ | ---------------------------------------- |
+| `queue/queued` + `status/blocked`    | **4 issues: #9489, #9441, #9133, #9109** |
+| `queue/queued` + `queue/blocked`     | 0                                        |
+| `queue/claimed` + `queue/queued`     | 0                                        |
+| `queue/in-progress` + `queue/queued` | 0                                        |
 
 The four hits are exactly the contradiction class named in the issue. Under
 rule 2 each keeps `status/blocked`, loses `queue/queued`, and gains

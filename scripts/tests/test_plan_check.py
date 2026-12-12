@@ -157,10 +157,7 @@ class PlanCheckTests(unittest.TestCase):
                 "# D001: Test decision\n\n- Source: stated (T001)\n",
                 encoding="utf-8",
             )
-            plan = (
-                "### Wave 1\n"
-                + step(1, "mentions D001 in Goal", "test.py")
-            )
+            plan = "### Wave 1\n" + step(1, "mentions D001 in Goal", "test.py")
 
             result = self.run_checker(plan, package)
             cited_plan = plan.replace("Cites: #585", "Cites: D001")
@@ -168,7 +165,9 @@ class PlanCheckTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("D001 (stated) is cited by no step", result.stdout)
-        self.assertEqual(cited_result.returncode, 0, cited_result.stdout + cited_result.stderr)
+        self.assertEqual(
+            cited_result.returncode, 0, cited_result.stdout + cited_result.stderr
+        )
 
     def test_unique_step_numbers_pass(self):
         plan = (

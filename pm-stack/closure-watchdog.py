@@ -254,8 +254,7 @@ class GhClient:
         while True:
             batch = (
                 self.api(
-                    f"repos/{repo}/issues/{number}/timeline"
-                    f"?per_page=100&page={page}"
+                    f"repos/{repo}/issues/{number}/timeline?per_page=100&page={page}"
                 )
                 or []
             )
@@ -426,8 +425,7 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
         # close was examined, so the watermark stays exactly where
         # it was and every close is re-offered next run.
         print(
-            f"closure-watchdog: {repo}: SKIPPED — recently-closed "
-            f"list failed: {exc}",
+            f"closure-watchdog: {repo}: SKIPPED — recently-closed list failed: {exc}",
             flush=True,
         )
         return [], watermark_iso

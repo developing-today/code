@@ -23,18 +23,18 @@ Track E §2.3 defines **`ID-ENV/1`**, a canonical transport-independent message 
 
 ## 4. Carrier framing boundaries — WebSocket (RFC 6455) & HTTP/2 (RFC 9113) (`E18`)
 
-| Carrier | Native Framing Unit | Ordering & Multiplexing | Envelope Mapping Rule | Source |
-| :--- | :--- | :--- | :--- | :--- |
-| **WebSocket** | Binary/text message frames (with continuation fragments) | Single ordered stream per TCP connection | Carry one complete `ID-ENV/1` record per binary WebSocket message (`opcode 0x2`) | S3 |
-| **HTTP/2** | Typed frames (`HEADERS`, `DATA`, `SETTINGS`, `WINDOW_UPDATE`) on multiplexed streams | Independent logical streams with per-stream flow control | Length-prefix `ID-ENV/1` inside `DATA` frames (gRPC-style `1B flags + 4B len`) so multiple envelopes survive proxy buffering | S4 |
-| **Stream / File Carriers** | Raw byte stream (TCP, stdio, sneakernet file) | No native message boundaries | Always wrap `ID-ENV/1` with an explicit varint or fixed `u32` frame length + magic/version prefix | S5 |
+| Carrier                    | Native Framing Unit                                                                  | Ordering & Multiplexing                                  | Envelope Mapping Rule                                                                                                        | Source |
+| :------------------------- | :----------------------------------------------------------------------------------- | :------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- | :----- |
+| **WebSocket**              | Binary/text message frames (with continuation fragments)                             | Single ordered stream per TCP connection                 | Carry one complete `ID-ENV/1` record per binary WebSocket message (`opcode 0x2`)                                             | S3     |
+| **HTTP/2**                 | Typed frames (`HEADERS`, `DATA`, `SETTINGS`, `WINDOW_UPDATE`) on multiplexed streams | Independent logical streams with per-stream flow control | Length-prefix `ID-ENV/1` inside `DATA` frames (gRPC-style `1B flags + 4B len`) so multiple envelopes survive proxy buffering | S4     |
+| **Stream / File Carriers** | Raw byte stream (TCP, stdio, sneakernet file)                                        | No native message boundaries                             | Always wrap `ID-ENV/1` with an explicit varint or fixed `u32` frame length + magic/version prefix                            | S5     |
 
 - **Why carrier framing must stay outside the signed bytes (inference for ID):** Because proxies and relays may re-fragment WebSocket messages or coalesce HTTP/2 `DATA` frames, `ID-ENV/1` digests and signatures must cover strictly the canonical inner envelope bytes, never carrier frame headers.
 
 ## 5. Primary sources (all live-verified HTTP 200 on `2026-12-11`)
 
-- **S1:** IETF RFC 8949 — *Concise Binary Object Representation (CBOR)*: <https://datatracker.ietf.org/doc/html/rfc8949>
-- **S2:** IETF RFC 9052 — *CBOR Object Signing and Encryption (COSE): Structures and Process*: <https://datatracker.ietf.org/doc/html/rfc9052>
-- **S3:** IETF RFC 6455 — *The WebSocket Protocol*: <https://datatracker.ietf.org/doc/html/rfc6455>
-- **S4:** IETF RFC 9113 — *HTTP/2*: <https://datatracker.ietf.org/doc/html/rfc9113>
-- **S5:** Postcard Specification — *Wire Format*: <https://postcard.jamesmunns.com/wire-format.html>
+- **S1:** IETF RFC 8949 — _Concise Binary Object Representation (CBOR)_: <https://datatracker.ietf.org/doc/html/rfc8949>
+- **S2:** IETF RFC 9052 — _CBOR Object Signing and Encryption (COSE): Structures and Process_: <https://datatracker.ietf.org/doc/html/rfc9052>
+- **S3:** IETF RFC 6455 — _The WebSocket Protocol_: <https://datatracker.ietf.org/doc/html/rfc6455>
+- **S4:** IETF RFC 9113 — _HTTP/2_: <https://datatracker.ietf.org/doc/html/rfc9113>
+- **S5:** Postcard Specification — _Wire Format_: <https://postcard.jamesmunns.com/wire-format.html>

@@ -33,7 +33,7 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
     }
 
     let mut source =
-        String::from("# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq : [\n");
+        String::from("# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq := [\n");
     // Sorting by provider name makes output independent of registry order and
     // expression order. Lookup still goes exclusively through registry entries.
     for name in names {
@@ -65,7 +65,7 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
             write!(source, "{byte:02X}")?;
         }
         if !arguments.is_empty() {
-            source.push_str(" { ");
+            source.push_str("({ ");
             for (index, argument) in arguments.iter().enumerate() {
                 if !valid_field_name(argument.name) {
                     bail!("unsupported Roc field name: {name}.{}", argument.name);
@@ -87,14 +87,14 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
                 if argument.required {
                     source.push_str(roc_type);
                 } else {
-                    write!(source, "[Absent, Present {roc_type}]")?;
+                    write!(source, "[Absent, Present({roc_type})]")?;
                 }
             }
-            source.push_str(" }");
+            source.push_str(" })");
         }
         source.push_str(",\n");
     }
-    source.push_str("]\n");
+    source.push_str("].{}\n");
     Ok(source)
 }
 
@@ -164,7 +164,7 @@ mod tests {
         });
         assert_eq!(
             generate_cap_req(&requirements, PurityLevel::UnscopedImpure).unwrap(),
-            "# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq : [\n    Req687474702E6665746368 { url : Str },\n    Req74696D652E6E6F77,\n]\n"
+            "# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq := [\n    Req687474702E6665746368({ url : Str }),\n    Req74696D652E6E6F77,\n].{}\n"
         );
     }
 
@@ -191,7 +191,7 @@ mod tests {
         // Oracle: registry field optionality and the ordered Track G lattice.
         let source =
             generate_cap_req(&doc(&["chat.history"]), PurityLevel::UnscopedImpure).unwrap();
-        assert!(source.contains("count : [Absent, Present U64]"));
+        assert!(source.contains("count : [Absent, Present(U64)]"));
         for manifest in PROVIDER_REGISTRY.entries() {
             if manifest.name == "RegistryProbe" {
                 assert!(

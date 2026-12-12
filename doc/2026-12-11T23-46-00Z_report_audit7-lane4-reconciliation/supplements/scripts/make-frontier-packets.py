@@ -4,6 +4,7 @@
 Command line contract: no arguments; reject arguments before reading or writing.
 This script creates packet files only; enqueueing is a separate explicit step.
 """
+
 from __future__ import annotations
 
 import json
@@ -17,14 +18,20 @@ ROOT = Path(__file__).resolve().parents[4]
 SUPPLEMENTS = Path(__file__).resolve().parents[1]
 summary_path = SUPPLEMENTS / "frontier-summary.json"
 if not summary_path.exists():
-    raise SystemExit("frontier-summary.json is missing; fetch and stabilize the census first")
+    raise SystemExit(
+        "frontier-summary.json is missing; fetch and stabilize the census first"
+    )
 summary = json.loads(summary_path.read_text())
 
-TEMPLATE_DIR = ROOT / "doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/packets"
+TEMPLATE_DIR = (
+    ROOT / "doc/2026-11-24T00-47-16Z_audit_merged-pr-audit-lane4/supplements/packets"
+)
 TEMPLATES = {
     "developing-today/code": TEMPLATE_DIR / "developing-today-code-b14.json",
-    "developing-today-forks/opencode": TEMPLATE_DIR / "developing-today-forks-opencode-b5.json",
-    "developing-today-forks/openchamber": TEMPLATE_DIR / "developing-today-forks-openchamber-b5.json",
+    "developing-today-forks/opencode": TEMPLATE_DIR
+    / "developing-today-forks-opencode-b5.json",
+    "developing-today-forks/openchamber": TEMPLATE_DIR
+    / "developing-today-forks-openchamber-b5.json",
     "dezren39/fleet": TEMPLATE_DIR / "developing-today-forks-openchamber-b5.json",
 }
 START_BATCH = {
@@ -52,7 +59,7 @@ for repo, repo_data in summary["repos"].items():
     ids = [int(n) for n in repo_data["frontier_ids"]]
     if len(ids) != len(set(ids)):
         raise SystemExit(f"frontier contains duplicate IDs for {repo}")
-    chunks = [ids[i:i + 250] for i in range(0, len(ids), 250)]
+    chunks = [ids[i : i + 250] for i in range(0, len(ids), 250)]
     if not chunks:
         continue
     template_path = TEMPLATES[repo]
@@ -63,14 +70,18 @@ for repo, repo_data in summary["repos"].items():
         dedupe_number = number if queue_repo == repo else 47 + offset
         packet = json.loads(json.dumps(template))
         slice_data = packet["payload"]["slice"]
-        packet["title"] = f"AUDIT-7 Lane 4 merged-PR frontier: {repo} slice {number} ({len(numbers)} PRs)"
+        packet["title"] = (
+            f"AUDIT-7 Lane 4 merged-PR frontier: {repo} slice {number} ({len(numbers)} PRs)"
+        )
         packet["body"] = (
             f"{spec}\n\nRepository: {repo}\nTracking issue: "
             "https://github.com/developing-today/code/issues/13879\n"
             f"Checked through: {now}\n"
             f"Exact PR numbers are in payload.slice.pr_numbers ({len(numbers)} IDs)."
         )
-        packet["dedupe_key"] = f"repo-health:v1:slice:{queue_repo}:issue:13879:slice-{dedupe_number}"
+        packet["dedupe_key"] = (
+            f"repo-health:v1:slice:{queue_repo}:issue:13879:slice-{dedupe_number}"
+        )
         packet["payload"]["repo"] = queue_repo
         packet["payload"]["issue"] = {
             "number": 13879,
@@ -131,7 +142,15 @@ for repo, repo_data in summary["repos"].items():
         OUT.mkdir(parents=True, exist_ok=True)
         path = OUT / f"{repo.replace('/', '-')}-slice-{number}.json"
         path.write_text(json.dumps(packet, indent=2, sort_keys=True) + "\n")
-        batches.append({"repo": repo, "number": number, "count": len(numbers), "packet": str(path.relative_to(ROOT)), "dedupe_key": packet["dedupe_key"]})
+        batches.append(
+            {
+                "repo": repo,
+                "number": number,
+                "count": len(numbers),
+                "packet": str(path.relative_to(ROOT)),
+                "dedupe_key": packet["dedupe_key"],
+            }
+        )
 
 manifest = {
     "checked_at": now,
@@ -140,5 +159,16 @@ manifest = {
     "total_pr_ids": sum(batch["count"] for batch in batches),
     "batches": batches,
 }
-(OUT / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
-print(json.dumps({"packet_count": len(batches), "total_pr_ids": manifest["total_pr_ids"], "batches": batches}, indent=2))
+(OUT / "manifest.json").write_text(
+    json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+)
+print(
+    json.dumps(
+        {
+            "packet_count": len(batches),
+            "total_pr_ids": manifest["total_pr_ids"],
+            "batches": batches,
+        },
+        indent=2,
+    )
+)

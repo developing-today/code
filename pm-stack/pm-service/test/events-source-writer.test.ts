@@ -41,7 +41,10 @@ test("captures the authoritative events page verbatim with source and receipt ti
         checkpoints: [{ source: "github", cursor: "opaque" }],
         gaps: [{ source: "github", reason: "not-polled" }],
         coverage: [{ source: "github", status: "unknown" }],
-        freshness: { status: "unknown", reason: "ingestion checkpoints record deliveries, not successful source polls" },
+        freshness: {
+          status: "unknown",
+          reason: "ingestion checkpoints record deliveries, not successful source polls",
+        },
       },
     };
     const requested: string[] = [];
@@ -63,9 +66,13 @@ test("captures the authoritative events page verbatim with source and receipt ti
       recordedAt: "2026-12-11T05:31:00.000Z",
     });
     expect(result.snapshotId).toMatch(/^events-2026-12-11T05:31:00\.000Z-[0-9a-f-]+$/);
-    const rows = sql.all<{ snapshot_id: string; generated_at: string; source: string; events_json: string; recorded_at: string }>(
-      "SELECT snapshot_id, generated_at, source, events_json, recorded_at FROM pm_events_snapshots",
-    );
+    const rows = sql.all<{
+      snapshot_id: string;
+      generated_at: string;
+      source: string;
+      events_json: string;
+      recorded_at: string;
+    }>("SELECT snapshot_id, generated_at, source, events_json, recorded_at FROM pm_events_snapshots");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       generated_at: "2026-12-11T10:30:00.000Z",
@@ -95,7 +102,10 @@ test("later receipt wins ties on the same source snapshot time", async () => {
   try {
     applyMigrations(sql, await tenantStoreMigrations(), () => "2026-12-11T00:00:00.000Z");
     const first = { events: [], pagination: { total: 0, snapshotAt: "2026-12-11T00:30:00Z", nextCursor: null } };
-    const second = { events: [{ id: "ev-later" }], pagination: { total: 1, snapshotAt: "2026-12-11T00:30:00Z", nextCursor: null } };
+    const second = {
+      events: [{ id: "ev-later" }],
+      pagination: { total: 1, snapshotAt: "2026-12-11T00:30:00Z", nextCursor: null },
+    };
     let clock = "2026-12-11T00:31:00Z";
     const fetchFn: CollectorFetch = async () => responsePage(clock === "2026-12-11T00:31:00Z" ? first : second);
     const capture = () =>

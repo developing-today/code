@@ -357,9 +357,7 @@ export async function handleScheduled(event: { cron: string }, env: Env): Promis
   if (!(await s.releaseLease(HOSTED_DRIVER, finishedAt))) {
     throw new Error("hosted cycle completed but its lease could not be released");
   }
-  console.log(
-    JSON.stringify({ service: SERVICE, cycle: cycleId, at: startedAt, cron: event.cron, released: true }),
-  );
+  console.log(JSON.stringify({ service: SERVICE, cycle: cycleId, at: startedAt, cron: event.cron, released: true }));
 }
 
 export default {

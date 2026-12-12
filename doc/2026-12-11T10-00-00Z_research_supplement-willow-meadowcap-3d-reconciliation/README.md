@@ -36,7 +36,7 @@ Meadowcap (source S2) instantiates Willow's authorization layer using signed cap
 
 ## 4. Range-Based Set Reconciliation (RBSR) & Negentropy vs. ID journal sync
 
-Aljoscha Meyer's *Range-Based Set Reconciliation* (arXiv:2212.13567, source S4) and Doug Hoyte's **Negentropy** protocol (source S5) reconcile two unordered sets of timestamped/keyed items over arbitrary network partitions in $O(d \log(n/d))$ communication where $n$ is total set size and $d$ is the symmetric difference:
+Aljoscha Meyer's _Range-Based Set Reconciliation_ (arXiv:2212.13567, source S4) and Doug Hoyte's **Negentropy** protocol (source S5) reconcile two unordered sets of timestamped/keyed items over arbitrary network partitions in $O(d \log(n/d))$ communication where $n$ is total set size and $d$ is the symmetric difference:
 
 - **Mechanism:** Peers recursively partition a sorted keyspace into ranges and exchange associative fingerprint hashes (XOR or modular-addition monoid hashes over item IDs) for each range. Matching fingerprints skip entire subtrees in one round-trip; differing ranges split until the range cardinality drops below a small threshold, at which point exact IDs are transmitted (sources S4–S5).
 - **Why 3D RBSR matters for ID:**
@@ -46,17 +46,17 @@ Aljoscha Meyer's *Range-Based Set Reconciliation* (arXiv:2212.13567, source S4) 
 
 ## 5. Comparison Matrix — Sync & Authorization Primitives
 
-| Property | Linear Journal Cursor | 3D Willow + RBSR / Negentropy | Implication for ID |
-|---|---|---|---|
-| Single-writer hot path | 1 RTT, $O(d)$ bytes | $O(\log n)$ RTT if cold, 1 RTT if top fingerprint matches | Keep linear cursor for hot single-hub streams; add RBSR for P2P merge & cold catch-up |
-| Partial / bounded replica | Requires full log scan or server-maintained filter | Native via 3D `AreaOfInterest` (`max_count`, `max_size`) | Adopt 3D `(subspace, path_prefix, time_range)` scoping for mobile/web shells |
-| Offline capability delegation | Centralized ACL lookup | Pure local verification via Meadowcap chain (S2) | Align `id-grants` attenuation checks with monotonic area inclusion |
-| True deletion / storage reclamation | Append-only tombstones grow indefinitely | Prefix pruning overwrites older entries (S1) | Evaluate prefix-pruning compaction semantics for ephemeral/high-churn namespaces |
+| Property                            | Linear Journal Cursor                              | 3D Willow + RBSR / Negentropy                             | Implication for ID                                                                    |
+| ----------------------------------- | -------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Single-writer hot path              | 1 RTT, $O(d)$ bytes                                | $O(\log n)$ RTT if cold, 1 RTT if top fingerprint matches | Keep linear cursor for hot single-hub streams; add RBSR for P2P merge & cold catch-up |
+| Partial / bounded replica           | Requires full log scan or server-maintained filter | Native via 3D `AreaOfInterest` (`max_count`, `max_size`)  | Adopt 3D `(subspace, path_prefix, time_range)` scoping for mobile/web shells          |
+| Offline capability delegation       | Centralized ACL lookup                             | Pure local verification via Meadowcap chain (S2)          | Align `id-grants` attenuation checks with monotonic area inclusion                    |
+| True deletion / storage reclamation | Append-only tombstones grow indefinitely           | Prefix pruning overwrites older entries (S1)              | Evaluate prefix-pruning compaction semantics for ephemeral/high-churn namespaces      |
 
 ## 6. Verified Primary Sources
 
-- **S1:** Willow Protocol Specification, *Data Model* — <https://willowprotocol.org/specs/data-model/>
-- **S2:** Willow Protocol Specification, *Meadowcap* — <https://willowprotocol.org/specs/meadowcap/>
-- **S3:** Willow Protocol Specification, *Willow Drop Format* — <https://willowprotocol.org/specs/drop-format/>
-- **S4:** Aljoscha Meyer, *Range-Based Set Reconciliation* (arXiv:2212.13567) — <https://arxiv.org/abs/2212.13567>
-- **S5:** Doug Hoyte, *Negentropy: Range-Based Set Reconciliation Protocol* — <https://github.com/hoytech/negentropy>
+- **S1:** Willow Protocol Specification, _Data Model_ — <https://willowprotocol.org/specs/data-model/>
+- **S2:** Willow Protocol Specification, _Meadowcap_ — <https://willowprotocol.org/specs/meadowcap/>
+- **S3:** Willow Protocol Specification, _Willow Drop Format_ — <https://willowprotocol.org/specs/drop-format/>
+- **S4:** Aljoscha Meyer, _Range-Based Set Reconciliation_ (arXiv:2212.13567) — <https://arxiv.org/abs/2212.13567>
+- **S5:** Doug Hoyte, _Negentropy: Range-Based Set Reconciliation Protocol_ — <https://github.com/hoytech/negentropy>
