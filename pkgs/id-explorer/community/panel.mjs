@@ -303,6 +303,17 @@ function mount(room) {
       if (cursor) filters.after = cursor;
       const page = await request(room, filters);
       if (cursor && (ticket !== poll || document.hidden || !panel.open || replyTo || pending || input.value || root.activeElement || list.scrollTop !== 0)) return;
+      // A different tab can change the account between two room reads.
+      // Drop both the active composer and drafts parked under other replies
+      // before making the refreshed room interactive again.
+      const changed = viewer !== undefined && viewer !== page.viewer;
+      const discarded = changed && (input.value || title.value || pending || drafts.size);
+      if (changed) {
+        drafts.clear();
+        pending = undefined;
+        input.value = title.value = "";
+        setReply(null,false);
+      }
       viewer = page.viewer;
       login.hidden = !!viewer;
       composer.hidden = !viewer || room === "connections";
@@ -336,7 +347,8 @@ function mount(room) {
       browsingHistory = before != null;
       next = page.next;
       older.hidden = next == null;
-      status.textContent = posted ? "Posted publicly." : list.children.length ? "" : "No posts yet.";
+      status.textContent = discarded ? "Account changed. Unsent drafts were cleared." :
+        posted ? "Posted publicly." : list.children.length ? "" : "No posts yet.";
     } catch (error) {
       if (cursor && ticket !== poll) return;
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;
