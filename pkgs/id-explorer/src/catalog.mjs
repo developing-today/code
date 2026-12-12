@@ -52,6 +52,10 @@ export class Catalog {
     this.rows(`CREATE TABLE IF NOT EXISTS library (
       actor TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL,
       digest TEXT, PRIMARY KEY(actor, id))`);
+    // Only the viewing account can see its follows. These do not grant
+    // publication rights or create public graph edges.
+    this.rows(`CREATE TABLE IF NOT EXISTS follows (
+      actor TEXT NOT NULL, namespace TEXT NOT NULL, PRIMARY KEY(actor,namespace))`);
     // Keep one record per distinct user and title for lifetime counts.
     // A leave clears only the current lease. Refreshes never append events.
     this.rows(`CREATE TABLE IF NOT EXISTS visits (
@@ -102,6 +106,7 @@ export class Catalog {
     });
     const aliases = new Map(this.defaults);
     const available = new Set(listings.map(row => row.id));
+    const publishers = new Set(listings.filter(row=>!row.hidden).map(row=>row.namespace));
     for (const { name, id } of this.rows("SELECT * FROM aliases")) {
       if (available.has(id)) aliases.set(name, id);
       else aliases.delete(name);
@@ -110,6 +115,9 @@ export class Catalog {
       actor: actor.guest ? { id: actor.id, guest: true, admin: false } : { id: actor.id, admin: actor.admin === true }, namespaces,
       groups: Array.from(groups, ([namespace, members]) => ({ namespace, members })),
       aliases: Object.fromEntries(aliases), listings,
+      following: actor.guest ? [] : this.rows(
+        "SELECT namespace FROM follows WHERE actor=? ORDER BY namespace", actor.id
+      ).map(row=>row.namespace).filter(ns=>publishers.has(ns)),
       library: actor.guest ? [] : this.rows(
         "SELECT id,version,digest FROM library WHERE actor=? ORDER BY id", actor.id
       ).filter(row=>available.has(row.id) && !hidden.has(row.id)),
@@ -185,6 +193,17 @@ export class Catalog {
     checkActor(actor);
     requireValue(!actor.guest, "Sign in to change the catalog.", 403);
     const { op, id, namespace, member, featured, shard } = command ?? {};
+    if (op === "follow") {
+      requireValue(command.owner === actor.id, "Your account changed. Reload the store.", 409);
+      requireValue(typeof command.following === "boolean", "Choose whether to follow this publisher.");
+      // Bind to the visible listing so an alias change cannot redirect a follow.
+      requireValue(this.lookup(id).namespace === namespace &&
+        !this.one("SELECT id FROM hidden_releases WHERE id=?", id), "Publisher unavailable.", 404);
+      this.rows(command.following
+        ? "INSERT OR IGNORE INTO follows(actor,namespace) VALUES(?,?)"
+        : "DELETE FROM follows WHERE actor=? AND namespace=?", actor.id, namespace);
+      return {namespace, following:command.following};
+    }
     if (op === "bookmark") {
       requireValue(typeof command.saved === "boolean", "Choose whether to save this release.");
       requireValue(command.owner === actor.id, "Your account changed. Reload the store.", 409);

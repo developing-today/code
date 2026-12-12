@@ -3,10 +3,10 @@ use bevy_ecs::prelude::*;
 
 use super::{Action, Body, Row, Store};
 
-pub(super) fn open(name: &str, rows: &[Row]) -> Box<dyn Store> {
+pub(super) fn open(name: &str, rows: &[Row], group_count: usize) -> Box<dyn Store> {
     match name {
         "shipyard" => Box::new(ship::Ship::new(rows)),
-        "flecs" => Box::new(pair::Pairs::new(rows)),
+        "flecs" => Box::new(pair::Pairs::new(rows, group_count)),
         "sparse" => Box::new(Bevy::<Sparse>::new(rows)),
         _ => Box::new(Bevy::<Table>::new(rows)),
     }
@@ -185,7 +185,6 @@ mod pair {
     use flecs_ecs::prelude::*;
 
     use super::{Action, Body, Row, Store};
-    use crate::GROUPS;
 
     #[derive(Component, Clone, Copy)]
     struct Data(Body);
@@ -195,15 +194,17 @@ mod pair {
         index: Vec<(Entity, usize)>,
         relation: Entity,
         tagged: Entity,
-        groups: [Entity; GROUPS],
+        groups: Vec<Entity>,
     }
 
     impl Pairs {
-        pub(super) fn new(rows: &[Row]) -> Self {
+        pub(super) fn new(rows: &[Row], group_count: usize) -> Self {
             let world = World::new();
             let relation = world.entity().id();
             let tagged = world.entity().id();
-            let groups = std::array::from_fn(|_| world.entity().id());
+            let groups = (0..group_count)
+                .map(|_| world.entity().id())
+                .collect::<Vec<_>>();
             let index = rows
                 .iter()
                 .map(|&(b, tag)| {

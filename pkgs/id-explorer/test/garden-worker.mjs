@@ -1,0 +1,59 @@
+// Usage: node test/garden-worker.mjs. No arguments. Disposable Miniflare
+// SQLite objects only. There are no production service bindings.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { build } from "esbuild";
+
+if (process.argv.length !== 2) throw new Error("usage: node test/garden-worker.mjs");
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { outputFiles } = await build({
+  entryPoints: ["src/public.ts"], format: "esm", bundle: true, write: false,
+  external: ["cloudflare:*", "node:*"],
+});
+const options = {
+  workers: [{
+    name: "garden",
+    modules: [{ type: "ESModule", path: "garden-worker.mjs", contents: outputFiles[0].text }],
+    compatibilityDate: "2026-10-01",
+    compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
+  }],
+};
+const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+
+try {
+  const origin = "https://garden.test";
+  async function call(suffix, data) {
+    const res = await mf.dispatchFetch(origin + "/try/garden/api" + suffix, data ? {
+      method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(data),
+    } : {});
+    if (!res.ok) throw new Error(res.status + " " + await res.text());
+    return res.json();
+  }
+  // Oracle: 1024 independent batches cover all 16 shards. Each changes
+  // exactly 24 cells with one commit, even with 64 requests in flight.
+  const start = performance.now();
+  let last;
+  for (let batch = 0; batch < 16; batch++) {
+    const rows = await Promise.all(Array.from({ length: 64 }, (_, i) =>
+      call("", { plot: batch * 64 + i, moves: Array.from({ length: 24 }, (_, j) => [j, 1 + (j % 4)]) })));
+    assert.ok(rows.every(r => r.changed === 24 && r.guest === true));
+    last = rows.at(-1);
+  }
+  console.log("Bloom Commons workerd", 1024, "batches,", 24576, "seeds, 64 concurrent requests,",
+    Math.round(performance.now() - start), "ms");
+  // Oracle: the first water and first harvest win. Every duplicate
+  // returns the same authoritative cell and only one gets nectar.
+  const rivals = await Promise.all(Array.from({ length: 8 }, () =>
+    call("", { plot: 1023, moves: [[23, 5], [23, 6]], day: last.day })));
+  assert.equal(rivals.reduce((n, r) => n + r.changed, 0), 2);
+  assert.equal(rivals.reduce((n, r) => n + r.collected, 0), 1);
+  const final = await call("?plot=1023");
+  assert.deepEqual([final.cells[23], final.harvested[23], final.revision], ["8", "1", 26]);
+  assert.equal((await call("?plot=1023")).revision, 26);
+  const map = await call("");
+  assert.deepEqual([map.planted, map.bloomed, map.nectar], [24576, 1, 1]);
+  assert.deepEqual(map.plots[1023], [24, 1, 1]);
+  console.log("Bloom Commons concurrent watering, daily nectar and global summary OK");
+} finally { await mf.dispose(); }

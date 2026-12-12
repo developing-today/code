@@ -2,7 +2,46 @@
 
 Two halls share an underground machine. Feed your workers, excavate new floors, and change the instructions under a rival's feet.
 
-## First shift
+## Start with Lantern Trail
+
+[Play Lantern Trail](https://id-launchpad.developing-today.workers.dev/try/realms/expedition.html) in a browser. No sign-in or programming knowledge is needed. Every job is a single day, and time only moves when you choose.
+
+1. **Dig down**. A lantern moth appears. Feed it if you want the first entry in your journal, or follow its glow for a bigger supply of ore.
+2. Dig twice more to reach the first gate. A third worker joins. Choose one of two destinations. The longer path earns an extra medal.
+3. **Mine ore** to pay for more floors, **Grow food** before the pantry runs low, and **Repair** an injured hall. The numbers on each job include food, repairs and quakes. The highlighted job is a suggestion.
+4. Try **Plan jobs**. Pick up to six jobs or tap **Suggest jobs**. The preview leaves your saved game untouched. Use **Run plan** to commit or **Cancel plan** to try something else. You can undo the entire decision.
+
+Each gate starts another cave. Moss, crystal, ember, mushroom and frost caves have different advantages. Finish in time for a bonus medal. From cave 3, bring the requested supplies or meet a challenge for another medal. Every gate stays open if you miss a bonus. A rescue restores supplies and ends your streak without taking away your floors, village improvements, medals or collection.
+
+Check **Journal** to see your streak, treasures and the requirements for each village improvement. There are three finds per biome. A set needs one of each of the 15 finds. Duplicates count toward future sets. Keep collecting on the same trail or start a new expedition for a different route.
+
+The game saves on this browser after each decision. The last 24 decisions are undoable until you reload. Use the menu to download a save and load it on another device. Solo saves stay separate from your shared hall and competitive game saves.
+
+### How the solo trail works
+
+The [Roc program](trail/main.roc) assigns a short instruction sequence to each job. The same Loomdeep workers, stock, projects and seasons run the shift. The game computes each button's forecast by applying the actual order to an immutable model. The route seed, resources, progression and collection are saved in a compact LT1 checkpoint. The browser handles presentation, optional sound, planning, local saves and file transfer.
+
+With the starter toolchain on Fleet, run `roc test apps/loomdeep/trail/main.roc` and `bash apps/loomdeep/trail/build.sh` in `pkgs/id`. In `pkgs/id-explorer`, run `node test/trail.mjs` for playthrough and reload checks. After the starter build, the browser checks in `test/realms-browser.mjs` cover the solo adventure, classic board and shared world.
+
+## Realms
+
+[Open the public map](https://id-launchpad.developing-today.workers.dev/try/realms/). Pick a world and share its link. Realms 1–16 each have 128 permanent halls. [Frontiers 17–20](https://id-launchpad.developing-today.workers.dev/try/realms/?world=17) each have 256, spread across 64 valleys. Anyone can watch. Sign in with a Launchpad passkey or your existing ID to claim a hall. Use the same ID when returning from a different device. Positions, programs, resources, orders in effect and seat numbers are public. The game feed omits account IDs.
+
+The first hall starts the clock. A day lasts five minutes, a season an hour and a year four hours. You can leave at any time. If everyone leaves, the server processes the elapsed days in batches on the next visit. Keep the map open during catch-up. Orders resume when the clock reaches the present. There is no arena deadline or unanimous ready check.
+
+- Tap a play style to change the whole crew’s priorities. Start with **Build** or install **Works** for lasting infrastructure. Every floor and successful aid delivery advances the realm's shared milestone. Every 1,000 points begins another era. The chronicle keeps the latest 12 milestones. A collapse resets your plan, stores, course and link. Ownership, floors, projects and aid credit survive.
+- Use **Fit**, zoom and **Locate** to explore a 4096 by 4096 wrapping world. Pick a destination and press **Set course**. Travel moves up to 32 steps per axis after work. Springs and lodes add one food or ore per day. Refuges restore one health at season end.
+- **Find nearest hall** previews the closest neighbor and selects them for aid or linking. Distances account for both map seams. You still choose whether to issue an order.
+- Try **Give 5 food + 5 ore** once per game day. The other hall must have space and be within 128 steps on each axis. Aid and memory links are independent.
+- **Set link** maps addresses 12–23 to the selected hall while in range. Otherwise those addresses read your own code. All crews read the day's starting memory. One in-range link per recipient gets the write port, with priority rotating by seat each day. Only that sender's damage and writes arrive. Patch protects memory as in solo play.
+
+### Running the shared host
+
+The [realm program](realm/main.roc) uses the same Roc instruction engine as the smaller game. Each world's Launchpad Durable Object owns a compact LR1 checkpoint, clock and seat roster in a single SQLite row. It calculates terrain from coordinates and follows direct links. It never allocates a 16-million-cell grid or accumulates a per-day event log. The browser polls for the current public view and sends versioned orders. An unchanged view can refresh without a body. Every request resolves the viewer and advances the clock before checking the view tag. Each pass covers up to 16,384 hall-days, or 64 days at 256 halls. During recovery the browser keeps the first map on screen with orders locked and asks for progress until the final map is ready. A changed viewer or missed reply forces a fresh map. Earlier worlds keep the 128-seat order version stride, map coordinates and LR1 format. No client runs the authoritative clock.
+
+Build with `bash apps/loomdeep/realm/build.sh` in the same toolchain as the other hosts. Run `roc test apps/loomdeep/realm/main.roc` and, from `pkgs/id-explorer`, `node test/realms.mjs`. After the starter build, `node test/realms-browser.mjs` exercises the Worker and browser using the same Chromium and Playwright setup as `test/public-browser.mjs`. Use Fleet for builds and tests.
+
+## Classic game · first shift
 
 Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition. Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.
 

@@ -93,6 +93,26 @@ export function postText(room, title, body, replyTo) {
   return title.trim()+"\n\n"+body;
 }
 
+// Only exact, standalone starting deals may become playable. Reconstruct
+// the URL locally and take the game name from the bundled Midway catalog.
+export async function startingDeal(text, origin, load = () => import("../player/midway.mjs")) {
+  const prefix = origin + "/try/player/?app=";
+  if (!text.includes(prefix)) return null;
+  let games;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith(prefix)) continue;
+    const match = /^([a-z0-9-]{1,80})&seed=([0-9]{1,16})$/.exec(line.slice(prefix.length));
+    if (!match) continue;
+    const [,id,seed] = match;
+    games ??= (await load()).midway;
+    const game = games.get(id);
+    if (["cards","dice","casino"].includes(game?.family)) {
+      return {id, name:game.name, href:prefix + id + "&seed=" + seed};
+    }
+  }
+  return null;
+}
+
 function mount(room) {
   const host = document.querySelector("[data-public-room]") || document.createElement("aside");
   if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
@@ -139,7 +159,31 @@ function mount(room) {
     if (thread) changeView(null);
     else setReply();
   });
-  composer.append(reply, cancel, title, input, send);
+  composer.append(reply, cancel, title, input);
+  // Read only the host's public opening link, never a snapshot or the
+  // current URL. A restored game may change or lose its starting deal.
+  const deal = document.getElementById("deal");
+  const source = document.getElementById("deal-url");
+  const insert = button("Insert starting deal", async () => {
+    const target = replyTo;
+    const link = await startingDeal(source.value, location.origin).catch(()=>null);
+    if (busy || composer.hidden || deal.hidden || replyTo !== target) return;
+    if (!link || source.value !== link.href || document.body.dataset.midway !== link.id) {
+      status.textContent = "No starting deal is available for this game.";
+      return;
+    }
+    if (!input.value.split("\n").includes(link.href)) {
+      input.value += (input.value && !input.value.endsWith("\n") ? "\n" : "") + link.href;
+    }
+    input.focus();
+  });
+  if (deal && source) {
+    const refreshDeal = () => { insert.hidden = deal.hidden; };
+    new MutationObserver(refreshDeal).observe(deal,{attributes:true,attributeFilter:["hidden"]});
+    refreshDeal();
+    composer.append(insert);
+  }
+  composer.append(send);
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
   tools.append(home,activity,refresh,login);
@@ -207,14 +251,23 @@ function mount(room) {
       text = text.slice(split+2);
     }
     section.append(element("p",text,{dir:"auto"}));
+    startingDeal(text,location.origin).then(link=>{
+      if (link) section.append(element("a","Play " + link.name + " · same deal",{
+        href:link.href, class:"challenge", target:"_blank", rel:"noopener noreferrer",
+      }));
+    }).catch(()=>{}); // The message remains readable if Midway is unavailable.
     return section;
   }
 
+  // An incremental read may change the viewer without returning any rows.
+  // Retain expanded messages and scroll position when updating existing cards.
+  const syncViewer = new WeakMap();
   function card(item) {
     const row = element("li",null,{id:item.id,"data-seq":item.seq});
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
-    stamp.append(element("strong", item.actor === viewer ? "You" : short(item.actor), {title:item.actor}),
+    const author = element("strong", null, {title:item.actor});
+    stamp.append(author,
       element("time", date.toLocaleString(), {datetime:date.toISOString()}),
       element("small", item.id.slice(-9), {title:item.id}));
     if (item.replyTo) {
@@ -246,21 +299,29 @@ function mount(room) {
       if (!pack) link.download = "";
       row.append(link);
     } else row.append(element("p",item.object.relation + " → " + short(item.object.to)));
+    let respond;
     if (room !== "connections") {
       const actions = element("div",null,{class:"tools actions"});
-      if (viewer) actions.append(button("Reply", () => setReply(item)));
+      respond = button("Reply", () => setReply(item));
+      actions.append(respond);
       if (thread !== item.id && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
       actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum),target:"_blank",rel:"noopener noreferrer"}));
       row.append(actions);
     }
+    const identify = () => {
+      author.textContent = item.actor === viewer ? "You" : short(item.actor);
+      if (respond) respond.hidden = !viewer;
+    };
+    identify();
+    syncViewer.set(row,identify);
     return row;
   }
 
   function lock(value) {
     busy = value;
-    refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
+    insert.disabled = refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
     for (const button of list.querySelectorAll("button")) button.disabled = value;
   }
 
@@ -303,16 +364,29 @@ function mount(room) {
       if (cursor) filters.after = cursor;
       const page = await request(room, filters);
       if (cursor && (ticket !== poll || document.hidden || !panel.open || replyTo || pending || input.value || root.activeElement || list.scrollTop !== 0)) return;
+      // A different tab can change the account between two room reads.
+      // Drop both the active composer and drafts parked under other replies
+      // before making the refreshed room interactive again.
+      const changed = viewer !== undefined && viewer !== page.viewer;
+      const discarded = changed && (input.value || title.value || pending || drafts.size);
+      if (changed) {
+        drafts.clear();
+        pending = undefined;
+        input.value = title.value = "";
+        setReply(null,false);
+      }
       viewer = page.viewer;
+      if (changed) for (const row of list.children) syncViewer.get(row)();
+      const notice = discarded ? "Account changed. Unsent drafts were cleared." : "";
       login.hidden = !!viewer;
       composer.hidden = !viewer || room === "connections";
       const rows = page.items.map(card);
       if (cursor) {
-        if (!rows.length) return;
+        if (!rows.length && !changed) return;
         // Include no gaps if more than a page arrived while away. The
         // existing timeline is still intact until the reader refreshes.
         if (page.next != null) {
-          status.textContent = "New messages available. Refresh to see the latest.";
+          status.textContent = [notice, "New messages available. Refresh to see the latest."].filter(Boolean).join(" ");
           return;
         }
         list.prepend(...rows.reverse());
@@ -322,7 +396,7 @@ function mount(room) {
         }
         older.hidden = next == null;
         list.scrollTop = 0;
-        status.textContent = "";
+        status.textContent = notice;
         return;
       }
       if (before == null) {
@@ -336,7 +410,7 @@ function mount(room) {
       browsingHistory = before != null;
       next = page.next;
       older.hidden = next == null;
-      status.textContent = posted ? "Posted publicly." : list.children.length ? "" : "No posts yet.";
+      status.textContent = notice || (posted ? "Posted publicly." : list.children.length ? "" : "No posts yet.");
     } catch (error) {
       if (cursor && ticket !== poll) return;
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;

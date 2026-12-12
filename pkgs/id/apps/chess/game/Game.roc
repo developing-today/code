@@ -708,7 +708,7 @@ apply_uci_move = |model, side, uci| {
     match chosen_opt {
         Ok(chosen) => {
             after = apply_move(model_pos(model), chosen)
-            complete_turn_uci({ ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, promo: 0, plies: model.plies + 1 })
+            complete_turn({ ..model, board: after.board, castling: after.castling, ep: after.ep, selected: 0, promo: 0, plies: model.plies + 1 })
         }
 
         Err(_) => model
@@ -1005,20 +1005,6 @@ complete_turn = |model| {
     }
 }
 
-complete_turn_uci : Model -> Model
-complete_turn_uci = |model| {
-    mover = model.turn
-    passed = { ..model, turn: enemy_of(mover), note: "" }
-    status = position_status(model_pos(passed), passed.turn)
-    if status == "checkmate" {
-        { ..passed, phase: "checkmate", winner: mover }
-    } else if status == "stalemate" {
-        { ..passed, phase: "draw", winner: "" }
-    } else {
-        passed
-    }
-}
-
 ## The weak AI moves for the side to move.
 ai_turn : Model -> Model
 ai_turn = |model| {
@@ -1293,9 +1279,26 @@ result_summary = |model|
         "Chess in progress (${model.plies.to_str()} plies, ${model.turn} to move)"
     }
 
+# Board indexes a touch host may highlight. Start squares can repeat for
+# pieces with several legal moves. After selection show only next landings.
+tap_choices : Model -> List(U64)
+tap_choices = |model|
+    if model.phase != "playing" or model.promo == 1 {
+        []
+    } else {
+        moves = legal_moves(model_pos(model), model.turn)
+        if model.selected == 1 {
+            List.map(List.keep_if(moves, |m| m.from == model.sel), |m| m.to)
+        } else {
+            List.map(moves, |m| m.from)
+        }
+    }
+
 records : Model -> Str
 records = |model| encode_or_crash(
     RocJson.Object([
+        { key: "choices", value: RocJson.Array(List.map(tap_choices(model), |i| RocJson.Number(i.to_str()))) },
+        { key: "check", value: RocJson.Bool(in_check(model.board, model.turn)) },
         { key: "white", value: RocJson.Number(count_side(model.board, "white").to_str()) },
         { key: "black", value: RocJson.Number(count_side(model.board, "black").to_str()) },
         { key: "phase", value: RocJson.String(model.phase) },
@@ -1811,6 +1814,14 @@ solo = update(update(init(0), 7, "x"), 7, " ww ")
 
 expect solo.turn == "white" and solo.plies == 2 and solo.black.pid == 0
 
+# A typed opening follows the same seat and reply rules as the cursor.
+# A vacant black seat must reply before control returns to white.
+solo_uci = update(init(0), 7, "e2e4")
+
+expect solo_uci.plies == 2 and solo_uci.turn == "white" and solo_uci.black.pid == 0
+expect records(solo_uci) == records(solo) and solo_uci.rng == solo.rng
+expect records(update(both_seated, 7, "e2e4")) == records(white_moved)
+
 # Two seated players: white's mate ends the game for both, and the
 # board names the winner rather than "you".
 versus_mate = confirm({ ..both_seated, board: mate6.board, castling: mate6.castling, ep: mate6.ep, selected: 1, sel: 31, cursor: 13 })
@@ -1844,3 +1855,5 @@ expect Str.contains(records(both_seated), "\"board\":\"${start_board}\"")
 expect restore(snapshot(black_moved)) == { ..black_moved, roster: [] }
 expect restore(snapshot({ ..both_seated, white: { pid: 7, name: "a\"b" } })).white == { pid: 7, name: "ab" }
 
+# Oracle: legal opening squares from the known positions above.
+expect List.any(tap_choices(picked), |i| i == 36) and List.any(tap_choices(picked), |i| i == 44)

@@ -69,3 +69,24 @@ test("oracle: Orbit's QueueControls and Tick agree on the exact next turn", () =
   assert.equal(decode("orbit","a",{tick:0})[0].steer,-1);
   assert.deepEqual(decode("orbit","wave"),[{kind:"NewWave"}]);
 });
+
+test("oracle: map and sketch examples produce guest events without rewriting IDs or JSON", () => {
+  const map = {nodes:[{id:"R"}]};
+  const decodeMap = text=>decode("mind-map",text,map);
+  assert.deepEqual(decodeMap("add Trip R Plan a trip"),[{kind:"AddNode",id:"Trip",parent:"R",name:"Plan a trip",x:1,y:2}]);
+  assert.deepEqual(decodeMap("link Trip R"),[{kind:"AddCrossLink",source:"Trip",target:"R"}]);
+  assert.deepEqual(decodeMap("rename Trip Café stops"),[{kind:"Rename",id:"Trip",name:"Café stops"}]);
+  assert.deepEqual(decodeMap("reparent Trip Q"),[{kind:"Reparent",id:"Trip",new_parent:"Q"}]);
+  assert.deepEqual(decode("sketch","rect Box 20 -30"),[{kind:"AddShape",shape:"rect",id:"Box",x:20,y:-30,x2:40,y2:-20,label:""}]);
+  assert.deepEqual(decode("sketch","text A 0 0 West Wing")[0].label,"West Wing");
+  assert.deepEqual(decode("sketch","copy B A"),[{kind:"CopyOwnStroke",id:"B",copy_of:"A"}]);
+  assert.deepEqual(decode("sketch","undo B"),[{kind:"UndoOwnStroke",id:"B"}]);
+  for (const text of ["undo a b","copy a","rect a 1","rect a 0x2 4","text x 1e4 0","line a 9007199254740991 2"])
+    assert.deepEqual(commands("sketch",text),[],text);
+  for (const text of ["link A","add A B","rename","reparent A B C"])
+    assert.deepEqual(decodeMap(text),[],text);
+  for (const id of ["mind-map","sketch"]) {
+    const raw = ' {"kind":"Custom"}';
+    assert.deepEqual(commands(id,raw),[raw]);
+  }
+});

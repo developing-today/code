@@ -256,6 +256,7 @@ pub mod foreign_libsql;
 pub use id_core::frames;
 pub mod grant_service;
 pub mod grants;
+pub mod graph;
 pub mod groups;
 pub mod hosted_binding;
 pub mod hosted_export;
