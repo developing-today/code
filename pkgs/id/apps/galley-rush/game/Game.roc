@@ -110,11 +110,13 @@ settle = |model| {
     } else {
         won = model.claim_a == ticket(model) and model.claim_b == ticket(model)
         finished = model.round >= round_limit
+        gained = if won 1 else 0
+        burned = if won 0 else 1
         {
             model &
             round: if finished model.round else model.round + 1,
-            score: model.score + if won 1 else 0,
-            burnt: model.burnt + if won 0 else 1,
+            score: model.score + gained,
+            burnt: model.burnt + burned,
             baked: model.baked + 1,
             claim_a: claim_none,
             claim_b: claim_none,

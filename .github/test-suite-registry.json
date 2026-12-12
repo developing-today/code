@@ -282,6 +282,7 @@
     {
       "id": "id.roc.galley-rush",
       "paths": [
+        "pkgs/id/apps/galley-rush/app.toml",
         "pkgs/id/apps/galley-rush/game/Game.roc",
         "pkgs/id/apps/galley-rush/program/main.roc",
         "pkgs/id/apps/galley-rush/web/main.roc",
