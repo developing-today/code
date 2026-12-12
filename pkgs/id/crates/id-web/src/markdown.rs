@@ -3550,14 +3550,8 @@ mod tests {
             "- a\n  - b\n\n      [x](<a\n      b>)\n",
         ] {
             let (protected, token) = protect_newline_destinations(genuine);
-            assert!(
-                token.is_some(),
-                "genuine list destination unprotected: {genuine:?}"
-            );
-            assert!(
-                protected.contains("idweb-newline"),
-                "{genuine:?} -> {protected:?}"
-            );
+            assert!(token.is_some(), "genuine list destination unprotected: {genuine:?}");
+            assert!(protected.contains("idweb-newline"), "{genuine:?} -> {protected:?}");
         }
         // Actual indented code inside a list (relative indent 4),
         // nested-list code, marker-padding code, and top-level
@@ -7947,8 +7941,9 @@ Some text
     }
     #[test]
     fn test_html_boundaries_do_not_extend_mark_spans() {
-        // Oracle: comrak's rendered HTML, including element/mark nesting, not
-        // PM equality (PM deliberately drops HTML atoms' parse-side marks).
+        // Oracle: comrak's rendered HTML, including element/mark nesting.
+        // PM equality alone cannot establish browser-visible nesting; new
+        // documents preserve native HTML marks, while legacy JSON may not.
         for source in [
             "*a*<span style=\"font-style: normal\">*b*</span>",
             "**a**<span style=\"font-weight: normal\">**b**</span>",
