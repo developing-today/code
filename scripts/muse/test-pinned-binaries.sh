@@ -56,6 +56,7 @@ check "report-bws-match" "binary=bws pin=2.1.0 running=2.1.0 status=match" "$out
 check "report-restic-match" "binary=restic pin=0.20.0 running=0.20.0 status=match" "$out" 0
 check "report-tailscaled-match" "binary=tailscaled pin=1.104.7 running=1.104.7 status=match" "$out" 0
 check "report-op-unpinned" "binary=op pin=unpinned running=2.31.1 status=unpinned" "$out" 0
+check "report-no-pending-stage" "binary=bws pin=2.1.0 running=2.1.0 status=match pending=none pending_status=not-checked" "$out" 0
 
 # --- case 3: drift is reported, not hidden ---------------------------
 mkstub bws "bws 9.9.9"
@@ -172,6 +173,26 @@ live_rc=1
 cmp -s "$FIXTURES/live/restic" <(printf 'live-restic-before\n') && live_rc=0
 check_rc "live-binary-untouched" 0 "$live_rc"
 
+# The census can expose the version in a separately verified stage while
+# keeping installed state separate. It reports a mismatch instead of hiding it.
+out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/staged" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-version" "binary=bws pin=1.2.3 running=none status=missing pending=1.2.3 pending_status=pin-match" "$out" "$rc"
+check "report-unpinned-stage" "binary=op pin=unpinned running=none status=unpinned pending=none pending_status=unpinned" "$out" 0
+mkdir -p "$WORK/mismatched-stage"
+cat >"$WORK/mismatched-stage/bws" <<'SH'
+#!/bin/sh
+echo "bws 9.9.9"
+SH
+chmod +x "$WORK/mismatched-stage/bws"
+out="$("$TOOL" --report --bin-dir "$WORK/empty" --stage-dir "$WORK/mismatched-stage" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-version-mismatch" "binary=bws pin=1.2.3 running=none status=missing pending=9.9.9 pending_status=mismatch" "$out" "$rc"
+mkdir -p "$WORK/empty-stage"
+out="$("$TOOL" --report --stage-dir "$WORK/empty-stage" --bin-dir "$WORK/empty" --table "$WORK/stage.tsv" 2>&1)"
+rc=$?
+check "report-pending-stage-missing" "binary=bws pin=1.2.3 running=none status=missing pending=none pending_status=missing" "$out" "$rc"
+
 # A bad artifact leaves no partial stage directory.
 sed "s/$BWS_SHA/$(printf '%064d' 0)/" "$WORK/stage.tsv" >"$WORK/bad-stage.tsv"
 FIXTURES="$FIXTURES" PATH="$WORK/fakebin:$PATH" "$TOOL" --stage --stage-dir "$WORK/bad-staged" --table "$WORK/bad-stage.tsv" >/dev/null 2>&1
@@ -212,8 +233,10 @@ check_rc "raced-empty-destination-preserved" 0 "$raced_contents"
 
 "$TOOL" --stage >/dev/null 2>&1
 check_rc "stage-requires-directory" 2 $?
-"$TOOL" --report --stage-dir "$WORK/wrong-mode" >/dev/null 2>&1
-check_rc "stage-directory-only-with-stage" 2 $?
+"$TOOL" --validate --stage-dir "$WORK/wrong-mode" >/dev/null 2>&1
+check_rc "stage-directory-forbidden-with-validate" 2 $?
+"$TOOL" --report --stage-dir "$WORK/missing-stage" >/dev/null 2>&1
+check_rc "report-stage-directory-must-exist" 1 $?
 
 # --- #24011: symlinked invocation must not read decoy pin table ---
 mkdir -p "$WORK/decoy"
