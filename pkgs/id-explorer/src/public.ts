@@ -19,6 +19,7 @@ interface Env {
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
   realmModule?: WebAssembly.Module;
+  gardenModule?: WebAssembly.Module;
   constructor(
     private state: DurableObjectState,
     private env: Env,
@@ -48,7 +49,7 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
-    if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts);
+    if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
       return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});

@@ -1,6 +1,8 @@
 // Bloom Commons. Each 32 x 32 plot has one authority. Neighbouring plots
 // spread across 16 SQLite objects in the existing Launchpad namespace.
 // The map is an eventually consistent read, never a lock on every move.
+import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
+
 const PLOTS = 1024, SIZE = 1024, SHARDS = 16;
 const EMPTY = "0".repeat(SIZE);
 const today = () => new Date().toISOString().slice(0, 10);
@@ -29,23 +31,50 @@ function validBatch(data) {
   return data.day === undefined || (typeof data.day === "string" && /^\d{4}-\d\d-\d\d$/.test(data.day));
 }
 
+// The release carries a compiled Roc module. Instantiate on first mutation
+// per isolate and retain only its 108-byte transition table. A broken
+// release must fail before changing the plot, never substitute local rules.
+const tables = new WeakMap();
+function compiledTable(module) {
+  if (module === undefined) return null; // catalog-only and unbuilt test hosts
+  if (!tables.has(module)) {
+    const { exports: ex } = new WebAssembly.Instance(module);
+    const app = new WebWasmApp(ex, ex.web_init(0n));
+    const frame = app.records();
+    if (app.abiVersion() !== 1 || frame?.format !== 1 || !Array.isArray(frame.transitions) ||
+      frame.transitions.length !== 108 || !frame.transitions.every(n => validIndex(n, 18))) {
+      throw new Error("Invalid Bloom Commons rules module");
+    }
+    tables.set(module, Uint8Array.from(frame.transitions));
+  }
+  return tables.get(module);
+}
+
+// Independent reference for tests that import the Worker without a build.
+function referenceTile(cell, picked, tool) {
+  if (tool <= 4 && cell === 0) cell = tool;
+  else if (tool === 5 && cell >= 1 && cell <= 4) cell += 4;
+  else if (tool === 6 && cell >= 5) picked = 1;
+  return cell + 9 * picked;
+}
+
 // Cells 1–4 are seeds, 5–8 their mature flowers. A separate harvest mask
 // rolls over lazily at midnight UTC. The cumulative nectar total survives.
-export function tendPlot(row, moves) {
+export function tendPlot(row, moves, module) {
+  const table = compiledTable(module);
   const cells = row.cells.split(""), harvested = row.harvested.split("");
   let { planted, bloomed, nectar } = row;
   for (const [i, kind] of moves) {
-    const cell = Number(cells[i]);
-    if (kind <= 4 && cell === 0) {
-      cells[i] = String(kind);
-      planted++;
-    } else if (kind === 5 && cell >= 1 && cell <= 4) {
-      cells[i] = String(cell + 4);
-      bloomed++;
-    } else if (kind === 6 && cell >= 5 && harvested[i] === "0") {
-      harvested[i] = "1";
-      nectar++;
-    }
+    const cell = Number(cells[i]), picked = Number(harvested[i]);
+    const tile = cell + 9 * picked;
+    const next = table ? table[tile * 6 + kind - 1] : referenceTile(cell, picked, kind);
+    if (next === tile) continue;
+    const flower = next % 9, collected = Math.floor(next / 9);
+    cells[i] = String(flower);
+    harvested[i] = String(collected);
+    planted += Number(flower > 0) - Number(cell > 0);
+    bloomed += Number(flower >= 5) - Number(cell >= 5);
+    nectar += collected - picked;
   }
   const revision = planted + bloomed + nectar;
   return { plot: row.plot, day: row.day, revision, cells: cells.join(""), harvested: harvested.join(""),
@@ -68,7 +97,7 @@ function admit(storage, key) {
   return true;
 }
 
-function readOrApply(storage, plot, batch) {
+function readOrApply(storage, plot, batch, module) {
   // There are no awaits between the current row and the upsert. Even if
   // several browsers choose one plot, their edits start from the last committed cells.
   const sql = storage.sql;
@@ -82,7 +111,7 @@ function readOrApply(storage, plot, batch) {
   row.revision = row.planted + row.bloomed + row.nectar;
   if (!batch) return row;
   if (batch.moves.some(([, kind]) => kind === 6) && batch.day !== day) return null;
-  const next = tendPlot(row, batch.moves);
+  const next = tendPlot(row, batch.moves, module);
   if (next.changed) {
     sql.exec(`INSERT OR REPLACE INTO garden_plots(plot,cells,planted,bloomed,nectar,day,harvested)
       VALUES(?,?,?,?,?,?,?)`, plot, next.cells, next.planted, next.bloomed, next.nectar, day, next.harvested);
@@ -92,7 +121,7 @@ function readOrApply(storage, plot, batch) {
 
 // This function receives only Worker-constructed requests from gardenResponse.
 // Public headers, unvalidated commands and arbitrary query strings never pass through.
-export async function gardenShard(request, storage, accounts) {
+export async function gardenShard(request, storage, accounts, module) {
   const q = new URL(request.url).searchParams;
   if (q.has("actor")) {
     const actor = await accounts.actor(request);
@@ -110,7 +139,7 @@ export async function gardenShard(request, storage, accounts) {
     return error("Let the garden rest for a moment.", 429,
       { "retry-after": String(60 - Math.floor(Date.now() / 1000) % 60) });
   }
-  const result = storage.transactionSync(() => readOrApply(storage, batch.plot, batch));
+  const result = storage.transactionSync(() => readOrApply(storage, batch.plot, batch, module));
   return result ? json({ ...result, guest: request.headers.get("x-garden-guest") === "1" })
     : error("A new UTC day started. Refresh before collecting nectar.", 409);
 }

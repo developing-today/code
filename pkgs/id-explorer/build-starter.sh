@@ -25,6 +25,9 @@ python3 catalog.py --write
 web=../id/examples/roc-web-wasm
 bash "$web/build-apps.sh"
 bash ../id/apps/loomdeep/realm/build.sh
+bash ../id/examples/bloom-commons/build.sh
+mkdir -p "$dest/garden"
+cp ../id/examples/bloom-commons/rules.wasm "$dest/garden/"
 mkdir -p "$dest/realms"
 cp realms/{index.html,style.css,app.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs > "$dest/realms/account.mjs"
