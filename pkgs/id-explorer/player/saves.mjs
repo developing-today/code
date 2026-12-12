@@ -2,7 +2,7 @@
 // document with an empty snapshot or external services needs its own adapter.
 export const portable = new Set([
   "checklist", "obsidian", "sheets", "jira", "mind-map", "sticky-didit",
-  "phpbb", "irc", "poll", "contacts", "calc-basic", "sketch", "cloud-cobbler",
+  "phpbb", "irc", "calc-basic", "sketch", "cloud-cobbler",
 ]);
 const format = "id.player-save/v1";
 const utf8 = new TextEncoder();
@@ -58,6 +58,7 @@ export async function decodeSave(meta, text) {
     throw new SaveError("This save belongs to " + data.app + ". Open that app to use it.");
   if (data.version !== meta.version)
     throw new SaveError("This save needs a different version of the app.");
+  bounded(data.snapshot);
   if (data.sha256 !== await digest(data)) throw new SaveError("This save is damaged or incomplete.");
   checkSnapshot(data.snapshot);
   return data.snapshot;
@@ -86,6 +87,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
     try { exists = slot() !== null; } catch { /* File transfer still works. */ }
     el("copy-load").disabled = el("copy-clear").disabled = !exists;
     el("copy-save").textContent = exists ? "Replace saved" : "Save here";
+    el("copies").querySelector("summary").textContent = exists ? "Save & move · Copy available" : "Save & move";
   }
   function action(button, run) {
     el(button).onclick = async () => {

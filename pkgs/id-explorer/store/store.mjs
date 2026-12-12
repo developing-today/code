@@ -128,10 +128,24 @@ function matches(x, query) {
 }
 const directory = $("#directory");
 const entries = () => data.listings.filter(x=>!x.hidden);
+// Directory discovery looks at key names only. A copy stays in the
+// current browser profile even when the visitor signs out of Launchpad.
+function localCopies() {
+  const copies = new Set();
+  try {
+    for (const key of Object.keys(localStorage)) {
+      const match = /^(?:id\.everyday\.v1\.|id\.player-save\/v1\/)([a-z0-9-]+)$/.exec(key);
+      if (match) copies.add(match[1]);
+    }
+  } catch { /* Storage is optional. */ }
+  return copies;
+}
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
-  const rows = entries().filter(x=>(!group || category(x) === group) && matches(x,query))
+  const copies = localCopies();
+  const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
+  const rows = entries().filter(x=>(group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
     .sort((a,b)=>a.title.localeCompare(b.title));
   const list = $("#directory-list");
   $("#directory-count").textContent = rows.length === 1 ? "1 result" : rows.length+" results";
@@ -150,7 +164,7 @@ function renderDirectory() {
     });
     row.dataset.id = x.id;
     const label = el("span");
-    label.append(el("strong",x.title),el("small",category(x)+" · "+short(x.namespace)));
+    label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
     row.append(artwork(x,true),label,el("span",direct ? "Open" : "Details","directory-action"));
     item.append(row);
     return item;
@@ -161,7 +175,11 @@ function renderDirectory() {
 $("#all-apps").onclick = ()=>{
   $("#directory-search").value = "";
   const options = [...new Set(entries().map(category))].sort();
-  $("#directory-category").replaceChildren(new Option("All categories",""),...options.map(x=>new Option(x,x)));
+  const copies = localCopies();
+  const count = entries().filter(x=>x.namespace === "id" && copies.has(x.id)).length;
+  $("#directory-category").replaceChildren(new Option("All categories",""),
+    ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
+    ...options.map(x=>new Option(x,x)));
   renderDirectory();
   directory.showModal();
 };
@@ -258,7 +276,7 @@ function show() {
     actions.append(label);
   }
   if (x.launch && !x.hidden) actions.append(button(x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ Offline pair" : "↓ Download",
+  if (x.filename && !x.hidden) actions.append(button(x.filename === "ID-Everyday.html" ? "↓ All four offline" : "↓ Download",
     ()=>download(x),"download",x.launch ? "" : "primary"));
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   actions.append(button(saved.has(x.id) ? "✓ Saved" : "+ Library",()=>{
