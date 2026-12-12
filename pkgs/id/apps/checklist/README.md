@@ -59,3 +59,13 @@ translated.
 This packages the inputs for both presenters. The browser and stdio hosts do not
 yet load these files or switch locale at runtime. Verify the package via Fleet
 with `cargo test --locked -p id-core --test checklist_catalogue` from `pkgs/id`.
+
+### Wearable shortcut policy (host model only)
+
+A phone-side adapter can validate a device-local pin before opening the exact
+selected item. The reusable display model keeps ambient and locked faces
+generic, even when no pin exists. A disconnected, expired, removed, or
+wrong-seat pin cannot open anything on its own. An available shortcut
+requests a fresh phone-side authorization check, never a checklist edit.
+This is not a Wear OS tile or watchOS complication. Both need native lifecycle,
+accessibility and on-device verification under #22596.
