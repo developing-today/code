@@ -105,6 +105,36 @@ def main():
         two["citations"]["cite:b"] = dict(reference)
         two["memberships"].append(["cite:b", "reading"])
         refused(lambda: export(state=two, records={"cite:a": record, "cite:b": record}, max_items=1))
+        # Behavioral boundary oracle: all 100 members survive export, but the
+        # 101st refuses the entire collection rather than truncating it.
+        many = deepcopy(snapshot)
+        many["citations"] = {
+            f"cite:{index:03d}": dict(reference) for index in range(wa.MAX_ITEMS)
+        }
+        many["memberships"] = [[saved, "reading"] for saved in many["citations"]]
+        many["tags"] = {}
+        many_records = {saved: record for saved in many["citations"]}
+        full_page = json.loads(export(state=many, records=many_records))
+        assert full_page["total"] == wa.MAX_ITEMS
+        assert {item["id"] for item in full_page["first"]["items"]} == {
+            wa.local_iri("notebook:practice", "citation", saved) for saved in many_records
+        }
+        many["citations"]["cite:overflow"] = dict(reference)
+        many["memberships"].append(["cite:overflow", "reading"])
+        many_records["cite:overflow"] = record
+        refused(lambda: export(state=many, records=many_records))
+        # Tag bodies count per annotation, not just distinct tag names. Neither
+        # member individually exceeds the cap in this distributed fixture.
+        distributed = deepcopy(two)
+        distributed["tags"] = {
+            f"shared-tag-{index:04d}": ["cite:a", "cite:b"]
+            for index in range(wa.MAX_TAGS // 2)
+        }
+        two_records = {"cite:a": record, "cite:b": record}
+        distributed_page = json.loads(export(state=distributed, records=two_records))
+        assert [len(item["body"]) for item in distributed_page["first"]["items"]] == [500, 500]
+        distributed["tags"]["one-extra"] = ["cite:b"]
+        refused(lambda: export(state=distributed, records=two_records))
         # The cap applies across the entire collection and is checked before
         # building tag-body objects. The inclusive boundary remains exportable.
         tagged = deepcopy(snapshot)
