@@ -100,6 +100,7 @@ describe("form result frames", () => {
     expect(frame).toEqual({
       type: "form_result",
       form_id: "signup",
+      revision: 1,
       presentation_token: TOKEN,
       action: "submit",
       values: { name: "Ada", plan: "pro", terms: true },
@@ -350,7 +351,7 @@ describe("form presenter", () => {
     root.querySelector<HTMLInputElement>('[data-world-form-field="name"]')!.value = "ignored";
     root.querySelector<HTMLButtonElement>('[data-world-form-action="cancel"]')!.click();
     expect(sent).toEqual([
-      { type: "form_result", form_id: "signup", presentation_token: TOKEN, action: "cancel", values: {} },
+      { type: "form_result", form_id: "signup", revision: 1, presentation_token: TOKEN, action: "cancel", values: {} },
     ]);
   });
 

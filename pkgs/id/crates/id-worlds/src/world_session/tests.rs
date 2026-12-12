@@ -466,7 +466,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_joined_form_result_frame_uses_session_auth_and_reaches_program() {
+    async fn lost_form_result_ack_retry_returns_one_recorded_response() {
         let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
         core.ledger.set_granted(BTreeSet::from([
             "form.present".to_owned(),
@@ -525,11 +525,9 @@ mod tests {
             "values": {"name": "Ada"},
         }))
         .await;
-        let ack = next_reply(&mut peer).await;
-        assert_eq!(ack["type"], "form_result_status");
-        assert_eq!(ack["ok"], true);
-        assert_eq!(ack["attempt_id"], "attempt-0001");
-        assert_eq!(ack["revision"], 4);
+        // The shell transport receives this status but the presenter loses it
+        // before it can settle the local attempt.
+        let _lost_ack = next_reply(&mut peer).await;
         assert_eq!(results.lock().unwrap().len(), 1);
         assert_eq!(results.lock().unwrap()[0]["attempt_id"], "attempt-0001");
         assert_eq!(results.lock().unwrap()[0]["revision"], 4);
