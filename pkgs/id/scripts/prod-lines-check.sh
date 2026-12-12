@@ -39,6 +39,17 @@ if [[ $# -ne 0 ]]; then
 fi
 
 pkg_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Explicitly-empty seam env is a caller error, not a request for the
+# default: silently substituting the default certifies a tree/limit
+# the caller never named.
+if [[ ${PROD_LINES_ROOT+x} && -z $PROD_LINES_ROOT ]]; then
+  echo "prod-lines-check: PROD_LINES_ROOT must not be empty" >&2
+  exit 2
+fi
+if [[ ${PROD_LINES_LIMIT+x} && -z $PROD_LINES_LIMIT ]]; then
+  echo "prod-lines-check: PROD_LINES_LIMIT must not be empty" >&2
+  exit 2
+fi
 root="${PROD_LINES_ROOT:-$pkg_dir}"
 root="$(cd "$root" && pwd)"
 limit="${PROD_LINES_LIMIT:-2500}"
@@ -152,8 +163,28 @@ max_file=""
 max_lines=0
 grandfather_hits=0
 
+# A symlinked directory under crates/ or a src/ tree hides production
+# files from find (which does not descend it); top-level convenience
+# links (doc, docs, thoughts) point outside the package and are not
+# production trees. Name the hiding link instead of passing over it.
+while IFS= read -r link; do
+  rel_link="${link#"$root"/}"
+  case "$rel_link" in
+  crates/* | src/* | */src/*)
+    if find -L "$link" -name '*.rs' -print -quit 2>/dev/null | grep -q .; then
+      echo "::error::prod-lines-check: symlinked directory $rel_link contains .rs files find would not scan — refusing to pass over unscanned production code" >&2
+      exit 2
+    fi
+    ;;
+  esac
+done < <(find "$root" -type l -not -path '*/target/*' -not -path '*/node_modules/*' -not -path '*/.git/*' | sort)
+
 while IFS= read -r file; do
   rel="${file#"$root"/}"
+  if [[ ! -f $file ]]; then
+    echo "::error::prod-lines-check: $rel is not a regular file; refusing to read it" >&2
+    exit 2
+  fi
   if is_skipped_dir "$rel"; then
     continue
   fi

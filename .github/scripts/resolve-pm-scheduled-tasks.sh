@@ -48,6 +48,13 @@ if [[ -n $tasks_input_trimmed ]]; then
       ;;
     esac
 
+    case ",$tasks," in
+    *",$token,"*)
+      printf "resolve-pm-scheduled-tasks: duplicate task token '%s' at position %d\n" \
+        "$token" "$position" >&2
+      exit 1
+      ;;
+    esac
     if [[ -n $tasks ]]; then
       tasks+=,
     fi
