@@ -78,8 +78,24 @@ def open_bucket(location: str, endpoint: str | None = None):
         raise ValueError("expected a private directory or s3://bucket/prefix") from None
     if not isinstance(location, str):
         raise ValueError("expected a private directory or s3://bucket/prefix")
+    # Boundary: surrogate/overlong locations leaked UnicodeEncodeError
+    # or OSError from mkdir, and a surrogate/unbounded endpoint passed
+    # validation through to the S3 client.
+    try:
+        location.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("expected a private directory or s3://bucket/prefix") from None
+    if len(location) > 4096:
+        raise ValueError("expected a private directory or s3://bucket/prefix")
     if endpoint is not None and not isinstance(endpoint, str):
         raise ValueError("expected an HTTPS S3 endpoint")
+    if endpoint is not None:
+        try:
+            endpoint.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("expected an HTTPS S3 endpoint") from None
+        if len(endpoint) > 2048:
+            raise ValueError("expected an HTTPS S3 endpoint")
     if location.startswith("s3://"):
         match = re.fullmatch(
             r"s3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])((?:/[a-zA-Z0-9_.-]+)*)/?", location
