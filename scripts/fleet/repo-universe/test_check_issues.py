@@ -772,5 +772,35 @@ class FixtureCaseTests24221(unittest.TestCase):
         with self.assertRaises(check_issues.FetchError):
             check_issues.fetch_issues_fixture("a/b", {"c/d": []})
 
+class DuplicateNumberTests24224(unittest.TestCase):
+    """#24224: duplicate issue numbers in one fetch fail closed
+    instead of silently last-winning."""
+
+    def test_diff_repo_rejects_duplicates(self):
+        cur = [
+            check_issues.normalize_issue(issue(1)),
+            check_issues.normalize_issue(issue(1, state="closed")),
+        ]
+        with self.assertRaises(check_issues.FetchError):
+            check_issues.diff_repo(None, cur)
+
+    def test_run_check_reports_error_and_preserves_prior(self):
+        inv = (
+            "repos:\n  - name: a/b\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        prior_entry = {
+            "watermark": None,
+            "issues": {"1": check_issues.normalize_issue(issue(1, repo="a/b"))},
+        }
+        prior = {"version": 1, "repos": {"a/b": prior_entry}}
+        fetch = fetch_from(
+            {"a/b": [issue(1, repo="a/b"), issue(1, state="closed", repo="a/b")]}
+        )
+        state, lines, had_error = check_issues.run_check(inv, prior, fetch, NOW2)
+        self.assertTrue(had_error)
+        self.assertIn("duplicate issue number #1", "\n".join(lines))
+        self.assertEqual(state["repos"]["a/b"], prior_entry)
+
 if __name__ == "__main__":
     unittest.main()
