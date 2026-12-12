@@ -406,6 +406,25 @@
       "notes": "Standalone crate, no path dependencies; pure domain twin of the Roc colony guest (#13605), oracle-checked against colony/two-deliveries. No wasm build yet."
     },
     {
+      "id": "id.examples.flock-component.contract",
+      "paths": [
+        "pkgs/id/examples/flock-component/Cargo.toml",
+        "pkgs/id/examples/flock-component/Cargo.lock",
+        "pkgs/id/examples/flock-component/src/**",
+        "pkgs/id/examples/flock-component/wit/**"
+      ],
+      "invocation": "cargo test --manifest-path examples/flock-component/Cargo.toml --locked (test-rust-examples flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22774],
+      "notes": "Standalone optional Wasmtime component contract; bindgen parses the WIT world and unit tests check bounded, contiguous tick-batch validation. It does not yet instantiate or compare a component guest."
+    },
+    {
       "id": "id.examples.zig-sdk",
       "paths": ["pkgs/id/examples/zig-sdk/zig-sdk-test.sh"],
       "invocation": "bash pkgs/id/examples/zig-sdk/zig-sdk-test.sh (requires Zig 0.16.0 on PATH or ZIG= set)",
