@@ -2471,6 +2471,7 @@ export function createRocWasmAppElementClass(
         preserveFormState: safeOptions.preserveFormState === true,
         onInput: (input) => this.sendInput(input, 1),
         onAction: (action) => this.sendInput(safeString(action, ""), 1),
+        onFormSubmit: (payload) => this.sendInput(JSON.stringify(payload), 1),
       });
     }
 

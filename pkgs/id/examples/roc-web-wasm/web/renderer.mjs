@@ -1169,6 +1169,7 @@ function buildSemanticNode(docRef, node, opts, depth) {
     if (action) {
       el.dataset.action = action;
       el.addEventListener("click", () => {
+        if (el.closest("form.sem-form")) return;
         if (opts.onAction) {
           opts.onAction(action, node);
         } else if (opts.onInput) {
@@ -1241,14 +1242,31 @@ function buildSemanticNode(docRef, node, opts, depth) {
     const formId = typeof rawFormId === "string" ? sanitizeControlChars(rawFormId, false) : "";
     if (formId) el.dataset.formId = formId;
     appendChildren(el);
+    for (const button of el.querySelectorAll("button.sem-button")) button.type = "submit";
     el.addEventListener("submit", (ev) => {
       ev?.preventDefault?.();
+      const submitter = ev?.submitter;
       const action = sanitizeControlChars(
-        firstPrimitiveString([getAttr(node, "action"), formId || undefined], "submit"),
+        firstPrimitiveString(
+          [submitter?.dataset?.action, getAttr(node, "action"), formId || undefined],
+          "submit",
+        ),
         false,
       );
+      /** @type {Record<string, unknown>} */
+      const values = Object.create(null);
+      const fields = /** @type {NodeListOf<HTMLInputElement | HTMLSelectElement>} */ (
+        el.querySelectorAll("input[name], select[name]")
+      );
+      for (const field of fields) {
+        const name = field.name;
+        if (!name) continue;
+        values[name] = field.type === "checkbox" || field.type === "radio"
+          ? field.checked
+          : safeText(field.value, "", true);
+      }
       if (opts.onFormSubmit) {
-        opts.onFormSubmit({ form_id: formId || null, action, node });
+        opts.onFormSubmit({ form_id: formId || null, action, action_id: action, kind: "submit", values, node });
       } else if (opts.onAction) {
         opts.onAction(action, node);
       }
@@ -1869,7 +1887,7 @@ function captureFormState(container) {
   const active = root?.activeElement ?? container.ownerDocument?.activeElement ?? null;
   let focusedKey = null;
   let selection = null;
-  for (const form of container.querySelectorAll("form.world-form[data-form-id]")) {
+  for (const form of container.querySelectorAll("form[data-form-id]")) {
     const formId = form.dataset.formId ?? "";
     for (const field of form.querySelectorAll("input[name], textarea[name], select[name]")) {
       const key = `${formId}\0${field.name}`;
@@ -1897,7 +1915,7 @@ function captureFormState(container) {
 /** @param {Element} container @param {{ fields: Map<string, { type: string, value?: string, checked?: boolean }>, focusedKey: string | null, selection: { start: number, end: number, direction: string } | null }} state */
 function restoreFormState(container, state) {
   let focused = null;
-  for (const form of container.querySelectorAll("form.world-form[data-form-id]")) {
+  for (const form of container.querySelectorAll("form[data-form-id]")) {
     const formId = form.dataset.formId ?? "";
     for (const field of form.querySelectorAll("input[name], textarea[name], select[name]")) {
       const key = `${formId}\0${field.name}`;

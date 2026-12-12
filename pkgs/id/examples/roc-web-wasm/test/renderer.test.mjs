@@ -727,6 +727,41 @@ test("parseView & renderSurface: handles text/1, semantic/1 (incl. XSS/URL block
     assert.deepEqual(events, ["do-go", "refresh"]);
   }
 
+  // Semantic forms submit their named values and the clicked action.
+  {
+    const { container } = makeContainer();
+    const results = [];
+    const form = {
+      kind: "semantic",
+      root: {
+        kind: "form",
+        attrs: { form_id: "add_task" },
+        children: [
+          { kind: "field", attrs: { input_type: "text", label: "Task id", name: "id", value: "task-1" } },
+          { kind: "field", attrs: { input_type: "text", label: "New task", name: "text", value: "Morning plan" } },
+          { kind: "button", attrs: { action: "add_task", label: "Add task" } },
+        ],
+      },
+    };
+    const renderOptions = { onFormSubmit: (result) => results.push(result) };
+    renderSurface(container, form, renderOptions);
+    const textField = container.querySelector('input[name="text"]');
+    textField.value = "Morning plan draft";
+    textField.focus();
+    textField.setSelectionRange(12, 12);
+    renderSurface(container, form, { ...renderOptions, preserveFormState: true });
+    const restoredField = container.querySelector('input[name="text"]');
+    assert.equal(restoredField.value, "Morning plan draft");
+    assert.equal(container.ownerDocument.activeElement, restoredField);
+    assert.equal(restoredField.selectionStart, 12);
+    container.querySelector(".sem-button").click();
+    assert.equal(results.length, 1);
+    assert.equal(results[0].form_id, "add_task");
+    assert.equal(results[0].action_id, "add_task");
+    assert.equal(results[0].kind, "submit");
+    assert.deepEqual({ ...results[0].values }, { id: "task-1", text: "Morning plan draft" });
+  }
+
   // form/1
   {
     const { container } = makeContainer();
