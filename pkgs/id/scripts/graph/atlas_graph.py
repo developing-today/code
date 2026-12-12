@@ -88,6 +88,11 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
     Supply only current, readable revisions. The SHA-256 keys are temporary
     join keys for text, never replacements for the IDs in the return value.
     """
+    if binary is not None and (not isinstance(binary, str) or not binary
+                               or "\0" in binary):
+        raise ValueError("expected a nonempty Atlas binary path")
+    if embed is not None and not callable(embed):
+        raise ValueError("expected a callable embedding function")
     if not isinstance(query, str) or not query.strip() or len(query.encode()) > 4096:
         raise ValueError("expected a nonempty query up to 4096 bytes")
     terms = set(query.casefold().split())
