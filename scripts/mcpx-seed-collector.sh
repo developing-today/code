@@ -27,6 +27,8 @@ set -euo pipefail
 # decoy repo/index instead of the workflow checkout.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
+# Diagnostics %q-quote env/artifact-derived values (#24205): a
+# newline-bearing value must not forge log/workflow-command lines.
 # Fail-closed argument/env contract (#23853): this script checkouts,
 # merges, commits and force-pushes, so the whole command line and the
 # collector env must be accounted for before any mutation. A zero or
@@ -52,7 +54,7 @@ for pair in "SEED_COLLECTOR_RETENTION_DAYS:$retention_days" \
   "SEED_COLLECTOR_MAX_PAGES:$max_pages"; do
   value="${pair#*:}"
   if ! [[ "$value" =~ ^0*[1-9][0-9]*$ ]]; then
-    echo "${pair%%:*} must be a positive integer, got: $value" >&2
+    printf '%s must be a positive integer, got: %q\n' "${pair%%:*}" "$value" >&2
     exit 2
   fi
 done
@@ -66,11 +68,11 @@ bounded_positive() { # value max
   [[ ${#v} -le ${#2} ]] && ((10#$v <= $2))
 }
 if ! bounded_positive "$retention_days" 3650; then
-  echo "SEED_COLLECTOR_RETENTION_DAYS must be at most 3650, got: $retention_days" >&2
+  printf 'SEED_COLLECTOR_RETENTION_DAYS must be at most 3650, got: %q\n' "$retention_days" >&2
   exit 2
 fi
 if ! bounded_positive "$max_pages" 1000; then
-  echo "SEED_COLLECTOR_MAX_PAGES must be at most 1000, got: $max_pages" >&2
+  printf 'SEED_COLLECTOR_MAX_PAGES must be at most 1000, got: %q\n' "$max_pages" >&2
   exit 2
 fi
 # The branch is a git operand, not a refspec (#23952): a colon shape
@@ -80,7 +82,7 @@ if ! [[ "$branch" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] ||
   [[ "$branch" == *".."* || "$branch" == *"//"* ||
      "$branch" == */ || "$branch" == *.lock ||
      "$branch" == main || "$branch" == master || "$branch" == HEAD ]]; then
-  echo "SEED_COLLECTOR_BRANCH must be a plain non-default branch name, got: $branch" >&2
+  printf 'SEED_COLLECTOR_BRANCH must be a plain non-default branch name, got: %q\n' "$branch" >&2
   exit 2
 fi
 # The store is a repo-relative path and a git pathspec (#23952):
@@ -89,14 +91,14 @@ fi
 if ! [[ "$store" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] ||
   [[ "$store" == *".."* || "$store" == *"//"* || "$store" == */ ||
      "$store" == . || "$store" == ./* ]]; then
-  echo "SEED_COLLECTOR_STORE must be a normalized repo-relative path, got: $store" >&2
+  printf 'SEED_COLLECTOR_STORE must be a normalized repo-relative path, got: %q\n' "$store" >&2
   exit 2
 fi
 # The repository is interpolated into gh api URLs (#23952): only an
 # exact owner/name shape may steer those calls.
 if ! [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
   [[ "$repo" == ./* || "$repo" == ../* || "$repo" == */. || "$repo" == */.. ]]; then
-  echo "GITHUB_REPOSITORY must be an owner/name pair, got: $repo" >&2
+  printf 'GITHUB_REPOSITORY must be an owner/name pair, got: %q\n' "$repo" >&2
   exit 2
 fi
 work="$(mktemp -d)"
@@ -180,7 +182,7 @@ while read -r run; do
   # canonical UUIDv7 ids; a run dispatched with a hand-written seed
   # name must not land a record that breaks the mcpx build.
   if ! [[ "$seed" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]; then
-    echo "run $id: seed $seed is not a canonical UUIDv7; skipping"
+    printf 'run %s: seed %q is not a canonical UUIDv7; skipping\n' "$id" "$seed"
     continue
   fi
   date="$(jq -r '.date // empty' "$seedfile")"
@@ -189,7 +191,7 @@ while read -r run; do
   # land a record under garbage YYYY/MM components with an invalid
   # date field, breaking the seedstore guard for the whole batch.
   if ! [[ "$date" =~ ^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]]; then
-    echo "run $id: seed date $date is not YYYY-MM-DD; skipping"
+    printf 'run %s: seed date %q is not YYYY-MM-DD; skipping\n' "$id" "$date"
     continue
   fi
   # Shape is not validity (#23952): February 30 / April 31 match the

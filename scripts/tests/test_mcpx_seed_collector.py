@@ -310,5 +310,27 @@ class SeedCollectorTest(unittest.TestCase):
         self.assertIn(f"{SEED_MIDDLE}.json", stored)
 
 
+    def test_newline_env_value_cannot_forge_log_lines(self):
+        # #24205: env-derived values in refusal diagnostics are
+        # %q-quoted; a newline-bearing value must not forge
+        # ::error:: workflow-command or PASS verdict lines.
+        payload = "bad\n::error::forged\nPASS: forged"
+        for overrides in (
+            {"SEED_COLLECTOR_BRANCH": payload},
+            {"SEED_COLLECTOR_STORE": payload},
+            {"GITHUB_REPOSITORY": payload},
+            {"SEED_COLLECTOR_MAX_PAGES": payload},
+        ):
+            env = dict(self.env, **overrides)
+            proc = subprocess.run(["bash", str(SCRIPT)], cwd=self.work,
+                                  env=env, capture_output=True, text=True,
+                                  timeout=60)
+            self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+            for line in (proc.stdout + proc.stderr).splitlines():
+                self.assertFalse(line.startswith("::error::"), line)
+                self.assertFalse(line.startswith("PASS:"), line)
+
+
+
 if __name__ == "__main__":
     unittest.main()
