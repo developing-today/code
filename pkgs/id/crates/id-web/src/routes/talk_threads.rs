@@ -444,11 +444,19 @@ pub(super) fn disputed_object_threads_content(
     conversations: &[p2panda_core::Hash],
 ) -> String {
     let escape = super::super::templates::html_escape;
+    let distinct_conversation_count = conversations.len();
+    let conversation_noun = if distinct_conversation_count == 1 {
+        "conversation"
+    } else {
+        "conversations"
+    };
     let mut content = format!(
         "<h1>Threads</h1>\
          <p class=\"error\">The talk-page bindings of object {} conflict, so none \
-         is opened. This node can read these distinct conversations:</p><ul>",
-        escape(&object.to_hex())
+         is opened. This node can read {} distinct {}:</p><ul>",
+        escape(&object.to_hex()),
+        distinct_conversation_count,
+        conversation_noun
     );
     for conversation in conversations {
         let hex = conversation.to_hex();
