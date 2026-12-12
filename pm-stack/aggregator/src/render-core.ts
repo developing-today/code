@@ -989,10 +989,19 @@ export interface ActionFormOpts {
   disabledReason?: string;
 }
 
-/** Stable DOM id for one card, from its object ref (#1444 fragments
- *  patch sections; #1443's in-place feedback finds cards by ref). */
-export function cardDomId(objectRef: string): string {
-  return `card-${objectRef.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+/** Stable DOM id for one rendered occurrence of a card, from its
+ *  object ref (#1444 fragments patch sections; #1443's in-place
+ *  feedback finds cards by ref). One ref can render several times on
+ *  a page — a session in its queue and again under All sessions — and
+ *  Datastar's morphing looks elements up document-wide by id, so a
+ *  reorder in one fragment could move or remove another section's
+ *  card when both occurrences shared one id. Callers that render a
+ *  ref more than once pass the occurrence (their section), which
+ *  scopes the id to that rendering (#24434); the unscoped form keeps
+ *  the historical id for single-occurrence pages. */
+export function cardDomId(objectRef: string, occurrence?: string): string {
+  const base = `card-${objectRef.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+  return occurrence ? `${base}-${occurrence.replace(/[^a-zA-Z0-9]+/g, "-")}` : base;
 }
 
 /** The card's action history (#1445): every recorded action with its
