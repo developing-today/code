@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -55,6 +56,36 @@ def save_export(filename, data):
         os.unlink(temporary.name)
 
 
+def graph_plan(data, record):
+    """Preserve the exact authorized export and attach its revision identifiers."""
+    if record["format"] != "id.atlas-note.v1" or not isinstance(record["text"], str):
+        raise ValueError("expected an Atlas Notes revision")
+    operations = [{"op": "document", "label": "Atlas note", "format": "json",
+                   "text": data.decode("utf-8")}]
+    for key, value in (("source_id", record["source"]["source_id"]),
+                       ("revision_id", record["source"]["revision_id"]),
+                       ("provenance_id", record["provenance_id"])):
+        if not isinstance(value, str) or not value:
+            raise ValueError("expected an Atlas revision identifier")
+        operations.append({"op": "property", "subject": "$0", "key": key, "value": value})
+    return {"operations": operations}
+
+
+def save_graph(data, record):
+    """The operator selects the binary and collection outside the app session."""
+    binary = os.environ.get("ID_GRAPH_BIN", "")
+    store = os.environ.get("ID_GRAPH_STORE", "")
+    if not Path(binary).is_absolute() or not Path(store).is_absolute():
+        raise ValueError("set absolute ID_GRAPH_BIN and ID_GRAPH_STORE paths to enable graph export")
+    proposal = json.dumps(graph_plan(data, record), ensure_ascii=False).encode("utf-8")
+    try:
+        result = subprocess.run([binary, "graph", "--store", store, "apply"],
+                                input=proposal, capture_output=True, check=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError("native graph export failed, check the binary and collection") from exc
+    return json.loads(result.stdout)["ids"][0]
+
+
 def explain(hit):
     print(f"Source: {source_label(hit['source'])}")
     print(f"Publication: {display(hit['provenance_id'])}")
@@ -96,7 +127,7 @@ def terminal(port, app):
         print("Local notebook with selectable demo accounts. Use non-sensitive notes.")
         print("Publish a replacement with: publish a TEXT or publish b TEXT")
     print("ID session: Reader A")
-    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | cite N TEXT | resolve JSON | quit")
+    print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | graph N | cite N TEXT | resolve JSON | quit")
     hits = []
     token = None
     while True:
@@ -217,7 +248,7 @@ def terminal(port, app):
                         print("Exported a plaintext answer." if command == "copy-answer" else "Exported reference deck.")
                 else:
                     print("Card or source unavailable.")
-            elif command in ("inspect", "open", "export", "cite"):
+            elif command in ("inspect", "open", "export", "graph", "cite"):
                 if command == "cite":
                     argument, _, passage = argument.partition(" ")
                 if command == "export":
@@ -247,11 +278,14 @@ def terminal(port, app):
                 if command == "inspect":
                     explain(hit)
                     continue
-                if command == "export":
+                if command in ("export", "graph"):
                     data = request(port, app_id, "export", {"token": token, "index": index, "session": session})
                     record = json.loads(data)
                     if record["source"] != hit["source"] or record["provenance_id"] != hit["provenance_id"]:
                         raise ValueError("export differs from selected revision")
+                    if command == "graph":
+                        print(f"Saved graph ID {display(save_graph(data, record))}")
+                        continue
                     try:
                         save_export(filename, data)
                     except OSError as exc:
@@ -266,7 +300,7 @@ def terminal(port, app):
                 for paragraph in opened["text"].split("\n"):
                     print(display(paragraph))
             else:
-                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | cite N TEXT | resolve JSON | quit")
+                print("Commands: reader a|b | publish | grant | revoke | search WORDS | inspect N | open N | export N FILE | graph N | cite N TEXT | resolve JSON | quit")
         except (OSError, http.client.HTTPException):
             hits, token = [], None
             print("Unavailable: local Atlas Notes service. Start the service and search again.")

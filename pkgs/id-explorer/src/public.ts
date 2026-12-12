@@ -1,4 +1,5 @@
 import { gardenResponse, gardenShard } from "./garden.mjs";
+import { routeRealm, serveRealm } from "./realms.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { PublisherAccounts } from "./identity.mjs";
@@ -17,6 +18,7 @@ interface Env {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  realmModule?: WebAssembly.Module;
   constructor(
     private state: DurableObjectState,
     private env: Env,
@@ -51,7 +53,11 @@ export class PublicLaunchpad {
       const actor = await this.accounts.actor(request);
       return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
     }
-    if (new URL(request.url).pathname === "/try/store/auth") return this.accounts.handle(request);
+    if (path.startsWith("/internal/loomdeep/"))
+      return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
+    if (path === "/try/realms/api")
+      return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === "/try/store/auth") return this.accounts.handle(request);
     if (new URL(request.url).pathname === "/try/graph/api") {
       return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
     }
@@ -91,7 +97,9 @@ export default {
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request, env);
-    if (["/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api"].includes(url.pathname)) {
+    if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
+      return routeRealm(request, env.STORE, null);
+    if (["/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -155,9 +163,15 @@ export default {
             );
           },
         });
+      if (room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
+        rewrite.on("#midway", {
+          element(el) {
+            el.prepend('<a href="/try/realms/">Play Realms ↗</a>', { html: true });
+          },
+        });
       if (room === "player" && !hasOverride(url.searchParams))
         rewrite.on("body", {element(el) { el.setAttribute("data-launchpad",""); }});
-      if (room !== "store")
+      if (room !== "store" && room !== "realms")
         rewrite.on("body", {
           element(el) {
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
