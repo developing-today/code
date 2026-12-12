@@ -89,6 +89,23 @@ echo 'more design' >>"$tmp/inscope/doc/2026-11-24_design_id14478_ai-tag-suggesti
 run_guard "$tmp/inscope" >"$tmp/inscope.out" 2>&1
 check "in-scope working change exits 0" 0 $?
 
+# Symlinked design note (#24017): test -f follows the link, so a note
+# pointing outside the repo with the right phrases must be refused.
+make_fixture "$tmp/linkdoc"
+git -C "$tmp/linkdoc" update-ref refs/remotes/origin/main HEAD
+mv "$tmp/linkdoc/doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md" "$tmp/outside-note.md"
+ln -s "$tmp/outside-note.md" "$tmp/linkdoc/doc/2026-11-24_design_id14478_ai-tag-suggestions-v1.md"
+run_guard "$tmp/linkdoc" >"$tmp/linkdoc.out" 2>&1
+check "symlinked design note exits 1" 1 $?
+
+# Symlinked referenced path: resolves to a regular file, still refused.
+make_fixture "$tmp/linkref"
+git -C "$tmp/linkref" update-ref refs/remotes/origin/main HEAD
+rm "$tmp/linkref/pkgs/id/ARCHITECTURE.md"
+ln -s "$tmp/outside-note.md" "$tmp/linkref/pkgs/id/ARCHITECTURE.md"
+run_guard "$tmp/linkref" >"$tmp/linkref.out" 2>&1
+check "symlinked referenced path exits 1" 1 $?
+
 if ((failures > 0)); then
   echo "check-design-14478.test: $failures failure(s)" >&2
   exit 1
