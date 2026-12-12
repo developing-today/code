@@ -138,17 +138,46 @@ fn dir_bytes(dir: &Path) -> u64 {
             continue;
         };
         for entry in entries.flatten() {
-            let Ok(metadata) = entry.metadata() else {
+            let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            if metadata.is_dir() {
+            // Symlinks are not journal contents: ignoring them avoids both
+            // counting bytes outside the journal and traversing cycles.
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
                 stack.push(entry.path());
-            } else {
+            } else if let Ok(metadata) = entry.metadata() {
                 total = total.saturating_add(metadata.len());
             }
         }
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dir_bytes;
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_budget_ignores_symlinks_and_keeps_counting_nested_files() {
+        use std::os::unix::fs::symlink;
+
+        let journal = tempfile::tempdir().unwrap();
+        let nested = journal.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(nested.join("event"), b"ordinary event").unwrap();
+
+        let external = tempfile::tempdir().unwrap();
+        std::fs::write(external.path().join("large"), [0; 4096]).unwrap();
+        symlink(external.path(), journal.path().join("outside")).unwrap();
+        symlink(journal.path(), nested.join("ancestor")).unwrap();
+        symlink(external.path().join("large"), journal.path().join("external-file")).unwrap();
+
+        assert_eq!(dir_bytes(journal.path()), b"ordinary event".len() as u64);
+    }
 }
 
 #[derive(Debug, Default)]
@@ -227,6 +256,12 @@ impl ClientJournal {
     /// Either way the refusal happens before anything is written, so
     /// the journal still holds every earlier event.
     pub async fn save(&self, media_type: &str, content: &[u8]) -> Result<Hash> {
+        // The budget check and the publish share the events lock, so the
+        // measurement a save acts on cannot go stale while another save
+        // publishes: concurrent saves serialize here, and a save that
+        // finds the budget exhausted is refused before anything is
+        // written, exactly as a sequential save would be.
+        let mut events = self.events.lock().await;
         if let Some(budget) = self.budget {
             let used = dir_bytes(&self.dir);
             if used >= budget {
@@ -238,12 +273,7 @@ impl ClientJournal {
                 );
             }
         }
-        let id = self
-            .events
-            .lock()
-            .await
-            .publish(media_type, content, &[])?
-            .id;
+        let id = events.publish(media_type, content, &[])?.id;
         let mut clock = self.clock.lock().await;
         clock.tick += 1;
         let tick = clock.tick;
