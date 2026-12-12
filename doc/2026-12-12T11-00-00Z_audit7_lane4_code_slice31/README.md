@@ -1,6 +1,6 @@
 # AUDIT-7 Lane 4 slice 31 checkpoint
 
-Status: **in progress**. Queue task 28212 covers 250 exact merged PR IDs. This checkpoint preserves the first 42 rows audited by `agent-next-25-local`, two closure-review pointers, and a dated progress ledger. It does not claim the packet is complete.
+Status: **in progress**. Queue task 28212 covers 250 exact merged PR IDs. This checkpoint preserves the first 42 rows audited by `agent-next-25-local`, three closure-review pointers, and a dated progress ledger. It does not claim the packet is complete.
 
 ## Progress at the 45-minute checkpoint
 
