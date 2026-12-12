@@ -3561,6 +3561,78 @@
       "reason": "Registered by #24154: the 14-test Hydra cache-gate unit suite beside the pkgs/id copy of update-nixpkgs-inputs.py had no registry entry and no CI step; only the scripts/tests cross-copy contract suite ran."
     },
     {
+      "id": "pkgs-id.check-research-book",
+      "paths": [
+        "pkgs/id/scripts/test_check_research_book.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_check_research_book.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run research-book checker unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 14-test research-book checker unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.key-parity-generate",
+      "paths": [
+        "pkgs/id/scripts/test_key_parity_generate.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_key_parity_generate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run key-parity generator unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 13-test key-parity generator unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.term-parity-generate",
+      "paths": [
+        "pkgs/id/scripts/test_term_parity_generate.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_term_parity_generate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run term-parity generator unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 8-test term-parity generator unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.visible-state-receipt",
+      "paths": [
+        "pkgs/id/scripts/test_visible_state_receipt.py"
+      ],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_visible_state_receipt.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run visible-state receipt unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        24171
+      ],
+      "reason": "Registered by #24171: the 13-test visible-state receipt unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
       "id": "scripts.nix-dep-gate",
       "paths": [
         "scripts/check-nix-dep-gate.sh",
