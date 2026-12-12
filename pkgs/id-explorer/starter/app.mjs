@@ -4,6 +4,12 @@ import { calculate, maxFileBytes, parseFile, validate } from "./model.mjs";
 const byId = id => document.getElementById(id);
 const bill = byId("bill-split");
 const recipe = byId("recipe-scaler");
+const titles = new Map([
+  [bill, "Your split"],
+  [recipe, "Scaled ingredients"],
+  [byId("unit-price"), "Better value"],
+  [byId("savings-goal"), "Your weekly plan"],
+]);
 const ingredients = byId("ingredients");
 const notice = byId("notice");
 const result = byId("result");
@@ -47,7 +53,7 @@ function inputData() {
 function invalidate() {
   revision++;
   notice.textContent = "";
-  result.textContent = current === bill ? "Choose Split bill to update." : "Choose Scale recipe to update.";
+  result.textContent = "Choose " + current.querySelector(".primary").textContent + " to update.";
   copy.disabled = true;
 }
 
@@ -97,10 +103,10 @@ function refreshSaved() {
 }
 
 function select(app) {
-  current = app === recipe.id ? recipe : bill;
-  recipe.hidden = current !== recipe;
-  bill.hidden = current !== bill;
-  byId("result-title").textContent = current === bill ? "Your split" : "Scaled ingredients";
+  const target = byId(app);
+  current = titles.has(target) ? target : bill;
+  for (const form of titles.keys()) form.hidden = form !== current;
+  byId("result-title").textContent = titles.get(current);
   for (const link of document.querySelectorAll("nav a")) {
     if (link.hash === "#" + current.id) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -123,7 +129,7 @@ function openInputs(data, message) {
   form.querySelector("input").focus();
 }
 
-for (const form of [bill, recipe]) {
+for (const form of titles.keys()) {
   form.addEventListener("input", invalidate);
   form.onsubmit = event => {
     event.preventDefault();

@@ -1,0 +1,21 @@
+[app]
+id = "moon-wheel"
+name = "Moon Wheel"
+version = "0.1.0"
+description = "Six spins of a single-zero roulette wheel with ten inside and outside bets."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/moon-wheel"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/moon-wheel-web.wasm"
+purity = "pure"
+permissions = []

@@ -844,6 +844,7 @@
         "pkgs/id/hosted-worker/test/migration-snapshot.test.ts",
         "pkgs/id/hosted-worker/test/migration-coordinator.test.ts",
         "pkgs/id/hosted-worker/test/migration-operator.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-availability.test.ts",
         "pkgs/id/hosted-worker/test/object-plane-r2.test.ts",
         "pkgs/id/hosted-worker/test/references.test.ts",
         "pkgs/id/hosted-worker/test/reference-index.test.ts",
@@ -855,7 +856,7 @@
         "pkgs/id/hosted-worker/test/publish-index.test.ts",
         "pkgs/id/hosted-worker/test/tenancy-services-entry.test.ts"
       ],
-      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenancy-rebind.test.ts test/tenancy-rebind-route.test.ts test/tenancy-initial-binding-route.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
+      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenancy-rebind.test.ts test/tenancy-rebind-route.test.ts test/tenancy-initial-binding-route.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/attachment-availability.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
         "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
@@ -2790,6 +2791,8 @@
         ".github/scripts/pm-dispatch-queue-post.test.sh",
         ".github/scripts/check-ci-policy-agreement.test.sh",
         ".github/scripts/check-ci-policy-agreement.sh",
+        ".github/scripts/check-cors-policy.test.sh",
+        ".github/scripts/check-cors-policy.sh",
         ".github/scripts/check-suite-registry.test.sh",
         ".github/scripts/check-suite-registry.sh",
         ".github/scripts/check-controlled-pool-tests.test.sh",
@@ -2809,7 +2812,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [12235, 5743, 8950, 7089, 6188, 1342, 2605, 12232, 1782, 9546, 14444, 17912],
+      "related_issues": [12235, 5743, 8950, 7089, 6188, 1342, 2605, 12232, 1782, 9546, 14444, 17912, 24281],
       "notes": "Registered by #17912: the eleven contract-test suites workflow-lint.yml runs across its three basic-tier jobs were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually — so this venue's suites were invisible to the registry while check-suite-registry.sh read clean. Three of the eleven (main-broken-budget, main-broken-find-existing, check-fork-schedule-stall) also run in scripts-test.yml; workflow-lint.yml is the primary venue named here. The registry records configuration, not an automatic coverage claim."
     },
     {
@@ -5665,6 +5668,79 @@
       "status": "mapped",
       "related_issues": [23793],
       "notes": "Added by lane 0936-R-BE803 (#23793): the scope guard previously ignored arguments and certified scope when origin/main did not resolve (the diff failure was masked inside a command substitution). The contract suite pins refusal paths; wired as an explicit scripts-test step in the same change. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.examples.midway-controls",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/midway-controls.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/midway-controls.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [23609],
+      "reason": "The suite is invoked by pkgs/id/scripts/verify-midway.sh, but no active workflow or flake check references that wrapper or this test file. id-roc-game.yml runs separate roc-web-wasm tests; it does not run midway-controls.test.mjs."
+    },
+    {
+      "id": "id.hosted-worker.fork-frozen-equivalence",
+      "paths": ["pkgs/id/hosted-worker/test/fork-frozen-equivalence.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/fork-frozen-equivalence.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.hosted-worker.policy-snapshot-matrix",
+      "paths": ["pkgs/id/hosted-worker/test/policy-snapshot-matrix.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/policy-snapshot-matrix.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.hosted-worker.three-store-equivalence",
+      "paths": ["pkgs/id/hosted-worker/test/three-store-equivalence.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/three-store-equivalence.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.hosted-worker.three-store-remainder",
+      "paths": ["pkgs/id/hosted-worker/test/three-store-remainder.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/three-store-remainder.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.peer-explorer.view",
+      "paths": ["pkgs/id/peer-explorer/view.test.ts"],
+      "invocation": "cd pkgs/id-explorer && node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22076],
+      "notes": "The id-explorer apps job explicitly passes this TypeScript test alongside its browser test glob."
+    },
+    {
+      "id": "mcpx.scripts.openapi-sdk-check-args",
+      "paths": ["pkgs/mcpx/scripts/tests/test_openapi_sdk_check_args.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/mcpx/scripts/tests -p 'test_openapi_sdk_check_args.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-test.yml",
+        "job_step": "unit job / OpenAPI SDK check argument regressions (#23275)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23275, 23277],
+      "notes": "The unit job invokes this exact unittest discovery command."
     }
   ],
   "waivers": []

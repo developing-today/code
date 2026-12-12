@@ -18,9 +18,10 @@ import exchange
 import local_vectors
 import match_syntax
 import patterns
+import selection
 import signed_names
 import tigergraph
-from collection import Collection, decode, exclusive_output
+from collection import Collection, cid, decode, digest, exclusive_output, inventory, reference_pack
 from names import resolve
 from projection import add_hits, project, query, searchable
 
@@ -52,16 +53,40 @@ def parser():
     link.add_argument("--undirected", action="store_true", help="one symmetric fact")
     command("property", "attach a JSON string, boolean or safe integer", "subject", "key", "value")
     command("show", "inspect a descriptor and its direct properties", "id")
-    command("match", "read one indexed GQL/Cypher-style MATCH pattern", "pattern")
+    path = command("match", "follow up to six indexed relationship patterns", "pattern")
+    share = command("share", "preview or export selected IDs and their dependencies")
+    source = share.add_mutually_exclusive_group(required=True)
+    source.add_argument("--root", action="append", help="select a descriptor ID (repeatable)")
+    source.add_argument("--match", dest="pattern", help="select IDs returned by MATCH")
+    share.add_argument("--aliases", action="store_true", help="include all same-hash file IDs")
+    annotations = share.add_mutually_exclusive_group()
+    annotations.add_argument("--properties", action="store_true", help="include all assertions")
+    annotations.add_argument("--key", action="append", default=[], help="include this property key")
+    output = share.add_mutually_exclusive_group()
+    output.add_argument("--pack", help="write a new portable pack")
+    output.add_argument("--publish", help="publish to a directory or private S3 bucket")
+    share.add_argument("--endpoint", help="HTTPS endpoint for an S3-compatible bucket")
+    share.add_argument("--full", action="store_true", help="include source bytes")
+    share.add_argument("--expect-pin", help="refuse a changed reference selection")
+    share.add_argument("--requested", help="fulfil missing --pack JSON within the selection")
+    for target in (path, share):
+        target.add_argument("--search", help="rank starting IDs using the collection search")
+        target.add_argument("--seed", help="bind a ranked ID to this variable (default first node)")
+        target.add_argument("--via-property", help="rank this key's assertions and bind their subjects")
+    path.add_argument("--explain", action="store_true", help="show join order and SQLite access paths")
     command("cypher", "export an offline Neo4j Cypher bundle into a new directory", "path")
     command("tigergraph", "export an offline GSQL bundle into a new directory", "path")
     pack = command("pack", "write a new reference pack", "path")
     pack.add_argument("--full", action="store_true", help="require and include all selected payloads")
-    command("missing", "print the hashes of missing or corrupt payloads as JSON")
-    selection = pack.add_mutually_exclusive_group()
-    selection.add_argument("--requested", help="only references to hashes in a missing list")
-    selection.add_argument("--hash", help="only file references to this exact content ID")
-    command("unpack", "verify and merge a pack", "path")
+    missing = command("missing", "print the hashes of missing or corrupt payloads as JSON")
+    missing.add_argument("--pack", help="scope the request to this reference pack")
+    subset = pack.add_mutually_exclusive_group()
+    subset.add_argument("--requested", help="only references to hashes in a missing list")
+    subset.add_argument("--hash", help="only file references to this exact content ID")
+    unpack = command("unpack", "verify and merge a pack", "path")
+    check = unpack.add_mutually_exclusive_group()
+    check.add_argument("--expect-pin", help="check the canonical reference pin before import")
+    check.add_argument("--requested", help="require the exact full response to missing --pack")
     publish = command("publish", "publish a snapshot and print its pin", "bucket")
     pull = command("pull", "merge a pinned snapshot", "bucket", "pin")
     for cmd in (publish, pull):
@@ -81,7 +106,7 @@ def parser():
         cmd.add_argument("--json-fields", action="store_true", help="include local JSON values")
         cmd.add_argument("--verifier", help="path to trusted id-graph-export for native records")
     sparql.add_argument("--search", help="join temporary search ranks to this SPARQL query")
-    for target in (search, sparql):
+    for target in (search, sparql, path, share):
         target.add_argument("--atlas-binary")
         mode = target.add_mutually_exclusive_group()
         mode.add_argument("--vectors", help="trusted local embedding JSON")
@@ -144,8 +169,37 @@ def ranked(c, a, text):
     def embed(texts, query_text):
         return local_vectors.generate(c.db, a.embed_local, texts, query_text)
 
-    return atlas_graph.search(searchable(c), text, binary=a.atlas_binary, vectors=vectors,
+    docs = searchable(c, property_key=getattr(a, "via_property", None))
+    return atlas_graph.search(docs, text, binary=a.atlas_binary, vectors=vectors,
                               embed=embed if a.embed_local else None)
+
+
+def share_selection(c, a):
+    roots = a.root
+    if a.pattern is not None:
+        hits = ranked(c, a, a.search) if a.search is not None else None
+        roots = selection.matched_roots(c, a.pattern, hits=hits, seed=a.seed,
+                                        via_property=a.via_property)
+    objects = selection.select(c, roots, aliases=a.aliases, properties=a.properties, keys=a.key)
+    pin = cid(reference_pack(objects))
+    if a.expect_pin is not None and pin != a.expect_pin:
+        raise ValueError("selection changed since preview")
+    if a.requested is not None:
+        objects = selection.requested_files(objects, pin, load(a.requested, 8 << 20))
+    sizes = inventory(objects)
+    report = {"pin": pin, "descriptors": len(objects), "unique_hashes": len(sizes),
+              "source_bytes": sum(sizes.values()), "included_bytes": 0}
+    if a.pack is not None:
+        c.pack_selected(a.pack, objects, a.full)
+    elif a.publish is not None:
+        bucket = exchange.open_bucket(a.publish, a.endpoint)
+        exchange.publish_selected(c, bucket, objects, a.full)
+    else:
+        # Review every descriptor, including source labels and annotation text.
+        report["objects"] = objects
+    if a.full:
+        report["included_bytes"] = report["source_bytes"]
+    return report
 
 
 def run(c, a):
@@ -175,7 +229,13 @@ def run(c, a):
         case "show":
             print(json.dumps(patterns.show(c, a.id)))
         case "match":
-            print(json.dumps(patterns.match(c, a.pattern), ensure_ascii=False))
+            if a.explain:
+                result = patterns.explain(c, a.pattern, seed=a.seed)
+            else:
+                hits = ranked(c, a, a.search) if a.search is not None else None
+                result = patterns.match(c, a.pattern, seed=a.seed, hits=hits,
+                                        via_property=a.via_property)
+            print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         case "cypher":
             print(cypher_export.export(c, a.path))
         case "tigergraph":
@@ -185,10 +245,24 @@ def run(c, a):
             if a.requested is not None and not isinstance(requested, list):
                 raise ValueError("expected requested hashes")
             print(c.pack(a.path, a.full, a.hash, requested))
+        case "share":
+            print(json.dumps(share_selection(c, a), sort_keys=True))
         case "missing":
-            print(json.dumps(c.missing()))
+            if a.pack is None:
+                print(json.dumps(c.missing()))
+            else:
+                if not Path(a.pack).is_file():
+                    raise ValueError("expected a reference pack file")
+                with Path(a.pack).open("rb") as src:
+                    pin, objects = exchange.read_reference(src)
+                print(json.dumps(selection.missing_request(c, objects, pin)))
         case "unpack":
-            print(c.unpack(a.path))
+            expected = a.expect_pin
+            if a.requested is not None:
+                request = load(a.requested, 8 << 20)
+                selection.validate_request(request)
+                expected = request["reply_pin"]
+            print(c.unpack(a.path, expect_pin=expected, require_full=a.requested is not None))
         case "publish":
             print(exchange.publish(c, exchange.open_bucket(a.bucket, a.endpoint), a.full))
         case "pull":
@@ -224,13 +298,44 @@ def run(c, a):
 def main():
     p = parser()
     args = p.parse_args()
-    if args.action == "query" and args.search is None and (
+    if args.action in ("query", "match", "share") and args.search is None and (
         args.vectors is not None or args.atlas_binary is not None or args.embed_local is not None
     ):
         p.error("--vectors, --embed-local and --atlas-binary require --search")
     try:
-        if args.action == "match":
+        if args.action == "unpack" and args.expect_pin is not None:
+            digest(args.expect_pin)
+        if args.action == "share":
+            selection.validate_expansion(args.aliases, args.properties, args.key)
+            if args.root is not None:
+                selection.validate_roots(args.root)
+                if any(x is not None for x in (args.seed, args.search, args.via_property)):
+                    p.error("search options require --match")
+            if args.expect_pin is not None:
+                digest(args.expect_pin)
+            if args.endpoint is not None and args.publish is None:
+                p.error("--endpoint requires --publish")
+            if args.full and args.pack is None and args.publish is None:
+                p.error("--full requires --pack or --publish")
+            if args.requested is not None and (args.pack is None or not args.full):
+                p.error("--requested requires --pack and --full")
+            for value in (args.pack, args.publish, args.requested):
+                if value is not None and not value.strip():
+                    p.error("expected a nonempty share destination or request path")
+        if args.action in ("match", "share") and args.pattern is not None:
             args.pattern = match_syntax.parse(args.pattern)
+            if args.action == "share":
+                selection.validate_projection(args.pattern)
+            if args.search is None:
+                if args.seed is not None or args.via_property is not None:
+                    p.error("--seed and --via-property require --search")
+            else:
+                if not args.search.strip() or len(args.search.encode()) > 4096 \
+                        or len(set(args.search.casefold().split())) > 32:
+                    p.error("--search requires 1 to 32 terms and at most 4096 UTF-8 bytes")
+                if args.seed is None:
+                    args.seed = args.pattern.left
+                patterns.validate_search(args.pattern, args.seed, args.via_property)
         if args.action == "property":
             args.value = decode(args.value.encode())
         with closing(Collection(args.store, args.inline)) as collection:

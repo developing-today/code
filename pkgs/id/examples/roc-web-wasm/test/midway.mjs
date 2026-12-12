@@ -12,7 +12,37 @@ if (process.argv.length !== 2) throw new Error("Unexpected argument " + process.
 const bends = Array.from({length:32}, (_, i) =>
   (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
 ).join("");
+import { midway } from "../web/midway.mjs";
 const routes = [
+  ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
+  ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
+  ["lantern-boxes","xxxdxxxxxxxxx","B",{"turns":12,"a_score":0,"b_score":4}],
+  ["crown-crossing","xwwdddxaaasxdddxwaaaf","A",{"turns":5,"a_pawns":4,"b_pawns":3}],
+  ["orchard-eights","xxxxx","won",{"turn":5,"hand":0,"rival":1,"score":123}],
+  ["pyramid-sun","xdxdxdxaaaaxaxazaxaxax","cleared",{"turn":6,"cleared":10,"score":130}],
+  ["pairs-parlor","xdssxwwxsaxddwxssxwwdxsaxaxddsxwxdsx","rose",{"turn":6,"rose":6,"teal":0}],
+  ["crest-tricks","xxxxxxxx","won",{"turn":8,"score":6,"rival":2}],
+  ["shutter-nine","aaaxzaaxzdxdddxzdddxddxzddxzaxz","blocked",{"score":44,"turns":6,"remaining":1}],
+  ["pig-picnic","xxxxzxxxzxzxxxx","p1",{"score":30,"p1":30,"p2":13,"rolls":12}],
+  ["summit-dice","xdxddddaa","summited",{"score":33,"peaks":3,"pitches":9,"steps":12}],
+  ["fleet-five","dxzbdxdxzzddxdxzdxz","delivered",{"score":15,"voyages":3,"ships":3}],
+  ["velvet-twenty-one","xxzxzxzxzxz","draw",{"chips":10,"rounds":5}],
+  ["moon-wheel","dxxxaxxax","won",{"chips":22,"rounds":6,"pocket":1}],
+  ["twin-banco","dxaxdxaxdxax","won",{"chips":12,"rounds":6}],
+  ["gilded-draw","xdzaazxxxxxxxxzdzdzx","won",{"chips":7,"rounds":5}],
+  ["honey-run","w.d.d.w.w.a.a.w.w....","harvested",{"honey":10,"ticks":12,"score":136}],
+  ["pinwheel-pier","s......x................x.","jackpot",{"rounds":3,"ticks":23,"score":16}],
+  ["rain-diver","s.s.s.x.s.s.s.x.s.s.x.s.s.s.","landed",{"depth":30,"gusts":1,"ticks":14,"score":415}],
+  ["paper-comet","dddddwddddwddsdddwddddwddddwddsdwddd","won",{"passes":3,"folds":0,"stars":3,"perches":4}],
+  ["crank-castle","a.x.dl.m.m.dl.x.aj.x.dl.dl.m.d.x.aj.j.m.dl.m.aj.j.x.","won",{"floors":5,"hooks":10,"beats":22}],
+  ["glimmer-otter","dddsddwddwwaawwxaadssdddwwdddd","won",{"pearls":3,"air":7,"steps":29}],
+  ["loomdeep", "tfzzzz", "draw", {day:48}],
+  ["night-ferryman", "xxwwwwwwdddddxssssssaaa.xxwwawwwwddddxss.ssssaaaaaaxwwwwwwdddx".replace(/[a-z]/g,(letter)=>letter+"."), "rescued", {ticks:62, rescued:5, trips:1}],
+  ["dockyard-dash", "wx"+".".repeat(17), "A", {ticks:17, a:14, b:13, a_hits:4, b_hits:4}],
+  ["glass-orchard", "xzdxzsxzdxzsxzdxz", "B", {plays:12, amber_score:2, blue_score:18}],
+  ["delta-works", "xsssdxaassxddddsx"+"z".repeat(11), "irrigated", {turn:15, works:4, ponds:2}],
+  ["tidal-abbey", "ddwwxssddwwddddss"+"wwssssddddxwwwwddddss"+"wwddddddxaassssddwwdd", "won", {room:3, bells:3, pearls:3, turns:59}],
+  ["cistern-keep", "dxsxaxwzxdxzxsxzxaxzxwxzxdxzxsxzxaxzzzzz", "survived", {night:12, rain:48, spilled:0, drawn:60}],
   ["switchback", "w"+bends.repeat(2), "finished", {stars:15, row:64}],
   ["faultline", "d".repeat(12)+"ssss"+"a".repeat(11)+"ssssawwwwwwww", "rescued", {saved:3, turns:40}],
   ["lantern-karts", "wi"+".".repeat(45), "draw", {a:72, b:72}],
@@ -56,6 +86,13 @@ async function verify([id, tape, expected, fields]) {
       lines.push(key);
     }
     assert.equal(web.snapshot(),world.snapshot(), id+" diverged after "+lines.join(" "));
+    if ((id==="night-ferryman" || midway.get(id).family==="arcade" || id==="crank-castle") && key===".") {
+      // Compare the same logical beat rendered once vs three
+      // times. A view call must never consume pending orders or advance the game.
+      const frame = world.view();
+      for (let draw=0;draw<3;draw++) assert.equal(web.view(),frame);
+      assert.equal(web.snapshot(),world.snapshot());
+    }
     if (lines.length % 5 === 1) {
       web.restore(world.snapshot());
       assert.equal(web.view(),world.view());
@@ -75,7 +112,7 @@ async function verify([id, tape, expected, fields]) {
   web.update(1,"reset");
   assert.equal(web.snapshot(),initial);
 
-  if (id === "tide-lines") {
+  if (id === "tide-lines" || id === "glass-orchard") {
     web.update(3,"p");
     web.update(8,"p");
     web.update(8,"x");
@@ -85,11 +122,30 @@ async function verify([id, tape, expected, fields]) {
     assert.equal(web.records().plays,1);
     web.reset();
   }
+  if (id==="delta-works") {
+    // Measure only the 15 advancing actions, excluding cursor and view.
+    const advances = [];
+    for (let pass=0;pass<20;pass++) {
+      web.reset();
+      for (const event of tape) {
+        const start = performance.now();
+        web.update(1,event);
+        const cost = performance.now()-start;
+        if (pass>=4 && (event==="x" || event==="z")) advances.push(cost);
+      }
+      assert.deepEqual(web.records(),result);
+    }
+    advances.sort((a,b)=>a-b);
+    console.log("Delta Works 117 tiles",process.version,process.platform,process.arch,
+      "linear memory",web.ex.memory.buffer.byteLength,"bytes",advances.length,
+      "advances, median / p95 ms",advances[120].toFixed(4),advances[228].toFixed(4));
+  }
   // Generate mixed inputs on a different seed. The other host restores
   // snapshots from the live run, so pending inputs must survive too.
   let rng = 8128;
   web.reset(37n);
   const keys = ["a","w","d","s","x","z","i","l","b","f","?","tick","tick","tick"];
+  if (midway.get(id).family) keys.push(...midway.get(id).keys.map(([key])=>key));
   const samples = [];
   let maxSave = 0;
   for (let i=0;i<256;i++) {
@@ -113,6 +169,7 @@ async function verify([id, tape, expected, fields]) {
     "bytes, update + view p95", samples[Math.floor(.95*samples.length)].toFixed(3), "ms");
 }
 
+assert.deepEqual(routes.map(([id])=>id).sort(),[...midway.keys()].sort());
 for (const route of routes) {
   try { await verify(route); }
   catch (error) { console.error(route[0],error); process.exitCode=1; }

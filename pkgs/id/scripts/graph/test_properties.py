@@ -79,7 +79,12 @@ class PropertyGraph(unittest.TestCase):
         self.assertCountEqual([encode(v) for v in row["e.rating"]],
                               [b"true", b"1", b'"1"', b"false", b'""'])
         self.assertFalse(match(self.c, parse("MATCH (a)-[e]->(b) WHERE a.ok = 1 RETURN a")))
-        for key in ("a/b", "p:q", "n\0ul", "💡", "first name"):
+        # Storage preserves control characters. MATCH identifiers reject them.
+        self.c.annotate(e, "n\0ul", "v")
+        self.assertIn("n\0ul", [p["key"] for p in show(self.c, e)["properties"]])
+        with self.assertRaises(ValueError):
+            parse("MATCH (a)-[e]->(b) WHERE e.`n\0ul`='v' RETURN e")
+        for key in ("a/b", "p:q", "💡", "first name"):
             self.c.annotate(e, key, "v")
             self.assertTrue(match(self.c, parse(
                 f"MATCH (a)-[e]->(b) WHERE e.`{key}`='v' RETURN e")))

@@ -88,13 +88,25 @@ async function exercise(page, mf) {
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
-    await page.click("#account");
+    // Device-only guest bookmarks stay out of the new account.
+    await page.click("#bookmark");
+    assert.deepEqual((await catalog()).library,[]);
+    // The room's link must expose sign-in choices without an extra hunt
+    // through the catalog. No sign-in starts before a user chooses a method.
+    await page.goto(origin+"/try/player/?app=irc");
+    const loginLink = page.getByText("Sign in at Launchpad to post");
+    await loginLink.waitFor();
+    const signIn = new URL(await loginLink.getAttribute("href"),origin);
+    assert.equal(signIn.pathname,"/try/store/");
+    await page.goto(signIn.href);
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
     assert.match(actor.id, /^u-[a-f0-9]{64}$/);
     assert.equal(actor.admin, false);
     assert.deepEqual(namespaces, [actor.id]);
+    assert.deepEqual((await catalog()).library,[]);
+    assert.equal(await page.locator("#bookmark").getAttribute("aria-pressed"),"false");
     const hasSession = async () => (await page.context().cookies(origin))
       .some(c => c.name === "__Host-launchpad" && c.secure && c.httpOnly && c.sameSite === "Strict");
     assert.ok(await hasSession(), "Expected a Secure HttpOnly session cookie");
@@ -130,6 +142,20 @@ async function exercise(page, mf) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
     assert.ok((await readFile(await download.path())).equals(bytes), "Downloaded bytes differ");
 
+    // Oracle: saved releases and publisher tools refer to the account,
+    // even after all browser-local bookmark data is gone.
+    await page.click("#bookmark");
+    await page.locator('#bookmark[aria-pressed=true]').waitFor();
+    assert.equal((await catalog()).library[0].id,item.id);
+    await page.evaluate(()=>localStorage.clear());
+    await page.reload();
+    await page.click('[data-tab=saved]');
+    await page.locator("#title").filter({hasText:name}).waitFor();
+    await page.click('[data-shelf=published]');
+    assert.equal(await page.locator("#cards button").count(),1);
+    await page.click('[data-shelf=updates]');
+    await page.getByText("No saved releases have changed.").waitFor();
+
     // Oracle: signing out clears the session and the same passkey brings
     // back exactly the original namespace, release and write access.
     await page.click("#account");
@@ -143,6 +169,29 @@ async function exercise(page, mf) {
     assert.equal(restored.actor.id, actor.id);
     assert.deepEqual(restored.namespaces, [actor.id]);
     assert.equal(restored.listings.find(x => x.id === item.id).namespace, actor.id);
+    assert.deepEqual(restored.library.map(row=>row.id),[item.id]);
+
+    // A named room survives launch and sharing. No post is made by navigating.
+    await page.setViewportSize({width:360,height:800});
+    await page.goto(home+"?id=irc&room=book-club");
+    assert.equal(await page.inputValue("#room"),"book-club");
+    assert.equal(new URL(await page.getByText("Publisher link",{exact:true}).getAttribute("href"),home).searchParams.get("room"),"book-club");
+    await page.click("#launch");
+    const embedded = page.frameLocator("#session");
+    await embedded.getByLabel("Message to everyone in #book-club").waitFor();
+    await page.click("#stop");
+    await page.waitForLoadState("networkidle");
+    await page.fill("#room","new_room");
+    await page.click(".room button");
+    await embedded.getByLabel("Message to everyone in #new_room").waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("room"),"new_room");
+    await page.click("#stop");
+    await page.goto(home+"?id=phpbb&room=bad%20name");
+    await page.click("#launch");
+    await embedded.locator("body[data-state=ready]").waitFor();
+    assert.equal(await embedded.locator("[data-public-room][data-primary]").count(),0);
+    await page.click("#stop");
+    console.log("Verified account library, publisher tools and named room routing");
     // Exercise both composers with a real passkey session, D1 and R2.
     // A local form must never write to the public room.
     const social = origin+"/try/player/?app=";
@@ -171,15 +220,39 @@ async function exercise(page, mf) {
         await panel.getByText("Weekend project").waitFor();
       }
       assert.equal(await panel.locator("li p").textContent(),body);
+      const parentId = await panel.locator("li").getAttribute("id");
+      const permalink = await panel.getByText("Post link").getAttribute("href");
+      assert.equal(new URL(permalink,origin).searchParams.get("thread"),parentId);
+      await panel.locator("textarea").fill("Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
+      assert.equal(await panel.locator("textarea").inputValue(),"");
+      await panel.locator("textarea").fill("Unfinished reply");
+      await panel.getByText("Cancel reply").click();
+      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+      await panel.getByText("Reply",{exact:true}).click();
+      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
       assert.equal(await panel.locator("input").isVisible(),false);
       await panel.locator("textarea").fill("See you there");
       await panel.getByText("Reply publicly").click();
       await panel.locator("li p").filter({hasText:"See you there"}).waitFor();
       assert.equal(publicPosts.at(-1).room,room);
-      assert.equal(publicPosts.at(-1).replyTo,await panel.locator("li").nth(1).getAttribute("id"));
+      assert.equal(publicPosts.at(-1).replyTo,parentId);
+      if (room==="forum") {
+        await panel.getByRole("button",{name:"Topics",exact:true}).click();
+        await panel.getByText("View replies").waitFor();
+        assert.equal(await panel.locator("li").count(),1);
+        assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+        await panel.getByText("All posts").click();
+        await panel.getByText("See you there").waitFor();
+        assert.equal(await panel.locator("li").count(),2);
+      }
+      // Oracle: a clean tab opening the link needs no previously loaded pages.
+      await page.goto(origin+permalink);
+      await panel.getByText("See you there").waitFor();
+      assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
+      assert.equal(await panel.locator("li").count(),2);
       await panel.getByTitle("Go to original message").click();
-      assert.ok(await panel.locator("li").nth(1).evaluate(el=>el.matches(":focus")));
+      assert.ok(await panel.locator("li").first().evaluate(el=>el.matches(":focus")));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.goto(social+id+"&dns=target.example");
       await page.locator("body[data-state=ready]").waitFor();

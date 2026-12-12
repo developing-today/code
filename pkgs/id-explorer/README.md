@@ -43,6 +43,13 @@ app's local input and records stay local. Switch rooms with `?room=your-room`.
 For example, add `&room=books` to the chat link. Room names use 1–48 lower-case
 ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
 
+Choose **Topics** for original forum posts and **All posts** for recent activity.
+**View replies** opens a post with its direct children. Follow a reply to open
+a nested conversation. **Post link** opens a shareable room and post URL.
+Drafts stay in memory in the current tab, separated by reply target. Closing
+or reloading the page discards them. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+also accepts a search term such as `&q=cloud`.
+
 The player uses the app ID by default and the platform examples use their
 profile ID. Explicit peer, iroh, DNS, server or graph targets disable the
 hosted fallback. These need their own transport in the native host. The
@@ -53,14 +60,20 @@ For native use see the [portable client](../id/scripts/graph/README.md).
 
 Discover the endpoint at [/.well-known/id-graph](https://id-launchpad.developing-today.workers.dev/.well-known/id-graph).
 Use GET on `/try/graph/api`. Omit credentials on cross-origin reads.
-List results contain `items`, a descending `next` cursor and an optional
-signed-in `viewer`. Pass the cursor as `before` with the same query. The
+List results contain `items`, a `next` cursor and an optional signed-in
+`viewer`. By default pass the cursor as `before` for older entries. For
+`after` queries, pass it as `after` to continue in ascending order.
+Keep the same room and filters while paging. A null cursor ends the page
+sequence. Room items expose `hasReplies` without retrieving the replies. The
 default page has 25 items, up to 50 with `limit`. IDs include the entire
 `content/raw-blake3-256.` prefix and 64 lowercase hex digits.
 
 | Query                                            | Result                                                                                   |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
+| `?room=forum&topics=1`                           | Top-level posts only                                                                      |
+| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`              |
+| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                         |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
 | `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
@@ -98,8 +111,25 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
 from **App store** in Explorer. Search by title, namespace, capability or
-alias. Select a release or use the arrow keys and Enter. **Library** saves
-bookmarks in this browser profile. The release build reads every packaged ID app manifest. It fails if a
+alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+in this store. They are private to the account. A browser-only save from an
+earlier version stays local until you choose **Sync this save**. Guest saves
+stay separate. The library follows the publisher's listing even if a default
+alias changes. **Updates** flags a change of version or package digest since
+the last save. **Mark reviewed** records the current release without running
+or downloading it. **My releases** includes group listings you can update.
+
+Open Chat or Forum in the public store, enter a room name and choose **Join
+room**. **Copy room link** shares the store listing and room together. Room
+names are public. Returning from a directory launch restores the old search,
+category and scroll position. On supported games and apps, Save and Restore
+use local browser storage. Those checkpoints are shared by users of the
+browser profile and are never uploaded to the library or the public graph.
+Use **Forget save** to remove a local checkpoint. Apps that support portable files
+show **Save & move** instead. Both types appear in **Saved in this browser**
+in the directory. Midway games keep their own slots.
+
+The release build reads every packaged ID app manifest. It fails if a
 browser target is missing. The two calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
 the session on this device. Atlas Notes uses a sample collection and
@@ -191,22 +221,28 @@ start the container.
 
 - **Bill Split** divides a bill and tip, including leftover cents.
 - **Recipe Scaler** resizes up to 32 ingredients from their original quantities.
+- **Unit Price** compares two prices and package sizes in the same unit.
+- **Savings Goal** turns a remaining balance into weekly amounts that add up exactly.
 - **Compare copies** opens a sample automatically. Open one or two ID bridge
-  exports to compare signed changes and recover cited files. A saved filter
+  exports to compare signed changes and recover cited files. Choose **Missing
+  from A** and download the selection. On the other device open the original
+  as A and the download as B. Choose **All** to save a combined copy. This is
+  a manual transfer of signed p2panda data. It does not start live sync.
+  A saved filter
   is an ID Willow Area, with no access rights. See the
   [comparison contract](../../doc/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer/2026-12-12T01-04-32Z_feature_peer_snapshot_explorer.md).
 - **[Connections](https://id-explorer.developing-today.workers.dev/try/graph/)** opens [portable graph collections](../id/scripts/graph/README.md). Try the field notebook, add your own files, or merge a pack. Select an object to see up to six neighbors, then follow any relationship from the list. Add a link with an optional annotation. Download references or a complete copy before leaving. Reference packs still carry names, sources and annotations. Contents remain in memory in this tab. The editor accepts up to 1,000 objects and 16 MiB including the header.
 - **Flight recorder** lets you follow a bird in the built-in sample or
   inspect a local recording.
 
-**Download both calculators for offline use** produces a self-contained
-HTML file with both Roc modules, the browser runtime and clean examples.
+**Download all four calculators for offline use** produces a self-contained
+HTML file with all four Roc modules, the browser runtime and clean examples.
 It works without a network connection or ID account. The file has no
 account information, saved inputs or links into the private workspace.
 Browser storage for local HTML files varies. Use JSON downloads to
 keep copies across browsers.
 
-Bill and recipe inputs start in memory. **Save here** keeps one copy per app
+Calculator inputs start in memory. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
 the open form alone. **Download file** saves editable inputs as plain JSON.
 Use **Open file** on another device to calculate again. Opening valid inputs
@@ -214,7 +250,22 @@ replaces the open form for that app and leaves the saved copy alone.
 Clearing browser storage can remove saved inputs. Keep a downloaded copy
 for anything important. The tools never upload your inputs or backups.
 
-The Worker authenticates before the static binding for every path under
+In [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/),
+open **Checklist**, add a task and choose **Save & move**. Save one copy here,
+download a file, or send a file through the device share sheet where supported.
+Choose **All apps → Saved in this browser** to find local app and calculator
+copies. The directory checks storage keys only. The **Library** tab holds
+bookmarks. Local copies remain accessible in this browser profile after sign-out.
+
+To restore, open the same app and version and choose **Open saved** or **Open
+file**. The player checks the file size (512 KiB maximum), checksum and exact
+snapshot round trip in a fresh Roc instance before asking to replace the session.
+Files are unencrypted. The checksum detects accidental damage and does not prove
+who made the file. Transfer only trusted copies. Snapshots can include earlier
+edits and deleted items. Finish drafts first. Only local chat and forum data
+travel in these files. Public posts are separate.
+
+The private Worker authenticates before the static binding for every path under
 `/try/`. The page loads the shared WebWasmApp runtime and compiled Roc
 modules on demand. No HTML is interpreted from a calculation or a file.
 The production release contains only selected assets in `built/try`.

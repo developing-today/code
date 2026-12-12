@@ -43,11 +43,13 @@ async function availability(plane: Pick<ObjectPlaneAdapter, "head">, id: string)
   }
 }
 
-export async function attachmentPage(
+// The availability probe and verified export must enumerate exactly
+// the same live references, including the lookahead and cursor rules.
+export async function liveReferencePage(
   source: AttachmentSource,
-  plane: Pick<ObjectPlaneAdapter, "partition" | "head">,
-  opts: { after?: string; limit?: number } = {},
-): Promise<Checked<AttachmentPage>> {
+  plane: Pick<ObjectPlaneAdapter, "partition">,
+  opts: { after?: string; limit?: number },
+): Promise<Checked<{ ids: string[]; next: string | null }>> {
   const { jurisdiction, tier } = source.partition;
   if (jurisdiction !== plane.partition.jurisdiction || tier !== plane.partition.tier || tier === "staging") {
     return { ok: false, refusal: unavailable("placement_unknown", "expected a matching published partition") };
@@ -88,12 +90,22 @@ export async function attachmentPage(
     return { ok: false, refusal: verificationRefusal("malformed", "invalid attachment reference page") };
   }
 
+  return { ok: true, value: { ids: ids.slice(0, limit), next: ids.length > limit ? ids[limit - 1] : null } };
+}
+
+export async function attachmentPage(
+  source: AttachmentSource,
+  plane: Pick<ObjectPlaneAdapter, "partition" | "head">,
+  opts: { after?: string; limit?: number } = {},
+): Promise<Checked<AttachmentPage>> {
+  const page = await liveReferencePage(source, plane, opts);
+  if (!page.ok) return page;
   const items: AttachmentPage["items"] = [];
   const counts = { primary: 0, replica: 0, missing: 0, unknown: 0 };
-  for (const contentId of ids.slice(0, limit)) {
+  for (const contentId of page.value.ids) {
     const state = await availability(plane, contentId);
     counts[state]++;
     items.push({ contentId, state });
   }
-  return { ok: true, value: { items, counts, next: ids.length > limit ? ids[limit - 1] : null } };
+  return { ok: true, value: { items, counts, next: page.value.next } };
 }

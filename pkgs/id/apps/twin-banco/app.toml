@@ -1,0 +1,21 @@
+[app]
+id = "twin-banco"
+name = "Twin Banco"
+version = "0.1.0"
+description = "A six-hand baccarat table with third-card draws and a visible deal history."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/twin-banco"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/twin-banco-web.wasm"
+purity = "pure"
+permissions = []
