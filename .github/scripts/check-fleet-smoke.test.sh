@@ -161,6 +161,73 @@ open(path, "w").write(text)
 PYEOF
 expect_fail "$MUT" "registry row with duplicate status keys (#23945)"
 
+# Masked, disabled, and misplaced evidence (#23978): substring
+# presence used to certify invocations that cannot fail the job.
+WF_REL=".github/workflows/fleet-smoke.yml"
+
+# py_replace FILE OLD NEW — literal first-occurrence replace, fail if absent
+py_replace() {
+  OLD=$2 NEW=$3 python3 - "$1" <<'PYEOF'
+import os, pathlib, sys
+path = pathlib.Path(sys.argv[1]); text = path.read_text()
+old, new = os.environ["OLD"], os.environ["NEW"]
+if old not in text: sys.exit(f"py_replace: not found in {path}: {old!r}")
+path.write_text(text.replace(old, new, 1))
+PYEOF
+}
+
+
+MUT="$TMP/smoke-or-true"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'bash pkgs/fleet/smoke.sh \' 'bash pkgs/fleet/smoke.sh || true # \'
+expect_fail "$MUT" "smoke suite masked with || true (#23978)"
+
+MUT="$TMP/lock-or-true"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" 'bash .github/scripts/check-fleet-lock.sh' 'bash .github/scripts/check-fleet-lock.sh || true'
+expect_fail "$MUT" "lock guard masked with || true (#23978)"
+
+MUT="$TMP/summary-or-true"
+make_fixture "$MUT"
+py_replace "$MUT/$WF_REL" "passed, 0 failed$' smoke.log" "passed, 0 failed$' smoke.log || true"
+expect_fail "$MUT" "summary assertion masked with || true (#23978)"
+
+MUT="$TMP/echo-evidence"
+make_fixture "$MUT"
+sed -i 's|bash pkgs/fleet/smoke.sh \\|echo bash pkgs/fleet/smoke.sh # \\|' "$MUT/$WF_REL"
+expect_fail "$MUT" "suite invocation only echoed (#23978)"
+
+MUT="$TMP/extra-output"
+make_fixture "$MUT"
+sed -i 's|.#fleet-connect-static)|.#fleet-connect-static .#extra)|' "$MUT/$WF_REL"
+expect_fail "$MUT" "fifth flake output beside the pinned four (#23978)"
+
+MUT="$TMP/paths-ignore"
+make_fixture "$MUT"
+sed -i 's|^    paths:|    paths-ignore:|' "$MUT/$WF_REL"
+expect_fail "$MUT" "paths-ignore inverting the path filter (#23978)"
+
+MUT="$TMP/paths-elsewhere"
+make_fixture "$MUT"
+sed -i 's|- "pkgs/fleet/\*\*"|- "pkgs/other/**"|' "$MUT/$WF_REL"
+printf 'x-custom: "pkgs/fleet/**"\n' >>"$MUT/$WF_REL"
+expect_fail "$MUT" "fleet path string outside the push filter (#23978)"
+
+MUT="$TMP/job-if-false"
+make_fixture "$MUT"
+sed -i 's|^    runs-on: ubuntu-latest|    if: false\n    runs-on: ubuntu-latest|' "$MUT/$WF_REL"
+expect_fail "$MUT" "job disabled with if: false (#23978)"
+
+MUT="$TMP/smoke-step-continue-on-error"
+make_fixture "$MUT"
+sed -i 's|      - name: Run the per-variant smoke suite|      - name: Run the per-variant smoke suite\n        continue-on-error: true|' "$MUT/$WF_REL"
+expect_fail "$MUT" "smoke step with continue-on-error (#23978)"
+
+MUT="$TMP/policy-mention"
+make_fixture "$MUT"
+printf 'fleet-smoke was removed\n' >"$MUT/.github/ci-policy.md"
+expect_fail "$MUT" "policy mention instead of the tier row (#23978)"
+
 # Argument contract: empty/extra/non-directory/option-like ROOT is a
 # usage error (exit 2), never a silent default or an ignored argument.
 expect_usage_error() { # expect_usage_error <label> [args...]
