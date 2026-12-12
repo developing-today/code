@@ -670,21 +670,37 @@ impl std::fmt::Display for DeclarationRefusal {
 impl std::error::Error for DeclarationRefusal {}
 
 /// Why an opt-in heartbeat activation or update was refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeartbeatRefusal {
     /// A normal lifecycle check failed.
-    #[error(transparent)]
-    Lifecycle(#[from] DeclarationRefusal),
+    Lifecycle(DeclarationRefusal),
     /// This declaration has no active, nonzero heartbeat interval.
-    #[error("declaration heartbeat is not tracked")]
     NotTracked,
     /// The supplied monotonic registry clock moved backwards.
-    #[error("declaration heartbeat time regressed")]
     ClockRegressed,
     /// The heartbeat interval or the absolute manifest lifetime ended.
-    #[error("declaration heartbeat expired")]
     Expired,
 }
+
+impl From<DeclarationRefusal> for HeartbeatRefusal {
+    fn from(value: DeclarationRefusal) -> Self {
+        Self::Lifecycle(value)
+    }
+}
+
+impl std::fmt::Display for HeartbeatRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let code = match self {
+            Self::Lifecycle(refusal) => refusal.code(),
+            Self::NotTracked => "declaration.heartbeat_not_tracked",
+            Self::ClockRegressed => "declaration.heartbeat_clock_regressed",
+            Self::Expired => "declaration.heartbeat_expired",
+        };
+        formatter.write_str(code)
+    }
+}
+
+impl std::error::Error for HeartbeatRefusal {}
 
 /// The D6 lifecycle: filed → admitted → live → suspended → superseded /
 /// stale → tombstoned. Availability is dynamic state held outside the
