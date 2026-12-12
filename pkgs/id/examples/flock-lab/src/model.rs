@@ -150,17 +150,27 @@ impl Grid {
     }
 
     pub fn resolve(&mut self) {
-        let w = self.width;
-        for (i, cell) in self.cells.iter().enumerate() {
+        self.fields.iter_mut().enumerate().for_each(Self::resolver(&self.cells,self.width));
+    }
+
+    #[cfg(feature="cpu")]
+    pub fn resolve_parallel(&mut self) {
+        use rayon::prelude::*;
+        self.fields.par_iter_mut().enumerate().with_min_len(512).for_each(Self::resolver(&self.cells,self.width));
+    }
+
+    fn resolver(cells: &[Moment], w:i32) -> impl Fn((usize,&mut Field)) + Sync + '_ {
+        move |(i,field)| {
+            let cell = cells[i];
             if cell.n == 0 {
-                continue; // No bird can sample this field in the current tick.
+                return; // No bird can sample this field in the current tick.
             }
             let (col, row) = (i as i32 % w, i as i32 / w);
             let mut sum = Moment::default();
             for dy in -1..=1 {
                 let base = (row + dy).rem_euclid(w) * w;
                 for dx in -1..=1 {
-                    let c = self.cells[(base + (col + dx).rem_euclid(w)) as usize];
+                    let c = cells[(base + (col + dx).rem_euclid(w)) as usize];
                     // Offset from the sampling cell across the periodic seam.
                     sum.n += c.n;
                     sum.x += c.x + dx * CELL * c.n;
@@ -169,7 +179,7 @@ impl Grid {
                     sum.vy += c.vy;
                 }
             }
-            self.fields[i] = Field {
+            *field = Field {
                 center: Position(sum.x / sum.n, sum.y / sum.n),
                 mean: Velocity(sum.vx / sum.n, sum.vy / sum.n),
                 repel: (cell.n > 1).then(|| Position(cell.x / cell.n, cell.y / cell.n)),

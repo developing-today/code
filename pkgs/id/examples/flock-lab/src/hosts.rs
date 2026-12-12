@@ -1,4 +1,8 @@
 //! Only storage and traversal differ. No host owns an authoritative graph.
+#[cfg(feature="cpu")]
+#[path="hosts/matched.rs"]
+pub mod matched;
+
 use crate::model::{Grid, Position, Rule, State, Velocity};
 use bevy_ecs::prelude::{Component, World};
 use rayon::prelude::*;

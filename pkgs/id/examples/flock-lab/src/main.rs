@@ -187,6 +187,10 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut args = std::env::args().skip(1).peekable();
+    #[cfg(feature="cpu")]
+    if args.next_if(|arg|arg=="--sample").is_some() {
+        return hosts::matched::sample(args.collect());
+    }
     let live = args.next_if(|arg| arg == "--live").is_some();
     let opts = parse(args)?;
     if opts.wasm.is_some() && (!live || !cfg!(feature = "roc")) {
