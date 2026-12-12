@@ -38,109 +38,109 @@ export component StudyWindow inherits Window {
         KeyBinding { keys: @keys(D); activated => { root.advance_day(root.view_revision); } }
         KeyBinding { keys: @keys(C); activated => { root.copy_deck(root.view_revision); } }
         KeyBinding { keys: @keys(S); activated => { root.copy_progress(root.view_revision); } }
-    }
 
-    VerticalBox {
-        padding: 24px;
-        spacing: 14px;
+        VerticalBox {
+            padding: 24px;
+            spacing: 14px;
 
-        Text {
-            text: "STUDY CARDS  /  PRACTICE";
-            font-size: 16px;
-            font-weight: 700;
-            color: #31504b;
-        }
-        Text {
-            text: root.day_summary;
-            font-size: 20px;
-            color: #192522;
-            wrap: word-wrap;
-        }
-        Rectangle {
-            background: #fffdf8;
-            border-radius: 8px;
-            border-width: 1px;
-            border-color: #d5ddd5;
-            VerticalBox {
-                padding: 24px;
-                spacing: 20px;
-                Text {
-                    text: root.front;
-                    font-size: 28px;
-                    color: #192522;
-                    wrap: word-wrap;
+            Text {
+                text: "STUDY CARDS  /  PRACTICE";
+                font-size: 16px;
+                font-weight: 700;
+                color: #31504b;
+            }
+            Text {
+                text: root.day_summary;
+                font-size: 20px;
+                color: #192522;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                background: #fffdf8;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: #d5ddd5;
+                VerticalBox {
+                    padding: 24px;
+                    spacing: 20px;
+                    Text {
+                        text: root.front;
+                        font-size: 28px;
+                        color: #192522;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.revealed ? root.answer : "Recall the answer, then press R.";
+                        font-size: 21px;
+                        color: root.revealed ? #31504b : #64726b;
+                        wrap: word-wrap;
+                    }
                 }
-                Text {
-                    text: root.revealed ? root.answer : "Recall the answer, then press R.";
-                    font-size: 21px;
-                    color: root.revealed ? #31504b : #64726b;
-                    wrap: word-wrap;
+            }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
+                    text: root.revealed ? "Hide answer (R)" : "Reveal answer (R)";
+                    enabled: root.can_reveal;
+                    clicked => { root.reveal(root.view_revision); }
+                }
+                Button {
+                    text: "Missed (M)";
+                    enabled: root.can_grade;
+                    clicked => { root.miss(root.view_revision); }
+                }
+                Button {
+                    text: "Remembered (K)";
+                    enabled: root.can_grade;
+                    clicked => { root.remember(root.view_revision); }
                 }
             }
-        }
-        HorizontalBox {
-            spacing: 10px;
-            Button {
-                text: root.revealed ? "Hide answer (R)" : "Reveal answer (R)";
-                enabled: root.can_reveal;
-                clicked => { root.reveal(root.view_revision); }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
+                    text: "Next due (N)";
+                    enabled: root.can_next;
+                    clicked => { root.next_due(root.view_revision); }
+                }
+                Button {
+                    text: "Advance day (D)";
+                    enabled: root.can_advance_day;
+                    clicked => { root.advance_day(root.view_revision); }
+                }
             }
-            Button {
-                text: "Missed (M)";
-                enabled: root.can_grade;
-                clicked => { root.miss(root.view_revision); }
+            Text {
+                text: root.last_message;
+                color: #31504b;
+                wrap: word-wrap;
             }
-            Button {
-                text: "Remembered (K)";
-                enabled: root.can_grade;
-                clicked => { root.remember(root.view_revision); }
+            Text {
+                text: root.notice;
+                color: #52655c;
+                wrap: word-wrap;
             }
-        }
-        HorizontalBox {
-            spacing: 10px;
-            Button {
-                text: "Next due (N)";
-                enabled: root.can_next;
-                clicked => { root.next_due(root.view_revision); }
+            Text {
+                text: "Save before closing. Copy the deck and private progress separately; the deck contains answers. Clipboard history may retain copies.";
+                color: #64726b;
+                wrap: word-wrap;
             }
-            Button {
-                text: "Advance day (D)";
-                enabled: root.can_advance_day;
-                clicked => { root.advance_day(root.view_revision); }
+            HorizontalBox {
+                spacing: 10px;
+                Button {
+                    text: "Copy deck (C)";
+                    enabled: !root.stopped;
+                    clicked => { root.copy_deck(root.view_revision); }
+                }
+                Button {
+                    text: "Copy private progress (S)";
+                    enabled: !root.stopped;
+                    clicked => { root.copy_progress(root.view_revision); }
+                }
             }
-        }
-        Text {
-            text: root.last_message;
-            color: #31504b;
-            wrap: word-wrap;
-        }
-        Text {
-            text: root.notice;
-            color: #52655c;
-            wrap: word-wrap;
-        }
-        Text {
-            text: "Save before closing. Copy the deck and private progress separately; the deck contains answers. Clipboard history may retain copies.";
-            color: #64726b;
-            wrap: word-wrap;
-        }
-        HorizontalBox {
-            spacing: 10px;
-            Button {
-                text: "Copy deck (C)";
-                enabled: !root.stopped;
-                clicked => { root.copy_deck(root.view_revision); }
+            if root.stopped: Text {
+                text: "The guest stopped after an error. Reopen the deck and progress to continue.";
+                color: #a12622;
+                wrap: word-wrap;
             }
-            Button {
-                text: "Copy private progress (S)";
-                enabled: !root.stopped;
-                clicked => { root.copy_progress(root.view_revision); }
-            }
-        }
-        if root.stopped: Text {
-            text: "The guest stopped after an error. Reopen the deck and progress to continue.";
-            color: #a12622;
-            wrap: word-wrap;
         }
     }
 }
