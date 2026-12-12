@@ -91,7 +91,7 @@ struct PinnedSnapshotReader {
 impl Read for PinnedSnapshotReader {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         #[cfg(unix)]
-        let read = std::os::unix::fs::FileExt::read_at(&self.file, buf, self.position)?;
+        let read = std::os::unix::fs::FileExt::read_at(&*self.file, buf, self.position)?;
         #[cfg(not(unix))]
         let read = {
             let mut file = self.file.try_clone()?;
