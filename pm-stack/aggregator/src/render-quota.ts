@@ -679,7 +679,17 @@ export function tierItemCard(
   // options / survey / delegation / dismiss forms in the actbox.
   const isUserTier = whyLabel === "Why you";
   const objectRef = tierItemObjectRef(item);
-  const cs = cardState(act?.actions);
+  const cs = cardState(act?.actions, Date.now(), item);
+  // #24434: a resurfaced card cites the new material fact that brought
+  // it back (or explains the legacy-baseline resurface) — never a
+  // silent return.
+  const resurfacedHtml = cs.resurfaced
+    ? `<div class="resurfaced"><strong>Resurfaced after your dismissal</strong> — ${
+        cs.resurfaced.legacy
+          ? "that dismissal predates material-fact snapshots, so this item resurfaces once rather than staying hidden on possibly-new facts; dismissing it again records the current facts as the new baseline."
+          : `new material fact since dismissal: ${cs.resurfaced.changed.map((c) => esc(c)).join("; ")}`
+      }</div>`
+    : "";
   const extBody = isUserTier ? needsUserBodyHtml(item, act?.actions) : "";
   const extForms = isUserTier ? needsUserFormsHtml(item, objectRef, Date.now(), cs) : "";
   // #1152: the triage control set. Section-derived items disable with
@@ -716,5 +726,5 @@ export function tierItemCard(
   const detail = `<details class="carddetail"><summary>Details &amp; history</summary><dl><dt>Source</dt><dd>${esc(item.source)} · ${esc(item.kind)}${item.state ? ` · state ${esc(item.state)}` : ""}</dd><dt>Since</dt><dd>${esc(fmtDate(item.since))}</dd><dt>Last seen</dt><dd>${esc(fmtDate(item.lastSeenAt))}</dd>${item.horizon ? `<dt>Horizon</dt><dd>${esc(item.horizon)}</dd>` : ""}<dt>Ref</dt><dd><code>${esc(objectRef)}</code>${item.ref ? ` · ${refLink}` : ""}</dd>${item.blockedBy?.length ? `<dt>Blocked by</dt><dd>${item.blockedBy.map((d) => esc(`${d.task} (${d.status}${d.workerLabel ? `, ${d.workerLabel}` : ""})`)).join("; ")}</dd>` : ""}${questionPayload}</dl>${actionHistoryHtml(act?.actions)}</details>`;
   const commentBox =
     act?.identities && act.commentOpts ? cardCommentHtml(objectRef, item.ref, act.comments, act.commentOpts) : "";
-  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef)}"><div class="attention-card-header"><span class="badge src">${esc(item.source)}</span> <span class="badge">${esc(item.kind)}</span>${isUserTier ? whyUserBadge(item) : ""}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""} <strong>${titleHtml}</strong>${cmt}${badges}</div><br><strong>${esc(whyLabel)}:</strong> ${esc(item.reason)}${question}${blocked}${action}${extBody}${ref}${controls}${detail}${commentBox}</div>`;
+  return `<div class="card${cs.acked ? " acked" : ""}" id="${cardDomId(objectRef)}"><div class="attention-card-header"><span class="badge src">${esc(item.source)}</span> <span class="badge">${esc(item.kind)}</span>${isUserTier ? whyUserBadge(item) : ""}${cs.acked ? ` <span class="badge acked">Acknowledged</span>` : ""} <strong>${titleHtml}</strong>${cmt}${badges}</div><br><strong>${esc(whyLabel)}:</strong> ${esc(item.reason)}${resurfacedHtml}${question}${blocked}${action}${extBody}${ref}${controls}${detail}${commentBox}</div>`;
 }

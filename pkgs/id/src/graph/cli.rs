@@ -6,11 +6,11 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-use id_cli::cli::graph::{GraphArgs, GraphCommand, ShareArgs};
+use id_cli::cli::graph::{GraphArgs, GraphCommand, Selection, ShareArgs};
 use id_core::json_unique::parse_json_without_duplicate_keys;
 use id_core::portable_graph::{MAX_HEADER, file, inventory, link, property};
 
-use super::{GraphStore, pack, plan, syntax};
+use super::{GraphStore, Objects, pack, peer, plan, syntax};
 
 fn input(source: impl Read) -> Result<Value> {
     let mut buf = Vec::new();
@@ -26,8 +26,31 @@ fn request(path: &Path) -> Result<Value> {
     input(File::open(path)?)
 }
 
-fn share(store: &GraphStore, args: ShareArgs) -> Result<Value> {
+fn select(store: &GraphStore, args: Selection) -> Result<(Objects, String)> {
     let mut roots = args.root;
+    if let Some(owner) = args.owner {
+        ensure!(
+            args.name.is_some() || args.prefix.is_some(),
+            "choose --name or --prefix for this owner"
+        );
+        ensure!(
+            roots.is_empty()
+                && args.pattern.is_none()
+                && !args.aliases
+                && !args.properties
+                && args.key.is_empty(),
+            "namespace sharing includes only signed heads and their dependencies"
+        );
+        let heads = store.names(
+            &owner,
+            args.name.as_deref(),
+            args.prefix.as_deref(),
+            args.since,
+            args.before,
+        )?;
+        ensure!(!heads.is_empty(), "no matching signed heads");
+        roots.extend(heads.into_iter().map(|b| b.id));
+    }
     if let Some(pattern) = args.pattern {
         let statement = syntax::parse(&pattern)?;
         let rows = store.query(&statement)?;
@@ -38,11 +61,16 @@ fn share(store: &GraphStore, args: ShareArgs) -> Result<Value> {
         }
         ensure!(!roots.is_empty(), "no paths matched, nothing to share");
     }
-    let mut objects = store.select(&roots, args.aliases, args.properties, &args.key)?;
+    let objects = store.select(&roots, args.aliases, args.properties, &args.key)?;
     let pin = pack::pin(&objects)?;
     if let Some(expected) = args.expect_pin {
         ensure!(pin == expected, "selection changed since preview");
     }
+    Ok((objects, pin))
+}
+
+fn share(store: &GraphStore, args: ShareArgs) -> Result<Value> {
+    let (mut objects, pin) = select(store, args.selection)?;
     if let Some(path) = args.requested {
         objects = pack::requested(&objects, &request(&path)?)?;
     }
@@ -71,6 +99,67 @@ pub fn run_eval(args: &GraphArgs) -> Result<()> {
     Ok(())
 }
 
+/// Dispatch identity and peer operations on ID's runtime. Ordinary commands
+/// keep the synchronous host interface and pure evaluation stays I/O free.
+pub async fn dispatch(args: GraphArgs) -> Result<()> {
+    use GraphCommand as Cmd;
+    if !matches!(
+        args.command,
+        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_)
+    ) {
+        return run(args);
+    }
+    let root = args
+        .store
+        .context("choose a private collection with id graph --store PATH")?;
+    let mut store = GraphStore::open(&root, args.inline)?;
+    let report = match args.command {
+        Cmd::Bind {
+            path,
+            target,
+            replace,
+        } => {
+            let key = id_store::store::load_or_create_keypair(id_core::KEY_FILE).await?;
+            let secret = zeroize::Zeroizing::new(key.to_bytes());
+            let signer = ed25519_dalek::SigningKey::from_bytes(&secret);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_secs();
+            serde_json::to_value(store.bind_name(
+                &signer,
+                &path,
+                &target,
+                &replace,
+                i64::try_from(now)?,
+            )?)?
+        }
+        Cmd::Offer(options) => {
+            let (objects, pin) = select(&store, options.selection)?;
+            let auth = peer::Access {
+                peer: options.peer,
+                group: options.group,
+                events: options.events,
+            };
+            peer::offer(
+                &store,
+                objects,
+                &pin,
+                &auth,
+                &options.ticket,
+                &options.transfer,
+            )
+            .await?
+        }
+        Cmd::Fetch(options) => {
+            let ticket = request(&options.ticket)?;
+            peer::fetch(&mut store, &ticket, &options).await?
+        }
+        _ => anyhow::bail!("unexpected graph operation"),
+    };
+    println!("{report}");
+    Ok(())
+}
+
 /// Run one native graph operation.
 pub fn run(args: GraphArgs) -> Result<()> {
     use GraphCommand as Cmd;
@@ -88,6 +177,20 @@ pub fn run(args: GraphArgs) -> Result<()> {
             ensure!(raw.is_object(), "expected a graph proposal");
             let ids = store.apply(&serde_json::from_value(raw)?)?;
             println!("{}", json!({"ids":ids}));
+        }
+        Cmd::Resolve { path, owner } => println!("{}", store.resolve(&path, &owner)?),
+        Cmd::Names(a) => println!(
+            "{}",
+            serde_json::to_value(store.names(
+                &a.owner,
+                a.name.as_deref(),
+                a.prefix.as_deref(),
+                a.since,
+                a.before
+            )?)?
+        ),
+        Cmd::Bind { .. } | Cmd::Offer(_) | Cmd::Fetch(_) => {
+            anyhow::bail!("use graph::dispatch for identity and peer commands")
         }
         Cmd::Snapshot => println!("{}", json!({"objects":store.snapshot()?})),
         Cmd::Show { id } => println!("{}", store.show(&id)?),

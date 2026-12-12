@@ -3,3 +3,5 @@ web/*.wasm*
 stdio/*-stdio
 
 realm/*.wasm*
+
+trail/*.wasm*

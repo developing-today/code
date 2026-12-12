@@ -81,6 +81,83 @@ function caverns(state) {
   return el;
 }
 
+// Read the same two memory strips as the workers. These are intentions,
+// since stock spent by an earlier worker can prevent a later job.
+const jobs = {
+  F:"farm", M:"mine", B:"dig", G:"heal", S:"spore", C:"copy", P:"repair",
+  J:"jump", H:"return", "?":"check food", O:"check ore", D:"check health",
+  V:"build works", N:"wait", ".":"take damage",
+};
+
+function advice(state,hall) {
+  const {day,mode} = state;
+  if ((day+1)%12===0) {
+    const damage = ((day+1)%48===0 ? 5 : 2) - (hall.works===3 ? 1 : 0);
+    return "Quake tonight! It costs "+damage+" health. G heals for 3 ore.";
+  }
+  if (hall.food < hall.crew) return "Low food. Each worker eats on even days. F farms food.";
+  if (hall.hp<=6) return "Low health. Try Keep. G spends 3 ore to heal up to 4.";
+  if (hall.ram!==hall.plan) return "Red cells need repair. A worker on P can restore them for 2 ore.";
+  if (mode==="Arena") return "Lead on points by day 48. Each floor earns 10.";
+  if (day===0) return "Your crew has a plan. Dig 3 floors to gain a worker.";
+  if (day===1) return "The crew eats tonight. Watch your food after the shift.";
+  if (hall.depth<3) return "Build spends 6 ore per floor. Reach 3 floors for a third worker.";
+  if (hall.works<3) {
+    const floor = [6,18,36][hall.works];
+    return hall.depth<floor ? "Reach floor "+floor+" to unlock a new project." : "Try Works with 10 food and 10 ore for an upgrade.";
+  }
+  return "All works complete. Keep digging or try Raid to outlast your rival.";
+}
+
+function coach(surface,state,hall,owned,send) {
+  const {day,auto,moss,iris,app_result:result} = state;
+  const rival = hall===moss ? iris : moss;
+  const name = hall===moss ? "Moss" : "Iris";
+  const box = node("div","ld-coach");
+  const copy = node("div","");
+  copy.id = "ld-advice";
+  box.append(copy);
+  function action(label,key) {
+    const button = node("button","ld-step",label);
+    button.type = "button";
+    button.setAttribute("aria-describedby",copy.id);
+    button.onclick = ()=>{
+      send(key);
+      // Each order replaces the board. Keep keyboard focus on the
+      // same action, without turning a repeated press into a reset.
+      const next = surface.querySelector(".ld-step");
+      if (key==="x" && next?.dataset.step==="x") next.focus({preventScroll:true});
+      else surface.focus({preventScroll:true});
+    };
+    button.dataset.step = key;
+    box.append(button);
+  }
+  if (result.outcome!=="in_progress") {
+    copy.textContent = result.outcome==="draw" ? "The halls tied." : result.outcome+" wins!";
+    if (owned) action("Play again","reset");
+    else copy.textContent += " Switch to a player seat to start again.";
+  } else if (!owned) {
+    const canJoin = !day && !auto && iris.owner==="0";
+    copy.textContent = canJoin ? "Join as Iris to challenge Moss." : "Watching the halls. Select your player seat to give orders.";
+    if (canJoin) action("Join","p");
+  } else if (auto) {
+    copy.textContent = "The crew is running to spring. Stop to change plans.";
+    action("Stop","c");
+  } else if (hall.ready) {
+    copy.textContent = name+" is ready. Switch to P"+rival.owner+" to order the next shift.";
+    action("Retract","c");
+  } else {
+    const ring = hall.ram+rival.ram;
+    const tasks = [hall.a,hall.b,hall.c].slice(0,hall.crew).map((pc,i)=>"ABC"[i]+" "+jobs[ring[pc]]);
+    copy.append(node("strong","",name+" · "+tasks.join(" · ")));
+    const hint = iris.owner==="0" || (day+1)%12===0 ? advice(state,hall)
+      : rival.ready ? "P"+rival.owner+" is ready. The shorter order wins." : "Both players must order a shift.";
+    copy.append(node("span","",hint));
+    action(iris.owner!=="0" ? "Order day" : day ? "Next day" : "First day","x");
+  }
+  return box;
+}
+
 export function drawLoom(surface,state,player,send) {
   const {moss,iris,day,year,season,mode,auto,wins,app_result:result} = state;
   const side = iris.owner === String(player) ? iris : moss;
@@ -99,12 +176,13 @@ export function drawLoom(surface,state,player,send) {
     const header = node("div","ld-top");
     header.append(node("b","",name+" · "+who),node("span","",hall.score+" pts"));
     const bar = node("div","ld-health");
+    bar.setAttribute("aria-hidden","true");
     bar.append(node("span","", "▰".repeat(Math.ceil(hall.hp/2))+"▱".repeat(10-Math.ceil(hall.hp/2))));
     box.append(header,bar,node("div","ld-hp",hall.hp+" HP · "+hall.depth+" floors"),
       node("div","ld-food",hall.food+" food · "+hall.ore+" ore"));
     readout.append(box);
   }
-  root.append(readout);
+  root.append(readout,coach(surface,state,side,owned,send));
   const active = side === moss ? "Moss" : "Iris";
   for (const [hall,other,name] of [[moss,iris,"Moss"],[iris,moss,"Iris"]]) {
     const row = node("div",hall===moss?"ld-left":"ld-right");
@@ -132,13 +210,12 @@ export function drawLoom(surface,state,player,send) {
   }
   const projects = ["Cellar at 6 floors","Mill at 18 floors","Pillars at 36 floors","All works complete"];
   const progress = projects[side.works];
-  const wake = done ? (result.outcome==="draw"?"Draw":result.outcome+" wins")+" · Reset to play again"
-    : auto ? "Running · Stop to edit"
-    : moss.ready || iris.ready ? "Waiting for "+(moss.ready?"Iris":"Moss")+" to order a turn"
-    : !owned ? "Spectating · "+(day===0 && !duel?"Join to play Iris":"Switch to your seat")
-    : side.ram[side.cursor] !== side.plan[side.cursor] ? "Slot "+side.cursor+" locked · Run P with 2 ore to repair"
-    : active+" "+side.cursor+" · "+guide[side.plan[side.cursor]];
-  root.append(node("div","ld-tip",wake));
+  if (!done && !auto && owned && !side.ready) {
+    const tip = side.ram[side.cursor] !== side.plan[side.cursor]
+      ? "Slot "+side.cursor+" locked · Run P with 2 ore to repair"
+      : active+" "+side.cursor+" · "+guide[side.plan[side.cursor]];
+    root.append(node("div","ld-tip",tip));
+  }
   const forecast = mode==="Arena" ? (48-day)+" days to scoring" : wins+" rivals outlasted";
   const harvest = side===moss ? state.harvest : state.iris_harvest;
   root.append(node("div","ld-next",forecast+" · Quake in "+(12-day%12)+" days · Harvest +"+harvest));
@@ -147,9 +224,19 @@ export function drawLoom(surface,state,player,send) {
 }
 
 export function loomGuide() {
+  // The controls are also usable in text mode and the offline edition.
+  for (const [key,goal] of [["b","Dig"],["f","Defend"],["h","Disrupt"],["g","Upgrade"]]) {
+    const button = document.querySelector('#keys [data-key="'+key+'"]');
+    if (button) {
+      button.setAttribute("aria-label",button.textContent);
+      button.setAttribute("aria-description",goal);
+      button.append(node("small","ld-role",goal));
+    }
+  }
   const panel = node("details","ld-manual");
   panel.append(node("summary","","Programming guide & victory conditions"),
-    node("p","","Keep Moss alive. Arena ends at day 48 or on collapse. Score 10 per floor, 2 per HP, 1 per food and ore. In a solo expedition each fallen rival is replaced. In a duel the last hall standing wins."),
+    node("p","","Build digs floors. Keep protects your health. Raid spoils rival instructions. Works improves your hall. Change plans between shifts, then choose Day to advance."),
+    node("p","","Keep your hall alive. Arena ends at day 48 or on collapse. Score 10 per floor, 2 per HP, 1 per food and ore. In a solo expedition each fallen rival is replaced. In a duel the last hall standing wins."),
     node("p","","Workers A and B start at slots 0 and 6. Worker C joins at slot 3 after three floors. Workers move one cell daily and can cross into rival code. Lowercase markers show visitors. Red cells differ from the plan."),
     node("p","","Tap a cell and use Op + or Op − to edit it. Build, Keep and Raid load full plans. Or send 12 instructions, such as FMFMBJMGFMPJ. Damaged slots stay locked. A patch recovers it."),
     node("p","","Works replaces one farm with V in the Build plan. Stock 10 food and 10 ore. A cellar at floor 6 doubles winter farm yield. A mill at 18 gives +1 ore per mine. Pillars at 36 absorb 1 quake damage."),

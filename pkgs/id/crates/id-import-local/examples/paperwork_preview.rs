@@ -3,7 +3,7 @@
 //! Labels are portable relative names for the report, separate from paths
 //! the operator chose to read. Use only trusted local input files.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
@@ -15,6 +15,7 @@ use id_import_local::{LocalTextCompanion, local_intake_manifest};
 
 const MAX_FILES: usize = 32;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
+const MAX_REPORT_BYTES: u64 = 1024 * 1024;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -82,6 +83,70 @@ fn export_confirmed(
     Ok(())
 }
 
+// Verify by reconstructing the canonical export from explicitly rebound
+// files. Report paths are labels only and are never used to open files.
+// Canonical comparison also refuses unknown fields, duplicates, reordered
+// entries and noncanonical labels even if a permissive JSON parser reads them.
+fn verify_export(report: PathBuf, mut args: impl Iterator<Item = OsString>) -> Result<usize, Box<dyn Error>> {
+    if !report.metadata()?.is_file() {
+        return Err(invalid("expected a named regular report file").into());
+    }
+    let mut bytes = Vec::new();
+    File::open(report)?.take(MAX_REPORT_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_REPORT_BYTES {
+        return Err(invalid("report must fit in 1 MiB").into());
+    }
+    let parsed: serde_json::Value = serde_json::from_slice(&bytes)?;
+    if parsed.get("format").and_then(serde_json::Value::as_str) != Some("id.paperwork-filed-metadata.v1") {
+        return Err(invalid("unsupported paperwork export format").into());
+    }
+    let rows = parsed.get("entries").and_then(serde_json::Value::as_array)
+        .ok_or_else(|| invalid("report entries must be an array"))?;
+    if rows.is_empty() || rows.len() > MAX_FILES {
+        return Err(invalid("report must contain 1 through 32 entries").into());
+    }
+    let mut mappings = BTreeMap::new();
+    while let Some(label) = args.next() {
+        if mappings.len() == MAX_FILES {
+            return Err(invalid("verify accepts at most 32 mappings").into());
+        }
+        let label = label.into_string().map_err(|_| invalid("labels must be UTF-8"))?;
+        let path = args.next().map(PathBuf::from).ok_or_else(|| invalid("each LABEL needs one PATH"))?;
+        if mappings.insert(label, path).is_some() {
+            return Err(invalid("duplicate mapping label").into());
+        }
+    }
+    if mappings.len() != rows.len() {
+        return Err(invalid("supply one explicit mapping for every report entry").into());
+    }
+    let mut book = LocalFilingBook::new([0; 16]);
+    let mut entries = Vec::with_capacity(rows.len());
+    for row in rows {
+        let label = row.get("path").and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("expected a report path label"))?;
+        let title = row.get("title").and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("expected a report title"))?;
+        let tag = row.get("tag").and_then(serde_json::Value::as_str)
+            .ok_or_else(|| invalid("expected a report tag"))?;
+        let filing = FilingLabel::new(title, tag).ok_or_else(|| invalid("invalid report metadata label"))?;
+        let path = mappings.remove(label).ok_or_else(|| invalid("a report label has no unique explicit mapping"))?;
+        let companion = read_companion(path)?;
+        let entry = local_intake_manifest(&[LocalTextCompanion {
+            relative_path: label,
+            bytes: &companion,
+        }])?.pop().ok_or_else(|| invalid("missing intake entry"))?;
+        book.confirm(&entry, filing).ok_or_else(|| invalid("filing revision limit reached"))?;
+        entries.push(entry);
+    }
+    let mut canonical = Vec::new();
+    book.write_selected_json(&entries, &mut canonical)?;
+    canonical.push(b'\n');
+    if canonical != bytes {
+        return Err(invalid("report is not a canonical export of the mapped companions").into());
+    }
+    Ok(entries.len())
+}
+
 // Use a trusted operator-selected directory. A same-directory hard link
 // publishes complete data without overwriting a competing destination.
 // A crash can leave a staging file; this does not promise parent-directory
@@ -119,6 +184,14 @@ fn publish_export(destination: &Path, bytes: &[u8]) -> io::Result<()> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut arguments = std::env::args_os().skip(1).peekable();
+    if arguments.peek().is_some_and(|arg| arg.as_os_str() == "--verify-export") {
+        arguments.next();
+        let report = arguments.next().map(PathBuf::from)
+            .ok_or_else(|| invalid("usage: paperwork_preview --verify-export REPORT LABEL PATH [...]"))?;
+        let count = verify_export(report, arguments)?;
+        println!("Verified {count} explicitly mapped paperwork companions.");
+        return Ok(());
+    }
     if arguments.peek().is_some_and(|arg| arg.as_os_str() == "--export-confirmed") {
         arguments.next();
         return export_confirmed(arguments, None);

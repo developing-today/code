@@ -216,3 +216,31 @@ test("oracle: private bookmarks follow publisher releases across devices, never 
   write(alice,{...save,id:"view",version:"",digest:null});
   assert.deepEqual(read(alice).library,[{id:"view",version:"",digest:null}]);
 });
+
+test("oracle: publisher follows are private and independent of aliases, versions and grants",t=>{
+  const {read,write,reopen} = setup(t);
+  const namespace = "g-studio";
+  write(admin,{op:"grant",namespace,member:bob.id});
+  const {id} = write(bob,upload(namespace));
+  const follow = {op:"follow",namespace,id,following:true,owner:alice.id};
+  write(alice,follow);
+  write(alice,follow);
+  write(admin,{op:"alias",alias:"Title",id:"tool"});
+  write(bob,upload(namespace,"Title",{version:"2"}));
+  assert.deepEqual(reopen().read(alice).following,[namespace]);
+  assert.deepEqual(read(alice).namespaces,[alice.id]);
+  assert.throws(()=>write(alice,upload(namespace)),{status:403});
+  for (const other of [bob,admin,{...alice,guest:true}]) {
+    assert.deepEqual(read(other).following,[]);
+    assert.throws(()=>write(other,follow),/account changed|Sign in/);
+  }
+  assert.throws(()=>write(alice,{...follow,namespace:bob.id}),{status:404});
+  assert.throws(()=>write(alice,{...follow,following:1}),{status:400});
+  write(admin,{op:"hide",id,hidden:true});
+  assert.deepEqual(read(alice).following,[]);
+  assert.throws(()=>write(alice,follow),{status:404});
+  const next = write(bob,upload(namespace,"Another"));
+  assert.deepEqual(read(alice).following,[namespace]);
+  write(alice,{...follow,id:next.id,following:false});
+  assert.deepEqual(reopen().read(alice).following,[]);
+});

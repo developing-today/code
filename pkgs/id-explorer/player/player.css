@@ -870,3 +870,40 @@ body:has(#game-dialog[open]) {overflow:hidden}
   [data-focus] .district .stock { margin-block: 1px 5px; }
   [data-focus] .district-legend { margin-top: 4px; }
 }
+
+/* Loomdeep's next shift and the four preset plans. */
+.ld-coach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  background: #152e35;
+  border: 1px solid #27555b;
+  border-radius: 8px;
+  font: 14px/1.35 system-ui, sans-serif;
+  color: #d8e6ec;
+}
+.ld-coach strong {
+  display: block;
+  color: #9af5d7;
+  margin-bottom: 2px;
+}
+.ld-coach .ld-step {
+  flex: none;
+  margin-left: auto;
+  min-height: 44px;
+  padding: 8px;
+  background: #80f1c6;
+  color: #0d2021;
+  font-weight: 700;
+}
+.ld-coach .ld-step:focus-visible { outline-color: #fff3c2; }
+.ld-role {
+  display: block;
+  color: #bed2ed;
+  font: 500 clamp(11px, 3vw, 13px)/1.2 system-ui, sans-serif;
+}
+@media (max-width: 330px) {
+  .ld-coach { flex-wrap: wrap; }
+  .ld-coach .ld-step { width: 100%; }
+}

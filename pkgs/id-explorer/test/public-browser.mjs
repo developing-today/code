@@ -38,6 +38,7 @@ const options = {
     modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
+    bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
     d1Databases: {GRAPH:"demo-test"},
@@ -138,6 +139,10 @@ async function exercise(page, mf) {
     const signIn = new URL(await loginLink.getAttribute("href"),origin);
     assert.equal(signIn.pathname,"/try/store/");
     await page.goto(signIn.href);
+    // The client library loads only on demand. A configured Worker must
+    // advertise the Google option without changing passkey sign-in.
+    await page.locator("#google").waitFor();
+    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
@@ -453,6 +458,39 @@ async function exercise(page, mf) {
     } finally {
       await chatTab.close();
     }
+    // Create a second resident credential last. Chromium's virtual
+    // authenticator automatically picks a credential, while the earlier
+    // chat checks need the original author on every returning sign-in.
+    // Oracle: two verified passkeys keep separate libraries and can be
+    // switched only after an explicit linking confirmation.
+    await page.goto(home+"?account=1");
+    await page.click("#link-id");
+    await page.click("#login");
+    await page.getByText("2 · Prove your other ID").waitFor();
+    await page.click("#register");
+    await page.locator("#confirm-link").waitFor();
+    assert.equal((await catalog()).actor.id,actor.id);
+    await page.click("#confirm-link");
+    await page.locator("#switch-1").waitFor();
+    assert.ok(await page.locator("#modal").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await Promise.all([page.waitForEvent("load"),page.click("#switch-1")]);
+    await signedIn(true);
+    const second=await catalog();
+    assert.notEqual(second.actor.id,actor.id);
+    assert.deepEqual(second.library,[]);
+    await page.click("#manage-ids");
+    await Promise.all([page.waitForEvent("load"),page.click("#switch-0")]);
+    await signedIn(true);
+    assert.deepEqual((await catalog()).library,restored.library);
+    await page.click("#manage-ids");
+    page.once("dialog",d=>d.accept());
+    await page.click("#unlink-1");
+    await page.locator("#unlink-1").waitFor({state:"detached"});
+    await page.locator("#link-id").waitFor();
+    assert.equal(await page.locator("#switch-1").count(),0);
+    await page.click("#close");
+    console.log("Verified passkey linking, separate libraries, switching and disconnect");
+
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {
