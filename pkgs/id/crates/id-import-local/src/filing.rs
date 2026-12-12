@@ -51,6 +51,14 @@ struct LabeledEntry {
     label: FilingLabel,
 }
 
+/// One caller-selected, currently filed revision, without source bytes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FiledMetadata<'a> {
+    pub relative_path: &'a str,
+    pub blake3_digest: [u8; 32],
+    pub label: &'a FilingLabel,
+}
+
 #[derive(Debug)]
 pub struct FilingReceipt {
     scope: [u8; 16],
@@ -109,6 +117,33 @@ impl LocalFilingBook {
         true
     }
 
+    /// Project only explicitly selected, currently filed revisions.
+    ///
+    /// Output is sorted by path and digest. Repeated selections, unfiled
+    /// revisions, and labels undone before this call do not create rows.
+    /// The caller is responsible for selecting authorized entries before
+    /// using this local projection; this does not write or share anything.
+    #[must_use]
+    pub fn project_selected<'a>(&'a self, selected: &[ManifestEntry]) -> Vec<FiledMetadata<'a>> {
+        let mut chosen = BTreeMap::new();
+        for entry in selected {
+            if let Some((key, row)) = self
+                .labels
+                .get_key_value(&(entry.relative_path.clone(), entry.blake3_digest))
+            {
+                chosen.insert(
+                    key,
+                    FiledMetadata {
+                        relative_path: &key.0,
+                        blake3_digest: key.1,
+                        label: &row.label,
+                    },
+                );
+            }
+        }
+        chosen.into_values().collect()
+    }
+
     #[must_use]
     pub fn label_for(&self, entry: &ManifestEntry) -> Option<&FilingLabel> {
         self.labels
@@ -163,5 +198,37 @@ mod tests {
         second.confirm(&selected, label.clone()).unwrap();
         assert!(!second.undo(&receipt));
         assert_eq!(second.label_for(&selected), Some(&label));
+    }
+
+    #[test]
+    fn projection_contains_only_explicit_current_revisions_once() {
+        let a = entry("a.txt", b"first");
+        let old_a = entry("a.txt", b"old");
+        let b = entry("b.txt", b"second");
+        let private = entry("private.txt", b"not selected");
+        let label = FilingLabel::new("Filed", "work").unwrap();
+        let mut book = LocalFilingBook::new([3; 16]);
+        book.confirm(&private, label.clone()).unwrap();
+        book.confirm(&a, label.clone()).unwrap();
+        let receipt = book.confirm(&b, label.clone()).unwrap();
+
+        let selected = [b.clone(), old_a, a.clone(), a.clone()];
+        let rows = book.project_selected(&selected);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (rows[0].relative_path, rows[0].blake3_digest),
+            ("a.txt", a.blake3_digest)
+        );
+        assert_eq!(
+            (rows[1].relative_path, rows[1].blake3_digest),
+            ("b.txt", b.blake3_digest)
+        );
+        assert_eq!(rows[0].label, &label);
+        assert!(book.project_selected(&[]).is_empty());
+
+        assert!(book.undo(&receipt));
+        let after_undo = book.project_selected(&selected);
+        assert_eq!(after_undo.len(), 1);
+        assert_eq!(after_undo[0].relative_path, "a.txt");
     }
 }
