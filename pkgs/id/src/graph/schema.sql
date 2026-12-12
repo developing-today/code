@@ -18,3 +18,9 @@ CREATE INDEX IF NOT EXISTS graph_subject ON objects(
 CREATE INDEX IF NOT EXISTS graph_hash ON objects(
     json_extract(CAST(descriptor AS TEXT), '$.hash'))
     WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file';
+
+-- Name lookups start from owner/path, independently of the target subject.
+CREATE INDEX IF NOT EXISTS graph_name_key ON objects(
+    json_extract(CAST(descriptor AS TEXT), '$.key'), id)
+    WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
+      AND json_extract(CAST(descriptor AS TEXT), '$.key') GLOB 'id.name.v1.*';
