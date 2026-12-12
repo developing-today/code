@@ -84,6 +84,15 @@ def _require_bool(value, name):
         raise ValueError(name + " must be a boolean")
 
 
+def _require_path(value, name):
+    if not isinstance(value, (str, os.PathLike)):
+        raise ValueError(name + " must be a path")
+    text = os.fspath(value)
+    if not isinstance(text, str) or not text or "\0" in text:
+        raise ValueError(name + " must be a non-empty path")
+    return Path(text)
+
+
 def validate(obj):
     if not isinstance(obj, dict):
         raise ValueError("expected a descriptor")
@@ -144,6 +153,8 @@ def inventory(objects):
 
 
 def copy_exact(src, dst, size):
+    if type(size) is not int or size < 0:
+        raise ValueError("bad size")
     hasher = blake3()
     while size:
         block = src.read(min(size, CHUNK))
@@ -158,15 +169,16 @@ def copy_exact(src, dst, size):
 
 class Collection:
     def __init__(self, root, inline=4096):
-        if not 0 <= inline <= MAX_INLINE:
+        if type(inline) is not int or not 0 <= inline <= MAX_INLINE:
             raise ValueError("inline threshold must be 0..1048576 bytes")
+        root = _require_path(root, "root")
         self.inline = inline
         # parents=True applies the requested mode only to the last component.
         # SQLite holds annotation text and inline bytes in the collection root.
-        Path(root).mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.bucket = Path(root) / "blobs"
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.bucket = root / "blobs"
         self.bucket.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.db = sqlite3.connect(Path(root) / "graph.sqlite3")
+        self.db = sqlite3.connect(root / "graph.sqlite3")
         # Expression indexes backfill on first open, including legacy databases.
         # SQLite maintains them transactionally even for older writers. Cast the
         # stored UTF-8 BLOB explicitly rather than relying on JSON BLOB coercion.
@@ -246,8 +258,9 @@ class Collection:
             return self.insert(obj)
 
     def stage(self, stream, size, tmp, expected=None):
-        if not 0 <= size <= MAX_PAYLOAD:
+        if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
             raise ValueError("payload too large")
+        tmp = _require_path(tmp, "tmp")
         with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
             key = copy_exact(stream, out, size)
         if expected is not None and key != expected:
