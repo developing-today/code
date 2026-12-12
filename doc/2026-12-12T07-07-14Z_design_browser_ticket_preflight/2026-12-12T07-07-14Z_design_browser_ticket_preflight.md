@@ -22,3 +22,9 @@ The first PR adds a deterministic, pure capability summary and tests its exact s
 ## Change log
 
 - 2026-12-12: Initial preflight contract and first-slice scope for #22017.
+
+---
+
+## 2026-12-12T07-42-00Z Update: Pure capability model landed in the PR branch
+
+The first slice now returns a frozen status object with exact native and browser transport disclosures, an explicit `unmeasured` performance state, and `mayConnect: false`. The Vitest oracle asserts every field. It is intentionally not rendered or connected to the world page; presentation and browser transport remain follow-up slices.
