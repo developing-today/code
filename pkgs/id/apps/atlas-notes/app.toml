@@ -9,7 +9,7 @@ kind = "local-service"
 source = "serve.py"
 
 [interfaces.cli]
-commands = ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "export", "cite", "resolve"]
+commands = ["reader", "publish", "grant", "revoke", "search", "inspect", "open", "export", "cite", "resolve", "card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"]
 
 [interfaces.web]
 mode = "direct"
@@ -17,4 +17,4 @@ route = "/atlas-notes"
 assets = ["web/index.html", "web/ui.js"]
 
 [resources]
-files = ["notebook.json", "basic_html.py", "citation.py", "provider.py", "stdio/main.py"]
+files = ["notebook.json", "basic_html.py", "citation.py", "study_transfer.py", "provider.py", "stdio/main.py"]

@@ -65,6 +65,30 @@
       <p id="passage-info" tabindex="-1"></p>
       <pre id="passage"></pre>
     </section>
+    <section id="study" aria-labelledby="study-title" hidden>
+      <h2 id="study-title">Study Cards</h2>
+      <p>Save the question and a reference in this local notebook. Anyone using this demo can select either reader. A reference needs current access to reveal its answer.</p>
+      <form id="study-form" autocomplete="off">
+        <label>Question (up to 256 UTF-8 bytes) <input id="question" required></label>
+        <button>Preview card from citation</button>
+      </form>
+      <form id="study-open" autocomplete="off">
+        <label>Handoff ID from the terminal <input id="handoff" required maxlength="32" autocapitalize="none"></label>
+        <button>Review handoff</button>
+      </form>
+      <section id="study-review" hidden>
+        <h3>Review before saving</h3>
+        <pre id="review-text"></pre>
+        <button type="button" id="confirm-card">Save reference only</button>
+        <button type="button" id="cancel-card">Cancel preview</button>
+      </section>
+      <button type="button" id="show-cards">List my cards</button>
+      <button type="button" id="save-deck">Download reference deck</button>
+      <ol id="card-list"></ol>
+      <p id="study-status" aria-live="polite"></p>
+      <pre id="answer"></pre>
+      <button type="button" id="hide-answer" hidden>Hide answer</button>
+    </section>
     <p><a href="/atlas-notes/basic">Search using basic HTML</a></p>
   </main>
 </body>

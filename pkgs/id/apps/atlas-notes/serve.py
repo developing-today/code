@@ -23,6 +23,7 @@ APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))
 import basic_html
 import citation
+from study_transfer import Study
 from provider import SessionAtlas, running_atlas
 
 
@@ -62,6 +63,7 @@ class Notebook:
         self.binary = binary
         self.policy_path = policy_path
         self.local = local
+        self.study = Study(state_path) if local else None
         self.authority = SessionAuthority(access_binary, state_path, local) if access_binary else None
         if local:
             self.book = {"generation": "local-v1", "documents": [], "reader": None}
@@ -98,6 +100,7 @@ class Notebook:
                 "op": "write", "token": session_token, "source": source, "text": text,
             })
             self.receipts.clear()
+            self.study.invalidate(source)
         else:
             if source is not None or text is not None:
                 raise ValueError("local notebook required")
@@ -119,6 +122,8 @@ class Notebook:
             raise ValueError("the fixture app has no live grants")
         result = self.authority.call({"op": "revoke", "token": session_token})
         if result["revoked"]:
+            if self.study:
+                self.study.invalidate()
             # The demo authority's epoch counts live grants. A subsequent
             # regrant can restore the same scope, but never an old receipt.
             self.receipts.clear()
@@ -356,12 +361,12 @@ class Handler(BaseHTTPRequestHandler):
         base = "/api" + self.server.route
         if self.path not in {
             base + "/session", base + "/publish", base + "/grant", base + "/revoke",
-            base + "/search", base + "/open", base + "/export", base + "/cite", base + "/resolve",
+            base + "/search", base + "/open", base + "/export", base + "/cite", base + "/resolve", base + "/study",
         }:
             return self.reply(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = 8192 if self.path.endswith(("/cite", "/resolve")) else 4096
+            limit = 12288 if self.path.endswith("/study") else 8192 if self.path.endswith(("/cite", "/resolve")) else 4096
             if not 0 < length <= limit:
                 return self.reply(413, {})
             payload = json.loads(self.rfile.read(length))
@@ -376,6 +381,11 @@ class Handler(BaseHTTPRequestHandler):
                     "session": self.server.notebook.create_session(payload["account"]),
                     "local_notebook": self.server.notebook.local,
                 }
+            elif self.path.endswith("/study"):
+                notebook = self.server.notebook
+                if not notebook.study or not isinstance(payload, dict):
+                    return self.reply(400, {})
+                result = notebook.study.handle(payload, notebook)
             elif self.path.endswith("/publish"):
                 fields = {"session", "source", "text"} if self.server.notebook.local else {"session"}
                 if (
@@ -439,7 +449,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         except (ValueError, RecursionError):
             return self.reply(400, {"error": "Invalid request or policy."})
-        except (OSError, KeyError, TypeError, subprocess.SubprocessError):
+        except (OSError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError):
             return self.reply(503, {"error": "Provider or policy unavailable."})
         self.reply(200, result)
 

@@ -89,7 +89,10 @@ def terminal(port, app):
     account = "reader-a"
     initial = request(port, app_id, "session", {"account": account})
     session = initial["session"]
+    last_quote = None
     if initial.get("local_notebook"):
+        print("Study Cards: after cite or resolve, use card QUESTION | review ID | confirm ID | cancel ID")
+        print("cards | reveal ID | forget ID | deck NEW_FILE | copy-answer ID NEW_FILE (includes answer text)")
         print("Local notebook with selectable demo accounts. Use non-sensitive notes.")
         print("Publish a replacement with: publish a TEXT or publish b TEXT")
     print("ID session: Reader A")
@@ -107,6 +110,8 @@ def terminal(port, app):
         if command == "quit":
             return
         try:
+            if command in ("reader", "search", "publish", "grant", "revoke", "resolve", "cite"):
+                last_quote = None
             if command == "reader" and argument in ("a", "b"):
                 account = "reader-" + argument
                 session = request(port, app_id, "session", {"account": account})["session"]
@@ -131,7 +136,10 @@ def terminal(port, app):
                     )
             elif command == "publish":
                 fields = {"session": session}
-                if initial.get("local_notebook"):
+                last_quote = None
+    if initial.get("local_notebook"):
+        print("Study Cards: after cite or resolve, use card QUESTION | review ID | confirm ID | cancel ID")
+        print("cards | reveal ID | forget ID | deck NEW_FILE | copy-answer ID NEW_FILE (includes answer text)")
                     slot, _, text = argument.partition(" ")
                     if slot not in ("a", "b") or not text.strip():
                         print("Use publish a TEXT or publish b TEXT")
@@ -161,9 +169,57 @@ def terminal(port, app):
                     print("No matches.")
                 hits, token = response["hits"], result["token"]
             elif command == "resolve" and argument:
-                show_quote(request(port, app_id, "resolve", {
+                match = request(port, app_id, "resolve", {
                     "session": session, "citation": json.loads(argument),
-                }))
+                })
+                last_quote = match.get("citation")
+                show_quote(match)
+            elif command in ("card", "review", "confirm", "cancel", "cards", "reveal", "deck", "copy-answer", "forget"):
+                op = {"card": "preview", "cards": "deck", "copy-answer": "copy"}.get(command, command)
+                fields = {"session": session, "op": op}
+                if command == "card":
+                    if not last_quote:
+                        raise ValueError("Cite or resolve a passage first.")
+                    fields.update(citation=last_quote, question=argument)
+                elif command == "copy-answer":
+                    key, _, filename = argument.partition(" ")
+                    fields.update(id=key)
+                elif command == "deck":
+                    filename = argument
+                elif command != "cards":
+                    fields.update(id=argument)
+                if command in ("deck", "copy-answer") and not filename.strip():
+                    raise ValueError("Choose a new filename.")
+                result = request(port, app_id, "study", fields)
+                kind = result.get("kind")
+                if kind == "preview":
+                    print(f"Review Study Cards · {source_label(result['source'])} · {result['expires_in']} seconds left")
+                    print(display(result["question"]))
+                    print("Selection: " + json.dumps(result["selector"], ensure_ascii=True))
+                    print("Reference only. The question and source digests are saved. No answer text.")
+                    print("Handoff ID: " + result["id"])
+                elif kind == "saved":
+                    print("Saved card: " + result["id"])
+                elif kind == "revealed":
+                    print("Answer: " + display(result["text"]))
+                elif kind == "forgotten":
+                    print("Removed reference. Exports are unchanged.")
+                elif kind == "cancelled":
+                    print("Cancelled.")
+                elif kind == "full":
+                    print("Study limit reached. Cancel a preview or remove a saved reference.")
+                elif kind == "answer_in_question":
+                    print("Keep the selected answer out of the question.")
+                elif result.get("v") == 2:
+                    if command == "cards":
+                        print("Study Cards:", len(result["cards"]))
+                        for card in result["cards"]:
+                            print(card["id"], display(card["front"]))
+                    else:
+                        save_export(filename, (json.dumps(result, ensure_ascii=False) + "\n").encode())
+                        print("Exported a plaintext answer." if command == "copy-answer" else "Exported reference deck.")
+                else:
+                    print("Card or source unavailable.")
             elif command in ("inspect", "open", "export", "cite"):
                 if command == "cite":
                     argument, _, passage = argument.partition(" ")
@@ -185,9 +241,11 @@ def terminal(port, app):
                     if not isinstance(selector, dict):
                         raise ValueError("expected a quote or selector object")
                     selector.setdefault("type", "TextQuoteSelector")
-                    show_quote(request(port, app_id, "cite", {
+                    match = request(port, app_id, "cite", {
                         "session": session, "token": token, "index": index, "selector": selector,
-                    }))
+                    })
+                    last_quote = match.get("citation")
+                    show_quote(match)
                     continue
                 if command == "inspect":
                     explain(hit)

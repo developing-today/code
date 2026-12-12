@@ -31,6 +31,7 @@ cleanup() {
 }
 trap cleanup EXIT
 python3 "$app_dir/verify_citation.py"
+python3 "$app_dir/verify_study.py"
 python3 "$app_dir/verify_shelf.py"
 (cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-core --bin id-atlas-notes)
 (cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-directory --bin id-atlas-notes-access)
