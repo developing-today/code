@@ -299,8 +299,14 @@ while IFS='|' read -r dir inputs companions hint; do
       companion_diff="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
         -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
         git -C "$repo" diff --no-renames "$base" "$head" -- "$dir/$companion" 2>/dev/null)" || companion_diff=""
+      # Only an ADDED, non-comment hash-bearing line is a refresh
+      # (#24043): a removed hash line is a deleted pin, and a hash
+      # spelled in a comment leaves the real pin untouched — both
+      # certified as refreshes when '^[+-]' lines were grepped raw.
       if printf '%s\n' "$companion_diff" |
-        grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' |
+        grep -E '^\+' | grep -vE '^\+\+\+' |
+        sed -E 's/^\+[[:space:]]*//; s/[[:space:]]#.*$//; s#(^|[[:space:]])//.*$#\1#' |
+        grep -vE '^(#|//)' |
         grep -qE '[A-Za-z]*[Hh]ash[[:space:]]*[:=]|integrity[[:space:]]*[:=]|sha256-[A-Za-z0-9+/=]{20,}'; then
         companion_hit="$dir/$companion"
         break
