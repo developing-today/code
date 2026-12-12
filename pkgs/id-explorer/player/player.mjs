@@ -1,6 +1,7 @@
 // Only entries in the build-time catalog can be loaded. The module path, host
 // services, navigation targets and player IDs are all chosen by this host.
 import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
+import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { renderBorough } from "./borough.mjs";
@@ -115,6 +116,14 @@ function controls(kind) {
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
   if (id !== "chip8") $("hint").textContent = pad?.hint || note;
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
+  if (id === "loomdeep") {
+    $("command").placeholder = "FMFMBJMGFMPJ";
+    $("command").pattern = "[FfMmBbGgSsPpCcJjHh?NnOoVvDd]{12}";
+    $("command").title = "Enter exactly 12 instructions from F M B G S P C J H ? N O V D";
+    $("command").spellcheck = false;
+    $("command").setAttribute("aria-label","12 instruction program");
+    $("line").after(loomGuide());
+  }
   $("controls").hidden = false;
 }
 
@@ -140,7 +149,9 @@ function input(text) {
     join();
     if (game) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
-        ? text : gameKey(text);
+        ? text : id === "loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(text)
+          ? text.toUpperCase() : id === "loomdeep" && /^slot (?:[0-9]|1[01])$/.test(text)
+            ? text : gameKey(text);
       if (key) app.update(player,key);
     } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
@@ -167,6 +178,7 @@ function tick(ms) {
 }
 function syncClocks() {
   intervals = [...new Set(parseTickIntervals(app.wants()))].slice(0,8);
+  if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? "Resume" : "Pause";
   const wanted = paused || document.hidden ? [] : intervals;
@@ -347,12 +359,13 @@ function paint(preserve = false) {
     surface.style.setProperty("--columns",String(columns));
     if (game) {
       const pre = surface.querySelector(".plain-pre");
-      const availableArt = drawTiles(pre,id,illustrated);
+      const availableArt = id === "loomdeep" || drawTiles(pre,id,illustrated);
+      if (id === "loomdeep" && illustrated) drawLoom(surface,app.records(),player,input);
       $("graphics").hidden = !availableArt;
       if (!availableArt || !illustrated) highlightBoard(surface,id);
       // Actual monospace advances vary by OS, fallback font and zoom.
       // Fit the unwrapped grid to the content box, including on resize.
-      if (pre) {
+      if (pre?.isConnected) {
         const available = pre.parentElement.clientWidth - 2;
         const width = Math.max(pre.getBoundingClientRect().width,pre.scrollWidth);
         if (width > available && available > 0) {

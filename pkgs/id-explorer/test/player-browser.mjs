@@ -118,6 +118,42 @@ async function exercise() {
     assert.notEqual(await text(),origin,id+" tap");
     assert.equal(await page.evaluate(()=>document.activeElement.id),"surface");
   }
+  await open("loomdeep");
+  const loomPixels = await page.locator(".ld-cave").evaluate(el=>{
+    const ctx = el.getContext("2d");
+    return new Set(new Uint32Array(ctx.getImageData(0,0,el.width,el.height).data.buffer)).size;
+  });
+  assert.ok(loomPixels > 5);
+  const original = await records();
+  await page.tap("#graphics");
+  assert.ok((await page.textContent("#surface")).includes(original.moss.plan));
+  assert.deepEqual(await records(),original);
+  await page.tap("#graphics");
+  assert.ok(await page.locator("#surface").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  // Oracle: a phone can install a whole program, pick a slot, play
+  // both seats and restore the pending shorter-of-two-orders decision.
+  for (const invalid of ["F","R","MMFFGJMMFFGJF","MMFFGJMMFFG!"]) {
+    await command(invalid);
+    assert.equal(await page.locator("#command").evaluate(input=>input.validity.valid),false);
+    assert.deepEqual(await records(),original);
+  }
+  await command("mmffgjmmffgj");
+  assert.equal((await records()).moss.plan,"MMFFGJMMFFGJ");
+  await page.locator("button.ld-cell").nth(9).tap();
+  assert.equal((await records()).moss.cursor,9);
+  await page.selectOption("#seat","2");
+  await page.tap('#keys [data-key=p]');
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).iris.ready,12);
+  await page.tap("#save");
+  await page.selectOption("#seat","1");
+  await page.tap('#keys [data-key=x]');
+  assert.equal((await records()).day,1);
+  await page.tap("#resume");
+  assert.equal((await records()).iris.ready,12);
+  await page.tap('#keys [data-key=z]');
+  assert.equal((await records()).day,12);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   await open("delta-works");
   const map = async()=>page.locator(".midway-scene").evaluate(el=>el.toDataURL());
   const initialMap = await map();

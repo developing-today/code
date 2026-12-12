@@ -14,6 +14,7 @@ const bends = Array.from({length:32}, (_, i) =>
 ).join("");
 import { midway } from "../web/midway.mjs";
 const routes = [
+  ["loomdeep", "tfzzzz", "draw", {day:48}],
   ["night-ferryman", "xxwwwwwwdddddxssssssaaa.xxwwawwwwddddxss.ssssaaaaaaxwwwwwwdddx".replace(/[a-z]/g,(letter)=>letter+"."), "rescued", {ticks:62, rescued:5, trips:1}],
   ["dockyard-dash", "wx"+".".repeat(17), "A", {ticks:17, a:14, b:13, a_hits:4, b_hits:4}],
   ["glass-orchard", "xzdxzsxzdxzsxzdxz", "B", {plays:12, amber_score:2, blue_score:18}],
