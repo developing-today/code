@@ -78,13 +78,19 @@ async function signIn(mf) {
   return { actor: "u-" + id, cookie: session.headers.get("set-cookie").split(";")[0] };
 }
 
-async function verify(mf) {
-  const url = origin + "/try/realms/api?world=8";
+async function verify(mf, world, limit) {
+  const url = origin + "/try/realms/api?world=" + world;
   const order = (cookie, command = "join", version = 0, extra = {}, from = origin) =>
     mf.dispatchFetch(url, {method: "POST", headers: {origin: from, cookie, "content-type":"application/json"},
       body: JSON.stringify({command, version, ...extra})});
   const read = async (target, cookie) => (await ok(mf.dispatchFetch(target, {headers: cookie ? {cookie} : {}}))).json();
   const first = await signIn(mf);
+  const check = (cookie, tag) => mf.dispatchFetch(url, {headers: {cookie, "if-none-match": tag}});
+  const guest = await ok(mf.dispatchFetch(url));
+  const oldTag = guest.headers.get("etag");
+  assert.ok(oldTag);
+  assert.equal((await check("", oldTag)).status, 304);
+  assert.equal((await check(first.cookie, oldTag)).status, 200);
   assert.equal((await order("")).status, 401);
   assert.equal((await order(first.cookie, "day")).status, 400);
   assert.equal((await order(first.cookie, "join", 0, {me: 3})).status, 400);
@@ -92,29 +98,35 @@ async function verify(mf) {
   assert.equal((await mf.dispatchFetch(url + "0")).status, 400);
   assert.equal((await read(url)).sites.length, 0);
   const users = [first];
-  while (users.length < 128) users.push(...await Promise.all(
-    Array.from({length: Math.min(8,128-users.length)}, () => signIn(mf))));
+  while (users.length < limit) users.push(...await Promise.all(
+    Array.from({length: Math.min(8,limit-users.length)}, () => signIn(mf))));
   const join = async user => (await ok(order(user.cookie))).json();
   const seats = [];
-  for (let i = 0; i < 128; i += 32) {
+  for (let i = 0; i < limit; i += 32) {
     seats.push(...(await Promise.all(users.slice(i, i + 32).map(join))).map(s => s.me));
   }
-  assert.equal(new Set(seats).size, 128);
+  assert.equal(new Set(seats).size, limit);
   assert.equal((await join(first)).me, seats[0]);
   assert.equal((await order((await signIn(mf)).cookie)).status, 409);
   const races = await Promise.all(["go 1 2","go 3 4"].map(k => order(first.cookie, k, seats[0])));
   assert.deepEqual(races.map(r=>r.status).sort(), [200,409]);
   const moves = await Promise.all(users.slice(1).map(async (u,i) =>
     (await ok(order(u.cookie, "go " + (i+1) + " 43", seats[i+1]))).json()));
-  assert.ok(moves.every((v,i) => v.me === seats[i+1] && v.version === seats[i+1] + 128));
+  assert.ok(moves.every((v,i) => v.me === seats[i+1] && v.version === seats[i+1] + limit));
   const publicView = await read(url);
   assert.equal(publicView.me, 0);
   assert.equal(publicView.signedIn, false);
-  assert.equal(publicView.sites.length, 128);
+  assert.equal(publicView.sites.length, limit);
   assert.ok(!JSON.stringify(publicView).includes(first.actor));
-  assert.equal((await read(url.replace("8", "9"), first.cookie)).me, 0);
+  assert.equal((await read(origin + "/try/realms/api?world=9", first.cookie)).me, 0);
   assert.equal((await read(url, first.cookie)).me, seats[0]);
-  console.log("REALM WORKER verified 128 signed-in owners, concurrent join and orders, isolated worlds");
+  assert.equal(publicView.capacity, limit);
+  assert.equal((await check("", oldTag)).status, 200);
+  const tag = (await ok(mf.dispatchFetch(url, {headers: {cookie: first.cookie}}))).headers.get("etag");
+  assert.ok(tag && !tag.includes(first.actor));
+  assert.equal((await check(first.cookie, tag)).status, 304);
+  assert.equal((await check(users[1].cookie, tag)).status, 200);
+  console.log("REALM WORKER verified concurrent joins, orders, isolated worlds and private refreshes", {world, owners: limit});
 }
 
 // Oracle: a new guest reaches the first fork in three days without a
@@ -264,11 +276,41 @@ async function exercise(page, mf) {
     await page.click("#in");
     await page.selectOption("#site","120");
     await page.click("#locate");
+    await page.selectOption("#world", "17");
+    await page.waitForFunction(() => document.querySelector("#site")?.options.length === 256);
+    await fits();
+    assert.equal(await page.textContent("#count"), "256/256");
+    assert.equal(await page.isDisabled("#join"), true);
+    await page.selectOption("#site", "256");
+    await page.click("#locate");
+    const idle = page.waitForResponse(r => r.url().endsWith("/api?world=17"));
+    await page.click("#refresh");
+    assert.equal((await idle).status(), 304);
+    assert.equal(await page.inputValue("#site"), "256");
+    await page.selectOption("#world", "20");
+    await page.getByText("Claim a hall", {exact:true}).waitFor();
+    await page.click("#join");
+    await page.locator("#orders").waitFor();
+    const neighbor = await signIn(mf);
+    await ok(mf.dispatchFetch(origin + "/try/realms/api?world=20", {
+      method: "POST", headers: {origin, cookie: neighbor.cookie, "content-type":"application/json"},
+      body: JSON.stringify({command:"join", version:0}),
+    }));
+    await page.click("#refresh");
+    await page.click("#nearest");
+    assert.equal(await page.inputValue("#site"), "2");
+    assert.equal(await page.inputValue("#link"), "2");
+    await fits();
+    await page.click("#setLink");
+    await page.getByText("Link updated.", {exact:true}).waitFor();
+    await page.reload();
+    await ready();
+    assert.equal(await page.inputValue("#link"), "2");
     await page.click("#guide");
     await page.locator("#manual[open]").waitFor();
     await page.keyboard.press("Escape");
     assert.deepEqual(errors, []);
-    console.log("REALM MOBILE verified passkey, orders, reload, 128-hall atlas and guide");
+    console.log("REALM MOBILE verified passkey, orders, reload, both atlas sizes, 304 refresh, nearest link and guide");
   } catch (e) {
     console.error(errors, await page.locator("#notice,#form-error,#clock,#count").allTextContents());
     throw e;
@@ -282,7 +324,8 @@ try {
   // Real HTTPS requests preserve File bodies and Set-Cookie processing.
   // Trust the local Miniflare certificate only in this disposable context.
   const {port} = await mf.ready;
-  await verify(mf);
+  await verify(mf, 8, 128);
+  await verify(mf, 17, 256);
   browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN,
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],

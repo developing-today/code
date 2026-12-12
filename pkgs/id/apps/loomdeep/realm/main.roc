@@ -17,14 +17,19 @@ Bid : { id : U64, rank : U64 }
 program = { init, update, view, layout, records, wants, snapshot, restore }
 
 init : U64 -> Model
-init = |seed| { world: if seed >= 1 and seed <= 16 { seed } else { 1 }, day: 0, sites: [] }
+init = |seed| { world: if seed >= 1 and seed <= 20 { seed } else { 1 }, day: 0, sites: [] }
 
-# Four neighbouring founders per valley, with 32 valleys across the map.
+# Worlds 1–16 keep their original seat count, version stride and geography.
+capacity : U64 -> U64
+capacity = |world| if world > 16 { 256 } else { 128 }
+
+# Four founders per valley. Frontier worlds have eight rows instead of four.
 found : U64, U64 -> Site
 found = |world, id| {
     valley = (id - 1) / 4
     x = ((valley % 8) * 512 + world * 173 + ((id - 1) % 2) * 80) % 4096
-    y = ((valley / 8) * 1024 + world * 263 + ((id - 1) % 4 / 2) * 80) % 4096
+    spacing = if world > 16 { 512 } else { 1024 }
+    y = ((valley / 8) * spacing + world * 263 + ((id - 1) % 4 / 2) * 80) % 4096
     {
         hall: (Game.rules.assign)((Game.rules.start)(Game.rules.builder), id),
         x: x, y: y, tx: x, ty: y, link: 0, falls: 0, aid: 0, next_aid: 0,
@@ -202,7 +207,7 @@ update = |m, pid, key| {
     n = List.len(m.sites)
     if pid == 0 {
         if key == "day" and n > 0 and m.day < 1000000000000 { tick(m) } else { m }
-    } else if pid == n + 1 and n < 128 and key == "join" {
+    } else if pid == n + 1 and n < capacity(m.world) and key == "join" {
         { ..m, sites: List.append(m.sites, found(m.world, pid)) }
     } else if pid <= n and List.len(Str.to_utf8(key)) <= 32 {
         order(m, get(m.sites, pid), key)
@@ -243,11 +248,12 @@ sane = |s, id, n, day|
     and s.aid <= s.next_aid and (Game.rules.sane)(s.hall, day)
 
 restore : Str -> Model
-restore = |raw| if List.len(Str.to_utf8(raw)) > 32768 { init(1) } else {
+restore = |raw| if List.len(Str.to_utf8(raw)) > 65536 { init(1) } else {
     f = Str.split_on(raw, "|")
     world = (Game.rules.num)(f, 1)
     day = (Game.rules.num)(f, 2)
-    if List.len(f) > 131 or day > 1000000000000 or world < 1 or world > 16 { init(1) }
+    if world < 1 or world > 20 or day > 1000000000000
+        or List.len(f) > capacity(world) + 3 or List.len(Str.to_utf8(raw)) > capacity(world) * 256 { init(1) }
     else {
         sites = List.map(List.drop_first(f, 3), decode)
         n = List.len(sites)
@@ -312,4 +318,6 @@ expect {
     donor.aid == 1 and target.hall.food == get(stock.sites, 2).hall.food + 5
     and donor.hall.ore + 5 == get(stock.sites, 1).hall.ore and update(paid, 1, "aid 2") == paid
 }
+expect capacity(16) == 128 and capacity(17) == 256 and init(21) == init(1)
+expect found(17, 1).y != found(17, 129).y and near(found(20, 255), found(20, 256))
 expect restore("bad") == init(1)
