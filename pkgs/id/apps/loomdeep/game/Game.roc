@@ -576,7 +576,7 @@ expect {
 
 # Project gates and benefits. The same stock pays exactly once per tier.
 expect {
-    initial = start(architect)
+    initial = assign(start(architect), 11)
     rich = { ..initial, food: 40, ore: 40, depth: 6 }
     cellar = invest(rich)
     mill = invest({ ..cellar, depth: 18 })
