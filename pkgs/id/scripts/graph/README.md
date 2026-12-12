@@ -219,6 +219,65 @@ This mode supports up to 1,024 distinct texts and 8 MiB combined per collection 
 
 Check a local installation with `python3 verify_local_model.py "$HELPER" "$MODEL_DIR" "$ORT_LIB"`. It compares document bits and query direction against the Atlas Gate A fixtures in this checkout, then asks a second query using the cached document. It performs no downloads.
 
+## Full Cypher queries with Neo4j
+
+For multi-hop Cypher, create an offline projection for a dedicated Neo4j database.
+The CLI writes a new private directory. It never connects to a server.
+
+```sh
+python3 graph.py --store laptop cypher bundle
+```
+
+`objects.json` contains all descriptors, labels, source hints, annotations and typed
+properties. File bytes, embedding vectors and cache placement are excluded. Treat the
+bundle as private. The JSON limit is 32 MiB. Hash checks cannot authenticate a sender.
+
+Choose a **new database** or a dedicated existing projection that only receives these
+imports. Keep a single writer. Imports are additive. Replaying an identical ID leaves
+it unchanged. Previously imported objects remain even when absent from a later bundle.
+Use new databases for different readers or snapshots. An import creates a uniqueness
+constraint on `IdObject.id`. Apply only bundles approved for that database.
+
+The optional Python adapter takes an already configured Neo4j driver session. Run
+from this directory with the driver and database name supplied by your application.
+
+```python
+from cypher_export import import_bundle
+
+with driver.session(database=database_name) as session:
+    count = import_bundle(session, "bundle")
+```
+
+The adapter verifies the complete descriptor set before writing. It uses fixed statements
+from the module, ignoring any scripts in the supplied directory. Schema creation commits
+separately. Data statements run in one managed transaction in batches of 500 rows.
+For another client, review the generated statements, run `schema.cypher` first and
+supply the JSON array as the [parameter](https://neo4j.com/docs/cypher-manual/current/syntax/parameters/)
+`$rows` to `vertices.cypher`, `directed.cypher`, `shared.cypher`, and `properties.cypher`
+in that order. Use scripts you produced yourself.
+
+Every descriptor is an `IdObject` node with its ID and original fields. The matching
+`ID_LINK` or `ID_PEER` relationship carries the link ID, relation and note. Use a
+directionless pattern for `ID_PEER` because endpoint order is canonical. Each property
+has its own node connected by `ID_PROPERTY`, so a numeric score and a text score can
+coexist. Join a relationship back to its node by ID to explore evidence about it.
+
+```cypher
+MATCH (source:IdObject)-[citation:ID_LINK {relation:'cites'}]->(target:IdObject)
+MATCH (fact:IdObject)-[:ID_PROPERTY]->(score:IdObject {key:'score'})
+      -[:ID_PROPERTY]->(review:IdObject {key:'reviewed',value:true})
+WHERE fact.id = citation.id
+RETURN source.label, target.label, citation.id, score.value, review.id
+LIMIT 25
+```
+
+The embedded integration fixture in `fixtures/CheckGraph.java` takes a trusted
+bundle generated from `test_cypher_export.example`. It executes the statements
+twice on a disposable database, checking nine IDs, seven relationships, parallel
+citations, a link between two link nodes and typed metadata on metadata. Test
+dependencies are Neo4j Community 5.26.0 and Jackson Databind 2.18.2 with JDK 21.
+The Python CLI needs none of these.
+
 ## Export to TigerGraph for GSQL
 
 Run `python3 graph.py --store phone tigergraph bundle` to create a new directory. It contains a headerless `objects.csv` (32 MiB maximum), `schema.gsql` and `queries.gsql`. This offline export includes all descriptors, including private names, sources, annotations and property values. It excludes file payloads, cache data and embedding vectors. Hex encoding provides no confidentiality.

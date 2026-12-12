@@ -1,0 +1,75 @@
+"""Lossless exchange oracles, without requiring a running database."""
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from collection import Collection, cid
+import cypher_export
+
+
+def example(collection):
+    """Public fixture for the embedded database replay check."""
+    a, b = [collection.reference(cid(b"sample"), 6, name, [], "text") for name in ("A", "B")]
+    first = collection.link(a, "cites", b, "One")
+    collection.link(a, "cites", b, 'Two " \n \\ 🪶')
+    shared = collection.link(b, "related", a, undirected=True)
+    collection.link(first, "supports", shared)
+    score = collection.annotate(first, "score", 95)
+    collection.annotate(first, "score", "95")
+    collection.annotate(score, "reviewed", True)
+
+
+class CypherTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "neo"
+        self.graph = Collection(Path(tmp.name) / "store")
+        self.addCleanup(self.graph.close)
+        example(self.graph)
+
+    def test_projection(self):
+        # Oracle: all input descriptors survive, user text stays out of statements.
+        self.assertEqual(cypher_export.export(self.graph, self.path), 9)
+        rows = cypher_export.read_rows(self.path)
+        objects = self.graph.objects()
+        self.assertEqual(rows, [{"id": k, **v} for k, v in sorted(objects.items())])
+        for name, query in cypher_export.STEPS.items():
+            self.assertIn("$rows", query)
+            self.assertEqual((self.path / name).read_text(), query)
+            self.assertNotIn("🪶", query)
+        with self.assertRaises(FileExistsError):
+            cypher_export.export(self.graph, self.path)
+
+    def test_read_before_session(self):
+        # Oracle: no database activity for duplicate, dangling or altered rows.
+        cypher_export.export(self.graph, self.path)
+        rows = cypher_export.read_rows(self.path)
+        session = Mock()
+        for bad in [rows + rows[:1], [r for r in rows if r["kind"] != "file"],
+                    [rows[0] | {"id": cid(b"bad")}], {}, [None]]:
+            (self.path / "objects.json").write_text(json.dumps(bad))
+            with self.assertRaises(ValueError):
+                cypher_export.import_bundle(session, self.path)
+            self.assertEqual(session.mock_calls, [])
+
+    def test_fixed_statements_and_counts(self):
+        # Oracle: statements from the bundle never run and incomplete writes raise.
+        cypher_export.export(self.graph, self.path)
+        (self.path / "shared.cypher").write_text("not the real statement")
+        tx, session = Mock(), Mock()
+        session.execute_write.side_effect = lambda callback: callback(tx)
+        tx.run.return_value.single.side_effect = [{"applied": count}
+                                                 for count in (9, 3, 1, 3, 9, 3, 0, 3)]
+        self.assertEqual(cypher_export.import_bundle(session, self.path), 9)
+        self.assertEqual([args.args[0] for args in tx.run.call_args_list],
+                         list(cypher_export.STEPS.values()))
+        with self.assertRaises(ValueError):
+            cypher_export.import_bundle(session, self.path)
+
+    def test_bounded_private_output(self):
+        with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
+            cypher_export.export(self.graph, self.path)
+        self.assertFalse(self.path.exists())
