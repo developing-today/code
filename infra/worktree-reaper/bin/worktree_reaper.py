@@ -378,12 +378,6 @@ def has_unproven_merge(primary, tip):
     content. Patch equivalence is therefore not a proof for a tip carrying
     a merge result that has never reached origin.
     """
-    rc, out, _ = run_git(primary, "rev-list", "--merges", tip)
-    if rc != 0:
-        return True
-    merges = out.decode("ascii", "replace").splitlines()
-    if not merges:
-        return False
     rc, refs_out, _ = run_git(
         primary,
         "for-each-ref",
@@ -393,10 +387,16 @@ def has_unproven_merge(primary, tip):
     if rc != 0:
         return True
     origin_refs = refs_out.decode("utf-8", "replace").splitlines()
-    for merge in merges:
-        if not any(is_ancestor(primary, merge, ref) for ref in origin_refs):
-            return True
-    return False
+    if not origin_refs:
+        return True
+    # Exclude commits reachable from any origin ref in one rev-list walk;
+    # per-merge ancestry subprocesses would be expensive for long histories.
+    rc, out, _ = run_git(
+        primary, "rev-list", "--merges", tip, "--not", *origin_refs
+    )
+    if rc != 0:
+        return True
+    return bool(out.strip())
 
 
 def cherry_equivalent(primary, upstream_ref, tip):
