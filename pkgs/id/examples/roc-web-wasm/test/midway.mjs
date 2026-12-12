@@ -32,7 +32,14 @@ async function verify([id, tape, expected, fields]) {
   assert.equal(web.records().app_result.app_id,id);
   assert.equal(web.view(),world.view());
   const lines = [];
+  // Ice Crown skips trapped players. Attribute each newly missing ice
+  // tile to the player who actually moved, then add the survivor bonus.
+  const distances=[0,0,0,0];
+  let slides=0;
   for (let key of tape) {
+    const ice=id==="ice-crown" && key==="x" && web.records().app_result.outcome==="in_progress";
+    const skater=ice ? web.records().seat : 0;
+    const holes=ice ? web.view().split("#").length-1 : 0;
     if (key==="?") {
       const r=web.records();
       if (r.app_result.outcome!=="in_progress") break;
@@ -48,6 +55,18 @@ async function verify([id, tape, expected, fields]) {
       web.update(1,key);
       world.update(1,key);
       lines.push(key);
+    }
+    if (ice) {
+      const crossed=web.view().split("#").length-1-holes;
+      assert.ok(crossed>=1 && crossed<=6,"Each slide crosses one to six tiles");
+      distances[skater-1]+=crossed;
+      const r=web.records();
+      assert.equal(r.turns,++slides);
+      for (const [index,distance] of distances.entries()) {
+        const player="p"+(index+1);
+        const bonus=r.app_result.outcome===player ? 50 : 0;
+        assert.equal(r[player],distance+bonus,player+" score after slide "+slides);
+      }
     }
     assert.equal(web.snapshot(),world.snapshot(), id+" diverged after "+lines.join(" "));
     if ((id==="night-ferryman" || midway.get(id).family==="arcade" || id==="crank-castle") && key===".") {

@@ -2309,6 +2309,7 @@ impl WorldHandle {
     }
 
     /// Stop the actor after processing all commands queued before shutdown.
+    /// On success the actor has dropped its journal, so the file can be reopened.
     pub async fn shutdown(&self) -> Result<()> {
         let (reply, response) = oneshot::channel();
         self.commands

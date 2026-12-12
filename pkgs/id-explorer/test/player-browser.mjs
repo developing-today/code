@@ -121,10 +121,10 @@ async function exercise() {
   assert.equal(await page.locator(".shelf-card canvas").count(),midway.size+classics.size+1);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.tap(".shelf-invites");
-  assert.equal(await page.locator(".shelf-card:visible").count(),52);
+  assert.equal(await page.locator(".shelf-card:visible").count(),54);
   await page.tap(".shelf-invites");
   await page.tap(".shelf-four");
-  assert.equal(await page.locator(".shelf-card:visible").count(),8);
+  assert.equal(await page.locator(".shelf-card:visible").count(),12);
   await page.tap(".shelf-four");
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
@@ -257,6 +257,22 @@ async function exercise() {
     assert.ok(await surface.evaluate(el=>el.scrollWidth <= el.clientWidth+1), id+" horizontal scrolling");
     assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     console.log("Midway touch OK",id);
+  }
+  // Exercise each new table with the real touch controls. First keep all
+  // four seats human to distinguish the first handoff from CPU activity.
+  for (const [id,moves] of [["domino-docks","dswax"],["ice-crown","dax"],
+                             ["vault-dice","xdzwsf"],["brass-darts","dawsxxx"]]) {
+    await open(id);
+    for (const key of "uuu"+moves) await page.tap('#keys [data-key="'+key+'"]');
+    const r=await records();
+    assert.equal(r.humans,4,id);
+    assert.equal(r.seat,2,id+" handoff");
+    assert.equal(r.cpu,false,id);
+    await checkpoint("#save");
+    await page.tap('#keys [data-key="x"]');
+    await checkpoint("#resume");
+    assert.deepEqual(await records(),r,id+" round-trip");
+    console.log("Touch handoff and resume",id);
   }
   // Oracles: a complete four-seat match credits each individual, a saved
   // game round-trips, only an explicit action can publish, and the next

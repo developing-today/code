@@ -25,6 +25,12 @@ try {
     await page.click('a[href="#savings-goal"]');
     await page.getByText("$46.88 a week for 4 weeks").waitFor({ timeout: 8000 });
     for (const [id,answer] of [
+      ["floor-pack","Buy 10 boxes"],
+      ["drive-time","Arrival: 01:45 next day"],
+      ["power-cost","Cost: $29.70"],
+      ["focus-blocks","Finish at 10:55"],
+      ["reading-pace","248 pages left"],
+      ["print-fit","Fill resolution is 300 ppi"],
       ["sale-price","Total: $63.30"],["trip-cost","Fuel cost: $35.00"],
       ["shift-hours","Total: 29 h 0 min (29.00 hours)"],["paint-plan","Buy 3 cans"],
     ]) {
@@ -37,7 +43,7 @@ try {
     await page.setInputFiles("#file", { name:"drive.json",mimeType:"application/json",buffer:Buffer.from(
       JSON.stringify({version:1,app:"trip-cost",miles:"600",mpg:"30",fuel:"3.5",travelers:"2"})) });
     await page.locator("#result").getByText("Fuel cost: $70.00").waitFor({ timeout:8000 });
-    assert.equal(await page.inputValue("[name=miles]"),"600");
+    assert.equal(await page.inputValue("#trip-cost [name=miles]"),"600");
     assert.equal(await page.locator("a[href]:not([href^='#'])").count(),0);
     await page.click("#pin");
     const [download] = await Promise.all([page.waitForEvent("download"),page.click("#export-options")]);
@@ -51,7 +57,7 @@ try {
     const [json] = await Promise.all([page.waitForEvent("download"),page.click("#json")]);
     assert.match(await readFile(await json.path(),"utf8"), /Fuel cost: \$70\.00/);
     await page.close();
-    console.log("Verified all eight calculators in a disconnected file");
+    console.log("Verified all 14 calculators in a disconnected file");
   } finally {
     await rm(dir, { recursive: true });
   }
@@ -131,6 +137,12 @@ try {
     // Oracle: known results from independent worked examples. A pin must
     // retain the original result and inputs even after switching forms.
     for (const [id,answer] of [
+      ["floor-pack","Buy 10 boxes"],
+      ["drive-time","Arrival: 01:45 next day"],
+      ["power-cost","Cost: $29.70"],
+      ["focus-blocks","Finish at 10:55"],
+      ["reading-pace","248 pages left"],
+      ["print-fit","Fill resolution is 300 ppi"],
       ["sale-price","Total: $63.30"],["paint-plan","Buy 3 cans"],["shift-hours","Overnight shift"],
     ]) {
       await page.click('a[href="#'+id+'"]');
@@ -149,7 +161,7 @@ try {
     await output.getByText("Fuel cost: $35.00").waitFor();
     await page.click("#pin");
     assert.ok(await page.isDisabled("#pin"));
-    await page.fill('[name="miles"]',"600");
+    await page.fill('#trip-cost [name="miles"]',"600");
     assert.ok(await page.isDisabled("#pin"));
     await page.click("#trip-cost .primary");
     await output.getByText("Fuel cost: $70.00").waitFor();
@@ -164,7 +176,7 @@ try {
     await page.click('a[href="#trip-cost"]');
     await page.getByRole("button",{name:"Use inputs from Option 1"}).click();
     await output.getByText("Fuel cost: $35.00").waitFor();
-    assert.equal(await page.inputValue('[name="miles"]'),"300");
+    assert.equal(await page.inputValue('#trip-cost [name="miles"]'),"300");
     const [sheet] = await Promise.all([page.waitForEvent("download"),page.click("#export-options")]);
     assert.equal(sheet.suggestedFilename(),"trip-cost-comparison.csv");
     const [workshop] = await Promise.all([

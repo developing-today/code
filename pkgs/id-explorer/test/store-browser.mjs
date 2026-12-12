@@ -244,6 +244,12 @@ async function exercise(browser, width) {
       ["shift-hours","#shift-hours .primary"],["paint-plan","#paint-plan .primary"],
       ["table-workshop","#sample"],["sky-courier","[data-command=\"buy 0\"]"],
       ["signal-loom",".tile"],["crew-calls","h1"],
+      ["floor-pack","#floor-pack .primary"],
+      ["drive-time","#drive-time .primary"],
+      ["power-cost","#power-cost .primary"],
+      ["focus-blocks","#focus-blocks .primary"],
+      ["reading-pace","#reading-pace .primary"],
+      ["print-fit","#print-fit .primary"],
     ]) {
       await page.locator("#directory[open]").waitFor();
       await command("ping",'#directory-list button[data-id="'+id+'"]');

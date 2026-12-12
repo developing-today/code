@@ -13,6 +13,8 @@ function buttons(id,figures,view,x,y) {
       move(Math.floor(to/columns)-Math.floor(from/columns),"w","s")+action;
   }
   switch(id) {
+    case "domino-docks":
+    case "ice-crown":
     case "quarry-four":
     case "compass-flip":
     case "citadel-race":
