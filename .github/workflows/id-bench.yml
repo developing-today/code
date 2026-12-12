@@ -115,6 +115,16 @@ jobs:
       - name: Test benchmark adapters and workload oracle
         run: nix develop ./pkgs/id --command cargo test --manifest-path ./pkgs/id/benchmarks/Cargo.toml --tests
 
+      # The separate simulation workspace keeps engine dependencies out
+      # of the ID CLI. Run parity checks on manual bench requests only.
+      - name: Test flock simulation parity
+        if: github.event_name == 'workflow_dispatch'
+        run: nix develop ./pkgs/id --command cargo test --locked --manifest-path ./pkgs/id/examples/flock-lab/Cargo.toml
+
+      - name: Check flock recordings across backends
+        if: github.event_name == 'workflow_dispatch'
+        run: nix develop ./pkgs/id --command bash pkgs/id/examples/flock-lab/check-recordings.sh
+
       - name: Test world-bench chat pacing
         if: ${{ inputs.transport_session_roundtrip }}
         working-directory: pkgs/id

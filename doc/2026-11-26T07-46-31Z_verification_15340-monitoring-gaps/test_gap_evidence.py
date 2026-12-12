@@ -75,7 +75,10 @@ class TestGap2Exporter(unittest.TestCase):
 class TestGap4ResidencyShape(unittest.TestCase):
     def test_openchamber_service_enabled(self):
         nix = read("home/common/default.nix")
-        m = re.search(r"services\.openchamber = \{\s*enable = true;", nix)
+        m = re.search(
+            r"services\.openchamber = (?:lib\.mkMerge \[\s*)?\{\s*enable = true;",
+            nix,
+        )
         self.assertIsNotNone(m)
 
     def test_stable_entrypoint_keeps_unit_from_bouncing(self):

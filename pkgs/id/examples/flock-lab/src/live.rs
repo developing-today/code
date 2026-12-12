@@ -1,0 +1,316 @@
+//! Optional Macroquad display. Simulation time advances only in complete ticks.
+use super::{Backend, Grid, Host, Options, Rule, initial};
+use macroquad::prelude::*;
+
+const SKY: Color = color_u8!(7, 21, 36, 255);
+const INK: Color = color_u8!(225, 243, 245, 255);
+const MINT: Color = color_u8!(84, 227, 198, 255);
+const GOLD: Color = color_u8!(255, 183, 83, 255);
+const MUTED: Color = color_u8!(128, 161, 185, 255);
+const BUDGET: usize = 24_000;
+
+pub fn open(opts: Options, rules: Vec<Rule>) -> crate::Result<()> {
+    #[cfg(feature = "roc")]
+    let pilot = opts
+        .wasm
+        .as_deref()
+        .map(crate::pilot::Pilot::open)
+        .transpose()?;
+    let flight = Flight {
+        rules,
+        #[cfg(feature = "roc")]
+        pilot,
+    };
+
+    macroquad::Window::from_config(
+        Conf {
+            window_title: "ID / Flock Observatory".into(),
+            window_width: 1120,
+            window_height: 820,
+            ..Default::default()
+        },
+        async move {
+            if let Err(e) = fly(opts, flight).await {
+                eprintln!("flight stopped before the next movement: {e}");
+                std::process::exit(1);
+            }
+        },
+    );
+    Ok(())
+}
+
+struct Flight {
+    rules: Vec<Rule>,
+    #[cfg(feature = "roc")]
+    pilot: Option<crate::pilot::Pilot>,
+}
+
+impl Flight {
+    fn step(&mut self, tick: usize) -> crate::Result<Rule> {
+        #[cfg(feature = "roc")]
+        if let Some(pilot) = &mut self.pilot {
+            return pilot.step(tick);
+        }
+        Ok(self.rules[tick % self.rules.len()])
+    }
+}
+
+fn label(s: &str, x: f32, y: f32, size: f32, color: Color) {
+    draw_text(s, x, y, size, color);
+}
+
+async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
+    let mut grid = Grid::new(opts.birds);
+    let mut backend = opts.backend.unwrap_or(Backend::Bevy);
+    let mut host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
+    let mut tick = 0usize;
+    let mut paused = false;
+    let mut due = 0.0_f32;
+    let mut mesh = Mesh {
+        vertices: Vec::with_capacity(4095),
+        indices: Vec::with_capacity(4095),
+        texture: None,
+    };
+    let stride = opts.birds.div_ceil(BUDGET);
+    let smoke = std::env::var_os("ID_FLOCK_WINDOW_CHECK").is_some();
+    let mut frames = 0;
+    let mut replay = Vec::new();
+    let mut rule = Rule::default();
+    loop {
+        if is_key_pressed(KeyCode::Escape) {
+            break;
+        }
+        if is_key_pressed(KeyCode::Space) {
+            paused = !paused;
+        }
+        if is_key_pressed(KeyCode::R) {
+            host = Host::new(backend, initial(opts.birds, opts.seed, grid.side()));
+            #[cfg(feature = "roc")]
+            if let Some(pilot) = &mut flight.pilot {
+                pilot.reset()?;
+            }
+            replay.clear();
+            rule = Rule::default();
+            tick = 0;
+            due = 0.0;
+        }
+        for (i, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4]
+            .iter()
+            .enumerate()
+        {
+            let next = Backend::ALL[i];
+            if (is_key_pressed(*key) || (smoke && frames == i * 3)) && next != backend {
+                host = Host::new(next, host.snapshot());
+                backend = next;
+            }
+        }
+        #[cfg(feature = "roc")]
+        if let Some(pilot) = &mut flight.pilot {
+            for (frame, key, command) in [
+                (1, KeyCode::S, "scatter"),
+                (4, KeyCode::G, "glide"),
+                (7, KeyCode::C, "regroup"),
+                (10, KeyCode::M, "migrate"),
+            ] {
+                if is_key_pressed(key) || (smoke && frames == frame) {
+                    pilot.select(command);
+                }
+            }
+        }
+        let mut steps = 0;
+        if smoke || (paused && is_key_pressed(KeyCode::Right)) {
+            steps = 1;
+        } else if !paused {
+            // Bound catch-up work after window suspension. Never skip a policy row.
+            due = (due + 30.0 * get_frame_time()).min(4.0);
+            steps = due.floor() as usize;
+            due -= steps as f32;
+        }
+        for _ in 0..steps {
+            rule = flight.step(tick)?;
+            if smoke {
+                replay.push(rule);
+            }
+            host.tick(&mut grid, rule);
+            tick += 1;
+        }
+
+        clear_background(SKY);
+        let w = screen_width();
+        let h = screen_height();
+        let narrow = w < 720.0;
+        let size = (if narrow {
+            w.min(h - 230.0)
+        } else {
+            (w - 298.0).min(h)
+        } - 48.0)
+            .max(1.0);
+        let origin = vec2(
+            if narrow { (w - size) * 0.5 } else { 24.0 },
+            if narrow { 18.0 } else { (h - size) * 0.5 },
+        );
+        let scale = size / grid.side() as f32;
+        let faint = color_u8!(26, 53, 73, 255);
+        for i in 0..=8 {
+            let d = size * i as f32 / 8.0;
+            draw_line(
+                origin.x + d,
+                origin.y,
+                origin.x + d,
+                origin.y + size,
+                1.0,
+                faint,
+            );
+            draw_line(
+                origin.x,
+                origin.y + d,
+                origin.x + size,
+                origin.y + d,
+                1.0,
+                faint,
+            );
+        }
+        let radius = (size / (opts.birds.min(BUDGET) as f32).sqrt() * 0.45).clamp(1.7, 6.0);
+        // Draw a stable subset at large sizes. GPU upload batches remain below
+        // the default vertex and index capacities even on small machines.
+        let mut drawn = 0usize;
+        host.visit(|id, p, v| {
+            if !id.is_multiple_of(stride) {
+                return;
+            }
+            let point = origin + vec2(p.0 as f32, p.1 as f32) * scale;
+            let dir = vec2(v.0 as f32, v.1 as f32)
+                .try_normalize()
+                .unwrap_or(Vec2::X);
+            let tail = point - dir * radius * 0.7;
+            let wing = vec2(-dir.y, dir.x) * radius * 0.55;
+            let color = if id.is_multiple_of(17) {
+                GOLD
+            } else if v.0 > 0 {
+                MINT
+            } else {
+                INK
+            };
+            for pt in [point + dir * radius, tail + wing, tail - wing] {
+                mesh.indices.push(mesh.vertices.len() as u16);
+                mesh.vertices
+                    .push(Vertex::new2(pt.extend(0.0), Vec2::ZERO, color));
+            }
+            drawn += 1;
+            if mesh.vertices.len() >= 4095 {
+                draw_mesh(&mesh);
+                mesh.vertices.clear();
+                mesh.indices.clear();
+            }
+        });
+        if !mesh.indices.is_empty() {
+            draw_mesh(&mesh);
+            mesh.vertices.clear();
+            mesh.indices.clear();
+        }
+
+        let x = if narrow { 18.0 } else { origin.x + size + 30.0 };
+        let y = if narrow {
+            origin.y + size + 28.0
+        } else {
+            origin.y + 28.0
+        };
+        label("ID   /   FLOCK", x, y, 24.0, MINT);
+        label(
+            &format!(
+                "{backend:?}   /   {}",
+                if paused { "PAUSED" } else { "LIVE" }
+            ),
+            x,
+            y + 30.0,
+            22.0,
+            INK,
+        );
+        label(
+            &format!("{} birds   {} drawn", opts.birds, drawn),
+            x,
+            y + 56.0,
+            17.0,
+            MUTED,
+        );
+        label(
+            &format!("Tick {tick}   /   {} fps", get_fps()),
+            x,
+            y + 79.0,
+            17.0,
+            MUTED,
+        );
+        if !narrow && h > 530.0 {
+            label("STEERING", x, y + 135.0, 17.0, MUTED);
+            for (i, (name, gain)) in [
+                ("Cohesion", rule.cohesion),
+                ("Alignment", rule.alignment),
+                ("Separation", rule.separation),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let row = y + 169.0 + i as f32 * 43.0;
+                label(name, x, row, 18.0, INK);
+                draw_rectangle(x, row + 7.0, 192.0, 4.0, faint);
+                draw_rectangle(x, row + 7.0, 12.0 * *gain as f32, 4.0, MINT);
+            }
+            label(
+                &format!("Wind   {:+}  /  {:+}", rule.wind.0, rule.wind.1),
+                x,
+                y + 305.0,
+                18.0,
+                GOLD,
+            );
+        }
+        #[cfg(feature = "roc")]
+        if let Some(pilot) = &flight.pilot {
+            let top = if narrow { y + 103.0 } else { y + 108.0 };
+            label(&format!("Roc  /  {}", pilot.display()), x, top, 17.0, MINT);
+            if !narrow && h > 590.0 {
+                label("S scatter    G glide", x, y + 354.0, 17.0, INK);
+                label("C regroup    M migrate", x, y + 376.0, 17.0, INK);
+            }
+        }
+        let keys = if narrow {
+            y + 124.0
+        } else {
+            (h - 101.0).max(y + 105.0)
+        };
+        label("1 Bevy     2 hecs", x, keys, 17.0, INK);
+        label("3 Packed   4 Parallel", x, keys + 21.0, 17.0, INK);
+        label("Space pause   Right step", x, keys + 43.0, 16.0, MUTED);
+        label("R reset    Esc close", x, keys + 63.0, 16.0, MUTED);
+        frames += 1;
+        if smoke && frames == 12 {
+            let mut reference =
+                Host::new(Backend::Packed, initial(opts.birds, opts.seed, grid.side()));
+            for &row in &replay {
+                reference.tick(&mut grid, row);
+            }
+            #[cfg(feature = "roc")]
+            if flight.pilot.is_some() {
+                assert_eq!(replay[1].separation, 16);
+                assert_eq!(replay[4].separation, 0);
+                assert_eq!(replay[7].cohesion, 16);
+                assert_eq!(replay[10].cohesion, 2);
+                println!("roc_window=pass commands=scatter,glide,regroup,migrate");
+            }
+            assert_eq!(host.snapshot(), reference.snapshot());
+            let image = get_screen_data();
+            let colored = image
+                .get_image_data()
+                .iter()
+                .filter(|p| p[1] > 165 && p[2] > 145)
+                .count();
+            assert!(colored > 500);
+            println!(
+                "window_check=pass birds={} drawn={drawn} tick={tick} colored_pixels={colored}",
+                opts.birds
+            );
+            break;
+        }
+        next_frame().await;
+    }
+    Ok(())
+}
