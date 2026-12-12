@@ -206,7 +206,9 @@ def merge_repos(*groups: list[dict]) -> list[dict]:
     for group_no, group in enumerate(groups):
         for i, repo in enumerate(group):
             repo = validate_entry(repo, f"merge_repos group {group_no}", i)
-            merged.setdefault(repo["full_name"], repo)
+            # GitHub names are case-insensitive (#24173): A/B in a
+            # later capture is the same repo as a/b, not a second one.
+            merged.setdefault(repo["full_name"].lower(), repo)
     return list(merged.values())
 
 
@@ -251,6 +253,7 @@ def fetch_live(endpoint: str) -> list[dict]:
 def parse_census(text: str) -> dict[str, dict]:
     """full_name -> {url, nested} from census table rows / URL mentions."""
     found: dict[str, dict] = {}
+    spelling: dict[str, str] = {}
     for line in text.splitlines():
         m = URL_RE.search(line)
         if not m:
@@ -276,8 +279,12 @@ def parse_census(text: str) -> dict[str, dict]:
             if "|" in line
             else "/repo-archive/" in line
         )
+        # GitHub names are case-insensitive (#24173): a census
+        # mentioning both Acme/Widgets and acme/widgets names ONE
+        # repo; merge onto the first spelling, OR-ing nested.
+        key = spelling.setdefault(full.lower(), full)
         entry = found.setdefault(
-            full, {"url": f"https://github.com/{full}", "nested": False}
+            key, {"url": f"https://github.com/{key}", "nested": False}
         )
         entry["nested"] = entry["nested"] or nested
     return found
@@ -290,7 +297,7 @@ def classify(full_name: str, gh_repo: dict | None, census_entry: dict | None) ->
         return "owned"
     if census_entry and census_entry["nested"]:
         return "archive-nested"
-    if full_name.split("/")[0] in OWNED_OWNERS:
+    if full_name.split("/")[0].lower() in OWNED_OWNERS:
         # Census-only but under an owned owner (e.g. a private repo an
         # enumeration endpoint cannot see): it is ours.
         return "owned"
@@ -422,7 +429,16 @@ def build(
                 seen.add(key)
                 gh[repo["full_name"]] = repo
 
-    names = sorted(set(gh) | set(census), key=str.lower)
+    # Union case-insensitively (#24173): a census mention whose
+    # case differs from the enumeration's full_name is the same
+    # repo, not a second inventory entry. The GitHub spelling
+    # wins; census-only repos keep their census spelling.
+    canonical: dict[str, str] = {}
+    for full in list(gh) + list(census):
+        canonical.setdefault(full.lower(), full)
+    names = sorted(canonical.values(), key=str.lower)
+    gh_by_lower = {full.lower(): repo for full, repo in gh.items()}
+    census_by_lower = {full.lower(): entry for full, entry in census.items()}
     lines: list[str] = []
     lines.append(
         "# Repo universe inventory — maintained artifact (#1650, piece 1 of #1511)."
@@ -453,8 +469,8 @@ def build(
         lines.append("  {}")
     lines.append("repos:")
     for full in names:
-        repo = gh.get(full)
-        centry = census.get(full)
+        repo = gh_by_lower.get(full.lower())
+        centry = census_by_lower.get(full.lower())
         cls = classify(full, repo, centry)
         ov = overrides.get(full, {})
         if "class" in ov and ov["class"] in CLASSES:
