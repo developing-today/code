@@ -198,6 +198,9 @@ async function exercise() {
   }
   for (const [id,keys,check] of [
     ["cells",["step"],r=>r.generation===1],
+    // A loose stitch expires on tick five. Restarting must clear the fallen state.
+    ["cloud-cobbler",["stitch","wait","wait","wait","east"],r=>r.tick===5 && r.phase==="fallen"],
+    ["cloud-cobbler",["east","reset","stitch","east","east","east"],r=>r.tick===4 && r.player_x===5 && r.phase==="complete"],
     ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
     ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
     ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
