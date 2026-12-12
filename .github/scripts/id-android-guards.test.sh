@@ -45,6 +45,8 @@ expect_shell_fail() { # expect_shell_fail <label>
   else
     echo "ok: $1 fails the structural check"
   fi
+  # rm first: cp onto a FIFO manifest would block forever.
+  rm -f "$MANIFEST"
   cp "$TMP/manifest.orig" "$MANIFEST"
 }
 
