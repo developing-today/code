@@ -212,6 +212,9 @@ export default {
         // origins. The script element's referrerPolicy only covers that script.
         // Never expose the listing, room, account query or path to Google.
         result.headers.set("Referrer-Policy", "strict-origin");
+        // In the shared HTML the private Explorer's meta policy would
+        // override this header for subresources created after parsing.
+        rewrite.on('meta[name="referrer"]', { element(el) { el.remove(); } });
         result.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
       }
       return rewrite.transform(result);
