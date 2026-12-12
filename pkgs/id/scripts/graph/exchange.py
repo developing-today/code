@@ -18,7 +18,14 @@ from collection import (
 class _Directory:
     def __init__(self, root):
         self.root = Path(root)
-        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            # Existing file/FIFO/dangling symlink (FileExistsError) and
+            # file-parent paths (NotADirectoryError) fail closed with the
+            # same ValueError as a symlink-to-directory below, never a
+            # raw OSError leak from mkdir.
+            raise ValueError("expected a private bucket directory") from None
         if self.root.is_symlink() or not self.root.is_dir():
             raise ValueError("expected a private bucket directory")
 
