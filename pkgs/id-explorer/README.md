@@ -127,7 +127,38 @@ use local browser storage. Those checkpoints are shared by users of the
 browser profile and are never uploaded to the library or the public graph.
 Use **Forget save** to remove a local checkpoint. Apps that support portable files
 show **Save & move** instead. Both types appear in **Saved in this browser**
-in the directory. Midway games keep their own slots.
+in the directory. The directory also recognizes Midway slot keys without
+reading the contents of the saves.
+
+### Longer games on Launchpad
+
+[Basalt Borough](https://id-launchpad.developing-today.workers.dev/try/player/?app=basalt-borough)
+starts with two stair projects. Queue each flight, use **Step** to build it,
+then tap the gold gate. Later districts require mining and lighting beacons.
+Each district awards one star plus a second if completed at or below par.
+Retry resets only this district. Use **Save & move** before leaving to
+keep a copy locally or transfer it as a file.
+
+[Midway](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
+has three independent slots per game version, online and in the offline
+edition. **Load** pauses timed games. It keeps the current seat. Old single
+checkpoints are available as A when compatible. The guest must reproduce
+a checkpoint in a fresh instance before the player accepts it. The 512 KiB
+limit includes metadata. Some games impose smaller limits. **Manage
+checkpoints** can remove a single slot. Clearing A also clears the old
+single checkpoint for that game. Browser storage may be unavailable for
+local files. In that case a checkpoint lasts until the page closes.
+
+**Focus** puts the board beside the controls on wide screens. Hold a
+direction to move a cursor or steer in supported games. Building, jumps
+and other actions still take one press per order.
+
+On public card, dice and casino games, **Insert starting deal** adds
+a replay link to your discussion draft. Only **Post publicly** publishes
+it. A standalone deal URL on its own line in Chat or Forum also shows a
+play link. The URL identifies the game and initial seed. Moves, private
+copies and peer settings stay out of it. Each player gets a separate
+local game. A shared seed makes draws reproducible and predictable.
 
 The release build reads every packaged ID app manifest. It fails if a
 browser target is missing. The eight calculators share one downloadable
