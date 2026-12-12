@@ -75,7 +75,7 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const examples = {
   "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
   "calc-units-fx":"1 mi to km", "calc-sci-rpn":"0.1 0.2 +", "bill-split":"split 42.50 3 18",
-  "sale-price":"sale 80 25 5.5", "trip-cost":"trip 300 30 3.5 2",
+  "sky-courier":"buy 0", "sale-price":"sale 80 25 5.5", "trip-cost":"trip 300 30 3.5 2",
   "shift-hours":"shift 22:30 06:15 30 4", "paint-plan":"paint 420 2 350 10",
   "unit-price":"compare 3.75 12 6.50 24", "savings-goal":"plan 500 125 8",
   "recipe-scaler":"scale 4 6 1.5 cups flour", "contacts":"add abcdefgh12345678 sky",
@@ -89,6 +89,7 @@ const examples = {
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
+  "sky-courier":"Buy food with buy 0, fly to Ember with fly 1 and sell with sell 0. Try Drift Haven in the store for illustrated routes and shared docks.",
   "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
   "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
   "lounge":"Change seats to join as another player. The local clock updates every five seconds.",

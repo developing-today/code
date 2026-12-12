@@ -184,8 +184,8 @@ function artwork(item, small = false) {
 // The directory always starts from the complete visible catalog. Filters in
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
-  ["Social", "irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco velvet-twenty-one volt-vault yacht"],
+  ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
+  ["Games", "sky-courier signal-loom asteroids backgammon basalt-borough battleship bellhop-peak bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco velvet-twenty-one volt-vault yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -200,6 +200,9 @@ const keywords = new Map([
   ["trip-cost","drive road trip travel car gas gasoline miles fuel cost petrol mileage"],
   ["shift-hours","time clock work shifts night overtime timesheet break"],
   ["paint-plan","home project gallons room walls paint area cans coats coverage"],
+  ["sky-courier","drift haven trading ships companions pet barter market visit rooms lighthouse beacon cargo dock"],
+  ["signal-loom","rotate grid tiles light constellation star puzzle daily challenges game night"],
+  ["crew-calls","group availability calendar scheduling friends RSVP poll gaming time zones meeting game night"],
   ["table-workshop","spreadsheet table CSV TSV JSON rows columns clean duplicates filter convert import export"],
   ["unit-price","shopping store groceries bargain compare packs price per ounce"],
   ["savings-goal","budget money expenses savings planner"],
@@ -578,7 +581,7 @@ function show() {
     actions.append(label);
   }
   if (x.launch && !x.hidden) actions.append(button(isGame(x) ? "▶ Play" : x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
-  if (isGame(x) && x.id !== "garden") {
+  if (isGame(x) && !["garden","sky-courier","signal-loom"].includes(x.id)) {
     const offline = el("a","↓ Offline collection","game-download");
     offline.href = "/try/midway.download";
     offline.download = "ID-Midway.html";
