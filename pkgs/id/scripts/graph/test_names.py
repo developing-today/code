@@ -1,7 +1,7 @@
 """Local namespace oracles for explicit fallback and date-based answers."""
 
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from itertools import product
 
 from names import resolve
@@ -57,3 +57,16 @@ class NamespaceTests(unittest.TestCase):
         for owner in [ALICE.upper(), ALICE[:-1], ALICE + "\n"]:
             with self.assertRaises(ValueError):
                 resolve({ALICE: [valid]}, owner, "chat", {FIRST})
+
+    def test_malformed_visible_or_day_is_refused_before_any_answer(self):
+        policy = {ALICE: [layer("apps", chat=FIRST)]}
+        for visible in (None, 123, FIRST, [FIRST], {FIRST, 123}, {None}):
+            with self.subTest(visible=visible), self.assertRaises(ValueError):
+                resolve(policy, ALICE, "chat", visible)
+            with self.subTest(visible=visible), self.assertRaises(ValueError):
+                resolve({}, ALICE, "chat", visible)
+        self.assertEqual(resolve(policy, ALICE, "chat", frozenset({FIRST})), FIRST)
+        daily = {ALICE: [layer("app", **{"quote": {"app": "daily", "ids": [FIRST]}})]}
+        for day in ("2026-01-01", 20260101, datetime(2026, 1, 1)):
+            with self.subTest(day=day), self.assertRaises(ValueError):
+                resolve(daily, ALICE, "quote", {FIRST}, day=day)

@@ -47,6 +47,9 @@ def resolve(
     """Try this owner's ordered layers only on exact misses. Hidden hits stop lookup."""
     _require(isinstance(owner, str) and _OWNER.fullmatch(owner) is not None)
     _label(name)
+    _require(isinstance(visible, (set, frozenset))
+             and all(isinstance(item, str) for item in visible))
+    _require(day is None or type(day) is date)
     validate_policy(policy)
     for layer in policy.get(owner, []):
         if name not in layer["bindings"]:

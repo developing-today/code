@@ -792,6 +792,201 @@ class RecentlyClosedChunkingTests(unittest.TestCase):
             gh.recently_closed_issues(REPO, since_dt.isoformat())
 
 
+class RecentlyClosedAdaptiveChunkingTests(unittest.TestCase):
+    """Adaptive subdivision (this fix): a chunk whose page walk
+    hits the cap splits in half and walks each half instead of
+    failing. The 2026-12-12 sweep checkpointed the code watermark
+    to 19:07Z; the shifted grid put >5,000 updated closes inside
+    the next 1-day chunk, the chunk exceeded 50 pages, and every
+    rerun rebuilt the identical grid and skipped the repo at the
+    identical chunk — the watermark could never advance.
+
+    Oracle: an oversized chunk returns the full merged set with
+    the boundary close deduped; subdivision recurses until every
+    window fits and terminates (bounded page calls); a window at
+    the minimum width that still overflows raises, so
+    process_repo skips the repo with its watermark untouched."""
+
+    def _gh(self, chunks):
+        class AdaptiveGh(wd.GhClient):
+            """GhClient whose page layer is canned, in the shape
+            of RecentlyClosedChunkingTests' fake: chunks maps a
+            window's `since` value to its pages; follow-ups arrive
+            as "next:<since>:<idx>". Windows created by
+            subdivision are keyed by their own `since`, except a
+            first half, which shares its parent's `since` and so
+            re-walks the same stream, stopping at its own end."""
+
+            def __init__(self, chunks):
+                self._chunks = chunks
+                self.paths = []
+
+            def api_page(self, path):
+                self.paths.append(path)
+                if path.startswith("next:"):
+                    rest = path[len("next:"):]
+                    since, idx = rest.rsplit(":", 1)
+                    idx = int(idx)
+                else:
+                    since = urllib.parse.parse_qs(path.split("?", 1)[1])[
+                        "since"
+                    ][0]
+                    idx = 0
+                pages = self._chunks[since]
+                items = pages[idx]
+                nxt = (
+                    f"next:{since}:{idx + 1}"
+                    if idx + 1 < len(pages)
+                    else None
+                )
+                return items, nxt
+
+        return AdaptiveGh(chunks)
+
+    def _issue(self, number, at):
+        return {"number": number, "updated_at": at}
+
+    def _initial_sinces(self, gh):
+        return [
+            urllib.parse.parse_qs(p.split("?", 1)[1])["since"][0]
+            for p in gh.paths
+            if not p.startswith("next:")
+        ]
+
+    def test_oversized_chunk_subdivides_and_merges(self):
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(hours=25)
+        mid = start + timedelta(hours=12)
+        day2 = start + timedelta(hours=24)
+        first = (start + timedelta(hours=1)).isoformat()
+        second = (start + timedelta(hours=13)).isoformat()
+        # One stream for the day chunk (and its first half, which
+        # shares the chunk's `since`): 60 one-item pages. The full
+        # walk hits the 50-page cap; the first-half walk stops at
+        # the first item past mid.
+        stream = [[self._issue(n, first)] for n in range(1, 31)]
+        stream.append([self._issue(999, mid.isoformat())])
+        stream += [[self._issue(n, second)] for n in range(31, 60)]
+        chunks = {
+            start.isoformat(): stream,
+            mid.isoformat(): [[self._issue(999, mid.isoformat())]]
+            + [[self._issue(n, second)] for n in range(31, 60)],
+            day2.isoformat(): [
+                [self._issue(777, day2.isoformat())]
+            ],
+        }
+        gh = self._gh(chunks)
+        issues = gh.recently_closed_issues(REPO, start.isoformat())
+        numbers = [i["number"] for i in issues]
+        self.assertEqual(
+            sorted(numbers), sorted(list(range(1, 60)) + [999, 777])
+        )
+        # The boundary-exact close at mid is offered by both
+        # halves; it is returned once.
+        self.assertEqual(numbers.count(999), 1, "boundary dup")
+        # The second half was walked as its own window.
+        self.assertIn(mid.isoformat(), self._initial_sinces(gh))
+
+    def test_subdivision_recurses_and_terminates(self):
+        now = datetime.now(timezone.utc)
+        start = now - timedelta(hours=25)
+        half = start + timedelta(hours=12)
+        quarter = start + timedelta(hours=6)
+        day2 = start + timedelta(hours=24)
+        # Q1 + Q2 = 60 pages under the first half's `since`: the
+        # day walk and the half walk both overflow, so subdivision
+        # must recurse to quarters before any window fits.
+        stream = [
+            [self._issue(n, (start + timedelta(hours=1)).isoformat())]
+            for n in range(101, 131)
+        ] + [
+            [self._issue(n, (start + timedelta(hours=7)).isoformat())]
+            for n in range(131, 161)
+        ]
+        chunks = {
+            start.isoformat(): stream,
+            quarter.isoformat(): [
+                [self._issue(n, (start + timedelta(hours=7)).isoformat())]
+                for n in range(131, 161)
+            ]
+            + [
+                [
+                    self._issue(
+                        555, (start + timedelta(hours=13)).isoformat()
+                    )
+                ]
+            ],
+            half.isoformat(): [
+                [self._issue(n, (start + timedelta(hours=13)).isoformat())]
+                for n in range(161, 181)
+            ]
+            + [
+                [self._issue(n, (start + timedelta(hours=19)).isoformat())]
+                for n in range(181, 201)
+            ],
+            day2.isoformat(): [[self._issue(888, day2.isoformat())]],
+        }
+        gh = self._gh(chunks)
+        issues = gh.recently_closed_issues(REPO, start.isoformat())
+        self.assertEqual(
+            sorted(i["number"] for i in issues),
+            sorted(list(range(101, 201)) + [888]),
+        )
+        # Both subdivision levels were walked as their own
+        # windows, and the total page-call count stayed bounded:
+        # subdivision terminated instead of splitting forever.
+        sinces = self._initial_sinces(gh)
+        self.assertIn(quarter.isoformat(), sinces)
+        self.assertIn(half.isoformat(), sinces)
+        self.assertLess(len(gh.paths), 250)
+
+    def test_minimum_window_overflow_still_skips_repo(self):
+        class AlwaysNextGh(wd.GhClient):
+            """A wedged Link cycle: every page claims a next page,
+            so every window overflows the cap no matter how far it
+            subdivides. Items sit one minute after the window's
+            `since`, so no walk ever stops early at a window end."""
+
+            def __init__(self):
+                self.paths = []
+
+            def api_page(self, path):
+                self.paths.append(path)
+                if path.startswith("next:"):
+                    since, idx = path[len("next:"):].rsplit(":", 1)
+                    idx = int(idx)
+                else:
+                    since = urllib.parse.parse_qs(path.split("?", 1)[1])[
+                        "since"
+                    ][0]
+                    idx = 0
+                at = (
+                    wd.parse_iso(since) + timedelta(minutes=1)
+                ).isoformat()
+                return (
+                    [{"number": 1, "updated_at": at}],
+                    f"next:{since}:{idx + 1}",
+                )
+
+        now = datetime.now(timezone.utc)
+        # A single 30-minute window is already at the minimum
+        # width: overflow raises instead of subdividing.
+        since_dt = now - timedelta(minutes=30)
+        gh = AlwaysNextGh()
+        with self.assertRaises(RuntimeError) as ctx:
+            gh.recently_closed_issues(REPO, since_dt.isoformat())
+        self.assertIn("exceeded", str(ctx.exception))
+        # ...and through process_repo the repo skips cleanly with
+        # its watermark untouched (the #18190 skip guard), even
+        # though the 2-hour scan window subdivides once first.
+        watermark = (now - timedelta(hours=1)).isoformat()
+        actions, new_watermark = wd.process_repo(
+            AlwaysNextGh(), REPO, watermark
+        )
+        self.assertEqual(actions, [])
+        self.assertEqual(new_watermark, watermark)
+
+
 class PartialRepairTests(unittest.TestCase):
     """#21327: the repair is reopen, then remove status:done, then the
     evidence comment. A reopened issue leaves the closed-issue scan,

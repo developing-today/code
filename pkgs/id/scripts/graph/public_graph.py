@@ -79,6 +79,14 @@ def fetch(endpoint, params):
 
 def save_pack(data, pin, full, output):
     """Use an isolated collection so unverified objects cannot change local state."""
+    if not isinstance(data, bytes) or type(full) is not bool:
+        raise ValueError("expected pack bytes and an exact full flag")
+    digest(pin)
+    if not isinstance(output, (str, os.PathLike)):
+        raise ValueError("expected an output path")
+    output = os.fspath(output)
+    if not isinstance(output, str) or not output or "\x00" in output:
+        raise ValueError("expected a non-empty output path")
     with tempfile.TemporaryDirectory() as tmp:
         received = Path(tmp) / "received"
         refs = Path(tmp) / "refs"
