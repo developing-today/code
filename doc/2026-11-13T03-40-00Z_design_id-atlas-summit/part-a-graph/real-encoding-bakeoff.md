@@ -42,7 +42,7 @@ envelope reference.
 | engine             | what is stored                                                                                                                                  | engine and version                        |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
 | `chunked_binary`   | sorted canonical triples in u32-length-framed chunks of at most 4096 bytes, with a chunk directory and a trailer; immutable, no secondary index | in-test file format `idcb/1`              |
-| `redb_tuple`       | SPO and POS tables keyed by `id_core::tuple` encodings of the canonical term bytes (the current tuple-key materialization)                      | redb 5.0.0 (pinned)                       |
+| `redb_tuple`       | SPO and POS tables keyed by `id_core::tuple` encodings of the canonical term bytes (the current tuple-key materialization)                      | redb 5.0.1 (pinned)                       |
 | `sqlite_jsonb`     | one JSONB document per triple: structured terms plus hex term keys, with a unique (s, p, o) and a (p, o) expression index                       | SQLite 3.54.1 via rusqlite 0.42 (bundled) |
 | `sqlite_blob_rows` | interned `terms(bytes)` table plus a `WITHOUT ROWID` (s, p, o) table and a (p, o, s) index                                                      | SQLite 3.54.1 via rusqlite 0.42 (bundled) |
 
