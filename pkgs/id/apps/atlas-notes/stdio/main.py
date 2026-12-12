@@ -136,10 +136,7 @@ def terminal(port, app):
                     )
             elif command == "publish":
                 fields = {"session": session}
-                last_quote = None
-    if initial.get("local_notebook"):
-        print("Study Cards: after cite or resolve, use card QUESTION | review ID | confirm ID | cancel ID")
-        print("cards | reveal ID | forget ID | deck NEW_FILE | copy-answer ID NEW_FILE (includes answer text)")
+                if initial.get("local_notebook"):
                     slot, _, text = argument.partition(" ")
                     if slot not in ("a", "b") or not text.strip():
                         print("Use publish a TEXT or publish b TEXT")
