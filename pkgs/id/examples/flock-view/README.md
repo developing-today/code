@@ -49,6 +49,10 @@ with JavaScript MIME types for `.mjs`. Flights stay on the device.
 - **M** migrates, **S** scatters, **C** regroups and **G** glides.
   The last selection takes effect on the next command. The first movement
   always uses the initial migration row from Roc.
+- **F** or **Feedback** lets Roc adapt steering to crowding and net velocity.
+  It starts off and resets off. A preset takes priority for one tick. On
+  other steps the host sends [one aggregate observation](../flock-roc/README.md#adaptive-flight)
+  of the last completed movement. The control is disabled for older guests.
 - **Space** toggles flight when the sky has focus. **→** steps when paused.
   **R** resets the guest, the seed and the recording. Changing the bird
   count also resets. The page starts paused with reduced motion and pauses

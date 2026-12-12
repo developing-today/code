@@ -5,7 +5,8 @@ canvas { background: #081729; cursor: pointer }
 .transport button { flex: 1; white-space: nowrap }
 #modes { margin-top: 14px; display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px }
 #modes button { padding: 0 6px; min-height: 45px; font-size: 14px }
-#modes button[aria-pressed=true] { color: var(--aqua); border-color: var(--aqua); background: #123738 }
+#feedback { width: 100%; margin-top: 8px }
+#modes button[aria-pressed=true], #feedback[aria-pressed=true] { color: var(--aqua); border-color: var(--aqua); background: #123738 }
 kbd { color: var(--muted); font-size: 11px }
 #hint { min-height: 3.2em; margin-bottom: 16px; color: var(--ink) }
 .gains label { display: grid; align-items: center; grid-template-columns: 6em 1fr 1.5em; gap: 8px; margin-top: 10px; font-size: 14px }
