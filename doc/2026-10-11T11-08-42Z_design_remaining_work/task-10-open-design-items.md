@@ -15,6 +15,8 @@ The concurrency checks need the events back to the removal's causal past (design
 - p2panda-spaces handles multi-device group encryption. It is not production-ready (see task 05), so the design needs a plan without it.
 - The warnings count recipient devices, so device counts matter for the size tiers.
 
+Decided (IDEA-0137, #22201): each device has its own key and its own chain; the account key authorises devices only through signed `device.add` / `device.revoke` delegations, and a delegation signed by any other key changes nothing. Removing an account removes its devices. The warnings count an account's currently authorised devices — the device set, not the delegation events — and the group-encryption plan does not depend on p2panda-spaces. Implemented in the store layer as `device_delegations` in `pkgs/id/crates/id-store` (lane 1937-D slice): the persisted delegation record and per-account device set, the foreign-signer and self-as-device rejections, and the single authorisation and device-count decisions every surface reads.
+
 ## 3. Fork recovery
 
 A forked chain is frozen (task 02). Recovery: managers remove the author, then re-enrolment under a new device key (recommended). Decide the UI and the steps.
