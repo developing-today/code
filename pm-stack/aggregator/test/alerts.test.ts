@@ -41,6 +41,8 @@ import {
   type PushOutcome,
   type PushTarget,
   recordSwProbe,
+  serializePushPayload,
+  MAX_WEB_PUSH_PAYLOAD_BYTES,
   swProbeSummary,
 } from "../src/push.ts";
 import { renderAlerts } from "../src/render.ts";
@@ -400,14 +402,29 @@ describe("payload + deep link (design §3)", () => {
     for (const body of ["diagnostic output ".repeat(400), "診断出力🔧".repeat(500)]) {
       const longIncident = { ...incident, body };
       const payload = buildIncidentPayload(longIncident, "https://amd-6.example.ts.net", false);
-      const serialized = JSON.stringify(payload);
+      const serialized = serializePushPayload(payload);
 
-      expect(new TextEncoder().encode(serialized).byteLength).toBeLessThanOrEqual(3993);
+      expect(new TextEncoder().encode(serialized).byteLength).toBeLessThanOrEqual(MAX_WEB_PUSH_PAYLOAD_BYTES);
       expect(JSON.parse(serialized).body.length).toBeLessThan(payload.body.length);
       // Intake/storage keeps the original diagnostic; only the display copy is bounded.
       expect(longIncident.body).toBe(body);
       expect(payload.body).toContain(body);
     }
+  });
+
+  test("nested notification summaries are also bounded without mutating their source", () => {
+    const payload = {
+      class: "digest",
+      url: "https://amd-6.example.ts.net/alerts",
+      items: [{ title: "Recent incident", body: "通知🔔".repeat(1200) }],
+    };
+    const originalBody = payload.items[0].body;
+    const serialized = serializePushPayload(payload);
+    const wirePayload = JSON.parse(serialized);
+
+    expect(new TextEncoder().encode(serialized).byteLength).toBeLessThanOrEqual(MAX_WEB_PUSH_PAYLOAD_BYTES);
+    expect(wirePayload.items[0].body.length).toBeLessThan(originalBody.length);
+    expect(payload.items[0].body).toBe(originalBody);
   });
 
   test("short notifications retain their exact serialized shape", () => {
