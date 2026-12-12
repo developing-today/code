@@ -77,6 +77,18 @@ class SignedNames(unittest.TestCase):
             with self.assertRaises(ValueError):
                 signed_names._binding(valid | {"triples": rows}, cid(b"record"), ALICE, 100)
 
+    def test_non_string_owner_and_expiry_are_value_errors(self):
+        # Boundary oracle: malformed types fail closed as ValueError, never
+        # leak TypeError from re.fullmatch or the expiry comparison.
+        for owner in (123, b"a" * 64, None):
+            with self.subTest(owner=owner), self.assertRaises(ValueError):
+                signed_names._owner(owner)
+        for expiry, now in ((4102444800, 100), (None, 100),
+                            ("4102444800", "100"), ("4102444800", None),
+                            ("4102444800", True)):
+            with self.subTest(expiry=expiry, now=now), self.assertRaises(ValueError):
+                signed_names._expiry(expiry, now)
+
     def test_references_cannot_impersonate_an_owner(self):
         path = self.root / "refs"
         self.collection.pack(path)
