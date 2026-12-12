@@ -69,9 +69,11 @@ def export(collection, path):
     if not isinstance(text, str) or not text or "\0" in text:
         raise ValueError("expected a non-empty bundle path")
     try:
-        text.encode("utf-8")
+        encoded = text.encode("utf-8")
     except UnicodeEncodeError:
         raise ValueError("expected a UTF-8-encodable bundle path") from None
+    if len(encoded) > 4096:
+        raise ValueError("expected a bundle path of at most 4096 bytes")
     root = Path(text)
     if not callable(getattr(collection, "objects", None)):
         raise ValueError("expected a collection with objects")
@@ -79,7 +81,14 @@ def export(collection, path):
     if not isinstance(objects, dict):
         raise ValueError("expected collection objects as a dict")
     inventory(objects)
-    root.mkdir(mode=0o700)
+    try:
+        root.mkdir(mode=0o700)
+    except OSError:
+        # Boundary (#23650): an existing/misshapen bundle path fails
+        # closed like every other malformed input, never leaking
+        # FileExistsError/FileNotFoundError/NotADirectoryError, and
+        # pre-existing content is never touched.
+        raise ValueError("expected a new bundle directory") from None
     created = []
     try:
         with (root / "objects.csv").open("xb") as out:

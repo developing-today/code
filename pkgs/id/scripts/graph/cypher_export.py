@@ -49,9 +49,11 @@ def _bundle_path(path):
     if not isinstance(text, str) or not text or "\0" in text:
         raise ValueError("expected a non-empty bundle path")
     try:
-        text.encode("utf-8")
+        size = len(text.encode("utf-8"))
     except UnicodeEncodeError:
         raise ValueError("expected a non-empty bundle path") from None
+    if size > 4096:
+        raise ValueError("expected a non-empty bundle path")
     return Path(text)
 
 
@@ -62,7 +64,14 @@ def export(collection, path):
         raise ValueError("expected a collection with objects")
     objects = collection.objects()
     inventory(objects)
-    root.mkdir(mode=0o700)
+    try:
+        root.mkdir(mode=0o700)
+    except OSError:
+        # Boundary (#23650): an existing/misshapen bundle path fails
+        # closed like every other malformed input, never leaking
+        # FileExistsError/FileNotFoundError/NotADirectoryError, and
+        # pre-existing content is never touched.
+        raise ValueError("expected a new bundle directory") from None
     written = []
     try:
         with (root / "objects.json").open("xb") as out:

@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import subprocess
 import sys
 
@@ -90,15 +91,38 @@ def parser():
 
 
 def load(path, limit):
-    if type(limit) is not int or limit < 0:
+    if type(limit) is not int or not 0 <= limit <= 1 << 30:
         raise ValueError("expected a non-negative integer limit")
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError("expected a file path")
     path = os.fspath(path)
+    # Boundary: surrogate/overlong paths leaked UnicodeEncodeError or
+    # OSError from open instead of failing closed. The cap is on UTF-8
+    # bytes, not characters, so a 4096-character multibyte path cannot
+    # pass validation and then leak ENAMETOOLONG from open (#23659).
     if not isinstance(path, str) or not path or "\x00" in path:
         raise ValueError("expected a non-empty file path")
-    with Path(path).open("rb") as src:
-        data = src.read(limit + 1)
+    try:
+        size = len(path.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("expected a non-empty file path") from None
+    if size > 4096:
+        raise ValueError("expected a non-empty file path")
+    # Stat before opening (#23659): opening a FIFO blocks until a writer
+    # appears, and missing/directory/file-parent paths must fail closed
+    # with ValueError, never leak an OSError subclass. Mirrors
+    # collection._require_regular_file (#23639).
+    try:
+        mode = Path(path).stat().st_mode
+    except OSError:
+        raise ValueError("expected a non-empty file path") from None
+    if not stat.S_ISREG(mode):
+        raise ValueError("expected a non-empty file path")
+    try:
+        with Path(path).open("rb") as src:
+            data = src.read(limit + 1)
+    except OSError:
+        raise ValueError("expected a non-empty file path") from None
     if len(data) > limit:
         raise ValueError("file too large")
     return decode(data)
