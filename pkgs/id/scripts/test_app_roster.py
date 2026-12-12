@@ -238,5 +238,46 @@ class AppRosterTests(unittest.TestCase):
                 tracked_manifest_paths(self.apps)
 
 
+    def test_render_and_scan_fail_closed_on_injection_and_escape(self):
+        # Oracle (#23567): revision/cell values cannot inject Markdown,
+        # a missing apps root is an error (not an empty roster), a
+        # symlinked manifest cannot escape the apps root, and malformed
+        # module_hash/host declarations are refused.
+        for revision in ("rev\n# injected", "rev`x", "", " rev", 123):
+            with self.assertRaises(RosterError):
+                render_roster([], revision)
+            with self.assertRaises(RosterError):
+                find_apps([], revision, [], [])
+        rendered = render_roster(
+            [{"id": "x`y", "source": "s`rm\r#evil", "hosts": ["h|i`j\rk<l"]}], "rev"
+        )
+        self.assertNotIn("\r", rendered)
+        self.assertIn("x\\`y", rendered)
+        self.assertIn("&lt;l", rendered)
+        with self.assertRaises(RosterError):
+            scan_apps(self.apps / "missing")
+        with self.assertRaises(RosterError):
+            scan_apps(write_app(self.apps, "alpha", "alpha", ()))
+        outside = Path(self.temporary.name) / "outside.toml"
+        outside.write_text('[app]\nid = "beta"\n', encoding="utf-8")
+        beta = self.apps / "beta"
+        beta.mkdir()
+        (beta / "app.toml").symlink_to(outside)
+        with self.assertRaisesRegex(RosterError, "manifest resolves outside"):
+            scan_apps(self.apps)
+        (beta / "app.toml").unlink()
+        beta.rmdir()
+        manifest = self.apps / "alpha" / "app.toml"
+        for body in (
+            '[app]\nid = "alpha"\n[program]\nmodule_hash = "not-a-hash"\n',
+            '[app]\nid = "alpha"\n[program]\nsource = 123\n',
+            '[app]\nid = "alpha"\n[platforms]\nsupported = [" linux ", "linux"]\n',
+            '[app]\nid = "alpha"\n[platforms]\nsupported = ["linux", "linux"]\n',
+        ):
+            manifest.write_text(body, encoding="utf-8")
+            with self.assertRaises(RosterError):
+                scan_apps(self.apps)
+
+
 if __name__ == "__main__":
     unittest.main()

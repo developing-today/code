@@ -130,7 +130,7 @@ print(json.dumps({'model': 'MODEL_NAME', 'query_sha256': sha(data['query']),
             for bad_db in [None, "db", 123, object()]:
                 with self.assertRaises(ValueError):
                     local_vectors.generate(bad_db, [], {}, "car")
-            for bad_query in ["", " ", "z" * 4097, None, 123]:
+            for bad_query in ["", " ", "z" * 4097, None, 123, "q\ud800"]:
                 with self.assertRaises(ValueError):
                     local_vectors.generate(self.db, [], {}, bad_query)
             run.assert_not_called()
@@ -139,8 +139,24 @@ print(json.dumps({'model': 'MODEL_NAME', 'query_sha256': sha(data['query']),
         ).fetchone(), (0,))
 
     def test_malformed_helper_command_is_refused_before_subprocess(self):
-        for command in ([], (), None, "/bin/true", [123], [b"helper"], [""], ["helper", None]):
+        for command in ([], (), None, "/bin/true", [123], [b"helper"], [""], ["helper", None],
+                        ["/bin/true\ud800"], ["/bin/true\0x"]):
             with self.subTest(command=command), self.assertRaises(ValueError):
                 local_vectors.generate(self.db, command, {}, "car")
         with self.assertRaises(RuntimeError):
             local_vectors.generate(self.db, ("/nonexistent-atlas-helper",), {}, "car")
+
+    def test_surrogate_inputs_refused_with_module_value_error(self):
+        # #23562 oracle: exact ValueError (not leaked UnicodeEncodeError,
+        # its subclass) with the module's own message, before table/helper.
+        with patch("local_vectors._invoke") as run:
+            with self.assertRaisesRegex(ValueError, "nonempty query"):
+                local_vectors.generate(self.db, [], {}, "q\ud800")
+            with self.assertRaisesRegex(ValueError, "SHA-256 of their text"):
+                local_vectors.generate(self.db, [], {"x": "t\ud800"}, "car")
+            run.assert_not_called()
+        self.assertEqual(self.db.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name='graph_vectors'"
+        ).fetchone(), (0,))
+        with self.assertRaisesRegex(ValueError, "helper command arguments"):
+            local_vectors._invoke(["/bin/true\ud800"], {})

@@ -49,6 +49,16 @@ class GraphSearchTest(unittest.TestCase):
         self.assertIsNone(hits[0]["vector_rank"])
         self.assertEqual(atlas_graph.search({"a": "car"}, "bus"), [])
 
+    def test_unbounded_binary_and_object_ids_fail_closed(self):
+        # Boundary (BE774): binary paths and object IDs are bounded,
+        # NUL-free labels, like every sibling boundary in this package.
+        with self.assertRaises(ValueError):
+            atlas_graph.search({"a": "car"}, "car", binary="x" * 4097)
+        for object_id in ("x" * 4097, "a\x00b"):
+            with self.subTest(object_id=object_id[:8]):
+                with self.assertRaises(ValueError):
+                    atlas_graph.search({object_id: "car"}, "car")
+
     def test_exact_binding_and_limits(self):
         # Oracle: stale query, invalid dimension, NaN and zero norm must fail.
         for override in [

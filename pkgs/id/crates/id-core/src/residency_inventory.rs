@@ -433,7 +433,9 @@ mod tests {
             ResourceKind::ExecutionHost => "host",
         };
         if !inv.resources.iter().any(|record| record.kind == kind) {
-            inv = inv.add_resource(id, kind).add_evidence(ev(kind.plane(), id));
+            inv = inv
+                .add_resource(id, kind)
+                .add_evidence(ev(kind.plane(), id));
         }
         inv.declared_absent.insert(kind);
         let scope = if unscoped { Scope::Unscoped } else { scoped() };
@@ -445,7 +447,9 @@ mod tests {
         };
         assert_eq!(decision.is_allow(), unscoped);
         if !unscoped {
-            assert!(matches!(decision, Decision::Deny(reasons) if reasons.contains(&DenyReason::OutOfPolicy(kind.plane()))));
+            assert!(
+                matches!(decision, Decision::Deny(reasons) if reasons.contains(&DenyReason::OutOfPolicy(kind.plane())))
+            );
         }
     }
 

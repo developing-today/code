@@ -141,11 +141,11 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(path) = stack.pop() {
-        let entries = std::fs::read_dir(&path)
-            .with_context(|| format!("cannot list {}", path.display()))?;
+        let entries =
+            std::fs::read_dir(&path).with_context(|| format!("cannot list {}", path.display()))?;
         for entry in entries {
-            let entry = entry
-                .with_context(|| format!("cannot inspect an entry of {}", path.display()))?;
+            let entry =
+                entry.with_context(|| format!("cannot inspect an entry of {}", path.display()))?;
             let file_type = entry
                 .file_type()
                 .with_context(|| format!("cannot inspect {}", entry.path().display()))?;
@@ -157,9 +157,9 @@ fn dir_bytes(dir: &Path) -> Result<u64> {
             if file_type.is_dir() {
                 stack.push(entry.path());
             } else {
-                let metadata = entry
-                    .metadata()
-                    .with_context(|| format!("cannot read metadata of {}", entry.path().display()))?;
+                let metadata = entry.metadata().with_context(|| {
+                    format!("cannot read metadata of {}", entry.path().display())
+                })?;
                 total = total.saturating_add(metadata.len());
             }
         }
@@ -185,7 +185,11 @@ mod tests {
         std::fs::write(external.path().join("large"), [0; 4096]).unwrap();
         symlink(external.path(), journal.path().join("outside")).unwrap();
         symlink(journal.path(), nested.join("ancestor")).unwrap();
-        symlink(external.path().join("large"), journal.path().join("external-file")).unwrap();
+        symlink(
+            external.path().join("large"),
+            journal.path().join("external-file"),
+        )
+        .unwrap();
 
         assert_eq!(
             dir_bytes(journal.path()).unwrap(),

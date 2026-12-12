@@ -49,6 +49,49 @@ class TermParityGenerateTests(unittest.TestCase):
             with self.subTest(value=repr(value)), self.assertRaises(SystemExit):
                 MODULE.roc_str(value)
 
+    def run_generator(self, fixtures_text):
+        with tempfile.TemporaryDirectory() as tmp:
+            fixtures = Path(tmp) / "fixtures.json"
+            if isinstance(fixtures_text, bytes):
+                fixtures.write_bytes(fixtures_text)
+            else:
+                fixtures.write_text(fixtures_text, encoding="utf-8")
+            term_roc = Path(tmp) / "Term.roc"
+            term_roc.write_text("# fixture\n", encoding="utf-8")
+            return subprocess.run(
+                [sys.executable,
+                 str(Path(__file__).with_name("term-parity-generate.py")),
+                 str(fixtures), str(term_roc), str(Path(tmp) / "out.roc")],
+                capture_output=True, text=True,
+            )
+
+    def test_extra_and_duplicate_keys_are_refused(self):
+        import json as _json
+        case = {"name": "c", "width": 2, "height": 1, "prev": [],
+                "next": [], "paint": "p", "full": "f"}
+        valid = _json.dumps({"comment": "x", "cases": [case] * 10})
+        self.assertEqual(self.run_generator(valid).returncode, 0)
+        extra_top = _json.dumps({"cases": [case] * 10, "surprise": 1})
+        extra_case = _json.dumps(
+            {"cases": [dict(case, next_widht=3)] + [case] * 9})
+        duplicate = ('{"cases": ' + _json.dumps([case] * 10)
+                     + ', "cases": ' + _json.dumps([case] * 10) + "}")
+        for text in (extra_top, extra_case, duplicate):
+            with self.subTest(text=text[:60]):
+                result = self.run_generator(text)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("term-parity-generate:", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_malformed_fixtures_refuse_without_traceback(self):
+        for payload in ("{not json", b'{"cases": "\xff"}',
+                        "[" * 10000 + "]" * 10000):
+            with self.subTest(payload=repr(payload)[:40]):
+                result = self.run_generator(payload)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("term-parity-generate:", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
     def test_checked_in_fixtures_still_generate(self):
         fixtures = Path(__file__).parents[1] / "test-data/paint-primary-fixtures.json"
         if not fixtures.is_file():

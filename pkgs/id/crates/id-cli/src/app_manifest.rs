@@ -332,7 +332,11 @@ impl AssetSlot {
         encoded_bytes: u64,
         decoded_bytes: u64,
     ) -> Result<(), AssetMediaRefusal> {
-        if !self.mime_allow.iter().any(|allowed| allowed.eq_ignore_ascii_case(mime)) {
+        if !self
+            .mime_allow
+            .iter()
+            .any(|allowed| allowed.eq_ignore_ascii_case(mime))
+        {
             return Err(AssetMediaRefusal::Mime);
         }
         if encoded_bytes > self.max_encoded_bytes {
@@ -1348,7 +1352,10 @@ route = "/tic-tac-toe"
         let assets = manifest.assets.unwrap();
         let slot = &assets.slots[0];
 
-        assert_eq!(slot.check_media_budget("Image/PNG", 262_144, 4_194_304), Ok(()));
+        assert_eq!(
+            slot.check_media_budget("Image/PNG", 262_144, 4_194_304),
+            Ok(())
+        );
         assert_eq!(
             slot.check_media_budget("application/json", 1, 1),
             Err(AssetMediaRefusal::Mime)
@@ -1365,7 +1372,10 @@ route = "/tic-tac-toe"
 
     #[test]
     fn observed_asset_geometry_requires_declared_measurements() {
-        let source = format!("{}frame_width = 80\nframe_height = [16, 32]\n", asset_manifest());
+        let source = format!(
+            "{}frame_width = 80\nframe_height = [16, 32]\n",
+            asset_manifest()
+        );
         let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
         let assets = parsed.assets.unwrap();
         let slot = &assets.slots[0];
@@ -1386,19 +1396,31 @@ route = "/tic-tac-toe"
         assert_eq!(slot.check_media_geometry(upper), Ok(()));
         for (measured, refusal) in [
             (
-                ObservedAssetGeometry { tile_width: Some(65), ..upper },
+                ObservedAssetGeometry {
+                    tile_width: Some(65),
+                    ..upper
+                },
                 AssetGeometryRefusal::TileWidth,
             ),
             (
-                ObservedAssetGeometry { frame_width: None, ..upper },
+                ObservedAssetGeometry {
+                    frame_width: None,
+                    ..upper
+                },
                 AssetGeometryRefusal::FrameWidth,
             ),
             (
-                ObservedAssetGeometry { frame_height: Some(0), ..upper },
+                ObservedAssetGeometry {
+                    frame_height: Some(0),
+                    ..upper
+                },
                 AssetGeometryRefusal::FrameHeight,
             ),
             (
-                ObservedAssetGeometry { grid_rows: Some(1), ..upper },
+                ObservedAssetGeometry {
+                    grid_rows: Some(1),
+                    ..upper
+                },
                 AssetGeometryRefusal::GridRows,
             ),
         ] {
@@ -2231,10 +2253,20 @@ commands = ["play"]
 
         let source = format!("{MANIFEST}\n[capabilities]\nrequest = []\n");
         let explicit_empty = parse_app_manifest(&source, "tic-tac-toe").unwrap();
-        assert!(explicit_empty.capabilities.as_ref().unwrap().request.is_empty());
+        assert!(
+            explicit_empty
+                .capabilities
+                .as_ref()
+                .unwrap()
+                .request
+                .is_empty()
+        );
 
         let encoded = toml::to_string(&explicit_empty).unwrap();
-        assert_eq!(parse_app_manifest(&encoded, "tic-tac-toe").unwrap(), explicit_empty);
+        assert_eq!(
+            parse_app_manifest(&encoded, "tic-tac-toe").unwrap(),
+            explicit_empty
+        );
     }
 
     #[test]

@@ -827,24 +827,31 @@ export class AlertsStore {
     return rows[0]?.id ?? 0;
   }
 
-  /** Ack is exactly-once: only the open -> acked transition writes an
-   * event; a repeat ack returns the current state unchanged. */
+  /** Ack is exactly-once: repeated acks repair ledger writes interrupted
+   * after the status transition. */
   async ackIncident(id: string): Promise<{ incident: Incident | null; transitioned: boolean }> {
     const rows = await this.db.query<Incident>(
       `update ${this.ledgerTables.incidents} set status = 'acked', acked_at = now()
        where id = ${sqlStr(id)} and status = 'open' returning *`,
     );
-    if (rows[0]) {
-      await this.addEvent(id, "acked", {});
-      await this.db.query(
-        `update ${this.ledgerTables.sends} set acted_on_at = now() where incident_id = ${sqlStr(id)} and acted_on_at is null`,
-      );
-      // #14084 S2: the unified ledger's acted_on_at rides the same
-      // exactly-once transition.
-      await this.unifiedSends().markActedByIncident(id);
-      return { incident: rows[0], transitioned: true };
-    }
-    return { incident: await this.getIncident(id), transitioned: false };
+    const incident = rows[0] ?? await this.getIncident(id);
+    if (!incident || incident.status !== "acked") return { incident, transitioned: false };
+
+    // Each write is idempotent. If a later write fails, retrying reaches
+    // this repair path although the status is already `acked`.
+    await this.db.query(
+      `insert into ${this.ledgerTables.events} (incident_id, kind, detail)
+       select ${sqlStr(id)}, 'acked', ${sqlJson({})}
+       where not exists (
+         select 1 from ${this.ledgerTables.events} where incident_id = ${sqlStr(id)} and kind = 'acked'
+       )`,
+    );
+    await this.db.query(
+      `update ${this.ledgerTables.sends} set acted_on_at = now() where incident_id = ${sqlStr(id)} and acted_on_at is null`,
+    );
+    // #14084 S2: repair the unified ledger alongside the legacy ledger.
+    await this.unifiedSends().markActedByIncident(id);
+    return { incident, transitioned: rows.length > 0 };
   }
 
   /** #8568: close the open incident for a (source, key) pair — the

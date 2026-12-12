@@ -98,7 +98,7 @@
     6178,
     6179
   ],
-  "uncovered_count": 13,
+  "uncovered_count": 14,
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
@@ -167,6 +167,14 @@
       "venue": null,
       "status": "uncovered",
       "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); run on demand via Fleet. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
+    },
+    {
+      "id": "id.scripts.parity-generators",
+      "paths": ["pkgs/id/scripts/test_parity_generators.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_parity_generators.py -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); run on demand via Fleet. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
     },
     {
       "id": "id.scripts.preservation-fixture",
