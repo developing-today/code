@@ -350,4 +350,19 @@ if [ "$RC" -ne 2 ] || ! grep -q "duplicate file argument" "$TMP/out"; then
 fi
 echo "pass: duplicate explicit file refused"
 
+# Symlink anchor (#23948): invoking a symlinked copy in discovery mode
+# must lint the script's own tree, not the decoy tree (missing roots).
+mkdir -p "$TMP/real/.github/scripts" "$TMP/real/.github/workflows" "$TMP/real/.github/actions" "$TMP/decoy/.github/scripts"
+cp "$CHECK" "$TMP/real/.github/scripts/check-workflows.sh"
+cp "$TMP/valid-workflow.yml" "$TMP/real/.github/workflows/valid.yml"
+ln -s "$TMP/real/.github/scripts/check-workflows.sh" "$TMP/decoy/.github/scripts/check-workflows.sh"
+RC=0
+ACTIONLINT_BIN="$TMP/stub-actionlint" timeout 10 bash "$TMP/decoy/.github/scripts/check-workflows.sh" >"$TMP/out" 2>&1 || RC=$?
+if [ "$RC" -ne 0 ] || ! grep -q "actionlint over 1 workflow" "$TMP/out"; then
+  echo "FAIL: symlinked invocation should lint the script tree, got $RC" >&2
+  cat "$TMP/out" >&2
+  exit 1
+fi
+echo "pass: symlinked invocation lints the script tree, not the decoy tree"
+
 echo "check-workflows.test: all contract tests passed"

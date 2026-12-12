@@ -37,7 +37,15 @@
 # name per line to compare against instead of evaluating the flake.
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "check-id-pr-checks: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+repo_root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -f "$1" ]; }; }; then
   echo "usage: check-id-pr-checks.sh [list-file]" >&2
   exit 2

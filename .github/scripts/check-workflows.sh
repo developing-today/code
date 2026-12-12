@@ -24,7 +24,15 @@
 # checksum verification) before calling this script.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Resolve symlinks before anchoring (#23948): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "check-workflows: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+SCRIPT_DIR="$(cd "$(dirname "$script_path")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 CALLER_DIR="$PWD"
 cd "$REPO_ROOT"
