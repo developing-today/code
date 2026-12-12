@@ -768,6 +768,17 @@ class TestDumpRepairFilter(unittest.TestCase):
         )
         self.assertEqual(self.run_filter(data), data)
 
+    def test_misescaped_schema_insert_outside_writable_schema_passes_unchanged(self):
+        self.assertEqual(self.run_filter(BROKEN_SCHEMA_INSERT), BROKEN_SCHEMA_INSERT)
+
+    def test_schema_looking_lines_inside_block_comments_pass_unchanged(self):
+        data = (
+            b"/* dump note begins\n"
+            + BROKEN_SCHEMA_INSERT
+            + b"PRAGMA writable_schema=ON;\n*/\n"
+        )
+        self.assertEqual(self.run_filter(data), data)
+
     def test_quoteless_schema_literal_passes_byte_identical(self):
         data = (
             b"INSERT INTO sqlite_schema(type,name,tbl_name,rootpage,sql)"
@@ -846,6 +857,41 @@ class TestDumpRepairFilter(unittest.TestCase):
         )
         self.assertEqual(self.run_filter(data), data)
 
+    def test_schema_looking_lines_inside_multiline_text_are_preserved_by_sqlite(self):
+        # #24338: the line-prefix lookahead used to mistake the schema
+        # INSERT inside this double-quoted TEXT value for a top-level
+        # repair candidate when the next line looked like a statement.
+        import sqlite3
+
+        fake_schema = (
+            BROKEN_SCHEMA_INSERT
+            + b"PRAGMA writable_schema=ON;\n"
+            b"INSERT INTO notes VALUES(2,'top-level-looking');\n"
+        )
+        data = (
+            b"BEGIN TRANSACTION;\n"
+            b"CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT);\n"
+            b'INSERT INTO notes VALUES(1, "before\n'
+            + fake_schema
+            + b'after");\nCOMMIT;\n'
+        )
+        filtered = self.run_filter(data)
+        results = []
+        for script in (data, filtered):
+            db = sqlite3.connect(":memory:")
+            db.executescript(script.decode())
+            rows = db.execute(
+                "SELECT id, CAST(body AS BLOB) FROM notes ORDER BY id"
+            ).fetchall()
+            schema = db.execute(
+                "SELECT type, name, tbl_name, sql FROM sqlite_schema "
+                "ORDER BY type, name"
+            ).fetchall()
+            results.append((rows, schema))
+            db.close()
+        self.assertEqual(filtered, data)
+        self.assertEqual(results[0], results[1])
+
     def run_filter_capped(self, data: bytes, cap: int) -> bytes:
         env = dict(os.environ, REPAIR_DUMP_MAX_CANDIDATE_BYTES=str(cap))
         result = subprocess.run(
@@ -870,8 +916,9 @@ class TestDumpRepairFilter(unittest.TestCase):
             b" VALUES('table','big','big',0,'CREATE TABLE big (\n"
         )
         filler = (b"x" * 100 + b"\n") * 100  # 10 KB, no terminator line
-        data = opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
-        expected = opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
+        scope = b"PRAGMA writable_schema=ON;\n"
+        data = scope + opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
+        expected = scope + opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
         self.assertEqual(self.run_filter_capped(data, 4096), expected)
 
     def test_cap_crossed_on_terminating_line_does_not_leak_passthrough(self):
@@ -890,8 +937,9 @@ class TestDumpRepairFilter(unittest.TestCase):
         # line itself is what pushes the buffer over it.
         self.assertLessEqual(len(opener) + len(filler), 4096)
         self.assertGreater(len(opener) + len(filler) + len(b"');\n"), 4096)
-        data = opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
-        expected = opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
+        scope = b"PRAGMA writable_schema=ON;\n"
+        data = scope + opener + filler + b"');\n" + BROKEN_SCHEMA_INSERT
+        expected = scope + opener + filler + b"');\n" + ESCAPED_SCHEMA_INSERT
         self.assertEqual(self.run_filter_capped(data, 4096), expected)
 
     def test_over_cap_valid_candidate_end_recognised_before_blank_line(self):
@@ -910,8 +958,9 @@ class TestDumpRepairFilter(unittest.TestCase):
             b" VALUES('table','big','big',0,'CREATE TABLE big (\n"
         )
         filler = (b"x" * 100 + b"\n") * 100  # 10 KB, no terminator line
-        data = opener + filler + b"');\n" + b"\n" + BROKEN_SCHEMA_INSERT
-        expected = opener + filler + b"');\n" + b"\n" + ESCAPED_SCHEMA_INSERT
+        scope = b"PRAGMA writable_schema=ON;\n"
+        data = scope + opener + filler + b"');\n" + b"\n" + BROKEN_SCHEMA_INSERT
+        expected = scope + opener + filler + b"');\n" + b"\n" + ESCAPED_SCHEMA_INSERT
         self.assertEqual(self.run_filter_capped(data, 4096), expected)
 
     def test_over_cap_interior_insert_line_is_not_a_boundary(self):
@@ -946,7 +995,8 @@ class TestDumpRepairFilter(unittest.TestCase):
         # it -- that is where the corruption would appear.
         filler2 = (b"x" * 100 + b"\n") * 20
         data = (
-            opener
+            b"PRAGMA writable_schema=ON;\n"
+            + opener
             + filler
             + fake_complete
             + b"\n"
@@ -956,7 +1006,8 @@ class TestDumpRepairFilter(unittest.TestCase):
             + BROKEN_SCHEMA_INSERT
         )
         expected = (
-            opener
+            b"PRAGMA writable_schema=ON;\n"
+            + opener
             + filler
             + fake_complete
             + b"\n"
@@ -987,20 +1038,22 @@ class TestDumpRepairFilter(unittest.TestCase):
             env=env,
         )
         try:
-            proc.stdin.write(opener + filler)
+            scope = b"PRAGMA writable_schema=ON;\n"
+            proc.stdin.write(scope + opener + filler)
             proc.stdin.flush()
             ready, _, _ = select.select([proc.stdout], [], [], 15)
             self.assertTrue(
                 ready, "no output before EOF: the candidate is being buffered whole"
             )
             first = os.read(proc.stdout.fileno(), 4096)
-            self.assertTrue(first.startswith(b"INSERT INTO sqlite_schema("))
+            self.assertTrue(first.startswith(scope + b"INSERT INTO sqlite_schema("))
             proc.stdin.write(b"');\nPRAGMA writable_schema=OFF;\n")
             proc.stdin.close()
             rest = proc.stdout.read()
             self.assertEqual(proc.wait(timeout=60), 0)
             self.assertEqual(
-                first + rest, opener + filler + b"');\nPRAGMA writable_schema=OFF;\n"
+                first + rest,
+                scope + opener + filler + b"');\nPRAGMA writable_schema=OFF;\n",
             )
         finally:
             if proc.poll() is None:

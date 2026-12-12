@@ -79,6 +79,116 @@ TOP_LEVEL_START = re.compile(
     re.IGNORECASE,
 )
 
+WRITABLE_SCHEMA = re.compile(
+    rb"\s*PRAGMA\s+writable_schema\s*=\s*(ON|OFF|TRUE|FALSE|1|0)\s*\Z",
+    re.IGNORECASE,
+)
+
+
+class _SQLScanner:
+    """Track SQL statement boundaries without retaining the dump.
+
+    A repair candidate is eligible only at a statement boundary and
+    inside writable_schema scope. Quoted values and SQL comments can
+    span lines, so line prefixes alone are not enough to identify a
+    schema INSERT.
+    """
+
+    def __init__(self):
+        self.quote = None
+        self.bracket_quote = False
+        self.line_comment = False
+        self.block_comment = False
+        self.statement_has_code = False
+        self.statement_prefix = bytearray()
+        self.writable_schema = False
+
+    @property
+    def at_statement_start(self):
+        return (
+            not self.statement_has_code
+            and self.quote is None
+            and not self.bracket_quote
+            and not self.block_comment
+        )
+
+    def _record(self, byte):
+        if len(self.statement_prefix) < 512:
+            self.statement_prefix.append(byte)
+
+    def _end_statement(self):
+        match = WRITABLE_SCHEMA.fullmatch(bytes(self.statement_prefix))
+        if match:
+            self.writable_schema = match.group(1).upper() in (b"ON", b"TRUE", b"1")
+        self.statement_prefix.clear()
+        self.statement_has_code = False
+
+    def finish_external_statement(self):
+        """Reset after a buffered candidate consumed one whole statement."""
+        self.quote = None
+        self.bracket_quote = False
+        self.line_comment = False
+        self.block_comment = False
+        self._end_statement()
+
+    def feed(self, data):
+        i = 0
+        while i < len(data):
+            byte = data[i]
+            following = data[i + 1 : i + 2]
+            if self.line_comment:
+                if byte in (0x0A, 0x0D):  # newline
+                    self.line_comment = False
+                i += 1
+                continue
+            if self.block_comment:
+                if byte == 0x2A and following == b"/":  # */
+                    self.block_comment = False
+                    i += 2
+                else:
+                    i += 1
+                continue
+            if self.bracket_quote:
+                if byte == 0x5D:  # ]
+                    self.bracket_quote = False
+                i += 1
+                continue
+            if self.quote is not None:
+                if byte == self.quote:
+                    if following == bytes((self.quote,)):
+                        i += 2
+                        continue
+                    self.quote = None
+                i += 1
+                continue
+            if byte == 0x2D and following == b"-":  # -- line comment
+                self.line_comment = True
+                i += 2
+                continue
+            if byte == 0x2F and following == b"*":  # /* block comment */
+                self.block_comment = True
+                i += 2
+                continue
+            if byte in (0x27, 0x22, 0x60):  # ', ", `
+                self.statement_has_code = True
+                self._record(byte)
+                self.quote = byte
+                i += 1
+                continue
+            if byte == 0x5B:  # SQLite's [identifier] quoting
+                self.statement_has_code = True
+                self.bracket_quote = True
+                i += 1
+                continue
+            if byte == 0x3B:  # ; outside strings/comments
+                self._end_statement()
+                i += 1
+                continue
+            if byte not in SPACE:
+                self.statement_has_code = True
+            self._record(byte)
+            i += 1
+
 
 def parse_literal(text, pos):
     """Parse a SQLite string literal opening at text[pos].
@@ -277,6 +387,7 @@ def main():
     buffered_bytes = 0
     passthrough = False
     tracker = None
+    scanner = _SQLScanner()
     lines = iter(sys.stdin.buffer)
     line = next(lines, None)
     while line is not None:
@@ -298,6 +409,7 @@ def main():
             ):
                 passthrough = False
                 tracker = None
+                scanner.finish_external_statement()
         elif buffered is not None:
             buffered.append(line)
             buffered_bytes += len(line)
@@ -322,27 +434,41 @@ def main():
                     passthrough = True
                     tracker = _LiteralTracker()
                     tracker.feed(chunk)
+                else:
+                    scanner.finish_external_statement()
             elif line.rstrip(b"\r\n").endswith(STATEMENT_END):
                 chunk = b"".join(buffered)
                 if ends_statement(chunk, next_line):
                     out.write(repair_chunk(chunk))
                     buffered = None
                     buffered_bytes = 0
+                    scanner.finish_external_statement()
+            # Buffered candidate bytes belong to one already identified
+            # top-level statement; do not feed its deliberately malformed
+            # quoting back into the global lexical scanner.
         elif line.lstrip().startswith(SCHEMA_INSERT):
-            if line.rstrip(b"\r\n").endswith(STATEMENT_END) and ends_statement(
-                line, next_line
-            ):
+            if scanner.at_statement_start and scanner.writable_schema and line.rstrip(
+                b"\r\n"
+            ).endswith(STATEMENT_END) and ends_statement(line, next_line):
                 out.write(repair_chunk(line))
+                scanner.finish_external_statement()
             elif len(line) > MAX_CANDIDATE_BYTES:
                 out.write(line)
-                passthrough = True
-                tracker = _LiteralTracker()
-                tracker.feed(line)
-            else:
+                if scanner.at_statement_start and scanner.writable_schema:
+                    passthrough = True
+                    tracker = _LiteralTracker()
+                    tracker.feed(line)
+                else:
+                    scanner.feed(line)
+            elif scanner.at_statement_start and scanner.writable_schema:
                 buffered = [line]
                 buffered_bytes = len(line)
+            else:
+                out.write(line)
+                scanner.feed(line)
         else:
             out.write(line)
+            scanner.feed(line)
         line = next_line
     if buffered is not None:
         out.write(b"".join(buffered))
