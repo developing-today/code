@@ -682,6 +682,60 @@ mod tests {
         Ok(())
     }
 
+    // Oracle: bounded SQLite pages and their deduplicated union must
+    // produce the same first k matches as the pure full-snapshot model.
+    fn compare_pages(flags: &[u8], limit: usize) -> Result<()> {
+        use id_core::portable_graph::link;
+        use serde_json::json;
+        let dir = tempfile::tempdir()?;
+        let mut left = GraphStore::open(&dir.path().join("a"), 0)?;
+        let mut right = GraphStore::open(&dir.path().join("b"), 0)?;
+        let mut ids = Vec::new();
+        for label in ["a", "b"] {
+            let obj = file(&cid(label.as_bytes()), 1, label, &[], "bytes")?;
+            ids.push(left.insert(obj.clone())?);
+            right.insert(obj)?;
+        }
+        for (i, &bits) in flags.iter().enumerate() {
+            let from = &ids[usize::from(bits & 1)];
+            let to = &ids[usize::from((bits >> 1) & 1)];
+            let edge = link(
+                from,
+                if bits & 8 == 0 { "r" } else { "s" },
+                to,
+                &i.to_string(),
+                bits & 4 != 0,
+            )?;
+            if bits & 16 == 0 {
+                left.insert(edge.clone())?;
+            }
+            if bits & 16 != 0 || bits & 32 != 0 {
+                right.insert(edge)?;
+            }
+        }
+        let mut model = left.snapshot()?;
+        model.extend(right.snapshot()?);
+        for direction in ["out", "in", "either", "undirected"] {
+            let req = json!({"match":[{"from":"x","edge":"e","to":"y","relation":"r","direction":direction}],
+                "return":["x","e","y"],"limit":limit});
+            let expected = super::super::query::query(&model, &req)?;
+            ensure!(
+                GraphStore::query_union(&[&left, &right], &req)? == expected,
+                "page mismatch for {direction}"
+            );
+        }
+        Ok(())
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config::with_cases(32))]
+        #[test]
+        fn test_union_page_model(flags in proptest::collection::vec(0u8..64,0..24),limit in 1usize..9){
+            let result=compare_pages(&flags,limit);
+            proptest::prop_assert!(result.is_ok(),"{:?}",result);
+        }
+    }
+
     #[test]
     fn test_ordered_relation_page() -> Result<()> {
         use id_core::portable_graph::link;

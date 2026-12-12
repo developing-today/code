@@ -79,7 +79,49 @@ pub(super) fn export_scoped(
     Ok(Value::String(STANDARD.encode(bytes)))
 }
 
+// A verified signature proves who sent the rows, not the rows' truth.
+// Where the projection exposes an edge, the pack lets us check its type,
+// relation, orientation and any known endpoints without trusting that claim.
+fn check_links(request: &Value, rows: &[Value], objects: &Objects) -> Result<()> {
+    for hop in request["match"].as_array().context("missing match")? {
+        let edge = hop["edge"].as_str().context("missing edge")?;
+        let from = hop["from"].as_str().context("missing from")?;
+        let to = hop["to"].as_str().context("missing to")?;
+        let direction = hop["direction"].as_str().unwrap_or("out");
+        for row in rows {
+            let Some(id) = row[edge].as_str() else {
+                continue;
+            };
+            let obj = objects.get(id).context("projected edge missing")?;
+            ensure!(
+                obj["kind"] == "link" && obj["relation"] == hop["relation"],
+                "projected edge contradicts relation"
+            );
+            let shared = obj["undirected"] == true;
+            let matches = |var: &str, field: &str| {
+                row.get(var)
+                    .or_else(|| request["bind"].get(var))
+                    .is_none_or(|v| v == &obj[field])
+            };
+            let forward = matches(from, "from") && matches(to, "to");
+            let reverse = matches(to, "from") && matches(from, "to");
+            ensure!(
+                match direction {
+                    "out" => !shared && forward,
+                    "in" => !shared && reverse,
+                    "either" => forward || reverse,
+                    "undirected" => shared && (forward || reverse),
+                    _ => false,
+                },
+                "projected edge contradicts direction or endpoints"
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn import(
+    request: &Value,
     store: &mut GraphStore,
     rows: &[Value],
     content: bool,
@@ -112,6 +154,7 @@ pub(super) fn import(
         selected == objects,
         "result pack includes unrequested descriptors"
     );
+    check_links(request, rows, &selected)?;
     let pin = pack::pin(&selected)?;
     let mut file = NamedTempFile::new()?;
     file.write_all(&bytes)?;
@@ -154,26 +197,33 @@ mod tests {
             assert!(export(&source, &[json!({"edge":nested})], full).is_err());
         }
         let rows = [json!({"edge":edge})];
+        let request = crate::graph::syntax::parse("MATCH (a)-[edge:related]->(b) RETURN edge")?;
         let refs = export(&source, &rows, false)?;
+        let wrong = crate::graph::syntax::parse("MATCH (a)-[edge:other]->(b) RETURN edge")?;
+        assert!(import(&wrong, &mut replica, &rows, false, &refs).is_err());
+        let wrong = crate::graph::syntax::parse("MATCH (a)-[edge:related]->(b) RETURN edge,a,b")?;
+        let flipped = [json!({"a":b,"b":a,"edge":edge})];
+        assert!(import(&wrong, &mut replica, &flipped, false, &refs).is_err());
+        assert!(replica.snapshot()?.is_empty());
         let full = export(&source, &rows, true)?;
-        assert!(import(&mut replica, &rows, false, &full).is_err());
-        assert!(import(&mut replica, &rows, true, &refs).is_err());
+        assert!(import(&request, &mut replica, &rows, false, &full).is_err());
+        assert!(import(&request, &mut replica, &rows, true, &refs).is_err());
         let extra = export(&source, &[json!({"edge":edge, "extra":sibling})], false)?;
-        assert!(import(&mut replica, &rows, false, &extra).is_err());
-        assert!(import(&mut replica, &[], false, &refs).is_err());
-        assert_eq!(import(&mut replica, &[], false, &Value::Null)?, 0);
+        assert!(import(&request, &mut replica, &rows, false, &extra).is_err());
+        assert!(import(&request, &mut replica, &[], false, &refs).is_err());
+        assert_eq!(import(&request, &mut replica, &[], false, &Value::Null)?, 0);
 
         // Oracle: a single altered payload byte must prevent every write.
         let mut corrupt = STANDARD.decode(full.as_str().context("expected pack")?)?;
         *corrupt.last_mut().context("empty pack")? ^= 1;
         let corrupt = Value::String(STANDARD.encode(corrupt));
-        assert!(import(&mut replica, &rows, true, &corrupt).is_err());
+        assert!(import(&request, &mut replica, &rows, true, &corrupt).is_err());
         assert!(replica.snapshot()?.is_empty());
-        assert_eq!(import(&mut replica, &rows, false, &refs)?, 3);
+        assert_eq!(import(&request, &mut replica, &rows, false, &refs)?, 3);
         let objects = replica.snapshot()?;
         assert!(!objects.contains_key(&sibling));
         assert_eq!(replica.missing(&objects)?, [cid(b"same source")]);
-        assert_eq!(import(&mut replica, &rows, true, &full)?, 3);
+        assert_eq!(import(&request, &mut replica, &rows, true, &full)?, 3);
         assert!(replica.missing(&objects)?.is_empty());
         assert_eq!(objects, replica.snapshot()?);
         Ok(())

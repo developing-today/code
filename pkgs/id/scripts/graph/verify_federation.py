@@ -5,7 +5,7 @@ Parse the sole binary argument before opening files or starting subprocesses.
 All identities, tickets, collection data and direct Iroh listeners are temporary.
 """
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 from pathlib import Path
 import re
@@ -209,6 +209,30 @@ def verify(binary, root):
             run(graph("replica", "get", target, root / mode), fail=(mode == "refs"))
         check((root / "content").read_bytes() == payload, "source bytes changed in transit")
     print("Verified cross-store joins, relayed and direct answers, trust boundaries and replication")
+
+    # Oracle: seven distinct intermediaries and the leaf exercise all eight
+    # allowed hops. Requiring the same origin throughout is insufficient
+    # unless the leaf also approves every earlier intermediary.
+    chain = [f"hop{i}" for i in range(7)] + ["leaf"]
+    path = [run([*identity(name), "id"]) for name in chain]
+    tickets = [root / f"long-{i}.ticket" for i in range(len(path))]
+    longroute = policy("long", allow_direct=True, peers={path[0]: str(tickets[0])},
+                       routes=[dict(route, path=path)])
+    with ExitStack() as hosts:
+        for i in reversed(range(len(path))):
+            if i + 1 < len(path):
+                forwarding = dict(forward=True, peers={path[i + 1]: str(tickets[i + 1])})
+            else:
+                forwarding = {}
+            config = policy(f"long-{i}", callers=[path[i - 1] if i else origin],
+                            transit=path[:max(i - 1, 0)], **common, **forwarding)
+            hosts.enter_context(host(chain[i], config, tickets[i]))
+        for mode in ([], ["--direct"]):
+            report = ask(likes, *mode, config=longroute)
+            check(not report["partial"] and report["rows"] == expected
+                  and report["sources"][0]["path"] == path,
+                  f"eight-hop path failed: {report!r}")
+    print("Verified both return modes with seven relays and an eighth answering peer")
 
 
 if __name__ == "__main__":

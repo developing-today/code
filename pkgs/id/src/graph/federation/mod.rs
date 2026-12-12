@@ -51,13 +51,6 @@ async fn signer() -> Result<SigningKey> {
     Ok(SigningKey::from_bytes(&secret))
 }
 
-fn evaluate(store: &GraphStore, queries: &[Value]) -> Result<Vec<Vec<Value>>> {
-    queries
-        .iter()
-        .map(|q| Ok(serde_json::from_value(store.query(q)?)?))
-        .collect()
-}
-
 fn capped(query: &Value, rows: &[Value]) -> bool {
     rows.len() as u64 >= query["limit"].as_u64().unwrap_or(100)
 }
@@ -85,7 +78,13 @@ fn consume(
         0
     } else {
         ensure!(rows.len() == 1, "can only replicate complete results");
-        evidence::import(store, &rows[0], mode == Mode::Content, &evidence)?
+        evidence::import(
+            &queries[0],
+            store,
+            &rows[0],
+            mode == Mode::Content,
+            &evidence,
+        )?
     };
     Ok((rows, imported))
 }
@@ -129,8 +128,22 @@ pub async fn run(store: &mut GraphStore, query: &Value, opts: &FederateArgs) -> 
         "no eligible route for these relations and trust settings"
     );
     ranked.truncate(fanout);
-    let mut rows = evaluate(store, &queries)?;
-    let mut partial = skipped > 0 || queries.iter().zip(&rows).any(|(q, r)| capped(q, r));
+    // Treat a local budget overrun like an unavailable remote fragment.
+    // Validation and permission failures above remain hard errors.
+    let mut local_errors = Vec::new();
+    let mut rows = Vec::<Vec<Value>>::new();
+    for (i, q) in queries.iter().enumerate() {
+        match store.query(q) {
+            Ok(value) => rows.push(serde_json::from_value(value)?),
+            Err(err) => {
+                local_errors.push(json!({"fragment":i,"error":err.to_string()}));
+                rows.push(Vec::new());
+            }
+        }
+    }
+    let mut partial = !local_errors.is_empty()
+        || skipped > 0
+        || queries.iter().zip(&rows).any(|(q, r)| capped(q, r));
     let local: Vec<_> = rows.iter().map(Vec::len).collect();
     let mut sources = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(opts.timeout);
@@ -234,7 +247,7 @@ pub async fn run(store: &mut GraphStore, query: &Value, opts: &FederateArgs) -> 
         Value::Array(unique.into_values().take(limit).collect())
     };
     Ok(
-        json!({"origin":origin,"local_counts":local,"rows":result,"partial":partial,"sources":sources,"skipped":skipped}),
+        json!({"origin":origin,"local_counts":local,"local_errors":local_errors,"rows":result,"partial":partial,"sources":sources,"skipped":skipped}),
     )
 }
 
