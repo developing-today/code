@@ -40,10 +40,12 @@
   ],
   "durable_objects": {
     "bindings": [
-      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" }
+      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" },
+      { "class_name": "Launchpad", "name": "STORE" }
     ]
   },
   "migrations": [
-    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" }
+    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" },
+    { "new_sqlite_classes": ["Launchpad"], "tag": "v2" }
   ]
 }

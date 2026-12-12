@@ -4,10 +4,31 @@ Open [index.html](index.html) directly in a modern browser. The static viewer re
 a local recording through **Open file** or drag and drop. The first flight is a
 deterministic synthetic illustration. Its performance says nothing about ECS tick rates.
 
+## One portable HTML file
+
+From this directory, build the Roc guest as described below. Then use Bun
+to bundle the guest, live flight, and player into a new file.
+
+```sh
+bash ../flock-roc/verify.sh
+bun standalone.mjs /tmp/Flight.html
+```
+
+Open **Flight.html** directly in a recent browser with WebAssembly enabled.
+There is no server or installation requirement for the recipient. Use **Save**
+before switching to **Open player**, then select the downloaded recording.
+Use **Fly live** to start a fresh flight. Mobile file previews can suppress
+JavaScript. Open the file in a browser that supports local HTML execution.
+
+`bash verify-live.sh` checks both the staged site and the single file with
+the same native reference. It uses offline Chromium with a desktop viewport
+and an emulated phone for the file. Real phone download behavior depends on
+the browser and the operating system.
+
 ## Fly live in a browser
 
 [Live flight](live.html) runs the same compiled [Roc policy](../flock-roc/web/main.roc)
-as the [native window](../flock-lab/README.md). Serve it over HTTP. The recording
+as the [native window](../flock-lab/README.md). Serve the multi-file version over HTTP. The recording
 player still works from disk without Wasm or a web server.
 
 From this directory, use the pinned [Roc toolchain](../flock-roc/README.md),
@@ -28,6 +49,10 @@ with JavaScript MIME types for `.mjs`. Flights stay on the device.
 - **M** migrates, **S** scatters, **C** regroups and **G** glides.
   The last selection takes effect on the next command. The first movement
   always uses the initial migration row from Roc.
+- **F** or **Feedback** lets Roc adapt steering to crowding and net velocity.
+  It starts off and resets off. A preset takes priority for one tick. On
+  other steps the host sends [one aggregate observation](../flock-roc/README.md#adaptive-flight)
+  of the last completed movement. The control is disabled for older guests.
 - **Space** toggles flight when the sky has focus. **→** steps when paused.
   **R** resets the guest, the seed and the recording. Changing the bird
   count also resets. The page starts paused with reduced motion and pauses

@@ -321,5 +321,6 @@ export async function handlePmServiceScheduled(
 
 export default {
   fetch: (req: Request, env: PmServiceEnv) => handlePmServiceFetch(req, env),
-  scheduled: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) => handlePmServiceScheduled(event, env),
+  scheduled: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) =>
+    handlePmServiceScheduled(event, env),
 };

@@ -215,6 +215,139 @@ async fn test_a_full_journal_refuses_a_save_and_stays_readable() {
     );
 }
 
+/// The bytes held by the files under `dir`, recursively. Test-only
+/// mirror of the journal's own budget measurement.
+fn test_dir_bytes(dir: &std::path::Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(metadata) = entry.metadata() {
+                total = total.saturating_add(metadata.len());
+            }
+        }
+    }
+    total
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_concurrent_saves_cannot_pass_the_same_stale_budget_measurement() {
+    // A race on the budget check must behave exactly like the same
+    // saves run one after another: the same number accepted, the same
+    // final size, and every excess save refused with the storage-full
+    // error. Before the check-and-publish were serialized, concurrent
+    // saves could all observe usage below the budget before any of
+    // them published, so the race accepted more saves than the
+    // sequential run and pushed the journal further over budget.
+    let key = [7; 32];
+    let content = b"race payload, same bytes every save";
+    let barrier_saves = 8usize;
+
+    // Sequential oracle: fresh journal, same key, same budget, same
+    // content, saves one at a time until refused. The budget is sized
+    // from a probe journal so a few saves fit and the rest refuse.
+    let probe_dir = tempfile::tempdir().unwrap();
+    let probe = ClientJournal::open(probe_dir.path(), SigningKey::from_bytes(&key)).unwrap();
+    let mut probe_used = Vec::new();
+    for _ in 0..6 {
+        probe.save("text/plain", content).await.unwrap();
+        probe_used.push(test_dir_bytes(probe_dir.path()));
+    }
+    // Room for three probe saves, plus one byte: the fourth sequential
+    // save still fits the check, the fifth finds the budget exhausted.
+    let budget = probe_used[2] + 1;
+
+    let seq_dir = tempfile::tempdir().unwrap();
+    let sequential =
+        ClientJournal::open_with_storage_budget(seq_dir.path(), SigningKey::from_bytes(&key), budget)
+            .unwrap();
+    let mut sequential_accepted = 0usize;
+    let mut sequential_refused = 0usize;
+    for _ in 0..barrier_saves + 8 {
+        match sequential.save("text/plain", content).await {
+            Ok(_) => sequential_accepted += 1,
+            Err(error) => {
+                assert!(
+                    error.to_string().contains("storage is full"),
+                    "sequential refusal names something else: {error}"
+                );
+                sequential_refused += 1;
+            }
+        }
+    }
+    assert!(sequential_accepted >= 1, "budget fits no save at all");
+    assert!(sequential_refused >= 1, "budget refuses no save at all");
+    let sequential_used = test_dir_bytes(seq_dir.path());
+
+    // The race: the same journal shape, the same budget, all saves
+    // released at once from a barrier.
+    let race_dir = tempfile::tempdir().unwrap();
+    let raced = Arc::new(
+        ClientJournal::open_with_storage_budget(race_dir.path(), SigningKey::from_bytes(&key), budget)
+            .unwrap(),
+    );
+    let barrier = Arc::new(tokio::sync::Barrier::new(barrier_saves + 8));
+    let mut handles = Vec::new();
+    for _ in 0..barrier_saves + 8 {
+        let journal = Arc::clone(&raced);
+        let gate = Arc::clone(&barrier);
+        handles.push(tokio::spawn(async move {
+            gate.wait().await;
+            journal.save("text/plain", content).await
+        }));
+    }
+    let mut race_accepted = Vec::new();
+    let mut race_refused = 0usize;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(id) => race_accepted.push(id),
+            Err(error) => {
+                assert!(
+                    error.to_string().contains("storage is full"),
+                    "raced refusal names something else: {error}"
+                );
+                race_refused += 1;
+            }
+        }
+    }
+
+    assert_eq!(
+        race_accepted.len(),
+        sequential_accepted,
+        "the race accepted {} saves, the sequential run {}",
+        race_accepted.len(),
+        sequential_accepted
+    );
+    assert!(race_refused >= 1, "the race refused no save at all");
+    assert!(
+        test_dir_bytes(race_dir.path()) <= sequential_used,
+        "the race left the journal larger than the sequential run"
+    );
+
+    // A refused save changes nothing: every accepted event stays
+    // readable and reported as unsynchronized work (order-insensitive:
+    // the report follows chain order, not task-completion order).
+    for id in &race_accepted {
+        assert!(raced.holds(*id).await, "an accepted save is not held");
+    }
+    let reported = raced.unsynchronized().await.unwrap();
+    assert_eq!(reported.len(), race_accepted.len());
+    for id in &race_accepted {
+        assert!(reported.contains(id), "an accepted save is not reported");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn test_the_unsynchronized_report_empties_after_a_clean_session() {
     let client_dir = tempfile::tempdir().unwrap();

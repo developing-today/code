@@ -26,13 +26,13 @@ The 2026-11-24 code census was explicitly a lower bound. A repeat-read search of
 
 `supplements/scripts/fetch-reconcile.py` queries merged PRs through `2026-12-11T23:58:12Z` via `fleet gh api`, in bounded windows with repeated reads. All 62 search buckets stabilized; raw pages and bucket readbacks are in `supplements/github-search/`. The frozen-set subtraction yielded 8,573 uncovered PR IDs:
 
-| Repository | Missing from frozen-window census | Merged after snapshot | Total exact IDs routed |
-|---|---:|---:|---:|
-| developing-today/code | 2,276 | 5,629 | 7,905 |
-| developing-today-forks/opencode | 0 | 171 | 171 |
-| developing-today-forks/openchamber | 0 | 471 | 471 |
-| dezren39/fleet | 0 | 26 | 26 |
-| **Total** | **2,276** | **6,297** | **8,573** |
+| Repository                         | Missing from frozen-window census | Merged after snapshot | Total exact IDs routed |
+| ---------------------------------- | --------------------------------: | --------------------: | ---------------------: |
+| developing-today/code              |                             2,276 |                 5,629 |                  7,905 |
+| developing-today-forks/opencode    |                                 0 |                   171 |                    171 |
+| developing-today-forks/openchamber |                                 0 |                   471 |                    471 |
+| dezren39/fleet                     |                                 0 |                    26 |                     26 |
+| **Total**                          |                         **2,276** |             **6,297** |              **8,573** |
 
 The exact ID arrays and live outcomes are in `supplements/frontier-summary.json`. `supplements/scripts/make-frontier-packets.py` split the set into 36 validated `feature_slice` packets (maximum 250 PRs each), all enqueued to `repo-health-code-pilot`. `supplements/frontier-task-ids.json` maps each packet to its task ID; `supplements/enqueued-tasks.json` preserves the broker responses. Tasks 28193–28228 cover the 8,573 IDs. Fleet's 26-PR slice uses the code pilot as its execution repo because the validator rejects `dezren39/fleet` as a queue execution repo; its `payload.slice.repo` remains `dezren39/fleet`, and its dedupe key is `repo-health:v1:slice:developing-today/code:issue:13879:slice-47`.
 

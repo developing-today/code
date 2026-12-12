@@ -6,7 +6,7 @@ This chapter covers the two kinds of consumer that sit at the edge of the librar
 
 ## The shared platform package
 
-All Roc guests build against one platform package, `pkgs/id/examples/roc-world/`: `platform.roc` plus a freestanding Zig host adapter (`host/src/host.zig`, `host/src/native_worker.zig`, and the generated `host/src/roc_platform_abi.zig`), pinned to Roc nightly-2026-10-04-130536d per the app READMEs, with Zig 0.16. The platform exposes six pure-Roc modules to apps, declared in `platform.roc` as `exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText]`.
+All Roc guests build against one platform package, `pkgs/id/examples/roc-world/`: `platform.roc` plus a freestanding Zig host adapter (`host/src/host.zig`, `host/src/native_worker.zig`, and the generated `host/src/roc_platform_abi.zig`), pinned to Roc nightly-2026-10-04-130536d per the app READMEs, with Zig 0.16. The platform exposes nine pure-Roc modules to apps, declared in `platform.roc` as `exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText, Term, Ui, Line]`.
 
 Every app provides the same eight functions (the `requires` block in `platform.roc`); an app with no use for one provides a stub:
 
@@ -37,9 +37,9 @@ The runtime provider set named in `ABI.md` is `time.now`, `time.tick` (subscribe
 
 The Roc client library is `RocCap`: a session issuing request ids `r0`, `r1`, and so on, with `issue`, `attach`, `requests`, and `route`, and builders `chat_request`, `now_request`, `players_request`, `world_request`, `history_request`, `records_request`, `schedule_at_request`, and `schedule_cancel_request`.
 
-## The Roc guest apps: 66 packaged, plus the examples guests
+## The Roc guest apps: packaged roster and examples
 
-Checked-in `.wasm` artefacts sit beside most apps, so the host conformance suites run without a Roc toolchain. `pkgs/id/apps/` holds 66 packaged apps: the original four (tic-tac-toe, space-invaders, checkers and chess), treated in detail in the table below, plus the 38 multiplatform apps added 2026-12-01, enumerated compactly after it, plus 24 further apps added 2026-12-09/10, named after that enumeration. Ten further guests live in `pkgs/id/examples/` and share the detailed table.
+Checked-in `.wasm` artefacts sit beside most apps, so the host conformance suites run without a Roc toolchain. The current manifest-derived [roster](../reference/app-roster.md) contains 77 packaged apps. The table below documents the original four apps, the 38 added 2026-12-01, 24 added 2026-12-09/10, and 10 more added after those batches; the lending app added by this slice is not yet described in the table. This list is illustrative rather than exhaustive; the generated roster is the source for current app IDs, sources and declared hosts. Ten further guests live in `pkgs/id/examples/` and share the detailed table.
 
 | App              | Location                     | What it does                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -102,6 +102,8 @@ The other 38 packaged apps, compactly (the description is each app's own `app.to
 | Microblog        | `apps/twitter/`         | Microblog feed with 280-char posts, replies, quotes, polls, viewer petnames, and ATProto DID/handle verification.                                                                          |
 
 The 24 apps added 2026-12-09/10, compactly (the living catalogue is [Starter-library catalogue: the living conformance record](../research/starter-catalogue.md)): `backgammon` (seeded-dice backgammon), `battleship` (per-viewer views and commit-reveal placements), `bricks`, `cal-personal` (calendar with iCalendar import, export and recurrence, plus pinned-tzdb time zones and `schedule.at` alarms), `cal-shared` (a mergeable multi-writer calendar log with per-viewer free/busy), `calc-basic` (an exact base-10 calculator on Roc `Dec`), `calc-graph`, `calc-prog`, `calc-sci-rpn`, `calc-units-fx` (the calculator family, slices 2–5), `checklist` (offline mergeable shared lists), `connect-four`, `contacts` (a petname contact book with vCard import and export), `craps`, `farkle`, `go`, `light-trails`, `mancala`, `paddle-ball`, `poll` (plurality, approval and ranked-choice polls), `reversi`, `timers` (background Pomodoro and countdown fires), `trio-drop` (a falling-block game), and `yacht`.
+
+The 10 apps added since: `atlas-notes`, `bill-split`, `bridge`, `codenames`, `hearts`, `meeting-planner`, `patience`, `recipe-scaler`, `spades` and `study`.
 
 Two neighbours in `examples/` are not apps. `examples/roc-world/` is the shared platform package itself, and `examples/roc-import-policy/` is a compile-fixture matrix (`fixtures.json`) for the import gate (#5994, #5956), executed by the `id-caps` integration test.
 

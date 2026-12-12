@@ -13,3 +13,6 @@ cargo run --manifest-path ../flock-lab/Cargo.toml --locked --release -- \
   --birds 10000 --ticks 120 --backend bevy --switch 60:hecs \
   --plan "$work/flight.plan" --record "$work/reference.flock"
 bun check-live.cjs "$work/public" "$work/reference.flock"
+html="${FLIGHT_OUTPUT:-$work/Flight.html}"
+bun standalone.mjs "$html"
+bun check-live.cjs "$html" "$work/reference.flock"

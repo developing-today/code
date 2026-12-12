@@ -203,13 +203,22 @@ class GhClient:
         out = self.run(["api", path])
         return json.loads(out.stdout) if out.stdout.strip() else None
 
+    def api_paginated(self, path):
+        # --paginate follows the response's Link: rel="next" URL
+        # verbatim and concatenates every page into one JSON array.
+        # For large result sets GitHub serves that next link with a
+        # cursor instead of an offset, so this never sends a `page`
+        # parameter (see recently_closed_issues, #23224).
+        out = self.run(["api", "--paginate", path])
+        return json.loads(out.stdout) if out.stdout.strip() else []
+
     def recently_closed_issues(self, repo, since_iso):
         # Percent-encode the query: since_iso carries a "+00:00" UTC
         # offset, and a raw "+" in a query string decodes as a space,
         # which makes GitHub silently return an empty list (found
         # live 2026-11-25 during the #10105 fixture verification --
         # the watchdog saw no closes at all).
-        # Paginate through every page (#18190): the list is sorted by
+        # Read through every page (#18190): the list is sorted by
         # updated_at ascending and `since` filters on updated_at, not
         # closed_at, so a busy repo has more than one page of closed
         # issues updated since the watermark — old closes re-touched
@@ -219,30 +228,63 @@ class GhClient:
         # so the watermark never advanced. The fork repos have few
         # enough closed issues that one page sufficed, which is why
         # only the code watermark was stuck.
-        issues = []
-        page = 1
-        while True:
-            query = urllib.parse.urlencode(
-                {
-                    "state": "closed",
-                    "since": since_iso,
-                    "sort": "updated",
-                    "direction": "asc",
-                    "per_page": 100,
-                    "page": page,
-                }
-            )
-            batch = self.api(f"repos/{repo}/issues?{query}") or []
-            issues.extend(i for i in batch if "pull_request" not in i)
-            if len(batch) < 100:
-                return issues
-            page += 1
+        # Cursor pagination, not offset pagination (#23224): the
+        # #18190 fix walked ?page=1, 2, ... and GitHub 422s that on
+        # a large result set ("Pagination with the page parameter is
+        # not supported for large datasets, please use cursor based
+        # pagination") — the 2026-12-12 catch-up run proved it at
+        # page=100 on the code repo's 16-day backlog window, and the
+        # whole code repo was SKIPPED. api_paginated follows the
+        # Link rel="next" cursor, so no `page` parameter is sent.
+        query = urllib.parse.urlencode(
+            {
+                "state": "closed",
+                "since": since_iso,
+                "sort": "updated",
+                "direction": "asc",
+                "per_page": 100,
+            }
+        )
+        issues = self.api_paginated(f"repos/{repo}/issues?{query}") or []
+        return [i for i in issues if "pull_request" not in i]
 
     def timeline(self, repo, number):
-        return self.api(f"repos/{repo}/issues/{number}/timeline?per_page=100") or []
+        # Read through every page (#18190): the timeline is
+        # chronological, so page 1 alone holds the OLDEST events —
+        # on an issue with more than 100 timeline events the close
+        # event (and the cross-references around it) sits on a later
+        # page and latest_close finds no close at all. Such an issue
+        # was silently skipped as unexaminable while the watermark
+        # still advanced past its close on other issues' evidence —
+        # the watermark must only advance past closes actually
+        # examined.
+        # Cursor pagination, not offset pagination (#23235): the
+        # #18190 fix walked ?page=1, 2, ... and the same walk 422s
+        # on a large result set ("Pagination with the page
+        # parameter is not supported for large datasets, please use
+        # cursor based pagination") — proven live for the
+        # recently-closed list at page=100 (#23224). api_paginated
+        # follows the Link rel="next" cursor, so no `page`
+        # parameter is sent.
+        return (
+            self.api_paginated(
+                f"repos/{repo}/issues/{number}/timeline?per_page=100"
+            )
+            or []
+        )
 
     def open_sub_issue_count(self, repo, number):
-        subs = self.api(f"repos/{repo}/issues/{number}/sub_issues?per_page=100") or []
+        # Cursor pagination, not a single page (#23249): the old
+        # single `per_page=100` read missed open sub-issues past
+        # the first 100, so the open-sub-issues rule under-fired.
+        # api_paginated follows the Link rel="next" cursor, so no
+        # `page` parameter is sent (same fix as #23224/#23235).
+        subs = (
+            self.api_paginated(
+                f"repos/{repo}/issues/{number}/sub_issues?per_page=100"
+            )
+            or []
+        )
         return sum(1 for s in subs if s.get("state") == "open")
 
     def reopen(self, repo, number):
@@ -382,7 +424,10 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
     is NOT fatal: the read is retried once, then the issue is logged
     and skipped and the run continues with the remaining issues. A
     skipped close is not "examined", so the watermark never advances
-    past it — it is re-examined on the next run.
+    past it — it is re-examined on the next run. The same holds for
+    the recently-closed list call itself: if it fails, the repo is
+    skipped with its watermark untouched and the run continues with
+    the remaining repos.
     """
     if watermark_iso:
         since = parse_iso(watermark_iso) - timedelta(seconds=SCAN_OVERLAP_SECONDS)
@@ -391,7 +436,19 @@ def process_repo(client, repo, watermark_iso, dry_run=False):
     actions = []
     examined = []
     skip_floor = None
-    issues = client.recently_closed_issues(repo, since.isoformat())
+    try:
+        issues = client.recently_closed_issues(repo, since.isoformat())
+    except RuntimeError as exc:
+        # Non-fatal (#18190): the list call is a gh call too, and a
+        # wedged one must not kill the run — the remaining repos
+        # still deserve their sweep and the run its summary. No
+        # close was examined, so the watermark stays exactly where
+        # it was and every close is re-offered next run.
+        print(
+            f"closure-watchdog: {repo}: SKIPPED — recently-closed list failed: {exc}",
+            flush=True,
+        )
+        return [], watermark_iso
     print(
         f"closure-watchdog: {repo}: {len(issues)} recently closed "
         f"issue(s) since {since.isoformat()} (watermark {watermark_iso})",

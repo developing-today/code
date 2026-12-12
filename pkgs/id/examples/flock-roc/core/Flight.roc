@@ -84,7 +84,7 @@ Flight := {}.{
     }
 
     as_json : Session -> Str
-    as_json = |s| "{\"tick\":${U64.to_str(s.tick)},\"mode\":\"${s.mode}\"}"
+    as_json = |s| "{\"tick\":${U64.to_str(s.tick)},\"mode\":\"${s.mode}\",\"feedback\":1}"
 
     Controls : Rules
 

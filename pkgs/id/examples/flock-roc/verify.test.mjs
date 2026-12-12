@@ -29,7 +29,7 @@ for (const command of controls) {
         const checkpoint = guest.snapshot();
         guest = await open();
         guest.restore(checkpoint);
-        assert.deepEqual(guest.records(), { tick: 4, mode: "scatter" });
+        assert.deepEqual(guest.records(), { tick: 4, mode: "scatter", feedback: 1 });
     }
     wasm.push(guest.view());
 }

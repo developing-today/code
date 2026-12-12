@@ -12,6 +12,7 @@ const hints = {
 };
 
 let moduleBytes, guest, flock, history, rule, pending, mode;
+let feedback = false, supported = false;
 let running = false, ready = false, lastTime, animation;
 const interval = 1000 / 30;
 
@@ -63,6 +64,13 @@ function showMode() {
   $("step").disabled = !ready || running;
 }
 
+function showFeedback() {
+  const button = $("feedback");
+  button.disabled = !supported;
+  button.setAttribute("aria-pressed", String(feedback));
+  button.firstChild.nodeValue = supported ? (feedback ? "Feedback on " : "Feedback off ") : "Unavailable ";
+}
+
 function select(command) {
   if (!ready) return;
   pending = command;
@@ -83,7 +91,7 @@ function fail(error) {
   ready = running = false;
   cancelAnimationFrame(animation);
   for (const node of document.querySelectorAll("button, select")) node.disabled = true;
-  $("status").textContent = "Flight stopped. " + error.message + " Build the Roc module and reload over HTTP.";
+  $("status").textContent = "Flight stopped. " + error.message + ($("guest") ? " Reopen the original file." : " Build the Roc module and reload over HTTP.");
   $("badge").textContent = "Stopped";
 }
 
@@ -94,6 +102,8 @@ async function reset(resume) {
   try {
     guest = await WebWasmApp.instantiate(moduleBytes, 0n);
     rule = parseRow(guest.view(), 0);
+    supported = guest.records()?.feedback === 1;
+    feedback = false;
     mode = "migrate";
     pending = null;
     flock = new Flock(Number($("birds").value));
@@ -101,6 +111,7 @@ async function reset(resume) {
     ready = true;
     $("status").textContent = "";
     for (const node of document.querySelectorAll("button, select")) node.disabled = false;
+    showFeedback();
     draw();
     run(resume);
   } catch (error) {
@@ -111,7 +122,10 @@ async function reset(resume) {
 function tick() {
   // As in flock-lab/src/pilot.rs, the guest supplies tick zero at startup.
   if (history.tick) {
-    guest.update(1, pending || "step");
+    if (history.tick > 0xffffffff) throw new Error("Reset before guest tick rollover.");
+    // A preset takes this command slot. Never queue an old observation.
+    const command = pending || (feedback ? flock.observation(history.tick - 1) : "step");
+    guest.update(1, command);
     rule = parseRow(guest.view(), history.tick);
     if (pending) {
       mode = pending;
@@ -139,6 +153,10 @@ function fly(now) {
 }
 
 for (const button of buttons) button.onclick = () => select(button.dataset.mode);
+$("feedback").onclick = () => {
+  feedback = !feedback;
+  showFeedback();
+};
 $("play").onclick = () => run(!running);
 $("sky").onclick = () => $("play").click();
 $("step").onclick = () => {
@@ -162,6 +180,7 @@ document.addEventListener("keydown", event => {
   const key = event.key.toLowerCase();
   const command = { m: "migrate", s: "scatter", c: "regroup", g: "glide" }[key];
   if (command) select(command);
+  else if (key === "f" && !event.repeat) $("feedback").click();
   else if (key === "arrowright") $("step").click();
   else if (key === "r" && !event.repeat) $("reset").click();
   else if (key === " " && !event.target.matches("button")) {
@@ -174,9 +193,14 @@ document.addEventListener("visibilitychange", () => {
 });
 
 try {
-  const response = await fetch("../flock-roc/web/flock.wasm");
-  if (!response.ok) throw new Error("flock.wasm returned HTTP " + response.status + ".");
-  moduleBytes = await response.arrayBuffer();
+  const embedded = $("guest");
+  if (embedded) {
+    moduleBytes = Uint8Array.from(atob(embedded.textContent), c => c.charCodeAt(0));
+  } else {
+    const response = await fetch("../flock-roc/web/flock.wasm");
+    if (!response.ok) throw new Error("flock.wasm returned HTTP " + response.status + ".");
+    moduleBytes = await response.arrayBuffer();
+  }
   if (moduleBytes.byteLength > 16 * 1024 * 1024) throw new Error("Roc module exceeds 16 MiB.");
   await reset(!document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
 } catch (error) {

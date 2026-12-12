@@ -93,10 +93,7 @@
     },
     {
       "id": "id.meeting-planner.python",
-      "paths": [
-        "pkgs/id/apps/meeting-planner/test_meeting.py",
-        "pkgs/id/apps/meeting-planner/test_selection.py"
-      ],
+      "paths": ["pkgs/id/apps/meeting-planner/test_meeting.py", "pkgs/id/apps/meeting-planner/test_selection.py"],
       "invocation": "python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -108,9 +105,7 @@
     },
     {
       "id": "id.study.anki-text",
-      "paths": [
-        "pkgs/id/apps/study/tests/anki_text_test.py"
-      ],
+      "paths": ["pkgs/id/apps/study/tests/anki_text_test.py"],
       "invocation": "python3 -I pkgs/id/apps/study/tests/anki_text_test.py -v",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -122,9 +117,7 @@
     },
     {
       "id": "id.scripts.bagit-snapshot",
-      "paths": [
-        "pkgs/id/scripts/test_bagit_snapshot.py"
-      ],
+      "paths": ["pkgs/id/scripts/test_bagit_snapshot.py"],
       "invocation": "python3 pkgs/id/scripts/test_bagit_snapshot.py -v",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -136,9 +129,7 @@
     },
     {
       "id": "id.scripts.capability-catalogue",
-      "paths": [
-        "pkgs/id/scripts/test_capability_catalogue.py"
-      ],
+      "paths": ["pkgs/id/scripts/test_capability_catalogue.py"],
       "invocation": "python3 -I pkgs/id/scripts/test_capability_catalogue.py -v",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -150,9 +141,7 @@
     },
     {
       "id": "id.scripts.app-transcript-oracles",
-      "paths": [
-        "pkgs/id/scripts/test_app_transcript_oracles.py"
-      ],
+      "paths": ["pkgs/id/scripts/test_app_transcript_oracles.py"],
       "invocation": "python3 -I pkgs/id/scripts/test_app_transcript_oracles.py -v",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -164,9 +153,7 @@
     },
     {
       "id": "id.firmware.host-conformance",
-      "paths": [
-        "pkgs/id/firmware/tests/conformance.rs"
-      ],
+      "paths": ["pkgs/id/firmware/tests/conformance.rs"],
       "invocation": "cd pkgs/id && cargo test --locked -p id-firmware --features host-test --test conformance",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -196,9 +183,7 @@
     },
     {
       "id": "id.meeting-planner.browser",
-      "paths": [
-        "pkgs/id/e2e/meeting-planner/hosts.spec.ts"
-      ],
+      "paths": ["pkgs/id/e2e/meeting-planner/hosts.spec.ts"],
       "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -211,9 +196,7 @@
     },
     {
       "id": "id.study.browser",
-      "paths": [
-        "pkgs/id/e2e/study/hosts.spec.ts"
-      ],
+      "paths": ["pkgs/id/e2e/study/hosts.spec.ts"],
       "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c study.config.ts",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -332,9 +315,7 @@
     },
     {
       "id": "id.rust.flock-lab",
-      "paths": [
-        "pkgs/id/examples/flock-lab/src/**"
-      ],
+      "paths": ["pkgs/id/examples/flock-lab/src/**"],
       "invocation": "nix develop ./pkgs/id --command cargo test --locked --manifest-path ./pkgs/id/examples/flock-lab/Cargo.toml",
       "venue": {
         "workflow": ".github/workflows/id-bench.yml",
@@ -347,9 +328,7 @@
     },
     {
       "id": "id.shell.flock-recordings",
-      "paths": [
-        "pkgs/id/examples/flock-lab/check-recordings.sh"
-      ],
+      "paths": ["pkgs/id/examples/flock-lab/check-recordings.sh"],
       "invocation": "nix develop ./pkgs/id --command bash pkgs/id/examples/flock-lab/check-recordings.sh",
       "venue": {
         "workflow": ".github/workflows/id-bench.yml",
@@ -362,9 +341,7 @@
     },
     {
       "id": "id.rust.flock-avian",
-      "paths": [
-        "pkgs/id/examples/flock-avian/src/**"
-      ],
+      "paths": ["pkgs/id/examples/flock-avian/src/**"],
       "invocation": "nix develop ./pkgs/id --command cargo test --locked --manifest-path pkgs/id/examples/flock-avian/Cargo.toml",
       "venue": {
         "workflow": ".github/workflows/id-bench.yml",
@@ -584,6 +561,20 @@
       "notes": "Standalone crate, no path dependencies; pure domain twin of the Roc colony guest (#13605), oracle-checked against colony/two-deliveries. No wasm build yet."
     },
     {
+      "id": "id.examples.flock-rapier-replay",
+      "paths": ["pkgs/id/examples/flock-rapier-replay/src/**"],
+      "invocation": "cargo test --manifest-path examples/flock-rapier-replay/Cargo.toml --locked (test-rust-examples flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22773, 22762],
+      "notes": "Same-build Rapier 2D checkpoint replay of a fixed-step contact scene driven by bounded impulses derived from the checked-in FLOCK1 Roc policy trace; not cross-engine parity or a live authority handoff."
+    },
+    {
       "id": "id.examples.flock-component.contract",
       "paths": [
         "pkgs/id/examples/flock-component/Cargo.toml",
@@ -613,10 +604,7 @@
     },
     {
       "id": "id.web.signed-world-e2e",
-      "paths": [
-        "pkgs/id/e2e/signed-world/*.spec.ts",
-        "pkgs/id/e2e/signed-world-text/plain-counter.spec.ts"
-      ],
+      "paths": ["pkgs/id/e2e/signed-world/*.spec.ts", "pkgs/id/e2e/signed-world-text/plain-counter.spec.ts"],
       "invocation": "node node_modules/@playwright/test/cli.js test <spec> (test-e2e flake check; signed-world specs use Firefox, plain counter uses its dedicated config)",
       "venue": {
         "workflow": ".github/workflows/id-e2e-nightly.yml",
@@ -1169,7 +1157,12 @@
     },
     {
       "id": "mcpx.realsoftware.playwright-isolation",
-      "paths": ["pkgs/mcpx/internal/e2e/real_playwright_test.go", "pkgs/mcpx/real-browser-servers.nix", "lib/default.nix", ".github/workflows/mcpx-realsoftware-nightly.yml"],
+      "paths": [
+        "pkgs/mcpx/internal/e2e/real_playwright_test.go",
+        "pkgs/mcpx/real-browser-servers.nix",
+        "lib/default.nix",
+        ".github/workflows/mcpx-realsoftware-nightly.yml"
+      ],
       "invocation": "go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m",
       "venue": {
         "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",

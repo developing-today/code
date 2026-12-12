@@ -51,10 +51,15 @@ def parse(text):
                 "number": int(found[1]),
                 "wave": wave,
                 "parallel": bool(found[2]),
+                "indent": len(found[1]) + 2,
                 "text": "",
             }
             steps.append(step)
-        elif step is not None and line.startswith("   - "):
+        elif (
+            step is not None
+            and (found := re.match(r"(\s+)- ", line))
+            and len(found[1]) == step["indent"]
+        ):
             step["text"] += line + "\n"
     for fields in steps:
         text = fields["text"]
@@ -113,7 +118,11 @@ def problems(steps, package):
             if len(ns) > 1
         ]
     if package:
-        cited = "".join(step["text"] for step in steps)
+        cited = "\n".join(
+            match[1]
+            for step in steps
+            for match in re.finditer(r"\bCites:\s*([^\n]*)", step["text"])
+        )
         for record in sorted(Path(package, "decisions").glob("D*.md")):
             source = re.search(r"^- Source: (\S+)", record.read_text(), re.MULTILINE)
             decision = record.name.split("-")[0]

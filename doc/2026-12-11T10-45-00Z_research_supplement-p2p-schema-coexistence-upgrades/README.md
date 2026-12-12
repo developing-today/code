@@ -34,17 +34,17 @@ Track I §2.3 frames ID's core schema-evolution scenario: **Friend A upgrades a 
 
 ## 3. Multi-Version Coexistence Design Matrix
 
-| Schema Change | Mechanism | `v1` Peer Behavior | `v2` Peer Behavior |
-|---|---|---|---|
-| Add optional field | Unknown-field preservation / patch delta (S2–S3) | Preserves unknown field untouched on edit | Reads default if absent on `v1` records |
-| Rename / reshape field | Bidirectional Cambria lens (S1) | Continues reading/writing old field name | Translates `v1` patches to new shape on ingest |
-| Historical record replay | Embedded `schema_digest` (Avro pattern, S4) | Reads with `v1` reader schema | Promotes lazily via `v2` reader schema |
-| Semantic breaking change | New predicate/type URI + expand-contract | Ignores new type safely | Dual-writes during transition window |
+| Schema Change            | Mechanism                                        | `v1` Peer Behavior                        | `v2` Peer Behavior                             |
+| ------------------------ | ------------------------------------------------ | ----------------------------------------- | ---------------------------------------------- |
+| Add optional field       | Unknown-field preservation / patch delta (S2–S3) | Preserves unknown field untouched on edit | Reads default if absent on `v1` records        |
+| Rename / reshape field   | Bidirectional Cambria lens (S1)                  | Continues reading/writing old field name  | Translates `v1` patches to new shape on ingest |
+| Historical record replay | Embedded `schema_digest` (Avro pattern, S4)      | Reads with `v1` reader schema             | Promotes lazily via `v2` reader schema         |
+| Semantic breaking change | New predicate/type URI + expand-contract         | Ignores new type safely                   | Dual-writes during transition window           |
 
 ## 4. Verified Primary Sources
 
-- **S1:** Ink & Switch (Geoffrey Litt et al.), *Project Cambria: Translate Your Data with Lenses* — <https://www.inkandswitch.com/cambria/>
-- **S2:** Google, *Protocol Buffers Encoding (Unknown Fields & Forward Compatibility)* — <https://protobuf.dev/programming-guides/encoding/>
-- **S3:** IETF, *RFC 8949: Concise Binary Object Representation (CBOR)* — <https://www.rfc-editor.org/info/rfc8949/>
-- **S4:** Apache Software Foundation, *Apache Avro Specification (Schema Resolution)* — <https://avro.apache.org/docs/current/specification/>
-- **S5:** Kenton Varda, *Cap'n Proto Schema Language & Evolution Rules* — <https://capnproto.org/language>
+- **S1:** Ink & Switch (Geoffrey Litt et al.), _Project Cambria: Translate Your Data with Lenses_ — <https://www.inkandswitch.com/cambria/>
+- **S2:** Google, _Protocol Buffers Encoding (Unknown Fields & Forward Compatibility)_ — <https://protobuf.dev/programming-guides/encoding/>
+- **S3:** IETF, _RFC 8949: Concise Binary Object Representation (CBOR)_ — <https://www.rfc-editor.org/info/rfc8949/>
+- **S4:** Apache Software Foundation, _Apache Avro Specification (Schema Resolution)_ — <https://avro.apache.org/docs/current/specification/>
+- **S5:** Kenton Varda, _Cap'n Proto Schema Language & Evolution Rules_ — <https://capnproto.org/language>
