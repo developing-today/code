@@ -57,6 +57,7 @@ export function normalizeRotationRate(
 
 export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   const subscribers = new Set<(sample: AngularRateSample) => void>();
+  const discontinuities = new Set<() => void>();
   let active = false;
   let activationTime = 0;
   let epoch = 0;
@@ -67,7 +68,10 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
     if (!active) return;
     const elapsedMs = options.now() - activationTime;
     const sample = normalizeRotationRate(event.rotationRate, elapsedMs);
-    if (sample === null) return;
+    if (sample === null) {
+      for (const reset of discontinuities) reset();
+      return;
+    }
     const deliveryEpoch = epoch;
     for (const subscriber of subscribers) {
       // A listener may stop the provider while handling this sample.
@@ -88,6 +92,7 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
     if (active) {
       active = false;
       options.removeMotionListener(onMotion);
+      for (const reset of discontinuities) reset();
     }
     clearLifecycle();
   };
@@ -96,6 +101,12 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
     subscribe(subscriber: (sample: AngularRateSample) => void) {
       subscribers.add(subscriber);
       return () => subscribers.delete(subscriber);
+    },
+
+    /** Subscribe to discarded motion samples or the end of an active session. */
+    subscribeDiscontinuity(reset: () => void) {
+      discontinuities.add(reset);
+      return () => discontinuities.delete(reset);
     },
 
     activate(): Promise<ActivationResult> {
