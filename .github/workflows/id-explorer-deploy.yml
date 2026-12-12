@@ -223,3 +223,13 @@ jobs:
       - name: Release the Worker
         working-directory: pkgs/id-explorer
         run: node deploy.mjs --json
+
+      - name: Verify deployed Launchpad revision and app catalog
+        working-directory: pkgs/id-explorer
+        run: |
+          node release-census.mjs \
+            --candidate-sha "$GITHUB_SHA" \
+            --roster src/packaged.json \
+            --bundled-catalog built/try/player/catalog.json \
+            --version-url https://id-launchpad.developing-today.workers.dev/version \
+            --catalog-url https://id-launchpad.developing-today.workers.dev/try/player/catalog.json
