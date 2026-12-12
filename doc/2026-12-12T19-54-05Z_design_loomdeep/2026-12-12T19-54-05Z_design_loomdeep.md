@@ -13,4 +13,3 @@ The initial board has 24 cells and at most six instruction fetches per tick. A f
 ## Verification
 
 **Verified when:** replaying identical input produces identical world and browser saves and native terminal results. A saved game must continue with the same outcome across a year boundary. Test instruction fetch before writes, program limits, participant separation, invalid saves, simultaneous collapse and arena timeout. Exercise touch controls, editing and restore at phone width and record timings for this workload.
-

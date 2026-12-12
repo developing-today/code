@@ -17,7 +17,7 @@ update = |m, line|
     if line == "records" {
         { ..m, inspect: Bool.True }
     } else {
-        { state: (Game.program.update)(m.state, 1, line), inspect: Bool.False }
+        { state: (Game.program.update)(m.state, if line == "tick" { 0 } else { 1 }, line), inspect: Bool.False }
     }
 
 view : Model -> Str
