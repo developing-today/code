@@ -21,6 +21,15 @@ from collection import Collection, cid, decode, digest, exclusive_output, valida
 
 PUBLIC = "https://id-launchpad.developing-today.workers.dev/try/graph/api"
 MAX_RESPONSE = 16 << 20  # Connections browser pack limit
+# Request bounds (#23633): real callers send a room (<=48 chars), a
+# safe-integer cursor, a digest, or full=0/1, so these caps are generous.
+# Lengths are checked before encoding/scanning so validation work itself
+# stays bounded for direct fetch() callers and --endpoint values.
+MAX_ENDPOINT = 2048
+MAX_PARAMS = 16
+MAX_PARAM_KEY = 64
+MAX_PARAM_VALUE = 1024
+MAX_PARAM_INT = 2**53 - 1
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -37,7 +46,8 @@ def _encodable(text):
 
 
 def _valid_endpoint(endpoint):
-    if not isinstance(endpoint, str) or not _encodable(endpoint):
+    if not isinstance(endpoint, str) or len(endpoint) > MAX_ENDPOINT \
+            or not _encodable(endpoint):
         return False
     try:
         url = urlsplit(endpoint)
@@ -91,10 +101,12 @@ def arguments(argv=None):
 def fetch(endpoint, params):
     if not _valid_endpoint(endpoint):
         raise ValueError("expected a trusted HTTPS graph API URL without credentials or query")
-    if not isinstance(params, dict) or not all(
-            isinstance(key, str) and key.strip() and _encodable(key)
-            and ((isinstance(value, str) and _encodable(value))
-                 or type(value) is int)
+    if not isinstance(params, dict) or len(params) > MAX_PARAMS or not all(
+            isinstance(key, str) and len(key) <= MAX_PARAM_KEY
+            and key.strip() and _encodable(key)
+            and ((isinstance(value, str) and len(value) <= MAX_PARAM_VALUE
+                  and _encodable(value))
+                 or (type(value) is int and -MAX_PARAM_INT <= value <= MAX_PARAM_INT))
             for key, value in params.items()):
         raise ValueError("expected graph query parameters")
     with build_opener(NoRedirect()).open(endpoint + "?" + urlencode(params), timeout=20) as response:
