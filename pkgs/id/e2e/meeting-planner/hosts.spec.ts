@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 
@@ -53,4 +53,45 @@ test("refuse the spring gap, require an explicit fall occurrence, and show a dat
     await expect(page.getByRole("row", { name: /Pacific\/Honolulu/ })).toContainText(actual);
     expect(cli(fall, "--occurrence", occurrence).stdout).toContain(actual);
   }
+});
+
+
+test("a typed date previews the same local draft in browser and CLI, then cancels without touching its source", async ({ page }, info) => {
+  const template = new URL("../../contract/examples/calendar-date-selection.v1.json", import.meta.url);
+  const selection = JSON.parse(await readFile(template, "utf8"));
+  const current = { ...selection, expires_at: new Date(Date.now() + 86400000).toISOString() };
+  const source = info.outputPath("selected-date.json");
+  const original = JSON.stringify(current);
+  await writeFile(source, original);
+  const origin = "America/Chicago";
+  const cli = (path: string) => spawnSync("python3",
+    [app, "draft", "--selection-file", path, "--from-zone", origin], { encoding: "utf8" });
+  const typedDate = current.selection.date;
+  const terminal = cli(source);
+  expect(terminal.status).toBe(0);
+  const destination = "meeting-planner";
+  expect(terminal.stdout).toContain("Local meeting draft for " + typedDate + " (" + destination + ")");
+  const query = new URLSearchParams({ date: typedDate, expires_at: current.expires_at, origin });
+  const response = await page.goto("/meeting-planner/draft?" + query);
+  expect(response?.status()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Local meeting draft" })).toBeVisible();
+  await expect(page.getByText("Date: " + typedDate, { exact: true })).toBeVisible();
+  await expect(page.getByText("Destination: " + destination)).toBeVisible();
+  await page.getByRole("link", { name: "Cancel draft" }).click();
+  await expect(page).toHaveURL(/\/meeting-planner$/);
+  await expect(page.getByRole("heading", { name: "Local meeting draft" })).toHaveCount(0);
+  expect(await readFile(source, "utf8")).toBe(original);
+
+  const expired = "2000-01-01T00:00:00Z";
+  const expiredFile = info.outputPath("expired-date.json");
+  await writeFile(expiredFile, JSON.stringify({ ...current, expires_at: expired }));
+  const rejected = cli(expiredFile);
+  expect(rejected.status).toBe(2);
+  expect(rejected.stdout).not.toContain("Local meeting draft");
+  expect(rejected.stderr).toMatch(/expir/i);
+  query.set("expires_at", expired);
+  const refused = await page.goto("/meeting-planner/draft?" + query);
+  expect(refused?.status()).toBe(400);
+  await expect(page.getByRole("alert")).toContainText(/expir/i);
+  await expect(page.getByRole("heading", { name: "Local meeting draft" })).toHaveCount(0);
 });
