@@ -227,6 +227,18 @@ overtake = run_from({ ..init(0), a: { distance: 4, heat: 0, choice: 0 }, b: { di
 expect overtake.round == 4 and overtake.a.distance == 8 and overtake.b.distance == 9
 expect overtake.b.distance > overtake.a.distance and overtake.b.heat == 1
 
+# Starting from the real opening state, an early draft must create a gap so
+# the trailer can earn heat and reach the same turn overtake as the example.
+reachable_overtake : Model
+reachable_overtake = run([
+    "p1 coast", "p2 draft",
+    "p1 coast", "p2 draft",
+    "p1 coast", "p2 draft",
+    "p1 coast", "p2 boost",
+])
+expect reachable_overtake.round == 4 and reachable_overtake.a.distance == 4 and reachable_overtake.b.distance == 5
+expect reachable_overtake.b.distance > reachable_overtake.a.distance and reachable_overtake.b.heat == 0
+
 finish_tie : Model
 finish_tie = resolve({ ..init(0), round: 11, a: { distance: 11, heat: 0, choice: 0 }, b: { distance: 11, heat: 0, choice: 0 } }, coast, coast)
 expect finish_tie.outcome == 3 and winner(finish_tie) == "tie"
