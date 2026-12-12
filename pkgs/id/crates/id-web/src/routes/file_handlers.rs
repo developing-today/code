@@ -2007,3 +2007,48 @@ mod send_file_tests {
         dest.router.shutdown().await.unwrap();
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod download_header_tests {
+    use super::*;
+    use serde_json::json;
+
+    async fn download(name: &str, format: &str) -> Response {
+        download_handler(Json(DownloadRequest {
+            doc: json!({"type": "doc", "content": []}),
+            name: name.to_owned(),
+            format: format.to_owned(),
+        }))
+        .await
+    }
+
+    #[tokio::test]
+    async fn raw_and_json_downloads_emit_safe_ascii_and_utf8_filenames() {
+        let raw = download("../../secret\\\\report\"\r\n雪.txt", "raw").await;
+        assert_eq!(raw.status(), StatusCode::OK);
+        assert_eq!(
+            raw.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"report_.txt\"; filename*=UTF-8''report%E9%9B%AA.txt"
+        );
+        assert_eq!(raw.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+
+        let json = download("C:\\\\exports\\\\café.pm.json", "json").await;
+        assert_eq!(json.status(), StatusCode::OK);
+        assert_eq!(
+            json.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"caf_.pm.json\"; filename*=UTF-8''caf%C3%A9.pm.json"
+        );
+        assert_eq!(json.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+
+    #[tokio::test]
+    async fn empty_sanitized_name_uses_a_safe_ascii_fallback() {
+        let response = download("/\\\\\"\r\n", "raw").await;
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION],
+            "attachment; filename=\"download\""
+        );
+        assert_eq!(response.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    }
+}
