@@ -20,7 +20,7 @@ const CATEGORIES = [
 ];
 
 const APP_CATALOG = [
-  // Games (13)
+  // Games (15)
   {
     id: "chess",
     name: "Chess",
@@ -68,6 +68,7 @@ const APP_CATALOG = [
   { id: "pacifism", name: "Pacifism", category: "games", wasm: "./apps/pacifism-web.wasm", subtitle: "Arena gate-trigger survival game.", controls: "Arrow keys / WASD steer through gates.", caps: ["layout.self", "time.tick"] },
   { id: "territory", name: "Territory", category: "games", wasm: "./apps/territory-web.wasm", subtitle: "Turn-based territory capture board game.", controls: "Arrows select cell; Enter claims.", caps: ["layout.self", "players"] },
   { id: "battleship", name: "Battleship", category: "games", wasm: "./apps/battleship-web.wasm", subtitle: "Two-player Battleship with per-viewer views and placements committed before play.", controls: "Switch viewer, place or auto-place ships, ready, fire, reveal.", caps: ["layout.self"] },
+  { id: "liars-dice", name: "Liar's Dice", category: "games", wasm: "./apps/liars-dice-web.wasm", subtitle: "Liar's Dice for 2 to 6 seats with hidden dice committed before bidding.", controls: "Switch viewer, roll with a salt, bid, call liar.", caps: ["layout.self"] },
   { id: "hearts", name: "Hearts", category: "games", wasm: "./apps/hearts-web.wasm", subtitle: "Four-seat Hearts where each seat sees only its own hand, with a committed shuffle revealed after every hand.", controls: "Pick a seat, pass three cards, play a card on your turn.", caps: ["layout.self"] },
   { id: "spades", name: "Spades", category: "games", wasm: "./apps/spades-web.wasm", subtitle: "Partnership Spades where each seat sees only its own hand, with bids, nil, bags and a committed shuffle.", controls: "Pick a seat, bid 1 to 13 or nil, play a card on your turn.", caps: ["layout.self"] },
 
