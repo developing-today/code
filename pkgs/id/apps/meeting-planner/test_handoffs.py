@@ -12,11 +12,11 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from selection import Handoffs, installed_handlers
+from selection import Handoffs, LOCAL_DATE_DESTINATIONS
 from test_selection import fixture
 
-BOTH = "meeting-planner,focus-block"
-HANDLERS = installed_handlers(BOTH)
+BOTH = "both"
+HANDLERS = LOCAL_DATE_DESTINATIONS[BOTH]
 
 
 class TicketTests(unittest.TestCase):
@@ -48,14 +48,14 @@ class TicketTests(unittest.TestCase):
     def test_real_cli_choices_and_missing_handler(self):
         source = ["--selection-file", self.file]
         for command in ("review", "draft"):
-            self.assertIn("portable", self.cli(command, *source, "--handlers", "none"))
-            options = self.cli(command, *source, "--handlers", BOTH)
+            self.assertIn("portable", self.cli(command, *source, "--date-destinations", "none"))
+            options = self.cli(command, *source, "--date-destinations", BOTH)
             self.assertIn("Choose", options)
-            self.assertIn("focus-block", options)
+            self.assertIn("meeting-planner-utc", options)
             self.assertNotIn("Local meeting draft", options)
-            for invalid in ("none,meeting-planner", "unknown", "focus-block,focus-block", ""):
-                self.cli(command, *source, "--handlers", invalid, status=2)
-        self.assertIn("Focus time", self.cli("draft", *source, "--handlers", "focus-block"))
+            for invalid in ("none,meeting-planner", "unknown", "meeting-planner-utc,meeting-planner-utc", ""):
+                self.cli(command, *source, "--date-destinations", invalid, status=2)
+        self.assertIn("(UTC)", self.cli("draft", *source, "--date-destinations", "utc"))
         self.assertEqual(json.loads(self.cli("portable", *source))["selection"], self.value["selection"])
         self.assertFalse(self.path.exists())
 
@@ -65,20 +65,20 @@ class TicketTests(unittest.TestCase):
         self.assertRegex(ticket, "^[0-9a-f]{32}$")
         self.assertEqual(self.path.stat().st_mode & 0o077, 0)
         local = ["--journal", self.path, "--ticket", ticket]
-        selected = [*local, "--recipient", "focus-block", "--from-zone", "America/Chicago"]
+        selected = [*local, "--recipient", "meeting-planner-utc", "--from-zone", "America/Chicago"]
         self.cli("draft", *selected, "--save", status=2)
-        self.cli("draft", *local, "--handlers", BOTH, "--save", status=2)
+        self.cli("draft", *local, "--date-destinations", BOTH, "--save", status=2)
         self.assertEqual(self.rows(), [(None, None)])
-        self.cli("draft", *selected, "--handlers", BOTH, "--save")
+        self.cli("draft", *selected, "--date-destinations", BOTH, "--save")
         for command in (["--save", *selected], local):
-            output = self.cli("draft", "--handlers", BOTH, *command)
+            output = self.cli("draft", "--date-destinations", BOTH, *command)
             self.assertIn("Initial draft saved.", output)
-            self.assertIn("2026-03-08 09:00-05:00", output)
-            self.assertIn("Duration: 60", output)
+            self.assertIn("2026-03-08 09:00+00:00", output)
+            self.assertIn("Duration: 30", output)
         self.cli("draft", *local, "--recipient", "meeting-planner", "--save", status=2)
-        self.cli("draft", *local, "--from-zone", "UTC", "--handlers", BOTH, status=2)
+        self.cli("draft", *local, "--date-destinations", "local", status=2)
         self.cli("review", *local, "--revoke", status=2)
-        self.assertEqual(self.rows(), [("focus-block", "America/Chicago")])
+        self.assertEqual(self.rows(), [("meeting-planner-utc", "UTC")])
 
     def test_revoke_or_expire_after_preview(self):
         for reason in ("revoke", "expire"):
@@ -96,8 +96,19 @@ class TicketTests(unittest.TestCase):
                     def now(cls, tz=None):
                         return cls(2099, 3, 8, 12, tzinfo=UTC)
                 with patch("selection.datetime", Clock), self.assertRaisesRegex(ValueError, "expired"):
-                    self.journal.save(ticket, HANDLERS, "focus-block", "UTC")
+                    self.journal.save(ticket, HANDLERS, "meeting-planner-utc", "UTC")
                 self.assertEqual(self.rows(), [(None, None)])
+
+    def test_refuse_invalid_import_before_creating_a_journal(self):
+        for value in ("[" * 1800 + "]" * 1800, json.dumps(dict(self.value, note="private")),
+                      json.dumps(dict(self.value, expires_at="9999-12-31T23:59:59-03:00"))):
+            with self.subTest(data=value[:80]):
+                invalid = self.file.with_name("bad.json")
+                invalid.write_text(value)
+                result = self.cli("review", "--issue", "--selection-file", invalid, "--journal", self.path,
+                                  status=2)
+                self.assertNotIn("Traceback", result)
+                self.assertFalse(self.path.exists())
 
     def test_racing_clients_have_one_winner_per_ticket(self):
         # Oracle: all successes agree on one recipient, each other recipient loses,
@@ -114,7 +125,7 @@ class TicketTests(unittest.TestCase):
                     return None
 
             with ThreadPoolExecutor(max_workers=8) as pool:
-                receipts = list(pool.map(submit, BOTH.split(",") * 16))
+                receipts = list(pool.map(submit, [h.id for h in HANDLERS] * 16))
             winner = self.journal.open(ticket, None, None)[1]
             self.assertEqual(receipts.count(winner), 16)
             self.assertEqual(receipts.count(None), 16)

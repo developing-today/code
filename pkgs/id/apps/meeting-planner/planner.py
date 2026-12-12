@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from meeting import calendar, local_text, plan
 from selection import (
     ACTION, CONTENT_TYPE, SELECTION_VERSION, DateSelection,
-    MEETING_PLANNER_HANDLER, Handoffs, create_meeting_draft, installed_handlers, resolve_handler,
+    LOCAL_DATE_DESTINATIONS, Handoffs, create_meeting_draft, resolve_handler,
 )
 
 
@@ -43,7 +43,10 @@ def read_selection_file(path):
         raw = stream.read(MAX_SELECTION_FILE_BYTES + 1)
     if len(raw) > MAX_SELECTION_FILE_BYTES:
         raise ValueError(f"Date selection file exceeds {MAX_SELECTION_FILE_BYTES} bytes")
-    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_fields)
+    try:
+        return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_json_fields)
+    except RecursionError as exc:
+        raise ValueError("Date selection is too deeply nested.") from exc
 
 
 def defaults():
@@ -152,8 +155,10 @@ def selection_page(selection, resolution, draft, origin, ticket=None, saved=Fals
     else:
         content = (f"<h2>Local meeting draft</h2><p>Date: {draft.selected_date.isoformat()}</p>"
                    f"<p>Destination: {escape(draft.recipient)}</p>"
-                   f"<p>Local start: {local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))}</p>")
+                   f"<p>Local start: {local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))} "
+                   f"({escape(str(draft.meeting.zones[0]))})</p>")
         meeting = draft.meeting
+        origin = str(meeting.zones[0])
         values.update(at=meeting.start.astimezone(meeting.zones[0]).strftime("%Y-%m-%dT%H:%M"),
                       title=meeting.title, origin=origin, zones="",
                       minutes=str(int(meeting.duration.total_seconds() // 60)))
@@ -177,8 +182,8 @@ def handoff_review(selection, resolution, origin, ticket=None, saved=False):
         draft_query = escape(urlencode({
             **fields, "origin": origin, "recipient": candidate.id,
         }), quote=True)
-        preset = "Focus time, 60 minutes" if candidate.id == "focus-block" else "Team meeting, 30 minutes"
-        choices.append(f'<li>Destination: {escape(candidate.id)}. {preset} at 09:00 in {escape(origin)}. '
+        zone = escape(candidate.fixed_origin or origin)
+        choices.append(f'<li>Destination: {escape(candidate.id)} ({zone}). Team meeting at 09:00 for 30 minutes. '
                        f'<a href="{DRAFT}?{draft_query}">Open local draft</a></li>')
     recipients = "<ul>" + "".join(choices) + "</ul>" if choices else "<p>No installed handler.</p>"
     revoke = handoff_action(REVOKE, "Revoke handoff", ticket=ticket) if ticket and not saved else ""
@@ -223,8 +228,8 @@ class Handler(BaseHTTPRequestHandler):
                 body = page({}, "<p>Handoff revoked. Existing copies are unchanged.</p>", show_form=False)
             else:
                 origin = query["origin"][0]
-                value, resolution, draft = journal.save(ticket, getattr(self.server, "handlers", (MEETING_PLANNER_HANDLER,)),
-                                                        query["recipient"][0], origin)
+                handlers = getattr(self.server, "date_handlers", LOCAL_DATE_DESTINATIONS["local"])
+                value, resolution, draft = journal.save(ticket, handlers, query["recipient"][0], origin)
                 body = selection_page(value, resolution, draft, origin, ticket, True)
         except (ValueError, sqlite3.Error) as error:
             status, body = 400, page({}, f'<p role="alert">{escape(str(error))}</p>', show_form=False)
@@ -253,7 +258,7 @@ class Handler(BaseHTTPRequestHandler):
             if any(len(items) != 1 or key not in allowed for key, items in query.items()):
                 raise ValueError("Unrecognized or repeated meeting parameter.")
             if request.path in SELECTION_ROUTES:
-                handlers = getattr(self.server, "handlers", (MEETING_PLANNER_HANDLER,))
+                handlers = getattr(self.server, "date_handlers", LOCAL_DATE_DESTINATIONS["local"])
                 recipient = query.get("recipient", [None])[0]
                 origin = query.get("origin", [None])[0]
                 ticket = query.get("ticket", [None])[0]
@@ -305,7 +310,7 @@ class Handler(BaseHTTPRequestHandler):
         if private:
             self.send_header("Content-Security-Policy", "frame-ancestors 'none'; form-action 'self'")
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "same-origin" if "ticket=" in self.path else "no-referrer")
+            self.send_header("Referrer-Policy", "origin" if "ticket=" in self.path else "no-referrer")
         if attachment:
             self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
         self.end_headers()
@@ -336,8 +341,8 @@ def main():
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
     for command in (serve, review, draft):
-        command.add_argument("--handlers", type=installed_handlers, default="meeting-planner",
-                             help="comma-separated local destinations (meeting-planner,focus-block) or none")
+        command.add_argument("--date-destinations", choices=tuple(LOCAL_DATE_DESTINATIONS), default="local",
+                             help="enabled built-in date draft destinations. Use none for JSON export only.")
         command.add_argument("--journal", help="local SQLite journal for revocable tickets")
     for command in (review, draft):
         source = command.add_mutually_exclusive_group(required=True)
@@ -346,12 +351,13 @@ def main():
         command.add_argument("--recipient", help="explicit installed handler id")
         command.add_argument("--from-zone", dest="origin", help="time zone for the selected date (default UTC)")
     args = parser.parse_args()
+    handlers = LOCAL_DATE_DESTINATIONS[getattr(args, "date_destinations", "local")]
     journal = Handoffs(args.journal) if getattr(args, "journal", None) else None
     if args.mode == "serve":
         if not 0 <= args.port <= 65535:
             parser.error("port must be 0 through 65535")
         with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-            server.handlers = args.handlers
+            server.date_handlers = handlers
             server.journal = journal
             print(f"http://127.0.0.1:{server.server_port}{ROUTE}", flush=True)
             server.serve_forever()
@@ -386,7 +392,7 @@ def main():
                 recipient, origin = args.recipient, args.origin or "UTC"
             if args.mode == "review":
                 selection = DateSelection.parse(value)
-                decision = resolve_handler(selection, args.handlers, recipient)
+                decision = resolve_handler(selection, handlers, recipient)
                 if args.issue:
                     print("Ticket: " + journal.issue(value))
                 print(f"Selected date: {selection.selected_date.isoformat()}")
@@ -400,11 +406,11 @@ def main():
                 print("Only the selected date is used to prefill a draft. No draft was opened.")
                 return
             if args.save:
-                _, resolution, draft = journal.save(args.ticket, args.handlers, recipient, origin)
+                _, resolution, draft = journal.save(args.ticket, handlers, recipient, origin)
                 saved = True
             else:
                 resolution, draft = create_meeting_draft(
-                    value, args.handlers, recipient=recipient, origin=origin)
+                    value, handlers, recipient=recipient, origin=origin)
         except (OSError, ValueError, sqlite3.Error) as error:
             parser.exit(2, f"{error}\n")
         if resolution.status == "portable":
@@ -415,7 +421,8 @@ def main():
                 print(f"  {handler.id}")
         else:
             print(f"Local meeting draft for {draft.selected_date.isoformat()} ({draft.recipient})")
-            print(f"{local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))} — {draft.meeting.title}")
+            start = local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))
+            print(f"{start} ({draft.meeting.zones[0]}) — {draft.meeting.title}")
             print(f"Duration: {int(draft.meeting.duration.total_seconds() // 60)} minutes")
             print("Initial draft saved." if saved else "Close this preview to cancel. No draft was saved.")
         return

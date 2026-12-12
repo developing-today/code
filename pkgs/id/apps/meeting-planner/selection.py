@@ -73,6 +73,7 @@ class Handler:
     id: str
     content_types: tuple[str, ...]
     actions: tuple[str, ...]
+    fixed_origin: str | None = None
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.isprintable():
@@ -83,18 +84,13 @@ class Handler:
 
 
 MEETING_PLANNER_HANDLER = Handler("meeting-planner", (CONTENT_TYPE,), (ACTION,))
-FOCUS_HANDLER = Handler("focus-block", (CONTENT_TYPE,), (ACTION,))
-BUILTINS = {h.id: h for h in (MEETING_PLANNER_HANDLER, FOCUS_HANDLER)}
-
-
-def installed_handlers(names: str) -> tuple[Handler, ...]:
-    """Local configuration only. A selection never provides a handler implementation."""
-    if names == "none":
-        return ()
-    ids = names.split(",")
-    if len(set(ids)) != len(ids) or any(name not in BUILTINS for name in ids):
-        raise ValueError("List distinct local handlers (meeting-planner,focus-block) or none.")
-    return tuple(BUILTINS[name] for name in ids)
+UTC_PLANNER_HANDLER = Handler("meeting-planner-utc", (CONTENT_TYPE,), (ACTION,), "UTC")
+LOCAL_DATE_DESTINATIONS = {
+    "none": (),
+    "local": (MEETING_PLANNER_HANDLER,),
+    "utc": (UTC_PLANNER_HANDLER,),
+    "both": (MEETING_PLANNER_HANDLER, UTC_PLANNER_HANDLER),
+}
 
 
 @dataclass(frozen=True)
@@ -147,9 +143,8 @@ def create_meeting_draft(value: Mapping[str, object], handlers: Sequence[Handler
     if resolution.status != "ready" or resolution.recipient is None:
         return resolution, None
     # Keep the selected wall-calendar day in the selected zone across DST changes.
-    focus = resolution.recipient == FOCUS_HANDLER
-    meeting = plan(f"{selection.selected_date.isoformat()}T09:00", origin, "",
-                   "60" if focus else "30", "ask", "Focus time" if focus else "Team meeting")
+    zone = resolution.recipient.fixed_origin or origin
+    meeting = plan(f"{selection.selected_date.isoformat()}T09:00", zone, "", "30", "ask", "Team meeting")
     return resolution, MeetingDraft(selection.selected_date, resolution.recipient.id, meeting)
 
 
@@ -192,6 +187,8 @@ class Handoffs:
         with closing(self.connect()) as db:
             value, saved_recipient, saved_origin = self.read(db, ticket)
         if saved_recipient is not None:
+            if saved_recipient == UTC_PLANNER_HANDLER.id:
+                origin = "UTC"
             if recipient not in (None, saved_recipient) or origin not in (None, saved_origin):
                 raise ValueError("This handoff already saved a different draft.")
             return value, saved_recipient, saved_origin, True
@@ -209,6 +206,8 @@ class Handoffs:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             value, saved_recipient, saved_origin = self.read(db, ticket)
+            if recipient == UTC_PLANNER_HANDLER.id:
+                origin = "UTC"
             if saved_recipient is not None and (recipient, origin) != (saved_recipient, saved_origin):
                 raise ValueError("This handoff already saved a different draft.")
             resolution, draft = create_meeting_draft(value, handlers, recipient=recipient, origin=origin)

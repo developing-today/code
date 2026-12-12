@@ -6,11 +6,11 @@ import { expect, test } from "@playwright/test";
 
 const app = fileURLToPath(new URL("../../apps/meeting-planner/planner.py", import.meta.url));
 const fixture = new URL("../../contract/examples/calendar-date-selection.v1.json", import.meta.url);
-const both = "meeting-planner,focus-block";
+const both = "both";
 const cli = (...args: string[]) => execFileSync("python3", [app, ...args], { encoding: "utf8", timeout: 10000 });
 
 async function serve(handlers: string, journal: string, run: (base: string) => Promise<void>) {
-  const child = spawn("python3", [app, "serve", "--port", "0", "--handlers", handlers, "--journal", journal]);
+  const child = spawn("python3", [app, "serve", "--port", "0", "--date-destinations", handlers, "--journal", journal]);
   try {
     const [data] = await Promise.race([
       once(child.stdout, "data"), once(child, "exit").then(() => { throw Error("Planner exited"); }),
@@ -51,24 +51,25 @@ test("choose, cancel, revoke and retry across browser and fresh terminal process
     await page.getByRole("link", { name: "Decline handoff" }).click();
     await expect(page).toHaveURL(base);
     await page.goto(base + route);
-    await page.getByRole("listitem").filter({ hasText: "meeting-planner" }).getByRole("link").click();
+    await page.getByRole("listitem").filter({ hasText: "meeting-planner (" }).getByRole("link").click();
     await expect(page.getByLabel("Duration in minutes")).toHaveValue("30");
+    await expect(page.getByLabel("Starting time zone")).toHaveValue("America/Chicago");
     await page.getByRole("link", { name: "Cancel draft" }).click();
     await page.goto(base + route);
-    await page.getByRole("listitem").filter({ hasText: "focus-block" }).getByRole("link").click();
+    await page.getByRole("listitem").filter({ hasText: "meeting-planner-utc" }).getByRole("link").click();
     await expect(page.getByLabel("Local start")).toHaveValue("2026-03-08T09:00");
-    await expect(page.getByLabel("Meeting title")).toHaveValue("Focus time");
-    await expect(page.getByLabel("Duration in minutes")).toHaveValue("60");
+    await expect(page.getByLabel("Starting time zone")).toHaveValue("UTC");
+    await expect(page.getByLabel("Duration in minutes")).toHaveValue("30");
     await page.getByRole("button", { name: "Save initial draft" }).click();
     await expect(page.getByRole("status")).toContainText("Initial draft saved");
   });
-  expect(cli("draft", "--ticket", ticket, "--journal", journal, "--save", "--handlers", both,
-    "--recipient", "focus-block", "--from-zone", "America/Chicago")).toContain("Initial draft saved");
+  expect(cli("draft", "--ticket", ticket, "--journal", journal, "--save", "--date-destinations", both,
+    "--recipient", "meeting-planner-utc", "--from-zone", "America/Chicago")).toContain("Initial draft saved");
   await serve(both, journal, async base => {
     await page.goto(base + route);
     await expect(page.getByRole("link", { name: "Open local draft" })).toHaveCount(1);
     await page.getByRole("link", { name: "Open local draft" }).click();
-    await expect(page.getByLabel("Meeting title")).toHaveValue("Focus time");
+    await expect(page.getByLabel("Starting time zone")).toHaveValue("UTC");
     await expect(page.getByRole("status")).toContainText("Initial draft saved");
     const revoked = base + "/handoff?ticket=" + issue();
     await page.goto(revoked);
