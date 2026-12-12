@@ -165,10 +165,11 @@ class Notebook:
         reader = self.reader(session_token)
         generation = self.book["generation"]
         documents = self.documents(reader)
+        limit = 10
         request = {
             "reader": reader,
             "generation": generation,
-            "limit": 10,
+            "limit": limit,
             "query": query,
         }
         ranking = None
@@ -186,6 +187,9 @@ class Notebook:
                 ):
                     raise ValueError("unknown result identity")
                 documents = [visible[s] for s in ranking]
+                # One ranked chunk can expand into many ID publications.
+                # Validate them all before truncating in Atlas order.
+                request["limit"] = len(documents)
             except (
                 OSError, ValueError, KeyError, TypeError, RuntimeError,
                 subprocess.SubprocessError, sqlite3.Error, http.client.HTTPException,
@@ -211,6 +215,7 @@ class Notebook:
         if ranking is not None:
             positions = {s: i for i, s in enumerate(ranking)}
             response["hits"].sort(key=lambda hit: positions[hit["provenance_id"]])
+            del response["hits"][limit:]
         if self.reader(session_token) != reader:
             raise Refused()
         token = secrets.token_urlsafe(32)

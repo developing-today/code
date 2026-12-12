@@ -23,10 +23,16 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(text);
 
 
 def index_documents(path, documents):
-    """Chunk IDs are temporary. Session IDs bind each hit back to its source revision."""
+    """Index visible text once, retaining each publication in the reader's projection."""
+    representatives = {}
+    occurrences = {}
     with contextlib.closing(sqlite3.connect(path)) as db:
         db.executescript(SCHEMA)
-        for cid, doc in enumerate(documents, start=1):
+        # The representative is a transport detail. Choose it independently
+        # of ingestion order, after the caller has applied reader policy.
+        for doc in sorted(documents, key=lambda d: (
+            d["source"]["source_id"], d["source"]["revision_id"], d["provenance_id"]
+        )):
             sid = doc["provenance_id"]
             text = doc["text"]
             db.execute(
@@ -36,25 +42,29 @@ def index_documents(path, documents):
                 "INSERT INTO messages VALUES (?,?,?,?)", (sid, sid, "user", text)
             )
             db.execute(
-                "INSERT INTO chunks VALUES (?,?,0,?,?,?)",
-                (
-                    cid,
-                    sid,
-                    text,
-                    hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                    "shareable",
-                ),
-            )
-            db.execute(
                 "INSERT INTO session_labels VALUES (?,?,?,?,?,?,?,?)",
                 (sid, "id", "note", "[]", "[]", "shareable", "high", "1.0"),
             )
+            # Exact text is the local grouping key. Keep this fixture's
+            # SHA-256 convention, without salting or changing Atlas identity.
+            representative = representatives.setdefault(text, sid)
+            occurrences.setdefault(representative, []).append(sid)
+            if sid != representative:
+                continue
+            cid = len(representatives)
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            db.execute(
+                "INSERT INTO chunks VALUES (?,?,0,?,?,?)",
+                (cid, sid, text, digest, "shareable"),
+            )
             db.execute("INSERT INTO chunks_fts (rowid,text) VALUES (?,?)", (cid, text))
         db.commit()
+    return occurrences
 
 
 class Atlas:
-    def __init__(self, port, token):
+    def __init__(self, port, token, occurrences):
+        self.occurrences = occurrences
         self.port = port
         self.token = token
 
@@ -97,13 +107,17 @@ class Atlas:
             or page.get("effective_corpora")
         ):
             raise ValueError("unexpected Atlas result scope or incomplete page")
-        return [row["session_id"] for row in page["results"]]
+        return [
+            publication
+            for row in page["results"]
+            for publication in self.occurrences[row["session_id"]]
+        ]
 
 
 @contextlib.contextmanager
 def running_atlas(binary, directory, documents):
     database = directory / "notebook.db"
-    index_documents(database, documents)
+    occurrences = index_documents(database, documents)
     token = secrets.token_urlsafe(32)
     config = directory / "atlas.json"
     with open(
@@ -147,7 +161,7 @@ def running_atlas(binary, directory, documents):
                 re.MULTILINE,
             )
             if match:
-                client = Atlas(int(match[1]), token)
+                client = Atlas(int(match[1]), token, occurrences)
                 client.request("GET", "/health")
                 break
             time.sleep(0.1)
