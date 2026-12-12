@@ -124,7 +124,9 @@ pub fn validate(obj: &Value) -> Result<String> {
             let value = &obj["value"];
             ensure!(
                 value.is_boolean()
-                    || value.as_i64().is_some_and(|n| n.unsigned_abs() < (1_u64 << 53))
+                    || value
+                        .as_i64()
+                        .is_some_and(|n| n.unsigned_abs() < (1_u64 << 53))
                     || value.as_str().is_some_and(|s| s.len() <= 4096),
                 "expected boolean, safe integer or string up to 4096 bytes"
             );
@@ -135,13 +137,7 @@ pub fn validate(obj: &Value) -> Result<String> {
 }
 
 /// Construct a file reference with sorted, unique source locators.
-pub fn file(
-    hash: &str,
-    size: u64,
-    label: &str,
-    sources: &[String],
-    format: &str,
-) -> Result<Value> {
+pub fn file(hash: &str, size: u64, label: &str, sources: &[String], format: &str) -> Result<Value> {
     ensure!(sources.len() <= 64, "too many sources");
     let mut sources = sources.to_vec();
     sources.sort_unstable();
@@ -209,7 +205,9 @@ pub fn header(objects: &Objects, full: bool) -> Result<Vec<u8>> {
     if full {
         let mut remaining = MAX_PACK;
         for size in sizes.values() {
-            remaining = remaining.checked_sub(*size).context("pack limit exceeded")?;
+            remaining = remaining
+                .checked_sub(*size)
+                .context("pack limit exceeded")?;
         }
     }
     let extended = objects
@@ -229,7 +227,10 @@ pub fn header(objects: &Objects, full: bool) -> Result<Vec<u8>> {
         serde_json::to_writer(&mut bytes, key)?;
         bytes.push(b':');
         bytes.extend_from_slice(&canonical(obj)?);
-        ensure!(bytes.len() - offset - 4 <= MAX_HEADER, "pack header too large");
+        ensure!(
+            bytes.len() - offset - 4 <= MAX_HEADER,
+            "pack header too large"
+        );
     }
     bytes.extend_from_slice(b"}}");
     let length = bytes.len() - offset - 4;
@@ -275,7 +276,13 @@ mod tests {
         // symmetric fact, then a link to links and an assertion on that link.
         let hash = cid(b"x");
         let a = file(&hash, 1, "one", &[], "text")?;
-        let b = file(&hash, 1, "two", &["z".into(), "a".into(), "a".into()], "text")?;
+        let b = file(
+            &hash,
+            1,
+            "two",
+            &["z".into(), "a".into(), "a".into()],
+            "text",
+        )?;
         assert_eq!(b["sources"], json!(["a", "z"]));
         let (x, y) = (validate(&a)?, validate(&b)?);
         let forward = link(&x, "r", &y, "", false)?;

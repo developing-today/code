@@ -5,7 +5,9 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{MAX_HEADER, Objects, canonical, digest, file, inventory, link, property, query, validate};
+use super::{
+    MAX_HEADER, Objects, canonical, digest, file, inventory, link, property, query, validate,
+};
 
 /// A host may accept a batch only in an authorized collection.
 #[derive(Debug, Deserialize)]
@@ -45,7 +47,10 @@ fn resolve<'a>(name: &'a str, results: &'a [String]) -> Result<&'a str> {
     if let Some(index) = name.strip_prefix('$') {
         let i: usize = index.parse().context("invalid result reference")?;
         ensure!(i.to_string() == index, "noncanonical result reference");
-        return results.get(i).map(String::as_str).context("unknown prior operation");
+        return results
+            .get(i)
+            .map(String::as_str)
+            .context("unknown prior operation");
     }
     digest(name)?;
     Ok(name)
@@ -61,15 +66,31 @@ impl Plan {
         let mut ids = Vec::new();
         for operation in &self.operations {
             let object = match operation {
-                Operation::Ref { hash, size, label, sources, format } => {
-                    file(hash, *size, label, sources, format)?
-                }
-                Operation::Link { from, relation, to, note, undirected } => {
-                    link(resolve(from, &ids)?, relation, resolve(to, &ids)?, note, *undirected)?
-                }
-                Operation::Property { subject, key, value } => {
-                    property(resolve(subject, &ids)?, key, value.clone())?
-                }
+                Operation::Ref {
+                    hash,
+                    size,
+                    label,
+                    sources,
+                    format,
+                } => file(hash, *size, label, sources, format)?,
+                Operation::Link {
+                    from,
+                    relation,
+                    to,
+                    note,
+                    undirected,
+                } => link(
+                    resolve(from, &ids)?,
+                    relation,
+                    resolve(to, &ids)?,
+                    note,
+                    *undirected,
+                )?,
+                Operation::Property {
+                    subject,
+                    key,
+                    value,
+                } => property(resolve(subject, &ids)?, key, value.clone())?,
             };
             let id = validate(&object)?;
             writes.insert(id.clone(), object);
@@ -94,13 +115,23 @@ struct Evaluation {
 /// must already form a valid closed inventory. The optional query sees
 /// the new state and is evaluated only after the whole batch succeeds.
 pub fn evaluate(input: &Value) -> Result<Value> {
-    ensure!(input.is_object() && canonical(input)?.len() <= MAX_HEADER, "bad evaluation input");
-    let Evaluation { mut objects, operations, query } = Evaluation::deserialize(input)?;
+    ensure!(
+        input.is_object() && canonical(input)?.len() <= MAX_HEADER,
+        "bad evaluation input"
+    );
+    let Evaluation {
+        mut objects,
+        operations,
+        query,
+    } = Evaluation::deserialize(input)?;
     inventory(&objects)?;
     let (writes, ids) = Plan { operations }.build()?;
     objects.extend(writes);
     inventory(&objects)?;
-    let rows = query.as_ref().map(|request| query::query(&objects, request)).transpose()?;
+    let rows = query
+        .as_ref()
+        .map(|request| query::query(&objects, request))
+        .transpose()?;
     let mut result = json!({"objects":objects,"ids":ids});
     if let Some(rows) = rows {
         result["rows"] = rows;

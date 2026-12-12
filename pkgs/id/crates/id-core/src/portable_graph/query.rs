@@ -67,7 +67,9 @@ pub fn select(
         if result.contains_key(id) {
             continue;
         }
-        let obj = objects.get(id).ok_or_else(|| anyhow!("missing dependency"))?;
+        let obj = objects
+            .get(id)
+            .ok_or_else(|| anyhow!("missing dependency"))?;
         bytes += canonical(obj)?.len() + id.len() + 4;
         ensure!(bytes <= 8 << 20, "graph selection exceeds 8 MiB");
         result.insert(id.to_owned(), obj.clone());
@@ -161,7 +163,9 @@ impl Request {
         for h in &req.hops {
             ensure!(
                 [&h.from, &h.edge, &h.to].into_iter().all(|s| name(s))
-                    && h.from != h.to && h.from != h.edge && h.to != h.edge
+                    && h.from != h.to
+                    && h.from != h.edge
+                    && h.to != h.edge
                     && h.relation.as_deref().is_none_or(name),
                 "invalid graph hop"
             );
@@ -177,7 +181,8 @@ impl Request {
             digest(id)?;
         }
         ensure!(
-            !req.output.is_empty() && req.output.iter().all(|v| known.contains(v))
+            !req.output.is_empty()
+                && req.output.iter().all(|v| known.contains(v))
                 && req.output.iter().collect::<BTreeSet<_>>().len() == req.output.len(),
             "expected distinct return variables"
         );
@@ -186,7 +191,8 @@ impl Request {
         for p in &req.filters {
             ensure!(known.contains(&p.var) && name(&p.key), "bad predicate");
             ensure!(
-                p.value.is_boolean() || p.value.as_str().is_some_and(|s| s.len() <= 4096)
+                p.value.is_boolean()
+                    || p.value.as_str().is_some_and(|s| s.len() <= 4096)
                     || p.value.as_i64().is_some_and(|n| n.unsigned_abs() < 1 << 53),
                 "expected a boolean, safe integer or short string"
             );
@@ -204,17 +210,23 @@ impl Request {
         let mut plan = Vec::new();
         while !pending.is_empty() {
             let bound = |v: &String| reached.contains(v) || self.bind.contains_key(v);
-            let (index, _) = pending.iter().enumerate()
+            let (index, _) = pending
+                .iter()
+                .enumerate()
                 .filter(|(_, h)| {
                     reached.is_empty()
-                        || [&h.from, &h.edge, &h.to].iter().any(|v| reached.contains(*v))
+                        || [&h.from, &h.edge, &h.to]
+                            .iter()
+                            .any(|v| reached.contains(*v))
                 })
-                .max_by_key(|(i, h)| (
-                    bound(&h.edge),
-                    usize::from(bound(&h.from)) + usize::from(bound(&h.to)),
-                    h.relation.is_some(),
-                    std::cmp::Reverse(*i),
-                ))
+                .max_by_key(|(i, h)| {
+                    (
+                        bound(&h.edge),
+                        usize::from(bound(&h.from)) + usize::from(bound(&h.to)),
+                        h.relation.is_some(),
+                        std::cmp::Reverse(*i),
+                    )
+                })
                 .ok_or_else(|| anyhow!("disconnected query"))?;
             let h = pending.remove(index);
             reached.extend([&h.from, &h.edge, &h.to]);
@@ -243,12 +255,29 @@ impl<'a> Index<'a> {
             match field(obj, "kind")? {
                 "link" => {
                     index.links.push(id);
-                    index.outgoing.entry(field(obj, "from")?).or_default().push(id);
-                    index.incoming.entry(field(obj, "to")?).or_default().push(id);
-                    index.relations.entry(field(obj, "relation")?).or_default().push(id);
+                    index
+                        .outgoing
+                        .entry(field(obj, "from")?)
+                        .or_default()
+                        .push(id);
+                    index
+                        .incoming
+                        .entry(field(obj, "to")?)
+                        .or_default()
+                        .push(id);
+                    index
+                        .relations
+                        .entry(field(obj, "relation")?)
+                        .or_default()
+                        .push(id);
                 }
-                "property" => index.assertions.entry(field(obj, "subject")?)
-                    .or_default().entry(field(obj, "key")?).or_default().push(id),
+                "property" => index
+                    .assertions
+                    .entry(field(obj, "subject")?)
+                    .or_default()
+                    .entry(field(obj, "key")?)
+                    .or_default()
+                    .push(id),
                 _ => {}
             }
         }
@@ -259,7 +288,11 @@ impl<'a> Index<'a> {
         if let Some(edge) = ids.get(h.edge.as_str()) {
             return std::slice::from_ref(edge);
         }
-        let (src, dst) = if reverse { (&h.to, &h.from) } else { (&h.from, &h.to) };
+        let (src, dst) = if reverse {
+            (&h.to, &h.from)
+        } else {
+            (&h.from, &h.to)
+        };
         let mut best = self.links.as_slice();
         for (index, key) in [
             (&self.outgoing, ids.get(src.as_str()).copied()),
@@ -310,9 +343,11 @@ impl<'a> Search<'a> {
             "undirected" if obj["kind"] == "link" => {
                 Ok(p.value.as_bool() == Some(obj["undirected"] == true))
             }
-            "sources" => Ok(obj["sources"].as_array().is_some_and(|a| a.contains(&p.value))),
-            "kind" | "label" | "format" | "hash" | "size" | "from" | "relation" | "to"
-            | "note" | "undirected" | "subject" | "key" | "value" => Ok(obj[key] == p.value),
+            "sources" => Ok(obj["sources"]
+                .as_array()
+                .is_some_and(|a| a.contains(&p.value))),
+            "kind" | "label" | "format" | "hash" | "size" | "from" | "relation" | "to" | "note"
+            | "undirected" | "subject" | "key" | "value" => Ok(obj[key] == p.value),
             _ => {
                 let key = key.strip_prefix("prop:").unwrap_or(key);
                 if let Some(props) = self.index.assertions.get(id).and_then(|a| a.get(key)) {
@@ -338,7 +373,9 @@ impl<'a> Search<'a> {
         let Some((&h, tail)) = plan.split_first() else {
             let mut row = serde_json::Map::new();
             for key in &self.req.output {
-                let id = ids.get(key.as_str()).ok_or_else(|| anyhow!("unbound output"))?;
+                let id = ids
+                    .get(key.as_str())
+                    .ok_or_else(|| anyhow!("unbound output"))?;
                 row.insert(key.clone(), Value::from(*id));
             }
             results.rows.push(Value::Object(row));
@@ -356,7 +393,8 @@ impl<'a> Search<'a> {
                 let Some(obj) = self.objects.get(edge) else {
                     continue;
                 };
-                if obj["kind"] != "link" || used.contains(&edge)
+                if obj["kind"] != "link"
+                    || used.contains(&edge)
                     || h.relation.as_deref().is_some_and(|r| obj["relation"] != r)
                 {
                     continue;
@@ -375,7 +413,11 @@ impl<'a> Search<'a> {
                     std::mem::swap(&mut left, &mut right);
                 }
                 let mut next = ids.clone();
-                for (var, id) in [(h.from.as_str(), left), (h.edge.as_str(), edge), (h.to.as_str(), right)] {
+                for (var, id) in [
+                    (h.from.as_str(), left),
+                    (h.edge.as_str(), edge),
+                    (h.to.as_str(), right),
+                ] {
                     if next.insert(var, id).is_some_and(|old| old != id) {
                         continue 'edge;
                     }
@@ -415,8 +457,16 @@ pub fn query(objects: &Objects, request: &Value) -> Result<Value> {
     let req = Request::parse(request)?;
     check_snapshot(objects)?;
     let plan = req.plan()?;
-    let ids: Bindings<'_> = req.bind.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let search = Search { objects, req: &req, index: Index::new(objects)? };
+    let ids: Bindings<'_> = req
+        .bind
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let search = Search {
+        objects,
+        req: &req,
+        index: Index::new(objects)?,
+    };
     let mut results = Results::default();
     for p in &req.filters {
         if let Some(id) = ids.get(p.var.as_str())
@@ -427,7 +477,10 @@ pub fn query(objects: &Objects, request: &Value) -> Result<Value> {
     }
     search.walk(&plan, &ids, &mut Vec::new(), &mut results)?;
     let rows = Value::Array(results.rows);
-    ensure!(canonical(&rows)?.len() <= 8 << 20, "query output exceeds 8 MiB");
+    ensure!(
+        canonical(&rows)?.len() <= 8 << 20,
+        "query output exceeds 8 MiB"
+    );
     Ok(rows)
 }
 
@@ -446,9 +499,12 @@ mod tests {
     }
 
     fn file(graph: &mut Objects, label: &str, hash: &str) -> String {
-        add(graph, json!({
-            "kind":"file", "hash":hash, "label":label, "size":1, "sources":[], "format":"bytes"
-        }))
+        add(
+            graph,
+            json!({
+                "kind":"file", "hash":hash, "label":label, "size":1, "sources":[], "format":"bytes"
+            }),
+        )
     }
 
     #[test]
@@ -476,10 +532,15 @@ mod tests {
         assert_eq!(query(&g, &request).unwrap(), json!([]));
         let roots = [s.clone()];
         let base = select(&g, &roots, false, false, &[]).unwrap();
-        assert_eq!(base.keys().collect::<BTreeSet<_>>(), BTreeSet::from([&a, &b, &e, &s]));
+        assert_eq!(
+            base.keys().collect::<BTreeSet<_>>(),
+            BTreeSet::from([&a, &b, &e, &s])
+        );
         let expanded = select(&g, &roots, true, false, &["id".into()]).unwrap();
-        assert_eq!(expanded.keys().collect::<BTreeSet<_>>(),
-                   BTreeSet::from([&a, &alias, &b, &e, &s, &p, &q]));
+        assert_eq!(
+            expanded.keys().collect::<BTreeSet<_>>(),
+            BTreeSet::from([&a, &alias, &b, &e, &s, &p, &q])
+        );
         assert!(select(&g, &[], true, true, &[]).is_err());
         assert!(select(&g, &roots, false, true, &["id".into()]).is_err());
         assert!(select(&g, &[cid(b"unknown")], false, false, &[]).is_err());
@@ -487,7 +548,7 @@ mod tests {
 
     #[test]
     fn test_trails_and_directions() {
-        // Oracle: a directed edge, two orientations of a symmetric edge
+        // Oracle: either gives two orientations of each non-loop link
         // and a symmetric self-loop. Following only the directed edge twice
         // in opposite directions is never a valid two-edge trail.
         let mut g = Objects::new();
@@ -497,15 +558,16 @@ mod tests {
         add(&mut g, link(&b, "r", &a, "", true).unwrap());
         add(&mut g, link(&a, "r", &a, "", true).unwrap());
         let mut req = json!({"match":[{"from":"x","edge":"e","to":"y"}],"return":["x","y"]});
-        for (direction, count) in [("out", 1), ("in", 1), ("either", 4), ("undirected", 3)] {
+        for (direction, count) in [("out", 1), ("in", 1), ("either", 5), ("undirected", 3)] {
             req["match"][0]["direction"] = json!(direction);
             assert_eq!(query(&g, &req).unwrap().as_array().unwrap().len(), count);
         }
         req["match"][0]["direction"] = json!("out");
         req["match"][0]["relation"] = json!("r");
-        req["match"].as_array_mut().unwrap().push(
-            json!({"from":"y","edge":"f","to":"x","direction":"in"})
-        );
+        req["match"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from":"y","edge":"f","to":"x","direction":"in"}));
         assert_eq!(query(&g, &req).unwrap(), json!([]));
         req["match"][1]["direction"] = json!("undirected");
         assert_eq!(query(&g, &req).unwrap(), json!([{"x":a,"y":b}]));

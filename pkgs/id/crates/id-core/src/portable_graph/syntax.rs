@@ -218,7 +218,11 @@ pub fn parse(text: &str) -> Result<Value> {
             break;
         }
     }
-    let limit = if r.keyword("LIMIT") { r.integer()? } else { 100 };
+    let limit = if r.keyword("LIMIT") {
+        r.integer()?
+    } else {
+        100
+    };
     r.skip();
     ensure!(r.0.is_empty(), "unexpected trailing input");
     let request = json!({
