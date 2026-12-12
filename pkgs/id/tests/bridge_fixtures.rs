@@ -572,7 +572,7 @@ fn shared_policy_matrix_matches_native_decisions_and_projections() {
             "{name} id"
         );
         assert_eq!(
-            decoded.header.seq_num,
+            u64::from(decoded.header.seq_num),
             event["seq"].as_u64().expect("event seq"),
             "{name} seq"
         );
