@@ -1,0 +1,22 @@
+[package]
+name = "id-flock"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Replay a Roc steering policy on three deterministic ID simulation hosts"
+
+[workspace]
+
+[features]
+live = ["dep:macroquad"]
+
+[dependencies]
+macroquad = { version = "=0.4.16", default-features = false, optional = true }
+bevy_ecs = { version = "=0.19.1", default-features = false, features = ["std"] }
+hecs = "=0.11.2"
+rayon = "1.11"
+
+[profile.release]
+codegen-units = 8
+
