@@ -52,7 +52,7 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertNotIn("TURSO_EXEC", caller)
         self.assertIn(".aws-us-east-1.turso.io/v2/pipeline", helper)
         self.assertIn("claimant now targets", REPORT)
-        self.assertIn("sentinel task ID `0` returned `{}`", REPORT)
+        self.assertIn("sentinel task ID `0`", REPORT)
         self.assertIn("not used by this reader", REPORT)
 
     def test_snapshot_writer_route_and_event_drain_unknown_are_explicit(self):
@@ -66,7 +66,7 @@ class QueueConsumerInventoryTest(unittest.TestCase):
 
     def test_claimant_live_probe_is_complete_and_timer_gap_is_current(self):
         self.assertIn(
-            "The first live read-only sentinel-ID probe through that helper returned `{}`",
+            "first live read-only sentinel-ID probe through that helper returned `{}` (no rows)",
             REPORT,
         )
         self.assertIn("the full claimant timer has not been run", REPORT)

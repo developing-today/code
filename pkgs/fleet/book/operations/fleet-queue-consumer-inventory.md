@@ -46,8 +46,8 @@ The report has no attributable executions, so its share is `null`; treat that
 as a ledger-coverage gap rather than a zero-percent result. The hosted queue
 door is bound to the same D1 database, with its last successful live health
 response linked above. The claimant's lane-ledger helper now uses the D1
-gateway. The first live read-only sentinel-ID probe through that helper returned
-`{}` (no rows), as recorded on
+gateway. The first live read-only sentinel-ID probe through that helper returned `{}` (no rows)
+for sentinel task ID `0`, as recorded on
 [#22556](https://github.com/developing-today/code/issues/22556#issuecomment-7649664765);
 the full claimant timer has not been run. The event-drain invocation route
 remains unverified. The separate `turso-exec.py` helper still uses Turso for any
