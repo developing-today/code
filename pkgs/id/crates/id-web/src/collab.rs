@@ -4876,8 +4876,15 @@ mod tests {
         .await
         .unwrap();
         let owner: AuthorKey = [7u8; 32];
-        let (collab, note) =
-            private_note_state(dir.path().join(".note-checkpoints.json"), owner, 64).await;
+        let note = Hash::from_bytes([64u8; 32]);
+        let content = DocumentRef::for_bytes("text/markdown", b"# Private checkpoint").unwrap();
+        let mut checkpoint_log = NoteCheckpoints::new();
+        checkpoint_log
+            .create_with_access(note, owner, content, NoteAccess::Scoped(vec![]))
+            .unwrap();
+        let collab = CollabState::new().with_note_snapshot_path(dir.path().join(".note-checkpoints.json"));
+        collab.seed_note_events(checkpoint_log.events().to_vec()).await.unwrap();
+        state.store.blobs().add_bytes(b"# Private checkpoint".to_vec()).await.unwrap();
         state.collab = Arc::new(collab);
         let (token, identity) = state.identity.register(Some("reader".to_owned())).await.unwrap();
         let reader = note_author_key_for_client(&identity.client_id);
@@ -4905,15 +4912,9 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(denied, ClientMessage::Close(_)));
-        assert_eq!(
-            state
-                .collab
-                .get_or_create_for_note(&note, "", None, Some("g.md"))
-                .await
-                .client_count
-                .load(std::sync::atomic::Ordering::SeqCst),
-            0,
-            "a denied socket must not become a hydrated collaborator",
+        assert!(
+            state.collab.documents.read().await.is_empty(),
+            "a denied socket must not hydrate or create a note document",
         );
 
         let unknown_url = format!(
