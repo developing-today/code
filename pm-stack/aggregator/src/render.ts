@@ -30,7 +30,6 @@ export {
   commentThreadHtml,
   relTime,
   actionBadgesHtml,
-  cardDomId,
   actionHistoryHtml,
   cardCommentHtml,
   DISMISS_REASONS,
