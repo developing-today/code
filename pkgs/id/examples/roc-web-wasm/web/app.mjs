@@ -20,7 +20,7 @@ const CATEGORIES = [
 ];
 
 const APP_CATALOG = [
-  // Games (13)
+  // Games (14)
   {
     id: "chess",
     name: "Chess",
@@ -70,6 +70,7 @@ const APP_CATALOG = [
   { id: "battleship", name: "Battleship", category: "games", wasm: "./apps/battleship-web.wasm", subtitle: "Two-player Battleship with per-viewer views and placements committed before play.", controls: "Switch viewer, place or auto-place ships, ready, fire, reveal.", caps: ["layout.self"] },
   { id: "hearts", name: "Hearts", category: "games", wasm: "./apps/hearts-web.wasm", subtitle: "Four-seat Hearts where each seat sees only its own hand, with a committed shuffle revealed after every hand.", controls: "Pick a seat, pass three cards, play a card on your turn.", caps: ["layout.self"] },
   { id: "spades", name: "Spades", category: "games", wasm: "./apps/spades-web.wasm", subtitle: "Partnership Spades where each seat sees only its own hand, with bids, nil, bags and a committed shuffle.", controls: "Pick a seat, bid 1 to 13 or nil, play a card on your turn.", caps: ["layout.self"] },
+  { id: "loom-loop", name: "Loom Loop", category: "games", wasm: "./apps/loom-loop-web.wasm", subtitle: "Accessible over-under weaving puzzle across three distinct strand pairs.", controls: "Tap a crossing or select it with Left/Right; Enter/Space weaves. U undoes and R resets.", caps: ["layout.self"] },
 
   // Social (6)
   { id: "irc", name: "IRC Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type IRC slash commands or click actions.", caps: ["layout.self", "chat.say", "chat.history"] },
