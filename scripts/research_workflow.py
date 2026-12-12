@@ -526,6 +526,17 @@ def unfenced(text):
     return "\n".join(line for kind, line in fence_events(text) if kind == "text")
 
 
+def unfenced_matches(pattern, text):
+    """Find syntax markers whose opening line is outside fenced examples."""
+    line_kinds = [kind for kind, _line in fence_events(text)]
+    return [
+        match
+        for match in pattern.finditer(text)
+        if text.count("\n", 0, match.start()) < len(line_kinds)
+        and line_kinds[text.count("\n", 0, match.start())] == "text"
+    ]
+
+
 def prose(text):
     clean = re.sub(r"<!--.*?-->", "", unfenced(text), flags=re.S)
     return re.sub(r"(`+)(?:(?!\1).)+?\1", "", clean)
@@ -906,9 +917,10 @@ def check_package(package, root, require_resolved=False):
         fail("Note disposition refers to a missing note")
     for path in note_paths:
         content = path.read_bytes().decode("utf-8")
-        found = NOTE.search(content)
-        if not found:
-            fail(f"{path}: expected one immutable note marker")
+        markers = unfenced_matches(NOTE, content)
+        if len(markers) != 1:
+            fail(f"{path}: expected exactly one immutable note marker")
+        found = markers[0]
         note = json.loads(found[1])
         if not isinstance(note, dict):
             fail(f"{path}: note marker must be a JSON object")

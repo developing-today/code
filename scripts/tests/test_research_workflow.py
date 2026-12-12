@@ -61,6 +61,12 @@ class ResearchWorkflowTests(unittest.TestCase):
             "validation_commands": [],
         }
         self.write_profile()
+        subprocess.run(
+            ["git", "init", "-q", str(self.root)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         self.raw = (
             "First § idea: preserve café, typos, and bad TTS??\r\n"
             "\r\n"
@@ -638,7 +644,11 @@ class ResearchWorkflowTests(unittest.TestCase):
             "--disposition",
             "acknowledged",
             "--target",
-            self.state(package)["concepts"][1]["path"],
+            "main.md#c002",
+            "--by",
+            "notes-reconcile for C002",
+            "--scanned",
+            "origin/main=0123456789abcdef0123456789abcdef01234567",
             "--reason",
             "Kept as an explicit research constraint for the next stage.",
         )
@@ -686,7 +696,11 @@ class ResearchWorkflowTests(unittest.TestCase):
             "--disposition",
             disposition,
             "--target",
-            self.state(package)["concepts"][1]["path"],
+            "main.md#c002",
+            "--by",
+            "notes-reconcile for C002",
+            "--scanned",
+            "origin/main=0123456789abcdef0123456789abcdef01234567",
             "--reason",
             reason,
             ok=ok,
@@ -735,6 +749,42 @@ class ResearchWorkflowTests(unittest.TestCase):
                     result.stderr,
                 )
                 self.assertNotIn("AttributeError", result.stderr)
+
+    def test_note_marker_examples_in_fenced_body_are_ignored_by_check(self):
+        package = self.init()
+        note_path = package / self.create_note(package)
+        content = note_path.read_text(encoding="utf-8")
+        header = re.search(
+            r"(<!-- workflow:note -->\n)(.*?)(\n<!-- /workflow:note -->\n\n)",
+            content,
+            re.S,
+        )
+        metadata = json.loads(header[2])
+        body = (
+            "Example marker follows:\n\n```markdown\n"
+            "<!-- workflow:note -->\n{}\n<!-- /workflow:note -->\n```\n"
+        )
+        metadata["body_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
+        content = (
+            content[: header.start(2)]
+            + json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True)
+            + content[header.end(2) : header.end()]
+            + body
+        )
+        note_path.write_text(content, encoding="utf-8")
+        self.check(package)
+
+        duplicate = body + "\n<!-- workflow:note -->\n{}\n<!-- /workflow:note -->\n"
+        metadata["body_sha256"] = hashlib.sha256(duplicate.encode("utf-8")).hexdigest()
+        content = (
+            content[: header.start(2)]
+            + json.dumps(metadata, ensure_ascii=False, indent=2, sort_keys=True)
+            + content[header.end(2) : header.end()]
+            + duplicate
+        )
+        note_path.write_text(content, encoding="utf-8")
+        result = self.check(package, ok=False)
+        self.assertIn("expected exactly one immutable note marker", result.stderr)
 
     def test_every_disposition_passes_require_resolved_via_resolve_note(self):
         # The skill names five dispositions (#492): each one, recorded
