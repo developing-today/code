@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
+import { WORLD_CALLER_CONTEXT_HEADER } from "../src/world-caller-context.ts";
 import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
@@ -1023,7 +1024,6 @@ test("the front door fails closed on a malformed tenant state (#15538)", async (
   assert.equal(calls.stub, 0);
 });
 
-const WORLD_CALLER_CONTEXT_HEADER = "x-id-world-caller-context";
 const WORLD_CALLER_CONTEXT_SECRET = "0123456789abcdef0123456789abcdef";
 const WORLD_CALLER_CONTEXT_ISSUER = "https://hosted.example";
 const WORLD_CALLER_CONTEXT_AUDIENCE = "world-service";
