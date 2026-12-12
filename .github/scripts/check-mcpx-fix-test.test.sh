@@ -172,4 +172,36 @@ run_case tab-after-fix "$(printf 'fix\t(mcpx): stop the daemon leaking sockets')
   "pkgs/mcpx/internal/daemon/registry.go"
 expect_fail "tab after fix still a fix title (#23947)"
 
+# 14. Newline forging (#24257): caller values echoed in ::error::
+#     lines are %q-quoted, so a newline-bearing argument cannot
+#     forge a workflow-command annotation at column 0. Oracle: each
+#     case exits 2 and no output line is exactly ::error::FORGED.
+expect_no_forge() { # expect_no_forge <name> <args...>
+  local name="$1"
+  shift
+  RC=0
+  bash "$SCRIPT" "$@" >"$TMP/out" 2>&1 || RC=$?
+  if [ "$RC" -ne 2 ]; then
+    echo "FAIL: $name should exit 2 (got $RC)" >&2
+    cat "$TMP/out" >&2
+    exit 1
+  fi
+  if grep -qx '::error::FORGED' "$TMP/out"; then
+    echo "FAIL: $name forged an ::error:: line" >&2
+    cat "$TMP/out" >&2
+    exit 1
+  fi
+  echo "pass: $name cannot forge an ::error:: line"
+}
+expect_no_forge "newline unknown argument" $'--bogus\n::error::FORGED'
+expect_no_forge "newline body-file" --title 'fix: x' \
+  --body-file $'/tmp/nope\n::error::FORGED' --files-file "$TMP/usage.files"
+expect_no_forge "newline linked-bug" --title 'fix: x' \
+  --body-file "$TMP/usage.body" --files-file "$TMP/usage.files" \
+  --linked-bug $'yes\n::error::FORGED'
+FORGE_FILES="$TMP/"$'blank\n::error::FORGED'
+printf '\n  \n' >"$FORGE_FILES"
+expect_no_forge "newline files-file" --title 'fix: x' \
+  --body-file "$TMP/usage.body" --files-file "$FORGE_FILES"
+
 echo "check-mcpx-fix-test.test.sh: all contract tests passed"
