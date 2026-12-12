@@ -256,6 +256,7 @@ fi
 # count on "any change".
 changed_status="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
   -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+  -u GIT_COMMON_DIR \
   git -C "$repo" diff --no-renames --name-status "$base" "$head" -- 2>/dev/null)" || {
   echo "::error::Cannot compute diff $base..$head in $repo; failing closed (exit 2)." >&2
   exit 2
@@ -298,6 +299,7 @@ while IFS='|' read -r dir inputs companions hint; do
       fi
       companion_diff="$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE \
         -u GIT_OBJECT_DIRECTORY -u GIT_ALTERNATE_OBJECT_DIRECTORIES \
+        -u GIT_COMMON_DIR \
         git -C "$repo" diff --no-renames "$base" "$head" -- "$dir/$companion" 2>/dev/null)" || companion_diff=""
       # Only an ADDED, non-comment hash-bearing line is a refresh
       # (#24043): a removed hash line is a deleted pin, and a hash
