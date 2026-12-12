@@ -1,4 +1,8 @@
 //! Optional Macroquad display. Simulation time advances only in complete ticks.
+#[path = "trace.rs"]
+mod trace;
+#[path = "transfer.rs"]
+mod transfer;
 use super::{Backend, Grid, Host, Options, Rule, initial};
 use macroquad::prelude::*;
 
@@ -121,6 +125,22 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
     };
     let stride = opts.birds.div_ceil(BUDGET);
     let smoke = std::env::var_os("ID_FLOCK_WINDOW_CHECK").is_some();
+    let prepared = match std::env::var("ID_FLOCK_HANDOFF").as_deref() {
+        Ok("prepared") => true,
+        Ok("sync") | Err(_) => false,
+        Ok(_) => return Err("ID_FLOCK_HANDOFF expects prepared or sync".into()),
+    };
+    let measuring = std::env::var_os("ID_FLOCK_TRACE").is_some();
+    if measuring && (smoke || backend != Backend::Packed) {
+        return Err("trace requires --backend packed without window smoke".into());
+    }
+    let budget = std::env::var("ID_FLOCK_EXTRA_MIB")
+        .ok()
+        .map(|s| s.parse::<usize>())
+        .transpose()?
+        .unwrap_or(256);
+    let mut tx = transfer::Transfer::new(budget.saturating_mul(1 << 20));
+    let mut trace = trace::Trace::default();
     let mut frames = 0;
     let mut replay = Vec::new();
     let mut rule = Rule::default();
@@ -128,10 +148,12 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         if is_key_pressed(KeyCode::Escape) {
             break;
         }
-        if is_key_pressed(KeyCode::Space) {
+        let refusals = tx.refused;
+        if is_key_pressed(KeyCode::Space) || (measuring && matches!(frames, 11 | 13)) {
             paused = !paused;
         }
         if is_key_pressed(KeyCode::R) {
+            tx.cancel();
             engine = Engine::new(
                 backend,
                 initial(opts.birds, opts.seed, grid.side()),
@@ -146,18 +168,42 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             tick = 0;
             due = 0.0;
         }
+        let mut selected = if measuring {
+            trace.target(frames)
+        } else {
+            None
+        };
+        if measuring && frames == 21 {
+            request_new_screen_size(980.0, 760.0);
+        }
         for (i, key) in [KeyCode::Key1, KeyCode::Key2, KeyCode::Key3, KeyCode::Key4]
             .iter()
             .enumerate()
         {
             let next = Backend::ALL[i];
-            if (is_key_pressed(*key) || (smoke && frames == i * 3)) && next != backend {
+            if is_key_pressed(*key) || (smoke && frames == i * 3) {
+                selected = Some(next);
+            }
+        }
+        if let Some(next) = selected {
+            if prepared {
+                tx.request(backend, next, tick);
+            } else if next != backend {
                 engine = Engine::new(next, engine.host().snapshot(), opts.workers);
                 backend = next;
             }
         }
+        tx.poll(&mut engine, &mut backend, tick, opts.birds, opts.workers);
+        let mut input = None;
         #[cfg(feature = "roc")]
         if let Some(pilot) = &mut flight.pilot {
+            if measuring && frames == 3 {
+                pilot.toggle();
+            }
+            if measuring && frames >= 6 && frames % 5 == 1 && !paused {
+                input = Some(std::time::Instant::now());
+                pilot.select(["scatter", "glide", "regroup", "migrate"][(frames / 5) % 4]);
+            }
             if is_key_pressed(KeyCode::F) || (smoke && frames == 2) {
                 pilot.toggle();
             }
@@ -173,7 +219,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             }
         }
         let mut steps = 0;
-        if smoke || (paused && is_key_pressed(KeyCode::Right)) {
+        if smoke || (measuring && !paused) || (paused && is_key_pressed(KeyCode::Right)) {
             steps = 1;
         } else if !paused {
             // Bound catch-up work after window suspension. Never skip a policy row.
@@ -183,7 +229,7 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         }
         for _ in 0..steps {
             rule = flight.step(tick, engine.host(), grid.side())?;
-            if smoke {
+            if smoke || measuring {
                 replay.push(rule);
             }
             engine.advance(&mut grid, rule)?;
@@ -346,6 +392,9 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
         } else {
             (h - 101.0).max(y + 105.0)
         };
+        if prepared && !tx.status.is_empty() && !narrow && keys > y + 415.0 {
+            label(&tx.status, x, keys - 25.0, 17.0, GOLD);
+        }
         label("1 Bevy     2 hecs", x, keys, 17.0, INK);
         label("3 Packed   4 Parallel", x, keys + 21.0, 17.0, INK);
         label("Space pause   Right step", x, keys + 43.0, 16.0, MUTED);
@@ -384,6 +433,22 @@ async fn fly(opts: Options, mut flight: Flight) -> crate::Result<()> {
             break;
         }
         next_frame().await;
+        if measuring && trace.presented(backend, frames, input, tx.refused != refusals) {
+            trace.report(
+                if prepared { "prepared" } else { "sync" },
+                opts.birds,
+                tx.refused,
+                tx.max_wait_ticks,
+            );
+            let mut reference =
+                Host::new(Backend::Packed, initial(opts.birds, opts.seed, grid.side()));
+            for row in replay {
+                reference.tick(&mut grid, row);
+            }
+            assert_eq!(engine.host().snapshot(), reference.snapshot());
+            println!("transfer_replay=pass tick={tick}");
+            break;
+        }
     }
     Ok(())
 }
