@@ -37,6 +37,18 @@ Give the owners of [#24341](https://github.com/developing-today/code/issues/2434
 3. Export the reference-only deck. Inspect the saved data and diagnostics for quoted text and context. The question may remain visible. Check a retained copy separately with explicit consent. Reopen an old v1 deck to catch accidental migration loss.
 4. Revoke permission while a result is warm. Reopen from the shelf and from a graph explanation. Preserve the reader’s grade and question, report the source unavailable and never substitute the identical public passage. Repeat after replacing the source revision, switching readers and going offline without verified local content.
 
+### A larger trial after the first handoff
+
+Make the next two comparisons independently. The first changes the software release while keeping the saved work fixed. The second changes the number of simultaneous clients while keeping the guest code and input tape fixed. Changing both at once makes a failed continuation hard to explain.
+
+| Trial | Hold fixed | Change | Evidence that decides the next implementation |
+| --- | --- | --- | --- |
+| Move a save through an update | A real edit, an exported file, the next user action and the original result | Old to new, new to old, then a damaged file on a clean profile | Compare the model and visible result. A refusal keeps the current document editable. Record unsupported directions explicitly before recommending an upgrade. |
+| Carry a grade to another shell | The selected revision, opaque card ID, reader and prior grade | Web to terminal to egui, then remove the grant | Present one due date after retry. A stale answer must never be substituted from a different publication. A manually retained answer stays visibly marked as a copy. |
+| Size the world host | Same seed, rules, clock, seat IDs and interruption points | 2 to 128 players across two-seat rooms, then 64, 128 and 256 members in one room as a separate experiment | Measure end-to-end commit, recovery and slow-reader delay. Stop growth on any state divergence. If only fan-out suffers, compare batched delivery with per-reader delivery before replacing the simulation engine. |
+
+For each trial publish the exact tested revision, user commands, state comparison, observed ceiling and next unmeasured condition. Keep [the pickup sequence](ordered-pickup.md#changes-after-the-december-12-census) current as evidence arrives.
+
 ## Five decisions, one per year
 
 | By December | User outcome | Evidence required to continue | If the experiment falls short |
