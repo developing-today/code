@@ -1,5 +1,6 @@
-Snapshot commit: 22ef14b4bc9ce1289afb0cfaf14869acdb410d4f
-Source file: pkgs/id/book/research/idea-inventory.toml
+Source path: pkgs/id/book/research/idea-inventory.toml
+
+Read at these main commits: initial 22ef14b4bc9ce1289afb0cfaf14869acdb410d4f; fresh API recheck 44a92407089912f0e4347498612b361f8cdd7e94; latest merged base 301a4e8664b8d6b13596305e2fd340e4ed5b6d99. The IDEA-0186 entry was identical at each read:
 
 id = "IDEA-0186"
 title = "Wire conflict-report expiry into the persisted federation replica"
