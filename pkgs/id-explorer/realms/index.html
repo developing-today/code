@@ -111,6 +111,11 @@
               <button id="sendAid" type="button">Give 5 food + 5 ore</button>
             </form>
           </section>
+          <section id="chronicle" class="card" hidden>
+            <h2>Chronicle</h2>
+            <p id="era"></p>
+            <ul id="history"></ul>
+          </section>
         </div>
       </div>
       <footer class="row">
@@ -127,9 +132,9 @@
       <h3>Your first year</h3>
       <p>Pick a realm, sign in with your Launchpad ID and claim your hall. A Build program starts immediately. Inspect the letters under A and B to predict their next jobs. Try moving to a spring for extra food.</p>
       <p>Every five minutes each worker executes one instruction. Seasons last 12 days. Each worker eats one food on even days and loses the hall 2 HP per missed meal. Quakes cost 2 HP each season, or 5 at winter’s end. Stock caps at 48 each and health at 20.</p>
-      <p>After a collapse your crew rebuilds here with fresh supplies and Build code. You keep depth, projects and aid credit. The whole realm adds up its floors and aid deliveries. Hitting the goal keeps the world running.</p>
+      <p>After a collapse your crew rebuilds here with fresh supplies and Build code. You keep depth, projects and aid credit. The whole realm adds up its floors and aid deliveries. Every 1,000 points starts a new era. The chronicle keeps the last 12 milestones.</p>
       <h3>Crossing the map</h3>
-      <p>Choose a point on the map and set a course. Travel up to 32 steps per axis per day, wrapping at the edges. At 128 steps or less on both axes you can give aid or interact with another hall’s code. Select a target and press Set link to focus on it. Giving aid works independently.</p>
+      <p>Choose a point on the map and set a course. Travel up to 32 steps per axis per day, wrapping at the edges. At 128 steps or less on both axes you can give aid or interact with another hall’s code. Select a target and press Set link to focus on it. Giving aid works independently, once a day. When multiple nearby halls link to the same target, they take turns sending writes and damage.</p>
       <h3>Programming the crew</h3>
       <p>A starts at address 0 and B at 6. C joins at depth 3 and starts at 3. They read the day’s starting memory and spend shared stock in order. Even failed jobs advance. The second half of the loop (12–23) reads your linked hall’s memory in range, or your own again. Each worker acts for its home hall.</p>
       <p>Choose a preset or edit a program, then install. Red slots differ from your plan. Reserve two ore and a working P to repair them. With a local loop or distant link, S and C cannot change another hall.</p>

@@ -166,6 +166,10 @@ progress {
 #ram div.marked { color: var(--gold); background: #59452b }
 #ram div.changed { color: #ffb9bf; background: #592b3b }
 #ram small { color: inherit; letter-spacing: 0; font-size: 10px; min-height: 13px }
+#era { color: var(--gold) }
+#history { padding: 0; margin: 8px 0 0; list-style: none; font-size: 14px; color: #c3d3e6 }
+#history li { padding: 6px 0; border-top: 1px solid var(--line) }
+.ledger > div { min-width: 0; overflow-wrap: anywhere }
 #edit, #contact, #sendAid { margin-top: 14px }
 #edit label, #contact label { margin-bottom: 6px }
 #plan { flex: 1; letter-spacing: .1em; text-transform: uppercase }

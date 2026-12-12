@@ -99,30 +99,53 @@ order = |m, s, key|
         } else { m }
     }
 
-# Each receiver has one write port. Rotate the starting seat daily.
-# Resolving direct links avoids scanning every pair of colonies.
+# Every target has one port. Rotate among its in-range contenders,
+# independent of the size and seat numbers of the rest of the realm.
 ports : Model -> List(Bid)
 ports = |m| {
     n = List.len(m.sites)
-    blank = { id: 0, rank: n }
-    List.fold(m.sites, List.repeat(blank, n), |rows, site|
-        if site.link == 0 or !near(site, get(m.sites, site.link)) {
-            rows
-        } else {
-            index = site.link - 1
-            rank = (site.hall.owner - 1 + n - m.day % n) % n
-            previous = match List.get(rows, index) {
+    links = List.map(m.sites, |s|
+        if s.link == 0 or !near(s, get(m.sites, s.link)) { 0 } else { s.link }
+    )
+    blank = { id: 0, rank: 0 }
+    counts = List.fold(links, List.repeat(blank, n), |rows, target|
+        if target == 0 { rows } else {
+            index = target - 1
+            prior = match List.get(rows, index) {
                 Ok(item) => item
                 Err(_) => blank
             }
-            if rank < previous.rank {
-                match List.set(rows, index, { id: site.hall.owner, rank: rank }) {
+            match List.set(rows, index, { id: prior.id, rank: prior.rank + 1 }) {
+                Ok(updated) => updated
+                Err(_) => rows
+            }
+        }
+    )
+    # Skip exactly day % count valid links before assigning a sender.
+    skips = List.map(counts, |b|
+        if b.rank == 0 { blank } else { { id: b.id, rank: m.day % b.rank } }
+    )
+    List.fold(m.sites, skips, |rows, site| {
+        target = match List.get(links, site.hall.owner - 1) {
+            Ok(v) => v
+            Err(_) => 0
+        }
+        if target == 0 { rows } else {
+            index = target - 1
+            prior = match List.get(rows, index) {
+                Ok(item) => item
+                Err(_) => blank
+            }
+            if prior.id > 0 { rows } else {
+                next = if prior.rank == 0 { { id: site.hall.owner, rank: 0 } }
+                    else { { id: prior.id, rank: prior.rank - 1 } }
+                match List.set(rows, index, next) {
                     Ok(updated) => updated
                     Err(_) => rows
                 }
-            } else { rows }
+            }
         }
-    )
+    })
 }
 
 shift : Model, Site -> Game.Shift
@@ -238,7 +261,7 @@ restore = |raw| if List.len(Str.to_utf8(raw)) > 32768 { init(1) } else {
 row : Site -> Str
 row = |s| {
     h = s.hall
-    "{\"id\":${h.owner.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"tx\":${s.tx.to_str()},\"ty\":${s.ty.to_str()},\"link\":${s.link.to_str()},\"food\":${h.food.to_str()},\"ore\":${h.ore.to_str()},\"hp\":${h.hp.to_str()},\"depth\":${h.depth.to_str()},\"works\":${h.works.to_str()},\"falls\":${s.falls.to_str()},\"aid\":${s.aid.to_str()},\"plan\":\"${h.plan}\",\"ram\":\"${h.ram}\",\"a\":${h.a.to_str()},\"b\":${h.b.to_str()},\"c\":${h.c.to_str()},\"crew\":${(Game.rules.crew)(h).to_str()}}"
+    "{\"id\":${h.owner.to_str()},\"x\":${s.x.to_str()},\"y\":${s.y.to_str()},\"tx\":${s.tx.to_str()},\"ty\":${s.ty.to_str()},\"link\":${s.link.to_str()},\"food\":${h.food.to_str()},\"ore\":${h.ore.to_str()},\"hp\":${h.hp.to_str()},\"depth\":${h.depth.to_str()},\"works\":${h.works.to_str()},\"falls\":${s.falls.to_str()},\"aid\":${s.aid.to_str()},\"aidAt\":${s.next_aid.to_str()},\"plan\":\"${h.plan}\",\"ram\":\"${h.ram}\",\"a\":${h.a.to_str()},\"b\":${h.b.to_str()},\"c\":${h.c.to_str()},\"crew\":${(Game.rules.crew)(h).to_str()}}"
 }
 
 records : Model -> Str
@@ -277,7 +300,9 @@ expect {
     rivals = update(update(three, 1, "link 3"), 2, "link 3")
     before = List.get(ports(rivals), 2)
     after = List.get(ports(tick(rivals)), 2)
-    before == Ok({ id: 1, rank: 0 }) and after == Ok({ id: 2, rank: 0 })
+    more = update(update(rivals, 4, "join"), 5, "join")
+    later = List.get(ports({ ..more, day: 3 }), 2)
+    before == Ok({ id: 1, rank: 0 }) and after == Ok({ id: 2, rank: 0 }) and later == after
 }
 expect {
     stock = tick(pair)

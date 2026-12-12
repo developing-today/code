@@ -144,8 +144,9 @@ function draw() {
   }
   if (mine) {
     const [x, y] = point(mine);
-    const dx = delta(mine.tx, mine.x) * width / size;
-    const dy = delta(mine.ty, mine.y) * width / size;
+    const travel = d => (d === -size / 2 ? size / 2 : d) * width / size;
+    const dx = travel(delta(mine.tx, mine.x));
+    const dy = travel(delta(mine.ty, mine.y));
     ctx.setLineDash([6, 5]);
     ctx.strokeStyle = "#80f1c6";
     ctx.lineWidth = 3;
@@ -253,14 +254,16 @@ function range() {
   if (!mine) return;
   const target = hall(Number($("#link").value));
   const nearby = target && distance(mine, target) <= 128;
+  const sent = mine.aidAt > data.day;
   const stocked = mine.food >= 5 && mine.ore >= 5;
   const room = target && target.food <= 43 && target.ore <= 43;
   $("#range").textContent = !target ? "Local loop. Your code runs twice with no external writes."
     : !nearby ? "Out of range. Move within 128 steps on each axis for a live link or aid."
+    : sent ? "Aid sent today. You can give again tomorrow."
     : !stocked ? "In range. Stock at least 5 food and 5 ore to give aid."
     : !room ? "In range. The recipient needs space for 5 food and 5 ore."
     : "In range. Link to read and write code, or give aid without linking.";
-  $("#sendAid").disabled = busy || stale || !!data.behind || !nearby || !stocked || !room;
+  $("#sendAid").disabled = busy || stale || !!data.behind || !nearby || sent || !stocked || !room;
 }
 
 function draft() {
@@ -289,7 +292,9 @@ function clock() {
 }
 
 function render(next, command) {
-  const changed = !data || data.me !== next.me;
+  const external = mine && !command && data.version !== next.version;
+  const changed = !data || data.me !== next.me || external;
+  if (external) notify("Your orders changed elsewhere. Showing current orders. Check them before editing.", true);
   data = next;
   mine = hall(data.me);
   if (changed || !hall(watching)) watching = mine?.id || data.sites[0]?.id;
@@ -297,9 +302,14 @@ function render(next, command) {
   $("#season").textContent = `${season} · Y${1 + Math.floor(data.day / 48)}`;
   $("#day").textContent = `Day ${data.day}`;
   $("#count").textContent = `${data.sites.length}/${data.capacity}`;
-  $("#score").textContent = `${data.progress} / ${data.goal}`;
+  const eras = Math.floor(data.progress / data.goal);
+  $("#score").textContent = `${data.progress % data.goal} / ${data.goal}`;
+  $("#era").textContent = `Era ${eras + 1} · ${data.progress.toLocaleString()} shared depth + aid`;
+  $("#history").replaceChildren(...data.history.map(entry =>
+    element("li", "By day " + entry.day + " · " + entry.event)));
+  $("#chronicle").hidden = !data.history.length;
   $("progress").max = data.goal;
-  $("progress").value = data.progress;
+  $("progress").value = data.progress % data.goal;
 
   $("#account").textContent = data.signedIn ? "Sign out" : "Sign in";
   $("#account").hidden = false;
@@ -335,7 +345,7 @@ function render(next, command) {
 function poll() {
   clearTimeout(timer);
   if (document.hidden || busy) return;
-  const wait = stale ? 15000 : data?.behind ? 2000 : data?.sites.length
+  const wait = stale ? 15000 : data?.behind ? 150 : data?.sites.length
     ? Math.min(60000, Math.max(5000, data.nextAt - Date.now() + 250)) : 60000;
   timer = setTimeout(() => sync(), wait);
 }
@@ -364,7 +374,8 @@ async function sync(command, success) {
     }
     stale = false;
     render(value, command);
-    if (success) notify(success);
+    if (success) notify(command?.length === 12 && !command.includes(" ") && mine.plan !== command ?
+      "Installed in healthy cells. Patch damaged cells before changing them." : success);
   } catch {
     stale = true;
     if (!data) {

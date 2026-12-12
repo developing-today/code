@@ -4,7 +4,9 @@ import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 
 const capacity = 128;
 const period = 300_000;
-const batch = 24;
+// At most 16,384 hall-days per request. A small realm can recover
+// four real days per pass. At capacity each pass covers 10h 40m.
+const batch = n => Math.min(1152, Math.floor(16384 / Math.max(1, n)));
 const internal = "/internal/loomdeep/";
 const reply = (body, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -91,17 +93,15 @@ export class Realm {
     const state = this.current ??= this.load();
     const { members } = state;
     const due = state.nextAt && now >= state.nextAt ? 1 + Math.floor((now - state.nextAt) / period) : 0;
-    const ticks = Math.min(batch, due);
+    const ticks = Math.min(batch(members.length), due);
     const behind = due - ticks;
     let me = members.findIndex(m => m.id === id) + 1;
     let issue;
     let changed = false;
     let app;
-    if (!this.frame || ticks || order) {
-      app = open(this.module, this.world, state.checkpoint);
-      if (!this.frame) this.frame = readFrame(app, this.world, members.length);
-    }
-    for (let i = 0; i < ticks; i++) app.update(0, "day");
+    const simulation = () => app ??= open(this.module, this.world, state.checkpoint);
+    if (!this.frame) this.frame = readFrame(simulation(), this.world, members.length);
+    for (let i = 0; i < ticks; i++) simulation().update(0, "day");
     state.nextAt += ticks * period;
 
     if (order) {
@@ -110,8 +110,10 @@ export class Realm {
       else if (order.command === "join") {
         if (!me && members.length === capacity) issue = error("Realm full. Choose another realm.", 409);
         else if (!me) {
-          me = members.push({ id, version: 1 });
-          app.update(me, "join");
+          // Versions identify a seat too, so another tab switching the
+          // signed-in account cannot redirect an outstanding order.
+          me = members.push({ id, version: members.length + 1 });
+          simulation().update(me, "join");
           if (!state.nextAt) state.nextAt = now + period;
           changed = true;
         }
@@ -123,12 +125,12 @@ export class Realm {
         if (count >= 30) issue = error("Wait a minute before your next order.", 429);
         else {
           const before = ticks ? app.snapshot() : state.checkpoint;
-          app.update(me, order.command);
+          simulation().update(me, order.command);
           changed = app.snapshot() !== before;
           if (changed) {
             member.minute = minute;
             member.count = count + 1;
-            member.version++;
+            member.version += capacity;
           } else issue = error("No change. Check the order, distance, stores and daily aid limit.", 422);
         }
       }
@@ -137,6 +139,23 @@ export class Realm {
     if (ticks || changed) {
       const frame = readFrame(app, this.world, members.length);
       if (frame.day !== this.frame.day + ticks) throw new Error("Realm clock mismatch");
+      // Keep a bounded chronicle of shared accomplishments. Report
+      // observations as of this checkpoint, including during catch-up.
+      const note = event => {
+        state.history ??= [];
+        state.history.unshift({ day: frame.day, event });
+        state.history.length = Math.min(12, state.history.length);
+      };
+      if (frame.sites.length !== this.frame.sites.length && [1, 4, 16, 32, 64, 96, 128].includes(me))
+        note(me === 1 ? "The first hall started the clock." : "The realm grew to " + me + " halls.");
+      const best = f => Math.max(0, ...f.sites.map(s => s.works));
+      if (best(frame) > best(this.frame)) {
+        const hall = frame.sites.find(s => s.works === best(frame));
+        note("Hall #" + hall.id + " raised " + ["", "a cellar", "a mill", "pillars"][hall.works] + ".");
+      }
+      const era = Math.floor(frame.progress / 1000);
+      if (era > Math.floor(this.frame.progress / 1000))
+        note("The realm reached " + (era * 1000) + " in shared depth and aid.");
       state.checkpoint = app.snapshot();
       // A single upsert commits ownership, order versions, clock and game
       // together. Never append a replay log or rewrite on an idle poll.
@@ -145,7 +164,7 @@ export class Realm {
     }
     return issue ?? reply({
       ...this.frame, me, signedIn: !!id, version: members[me - 1]?.version ?? 0,
-      capacity, period, goal: 1000, behind, nextAt: state.nextAt,
+      capacity, period, goal: 1000, behind, nextAt: state.nextAt, history: state.history ?? [],
     });
   }
 }

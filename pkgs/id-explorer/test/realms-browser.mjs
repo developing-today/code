@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
+if (process.argv.length !== 2) throw new Error("Usage: node test/realms-browser.mjs");
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 const { outputFiles } = await build({
@@ -89,11 +90,11 @@ async function verify(mf) {
   assert.equal(new Set(seats).size, 128);
   assert.equal((await join(first)).me, seats[0]);
   assert.equal((await order((await signIn(mf)).cookie)).status, 409);
-  const races = await Promise.all(["go 1 2","go 3 4"].map(k => order(first.cookie, k, 1)));
+  const races = await Promise.all(["go 1 2","go 3 4"].map(k => order(first.cookie, k, seats[0])));
   assert.deepEqual(races.map(r=>r.status).sort(), [200,409]);
   const moves = await Promise.all(users.slice(1).map(async (u,i) =>
-    (await ok(order(u.cookie, "go " + (i+1) + " 43", 1))).json()));
-  assert.ok(moves.every((v,i) => v.me === seats[i+1] && v.version === 2));
+    (await ok(order(u.cookie, "go " + (i+1) + " 43", seats[i+1]))).json()));
+  assert.ok(moves.every((v,i) => v.me === seats[i+1] && v.version === seats[i+1] + 128));
   const publicView = await read(url);
   assert.equal(publicView.me, 0);
   assert.equal(publicView.signedIn, false);
@@ -145,6 +146,7 @@ async function exercise(page, mf) {
     await ready();
     await page.waitForFunction(() => document.querySelector("#site").options.length === 128);
     await fits();
+    await page.locator("#chronicle").waitFor();
     await page.click("#in");
     await page.selectOption("#site","120");
     await page.click("#locate");
