@@ -17,7 +17,10 @@ MAGIC_V2 = b"id.graph-pack/v2\n"
 
 
 def pack_magic(objects):
-    if any(o["kind"] == "property" or "undirected" in o for o in objects.values()):
+    if not isinstance(objects, dict) or not all(
+            isinstance(o, dict) for o in objects.values()):
+        raise ValueError("expected an object inventory")
+    if any(o.get("kind") == "property" or "undirected" in o for o in objects.values()):
         return MAGIC_V2
     return MAGIC
 
@@ -48,17 +51,24 @@ def _reject_constant(name):
 
 
 def decode(data):
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique,
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise ValueError("expected encoded JSON bytes")
+    return json.loads(bytes(data).decode("utf-8"), object_pairs_hook=unique,
                       parse_constant=_reject_constant, parse_float=_finite_float)
 
 
 def encode(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
-                      separators=(",", ":")).encode("utf-8")
+    try:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
+                          separators=(",", ":")).encode("utf-8")
+    except (TypeError, UnicodeEncodeError) as error:
+        raise ValueError("expected a JSON-encodable value") from error
 
 
 def cid(data):
-    return PREFIX + blake3(data).hexdigest()
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise ValueError("expected content bytes")
+    return PREFIX + blake3(bytes(data)).hexdigest()
 
 
 def digest(key):
@@ -137,6 +147,8 @@ def validate(obj):
 
 
 def inventory(objects):
+    if not isinstance(objects, dict):
+        raise ValueError("expected an object inventory")
     sizes = {}
     for key, obj in objects.items():
         if validate(obj) != key:
