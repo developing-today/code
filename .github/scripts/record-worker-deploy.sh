@@ -37,6 +37,11 @@
 # record commit: a retry performs `git reset --hard` onto the fetched
 # target branch.
 set -euo pipefail
+# Caller-set git redirection variables would make every git call below
+# operate on some other tree than the intended checkout (#24094, the
+# #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 usage() {
   echo "usage: record-worker-deploy.sh (no arguments; configure via WORKER and DEPLOYED_COMMIT env)" >&2
@@ -221,7 +226,11 @@ while [ "$attempt" -le "$MAX_ATTEMPTS" ]; do
   fi
   git add "$WORKERS_JSON"
   git commit -q -m "cf-worker release: record $WORKER at ${DEPLOYED_COMMIT:0:12} (#14941)"
-  push_log="$(mktemp)"
+  push_log="$(mktemp)" || push_log=""
+  if [ -z "$push_log" ] || [ ! -f "$push_log" ]; then
+    echo "record-worker-deploy: mktemp failed for push log" >&2
+    exit 1
+  fi
   if git push "$REMOTE" "HEAD:${TARGET_BRANCH}" 2>"$push_log"; then
     cat "$push_log" >&2 || true
     rm -f "$push_log"

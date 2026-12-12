@@ -22,7 +22,6 @@
 #   would skip the resolution this guard exists to check (#23913).
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # Boundary (#23685): refuse extra/empty arguments instead of silently
 # certifying the first or default manifest.
 if [ "$#" -gt 1 ]; then
@@ -43,7 +42,20 @@ if [ "$#" -eq 1 ]; then
     ;;
   esac
 fi
-MANIFEST="${1:-$ROOT/pkgs/fleet/Cargo.toml}"
+# Symlink anchor (#24080): resolve the script file before anchoring
+# the default MANIFEST, or a symlinked invocation certifies the
+# decoy tree beside the symlink. An explicit MANIFEST is unchanged.
+if [ "$#" -eq 1 ]; then
+  MANIFEST="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [ -z "$script_path" ] || [ ! -f "$script_path" ]; then
+    echo "::error::fleet lock guard: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+  MANIFEST="$ROOT/pkgs/fleet/Cargo.toml"
+fi
 
 # Flag seam (#23913): tokenize without glob expansion and allowlist
 # only the flags that cannot weaken the locked resolution. Anything

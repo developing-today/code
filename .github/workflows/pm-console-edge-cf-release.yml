@@ -138,7 +138,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PM_EDGE_UPLOAD_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_PM_EDGE_UPLOAD_ACCOUNT_ID }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          # Printable ASCII excluding space only: an empty check let
+          # NBSP/BOM/ZWSP-only or -padded secrets through to cf/curl,
+          # failing obscurely downstream instead of here (#24087).
+          if [[ ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]] || [[ ! $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]; then
             echo "Configure CF_PM_EDGE_UPLOAD_API_TOKEN and CF_PM_EDGE_UPLOAD_ACCOUNT_ID as secrets in the pm-console-edge-upload environment." >&2
             exit 1
           fi
@@ -236,7 +239,10 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_PM_EDGE_PROMOTE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_PM_EDGE_PROMOTE_ACCOUNT_ID }}
         run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+          # Printable ASCII excluding space only: an empty check let
+          # NBSP/BOM/ZWSP-only or -padded secrets through to cf/curl,
+          # failing obscurely downstream instead of here (#24087).
+          if [[ ! $CLOUDFLARE_API_TOKEN =~ ^[!-~]+$ ]] || [[ ! $CLOUDFLARE_ACCOUNT_ID =~ ^[!-~]+$ ]]; then
             echo "Configure CF_PM_EDGE_PROMOTE_API_TOKEN and CF_PM_EDGE_PROMOTE_ACCOUNT_ID as secrets in the pm-console-edge-production environment." >&2
             exit 1
           fi

@@ -106,13 +106,30 @@ def validate_now(now: str) -> str:
     return now
 
 
-def parse_inventory(text: str) -> list[str]:
-    """Return the repos whose effective watch is `issues`.
+CLASSES = ("owned", "fork", "upstream-dependency", "archive-nested")
+WATCHES = ("issues", "inventory-only")
 
-    The inventory is a maintained artifact with a fixed shape (see
-    generate.py): a top-level `overrides:` mapping and a `repos:` list
-    of flat entries. Overrides win over the per-repo watch value, the
-    same rule the generator applies when it emits the artifact.
+
+def _validated_class_watch(where: str, key: str, value: str) -> str:
+    allowed = CLASSES if key == "class" else WATCHES
+    if value not in allowed:
+        raise FetchError(
+            f"inventory {where} {key} is not one of {allowed}: {value!r:.80}"
+        )
+    return value
+
+
+def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
+    """Parse the fixed-shape inventory into (overrides, repos).
+
+    Override and per-repo class/watch values are validated against
+    the generator's CLASSES/WATCHES and duplicate override headers
+    or duplicate class/watch keys are rejected (#24104): consumers
+    previously copied values verbatim, so a bogus override watch
+    silently unwatched a repo, a bogus class became pull-in's
+    `universe/<bogus>` mirror label, and a duplicated hand edit was
+    silently last-won — generate.parse_overrides already rejects
+    the duplicates on the emission side (#23976).
     """
     overrides: dict[str, dict] = {}
     repos: list[dict] = []
@@ -130,11 +147,24 @@ def parse_inventory(text: str) -> list[str]:
             m = re.match(r"^  ([\w.-]+/[\w.-]+):\s*$", raw)
             if m:
                 override_name = m.group(1)
-                overrides.setdefault(override_name, {})
+                if override_name in overrides:
+                    raise FetchError(
+                        f"duplicate inventory overrides entry: "
+                        f"{override_name!r:.80}"
+                    )
+                overrides[override_name] = {}
                 continue
             m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
             if m and override_name:
-                overrides[override_name][m.group(1)] = m.group(2)
+                key = m.group(1)
+                if key in overrides[override_name]:
+                    raise FetchError(
+                        f"duplicate inventory overrides {key} for "
+                        f"{override_name!r:.80}"
+                    )
+                overrides[override_name][key] = _validated_class_watch(
+                    f"overrides entry for {override_name}", key, m.group(2)
+                )
             continue
         if section == "repos":
             m = re.match(r"^  - name:\s*(\S+)\s*$", raw)
@@ -144,7 +174,27 @@ def parse_inventory(text: str) -> list[str]:
                 continue
             m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
             if m and current is not None:
-                current[m.group(1)] = m.group(2)
+                key = m.group(1)
+                if key in current:
+                    raise FetchError(
+                        f"duplicate inventory {key} for repo "
+                        f"{current['name']!r:.80}"
+                    )
+                current[key] = _validated_class_watch(
+                    f"repo {current['name']}", key, m.group(2)
+                )
+    return overrides, repos
+
+
+def parse_inventory(text: str) -> list[str]:
+    """Return the repos whose effective watch is `issues`.
+
+    The inventory is a maintained artifact with a fixed shape (see
+    generate.py): a top-level `overrides:` mapping and a `repos:` list
+    of flat entries. Overrides win over the per-repo watch value, the
+    same rule the generator applies when it emits the artifact.
+    """
+    overrides, repos = parse_inventory_sections(text)
     watched = []
     for repo in repos:
         watch = overrides.get(repo["name"], {}).get("watch", repo.get("watch"))

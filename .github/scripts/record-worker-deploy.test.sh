@@ -69,6 +69,47 @@ else
   echo "ok - symlinked parent component refused"
 fi
 
+# Redirected git env (#24094): GIT_DIR/GIT_WORK_TREE pointing at a
+# decoy repo must not move the record commit/push off the cwd
+# checkout. Real fixture: regular registry, bare origin, decoy repo.
+mkdir -p "$TMP/real/pm-stack/platform" "$TMP/decoy"
+printf '{"workers":[{"name":"w1","deploy":"old","workflow":"x.yml","lastDeployedCommit":"0000000"}]}\n' \
+  >"$TMP/real/pm-stack/platform/workers.json"
+git -C "$TMP/real" init -q -b main
+git -C "$TMP/real" config user.email test@example.invalid
+git -C "$TMP/real" config user.name test
+git -C "$TMP/real" add -A
+git -C "$TMP/real" commit -qm init
+git init -q --bare -b main "$TMP/bare.git"
+git -C "$TMP/real" remote add origin "$TMP/bare.git"
+git -C "$TMP/real" push -q origin main
+git -C "$TMP/decoy" init -q -b main
+git -C "$TMP/decoy" config user.email test@example.invalid
+git -C "$TMP/decoy" config user.name test
+printf 'decoy\n' >"$TMP/decoy/decoy.txt"
+git -C "$TMP/decoy" add -A
+git -C "$TMP/decoy" commit -qm decoy
+decoy_head="$(git -C "$TMP/decoy" rev-parse HEAD)"
+if (cd "$TMP/real" && env WORKER=w1 DEPLOYED_COMMIT=abcdef1234567 \
+      GIT_DIR="$TMP/decoy/.git" GIT_WORK_TREE="$TMP/decoy" \
+      GIT_COMMON_DIR="$TMP/decoy/.git" \
+      bash "$SCRIPT_DIR/record-worker-deploy.sh" >/dev/null 2>&1); then
+  echo "ok - redirected GIT_DIR ignored, record succeeds in cwd checkout"
+else
+  note_fail "redirected GIT_DIR should be ignored, record in cwd checkout"
+fi
+if grep -q 'abcdef1234567' "$TMP/real/pm-stack/platform/workers.json"; then
+  echo "ok - cwd registry recorded the deploy"
+else
+  note_fail "cwd registry should record the deploy under redirected env"
+fi
+if [ "$(git -C "$TMP/decoy" rev-parse HEAD)" != "$decoy_head" ] || \
+   [ -e "$TMP/decoy/pm-stack/platform/workers.json" ]; then
+  note_fail "decoy repo must stay untouched under redirected env"
+else
+  echo "ok - decoy repo untouched"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "record-worker-deploy.test: $failures failure(s)" >&2
   exit 1

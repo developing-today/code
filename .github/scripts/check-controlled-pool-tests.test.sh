@@ -258,6 +258,21 @@ printf '\n\n    ## Authorization gate\n    ## Batch design\n    ## Route pinning
   >>"$MUT/doc/agents/controlled-pool-tests.md"
 expect_fail "$MUT" "procedure with required headings only in an indented code block"
 
+# Symlink-decoy anchor (#24089): invoking through a symlink in a
+# decoy tree (no required files) with no REPO_ROOT argument must
+# judge the script's own (good) tree, not the symlink's tree.
+SYM_GOOD="$TMP/symlink-good"
+make_fixture "$SYM_GOOD"
+cp "$CHECK" "$SYM_GOOD/.github/scripts/check-controlled-pool-tests.sh"
+mkdir -p "$TMP/decoy/.github/scripts"
+ln -s "$SYM_GOOD/.github/scripts/check-controlled-pool-tests.sh" \
+  "$TMP/decoy/.github/scripts/check-controlled-pool-tests.sh"
+if bash "$TMP/decoy/.github/scripts/check-controlled-pool-tests.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation judges script tree, not decoy"
+else
+  note_fail "symlinked invocation should judge script tree, not decoy"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-controlled-pool-tests tests: FAIL — $failures failure(s)"
   exit 1

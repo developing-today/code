@@ -131,4 +131,25 @@ expect_fail "verify against a symlink to the checkout tree" "checkout tree itsel
 run_check verify "$ROOT" "$TMP/self.manifest" "$TMP/source"
 expect_pass "verify against a real separate copy still passes"
 
+# Redirected git env (#24094): GIT_DIR/GIT_WORK_TREE pointing at a
+# decoy repo with a different tracked pkgs/id set must not change
+# the snapshot manifest for $ROOT.
+mkdir -p "$TMP/decoy/pkgs/id"
+printf 'decoy\n' >"$TMP/decoy/pkgs/id/decoy-only.txt"
+git -C "$TMP/decoy" init -q
+git -C "$TMP/decoy" config user.name fixture
+git -C "$TMP/decoy" config user.email fixture@example.invalid
+git -C "$TMP/decoy" add pkgs/id
+git -C "$TMP/decoy" commit -qm decoy
+RC=0
+GIT_DIR="$TMP/decoy/.git" GIT_WORK_TREE="$TMP/decoy" \
+  GIT_COMMON_DIR="$TMP/decoy/.git" \
+  bash "$CHECK" snapshot "$ROOT" "$TMP/redirected.manifest" \
+  >"$TMP/out" 2>&1 || RC=$?
+expect_pass "snapshot under redirected GIT_DIR/GIT_WORK_TREE"
+if ! cmp -s "$TMP/absolute.manifest" "$TMP/redirected.manifest"; then
+  echo "FAIL: redirected-env snapshot manifest differs from plain snapshot" >&2
+  exit 1
+fi
+
 echo "check-id-source-snapshot.test: all contract tests passed"

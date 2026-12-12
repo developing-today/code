@@ -132,9 +132,24 @@ NON_PUSH_WORKFLOWS=(
 # Read the watched names from the authoritative workflow_run list. Keep
 # this parser intentionally narrow: a formatting change in that YAML
 # fails closed until the release gate is updated to match it.
+# Symlink anchor (#24081): resolve the script file before anchoring
+# any lookup to its tree, or a symlinked invocation judges against
+# the decoy tree beside the symlink. Fail closed, named, when the
+# script path cannot be resolved to a regular file.
+script_self_path() {
+  local resolved
+  resolved="$(readlink -f "${BASH_SOURCE[0]}")" || resolved=""
+  if [ -z "$resolved" ] || [ ! -f "$resolved" ]; then
+    echo "release-gate: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    return 1
+  fi
+  printf '%s\n' "$resolved"
+}
+
 main_broken_workflow_list() {
-  local script_dir
-  script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+  local script_dir self_path
+  self_path="$(script_self_path)" || return 1
+  script_dir="$(dirname -- "$self_path")"
   awk '
     $0 == "  workflow_run:" { in_workflow=1; next }
     in_workflow && /^  [^ ]/ { in_workflow=0 }
@@ -402,7 +417,12 @@ FAKE_GH
   run_gate_ancestor_case() {
     local fixture="$1" expected="$2" main_sha="$3" anc_sha="$4" release_sha="$5" got=0
     local script_path
-    script_path="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+    script_path="$(script_self_path)" || script_path=""
+    if [ -z "$script_path" ]; then
+      echo "NOT OK: cannot resolve script path for ancestor fixture $fixture"
+      failures=$((failures + 1))
+      return
+    fi
     (cd "$gtmp" && GH_FIXTURE="$fixture" RELEASE_GATE_FAKE_MAIN_SHA="$main_sha" \
       RELEASE_GATE_FAKE_ANCESTOR_SHA="$anc_sha" GH_TOKEN=fake-token GH_REPO=owner/repo \
       GITHUB_EVENT_NAME=push PATH="$tmp/bin:$PATH" bash "$script_path" "$release_sha") \
@@ -448,14 +468,52 @@ FAKE_GH
   } >"$drift_tmp/main-broken-drifted.yml"
   check "watched list matches a matching main-broken.yml" 0 -- watched_lists_match "$drift_tmp/main-broken-matching.yml"
   check "watched list fails a drifted main-broken.yml (pm-console nightly missing)" 1 -- watched_lists_match "$drift_tmp/main-broken-drifted.yml"
-  local script_dir
-  script_dir="$(cd "$(dirname "$0")" && pwd)"
-  if [ -f "$script_dir/../workflows/main-broken.yml" ]; then
+  local script_dir self_path
+  self_path="$(script_self_path)" || self_path=""
+  script_dir=""
+  [ -n "$self_path" ] && script_dir="$(dirname -- "$self_path")"
+  if [ -n "$script_dir" ] && [ -f "$script_dir/../workflows/main-broken.yml" ]; then
     check "watched list matches the checkout's main-broken.yml" 0 -- watched_lists_match "$script_dir/../workflows/main-broken.yml"
   else
     echo "ok: main-broken.yml not present next to the script (live drift check skipped)"
   fi
   rm -rf "$drift_tmp"
+
+  # Symlink anchor (#24081): a symlinked copy must judge the script's
+  # own tree's main-broken.yml, not a decoy list beside the symlink.
+  # The real fixture carries the matching list; the decoy carries a
+  # drifted one, so judging the decoy fails the nested self-test.
+  # RELEASE_GATE_ANCHOR_NESTED stops the nested run recursing here.
+  if [ -z "${RELEASE_GATE_ANCHOR_NESTED:-}" ]; then
+    local anchor_tmp anchor_status=0
+    anchor_tmp="$(mktemp -d)"
+    mkdir -p "$anchor_tmp/real/.github/scripts" "$anchor_tmp/real/.github/workflows" \
+      "$anchor_tmp/decoy/.github/scripts" "$anchor_tmp/decoy/.github/workflows"
+    cp "$(script_self_path)" "$anchor_tmp/real/.github/scripts/release-gate.sh"
+    {
+      echo "  workflow_run:"
+      echo "    workflows:"
+      for wf in "${WATCHED_WORKFLOWS[@]}"; do
+        printf '      - "%s"\n' "$wf"
+      done
+      echo "    branches: [main]"
+    } >"$anchor_tmp/real/.github/workflows/main-broken.yml"
+    sed '/pm-console nightly/d' "$anchor_tmp/real/.github/workflows/main-broken.yml" \
+      >"$anchor_tmp/decoy/.github/workflows/main-broken.yml"
+    ln -s "$anchor_tmp/real/.github/scripts/release-gate.sh" \
+      "$anchor_tmp/decoy/.github/scripts/release-gate.sh"
+    RELEASE_GATE_ANCHOR_NESTED=1 bash \
+      "$anchor_tmp/decoy/.github/scripts/release-gate.sh" --self-test \
+      >"$anchor_tmp/output" 2>&1 || anchor_status=$?
+    if [ "$anchor_status" = 0 ]; then
+      echo "ok: symlinked invocation judges the script tree, not the decoy tree"
+    else
+      echo "NOT OK: symlinked invocation self-test (exit $anchor_status)"
+      cat "$anchor_tmp/output"
+      failures=$((failures + 1))
+    fi
+    rm -rf "$anchor_tmp"
+  fi
 
   # Argument handling (no network): unknown flags fail fast, and the
   # whole command line is accounted for (#23753).

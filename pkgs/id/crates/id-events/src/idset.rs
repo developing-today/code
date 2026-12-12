@@ -58,7 +58,10 @@
 //!
 //! This module is the types and encoding. Expansion now lives beside the
 //! types: [`expand`] wires [`view`]'s pure projection to the membership
-//! layer (spec §9 item 2). The pure projection returns counted and uncounted
+//! layer (spec §9 item 2). Counting lives with it (spec §9 item 4):
+//! [`view::count_set`] is the pure exact-or-refuse writer-set count and
+//! [`expand::Expander::count`] its store-wired form. The pure projection
+//! returns counted and uncounted
 //! claims for a pinned view (§9 item 4). It does not fetch or authorize the
 //! candidates; a local projection is not an authorized or globally complete count.
 

@@ -28,6 +28,11 @@
 #   nix eval --impure --raw --expr \
 #     "(builtins.getFlake \"git+file://$GITHUB_WORKSPACE?dir=pkgs/id\").outPath"
 set -euo pipefail
+# Caller-set git redirection variables would make every git call below
+# operate on some other tree than the intended checkout (#24094, the
+# #24071 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 cmd="${1:-}"
 root="${2:-}"

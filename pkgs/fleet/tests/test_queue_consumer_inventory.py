@@ -53,6 +53,15 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertIn('os.environ.get("TURSO_QUEUE_URL", "")', event_drain)
         self.assertIn("does not establish the live invocation's configured URL", REPORT)
 
+    def test_claimant_live_probe_is_complete_and_timer_gap_is_current(self):
+        self.assertIn(
+            "The first live read-only sentinel-ID probe through that helper returned `{}`",
+            REPORT,
+        )
+        self.assertIn("the full claimant timer has not been run", REPORT)
+        self.assertIn("issuecomment-7649664765", REPORT)
+        self.assertNotIn("check the first live claimant read", REPORT)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

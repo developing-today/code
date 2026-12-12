@@ -576,5 +576,28 @@ class BoundaryTests23976(unittest.TestCase):
             "developing-today/code",
         )
 
+class InventoryValidationTests24104(unittest.TestCase):
+    """#24104: pull-in shares the checker's validated parser, so a
+    bogus override class never becomes a universe/<bogus> label."""
+
+    def test_bogus_override_class_rejected(self):
+        inv = (
+            "overrides:\n  acme/widgets:\n    class: bogus-class\n"
+            "repos:\n  - name: acme/widgets\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+    def test_duplicate_override_rejected(self):
+        inv = (
+            "overrides:\n  acme/widgets:\n    watch: issues\n"
+            "  acme/widgets:\n    class: fork\n"
+            "repos:\n  - name: acme/widgets\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+
 if __name__ == "__main__":
     unittest.main()
