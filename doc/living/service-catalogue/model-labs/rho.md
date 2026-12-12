@@ -1,1 +1,0 @@
-../frontier-models/rho.md

@@ -1,1 +1,0 @@
-../frontier-models/runnable.md
