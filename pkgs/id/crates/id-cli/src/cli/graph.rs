@@ -104,9 +104,20 @@ pub enum GraphCommand {
     Match {
         /// Query text.
         pattern: String,
+        /// Join another existing local collection, read-only. Repeat up to seven times.
+        #[arg(long)]
+        also: Vec<PathBuf>,
     },
     /// Read a structured JSON graph query from stdin.
-    Query,
+    Query {
+        /// Join another existing local collection, read-only. Repeat up to seven times.
+        #[arg(long)]
+        also: Vec<PathBuf>,
+    },
+    /// Run a signed query across local and explicitly trusted remote collections.
+    Federate(FederateArgs),
+    /// Serve a bounded number of signed graph queries or act as a forwarding peer.
+    QueryHost(QueryHostArgs),
     /// Sign a name with this device's Iroh identity, advancing its generation.
     Bind {
         /// Exact name or slash-separated path.
@@ -278,4 +289,56 @@ pub struct FetchArgs {
     /// Connection and content settings.
     #[command(flatten)]
     pub transfer: Transfer,
+}
+
+/// Bounded graph search using a local route policy.
+#[derive(Args, Debug)]
+pub struct FederateArgs {
+    /// Trusted local JSON route policy.
+    #[arg(long)]
+    pub policy: PathBuf,
+    /// MATCH expression. Omit to read a structured query on stdin.
+    #[arg(long = "match")]
+    pub pattern: Option<String>,
+    /// Join single-hop fragments by descriptor ID at the requester.
+    #[arg(long, conflicts_with = "replicate")]
+    pub split: bool,
+    /// Receive responses directly from the destination, bypassing relays.
+    #[arg(long)]
+    pub direct: bool,
+    /// Also import the projected rows' dependencies, optionally with source bytes.
+    #[arg(long,value_parser=["refs","content"])]
+    pub replicate: Option<String>,
+    /// Maximum number of selected remote routes.
+    #[arg(long, default_value_t=4, value_parser=clap::value_parser!(u8).range(1..=8))]
+    pub fanout: u8,
+    /// End-to-end network deadline in seconds.
+    #[arg(long, default_value_t=30,value_parser=clap::value_parser!(u64).range(1..=120))]
+    pub timeout: u64,
+    /// Allow N0 public relay and discovery.
+    #[arg(long)]
+    pub relay: bool,
+    /// Show local ranking and eligible fragments without sending the query.
+    #[arg(long)]
+    pub explain: bool,
+}
+
+/// A local graph endpoint with explicit read or forwarding policy.
+#[derive(Args, Debug)]
+pub struct QueryHostArgs {
+    /// Trusted local JSON policy.
+    #[arg(long)]
+    pub policy: PathBuf,
+    /// New file to receive this listener's address ticket.
+    #[arg(long)]
+    pub ticket: PathBuf,
+    /// Maximum incoming connections including refused attempts.
+    #[arg(long, default_value_t=32,value_parser=clap::value_parser!(u64).range(1..=4096))]
+    pub requests: u64,
+    /// Overall host lifetime in seconds.
+    #[arg(long, default_value_t=300,value_parser=clap::value_parser!(u64).range(1..=86400))]
+    pub timeout: u64,
+    /// Allow N0 public relay and discovery.
+    #[arg(long)]
+    pub relay: bool,
 }

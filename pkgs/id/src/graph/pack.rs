@@ -236,3 +236,10 @@ pub fn requested(objects: &Objects, value: &Value) -> Result<Objects> {
     );
     Ok(reply)
 }
+
+/// Decode and validate the canonical header before checking result scope.
+/// The caller still checks framing and verifies payloads through unpack.
+pub(super) fn manifest(mut bytes: &[u8]) -> Result<(Objects, bool)> {
+    let manifest = read_manifest(&mut bytes)?;
+    Ok((manifest.objects, manifest.full))
+}
