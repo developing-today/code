@@ -543,7 +543,11 @@ FAKE_GH
   # empty on the Nth call (N=1..4, one per guarded site above:
   # tmp/gtmp/drift_tmp/anchor_tmp); the nested self-test must
   # fail closed naming mktemp each time.
-  if [ -z "${RELEASE_GATE_MKTEMP_NESTED:-}" ]; then
+  # Skipped in the anchor-nested child: the outer run already
+  # covers all four sites, and re-running four nested self-tests
+  # there multiplies the suite's runtime for no new coverage.
+  if [ -z "${RELEASE_GATE_MKTEMP_NESTED:-}" ] && \
+    [ -z "${RELEASE_GATE_ANCHOR_NESTED:-}" ]; then
     local stub_dir="$tmp/mktemp-stub" allow nested_status
     mkdir -p "$stub_dir"
     cat >"$stub_dir/mktemp" <<'STUB'
