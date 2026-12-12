@@ -50,4 +50,29 @@ if [[ $status -ne 0 ]] || ! grep -q 'pkgs/grok-cli' "$tmp/out"; then
   exit 1
 fi
 echo 'ok - symlinked invocation uses the script repo, not the decoy tree'
+# Empty mktemp result in the npm rewrite must fail by name and leave
+# the pin untouched (#24109).
+mkdir -p "$tmp/repo/pkgs/grok-cli/pkgs/grok-cli" "$tmp/shims"
+printf '{}\n' >"$tmp/repo/pkgs/grok-cli/package.json"
+printf '{}\n' >"$tmp/repo/pkgs/grok-cli/package-lock.json"
+companion="$tmp/repo/pkgs/grok-cli/pkgs/grok-cli/default.nix"
+printf '  npmDepsHash = "sha256-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=";\n' >"$companion"
+printf '#!/bin/sh\necho "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n' >"$tmp/prefetch-stub"
+printf '#!/bin/sh\nexit 0\n' >"$tmp/shims/mktemp"
+chmod +x "$tmp/prefetch-stub" "$tmp/shims/mktemp"
+git -C "$tmp/repo" init -q
+git -C "$tmp/repo" config user.email test@example.com
+git -C "$tmp/repo" config user.name test
+git -C "$tmp/repo" add -A
+git -C "$tmp/repo" commit -qm init
+status=0
+PATH="$tmp/shims:$PATH" bash "$script" --only pkgs/grok-cli --base HEAD --head HEAD \
+  --prefetch-cmd "$tmp/prefetch-stub" >"$tmp/out" 2>&1 || status=$?
+if [[ $status -ne 1 ]] || ! grep -q 'mktemp failed creating the rewrite temp file' "$tmp/out"; then
+  cat "$tmp/out"
+  echo "empty mktemp must fail by name with exit 1 (got $status)" >&2
+  exit 1
+fi
+grep -q 'sha256-BBBB' "$companion" || { echo 'pin must be untouched on mktemp failure' >&2; exit 1; }
+echo 'ok - empty mktemp fails by name, pin untouched'
 echo 'refresh-nix-dep-pins tests passed'
