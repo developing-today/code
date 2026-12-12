@@ -203,6 +203,16 @@ export interface DashActionPayload {
    *  with the still-live proposal. */
   proposalRunId?: string;
   proposalUpdatedAt?: string;
+  /** dismiss (#24434): the deterministic snapshot of the published
+   *  item's decision-bearing material facts at dismissal time, plus
+   *  its fingerprint (JSON of the snapshot). Captured by the action
+   *  route from the current published TierItem — no store schema
+   *  change, it rides the payload. A later render whose item
+   *  fingerprint differs resurfaces the card with the changed fact
+   *  cited; a dismiss WITHOUT these fields is a legacy dismissal and
+   *  resurfaces once with that explained (see card-state.ts). */
+  dismissedFacts?: Record<string, unknown>;
+  dismissedFingerprint?: string;
   /** set-delegation-default: the standing auto toggle value. */
   standingAuto?: boolean;
   /** set-needs-order: the Needs-you card ordering (#1456). "urgency" is

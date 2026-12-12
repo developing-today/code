@@ -5,7 +5,7 @@ export function offlinePlayer(html) {
     .replace(/<link rel="stylesheet"[^>]+>/g,"")
     .replace(/<script type="module"[^>]+><\/script\s*>/,"")
     .replace(/<aside data-public-room><\/aside\s*>/,"")
-    .replace(/<a id="offline"[^>]*>[^<]*<\/a\s*>/,'<span id="offline" hidden></span>');
+    .replace(/<a\s+id="offline"[^>]*>[^<]*<\/a\s*>/,'<span id="offline" hidden></span>');
   if (/\b(?:href|src)\s*=/i.test(shell)) throw new Error("External Midway resource");
   return shell;
 }

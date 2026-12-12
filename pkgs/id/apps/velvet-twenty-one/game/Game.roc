@@ -1,0 +1,257 @@
+# Five hands, two chips per hand. A natural wins three chips.
+Model : {
+    seed : U64, rng : U64, chips : U64, rounds : U64,
+    player : List(U64), dealer : List(U64), reserve : List(U64),
+    active : Bool, status : Str, logbook : Str,
+}
+
+Game := {}.{
+    State : Model
+
+    program : {
+        init : U64 -> Model,
+        update : Model, U64, Str -> Model,
+        view : Model -> Str,
+        layout : Model, U64, U64 -> Str,
+        records : Model -> Str,
+        wants : Model -> Str,
+        snapshot : Model -> Str,
+        restore : Str -> Model,
+    }
+    program = { init, update, view, layout, records, wants, snapshot, restore }
+}
+
+# Park-Miller has 2147483646 nonzero states. Subtract one and
+# reject the incomplete final group before reducing to a range.
+Draw : { rng : U64, index : U64 }
+
+sample : U64, U64 -> Draw
+sample = |rng, width| {
+    next = (rng * 48271) % 2147483647
+    raw = next - 1
+    if raw >= 2147483646 - (2147483646 % width) {
+        sample(next, width)
+    } else {
+        { rng: next, index: raw % width }
+    }
+}
+
+text_at : List(Str), U64 -> Str
+text_at = |items, i| match List.get(items, i) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+# A fresh single deck per hand. Pull a uniform index from the
+# shrinking pool for each card and reserve the same count every hand.
+Shoe : { pool : List(U64), cards : List(U64), rng : U64 }
+
+at : List(U64), U64 -> U64
+at = |items, i| match List.get(items, i) {
+    Ok(n) => n
+    Err(_) => 0
+}
+
+shoe : U64, U64 -> Shoe
+shoe = |rng, count| {
+    pool = List.map_with_index(List.repeat("", 52), |_v, i| i)
+    initial = { pool: pool, cards: [], rng: rng }
+    List.fold(List.repeat("", count), initial, |s, _v| {
+        pick = sample(s.rng, List.len(s.pool))
+        card = at(s.pool, pick.index)
+        {
+            rng: pick.rng,
+            cards: List.append(s.cards, card),
+            pool: List.keep_if(s.pool, |c| c != card),
+        }
+    })
+}
+
+face : U64 -> Str
+face = |c| {
+    rank = text_at(["A", "2", "3", "4", "5", "6", "7", "8", "9", "T", "J", "Q", "K"], c % 13)
+    suit = text_at(["C", "D", "H", "S"], c / 13)
+    "${rank}${suit}"
+}
+
+faces : List(U64) -> Str
+faces = |cards| Str.join_with(List.map(cards, face), " ")
+
+init : U64 -> Model
+init = |seed| {
+    seed: seed % 2147483646, rng: seed % 2147483646 + 1, chips: 10, rounds: 0,
+    player: [], dealer: [], reserve: [], active: Bool.False,
+    status: "Get closer to 21 than the dealer.", logbook: "",
+}
+
+# Count aces as one, then promote exactly one ace when it fits.
+total : List(U64) -> U64
+total = |hand| {
+    low = List.fold(hand, 0, |n, c| n + (if c % 13 >= 9 { 10 } else { c % 13 + 1 }))
+    if low <= 11 and List.any(hand, |c| c % 13 == 0) { low + 10 } else { low }
+}
+
+natural : List(U64) -> Bool
+natural = |hand| List.len(hand) == 2 and total(hand) == 21
+
+settle : Model, U64 -> Model
+settle = |m, stake| {
+    p = total(m.player)
+    dealer =
+        if p > 21 or natural(m.player) { m.dealer }
+        else { List.fold(m.reserve, m.dealer, |hand, c| if total(hand) < 17 { List.append(hand, c) } else { hand }) }
+    d = total(dealer)
+    both = natural(m.player) and natural(dealer)
+    lost = p > 21 or (d <= 21 and d > p)
+    push = both or (p == d and !natural(m.player) and !natural(dealer))
+    gain = if natural(m.player) { 3 } else { stake }
+    chips = if push { m.chips } else if lost { m.chips - stake } else { m.chips + gain }
+    status =
+        if push { "Push / stake returned" }
+        else if p > 21 { "Bust  -${stake.to_str()}" }
+        else if lost { "Dealer wins  -${stake.to_str()}" }
+        else if natural(m.player) { "Blackjack!  +3" }
+        else if d > 21 { "Dealer bust  +${gain.to_str()}" }
+        else { "You win  +${gain.to_str()}" }
+    {
+        ..m, rounds: m.rounds + 1, dealer: dealer, reserve: [], status: status,
+        active: Bool.False, chips: chips,
+    }
+}
+
+# Eleven cards is the longest possible non-busted player hand:
+# four aces, four twos and three threes already total 21.
+deal : Model -> Model
+deal = |m| {
+    hand = shoe(m.rng, 22)
+    c = hand.cards
+    player = [at(c, 0), at(c, 2)]
+    dealer = [at(c, 1), at(c, 3)]
+    next = {
+        ..m, active: Bool.True, rng: hand.rng, player: player, dealer: dealer,
+        reserve: List.drop_first(c, 4), status: "Stake 2 / dealer stands on 17",
+        logbook: "${m.logbook}x",
+    }
+    if natural(player) or natural(dealer) { settle(next, 2) } else { next }
+}
+
+can_double : Model -> Bool
+can_double = |m| m.active and List.len(m.player) == 2 and m.chips >= 4
+
+update : Model, U64, Str -> Model
+update = |m, _pid, ev|
+    if ev == "reset" { init(m.seed) }
+    else if outcome(m) != "in_progress" { m }
+    else if !m.active { if ev == "x" { deal(m) } else { m } }
+    else if ev == "z" { settle({ ..m, logbook: "${m.logbook}z" }, 2) }
+    else if ev == "x" or (ev == "d" and can_double(m)) {
+        player = List.append(m.player, at(m.reserve, 0))
+        hit = {
+            ..m, player: player, reserve: List.drop_first(m.reserve, 1),
+            logbook: "${m.logbook}${ev}",
+        }
+        if ev == "d" { settle(hit, 4) }
+        else if total(player) >= 21 { settle(hit, 2) }
+        else { hit }
+    } else { m }
+
+view : Model -> Str
+view = |m| {
+    head = "VELVET 21  ${m.rounds.to_str()}/5  Play chips ${m.chips.to_str()}"
+    empty = List.is_empty(m.player)
+    visible = if m.active { [at(m.dealer, 0)] } else { m.dealer }
+    d_label = if empty { "-" } else if m.active { "?" } else { total(visible).to_str() }
+    d_cards = if empty { "?? ??" } else if m.active { "${faces(visible)} ??" } else { faces(visible) }
+    p_label = if empty { "-" } else { total(m.player).to_str() }
+    p_cards = if empty { "?? ??" } else { faces(m.player) }
+    table = "Dealer ${d_label}\n${d_cards}\nYou ${p_label}\n${p_cards}"
+    result = outcome(m)
+    prompt =
+        if result != "in_progress" { "${result}  reset to replay" }
+        else if !m.active { "X deal for 2 chips   Goal >10" }
+        else if can_double(m) { "X hit  Z stand  D double for 4" }
+        else { "X hit  Z stand" }
+    "${head}\n${table}\n${m.status}\n${prompt}"
+}
+
+layout : Model, U64, U64 -> Str
+layout = |m, _width, _height| view(m)
+
+wants : Model -> Str
+wants = |_m| "{}"
+
+outcome : Model -> Str
+outcome = |m|
+    if m.rounds < 5 and m.chips >= 2 { "in_progress" }
+    else if m.chips > 10 { "won" }
+    else if m.chips == 10 { "draw" }
+    else { "lost" }
+
+records : Model -> Str
+records = |m| {
+    result = outcome(m)
+    chips = m.chips.to_str()
+    rounds = m.rounds.to_str()
+    "{\"chips\":${chips},\"rounds\":${rounds},\"app_result\":{\"app_id\":\"velvet-twenty-one\",\"result_kind\":\"completion\",\"players\":[\"guest\"],\"outcome\":\"${result}\",\"score\":${chips},\"summary\":\"${chips} fictional chips, ${result}\"}}"
+}
+
+as_text : List(U8) -> Str
+as_text = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => ""
+}
+
+play : Model, Str -> Model
+play = |m, keys| List.fold(Str.to_utf8(keys), m, |acc, b| update(acc, 1, as_text([b])))
+
+seed_value : List(U8) -> U64
+seed_value = |bytes| match U64.from_str(as_text(List.sublist(bytes, { start: 2, len: 11 }))) {
+    Ok(n) => if n >= 10000000000 { n - 10000000000 } else { 0 }
+    Err(_) => 0
+}
+
+# Successful commands only. Each deal has at most nine hits and
+# one stand. Invalid and trailing events cannot enter a canonical log.
+snapshot : Model -> Str
+snapshot = |m| {
+    seed = m.seed + 10000000000
+    "V1${seed.to_str()}${m.logbook}"
+}
+
+restore : Str -> Model
+restore = |s| {
+    bytes = Str.to_utf8(s)
+    if List.len(bytes) < 13 or List.len(bytes) > 68 {
+        init(0)
+    } else {
+        candidate = play(init(seed_value(bytes)), as_text(List.drop_first(bytes, 13)))
+        if snapshot(candidate) == s { candidate } else { init(0) }
+    }
+}
+
+expect total([0, 13, 8]) == 21 and total([0, 13, 8, 9]) == 21 and total([9, 10, 11]) == 30
+expect natural([0, 12]) and !natural([0, 13, 8])
+expect play(init(0), "xd").chips == 6 and play(init(0), "xxd") == play(init(0), "xx")
+expect play(init(0), "xxx").chips == 8 and play(init(0), "z") == init(0)
+expect {
+    first = play(init(0), "x")
+    Str.contains(view(first), "AS ??") and !Str.contains(view(first), "6D") and total(first.player) == 12
+}
+expect {
+    first = play(init(0), "x")
+    both = { ..first, player: [0, 12], dealer: [13, 25] }
+    settle(both, 2).chips == 10 and settle({ ..both, dealer: [1, 2] }, 2).chips == 13
+}
+
+finish = play(init(0), "xxzxzxzxzxz")
+expect finish.rounds == 5 and finish.chips == 10 and outcome(finish) == "draw"
+expect Str.contains(records(finish), "\"score\":10")
+expect update(finish, 0, "tick") == finish and play(finish, "axdz") == finish
+expect update(finish, 1, "reset") == init(0)
+expect restore(snapshot(finish)) == finish and restore("${snapshot(finish)}xx") == init(0)
+expect restore("bad") == init(0) and restore("ZZ1000000000000") == init(0)
+expect {
+    pending = play(init(2147483645), "x")
+    restore(snapshot(pending)) == pending and update(pending, 1, "reset") == init(2147483645)
+}
+expect update(init(1), 1, "tick") == init(1) and update(init(0), 1, "?") == init(0)

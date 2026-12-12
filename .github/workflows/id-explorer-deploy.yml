@@ -171,13 +171,41 @@ jobs:
           echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
 
       - name: Enable the community store and private package storage
+        id: launchpad
         if: env.CLOUDFLARE_ACCOUNT_ID != ''
         working-directory: pkgs/id-explorer
+        env:
+          GOOGLE_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_CLIENT_ID }}
         run: |
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
           "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
-          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA:0:12}"
+          # /version feeds the running-revision census; preserve the full source SHA.
+          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA}" --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}"
+
+      - name: Verify deployed Launchpad revision and app catalog
+        if: steps.launchpad.outcome == 'success'
+        working-directory: pkgs/id-explorer
+        run: |
+          set -euo pipefail
+          # The public revision and catalog can propagate at different times.
+          for delay in 0 2 5; do
+            if (( delay )); then sleep "$delay"; fi
+            if node release-census.mjs \
+              --candidate-sha "$GITHUB_SHA" \
+              --roster src/packaged.json \
+              --bundled-catalog built/try/player/catalog.json \
+              --version-url https://id-launchpad.developing-today.workers.dev/version \
+              --catalog-url https://id-launchpad.developing-today.workers.dev/try/player/catalog.json \
+              --fail-on-drift; then
+              exit 0
+            else
+              status=$?
+            fi
+            # Only read failures (1) and drift (3) can be transient.
+            if (( status != 1 && status != 3 )); then exit "$status"; fi
+          done
+          exit "$status"
 
   deploy:
     name: "deploy: release the id-explorer Worker"

@@ -11,26 +11,30 @@
     <title>Launchpad player</title>
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./player.css" />
+    <link rel="stylesheet" href="./club/pair.css" />
     <script type="module" src="./player.mjs"></script>
   </head>
   <body>
     <main>
       <nav id="midway" class="row" aria-label="Midway games" hidden>
-        <strong>MIDWAY</strong>
+        <button id="browse" aria-haspopup="dialog">Games</button>
         <select id="games" aria-label="Choose a game"></select>
         <a id="offline" href="/try/midway.download" download="ID-Midway.html"
           >Download games ↓</a
         >
         <button id="graphics" title="Show text board" hidden>Text</button>
+        <select id="slot" aria-label="Checkpoint slot"></select>
         <button id="save">Save</button>
         <button id="resume" disabled>Load</button>
       </nav>
       <header>
         <h1 id="title">Launchpad player</h1>
+        <button id="focus-game" aria-pressed="false" hidden>Focus</button>
         <button id="pause" hidden>Pause</button>
         <button id="step" hidden>Step</button>
         <button id="restart" disabled>Restart</button>
       </header>
+      <div id="player-card"></div>
       <p id="status" role="status">Loading the app…</p>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
@@ -55,6 +59,31 @@
           <button class="primary" type="submit">Send</button>
         </form>
         <p id="hint"></p>
+        <details id="scorebook" hidden></details>
+        <details id="manage-slots" hidden>
+          <summary>Manage checkpoints</summary>
+          <p>Choose A, B or C above. Save replaces that slot on this browser profile.
+            Anyone using this profile can load it. Loading keeps your current player seat.</p>
+          <button id="forget-slot">Remove checkpoint</button>
+        </details>
+        <details id="deal" hidden>
+          <summary>Replay or share this deal</summary>
+          <p>Start from the same shuffle or dice sequence. This link excludes moves and saves.</p>
+          <div class="row">
+            <input id="deal-url" readonly aria-label="Starting deal link" />
+            <button id="deal-copy">Copy link</button>
+            <button id="redeal">New deal</button>
+          </div>
+        </details>
+        <section id="progress" hidden aria-label="Local progress">
+          <div class="row">
+            <button id="save-local">Save here</button>
+            <button id="load-local" disabled>Restore</button>
+            <button id="forget-local" disabled>Forget save</button>
+          </div>
+          <p id="progress-note" role="status">Save local progress on this browser.</p>
+          <small>Shared by anyone using this browser profile. Each save replaces the last for this version.</small>
+        </section>
         <details id="copies" hidden>
           <summary>Save &amp; move</summary>
           <p>
@@ -67,9 +96,10 @@
             <div class="row">
               <button id="copy-save" class="primary">Save here</button>
               <button id="copy-load" disabled>Open saved</button>
+              <button id="copy-backup" disabled>Download saved copy</button>
               <button id="copy-clear" disabled>Remove saved</button>
             </div>
-            <p>To move a copy, open the file in this app on another device. Files are unencrypted. Only open files you trust.</p>
+            <p>Download saved copy keeps the last browser save, even after an update. Download file and Share file use this open session. Files are unencrypted. Only open files you trust.</p>
             <div class="row">
               <button id="copy-download">Download file</button>
               <button id="copy-share" hidden>Share file</button>
@@ -91,5 +121,6 @@
       </section>
       <aside data-public-room></aside>
     </main>
+    <dialog class="game-gallery" id="game-dialog" aria-label="Midway games"></dialog>
   </body>
 </html>

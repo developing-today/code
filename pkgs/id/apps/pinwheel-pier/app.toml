@@ -1,0 +1,21 @@
+[app]
+id = "pinwheel-pier"
+name = "Pinwheel Pier"
+version = "0.1.0"
+description = "Tilt a seaside pin table and keep twin marbles out of the drain."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pinwheel-pier"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/pinwheel-pier-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

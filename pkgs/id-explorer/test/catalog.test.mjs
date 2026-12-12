@@ -187,3 +187,60 @@ test("oracle: admin suspension hides aliases and bytes until explicitly restored
   assert.equal(read(bob).aliases.a,id);
   assert.equal(download(id).filename,"tool.roc");
 });
+
+test("oracle: private bookmarks follow publisher releases across devices, never an alias or guest", t => {
+  const {read, write, reopen} = setup(t);
+  const {id} = write(bob, upload(bob.id, "Chess", {version:"1"}));
+  const save = {op:"bookmark",id,owner:alice.id,saved:true,version:"1",digest:"a".repeat(64)};
+  write(alice, save);
+  write(alice, save);
+  const original = [{id,version:"1",digest:save.digest}];
+  assert.deepEqual(reopen().read(alice).library,original);
+  for (const other of [bob,admin,{...alice,guest:true}]) {
+    assert.deepEqual(read(other).library,[]);
+    assert.throws(()=>write(other, save),/account changed|Sign in/);
+  }
+  write(admin,{op:"alias",alias:"Chess",id:"tool"});
+  write(bob,{...upload(bob.id, "Chess",{version:"1"}),sha256:"b".repeat(64)});
+  assert.deepEqual(read(alice).library, original);
+  assert.throws(()=>write(alice,save),/release changed/);
+  write(admin,{op:"hide",id,hidden:true});
+  assert.deepEqual(read(alice).library,[]);
+  assert.throws(()=>write(alice,save),/unavailable/);
+  write(admin,{op:"hide",id,hidden:false});
+  write(alice,{...save,digest:"b".repeat(64)});
+  assert.equal(read(alice).library[0].digest,"b".repeat(64));
+  write(alice,{...save,saved:false});
+  assert.deepEqual(reopen().read(alice).library,[]);
+  assert.throws(()=>write(alice,{...save,id:"missing"}),/Unknown listing/);
+  write(alice,{...save,id:"view",version:"",digest:null});
+  assert.deepEqual(read(alice).library,[{id:"view",version:"",digest:null}]);
+});
+
+test("oracle: publisher follows are private and independent of aliases, versions and grants",t=>{
+  const {read,write,reopen} = setup(t);
+  const namespace = "g-studio";
+  write(admin,{op:"grant",namespace,member:bob.id});
+  const {id} = write(bob,upload(namespace));
+  const follow = {op:"follow",namespace,id,following:true,owner:alice.id};
+  write(alice,follow);
+  write(alice,follow);
+  write(admin,{op:"alias",alias:"Title",id:"tool"});
+  write(bob,upload(namespace,"Title",{version:"2"}));
+  assert.deepEqual(reopen().read(alice).following,[namespace]);
+  assert.deepEqual(read(alice).namespaces,[alice.id]);
+  assert.throws(()=>write(alice,upload(namespace)),{status:403});
+  for (const other of [bob,admin,{...alice,guest:true}]) {
+    assert.deepEqual(read(other).following,[]);
+    assert.throws(()=>write(other,follow),/account changed|Sign in/);
+  }
+  assert.throws(()=>write(alice,{...follow,namespace:bob.id}),{status:404});
+  assert.throws(()=>write(alice,{...follow,following:1}),{status:400});
+  write(admin,{op:"hide",id,hidden:true});
+  assert.deepEqual(read(alice).following,[]);
+  assert.throws(()=>write(alice,follow),{status:404});
+  const next = write(bob,upload(namespace,"Another"));
+  assert.deepEqual(read(alice).following,[namespace]);
+  write(alice,{...follow,id:next.id,following:false});
+  assert.deepEqual(reopen().read(alice).following,[]);
+});

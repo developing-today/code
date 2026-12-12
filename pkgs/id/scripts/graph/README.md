@@ -2,7 +2,169 @@
 
 A collection is a private directory for one reader. Add a document under two labels, attach a note explaining the relationship, then carry the links to a second device. Both labels point to the same BLAKE3 content ID. The receiving device chooses where to keep the bytes.
 
-This companion uses Python 3.11+, SQLite and two optional packages for this tool only. From `pkgs/id/scripts/graph`, use a virtual environment with `python3 -m pip install -r requirements.txt`. Use a new private directory per sharing scope. New collections and exported files are owner-only on POSIX. Existing directories keep their permissions. **Only include material approved for export together.** Reference packs include file names, source labels, sizes, hashes, links, annotation text and property values. Avoid credentials or private paths in these fields. A recipient can keep and redistribute a copy. There is no encryption, sender authentication or remote revocation in the pack format.
+The [native CLI](#native-graph-in-the-main-id-binary) needs only the ID binary. The Python companion uses Python 3.11+, SQLite and two optional packages for this tool only. From `pkgs/id/scripts/graph`, use a virtual environment with `python3 -m pip install -r requirements.txt`. Use a new private directory per sharing scope. New collections and exported files are owner-only on POSIX. Existing directories keep their permissions. **Only include material approved for export together.** Reference packs include file names, source labels, sizes, hashes, links, annotation text and property values. Avoid credentials or private paths in these fields. A recipient can keep and redistribute a copy. There is no encryption, sender authentication or remote revocation in the pack format.
+
+## Native graph in the main ID binary
+
+`id graph` is part of the regular Rust binary. It has no Python runtime dependency. Use a trusted build of the project binary, since many systems have an unrelated command named `id`. Choose a private collection directory explicitly. The local host and this directory's Python tools use the same SQLite descriptors, content bucket and v1/v2 packs. Do not run concurrent maintenance on a collection.
+
+### One proposal, two hosts
+
+Any app can send the following JSON on stdin. Save it as `proposal.json`. A reference like `$0` means the result of an earlier operation in this batch, numbered from zero.
+
+```json
+{
+  "operations": [
+    {"op":"document","label":"Notebook","format":"text","text":"The orchard ledger"},
+    {"op":"document","label":"Observation","format":"text","text":"Spring grafts"},
+    {"op":"link","from":"$0","relation":"cites","to":"$1"},
+    {"op":"property","subject":"$2","key":"confidence","value":95}
+  ]
+}
+```
+
+```sh
+id graph eval < proposal.json
+id graph --store laptop apply < proposal.json
+id graph --store laptop snapshot
+pattern='MATCH (a)-[e:cites]->(b) WHERE e.confidence=95 RETURN e'
+id graph --store laptop match "$pattern"
+id graph --store laptop share --match "$pattern" --key confidence
+```
+
+* **Pure evaluation.** `eval` accepts an optional `objects` map from a snapshot, `operations` and an optional structured `query`. It returns the updated descriptor map, ordered result IDs and any requested rows. There are no file reads for payloads, database writes, network calls or content lookups. The output describes documents by hash. Keep the original proposal if you want to store the bytes.
+* **Explicit effects.** `apply` accepts only the operations envelope. The host checks all references and sizes and commits a batch atomically in SQLite. The result contains the same ordered IDs. Replaying an accepted batch coalesces identical objects. The host controls storage and may choose `--inline 0` to keep nonempty files in the bucket.
+* **Inputs.** Use `document` for up to 1 MiB of UTF-8 text or JSON per document. JSON is checked and its exact bytes are retained. Use `ref` with `hash`, `size`, `label`, `format` and optional `sources` to describe existing content. A link can carry `note` and `undirected`. A property accepts a JSON string, safe integer or boolean. Supply existing descriptor IDs or earlier results for endpoints and subjects. Plans allow 1,024 operations and CLI JSON input is capped at 8 MiB. Use `add` for a larger local file.
+* **Permissions.** Each store is one scope. Pass only an authorized snapshot to a pure app. A proposal has no field for a destination, a command to execute or an access grant. Trusted hosts must authorize proposals before applying them. A descriptor ID does not authenticate a claim. Signed records, live subscriptions, revocation and the `id nav` typed graph retain their existing access rules.
+
+### Queries and app interfaces
+
+Native MATCH supports one through six connected hops, exact filters, four directions and RETURN of variables or `.id`. A bare variable becomes a key in the JSON result, such as `{"e":"content/raw-blake3-256.…"}`. Use `show ID` for structural fields and assertions. The equivalent app query below can be passed to `id graph --store laptop query` on stdin or used in `eval` as the value of `query`.
+
+```json
+{
+  "match": [{"from":"a","edge":"e","to":"b","relation":"cites","direction":"out"}],
+  "where": [{"var":"e","key":"confidence","value":95}],
+  "return": ["e"],
+  "limit": 100
+}
+```
+
+Use `bind` to map variables to known IDs. The native store can use primary-key and endpoint indexes to restrict a bound query to a connected neighborhood. Unbound queries load a validated snapshot and build in-memory indexes. Full snapshots allow up to 100,000 descriptors and 64 MiB of descriptor bytes. The traversal work budget also limits high-degree neighborhoods. Structured directions are `out`, `in`, `either` and `undirected`. Keep the same link ID out of a trail's later hops.
+
+| Caller | Entry point |
+| --- | --- |
+| Pure Rust | `id_core::portable_graph` provides descriptor constructors, `plan::evaluate`, `syntax::parse`, `query::query` and `query::select` |
+| Native Rust host | `id::graph::GraphStore` opens one scope and exposes apply, query, selection, file and pack operations |
+| Pure Roc | [Graph.plan](../../packages/id-graph/README.md) emits proposals, including [Core Graph](../../apps/core-graph/README.md) public parent links |
+| Local app or script | JSON on stdin to `id graph eval`, `apply` or `query`. [Atlas Notes](../../apps/atlas-notes/README.md) can save an authorized revision via `graph N`. |
+| Other ID hosts | Transport proposals and authorized snapshots through your existing host boundary. No guest receives an automatic filesystem or subprocess grant. |
+
+### Rust app example
+
+Use the typed plan directly when the app and host share a Rust process. The app can preview an authorized snapshot and return its plan to the host. An app running elsewhere can serialize the same plan with Serde.
+
+```rust
+use id_core::portable_graph::{Objects, plan::{Operation, Plan}};
+
+let proposal = Plan {
+    operations: vec![Operation::Document {
+        label: "Notebook".into(),
+        text: "The orchard ledger".into(),
+        format: "text".into(),
+    }],
+};
+let (objects, ids) = proposal.preview(Objects::new())?;
+assert!(objects.contains_key(&ids[0]));
+```
+
+For persistence, call `store.apply(&proposal)?` on an authorized mutable `id::graph::GraphStore`. The store validates the plan against its own current contents. Previewing a plan creates no permission to write.
+
+### Share and repair from the native CLI
+
+Review the preview above, then set `pin` to its reference pin. Send the reference pack to the other device. Keep the receiving device's original request file for checking the reply.
+
+```sh
+id graph --store laptop share --match "$pattern" --key confidence --expect-pin "$pin" --pack selected.idpack
+id graph --store phone unpack selected.idpack --expect-pin "$pin"
+id graph --store phone missing --pack selected.idpack > request.json
+id graph --store laptop share --match "$pattern" --key confidence --pack reply.idpack --full --requested request.json
+id graph --store phone --inline 0 unpack reply.idpack --requested request.json
+```
+
+Use `share --root ID` repeatedly for explicit roots, `--aliases` for same-hash file descriptors and `--properties` for all nested annotations. For one-step transfers use `--pack PATH --full` and omit `--requested`. `add`, `ref`, `link`, `property`, `hydrate` and `get` use the same argument order as the companion. Transfer a pack using the existing ID file transport or another channel you trust.
+
+The companion below also supports arbitrary property projections, Atlas ranking, SPARQL, Neo4j and TigerGraph exports, signed names and S3 publication. Those options remain separate from the native CLI. On Fleet, run `python3 scripts/graph/verify_native.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` with the companion dependencies to compare the two implementations. Add `--core-graph apps/core-graph/stdio/core-graph-stdio` to exercise a compiled Roc app through both native paths.
+
+### Transfer a named selection directly to a peer
+
+Use the project binary on each device. Each device has its own identity directory and a private graph store. The examples use absolute paths because `--data-dir` changes the working directory. Only run `id` from a trusted build. If the shell has a system command of the same name, use the full binary path.
+
+**1. Exchange public device IDs.** On each device, run the following from a private working directory. Use the normal node ID for both ends. Set `sender` and `reader` to the corresponding 64-character public IDs, checked through a trusted channel.
+
+```sh
+base="$PWD"
+id_device() { id --data-dir "$base/device" "$@"; }
+id_collection() { id_device graph --store "$base/collection" "$@"; }
+id_device id
+```
+
+**2. Name and preview the selection on the sender.** A name can point to a document, link or annotation. Check the preview for everything that will leave the collection, including labels, signed claims and linked objects. Copy the reported `pin` to the shell variable `pin`.
+
+```sh
+item=$(id_collection add "$base/chat.json" --format json)
+id_collection bind apps/chat "$item"
+id_collection names --owner "$sender" --prefix apps
+id_collection share --owner "$sender" --prefix apps
+```
+
+**3. Start an offer.** This writes a new ticket file and waits for one connection. Give the ticket to the reader through a trusted channel. It contains the sender's addresses, public ID and selection pin. Keep the sender running. Use a new ticket path for every offer.
+
+```sh
+id_collection offer --owner "$sender" --prefix apps --expect-pin "$pin" \
+  --peer "$reader" --ticket "$base/invite.json" --content
+```
+
+**4. On the reader**, save the ticket in the working directory, then fetch. The reader can store bytes separately even when the sender embeds them.
+
+```sh
+id_device graph --store "$base/collection" --inline 0 fetch "$base/invite.json" \
+  --from "$sender" --content
+id_collection resolve apps/chat --owner "$reader" --owner "$sender"
+```
+
+Omit `--content` on both ends to copy just the graph. Repeat with a fresh ticket and `--content` to hydrate it. If the sender allows source transfer, the reader can still choose references only. A reference-only sender rejects a request for source data. Both ends report the reference pin, descriptor count and source bytes sent. A warm sync resends the reference inventory and rechecks the reader's cache, with one payload per distinct missing or damaged hash. The sender learns which selected hashes the reader requests. A failed transfer may need a fresh offer. A lost final receipt can leave a successful receiver commit. Retrying is safe.
+
+| Choice | Effect |
+| --- | --- |
+| `--root ID` or `--match PATTERN` | Use the ordinary graph selection rules for an offer. Check the inventory with `share` first. |
+| `--owner KEY --name apps/chat` | Only that exact name's current heads and their dependencies. |
+| `--owner KEY --prefix apps` | Use ID's Willow area model. Whole components match, so `apps2` is excluded. Add `--since` and `--before` for inclusive start and exclusive end in signed Unix seconds. |
+| `--group HASH --events DIR` | Allow a direct reader or higher role in the sender's signed p2panda group. Use alongside `--peer` to require both checks, or in place of it to accept one qualifying member. |
+| `--relay` | Opt in on both ends to the N0 relay and public discovery. The default uses direct Iroh connections. |
+| `--timeout SECONDS` | Exchange timeout, default 120 seconds. |
+| `--max-bytes BYTES` | Receiver budget for requested bytes, default 64 MiB, subject to the 4 GiB pack and 1 GiB file limits. |
+
+Names select signed assertions and their dependency closure. The area describes the names. Dependencies can contain data outside that area. Review the preview and pin it. Namespace selection rejects extra alias and property expansion. Shares via file and peer use the same selection logic. The peer protocol uses Iroh with ALPN `/id-graph/1`. This is an ID snapshot exchange, with no background replication or Willow wire service.
+
+Group mode requires an existing signed event database directory under the sender's control, available for exclusive open. Use the hash of the signed group creation event. Local `groups.jsonl` and peer-supplied membership files cannot provide this evidence. The current local fold must include a direct role of at least Read. Pull-only, unknown, removed and locally blocked keys are denied. Nested members and delegated devices have no implicit grant. Group checks run before sending descriptors and again before sending requested payloads. Keep membership events current. Offline removals take effect after ingestion, and previously distributed copies remain usable.
+
+### Resolve concurrent changes
+
+`bind` signs with the local node identity and advances the greatest known generation for the exact owner and path. Each binding is a property descriptor with an independently verifiable signature. It survives ordinary graph packs even if the source bytes are missing. The property ID names the assertion, while `target` names the object.
+
+Replicas merge by union. A higher signed generation supersedes older generations. If two offline devices using the same identity write different answers at the same generation, `resolve` reports `conflict` with both heads in ID order. To reconcile, review all heads and sign a new generation by passing each head's assertion ID once.
+
+```sh
+id_collection resolve apps/chat --owner "$sender"
+id_collection bind apps/chat "$chosen_target" --replace "$first_head" --replace "$second_head"
+```
+
+With repeated `--owner`, only a missing path advances to the next owner. A conflict or an unavailable payload never selects a fallback. The resolver trusts only specified owners. It has no way to detect a withheld newer generation. Signed times filter current heads after resolution and never break ties. Exact names use a SQLite property-key index. Area listing checks up to 16,384 candidate records for one owner prefix and fails if the limit is exceeded.
+
+Pure Rust callers can use `id_core::portable_graph::names::{issue, verify, heads}`. Native hosts have `GraphStore::{bind_name, names, resolve}`. The [signed policy](#publish-signed-answers) format below remains a separate option for pinned, expiring policies with handlers. Neither format changes device routing automatically.
+
+Run `python3 scripts/graph/verify_peer.py "${CARGO_TARGET_DIR:-target}/debug/id"` from `pkgs/id` on Fleet to exercise direct transfers with temporary identities.
 
 ## Move a collection
 

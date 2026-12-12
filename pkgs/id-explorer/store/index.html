@@ -14,6 +14,7 @@
       <div class="bar">
         <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
         <a class="home" href="/">Workspace ↗</a>
+        <button id="manage-ids" hidden>Linked IDs</button>
         <button id="account" hidden>Sign in</button>
         <button id="manage" hidden>Groups</button>
         <button id="publish" class="primary" disabled>+ Publish</button>
@@ -37,6 +38,16 @@
           <option value="">All platforms</option>
         </select>
       </div>
+      <section id="shelf" aria-label="My library" hidden>
+        <div>
+          <button data-shelf="saved">Saved</button>
+          <button data-shelf="updates">Updates</button>
+          <button data-shelf="following">Following</button>
+          <button data-shelf="published">My releases</button>
+        </div>
+        <small id="sync-label"></small>
+      </section>
+      <section id="publisher" aria-label="Publisher" hidden></section>
       <div id="scope" hidden></div>
       <div id="notice" role="status">Opening the store…</div>
       <noscript
@@ -96,6 +107,7 @@
         <small id="directory-count" role="status"></small>
         <button id="directory-reset">Reset</button>
       </div>
+      <a id="game-gallery" href="/try/player/?app=midway" hidden>Browse Midway games by genre →</a>
       <ul id="directory-list" aria-label="Available releases"></ul>
     </dialog>
     <dialog id="modal" aria-label="Publishing tools">

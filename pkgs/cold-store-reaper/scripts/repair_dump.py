@@ -32,6 +32,17 @@ body's ``SELECT RAISE(ABORT, 'bad');`` — therefore does not split the
 statement. An unterminated statement at EOF is flushed unchanged —
 the caller's truncation guard judges the filtered stream.
 
+A candidate is recognised only at a real top-level statement
+boundary (#24338): a streaming lexical tracker over the whole dump
+records whether each line begins inside a previous statement's
+string literal or quoted identifier, or after its terminating
+``;``. A line that merely begins with the schema-insert prefix
+while a multiline TEXT value from an earlier statement is still
+open is data, not a statement, and passes through byte-identical
+-- the prefix alone was enough to corrupt such a value before,
+because the embedded line can be followed by a line that looks
+like a new top-level statement.
+
 One bound keeps the constant-memory promise honest (#6525): a
 candidate that grows past MAX_CANDIDATE_BYTES without terminating
 is flushed unchanged and the rest of its statement streams through
@@ -271,12 +282,106 @@ class _LiteralTracker:
         return not self.in_literal and not self._pending_quote
 
 
+class _BoundaryTracker:
+    """Streaming top-level statement-boundary state for the whole dump.
+
+    Oracle: SQLite lexical structure. Feeding the dump's bytes in
+    order tracks single-quoted literals (a doubled '' is an escaped
+    quote), double-quoted and backtick-quoted identifiers/strings
+    (doubled-quote escape), bracket-quoted identifiers, ``--`` line
+    comments and ``/* */`` block comments. ``at_boundary`` is true
+    only when the scan is outside all of those and the last
+    significant byte was a statement-terminating ``;`` (or the
+    start of input). A schema INSERT is a repair candidate only
+    when its line begins at a boundary (#24338): the same line
+    inside a previous statement's multiline literal is that
+    statement's data. The state is O(1); bytes are never retained.
+    """
+
+    _QUOTES = {0x27: "sq", 0x22: "dq", 0x60: "bt"}  # ' " `
+
+    def __init__(self):
+        self.at_boundary = True
+        self._mode = None  # sq | dq | bt | bracket | line | block
+        self._quote_char = 0
+        self._quote_pending = False
+        self._dash_pending = False
+        self._slash_pending = False
+        self._star_pending = False
+
+    def feed(self, data):
+        for byte in data:
+            self._feed_byte(byte)
+
+    def _outside(self, byte):
+        """Process one byte known to be outside any quote/comment."""
+        if self._dash_pending:
+            self._dash_pending = False
+            if byte == 0x2D:  # -
+                self._mode = "line"
+                return
+            self.at_boundary = False  # the '-' was an operator
+        if self._slash_pending:
+            self._slash_pending = False
+            if byte == 0x2A:  # *
+                self._mode = "block"
+                return
+            self.at_boundary = False  # the '/' was an operator
+        if byte == 0x2D:  # -
+            self._dash_pending = True
+        elif byte == 0x2F:  # /
+            self._slash_pending = True
+        elif byte == 0x3B:  # ;
+            self.at_boundary = True
+        elif byte in self._QUOTES:
+            self._mode = self._QUOTES[byte]
+            self._quote_char = byte
+            self.at_boundary = False
+        elif byte == 0x5B:  # [
+            self._mode = "bracket"
+            self.at_boundary = False
+        elif byte not in SPACE:
+            self.at_boundary = False
+
+    def _feed_byte(self, byte):
+        if self._quote_pending:
+            self._quote_pending = False
+            if byte == self._quote_char:
+                return  # doubled quote inside the quote: escaped
+            self._mode = None  # the quote closed; reprocess byte
+        elif self._mode in ("sq", "dq", "bt"):
+            if byte == self._quote_char:
+                self._quote_pending = True
+            return
+        elif self._mode == "bracket":
+            if byte == 0x5D:  # ]
+                self._mode = None
+            return
+        elif self._mode == "line":
+            if byte == 0x0A:  # \n
+                self._mode = None
+            return
+        elif self._mode == "block":
+            if self._star_pending:
+                self._star_pending = False
+                if byte == 0x2F:  # /
+                    self._mode = None
+                    return
+                if byte != 0x2A:  # *
+                    return
+            if byte == 0x2A:  # *
+                self._star_pending = True
+            return
+        self._outside(byte)
+
+
 def main():
     out = sys.stdout.buffer
     buffered = None
     buffered_bytes = 0
     passthrough = False
     tracker = None
+    boundary = _BoundaryTracker()
     lines = iter(sys.stdin.buffer)
     line = next(lines, None)
     while line is not None:
@@ -293,6 +398,7 @@ def main():
             out.write(line)
             out.flush()
             tracker.feed(line)
+            boundary.feed(line)
             if line.rstrip(b"\r\n").endswith(STATEMENT_END) and (
                 tracker.outside_literal or _next_line_starts_new(next_line)
             ):
@@ -313,6 +419,7 @@ def main():
                 for part in buffered:
                     out.write(part)
                 out.flush()
+                boundary.feed(chunk)
                 buffered = None
                 buffered_bytes = 0
                 if not (
@@ -326,15 +433,18 @@ def main():
                 chunk = b"".join(buffered)
                 if ends_statement(chunk, next_line):
                     out.write(repair_chunk(chunk))
+                    boundary.feed(chunk)
                     buffered = None
                     buffered_bytes = 0
-        elif line.lstrip().startswith(SCHEMA_INSERT):
+        elif boundary.at_boundary and line.lstrip().startswith(SCHEMA_INSERT):
             if line.rstrip(b"\r\n").endswith(STATEMENT_END) and ends_statement(
                 line, next_line
             ):
                 out.write(repair_chunk(line))
+                boundary.feed(line)
             elif len(line) > MAX_CANDIDATE_BYTES:
                 out.write(line)
+                boundary.feed(line)
                 passthrough = True
                 tracker = _LiteralTracker()
                 tracker.feed(line)
@@ -343,6 +453,7 @@ def main():
                 buffered_bytes = len(line)
         else:
             out.write(line)
+            boundary.feed(line)
         line = next_line
     if buffered is not None:
         out.write(b"".join(buffered))

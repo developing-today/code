@@ -1,6 +1,6 @@
 # Integrated implementation plan
 
-For current work, start with the [ordered issue map](current-issue-map.md) and the [December 10 product sequence](https://github.com/developing-today/code/blob/main/doc/2026-12-11_id-pickup-review/README.md). The plan below preserves the original design rationale and its November evidence dates.
+Use the [ordered pickup list](ordered-pickup.md) and [twelve-week plan](five-year-roadmap.md#first-twelve-weeks) for current work. The [issue map](current-issue-map.md) and [December 10 sequence](https://github.com/developing-today/code/blob/main/doc/2026-12-11_id-pickup-review/README.md) preserve earlier decisions. The plan below records the original rationale and November evidence.
 
 **Evidence date.** The tables below use the November 23, 2026 morning code and issue census. The reference book was delivered by [PR #13358](https://github.com/developing-today/code/pull/13358) for [#13332](https://github.com/developing-today/code/issues/13332). The [combined Pages run](https://github.com/developing-today/code/actions/runs/45191802593) publishes to the [ID section of the shared site](https://developing-today.github.io/code/id/).
 

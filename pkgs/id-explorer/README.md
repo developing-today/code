@@ -109,11 +109,176 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 ## Launchpad
 
+### Identity and sharing
+
+[Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
+in the browser you use for Launchpad. Android opens the same site for
+signed actions. The public store, graph, Forum, Chat and Realms resolve the
+same active publisher. The Access-protected Explorer has its own accounts.
+
+Choose **Linked IDs**, then **Link another ID**. Prove the original ID,
+prove a second ID and confirm mutual access. Each step expires after three
+minutes. Either login can then switch to the other ID. This also grants
+access to publish as that ID or its groups and to read its private library.
+Only link your own accounts. Each ID can have eight direct links. Links
+do not extend to friends of friends. Switching preserves the original
+owner of every release, room post, follow and library entry. Switch back
+to the login ID to disconnect. Switched sessions using that link end on
+all devices. Browser-local saves remain on the device.
+
+Passkeys and external Ed25519 signers work without a Google client. For
+Google Identity Services, register a **Web application** OAuth client
+with authorized JavaScript origin `https://id-launchpad.developing-today.workers.dev`.
+Set the public GitHub Actions repository variable
+`ID_LAUNCHPAD_GOOGLE_CLIENT_ID` and deploy. Leave it unset to omit Google.
+Use a separate client for testing. A verified issuer and subject identify
+the sign-in. Email never joins two IDs. The Worker stores a subject hash and
+a random publisher ID. There is no Google client secret or refresh token.
+
+Choose a publisher on a listing to see their catalog. **Follow publisher**
+adds their releases to **Library → Following** for this ID. Your follow
+list is private. **Share** and **Copy link** send a public listing or room
+address. **Recent topics** reads public posts for the listing. Opening a
+topic or sharing a link never publishes a message by itself.
+
+See [Android](../id/android/README.md) for the native graph, offline
+player and public catalog. The Android app uses the same listing IDs,
+rooms and publisher URLs. Its bundled browser player has separate local
+storage from the online edition.
+
+### Browsing and publishing
+
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
 from **App store** in Explorer. Search by title, namespace, capability or
-alias. Select a release or use the arrow keys and Enter. **Library** saves
-bookmarks in this browser profile. The release build reads every packaged ID app manifest. It fails if a
-browser target is missing. The two calculators share one downloadable
+alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+in this store. They are private to the account. A browser-only save from an
+earlier version stays local until you choose **Sync this save**. Guest saves
+stay separate. The library follows the publisher's listing even if a default
+alias changes. **Updates** flags a change of version or package digest since
+the last save. **Mark reviewed** records the current release without running
+or downloading it. **My releases** includes group listings you can update.
+
+Open Chat or Forum in the public store, enter a room name and choose **Join
+room**. **Copy room link** shares the store listing and room together. Room
+names are public. Returning from a directory launch restores the old search,
+category and scroll position. On supported games and apps, Save and Restore
+use local browser storage. Those checkpoints are shared by users of the
+browser profile and are never uploaded to the library or the public graph.
+Use **Forget save** to remove a local checkpoint. Apps that support portable files
+show **Save & move** instead. Both types appear in **Saved in this browser**
+in the directory. The directory also recognizes Midway slot keys without
+reading the contents of the saves.
+
+### Games with friends
+
+The [game shelf](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
+includes the earlier ID games and Midway releases. Each [store listing](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+has three previews. The [offline collection](https://id-launchpad.developing-today.workers.dev/try/midway.download)
+contains 83 games in one HTML file. Choose **Text** for the original view
+or **Art** for the illustrated board. Your Launchpad ID works across the
+hosted collection. Nicknames, badge colours and personal results stay in
+this browser.
+
+Filter by **Friend links**, open a game and choose **Play with a friend**.
+Use **Pair tabs** in a single browser or **Host Iroh β** for another device.
+Share the link privately and have the other player select **Join**.
+This starts a new session. Leaving brings back your local position.
+Some games offer shared controls, others use separate seats. See
+[the invitation protocol](player/club/peers.md) for the relay limits.
+
+[Bloom Commons](https://id-launchpad.developing-today.workers.dev/try/player/?app=garden)
+is a shared online garden. Choose a plot with space, plant flowers, water
+the buds and collect nectar. Flowers stay where you plant them. Each one
+can be harvested once a day by the whole community. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
+for the design and [browser checks](test/worlds-release.mjs) for the
+read-only release test.
+
+### Longer games on Launchpad
+
+[Basalt Borough](https://id-launchpad.developing-today.workers.dev/try/player/?app=basalt-borough)
+starts with two stair projects. Queue each flight, use **Step** to build it,
+then tap the gold gate. Later districts require mining and lighting beacons.
+Each district awards one star plus a second if completed at or below par.
+Retry resets only this district. Use **Save & move** before leaving to
+keep a copy locally or transfer it as a file.
+
+[Midway](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
+has three independent slots per game version, online and in the offline
+edition. **Load** pauses timed games. It keeps the current seat. Old single
+checkpoints are available as A when compatible. The guest must reproduce
+a checkpoint in a fresh instance before the player accepts it. The 512 KiB
+limit includes metadata. Some games impose smaller limits. **Manage
+checkpoints** can remove a single slot. Clearing A also clears the old
+single checkpoint for that game. Browser storage may be unavailable for
+local files. In that case a checkpoint lasts until the page closes.
+
+**Focus** puts the board beside the controls on wide screens. Hold a
+direction to move a cursor or steer in supported games. Building, jumps
+and other actions still take one press per order.
+
+On public card, dice and casino games, **Insert starting deal** adds
+a replay link to your discussion draft. Only **Post publicly** publishes
+it. A standalone deal URL on its own line in Chat or Forum also shows a
+play link. The URL identifies the game and initial seed. Moves, private
+copies and peer settings stay out of it. Each player gets a separate
+local game. A shared seed makes draws reproducible and predictable.
+
+### Midway players and scores
+
+Use **Four players** in the gallery to find eight games for a shared
+device. Tap **Players** before the first move to cycle from one to four
+people. The first seats are human. A computer fills each remaining seat.
+Tap **Level** to switch between Normal, Hard and Easy. Keyboard players
+can use **U** and **V** for the same settings. Computers take turns
+automatically in Launchpad. In the terminal, **C** advances a computer
+seat and **B** plays one practice move for a human.
+
+| Game | What to try |
+| --- | --- |
+| [Euchre Table](../id/apps/euchre-table/README.md) | P1 and P3 partner against P2 and P4. Call trump, go alone, or pass. Play to ten. |
+| [Harbor Auction](../id/apps/harbor-auction/README.md) | Save a high bid for a prize carried forward after a tie. |
+| [Summit Bluff](../id/apps/summit-bluff/README.md) | Raise the bid or challenge the last player in Liar’s Dice. |
+| [Coral Casino](../id/apps/coral-casino/README.md) | Play six rounds of Twenty-One with fictional chips. |
+| [Quarry Four](../id/apps/quarry-four/README.md) | Drop stones into columns and connect four before three rivals do. |
+| [Compass Flip](../id/apps/compass-flip/README.md) | Trap multiple lines of discs in a single turn. |
+| [Citadel Race](../id/apps/citadel-race/README.md) | Advance a pawn across the board or eliminate all rival armies. |
+| [Lantern Lanes](../id/apps/lantern-lanes/README.md) | Adjust aim, spin and power to pick up a spare over ten frames. |
+
+The solo games use the same level selector. Dig for chimes in
+[Burrow Bell](../id/apps/burrow-bell/README.md), climb three towers in
+[Volt Vault](../id/apps/volt-vault/README.md), or race two rivals in
+[Comet Rally](../id/apps/comet-rally/README.md). For a puzzle, merge
+shells through three inlets in [Tide Merge](../id/apps/tide-merge/README.md).
+Explore two changing dungeon floors in
+[Rune Caverns](../id/apps/rune-caverns/README.md). These games advance
+one action at a time.
+
+**Players & high scores** holds four local profiles. Assign one to P1
+before starting, choose a name and portrait, then press **Apply**.
+Switching profiles swaps seats. All thirteen games share the portraits
+and tile set. Checkpoints retain the seat order. On a shared device,
+pass the screen before revealing the next hand or cup. Anyone with the
+starting seed or save can reconstruct the deal.
+
+Finishing a game records personal bests in this browser by game and
+difficulty. Replaying the same finish cannot add points. Team members
+share their team score. Games with only a win, draw or loss award two,
+one or zero points. All scores are for play only.
+
+On public Launchpad, open **Public standings** for the top 100. Sign
+in and publish a P1 profile to share your name and avatar. Publishing
+a score takes a second explicit action. Public scores are self-reported.
+Use **Follow** next to a name, then **Following** to rank just those
+players and yourself. Following lists are private. **Withdraw profile**
+removes public scores and follow relationships across games while
+leaving local saves intact. The offline edition keeps scores locally.
+
+Use the discussion below a game for public conversation, or open Chat
+and Forum for room messages and threaded replies. Sending a challenge
+does not start a shared live game.
+
+The release build reads every packaged ID app manifest. It fails if a
+browser target is missing. The eight calculators share one downloadable
 offline edition. The Roc player loads only the selected module and keeps
 the session on this device. Atlas Notes uses a sample collection and
 Meeting Planner uses local calendar data. They do not connect to a private
@@ -206,6 +371,11 @@ start the container.
 - **Recipe Scaler** resizes up to 32 ingredients from their original quantities.
 - **Unit Price** compares two prices and package sizes in the same unit.
 - **Savings Goal** turns a remaining balance into weekly amounts that add up exactly.
+- **Sale Price** applies a discount and estimates tax on the reduced price.
+- **Trip Cost** estimates fuel for a drive in miles and US gallons, then shares the cost to the cent.
+- **Shift Hours** totals repeated shifts, including overnight work and unpaid breaks. It uses clock time without daylight saving adjustments.
+- **Paint Plan** rounds up to whole cans after accounting for coats and extra coverage.
+- **[Table Workshop](https://id-launchpad.developing-today.workers.dev/try/tables/)** previews delimited text, filters rows, chooses columns, removes duplicates and exports CSV or JSON locally. [Download the standalone HTML file](https://id-launchpad.developing-today.workers.dev/try/tables.download) to work offline. [Limits and file formats](tables/README.md).
 - **Compare copies** opens a sample automatically. Open one or two ID bridge
   exports to compare signed changes and recover cited files. Choose **Missing
   from A** and download the selection. On the other device open the original
@@ -218,12 +388,33 @@ start the container.
 - **Flight recorder** lets you follow a bird in the built-in sample or
   inspect a local recording.
 
-**Download all four calculators for offline use** produces a self-contained
-HTML file with all four Roc modules, the browser runtime and clean examples.
+Try [Trip Cost](https://id-launchpad.developing-today.workers.dev/try/#trip-cost).
+Choose **Pin result**, change the distance and calculate again. Pin the second
+estimate to see both sets of numbers. **Use inputs** reopens any estimate.
+Each calculator keeps up to eight pins in the current tab. To keep a comparison,
+use **Download comparison (CSV)** and open the file in Table Workshop. To
+recalculate on a different device, download the individual input file instead.
+
+**Download all eight calculators for offline use** produces a self-contained
+HTML file with all eight Roc modules, the browser runtime and clean examples.
 It works without a network connection or ID account. The file has no
 account information, saved inputs or links into the private workspace.
 Browser storage for local HTML files varies. Use JSON downloads to
 keep copies across browsers.
+
+To check all eight calculators across hosts, use Fleet with the Explorer
+`starter-tools.nix` shell from `pkgs/id-explorer`. This compares worked
+examples and subsequent edits with the native command-line apps. It also
+requires snapshots to reopen in Plaza and then in a fresh web instance.
+
+```sh
+for app in bill-split recipe-scaler unit-price savings-goal sale-price trip-cost shift-hours paint-plan; do
+  for target in web program stdio; do
+    bash "../id/apps/$app/$target/build.sh"
+  done
+done
+node test/everyday-hosts.mjs
+```
 
 Calculator inputs start in memory. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
@@ -247,6 +438,13 @@ Files are unencrypted. The checksum detects accidental damage and does not prove
 who made the file. Transfer only trusted copies. Snapshots can include earlier
 edits and deleted items. Finish drafts first. Only local chat and forum data
 travel in these files. Public posts are separate.
+
+**Download saved copy** exports the last browser save exactly as stored,
+even when an update can no longer open it. **Download file** and **Share file**
+use the current session instead. If **Replace saved** is blocked, download
+both files and verify the saved copy in a compatible app version before
+using **Remove saved**. The backup preserves damage too. It cannot convert
+a save to a different version or recover data after the slot is removed.
 
 The private Worker authenticates before the static binding for every path under
 `/try/`. The page loads the shared WebWasmApp runtime and compiled Roc
@@ -342,7 +540,7 @@ node deploy.mjs --dry-run
 
 For the optional end-to-end test, install the Playwright version used by
 `pkgs/id/e2e` with `npm install --no-save playwright-core@1.63.0`, then run
-`nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes.
+`nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes. `node test/realms-browser.mjs` exercises Loomdeep with an isolated synthetic-user store and prints the exact checkout SHA and covered-app denominator; it never writes production data. That acceptance currently covers Loomdeep only, not the full packaged catalog.
 It drives the compiled apps with a simulated static binding at phone and
 desktop widths, with no account or production traffic.
 

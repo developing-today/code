@@ -38,12 +38,45 @@ const options = {
     modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
     compatibilityDate: "2026-10-01",
     compatibilityFlags: ["nodejs_compat"],
+    bindings: { GOOGLE_CLIENT_ID:"123456789-demo.apps.googleusercontent.com" },
     durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
     serviceBindings: {STARTER: assets},
     d1Databases: {GRAPH:"demo-test"},
     r2Buckets: {GRAPH_BLOBS:"public-test", PACKAGES: "launchpad-test-packages"},
   }],
 };
+
+// Cut one browser delivery before it reaches workerd or after workerd has
+// committed the reply. The page never receives a successful response in
+// either case. Read the database independently through the guest API.
+async function interruptReply(page, panel, phase) {
+  const message = "Test interruption " + phase;
+  await page.evaluate(({phase,message}) => {
+    const send = window.fetch.bind(window);
+    window.fetch = async (url, init) => {
+      if (init?.method !== "POST" || new URL(url, location.href).pathname !== "/try/graph/api")
+        return send(url, init);
+      window.fetch = send;
+      window.interruptedReply = JSON.parse(init.body);
+      if (phase === "after commit") {
+        const response = await send(url, init);
+        if (!response.ok) return response;
+        await response.json();
+      }
+      throw new TypeError(message);
+    };
+  }, {phase,message});
+  await panel.getByText("Reply publicly").click();
+  await panel.getByText(message, {exact:true}).waitFor();
+  assert.equal(await panel.locator("textarea").inputValue(), "See you there");
+  return page.evaluate(() => window.interruptedReply);
+}
+
+async function graphPage(mf, params) {
+  const response = await mf.dispatchFetch(origin + "/try/graph/api?" + new URLSearchParams(params));
+  assert.equal(response.status, 200);
+  return response.json();
+}
 
 async function exercise(page, mf) {
   const cdp = await page.context().newCDPSession(page);
@@ -88,6 +121,16 @@ async function exercise(page, mf) {
     await page.goto(home);
     await page.locator("#title").waitFor();
     await signedIn(false);
+    // The local table tool has no public composer or injected room client.
+    const workshop = await mf.dispatchFetch(origin+"/try/tables/");
+    assert.equal(workshop.status,200);
+    const html = await workshop.text();
+    assert.match(html,/Table Workshop/);
+    assert.doesNotMatch(html,/community\/panel|data-graph-room/);
+    assert.match(html,/connect-src 'none'/);
+    // Device-only guest bookmarks stay out of the new account.
+    await page.click("#bookmark");
+    assert.deepEqual((await catalog()).library,[]);
     // The room's link must expose sign-in choices without an extra hunt
     // through the catalog. No sign-in starts before a user chooses a method.
     await page.goto(origin+"/try/player/?app=irc");
@@ -96,18 +139,42 @@ async function exercise(page, mf) {
     const signIn = new URL(await loginLink.getAttribute("href"),origin);
     assert.equal(signIn.pathname,"/try/store/");
     await page.goto(signIn.href);
+    // The client library loads only on demand. A configured Worker must
+    // advertise the Google option without changing passkey sign-in.
+    await page.locator("#google").waitFor();
+    assert.equal(await page.locator('script[src*="accounts.google.com"]').count(),0);
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
     assert.match(actor.id, /^u-[a-f0-9]{64}$/);
     assert.equal(actor.admin, false);
     assert.deepEqual(namespaces, [actor.id]);
+    assert.deepEqual((await catalog()).library,[]);
+    assert.equal(await page.locator("#bookmark").getAttribute("aria-pressed"),"false");
     const hasSession = async () => (await page.context().cookies(origin))
       .some(c => c.name === "__Host-launchpad" && c.secure && c.httpOnly && c.sameSite === "Strict");
     assert.ok(await hasSession(), "Expected a Secure HttpOnly session cookie");
     await page.reload();
     await signedIn(true);
     assert.equal((await catalog()).actor.id, actor.id);
+
+    // Oracle: the account used for publication follows the player across
+    // game types. The local alias survives navigation without joining a peer.
+    for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {
+      await page.goto(origin+"/try/player/?app="+game);
+      const card=page.locator(".player-card");
+      await card.locator("summary").waitFor();
+      await page.waitForSelector('.player-card[data-account="launchpad"]');
+      await card.locator("summary").click();
+      assert.ok((await card.innerText()).includes(actor.id.slice(-6)),game+" sign-in");
+      if(game==="chess"){
+        await card.locator("input").fill("Otter 32");
+        await card.locator("button").click();
+      } else assert.equal(await card.locator("input").inputValue(),"Otter 32",game+" alias");
+    }
+    await page.goto(home);
+    await signedIn(true);
+    console.log("Verified Launchpad account and player name across chess, dice, arcade, garden and gallery");
 
     // Oracle: the release is larger than the inline limit, is stored
     // once in R2, and round-trips byte-for-byte under the current ID.
@@ -137,6 +204,20 @@ async function exercise(page, mf) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
     assert.ok((await readFile(await download.path())).equals(bytes), "Downloaded bytes differ");
 
+    // Oracle: saved releases and publisher tools refer to the account,
+    // even after all browser-local bookmark data is gone.
+    await page.click("#bookmark");
+    await page.locator('#bookmark[aria-pressed=true]').waitFor();
+    assert.equal((await catalog()).library[0].id,item.id);
+    await page.evaluate(()=>localStorage.clear());
+    await page.reload();
+    await page.click('[data-tab=saved]');
+    await page.locator("#title").filter({hasText:name}).waitFor();
+    await page.click('[data-shelf=published]');
+    assert.equal(await page.locator("#cards button").count(),1);
+    await page.click('[data-shelf=updates]');
+    await page.getByText("No saved releases have changed.").waitFor();
+
     // Oracle: signing out clears the session and the same passkey brings
     // back exactly the original namespace, release and write access.
     await page.click("#account");
@@ -150,6 +231,29 @@ async function exercise(page, mf) {
     assert.equal(restored.actor.id, actor.id);
     assert.deepEqual(restored.namespaces, [actor.id]);
     assert.equal(restored.listings.find(x => x.id === item.id).namespace, actor.id);
+    assert.deepEqual(restored.library.map(row=>row.id),[item.id]);
+
+    // A named room survives launch and sharing. No post is made by navigating.
+    await page.setViewportSize({width:360,height:800});
+    await page.goto(home+"?id=irc&room=book-club");
+    assert.equal(await page.inputValue("#room"),"book-club");
+    assert.equal(new URL(await page.getByText("Publisher link",{exact:true}).getAttribute("href"),home).searchParams.get("room"),"book-club");
+    await page.click("#launch");
+    const embedded = page.frameLocator("#session");
+    await embedded.getByLabel("Message to everyone in #book-club").waitFor();
+    await page.click("#stop");
+    await page.waitForLoadState("networkidle");
+    await page.fill("#room","new_room");
+    await page.click(".room button");
+    await embedded.getByLabel("Message to everyone in #new_room").waitFor();
+    assert.equal(new URL(page.url()).searchParams.get("room"),"new_room");
+    await page.click("#stop");
+    await page.goto(home+"?id=phpbb&room=bad%20name");
+    await page.click("#launch");
+    await embedded.locator("body[data-state=ready]").waitFor();
+    assert.equal(await embedded.locator("[data-public-room][data-primary]").count(),0);
+    await page.click("#stop");
+    console.log("Verified account library, publisher tools and named room routing");
     // Exercise both composers with a real passkey session, D1 and R2.
     // A local form must never write to the public room.
     const social = origin+"/try/player/?app=";
@@ -191,7 +295,37 @@ async function exercise(page, mf) {
       assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
       assert.equal(await panel.locator("input").isVisible(),false);
       await panel.locator("textarea").fill("See you there");
+      // Oracle: the same draft must keep one delivery identity through
+      // both kinds of interruption. Refresh must never submit the draft.
+      const count = publicPosts.length;
+      const before = await interruptReply(page, panel, "before send");
+      assert.equal(before.room, room);
+      assert.equal(before.replyTo, parentId);
+      assert.equal(before.text, "See you there");
+      assert.equal(publicPosts.length, count);
+      const replies = () => graphPage(mf, {room, thread:parentId});
+      assert.deepEqual((await replies()).items, []);
+      await panel.getByText("Refresh",{exact:true}).click();
+      await panel.locator("textarea:enabled").waitFor();
+      assert.equal(await panel.locator("textarea").inputValue(), before.text);
+      assert.equal(publicPosts.length, count);
+      const after = await interruptReply(page, panel, "after commit");
+      assert.deepEqual(after, before);
+      const committed = await replies();
+      assert.equal(committed.items.length, 1);
+      assert.equal(committed.items[0].replyTo, parentId);
+      assert.equal(committed.items[0].text, before.text);
+      assert.equal(publicPosts.length, count + 1);
       await panel.getByText("Reply publicly").click();
+      await panel.getByText("Posted publicly.", {exact:true}).waitFor();
+      assert.deepEqual(publicPosts.slice(count), [before,before]);
+      assert.deepEqual((await replies()).items, committed.items);
+      const newest = await graphPage(mf, {room, limit:1});
+      assert.deepEqual(newest.items.map(row => row.id), [committed.items[0].id]);
+      assert.equal(newest.next, committed.items[0].seq);
+      const previous = await graphPage(mf, {room, before:newest.next, limit:1});
+      assert.deepEqual(previous.items.map(row => row.id), [parentId]);
+      assert.equal(previous.next, null);
       await panel.locator("li p").filter({hasText:"See you there"}).waitFor();
       assert.equal(publicPosts.at(-1).room,room);
       assert.equal(publicPosts.at(-1).replyTo,parentId);
@@ -217,7 +351,164 @@ async function exercise(page, mf) {
       assert.equal(await panel.count(),0);
       console.log("Verified public and local",room);
     }
-    assert.equal(publicPosts.length,4);
+    assert.equal(publicPosts.length, 6);
+
+    // Oracle: inserting an opening deal never publishes the game, moves or
+    // room settings. Both social surfaces replay the same first roll.
+    const deal = social+"shutter-nine&seed=2718";
+    await page.goto(deal+"&room=weekly&extra=omit");
+    await page.click('#keys [data-key="x"]');
+    const roll = await page.textContent("#records");
+    const discussion = page.locator("[data-public-room]");
+    await discussion.locator("summary").click();
+    await discussion.locator("textarea").fill("Try this roll");
+    const insert = discussion.getByRole("button",{name:"Insert starting deal"});
+    await insert.click();
+    const text = "Try this roll\n"+deal;
+    await page.waitForFunction(expected =>
+      document.querySelector("[data-public-room]").shadowRoot.querySelector("textarea").value===expected,text);
+    assert.equal(publicPosts.length,6);
+    await discussion.locator("button[type=submit]").click();
+    await discussion.getByText("Posted publicly.").waitFor();
+    assert.equal(publicPosts.at(-1).room,"weekly");
+    assert.equal(publicPosts.at(-1).text,text);
+    for (const app of ["irc","phpbb"]) {
+      await page.goto(social+app+"&room=weekly");
+      const play = panel.getByRole("link",{name:"Play Shutter Nine · same deal"});
+      await play.waitFor();
+      assert.equal(await play.getAttribute("href"),deal);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.goto(deal);
+    await page.click('#keys [data-key="x"]');
+    assert.equal(await page.textContent("#records"),roll);
+    assert.equal(publicPosts.length,7);
+    console.log("Verified explicit public challenge and reproducible first roll");
+
+    // Oracle: another tab signs out while both a topic and a reply
+    // are unsent. Refresh must clear the visible and stashed drafts.
+    const draftTab = await page.context().newPage();
+    try {
+      await draftTab.goto(social+"phpbb");
+      const room = draftTab.locator("[data-public-room][data-primary]");
+      await room.locator("input").fill("Private draft title");
+      await room.locator("textarea").fill("Unfinished topic");
+      await room.getByText("Reply", {exact:true}).click();
+      await room.locator("textarea").fill("Unfinished reply");
+      await page.goto(home);
+      await page.bringToFront();
+      await signedIn(true);
+      await page.click("#account");
+      await signedIn(false);
+      await room.getByText("Refresh", {exact:true}).click();
+      await room.getByText("Sign in at Launchpad to post").waitFor();
+      await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
+      assert.equal(await room.locator("textarea").inputValue(), "");
+      assert.equal(await room.locator("input").inputValue(), "");
+      await page.bringToFront();
+      await page.click("#account");
+      await page.click("#login");
+      await signedIn(true);
+      await room.getByText("Refresh", {exact:true}).click();
+      await room.locator("input:visible").waitFor();
+      assert.equal(await room.locator("textarea").inputValue(), "");
+      assert.equal(await room.locator("input").inputValue(), "");
+      await room.getByText("Reply", {exact:true}).click();
+      assert.equal(await room.locator("textarea").inputValue(), "");
+      const records = await graphPage(mf, {room:"forum"});
+      assert.equal(records.items.length, 2);
+      console.log("Verified interrupted replies, exact paging and draft reset on account change");
+    } finally {
+      await draftTab.close();
+    }
+    // Oracle: an empty poll need not replace the existing message. The
+    // same card follows sign-out and sign-in, with no parked reply restored.
+    const chatTab = await page.context().newPage();
+    try {
+      chatTab.on("pageerror", err => errors.push(err.message));
+      await chatTab.clock.install();
+      await chatTab.goto(social+"irc&room=weekly");
+      const room = chatTab.locator("[data-public-room][data-primary]");
+      const reply = room.getByRole("button",{name:"Reply",exact:true});
+      const author = room.locator("li .stamp strong");
+      await reply.waitFor();
+      const original = await author.elementHandle();
+      assert.equal(await author.textContent(),"You");
+      await reply.click();
+      await room.locator("textarea").fill("Parked reply");
+      await room.getByText("Cancel reply").click();
+      const poll = async () => {
+        await chatTab.bringToFront();
+        await room.locator("ol").evaluate(list => {
+          list.getRootNode().activeElement?.blur();
+          list.scrollTop = 0;
+        });
+        const [response] = await Promise.all([
+          chatTab.waitForResponse(res => {
+            const url = new URL(res.url());
+            return url.pathname==="/try/graph/api" && url.searchParams.has("after");
+          }, {timeout:8000}),
+          chatTab.clock.fastForward(31000),
+        ]);
+        const update = await response.json();
+        assert.deepEqual(update.items,[]);
+        return update.viewer;
+      };
+      await page.bringToFront();
+      await page.click("#account");
+      await signedIn(false);
+      assert.equal(await poll(),null);
+      await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
+      assert.equal(await reply.count(),0);
+      assert.notEqual(await author.textContent(),"You");
+      assert.equal(await author.getAttribute("title"),actor.id);
+      await page.bringToFront();
+      await page.click("#account");
+      await page.click("#login");
+      await signedIn(true);
+      assert.equal(await poll(),actor.id);
+      await reply.click();
+      assert.ok(await original.evaluate(node => node.isConnected));
+      assert.equal(await author.textContent(),"You");
+      assert.equal(await room.locator("textarea").inputValue(),"");
+      assert.equal((await graphPage(mf,{room:"weekly"})).items.length,1);
+      console.log("Verified empty chat polls refresh authors, reply controls and parked drafts");
+    } finally {
+      await chatTab.close();
+    }
+    // Create a second resident credential last. Chromium's virtual
+    // authenticator automatically picks a credential, while the earlier
+    // chat checks need the original author on every returning sign-in.
+    // Oracle: two verified passkeys keep separate libraries and can be
+    // switched only after an explicit linking confirmation.
+    await page.goto(home+"?account=1");
+    await page.click("#link-id");
+    await page.click("#login");
+    await page.getByText("2 · Prove your other ID").waitFor();
+    await page.click("#register");
+    await page.locator("#confirm-link").waitFor();
+    assert.equal((await catalog()).actor.id,actor.id);
+    await page.click("#confirm-link");
+    await page.locator("#switch-1").waitFor();
+    assert.ok(await page.locator("#modal").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await Promise.all([page.waitForEvent("load"),page.click("#switch-1")]);
+    await signedIn(true);
+    const second=await catalog();
+    assert.notEqual(second.actor.id,actor.id);
+    assert.deepEqual(second.library,[]);
+    await page.click("#manage-ids");
+    await Promise.all([page.waitForEvent("load"),page.click("#switch-0")]);
+    await signedIn(true);
+    assert.deepEqual((await catalog()).library,restored.library);
+    await page.click("#manage-ids");
+    page.once("dialog",d=>d.accept());
+    await page.click("#unlink-1");
+    await page.locator("#unlink-1").waitFor({state:"detached"});
+    await page.locator("#link-id").waitFor();
+    assert.equal(await page.locator("#switch-1").count(),0);
+    await page.click("#close");
+    console.log("Verified passkey linking, separate libraries, switching and disconnect");
+
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
   } catch (error) {

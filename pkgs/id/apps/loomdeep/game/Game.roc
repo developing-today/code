@@ -16,6 +16,11 @@ Model : {
 
 Game := {}.{
     State : Model
+    # The realm host has its own clock and seat model, but exactly the
+    # same instruction interpreter, repair rules, stock and projects.
+    Hall : Colony
+    Shift : Work
+    rules = { start, assign, work, commit, install, valid, sane, pack, unpack, num, at, cap, crew, builder }
     program : {
         init : U64 -> Model,
         update : Model, U64, Str -> Model,

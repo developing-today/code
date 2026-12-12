@@ -356,10 +356,70 @@ desk_records = |model| match RocJson.encode(RocJson.Object([
 }
 
 snapshot : Model -> Str
-snapshot = |_model| ""
+snapshot = |model| match RocJson.encode(RocJson.Object([
+    { key: "format", value: RocJson.String("id.lending-desk.loans.v1") },
+    { key: "loans", value: RocJson.Array(List.map(model.loans, |loan| RocJson.Object([
+        { key: "equipment", value: RocJson.String(loan.equipment_code) },
+        { key: "borrower", value: RocJson.String(loan.borrower_code) },
+    ]))) },
+])) {
+    Ok(text) => text
+    Err(_) => ""
+}
 
+restore_rows : Model, List(RocJson) -> Try(List(Loan), [BadSnapshot])
+restore_rows = |initial, rows| {
+    if List.len(rows) > List.len(initial.equipment) {
+        Err(BadSnapshot)
+    } else {
+        List.fold(rows, Ok([]), |state, row| match state {
+            Err(_) => Err(BadSnapshot)
+            Ok(loans) => {
+                equipment_code = json_str_or(row, "equipment", "")
+                borrower_code = json_str_or(row, "borrower", "")
+                duplicate = List.any(loans, |loan| loan.equipment_code == equipment_code)
+                if duplicate or !equipment_exists(initial, equipment_code) or !borrower_exists(initial, borrower_code) {
+                    Err(BadSnapshot)
+                } else {
+                    Ok(List.append(loans, { equipment_code, borrower_code }))
+                }
+            }
+        })
+    }
+}
+
+restore_document : Model, Str -> Try(List(Loan), [BadSnapshot])
+restore_document = |initial, text| match RocJson.decode(text) {
+    Err(_) => Err(BadSnapshot)
+    Ok(doc) => {
+        if json_str_or(doc, "format", "") == "id.lending-desk.loans.v1" {
+            match RocJson.as_array(json_value_or(doc, "loans")) {
+                Ok(rows) => restore_rows(initial, rows)
+                Err(_) => Err(BadSnapshot)
+            }
+        } else {
+            Err(BadSnapshot)
+        }
+    }
+}
+
+## The trusted host owns saving the guest bytes. This is not an exported
+## public availability report, and does not claim durable host storage.
 restore : Str -> Model
-restore = |_text| init(0)
+restore = |text| {
+    initial = init(0)
+    rejected = { ..initial, ok: Bool.False, message: "ERR invalid lending snapshot; no loans restored" }
+    if text == "" {
+        initial
+    } else if List.len(Str.to_utf8(text)) > 2048 {
+        rejected
+    } else {
+        match restore_document(initial, text) {
+            Ok(loans) => { ..initial, loans, message: "Local sample loans restored." }
+            Err(_) => rejected
+        }
+    }
+}
 
 form_event : Str, Str, Str -> Str
 form_event = |action, equipment_code, borrower_code| match RocJson.encode(RocJson.Object([
@@ -454,4 +514,33 @@ expect {
     and !desk.csv_preview
     and !available(desk, "DRILL-01")
     and csv_cell("kit, \"large\"") == "\"kit, \"\"large\"\"\""
+}
+
+expect {
+    live = update_line(init(0), "checkout DRILL-01 BORROWER-ALICE")
+    framed = snapshot(live)
+    restored = restore(framed)
+    retried = update_line(restored, "checkout DRILL-01 BORROWER-ALICE")
+    returned = update_line(retried, "return DRILL-01 BORROWER-ALICE")
+    snapshot(restored) == framed
+    and restored.ok
+    and active_loan_count(restored, "DRILL-01") == 1
+    and active_loan_count(retried, "DRILL-01") == 1
+    and !retried.ok
+    and available(returned, "DRILL-01")
+    and available(restore(snapshot(returned)), "DRILL-01")
+    and !restored.preview
+    and !restored.csv_preview
+}
+
+expect {
+    duplicate = restore("{\"format\":\"id.lending-desk.loans.v1\",\"loans\":[{\"equipment\":\"DRILL-01\",\"borrower\":\"BORROWER-ALICE\"},{\"equipment\":\"DRILL-01\",\"borrower\":\"BORROWER-BOB\"}]}")
+    unknown = restore("{\"format\":\"id.lending-desk.loans.v1\",\"loans\":[{\"equipment\":\"LADDER-02\",\"borrower\":\"UNKNOWN\"}]}")
+    wrong_version = restore("{\"format\":\"id.lending-desk.loans.v2\",\"loans\":[]}")
+    !duplicate.ok
+    and !unknown.ok
+    and !wrong_version.ok
+    and available(duplicate, "DRILL-01")
+    and available(unknown, "LADDER-02")
+    and restore("").ok
 }
