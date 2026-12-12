@@ -25,7 +25,24 @@ Press **S** to scatter, **C** to regroup, **G** to glide or **M** to migrate. Th
 
 The optional `roc` feature shares the [Rust guest adapter](../roc-egui/src/guest.rs) with Study Cards and leaves its desktop widgets disabled. Each step calls the module once to update the model and reads one bounded `FLOCK1` view. Rust checks the expected tick and steering bounds before moving any entity. A trapped guest or invalid row stops the flight. The native window owns input, timing and presentation. The same Roc source owns the steering law on the terminal and web. A change of storage preserves the guest, with no serialization of individual birds through Wasm.
 
-Use `--plan` for repeatable offline measurements and `--wasm` for interactive steering. The guest clock runs independently of the playback length, so omit `--ticks` with Wasm. The window does not yet feed observed crowding back to Roc. See [the adaptive policy experiment](https://github.com/developing-today/code/issues/22779).
+Use `--plan` for repeatable offline measurements and `--wasm` for interactive steering. The guest clock runs independently of the playback length, so omit `--ticks` with Wasm.
+
+### React to the whole flock
+
+Press **F** with the current Wasm module to toggle feedback. The switch
+starts off. It appears only when the guest advertises `feedback: 1` in
+its records. Older guests and recorded plans keep their usual controls.
+
+Tick zero always uses the initial view. On subsequent logical steps,
+the host counts all birds, including those outside the display budget.
+Crowding increases separation and net drift steers the wind. An explicit
+preset takes priority for that tick. Feedback resumes on the next step,
+so turn it off if you want unassisted glide. Pausing holds the world still.
+**Right** advances one step while paused. Storage switches preserve the
+guest and toggle. **R** restarts with feedback off and clears pending input.
+
+The [headless comparison](../flock-roc/README.md#adaptive-flight) uses the
+same checked integer reduction and exercises the transfer boundary.
 
 ![The native flight at tick 140 with all 10,000 birds drawn and the parallel backend selected](evidence/roc-window.jpg)
 
