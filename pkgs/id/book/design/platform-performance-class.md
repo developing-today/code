@@ -133,7 +133,7 @@ Compare each interval only against its own budget. A run may meet the steady
 rate and still miss the startup budget. Missing startup or handoff evidence is
 unknown, not zero and not inferred from v1's signed throughput. If resuming
 changes the recorded state or drops a tick, report that separately from timing.
-The [matched flock experiment](../../examples/flock-lab/MATCHED.md) demonstrates
+The [matched flock experiment](https://github.com/developing-today/code/blob/d040abb1f513d181f2817bb1597f02a9795769b0/pkgs/id/examples/flock-lab/MATCHED.md) demonstrates
 an engine switch to first completed tick from a running source; it does not
 measure cold startup, actual display cadence, or a signed v1 performance bound.
 
