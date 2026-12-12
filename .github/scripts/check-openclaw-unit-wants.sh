@@ -129,12 +129,57 @@ fail() {
   exit 1
 }
 
-# The `systemd.user.services.<unit> = { ... }` block of one file, with
-# string literals stripped so braces inside them cannot skew the depth
-# count. The declaration line is known to exist (the caller greps for it).
+# live_text <file>: the file with Nix comments removed -- line
+# comments and block comments, string-aware so a `#` or `/*` inside a
+# double-quoted or indented string survives. Evidence in a comment
+# certifies nothing (#23970): a commented-out Requires, condition,
+# gate marker, host secrets import, or token declaration must not
+# satisfy this guard, and a commented-out unit block must not shadow
+# the real declaration below it. Newlines are preserved so line
+# structure (and the anchored host-block marker) is unchanged.
+live_text() {
+  awk '
+    BEGIN { state = 0 } # 0 normal, 1 double-quoted, 2 indented, 3 block comment
+    {
+      line = $0; out = ""; i = 1; n = length(line)
+      while (i <= n) {
+        c = substr(line, i, 1); c2 = substr(line, i, 2)
+        if (state == 3) {
+          if (c2 == "*/") { state = 0; i += 2 } else { i++ }
+          continue
+        }
+        if (state == 1) {
+          out = out c
+          if (c == "\\" && i < n) { out = out substr(line, i + 1, 1); i += 2; continue }
+          if (c == "\"") state = 0
+          i++; continue
+        }
+        if (state == 2) {
+          if (c2 == "\047\047") {
+            c3 = substr(line, i + 2, 1)
+            if (c3 == "$" || c3 == "\047") { out = out c2 c3; i += 3; continue }
+            out = out c2; state = 0; i += 2; continue
+          }
+          out = out c; i++; continue
+        }
+        if (c == "#") break
+        if (c2 == "/*") { state = 3; i += 2; continue }
+        if (c == "\"") { state = 1; out = out c; i++; continue }
+        if (c2 == "\047\047") { state = 2; out = out c2; i += 2; continue }
+        out = out c; i++
+      }
+      print out
+    }
+  ' "$1"
+}
+
+# The `systemd.user.services.<unit> = { ... }` block of one file, read
+# from its live (comment-stripped) text, with string literals stripped
+# so braces inside them cannot skew the depth count. The declaration
+# line is known to exist in live text (the caller checks for it).
 unit_block() {
   local file=$1 unit=$2
-  awk -v marker="systemd.user.services.${unit} = {" '
+  live_text "$file" | awk -v marker="systemd.user.services.${unit} = {" '
     {
       line = $0
       # drop double-quoted strings; these blocks have no escaped quotes
@@ -143,12 +188,14 @@ unit_block() {
       closes = gsub(/\}/, "}", line)
     }
     !started && index($0, marker) { started = 1 }
-    started {
+    started && !done {
       print
       depth += opens - closes
-      if (depth <= 0) exit
+      # Keep reading to EOF after the block closes: exiting early
+      # SIGPIPEs live_text under pipefail (exit 141, no verdict).
+      if (depth <= 0) done = 1
     }
-  ' "$file"
+  '
 }
 
 # The quoted entries of every `Wants = [ ... ];` list in the block on
@@ -195,10 +242,24 @@ wants_entries() {
         drift()
       }
       if (participates) {
+        # Entries this parser cannot fully read fail closed (#23970):
+        # string concatenation ("evil-proxy" + ".service") and
+        # interpolation ("${...}") hide the unit name from the
+        # literal-entry extraction below. `++` is list concatenation,
+        # handled by the state machine; a lone `+` is not.
+        struct = line; gsub(/\+\+/, "", struct)
+        if (struct ~ /\+/ || raw ~ /\$\{/) drift()
         while (match(raw, /"[^"]*"/)) {
           print substr(raw, RSTART + 1, RLENGTH - 2)
-          raw = substr(raw, RSTART + RLENGTH)
+          raw = substr(raw, 1, RSTART - 1) substr(raw, RSTART + RLENGTH)
         }
+        # Indented-string entries (''evil-proxy.service'') are valid
+        # Nix and were invisible to the double-quote extraction.
+        while (match(raw, /\047\047[^\047]*\047\047/)) {
+          print substr(raw, RSTART + 2, RLENGTH - 4)
+          raw = substr(raw, 1, RSTART - 1) substr(raw, RSTART + RLENGTH)
+        }
+        if (index(raw, "\047\047")) drift()
       }
     }
     END { if (state != 0) print "__WANTS_PARSE_DRIFT__" }
@@ -255,11 +316,22 @@ for consumer_entry in "${consumers[@]}"; do
 
   wants_seen=0
   for file in "${files[@]}"; do
+    # A dotted attribute-path assignment
+    # (systemd.user.services.<consumer>.Unit.Wants = [ ... ];) merges
+    # into the unit exactly like a declaration inside the block, but
+    # this parser only reads the block -- refuse it as parse drift
+    # rather than certify a Wants list it never saw (#23970).
+    if live_text "$file" | grep -E "systemd\.user\.services\.${consumer}\." >/dev/null; then
+      fail "systemd.user.services.${consumer} in ${file#"$repo_root"/} is also assigned by dotted attribute path outside its block — parse drift; declare Wants inside the block so this guard can read it."
+    fi
+    # A file that only mentions the unit in a comment declares
+    # nothing; it neither satisfies nor breaks the guard.
+    live_text "$file" | grep -F "systemd.user.services.${consumer} = {" >/dev/null || continue
     block="$(unit_block "$file" "$consumer")"
     [[ -n $block ]] ||
       fail "found systemd.user.services.${consumer} in ${file#"$repo_root"/} but could not read its block — parse drift."
 
-    mapfile -t wants < <(printf '%s\n' "$block" | wants_entries)
+    mapfile -t wants < <(wants_entries <<<"$block")
     for entry in "${wants[@]}"; do
       [[ $entry == __WANTS_PARSE_DRIFT__ ]] &&
         fail "systemd.user.services.${consumer} in ${file#"$repo_root"/} has a Wants expression this guard cannot fully parse (only literal lists and ++ list continuations are supported) — parse drift."
@@ -305,7 +377,7 @@ gateway_token_path="/run/secrets/${gateway_token_secret}"
 # Commented-out host blocks never match the anchored marker. Brace
 # depth counting mirrors unit_block (strings stripped first).
 host_blocks() {
-  awk '
+  live_text "$1" | awk '
     {
       line = $0
       gsub(/"[^"]*"/, "", line)
@@ -319,7 +391,9 @@ host_blocks() {
       depth = 0
     }
     inblock {
-      if (index($0, "openclaw-secrets.nix")) secrets = 1
+      # Live text only, and not inside a string literal: a commented
+      # or merely mentioned import provisions nothing (#23970).
+      if (line ~ /(^|[[:space:]])\.\/[A-Za-z0-9_.-]*openclaw-secrets\.nix([[:space:];]|$)/) secrets = 1
       depth += opens - closes
       if (depth <= 0) {
         print name, secrets
@@ -327,7 +401,7 @@ host_blocks() {
       }
     }
     END { if (inblock) print "__HOST_BLOCK_PARSE_DRIFT__" }
-  ' "$1"
+  '
 }
 
 mapfile -t host_lines < <(host_blocks "$hosts_nix")
@@ -354,7 +428,7 @@ done
 token_declared=0
 for secrets_file in "$repo_root"/nixos/hosts/*openclaw-secrets.nix; do
   [[ -f $secrets_file ]] || continue
-  if grep -qF "\"${gateway_token_secret}\"" "$secrets_file"; then
+  if live_text "$secrets_file" | grep -F "\"${gateway_token_secret}\"" >/dev/null; then
     token_declared=1
   fi
 done
@@ -364,8 +438,13 @@ done
 gateway_block="$(unit_block "$openclaw_nix" openclaw-gateway)"
 [[ -n $gateway_block ]] ||
   fail "found no readable openclaw-gateway block in ${openclaw_nix#"$repo_root"/} — parse drift."
+# Evidence lines that are comments certify nothing, including shell
+# comments inside the ExecStartPre script string (#23970): drop
+# comment lines from the (already Nix-comment-stripped) block before
+# every evidence grep below.
+gateway_live="$(awk '!/^[[:space:]]*#/' <<<"$gateway_block")"
 condition_present=0
-if grep -qF "ConditionPathExists = \"${gateway_token_path}\"" <<<"$gateway_block"; then
+if grep -qF "ConditionPathExists = \"${gateway_token_path}\"" <<<"$gateway_live"; then
   condition_present=1
 fi
 
@@ -381,7 +460,7 @@ fi
 
 # --- the #18289 embedding dependency ---------------------------------------
 # gateway_block was read for the secrets check above; reuse it.
-gateway_flat="$(printf '%s' "$gateway_block" | tr '\n' ' ')"
+gateway_flat="$(printf '%s' "$gateway_live" | tr '\n' ' ')"
 embedding_verdict=""
 if grep -Eq 'Requires[[:space:]]*=[[:space:]]*\[[^]]*"openclaw-embedding\.service"' <<<"$gateway_flat"; then
   embedding_verdict="gateway Requires openclaw-embedding.service"
@@ -389,7 +468,7 @@ else
   echo "::error::openclaw-gateway in home/openclaw/default.nix lost Requires on openclaw-embedding.service — the embedding server becomes a mere want again and the gateway can start healthy against its dead endpoint, silently losing vector recall (#18289). Restore the Requires, or deliberately change the design and this guard in the same change."
   failed=1
 fi
-if grep -qF 'openclaw-embedding-gate' <<<"$gateway_block"; then
+if grep -qF 'openclaw-embedding-gate' <<<"$gateway_live"; then
   embedding_verdict="${embedding_verdict:+$embedding_verdict; }ExecStartPre embedding gate present"
 else
   echo "::error::openclaw-gateway in home/openclaw/default.nix lost the ExecStartPre embedding gate (marker: openclaw-embedding-gate) — a condition-skipped embedding unit does not fail a requiring gateway by itself, so without the gate a cleared GGUF cache again degrades memory-lancedb silently (#18289). Restore the gate, or deliberately change the design and this guard in the same change."
