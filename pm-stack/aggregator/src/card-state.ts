@@ -19,6 +19,14 @@
  *   returns to its list with its full history intact. (The store's
  *   own supersede transition only reaches still-new actions; cancels
  *   of applied actions are a derivation concern, so they live here.)
+ * - Resurface (#24434): a dismissal judges the item as published when
+ *   it was made. When the renderer supplies the item's current
+ *   published state and the item was classified into its tier AFTER
+ *   the dismissal — the publisher escalated it again with a new
+ *   material fact — the dismissal no longer suppresses it: the card
+ *   resurfaces with the fact cited, exactly as the dismiss form's own
+ *   contract promises. An unchanged item (classified before the
+ *   dismissal) stays suppressed.
  * - Acknowledged: an effective acknowledge (pending or applied) marks
  *   the card quiet — seen, not resolved.
  * - Survey answers (#1451): answer actions merge per question, the
@@ -36,9 +44,24 @@ export type CardSuppression =
   | { kind: "dismissed"; action: DashAction }
   | { kind: "done"; action: DashAction };
 
+/** The current published state of the item a card renders, when the
+ *  renderer has it (a tier item's classification time and reason).
+ *  `cardState` reconciles a dismissal against it: see the resurface
+ *  rule in this module's header. */
+export interface PublishedItemState {
+  /** ISO: when the item was (last) classified into its tier. */
+  since?: string;
+  /** The item's current one-line reason — the material fact. */
+  reason?: string;
+}
+
 export interface CardState {
   /** The card leaves its main list while this is set. */
   suppressed: CardSuppression | null;
+  /** Set when a dismissal was lifted because the item was republished
+   *  with a new material fact after the dismissal (#24434): the
+   *  dismissal that no longer suppresses, and the fact that lifted it. */
+  resurfaced?: { action: DashAction; since: string; reason?: string };
   /** An effective acknowledge exists (pending or applied). */
   acked: boolean;
   /** Actions still waiting for their consumer (state "new"). */
@@ -84,7 +107,11 @@ export function effectiveActions(actions: DashAction[] | undefined): DashAction[
   return actions.filter((a) => a.state !== "superseded" && !cancelled.has(a.id));
 }
 
-export function cardState(actions: DashAction[] | undefined, now = Date.now()): CardState {
+export function cardState(
+  actions: DashAction[] | undefined,
+  now = Date.now(),
+  item?: PublishedItemState,
+): CardState {
   const eff = effectiveActions(actions);
   const suppressors: CardSuppression[] = [];
   const snooze = latestInFamily(eff, "snooze");
@@ -97,6 +124,25 @@ export function cardState(actions: DashAction[] | undefined, now = Date.now()): 
   const done = latestInFamily(eff, "done");
   if (done && done.state !== "rejected") suppressors.push({ kind: "done", action: done });
   suppressors.sort((a, b) => a.action.createdAt.localeCompare(b.action.createdAt));
+  // Resurface (#24434): only the EFFECTIVE suppression can lift, and
+  // only a dismissal lifts — a snooze still runs to its expiry and a
+  // mark-done is a resolution, not a judgement on the published fact.
+  // The item resurfaces when it was classified into its tier after
+  // the dismissal was recorded; an unparseable date on either side
+  // never lifts (the dismissal stands).
+  let resurfaced: CardState["resurfaced"];
+  const top = suppressors.at(-1);
+  if (top?.kind === "dismissed" && item?.since) {
+    const classifiedAt = Date.parse(item.since);
+    if (Number.isFinite(classifiedAt) && classifiedAt > Date.parse(top.action.createdAt)) {
+      suppressors.pop();
+      resurfaced = {
+        action: top.action,
+        since: item.since,
+        ...(item.reason ? { reason: item.reason } : {}),
+      };
+    }
+  }
 
   const ack = latestInFamily(eff, "ack");
   const answered = new Map<string, string | string[]>();
@@ -128,6 +174,7 @@ export function cardState(actions: DashAction[] | undefined, now = Date.now()): 
   }
   return {
     suppressed: suppressors.at(-1) ?? null,
+    ...(resurfaced ? { resurfaced } : {}),
     acked: ack !== undefined && ack.state !== "rejected",
     pending: eff.filter((a) => a.state === "new"),
     answered,
