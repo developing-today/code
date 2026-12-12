@@ -68,7 +68,11 @@ async fn frame(client: &mut WorldClient, kind: &str) -> Result<Value> {
         }
         // Presence updates and presentation frames may interleave. Never
         // skip an event while waiting for the next event or a fresh join.
-        ensure!(reply["type"] == "view", "expected {kind}, got {}", reply["type"]);
+        ensure!(
+            reply["type"] == "view",
+            "expected {kind}, got {}",
+            reply["type"]
+        );
     }
 }
 
@@ -91,7 +95,11 @@ async fn join(
 }
 
 async fn state(client: &WorldClient, invitation: &str) -> Result<(u64, Records)> {
-    client.fresh_session().await?.records_sequenced(invitation, None).await
+    client
+        .fresh_session()
+        .await?
+        .records_sequenced(invitation, None)
+        .await
 }
 
 async fn input(client: &mut WorldClient, command: &str) -> Result<()> {
@@ -100,11 +108,15 @@ async fn input(client: &mut WorldClient, command: &str) -> Result<()> {
     for byte in command.bytes() {
         write!(data, "{byte:02x}")?;
     }
-    client.send_json(&json!({"type":"input","data_hex":data})).await
+    client
+        .send_json(&json!({"type":"input","data_hex":data}))
+        .await
 }
 
 async fn event(client: &mut WorldClient) -> Result<WorldEvent> {
-    Ok(serde_json::from_value(frame(client, "event").await?["event"].take())?)
+    Ok(serde_json::from_value(
+        frame(client, "event").await?["event"].take(),
+    )?)
 }
 
 async fn turn(
@@ -122,7 +134,8 @@ async fn turn(
 }
 
 async fn duel(relay: Option<&RelayMap>) -> Result<Records> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/loomdeep/program/loomdeep.wasm");
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/loomdeep/program/loomdeep.wasm");
     let wasm = std::fs::read(path).context("build apps/loomdeep/program/build.sh first")?;
     let dir = tempfile::tempdir()?;
     let service = room(dir.path(), &wasm, false).await?;
@@ -207,11 +220,17 @@ async fn duel(relay: Option<&RelayMap>) -> Result<Records> {
 #[ignore = "requires the Roc-built Loomdeep module and local UDP and relay sockets"]
 async fn loomdeep_direct_and_relay_resume_the_same_turn() -> Result<()> {
     let limit = Duration::from_secs(60);
-    let direct = tokio::time::timeout(limit, duel(None)).await.context("direct timeout")??;
+    let direct = tokio::time::timeout(limit, duel(None))
+        .await
+        .context("direct timeout")??;
     println!("PASS direct loopback, two players, endpoint replacement and cold reopen");
     let (map, _url, _relay) = iroh::test_utils::run_relay_server().await?;
-    let relayed = tokio::time::timeout(limit, duel(Some(&map))).await.context("relay timeout")??;
+    let relayed = tokio::time::timeout(limit, duel(Some(&map)))
+        .await
+        .context("relay timeout")??;
     ensure!(direct == relayed);
-    println!("PASS local relay only, two players, endpoint replacement and cold reopen, records identical");
+    println!(
+        "PASS local relay only, two players, endpoint replacement and cold reopen, records identical"
+    );
     Ok(())
 }
