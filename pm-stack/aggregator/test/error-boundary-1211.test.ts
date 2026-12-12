@@ -149,6 +149,22 @@ describe("consistent not-found semantics over HTTP (#1211)", () => {
     expect(((await api.json()) as { error: string }).error).toBe("not found");
   });
 
+  test("/spaces, /timeline and /reports 200 pages render through the layout (#23550)", async () => {
+    for (const [path, marker] of [
+      ["/spaces", "Project spaces"],
+      ["/timeline", "Reports timeline"],
+      ["/reports", "Report conflict review"],
+    ] as const) {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`);
+      expect(res.status).toBe(200);
+      const pageHtml = await res.text();
+      expect(pageHtml).toContain(marker);
+      expect(pageHtml).toContain('<link rel="stylesheet" href="/assets/app.css">');
+      // Exactly one document: /reports must not nest its old standalone page.
+      expect(pageHtml.match(/<!doctype html>/gi)).toHaveLength(1);
+    }
+  });
+
   test("known pages still render, and the degraded attention banner still renders", async () => {
     for (const path of ["/", "/board", "/roadmap", "/quota", "/program", "/health"]) {
       const res = await fetch(`http://127.0.0.1:${port}${path}`);
