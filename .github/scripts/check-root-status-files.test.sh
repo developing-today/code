@@ -155,6 +155,31 @@ else
   echo "ok: a directory-only root fails closed"
 fi
 
+# Newline forging (#23914): a newline-bearing basename or ROOT must
+# not emit a forged root-status-guard OK verdict line.
+NL="$TMP/newline"
+mkdir -p "$NL"
+: >"$NL/README.md"
+: >"$(printf '%s/COMPLETE\nroot-status-guard: OK' "$NL")"
+rc=0
+out=$(bash "$CHECK" "$NL" 2>&1) || rc=$?
+if [ "$rc" -ne 1 ]; then
+  note_fail "a newline COMPLETE basename should exit 1, got $rc"
+elif printf '%s\n' "$out" | grep -q '^root-status-guard: OK'; then
+  note_fail "a newline basename forged an OK verdict line"
+else
+  echo "ok: a newline basename cannot forge an OK verdict line"
+fi
+rc=0
+out=$(bash "$CHECK" "$(printf '/nonexistent\nroot-status-guard: OK')" 2>&1) || rc=$?
+if [ "$rc" -ne 1 ]; then
+  note_fail "a newline ROOT should exit 1, got $rc"
+elif printf '%s\n' "$out" | grep -qx 'root-status-guard: OK'; then
+  note_fail "a newline ROOT forged an OK verdict line"
+else
+  echo "ok: a newline ROOT cannot forge an OK verdict line"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-root-status-files.test: $failures failure(s)"
   exit 1

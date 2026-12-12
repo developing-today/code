@@ -38,7 +38,15 @@ if [[ $# -eq 2 ]]; then
   minus_defaults=true
 fi
 
-here="$(cd "$(dirname "$0")" && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "$0")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "Error: cannot resolve script path: $0" >&2
+  exit 1
+fi
+here="$(cd "$(dirname "$script_path")" && pwd)"
 source_file="$here/../composition/variants.toml"
 if [[ ! -f $source_file || -L $source_file ]]; then
   echo "Error: profile source not found or not a regular file: $source_file" >&2

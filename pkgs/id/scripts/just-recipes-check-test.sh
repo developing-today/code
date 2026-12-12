@@ -134,4 +134,41 @@ printf '{"recipes":{},"aliases":{}}\n' >>"$FRESH"
 check_fail 'multiple JSON values in fresh dump'
 cp "$tmp/pristine.json" "$FRESH"
 check_pass
-echo 'just-recipes-check tests passed'
+# Regression (#23923): wrong-typed projected fields must fail closed
+# even when both sides carry identical garbage (the projection would
+# otherwise compare equal and certify), and on either side alone.
+printf '{"recipes":{"build":{"doc":123,"parameters":"nope","dependencies":{"x":1},"private":"yes"}},"aliases":{"b":{"target":42}}}' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'equal wrong-typed garbage on both sides'
+cp "$tmp/pristine.json" "$FRESH"
+check_fail 'wrong-typed garbage committed side'
+cp "$tmp/pristine.json" just-recipes.json
+printf '{"recipes":{"run":{"doc":"run","parameters":[],"dependencies":[{"recipe":7}],"private":false}},"aliases":{}}' >"$FRESH"
+check_fail 'wrong-typed dependency recipe fresh side'
+printf '{"recipes":{"run":{}},"aliases":{}}' >just-recipes.json
+cp just-recipes.json "$FRESH"
+check_fail 'recipe missing projected fields on both sides'
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+# Regression (#23921): invoked through a symlink in a decoy tree, the
+# check must certify the script's own tree, not the symlink's.
+cp "$tmp/pristine.json" just-recipes.json
+cp "$tmp/pristine.json" "$FRESH"
+mkdir -p "$tmp/elsewhere/scripts"
+ln -sf "$script" "$tmp/elsewhere/scripts/just-recipes-check.sh"
+jq '.recipes.run.doc = "decoy"' just-recipes.json >"$tmp/elsewhere/just-recipes.json"
+if ! bash "$tmp/elsewhere/scripts/just-recipes-check.sh" >"$tmp/output" 2>&1; then
+  cat "$tmp/output"
+  echo "unexpected failure: symlinked invocation, in-sync own tree, decoy symlink tree" >&2
+  exit 1
+fi
+jq '.recipes.run.doc = "drifted"' just-recipes.json >"$tmp/drift.json"
+mv "$tmp/drift.json" just-recipes.json
+cp "$tmp/pristine.json" "$tmp/elsewhere/just-recipes.json"
+if bash "$tmp/elsewhere/scripts/just-recipes-check.sh" >"$tmp/output" 2>&1; then
+  echo "unexpected success: symlinked invocation certified decoy over drifted own tree" >&2
+  exit 1
+fi
+cp "$tmp/pristine.json" just-recipes.json
+check_pass
+echo 'just-recipes-check tests passed' 

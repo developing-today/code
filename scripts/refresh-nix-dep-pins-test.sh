@@ -38,4 +38,16 @@ expect_status 2 'duplicate --base mixed forms' --list --base=a --base b
 expect_status 2 'duplicate --repo' --list --repo "$tmp/repo" --repo="$tmp/repo"
 expect_status 2 'duplicate --only' --list --only pkgs/grok-cli --only=pkgs/grok-cli
 expect_status 0 'single scalar options' --list --base a --head b
+# Symlink anchor (#23949): invoking a symlinked copy with no --repo
+# must find the gate in the script's own repo, not the decoy tree.
+mkdir -p "$tmp/decoy/scripts"
+ln -s "$script" "$tmp/decoy/scripts/refresh-nix-dep-pins.sh"
+status=0
+bash "$tmp/decoy/scripts/refresh-nix-dep-pins.sh" --list >"$tmp/out" 2>&1 || status=$?
+if [[ $status -ne 0 ]] || ! grep -q 'pkgs/grok-cli' "$tmp/out"; then
+  cat "$tmp/out"
+  echo "symlinked invocation must use the script repo (exit $status)" >&2
+  exit 1
+fi
+echo 'ok - symlinked invocation uses the script repo, not the decoy tree'
 echo 'refresh-nix-dep-pins tests passed'

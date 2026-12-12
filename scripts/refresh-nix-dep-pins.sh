@@ -116,7 +116,15 @@ pkgs/id|flake.nix|flake-lock|
 EOF
 }
 
-default_repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Resolve symlinks before anchoring (#23949): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would use the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "::error::refresh-nix-dep-pins: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+default_repo="$(cd "$(dirname "$script_path")/.." && pwd)"
 base="origin/main"
 head="HEAD"
 repo="$default_repo"

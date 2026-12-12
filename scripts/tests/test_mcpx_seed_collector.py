@@ -233,6 +233,21 @@ class SeedCollectorTest(unittest.TestCase):
         self._run_refused(SEED_COLLECTOR_RETENTION_DAYS="-5")
         self._run_refused(SEED_COLLECTOR_STORE="")
         self._run_refused(SEED_COLLECTOR_BRANCH="")
+        # #23952: branch/store/repository are git/gh operands, not
+        # free text: a colon branch is a push refspec, main is the
+        # default branch, a traversing/absolute store stages outside
+        # the seed store, and a misshapen repository steers gh api.
+        self._run_refused(SEED_COLLECTOR_BRANCH="bot:refs/heads/main")
+        self._run_refused(SEED_COLLECTOR_BRANCH="main")
+        self._run_refused(SEED_COLLECTOR_BRANCH="--force")
+        self._run_refused(SEED_COLLECTOR_BRANCH="bot seeds")
+        self._run_refused(SEED_COLLECTOR_STORE="../outside")
+        self._run_refused(SEED_COLLECTOR_STORE="/tmp/outside")
+        self._run_refused(SEED_COLLECTOR_STORE="pkgs/../outside")
+        self._run_refused(GITHUB_REPOSITORY="fake/repo/extra")
+        self._run_refused(GITHUB_REPOSITORY="../repo")
+        self._run_refused(SEED_COLLECTOR_MAX_PAGES="99999999999999999999")
+        self._run_refused(SEED_COLLECTOR_RETENTION_DAYS="99999")
 
     def test_misshapen_seed_date_is_skipped_not_stored(self):
         # #23853: like a non-UUIDv7 seed id, a misshapen date must be
@@ -246,6 +261,25 @@ class SeedCollectorTest(unittest.TestCase):
                               timeout=300)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("is not YYYY-MM-DD; skipping", proc.stdout)
+        store = self.work / "pkgs" / "mcpx" / "testdata" / "seeds" / "v1"
+        stored = [p.name for p in store.rglob("*.json")]
+        self.assertNotIn(f"{SEED_NEWEST}.json", stored)
+        self.assertIn(f"{SEED_MIDDLE}.json", stored)
+
+
+    def test_impossible_seed_date_is_skipped_not_stored(self):
+        # #23952: 2026-02-30 matches the YYYY-MM-DD shape but is not
+        # a real calendar date; storing it breaks the seedstore guard
+        # for the whole batch.
+        bad = self.data / "seeds" / "1001.json"
+        rec = json.loads(bad.read_text())
+        rec["date"] = "2026-02-30"
+        bad.write_text(json.dumps(rec))
+        proc = subprocess.run(["bash", str(SCRIPT)], cwd=self.work,
+                              env=self.env, capture_output=True, text=True,
+                              timeout=300)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("is not a real calendar date; skipping", proc.stdout)
         store = self.work / "pkgs" / "mcpx" / "testdata" / "seeds" / "v1"
         stored = [p.name for p in store.rglob("*.json")]
         self.assertNotIn(f"{SEED_NEWEST}.json", stored)

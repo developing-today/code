@@ -450,5 +450,82 @@ class PullInCycleTests(unittest.TestCase):
         )
 
 
+class BoundaryTests23950(unittest.TestCase):
+    """#23950: --now validation, unreadable/corrupt inputs, vacuous
+    inventory on the write side (twin of check_issues #23925)."""
+
+    def _argv(self, td, inventory_text=INVENTORY, now=NOW1):
+        import json as _json
+
+        td = Path(td)
+        inventory = td / "inv.yaml"
+        inventory.write_text(inventory_text)
+        fixture_path = td / "fixture.json"
+        fixture_path.write_text(
+            _json.dumps({"dezren39/hatch-personal": [], "someone/upstream": []})
+        )
+        mirrors_path = td / "mirrors.json"
+        mirrors_path.write_text("[]")
+        return [
+            "--inventory", str(inventory),
+            "--state-dir", str(td / "state"),
+            "--fixture", str(fixture_path),
+            "--fixture-mirrors", str(mirrors_path),
+            "--now", now,
+        ]
+
+    def test_garbage_future_and_forged_now_exit_2_without_writes(self):
+        import tempfile
+
+        for bad in ("garbage", "2999-01-01T00:00:00Z", "2999-99-99\nFORGED",
+                    "2026-11-01 00:00:00", ""):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(pull_in.main(self._argv(td, now=bad)), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_inputs_exit_2_not_traceback(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            for idx in (1, 5, 7):  # inventory, fixture, fixture-mirrors
+                argv = self._argv(td)
+                argv[idx] = str(Path(td) / "missing")
+                self.assertEqual(pull_in.main(argv), 2, argv[idx])
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_corrupt_state_and_mirrors_exit_2(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td)
+            state = Path(td) / "state"
+            state.mkdir()
+            (state / "state.json").write_text("not json")
+            self.assertEqual(pull_in.main(argv), 2)
+            (state / "state.json").write_text("{}")
+            Path(argv[7]).write_text('[{"no_number": true}]')
+            self.assertEqual(pull_in.main(argv), 2)
+            Path(argv[7]).write_text('{"not": "a list"}')
+            self.assertEqual(pull_in.main(argv), 2)
+
+    def test_empty_inventory_refuses_vacuous_pull_in(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td, inventory_text="")
+            self.assertEqual(pull_in.main(argv), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_state_dir_is_a_file_exit_2(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td)
+            blocker = Path(td) / "blocker"
+            blocker.write_text("x")
+            argv[3] = str(blocker)
+            self.assertEqual(pull_in.main(argv), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

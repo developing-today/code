@@ -51,12 +51,25 @@ mkdir -p "$out"
 valid_token() { [[ $1 =~ ^[A-Za-z0-9._@:~+/=-]+$ ]]; }
 
 # extract_one <prefix> <file>: print the value iff exactly one line
-# carries the prefix; fail otherwise (duplicates forge keys).
+# carries the prefix; fail otherwise (duplicates forge keys). The
+# prefix is literal, never a regex: interpolating it into grep/sed
+# patterns let a `.` in the prefix match e.g. `addrX=` lines and
+# undermine the exactly-one guard (#23985).
 extract_one() {
-  local count
-  count=$(grep -c "^$1" "$2" || true)
-  [[ $count == 1 ]] || return 1
-  sed -n "s/^$1//p" "$2"
+  awk -v prefix="$1" '
+    index($0, prefix) == 1 { count++; value = substr($0, length(prefix) + 1) }
+    END { if (count != 1) exit 1; print value }
+  ' "$2"
+}
+
+# require_regular <path> <label>: refuse a pre-planted FIFO/device/
+# symlink where a plain file is truncated, grepped, or read — opening
+# a FIFO blocks forever instead of failing closed (#23985).
+require_regular() {
+  if [[ -L $1 ]] || { [[ -e $1 ]] && [[ ! -f $1 ]]; }; then
+    echo "id-android-tap-demo: $2 is not a regular file: $1" >&2
+    exit 2
+  fi
 }
 
 build_apk() {
@@ -104,6 +117,7 @@ start_host() {
   cd "$idroot"
   # A failed start must not leave a previous run's host.env for a
   # later drive step to pick up.
+  require_regular "$host_log" "host.log"
   rm -f "$host_env"
   : >"$host_log"
   cargo build --locked --release -p id-android-remote --example live_host
@@ -158,9 +172,20 @@ for node in root.iter("node"):
     hint = node.get("hint") or ""
     hit = {"desc": desc == needle or (needle and needle in hint), "text": needle in text, "exact": text.casefold() == needle.casefold()}[kind]
     if hit:
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds") or ""))
-        print(x1, y1, x2, y2, (node.get("text") or "").replace("\n", "\\n"))
-        sys.exit(0)
+        # Strict bounds (#23938): findall(r"\d+") dropped minus signs
+        # (negative bounds silently flipped), tracebacked on !=4 ints,
+        # and let huge coordinates wrap bash tap arithmetic. A matching
+        # node with malformed/out-of-range bounds is skipped, never
+        # tapped at a guessed point.
+        m = re.fullmatch(
+            r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]",
+            (node.get("bounds") or "").strip(),
+        )
+        if m:
+            x1, y1, x2, y2 = map(int, m.groups())
+            if 0 <= x1 < x2 <= 100000 and 0 <= y1 < y2 <= 100000:
+                print(x1, y1, x2, y2, (node.get("text") or "").replace("\n", "\\n"))
+                sys.exit(0)
 sys.exit(1)
 ' "$1" "$2" "$out/ui-dump.raw" "$out/ui-dump.xml"
 }
@@ -228,6 +253,7 @@ probe() {
 }
 
 drive() {
+  require_regular "$host_env" "host.env"
   [[ -f $host_env && -s $host_env ]] || {
     echo "id-android-tap-demo: run start-host first" >&2
     exit 2
@@ -305,7 +331,20 @@ for node in ET.parse(sys.argv[1]).getroot().iter("node"):
   # One monospace cell is about 0.6 em; the surface text is 16 sp.
   local density cw
   density=$(adb shell wm density | sed -n 's/.*density: *\([0-9]*\).*/\1/p' | tail -1)
-  cw=$((16 * ${density:-420} * 6 / 1600))
+  # Bound the density before arithmetic (#23938): an unbounded digit
+  # string wraps bash arithmetic negative/small, and 0 makes cw=0 so
+  # every probe lands on one cell and reports changed=no vacuously.
+  if [[ -z $density ]]; then
+    density=420
+  elif ! [[ $density =~ ^[0-9]{1,4}$ ]] || ((10#$density < 72 || 10#$density > 2000)); then
+    echo "id-android-tap-demo: implausible display density: $density" >&2
+    exit 1
+  fi
+  cw=$((16 * density * 6 / 1600))
+  ((cw > 0)) || {
+    echo "id-android-tap-demo: computed cell width is not positive (density $density)" >&2
+    exit 1
+  }
   probe "long press on cell 1 (800 ms)" swipe $((x1 + cw + cw / 2)) "$cy" $((x1 + cw + cw / 2)) "$cy" 800
   probe "slow drag from cell 2 to cell 3 (600 ms)" swipe $((x1 + 2 * cw + cw / 2)) "$cy" $((x1 + 3 * cw + cw / 2)) "$cy" 600
   probe "quick drag from cell 5 to cell 6 (80 ms)" swipe $((x1 + 5 * cw + cw / 2)) "$cy" $((x1 + 6 * cw + cw / 2)) "$cy" 80

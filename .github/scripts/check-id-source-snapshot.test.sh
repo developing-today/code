@@ -116,4 +116,19 @@ expect_fail "FIFO tracked file" "tracked file is not a regular file: $ROOT/pkgs/
 rm "$ROOT/pkgs/id/a.txt"
 printf 'alpha\n' >"$ROOT/pkgs/id/a.txt"
 
+# Self-verification refuses (#23946): the checkout tree (or a symlink
+# to it) as the "flake source dir" would certify the checkout against
+# its own snapshot and prove nothing about the build copy.
+printf 'alpha\n' >"$ROOT/pkgs/id/a.txt"
+printf 'beta\n' >"$ROOT/pkgs/id/sub/b.txt"
+run_check snapshot "$ROOT" "$TMP/self.manifest"
+expect_pass "snapshot before self-verify refusal"
+run_check verify "$ROOT" "$TMP/self.manifest" "$ROOT/pkgs/id"
+expect_fail "verify against the checkout tree itself" "checkout tree itself"
+ln -sfn "$ROOT/pkgs/id" "$TMP/link-id"
+run_check verify "$ROOT" "$TMP/self.manifest" "$TMP/link-id"
+expect_fail "verify against a symlink to the checkout tree" "checkout tree itself"
+run_check verify "$ROOT" "$TMP/self.manifest" "$TMP/source"
+expect_pass "verify against a real separate copy still passes"
+
 echo "check-id-source-snapshot.test: all contract tests passed"

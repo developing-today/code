@@ -125,4 +125,17 @@ RC=0; ID_FLAKE_CHECKS_FILE='' bash "$GUARD" "$TMP/control.txt" >"$TMP/out" 2>&1 
 grep -q "ID_FLAKE_CHECKS_FILE '' is not a regular file" "$TMP/out"
 echo "pass: empty ID_FLAKE_CHECKS_FILE refused with exit 2"
 
+# 10. Symlink anchor (#23948): invoking a symlinked copy with no
+# list-file must read the script tree's id-pr-checks.txt, not the
+# decoy tree's (which lists only alpha and would fail as unlisted).
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$GUARD" "$TMP/real/.github/scripts/check-id-pr-checks.sh"
+printf 'alpha\nbeta\ngamma\n' >"$TMP/real/.github/scripts/id-pr-checks.txt"
+printf 'alpha\n' >"$TMP/decoy/.github/scripts/id-pr-checks.txt"
+ln -s "$TMP/real/.github/scripts/check-id-pr-checks.sh" "$TMP/decoy/.github/scripts/check-id-pr-checks.sh"
+RC=0; ID_FLAKE_CHECKS_FILE="$FIXTURE" bash "$TMP/decoy/.github/scripts/check-id-pr-checks.sh" >"$TMP/out" 2>&1 || RC=$?
+[ "$RC" -eq 0 ] || { echo "FAIL: symlinked invocation should check the script tree, exit $RC" >&2; cat "$TMP/out" >&2; exit 1; }
+grep -q "3 checks" "$TMP/out"
+echo "pass: symlinked invocation checks the script tree, not the decoy tree"
+
 echo "check-id-pr-checks.test.sh: all contract tests passed"

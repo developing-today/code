@@ -67,13 +67,25 @@ def _require_regular_file(path: Path, name: str) -> None:
 def tracked_manifest_paths(repo_root: Path) -> list[Path]:
     """Return tracked immediate-child app manifests in stable path order."""
     repo_root = _path(repo_root, "repository root")
-    result = subprocess.run(
-        ["git", "-C", str(repo_root), "ls-files", "-z", "--", "pkgs/id/apps"],
-        check=False,
-        capture_output=True,
-    )
+    # Boundary (#23965): ambient GIT_* variables (GIT_DIR,
+    # GIT_WORK_TREE, GIT_INDEX_FILE, GIT_CONFIG_*, ...) must not
+    # redirect ls-files to another repository or inject config;
+    # the roster must certify exactly repo_root's tracked tree.
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("GIT_")}
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-files", "-z", "--", "pkgs/id/apps"],
+            check=False,
+            capture_output=True,
+            env=env,
+        )
+    except OSError as exc:
+        raise RosterError(f"git ls-files failed: {exc}") from exc
     if result.returncode != 0:
-        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        detail = " ".join(
+            result.stderr.decode("utf-8", errors="replace").split()
+        )
         raise RosterError(f"git ls-files failed: {detail}")
 
     paths = []
@@ -109,6 +121,13 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
     for manifest_path in sorted(manifest_paths, key=lambda path: path.as_posix()):
         folder = manifest_path.parent
         resolved_folder = folder.resolve()
+        # Boundary (#23915): the roster mirrors immediate-child
+        # app.toml discovery; a nested or differently named manifest
+        # is not a packaged app declaration.
+        if manifest_path.name != "app.toml" or resolved_folder.parent != root:
+            raise RosterError(
+                f"{manifest_path}: manifest is not an immediate-child app.toml under {apps_root}"
+            )
         if not resolved_folder.is_relative_to(root):
             raise RosterError(f"{manifest_path}: app folder resolves outside {apps_root}")
         if not manifest_path.resolve().is_relative_to(root):
@@ -144,6 +163,8 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
         seen[app_id] = manifest_path
 
         program = manifest.get("program")
+        if program is not None and not isinstance(program, dict):
+            raise RosterError(f"{manifest_path}: program must be a table")
         if isinstance(program, dict) and "source" in program:
             source = program["source"]
             if (
@@ -162,6 +183,8 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
             source = "not declared"
 
         platforms = manifest.get("platforms")
+        if platforms is not None and not isinstance(platforms, dict):
+            raise RosterError(f"{manifest_path}: platforms must be a table")
         supported = platforms.get("supported", []) if isinstance(platforms, dict) else []
         if (
             not isinstance(supported, list)
@@ -173,10 +196,14 @@ def scan_manifests(manifest_paths: list[Path], apps_root: Path) -> tuple[list[di
             )
 
         interfaces = manifest.get("interfaces", {})
-        if not isinstance(interfaces, dict) or not all(
-            isinstance(spec, dict) for spec in interfaces.values()
+        if (
+            not isinstance(interfaces, dict)
+            or not all(isinstance(spec, dict) for spec in interfaces.values())
+            or not all(HOST.fullmatch(name) for name in interfaces)
         ):
-            raise RosterError(f"{manifest_path}: expected a table per interface")
+            raise RosterError(
+                f"{manifest_path}: expected a table per interface, named as a host-style token"
+            )
 
         rows.append(
             {
@@ -287,6 +314,8 @@ def find_apps(rows, revision: str, hosts: list[str], interfaces: list[str]) -> d
     _revision(revision)
     required_hosts = set(_str_list(hosts, "hosts"))
     required_interfaces = set(_str_list(interfaces, "interfaces"))
+    if not all(HOST.fullmatch(name) for name in required_hosts | required_interfaces):
+        raise RosterError("expected host/interface filters to be host-style tokens")
     matches = [
         {"id": row["id"], "hosts": row["hosts"], "interfaces": row["interfaces"]}
         for row in rows
@@ -383,19 +412,35 @@ def main(argv: list[str] | None = None) -> int:
         if args.check:
             load_receipts(RECEIPTS_PATH)
         rendered = render_roster(rows, revision)
+        # Boundary (#23965): roster read/write must fail closed
+        # inside RosterError handling -- a FIFO roster blocks
+        # write_text forever, and unreadable/invalid-UTF-8/directory
+        # rosters must return 1, not traceback outside the try.
+        try:
+            display = ROSTER_PATH.relative_to(REPO_ROOT)
+        except ValueError:
+            display = ROSTER_PATH
+        if args.write:
+            if ROSTER_PATH.exists() or ROSTER_PATH.is_symlink():
+                _require_regular_file(ROSTER_PATH, "roster")
+            try:
+                ROSTER_PATH.write_text(rendered, encoding="utf-8")
+            except OSError as exc:
+                raise RosterError(f"{ROSTER_PATH}: cannot write roster: {exc}") from exc
+            print(f"wrote {display}: {len(rows)} manifests at {revision[:12]}")
+            return 0
+        if not ROSTER_PATH.exists() and not ROSTER_PATH.is_symlink():
+            print(f"app roster is missing: {display}", file=sys.stderr)
+            return 1
+        _require_regular_file(ROSTER_PATH, "roster")
+        try:
+            actual = ROSTER_PATH.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise RosterError(f"{ROSTER_PATH}: cannot read roster: {exc}") from exc
     except RosterError as exc:
         print(f"app roster: {exc}", file=sys.stderr)
         return 1
 
-    if args.write:
-        ROSTER_PATH.write_text(rendered, encoding="utf-8")
-        print(f"wrote {ROSTER_PATH.relative_to(REPO_ROOT)}: {len(rows)} manifests at {revision[:12]}")
-        return 0
-
-    if not ROSTER_PATH.is_file():
-        print(f"app roster is missing: {ROSTER_PATH.relative_to(REPO_ROOT)}", file=sys.stderr)
-        return 1
-    actual = ROSTER_PATH.read_text(encoding="utf-8")
     if actual != rendered:
         print("app roster is stale:\n" + diff_rosters(rendered, actual), file=sys.stderr)
         return 1

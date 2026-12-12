@@ -72,7 +72,15 @@ if [[ -n ${GRADLE_VERSION:-} && ! $GRADLE_VERSION =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$
   exit 2
 fi
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "id-shell-release: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 idroot="$root/pkgs/id"
 
 # Supported (app, platform) pairs and what gates them. A pair is added

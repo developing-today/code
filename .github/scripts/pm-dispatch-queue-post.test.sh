@@ -170,6 +170,13 @@ expect_malformed "http PM_DISPATCH_URL rejected" PM_DISPATCH_URL='http://example
 expect_malformed "padded PM_DISPATCH_URL rejected" PM_DISPATCH_URL=' https://example.invalid/v1 '
 expect_malformed "hostless PM_DISPATCH_URL rejected" PM_DISPATCH_URL='https:///v1'
 
+# Payload bounds (#23934): nesting depth and node count are capped
+# explicitly, exit 2 with no curl call, not left to parser recursion.
+expect_malformed "over-deep PAYLOAD nesting rejected" \
+  PAYLOAD="$(python3 -c 'print("{\"a\":" * 200 + "1" + "}" * 200, end="")')"
+expect_malformed "over-node-count PAYLOAD rejected" \
+  PAYLOAD="$(python3 -c 'import json; print(json.dumps({"a": [0] * 20000}), end="")')"
+
 grep -Fq 'INPUT_DEDUPE_KEY: ${{ inputs.dedupe_key }}' "$ACTION_YML" || fail "action does not wire the dedupe_key input"
 grep -Fq "jq --arg dedupe_key \"\$INPUT_DEDUPE_KEY\" '. + {dedupe_key: \$dedupe_key}'" "$ACTION_YML" || fail "action does not include the dedupe_key in its POST payload"
 grep -Fq 'dedupe_key: main-broken-run-${{ steps.identify.outputs.run_id }}-dispatch-append' "$WATCHER_YML" || fail "watcher append call does not supply the per-run dedupe_key (#9546)"

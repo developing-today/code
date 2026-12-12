@@ -67,6 +67,15 @@ printf '{ "baseURL": "http://localhost.:18744/v1" }\n' >"$TMP/.opencode/opencode
 expect_fail "a literal localhost. proxy port fails (trailing-dot FQDN)"
 printf '{ "baseURL": "http://127.000.0.1:18744/v1" }\n' >"$TMP/.opencode/opencode.jsonc"
 expect_fail "a literal 127.000.0.1 proxy port fails (zero-padded octet)"
+# #23980: equivalent loopback spellings a URL parser normalizes to the
+# same literal must fail too.
+for host in '0x7f000001:18744' '2130706433:18744' '0x7f.0.0.1:18744' \
+  '0177.0.0.1:18744' '127.1:18744' '127.0.0.1.:18744' \
+  '[0:0:0:0:0:0:0:1]:18744' '[0::1]:18744' '[::ffff:127.0.0.1]:18744' \
+  '127.0.0.1:018744'; do
+  printf '{ "baseURL": "http://%s/v1" }\n' "$host" >"$TMP/.opencode/opencode.jsonc"
+  expect_fail "a literal $host proxy port fails (equivalent spelling)"
+done
 printf '{ "baseURL": "http://127.0.0.1:187440/v1" }\n' >"$TMP/.opencode/opencode.jsonc"
 expect_pass "a longer port starting with a guarded one is not a match"
 printf '{ "baseURL": "http://localhost.example.com:18744/v1" }\n' >"$TMP/.opencode/opencode.jsonc"
@@ -75,6 +84,17 @@ printf '{ "provider": {} }\n' >"$TMP/.opencode/opencode.jsonc"
 
 rm "$TMP/home/common/default.nix"
 expect_fail "a missing home/common/default.nix fails"
+
+# Symlink anchor (#23967): invoking a symlinked copy must guard the
+# script's own tree ($TMP, restored clean), not the decoy tree.
+printf '{ }\n' >"$TMP/home/common/default.nix"
+mkdir -p "$TMP/decoy/.github/scripts"
+ln -s "$CHECK" "$TMP/decoy/.github/scripts/check-proxy-port-fallbacks.sh"
+if bash "$TMP/decoy/.github/scripts/check-proxy-port-fallbacks.sh" >/dev/null 2>&1; then
+  echo "ok: symlinked invocation guards the script tree, not the decoy tree"
+else
+  note_fail "symlinked invocation should guard the script tree"
+fi
 
 if [ "$failures" -ne 0 ]; then
   echo "check-proxy-port-fallbacks.test: $failures failure(s)"

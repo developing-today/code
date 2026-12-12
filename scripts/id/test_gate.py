@@ -72,6 +72,43 @@ class BatchCommandTests(unittest.TestCase):
         self.assertIn("cargo check --workspace", command)
         self.assertNotIn("cargo test", command)
 
+    def test_shell_metacharacter_crate_names_are_refused(self) -> None:
+        # Oracle (#23937): crate names reach a shell string, so anything
+        # outside the cargo package-name charset is refused, never run.
+        for evil in (
+            "id-core; echo pwned #",
+            "id-core && echo pwned",
+            "$(echo pwned)",
+            "`echo pwned`",
+            "id core",
+            " id-core",
+            "id-core ",
+            "id-core\n",
+            "",
+            "id/core",
+            "id.core",
+        ):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})
+
+    def test_flag_shaped_and_non_string_crate_names_are_refused(self) -> None:
+        for evil in ("--all", "-p", "--manifest-path=/tmp/x", 42, None, ["id-core"]):
+            with self.subTest(crate=evil):
+                with self.assertRaises(ValueError):
+                    gate.batch_command([101], {101: [evil]})  # type: ignore[list-item]
+
+    def test_bare_string_affected_value_is_refused(self) -> None:
+        # A bare string would iterate per-character into -p i -p d ...
+        with self.assertRaises(ValueError):
+            gate.batch_command([101], {101: "id-core"})  # type: ignore[dict-item]
+
+    def test_batch_command_validates_prs(self) -> None:
+        for prs in ([], [0], [-1], [101, 101], [True]):
+            with self.subTest(prs=prs):
+                with self.assertRaises(ValueError):
+                    gate.batch_command(prs, {})  # type: ignore[arg-type]
+
 
 class BisectTests(unittest.TestCase):
     def culprits(self, batch: list[int], red: set[int]) -> list[int]:
@@ -257,6 +294,43 @@ class RunBatchTests(unittest.TestCase):
             # A landed batch names its green count; it is not a probe.
             self.assertEqual(record["probe"], False)
             self.assertEqual(record["consecutive_green"], 1)
+
+    def test_selector_runs_from_trusted_repo_not_candidate(self) -> None:
+        # Oracle (#23983): the affected-crates selector is operator
+        # code, never candidate code — its path must be under the
+        # repo (trusted) tree, run isolated, with the repo as cwd,
+        # even though selection happens after candidate assembly.
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+
+            def git(args: list[str], **kwargs: object) -> str:
+                if args[:1] == ["diff"]:
+                    return "pkgs/id/crates/id-core/src/lib.rs"
+                return ""
+
+            def gh(args: list[str], **kwargs: object) -> str:
+                return '{"headRefOid":"deadbeef"}' if args[:2] == ["pr", "view"] else ""
+
+            with mock.patch.object(
+                gate.subprocess, "run", return_value=mock.Mock(stdout="id-core\n")
+            ) as run:
+                result = gate.run_batch(
+                    [1],
+                    1,
+                    log_path=Path(tmp) / "gate.jsonl",
+                    repo=repo,
+                    git=git,
+                    shell=lambda command, **kwargs: 0,
+                    gh=gh,
+                )
+            self.assertEqual(result, "green")
+            (argv,), kwargs = run.call_args
+            self.assertEqual(argv[1], "-I")
+            self.assertEqual(
+                Path(argv[2]), repo / "scripts/id/affected-crates.py"
+            )
+            self.assertEqual(kwargs["cwd"], repo)
 
     def test_red_batch_bisects_merges_green_and_logs_all_runs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

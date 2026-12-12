@@ -66,7 +66,8 @@ CLIENT="$ROOT/pkgs/fleet/crates/fleet-queue/src/client.rs"
 # required field or code reference that survives only inside a
 # comment or a fenced code block is gone for every reader the guard
 # protects. md_stripped removes HTML comments and fenced code
-# blocks (backtick and tilde fences); code_has strips Rust // line
+# blocks (backtick and tilde fences) and indented code blocks
+# (4-space/tab, #23933); code_has strips Rust // line
 # comments and nested /* */ block comments anywhere on the line,
 # while respecting string literals (a /* inside a string, e.g. the
 # user/* glob in client/support.rs, must not swallow the file),
@@ -89,6 +90,10 @@ md_stripped() { # md_stripped <file>
     }
     {
       line = $0
+      # Indented code block (#23933): a 4-space/tab-indented line is
+      # quoted example text, not live procedure/template content, so
+      # a field or requirement surviving only there must not certify.
+      if (!infence && line ~ /^(    |\t)/) next
       if (infence) {
         f = fence_of(line)
         if (f != "" && substr(f, 1, 1) == fence_ch && substr(f, 2) + 0 >= fence_len \

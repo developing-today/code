@@ -294,4 +294,13 @@ fi
 grep -q "non-regular production source file" "$TMP/fifo.out"
 echo "pass: symlinked/FIFO production sources fail closed"
 
+# Symlink anchor (#23967): invoking a symlinked copy with no ROOT must
+# scan the script's own tree, not the decoy tree (no pkgs/ there).
+mkdir -p "$TMP/real/.github/scripts" "$TMP/decoy/.github/scripts"
+cp "$SCRIPT" "$TMP/real/.github/scripts/check-production-line-limit.sh"
+gen "$TMP/real/pkgs/demo/src/lib.rs" 3
+ln -s "$TMP/real/.github/scripts/check-production-line-limit.sh" "$TMP/decoy/.github/scripts/check-production-line-limit.sh"
+bash "$TMP/decoy/.github/scripts/check-production-line-limit.sh" >/dev/null
+echo "pass: symlinked invocation scans the script tree, not the decoy tree"
+
 echo "check-production-line-limit.test.sh: all contract tests passed"

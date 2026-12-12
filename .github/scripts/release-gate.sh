@@ -289,7 +289,7 @@ set -euo pipefail
 endpoint="${2:-}"
 case "$endpoint" in
   */branches/main)
-    printf '{"commit":{"sha":"%s"}}\n' "${RELEASE_GATE_FAKE_MAIN_SHA:-success-sha}"
+    printf '{"commit":{"sha":"%s"}}\n' "${RELEASE_GATE_FAKE_MAIN_SHA:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
     ;;
   */actions/workflows\?per_page=100)
     cat <<'JSON'
@@ -301,20 +301,20 @@ JSON
     id="${id%%/*}"
     case "${GH_FIXTURE:-success}:$id" in
       failed:1)
-        printf '{"workflow_runs":[{"head_sha":"success-sha","conclusion":"failure","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1"}]}\n' ;;
+        printf '{"workflow_runs":[{"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","conclusion":"failure","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1"}]}\n' ;;
       pending:1)
-        printf '{"workflow_runs":[{"head_sha":"success-sha","conclusion":null,"status":"in_progress","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1"}]}\n' ;;
+        printf '{"workflow_runs":[{"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","conclusion":null,"status":"in_progress","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1"}]}\n' ;;
       missing:1)
         printf '{"workflow_runs":[]}\n' ;;
       fallback:3)
-        printf '{"workflow_runs":[{"head_sha":"older-sha","conclusion":"success","status":"completed","created_at":"2026-11-01T00:00:00Z","html_url":"https://example.invalid/run/2"}]}\n' ;;
+        printf '{"workflow_runs":[{"head_sha":"cccccccccccccccccccccccccccccccccccccccc","conclusion":"success","status":"completed","created_at":"2026-11-01T00:00:00Z","html_url":"https://example.invalid/run/2"}]}\n' ;;
       fallback-red:3)
-        printf '{"workflow_runs":[{"head_sha":"older-sha","conclusion":"success","status":"completed","created_at":"2026-11-01T00:00:00Z","html_url":"https://example.invalid/run/2a"},{"head_sha":"older-sha-2","conclusion":"failure","status":"completed","created_at":"2026-11-01T12:00:00Z","html_url":"https://example.invalid/run/2b"}]}\n' ;;
+        printf '{"workflow_runs":[{"head_sha":"cccccccccccccccccccccccccccccccccccccccc","conclusion":"success","status":"completed","created_at":"2026-11-01T00:00:00Z","html_url":"https://example.invalid/run/2a"},{"head_sha":"dddddddddddddddddddddddddddddddddddddddd","conclusion":"failure","status":"completed","created_at":"2026-11-01T12:00:00Z","html_url":"https://example.invalid/run/2b"}]}\n' ;;
       nonpush:1)
-        printf '{"workflow_runs":[{"head_sha":"%s","conclusion":"success","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1a"}]}\n' "${RELEASE_GATE_FAKE_ANCESTOR_SHA:-missing-sha}" ;;
+        printf '{"workflow_runs":[{"head_sha":"%s","conclusion":"success","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1a"}]}\n' "${RELEASE_GATE_FAKE_ANCESTOR_SHA:-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee}" ;;
       nonpush-red:1)
-        printf '{"workflow_runs":[{"head_sha":"%s","conclusion":"failure","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1b"}]}\n' "${RELEASE_GATE_FAKE_ANCESTOR_SHA:-missing-sha}" ;;
-      *) printf '{"workflow_runs":[{"head_sha":"%s","conclusion":"success","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/%s"}]}\n' "${RELEASE_GATE_FAKE_MAIN_SHA:-success-sha}" "$id" ;;
+        printf '{"workflow_runs":[{"head_sha":"%s","conclusion":"failure","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/1b"}]}\n' "${RELEASE_GATE_FAKE_ANCESTOR_SHA:-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee}" ;;
+      *) printf '{"workflow_runs":[{"head_sha":"%s","conclusion":"success","status":"completed","created_at":"2026-11-02T00:00:00Z","html_url":"https://example.invalid/run/%s"}]}\n' "${RELEASE_GATE_FAKE_MAIN_SHA:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" "$id" ;;
     esac
     exit 0
     ;;
@@ -324,7 +324,7 @@ FAKE_GH
   chmod +x "$tmp/bin/gh"
 
   run_gate_case() {
-    local fixture="$1" expected="$2" sha="${3:-success-sha}" got=0
+    local fixture="$1" expected="$2" sha="${3:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" got=0
     GH_FIXTURE="$fixture" GH_TOKEN=test GH_REPO=owner/repo GITHUB_EVENT_NAME=push \
       PATH="$tmp/bin:$PATH" bash "$0" "$sha" >"$tmp/output" 2>&1 || got=$?
     if [ "$got" = "$expected" ]; then
@@ -345,7 +345,36 @@ FAKE_GH
   # run on an unrelated SHA now refuses the release.
   run_gate_case fallback 1
   run_gate_case fallback-red 1
-  run_gate_case success 1 stale-sha
+  run_gate_case success 1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+  # Malformed env/arguments fail closed with exit 2 before any API
+  # call (#23932): padded token, path/query injection via GH_REPO
+  # or MAIN_BRANCH, and non-hex/short release SHAs.
+  run_gate_bad_env() {
+    local desc="$1" sha="$2" got=0
+    shift 2
+    env GH_FIXTURE=success GH_TOKEN=test GH_REPO=owner/repo \
+      GITHUB_EVENT_NAME=push PATH="$tmp/bin:$PATH" "$@" \
+      bash "$0" "$sha" >"$tmp/output" 2>&1 || got=$?
+    if [ "$got" = 2 ]; then
+      echo "ok: malformed input rejected: $desc"
+    else
+      echo "NOT OK: malformed input [$desc] exit (expected 2, got $got)"
+      cat "$tmp/output"
+      failures=$((failures + 1))
+    fi
+  }
+  HEX_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  run_gate_bad_env "whitespace GH_TOKEN" "$HEX_SHA" GH_TOKEN='   '
+  run_gate_bad_env "padded GH_TOKEN" "$HEX_SHA" GH_TOKEN=' test '
+  run_gate_bad_env "GH_REPO path traversal" "$HEX_SHA" GH_REPO='owner/repo/../x'
+  run_gate_bad_env "GH_REPO missing repo" "$HEX_SHA" GH_REPO='owner'
+  run_gate_bad_env "GH_REPO query injection" "$HEX_SHA" GH_REPO='owner/repo?x=1'
+  run_gate_bad_env "MAIN_BRANCH query injection" "$HEX_SHA" MAIN_BRANCH='main&per_page=1'
+  run_gate_bad_env "MAIN_BRANCH with space" "$HEX_SHA" MAIN_BRANCH='main branch'
+  run_gate_bad_env "MAIN_BRANCH traversal" "$HEX_SHA" MAIN_BRANCH='../main'
+  run_gate_bad_env "non-hex release SHA" 'success-sha'
+  run_gate_bad_env "short release SHA" 'abc123'
 
   # Ancestor logic against a real tiny git history: a run at the
   # release SHA or at a parent commit is at-or-before; a run at a
@@ -508,6 +537,27 @@ command -v gh >/dev/null 2>&1 || die "the gh CLI is required"
 command -v jq >/dev/null 2>&1 || die "the jq CLI is required"
 [ -n "${GH_TOKEN:-}" ] || die 'GH_TOKEN is required (in CI: ${{ github.token }})'
 
+# Fail closed on malformed env/arguments before any API call
+# (#23932): GH_REPO and MAIN_BRANCH are interpolated into the API
+# URL path and query string, so whitespace, "..", "?", "#", or "&"
+# in them would redirect the gate or inject query parameters; a
+# padded/whitespace GH_TOKEN is not a credential; and a non-hex
+# release SHA is not a commit this gate can judge. Never echo the
+# token value.
+if [[ ! $GH_TOKEN =~ ^[!-~]+$ ]]; then
+  die "GH_TOKEN is malformed (contains whitespace/control characters)"
+fi
+if [[ ! $GH_REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
+  || [[ $GH_REPO == .* ]] || [[ $GH_REPO == */.* ]] \
+  || [[ $GH_REPO == *..* ]]; then
+  die "GH_REPO must be exactly owner/repo with safe name characters, got: $GH_REPO"
+fi
+if [[ ! $MAIN_BRANCH =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] \
+  || [[ $MAIN_BRANCH == *..* ]] || [[ $MAIN_BRANCH == *//* ]] \
+  || [[ $MAIN_BRANCH == */ ]] || [[ $MAIN_BRANCH == *. ]]; then
+  die "MAIN_BRANCH is not a safe branch name, got: $MAIN_BRANCH"
+fi
+
 if [ -z "$SHA" ]; then
   if [ -n "${GITHUB_SHA:-}" ]; then
     SHA="$GITHUB_SHA"
@@ -515,6 +565,11 @@ if [ -z "$SHA" ]; then
     SHA="$(git rev-parse HEAD 2>/dev/null)" || die "no SHA given and HEAD is unreadable"
   fi
 fi
+
+if [[ ! $SHA =~ ^[0-9a-fA-F]{40}$ && ! $SHA =~ ^[0-9a-fA-F]{64}$ ]]; then
+  die "release SHA must be a 40- or 64-character hex commit SHA, got: $SHA"
+fi
+SHA="$(printf '%s' "$SHA" | tr 'A-F' 'a-f')"
 
 refuse() {
   verdict_fail "$*"
@@ -531,6 +586,9 @@ echo "release-gate: checking $SHA in $GH_REPO (main-gate: ${#WATCHED_WORKFLOWS[@
 
 main_head="$(gh api "repos/$GH_REPO/branches/$MAIN_BRANCH" | jq -r '.commit.sha')" ||
   die "could not read the current $MAIN_BRANCH head"
+if [[ ! $main_head =~ ^[0-9a-fA-F]{40}$ && ! $main_head =~ ^[0-9a-fA-F]{64}$ ]]; then
+  die "could not read a hex $MAIN_BRANCH head from the API (got: $main_head)"
+fi
 echo "release-gate: $MAIN_BRANCH head is $main_head"
 
 if ! verdict_for_event "${GITHUB_EVENT_NAME:-push}" "$SHA" "$main_head"; then
