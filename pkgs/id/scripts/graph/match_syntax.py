@@ -82,7 +82,10 @@ class _Reader:
                 self.error("expected an identifier")
             name = token.group()
             self.pos = token.end()
-        if not name.strip() or len(name.encode()) > 128:
+        # Exact spelling (#23666): internal spaces are supported, but
+        # padded/control spellings are lookalike keys, never identifiers.
+        if name != name.strip() or not name.isprintable() \
+                or len(name.encode()) > 128:
             self.error("expected a nonblank identifier of at most 128 bytes")
         return name
 
