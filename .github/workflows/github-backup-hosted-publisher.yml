@@ -97,11 +97,18 @@ jobs:
           python3 infra/github-backup/bin/plain_mirror_all.py --root "$HOSTED_BACKUP_ROOT"
 
       - name: Install rclone for R2 bundles
+        id: install-rclone
+        # Run this independent backup toolchain after a prior mirror failure,
+        # but not after cancellation or when setup never created its root.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
 
       - name: Upload verified R2 bundles
+        # This upload is independent of the plain-mirror publish, but depends
+        # on both the reconstructed source root and a successful rclone install.
+        if: ${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' }}
         env:
           HOSTED_BACKUP_ROOT: ${{ steps.root.outputs.path }}
           RCLONE_CONFIG_R2BAK_TYPE: s3

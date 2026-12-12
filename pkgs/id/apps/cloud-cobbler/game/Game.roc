@@ -148,22 +148,20 @@ view = |model| {
     frame = Screen.boxed(Screen.new(42, 10), 0, 0, 42, 10, "cloud-cobbler")
     line = Str.join_with(List.map([0, 1, 2, 3, 4, 5], |x| tile(model, x)), " ")
     board = Screen.put_text(frame, 2, 2, line, plain)
-    stitch_text = if model.stitch_active {
-        "stitch expires at tick ${model.stitch_expires_at.to_str()}"
+    # Keep each line inside the frame, including double-digit ticks.
+    stitch_text = if model.phase == "complete" {
+        "Reached the perch!"
+    } else if model.phase == "fallen" {
+        "Fell through the gap. Reset to retry."
+    } else if model.stitch_active {
+        "Bridge expires at tick ${model.stitch_expires_at.to_str()}"
     } else {
-        "gap needs a loose stitch"
+        "Stitch a bridge across the gap (~)."
     }
     status = "Tick ${model.tick.to_str()} - ${model.phase}"
-    controls = "stitch / east / wait / reset"
-    Screen.render_json(
-        Screen.put_text(
-            Screen.put_text(Screen.put_text(board, 2, 4, status, plain), 2, 5, stitch_text, plain),
-            2,
-            7,
-            controls,
-            plain,
-        ),
-    )
+    with_status = Screen.put_text(board, 2, 4, status, plain)
+    with_hint = Screen.put_text(with_status, 2, 5, stitch_text, plain)
+    Screen.render_json(Screen.put_text(with_hint, 2, 7, "stitch   east   wait   reset", plain))
 }
 
 tile : Model, U64 -> Str

@@ -43,6 +43,13 @@ app's local input and records stay local. Switch rooms with `?room=your-room`.
 For example, add `&room=books` to the chat link. Room names use 1–48 lower-case
 ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
 
+Choose **Topics** for original forum posts and **All posts** for recent activity.
+**View replies** opens a post with its direct children. Follow a reply to open
+a nested conversation. **Post link** opens a shareable room and post URL.
+Drafts stay in memory in the current tab, separated by reply target. Closing
+or reloading the page discards them. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+also accepts a search term such as `&q=cloud`.
+
 The player uses the app ID by default and the platform examples use their
 profile ID. Explicit peer, iroh, DNS, server or graph targets disable the
 hosted fallback. These need their own transport in the native host. The
@@ -53,14 +60,20 @@ For native use see the [portable client](../id/scripts/graph/README.md).
 
 Discover the endpoint at [/.well-known/id-graph](https://id-launchpad.developing-today.workers.dev/.well-known/id-graph).
 Use GET on `/try/graph/api`. Omit credentials on cross-origin reads.
-List results contain `items`, a descending `next` cursor and an optional
-signed-in `viewer`. Pass the cursor as `before` with the same query. The
+List results contain `items`, a `next` cursor and an optional signed-in
+`viewer`. By default pass the cursor as `before` for older entries. For
+`after` queries, pass it as `after` to continue in ascending order.
+Keep the same room and filters while paging. A null cursor ends the page
+sequence. Room items expose `hasReplies` without retrieving the replies. The
 default page has 25 items, up to 50 with `limit`. IDs include the entire
 `content/raw-blake3-256.` prefix and 64 lowercase hex digits.
 
 | Query                                            | Result                                                                                   |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
 | `?room=chat`, `?room=forum`, `?room=connections` | Public posts or collection cards with publisher ID and time                              |
+| `?room=forum&topics=1`                           | Top-level posts only                                                                      |
+| `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`              |
+| `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                         |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
 | `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |

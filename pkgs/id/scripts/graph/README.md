@@ -62,6 +62,9 @@ From this directory, a stdio, SSH or other host can request one JSON page when t
 ```sh
 python3 public_graph.py room chat
 python3 public_graph.py room forum --before 100
+python3 public_graph.py room forum --topics
+python3 public_graph.py room forum --thread "$topic_id"
+python3 public_graph.py room chat --after 100
 python3 public_graph.py get "$object_id"
 python3 public_graph.py blob "$object_id" message.txt
 python3 public_graph.py room connections
@@ -69,6 +72,8 @@ python3 public_graph.py pack "$pin" refs.idpack
 python3 public_graph.py pack "$pin" full.idpack --full
 python3 graph.py --store public-copy --inline 0 unpack full.idpack
 ```
+
+For a discussion, take a top-level post's `id` as `topic_id`. The thread page contains the original message in `parent` and direct replies in `items`. Follow a reply's own ID to see the next level. Use `--after` with the largest `seq` already received for the same view to read newer posts in ascending order. Use the same filters and the page's non-null `next` as `--after` to continue forward. A cursor excludes the item it names.
 
 Use a file descriptor's `id` for `blob`, including when a message omits inline text. A collection card's `id` is its pack pin. Check that pin through a trusted channel before relying on the contents. Both pack modes verify the canonical reference digest. Full downloads also verify every payload. The reader refuses to replace files and limits each response to 16 MiB. Discovery cards, actor names, times and room membership are server claims. Render all returned text as data.
 
@@ -108,7 +113,7 @@ Values are JSON strings up to 4096 UTF-8 bytes, booleans or integers from −900
 
 ## Indexed MATCH queries
 
-`match` reads a single relationship pattern using syntax shared with [GQL](https://www.iso.org/standard/76120.html) and [Cypher](https://neo4j.com/docs/cypher-manual/current/clauses/match/). ID implements the limited profile below. It does not claim full dialect compatibility. Use SPARQL for joins and longer paths.
+`match` reads one to six connected relationship patterns using syntax shared with [GQL](https://www.iso.org/standard/76120.html) and [Cypher](https://neo4j.com/docs/cypher-manual/current/clauses/match/). ID implements the limited profile below. It does not claim full dialect compatibility. Use SPARQL for longer paths and joins over RDF predicates. This command operates on a local collection.
 
 ```sh
 python3 graph.py --store laptop match \
@@ -128,11 +133,31 @@ python3 graph.py --store laptop query 'SELECT ?edge ?claim ?score WHERE {
 | `(a)-[e]-(b)` | Either orientation of any link |
 | `(a)~[e]~(b)` | Either orientation of shared undirected links only |
 
-For either-orientation queries both ordered bindings appear, except that self-loops appear once. Bind one endpoint by ID for a neighborhood. The optional `:relation` is case-sensitive. Three distinct variable names are required. Backticks quote identifiers such as `copy-of`. Filters are typed equality comparisons joined with AND. A multi-valued field matches if any value matches. RETURN yields JSON rows with `variable.field` keys. A bare variable returns its ID. Absent fields produce null, a single property produces its scalar and multiple values produce a sorted array. Structural names always win. To request a custom property named id, write ``e.`prop:id` `` with the field enclosed in backticks. The prefix can also escape keys beginning with `prop:`.
+For either-orientation queries both ordered bindings appear, except that self-loops appear once. Bind one endpoint by ID for a neighborhood. The optional `:relation` is case-sensitive. Each hop requires three distinct variable names. Backticks quote identifiers such as `copy-of`. Filters are typed equality comparisons joined with AND. A multi-valued field matches if any value matches. RETURN yields JSON rows with `variable.field` keys. A bare variable returns its ID. Absent fields produce null, a single property produces its scalar and multiple values produce a sorted array. Structural names always win. To request a custom property named id, write ``e.`prop:id` `` with the field enclosed in backticks. The prefix can also escape keys beginning with `prop:`.
 
-The default row limit is 100. LIMIT accepts 1 through 1000 and ordering is unspecified. Queries allow 16 KiB of UTF-8, 16 filters, 32 result fields, 100,000 descriptor visits, 64 MiB of visited descriptors and 8 MiB of projected fields. No evaluation, writes, procedure calls or remote queries are supported.
+### Follow paths and search for evidence
 
-SQLite with JSON functions is required. The first open indexes existing descriptors. Indexes on both endpoints plus relation, relation alone, subject plus property key and file hash trade disk space and write cost for faster lookups. ID-based patterns avoid materializing the whole collection. An unanchored filter on a custom value can still visit all candidate links. The RDF view is generated separately. Run `python3 benchmark_patterns.py` through Fleet for a reproducible warm comparison with identical results on 2,000 files and 10,000 links.
+Chain hops at a shared endpoint or use a comma to join on an earlier variable. The first query returns to the original file via a different link. The second uses the citation itself as the source of a `supports` link, then searches the confidence assertions on the target.
+
+```sh
+python3 graph.py --store laptop match \
+  'MATCH (a)-[e:cites]->(b)~[r:related]~(a) RETURN a.label,b.label,e.id,r.id'
+pattern='MATCH (a)-[e:cites]->(b), (e)-[s:supports]->(r) RETURN a.label,e.id,r.relation,r.confidence'
+python3 graph.py --store laptop match "$pattern" --search 95 --seed r --via-property confidence
+python3 graph.py --store laptop match "$pattern" --search 95 --seed r --via-property confidence --explain
+```
+
+Give every relationship a fresh variable. A vertex can recur, but a path cannot use the same link ID twice, even in reverse. Parallel facts and different paths can produce identical rows. Return link IDs to distinguish them. Independent patterns without a shared variable are rejected.
+
+`--search TEXT` binds ranked IDs to the first node by default. Use `--seed VARIABLE` to start at any endpoint or link. With `--via-property KEY`, only that exact key's assertions enter ranking. Each text contains the key, a space and the JSON value. The query binds the subject of each matching assertion. For exact numeric comparisons use `WHERE r.confidence=95`. The search text `95` can also match `195`.
+
+Rows follow search rank, with unspecified order within a hit. Each ranked row carries `@search` with the original hit ID, lexical and vector ranks, score, variable and bound ID. Multiple matching assertions can support the same path. No hits produce an empty result. Search evidence stays out of the stored graph. See [Names and search](#names-and-search) for Atlas and vector options.
+
+`--explain` shows the join order, bound variables and SQLite access plans without invoking search or following links. The planner prefers a known link ID, then known endpoints, then an exact relation. It can start at the last hop and work backwards. Property search scans the existing subject-first property index. General search still reads the collection before traversal.
+
+The default row limit is 100. LIMIT accepts 1 through 1000 across all hits. Without search, ordering is unspecified. Queries allow 16 KiB of UTF-8, 16 filters and 32 result fields. Traversal shares a budget of 100,000 SQL lookups including misses, 100,000 descriptor visits, 64 MiB of visited descriptors and 8 MiB of output across all paths and hits. Exceeding a budget fails the query without emitting partial rows. No evaluation, writes, procedure calls or remote queries are supported.
+
+SQLite with JSON functions is required. The first open indexes existing descriptors. Indexes on both endpoints plus relation, relation alone, subject plus property key and file hash trade disk space and write cost for faster lookups. ID-based patterns avoid materializing the whole collection. An unanchored filter on a custom value can still visit all candidate links. The RDF view is generated separately. Run `python3 benchmark_patterns.py` through Fleet for a reproducible warm comparison with identical results on 2,000 files and 10,000 links. The benchmark also checks 125 three-hop paths against the known input graph.
 
 RDF predicates under `prop:` (`urn:id:property:`) use percent-encoded keys. Each subject also has `id:property` links to the assertion IDs. Each symmetric fact projects both directions with a single `id:undirected true` link descriptor. A direct RDF triple can collapse multiple facts. Query their IDs for provenance. Property keys and values are searchable under the assertion ID. Join that ID back to its subject to combine Atlas results with graph traversal.
 
@@ -195,7 +220,7 @@ Each owner has an independent, ordered list. Only an absent exact name falls thr
 
 `search TEXT` uses local keyword matching. Add `--atlas-binary /path/to/atlas-search` to run the existing [Atlas Notes provider](../../apps/atlas-notes/provider.py) over a temporary index of this collection. Search indexes verified UTF-8 text, JSON (the original text field for Atlas Notes exports), annotation notes or relations, and labels for other objects. Equal text shares one transient session and expands back to every matching ID. Atlas Notes returns up to ten text hits.
 
-Both search and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without adding derived facts to the collection.
+`search`, `match --search TEXT` and `query --search TEXT` accept `--vectors FILE` for local cosine ranking with precomputed embeddings. Supply a trusted JSON object with `model` (one model and revision), `query_sha256` (lowercase SHA-256 of exact UTF-8 query), `query` (numeric vector), and `documents` (map from lowercase SHA-256 of exact UTF-8 text to vectors from the same model). No embedding service runs automatically. Text hashes are join keys, never raw ID replacements. Reciprocal rank fusion sums 1/(60 + rank) across available lexical and positive cosine matches. The best 100 text groups expand to all their IDs. Temporary `id:score`, `id:lexicalRank` and `id:vectorRank` allow graph filters and joins without adding derived facts to the collection.
 
 ## Generate vectors locally with Atlas
 

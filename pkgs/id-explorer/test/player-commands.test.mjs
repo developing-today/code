@@ -5,7 +5,7 @@ import { commandPad, commands } from "../player/commands.mjs";
 const decode = (...args) => commands(...args).map(raw=>JSON.parse(raw));
 
 test("oracle: all pad buttons deliver commands, raw guest JSON and unrelated games pass through", () => {
-  for (const id of ["chip8","cells","burrow","colony","orbit"]) {
+  for (const id of ["chip8","cells","cloud-cobbler","burrow","colony","orbit"]) {
     const {keys,hint} = commandPad(id);
     assert.ok(hint);
     assert.equal(new Set(keys.map(([key])=>key)).size,keys.length);
@@ -25,6 +25,14 @@ test("oracle: Cells uses the native text commands, including Space and Enter", (
   for (const key of [" ","Enter","step","S"]) assert.deepEqual(commands("cells",key),["step"]);
   assert.deepEqual(commands("cells","c"),["clear"]);
   assert.deepEqual(commands("cells","R"),["reset"]);
+});
+
+test("oracle: Cloud Cobbler maps one gesture to one native text command", () => {
+  for (const [command,keys] of [
+    ["stitch",["s"," "]], ["east",["MoveEast","ArrowRight","D"]], ["wait",["W"]], ["reset",["R"]],
+  ]) {
+    for (const key of [command,...keys]) assert.deepEqual(commands("cloud-cobbler",key),[command]);
+  }
 });
 
 test("oracle: adjacent material needs a tool, an empty square needs a walk", () => {
