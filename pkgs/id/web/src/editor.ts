@@ -343,7 +343,9 @@ export const richSchema = new Schema({
         group: "inline",
         atom: true,
         selectable: true,
-        attrs: { html: { default: "" } },
+        // Known-empty HTML mark sets must survive Node.toJSON omitting marks.
+        // Actual marks remain native so Rich-mode mark edits are authoritative.
+        attrs: { html: { default: "" }, markdownMarksKnown: { default: false } },
         parseDOM: [
           {
             tag: "span[data-html-inline]",
