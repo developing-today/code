@@ -28,7 +28,7 @@ SEED_MIDDLE = "019c8000-0000-7000-8000-000000000002"
 SEED_OLDEST = "019b0000-0000-7000-8000-000000000003"
 SEED_PREEXISTING = "019a0000-0000-7000-8000-000000000099"
 
-GH_STUB = """#!/usr/bin/env bash
+GH_STUB = r"""#!/usr/bin/env bash
 # Minimal gh stub for the seed-collector test. Data lives in $STUB_DATA:
 #   pages/<n>.json   mapped run objects (one JSON array per API page)
 #   seeds/<run-id>.json  seed.json contents for runs that have artifacts
@@ -38,7 +38,7 @@ case "$cmd" in
   api)
     url="$1"
     if [[ "$url" == *"/actions/workflows/mcpx.yml/runs"* ]]; then
-      page="$(grep -o 'page=[0-9]*' <<<"$url" | cut -d= -f2)"
+      page="$(sed -n 's/.*[?&]page=\([0-9]*\).*/\\1/p' <<<"$url")"
       f="$STUB_DATA/pages/$page.json"
       [ -f "$f" ] && jq -c '.[]' "$f" || true
     elif [[ "$url" == *"/pulls" ]]; then
