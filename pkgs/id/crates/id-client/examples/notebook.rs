@@ -1,5 +1,6 @@
 //! One continuously open field note. Pass --interactive to type the edit
 //! and choose the final text after seeing both competing revisions.
+//! Add --restart-offline to reopen the saved one-note journal before syncing.
 //! Journal references cross Iroh. Content blobs use separate per-replica
 //! directories and a verified local copy in this single-process fixture.
 
@@ -53,13 +54,10 @@ struct Notebook {
 }
 
 impl Notebook {
-    fn open(root: &Path) -> Result<Self> {
+    fn open(root: &Path, author: &[u8; 32]) -> Result<Self> {
         let blobs = root.join("blobs");
         fs::create_dir_all(&blobs)?;
-        let journal = ClientJournal::open(
-            &root.join("journal"),
-            SigningKey::from_bytes(&rand::random::<[u8; 32]>()),
-        )?;
+        let journal = ClientJournal::open(&root.join("journal"), SigningKey::from_bytes(author))?;
         Ok(Self {
             journal: Arc::new(journal),
             blobs,
@@ -145,6 +143,39 @@ impl Notebook {
     }
 }
 
+// A new foreground session has no way to consume an old supervisor's updates.
+struct Foreground {
+    tx: watch::Sender<JournalPlan>,
+    rx: watch::Receiver<Option<JournalUpdate>>,
+    worker: tokio::task::JoinHandle<Result<()>>,
+}
+
+impl Foreground {
+    fn start(journal: Arc<ClientJournal>, plan: JournalPlan) -> Self {
+        let (tx, plans) = watch::channel(plan);
+        let (updates, rx) = watch::channel(None);
+        let worker = tokio::spawn(async move {
+            journal
+                .supervise(
+                    plans,
+                    updates,
+                    &open_gate(),
+                    Duration::from_millis(800),
+                    Duration::from_millis(500),
+                )
+                .await
+        });
+        Self { tx, rx, worker }
+    }
+
+    async fn stop(self) -> Result<u64> {
+        drop(self.tx);
+        self.worker.await??;
+        let wakes = self.rx.borrow().as_ref().map_or(0, |last| last.timer_wakes);
+        Ok(wakes)
+    }
+}
+
 async fn confirmed(
     rx: &mut watch::Receiver<Option<JournalUpdate>>,
     revision: u64,
@@ -190,10 +221,17 @@ fn edit(prompt: &str, default: &str, interactive: bool) -> Result<String> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let interactive = std::env::args().any(|arg| arg == "--interactive");
+    let restart = std::env::args().any(|arg| arg == "--restart-offline");
+    run(interactive, restart).await
+}
+
+async fn run(interactive: bool, restart: bool) -> Result<()> {
     let temp = tempfile::tempdir()?;
-    let client = Notebook::open(&temp.path().join("client"))?;
-    let server = Notebook::open(&temp.path().join("server"))?;
-    let replica = Notebook::open(&temp.path().join("replica"))?;
+    let root = temp.path().join("client");
+    let author = rand::random::<[u8; 32]>();
+    let mut client = Notebook::open(&root, &author)?;
+    let server = Notebook::open(&temp.path().join("server"), &rand::random())?;
+    let replica = Notebook::open(&temp.path().join("replica"), &rand::random())?;
     let local: SocketAddr = "127.0.0.1:0".parse()?;
     let key = network_key();
     let primary = bind(key.clone(), local).await?;
@@ -202,33 +240,23 @@ async fn main() -> Result<()> {
     let peer_router = replica.serve(&peer);
     let server_id = primary.id();
     let note = client.write(None, "Meet at the bridge").await?;
-    let (tx, plans) = watch::channel(JournalPlan {
-        revision: 1,
-        endpoint: bind(network_key(), local).await?,
-        primary: addr(&primary),
-        mode: JournalMode::PrimaryOnly,
-    });
-    let (updates, mut rx) = watch::channel(None);
-    let journal = client.journal.clone();
-    let worker = tokio::spawn(async move {
-        journal
-            .supervise(
-                plans,
-                updates,
-                &open_gate(),
-                Duration::from_millis(800),
-                Duration::from_millis(500),
-            )
-            .await
-    });
-    confirmed(&mut rx, 1, server_id, 0).await?;
+    let mut session = Foreground::start(
+        client.journal.clone(),
+        JournalPlan {
+            revision: 1,
+            endpoint: bind(network_key(), local).await?,
+            primary: addr(&primary),
+            mode: JournalMode::PrimaryOnly,
+        },
+    );
+    confirmed(&mut session.rx, 1, server_id, 0).await?;
     let mut copied = server.fetch(&client, note).await?;
     println!("Server confirmed. Authorizing the named peer for this one-note journal.");
-    tx.send_modify(|plan| {
+    session.tx.send_modify(|plan| {
         plan.revision = 2;
         plan.mode = JournalMode::PeerOnly(addr(&peer));
     });
-    confirmed(&mut rx, 2, peer.id(), 0).await?;
+    confirmed(&mut session.rx, 2, peer.id(), 0).await?;
     copied += replica.fetch(&client, note).await?;
     client.render(note, server_id, peer.id()).await?;
 
@@ -237,26 +265,68 @@ async fn main() -> Result<()> {
     first_router.shutdown().await?;
     let silent = UdpSocket::bind(local)?;
     let new_address = silent.local_addr()?;
-    let changed = bind(network_key(), local).await?;
-    tx.send_modify(|plan| {
-        plan.revision = 3;
-        plan.endpoint = changed;
-        plan.primary = EndpointAddr::from_parts(server_id, [TransportAddr::Ip(new_address)]);
-        plan.mode = JournalMode::Automatic(addr(&peer));
-    });
+    let automatic = |endpoint| JournalPlan {
+        revision: 3,
+        endpoint,
+        primary: EndpointAddr::from_parts(server_id, [TransportAddr::Ip(new_address)]),
+        mode: JournalMode::Automatic(addr(&peer)),
+    };
+    let mut previous_wakes = 0;
+    let running = if restart {
+        // Finish the old exchange before saving. Neither destination can
+        // receive this edit until the replacement supervisor starts.
+        previous_wakes = session.stop().await?;
+        None
+    } else {
+        session
+            .tx
+            .send_replace(automatic(bind(network_key(), local).await?));
+        Some(session)
+    };
     println!("Server offline. Keep editing the same note.");
     let mine = edit("Your edit", "Meet at the bridge at noon", interactive)?;
     let a = client.write(Some((note, &[note])), &mine).await?;
     let b = replica
         .write(Some((note, &[note])), "Meet by the old bridge")
         .await?;
+    let mut session = if let Some(session) = running {
+        session
+    } else {
+        ensure!(!server.journal.holds(a).await && !replica.journal.holds(a).await);
+        drop(client);
+        let reopened = Instant::now();
+        client = Notebook::open(&root, &author)?;
+        // The first local event creates this dedicated journal's only note.
+        // Reconstruct the selection and check the actual bytes before dialing.
+        let pending = client.journal.unsynchronized().await?;
+        ensure!(pending == [note, a], "lost or duplicated a local revision");
+        for destination in [server_id, peer.id()] {
+            ensure!(client.journal.unsynchronized_for(destination).await? == pending);
+        }
+        let selected = *pending.first().context("no saved note")?;
+        let saved = client.render(selected, server_id, peer.id()).await?;
+        ensure!(saved.heads == [a] && saved.revisions.len() == 2);
+        let head = saved.revision(a).context("missing saved revision")?;
+        head.content.verify_content(mine.as_bytes())?;
+        println!(
+            "Editor reopened offline in {} ms. Rechecking both destinations.",
+            reopened.elapsed().as_millis()
+        );
+        Foreground::start(
+            client.journal.clone(),
+            automatic(bind(network_key(), local).await?),
+        )
+    };
     // Both revisions must have reached the same causal cut before displaying
     // this conflict, including after a long interactive pause.
-    let mut handoff = confirmed(&mut rx, 3, peer.id(), 0).await?;
+    let mut handoff = confirmed(&mut session.rx, 3, peer.id(), 0).await?;
     let until = Instant::now() + Duration::from_secs(35);
-    while client.read(note).await?.heads.len() != 2 || replica.read(note).await?.heads.len() != 2 {
+    while client.read(note).await?.heads.len() != 2
+        || replica.read(note).await?.heads.len() != 2
+        || !client.journal.unsynchronized_for(peer.id()).await?.is_empty()
+    {
         ensure!(Instant::now() < until, "edits did not converge");
-        handoff = confirmed(&mut rx, 3, peer.id(), handoff.timer_wakes + 1).await?;
+        handoff = confirmed(&mut session.rx, 3, peer.id(), handoff.timer_wakes + 1).await?;
     }
     ensure!(
         handoff
@@ -268,7 +338,12 @@ async fn main() -> Result<()> {
     copied += replica.fetch(&client, note).await?;
     let conflict = client.render(note, server_id, peer.id()).await?;
     ensure!(conflict.heads.contains(&a) && conflict.heads.contains(&b));
-    ensure!(client.journal.unsynchronized_for(server_id).await? == [a]);
+    let pending = client.journal.unsynchronized_for(server_id).await?;
+    if restart {
+        ensure!(pending == [note, a]);
+    } else {
+        ensure!(pending == [a]);
+    }
     let merged = edit("Merged text", "Meet by the old bridge at noon", interactive)?;
     let result = client.write(Some((note, &conflict.heads)), &merged).await?;
     println!("Merged locally. Restoring the server without notifying the editor.");
@@ -276,12 +351,15 @@ async fn main() -> Result<()> {
     drop(silent);
     let restored = bind(key, new_address).await?;
     let restored_router = server.serve(&restored);
-    let back = confirmed(&mut rx, 3, server_id, handoff.timer_wakes + 1).await?;
+    let back = confirmed(&mut session.rx, 3, server_id, handoff.timer_wakes + 1).await?;
     let recovery = resumed.elapsed();
     copied += server.fetch(&client, note).await?;
     let visible = client.render(note, server_id, peer.id()).await?;
     ensure!(visible.heads == [result] && visible.revisions.len() == 4);
     ensure!(server.read(note).await? == visible);
+    for id in [note, a, b, result] {
+        ensure!(visible.revision(id).is_some(), "missing expected revision");
+    }
     ensure!(
         client
             .journal
@@ -289,19 +367,28 @@ async fn main() -> Result<()> {
             .await?
             .is_empty()
     );
-    let repeat = confirmed(&mut rx, 3, server_id, back.timer_wakes + 1).await?;
+    let repeat = confirmed(&mut session.rx, 3, server_id, back.timer_wakes + 1).await?;
     let report = repeat.delivery.context("no primary receipt")?;
     ensure!(report.sync.sent == 0 && report.sync.received == 0);
     println!(
         "Server resumed in {} ms. Verified blob bytes copied {}. Timer wakes {}.",
         recovery.as_millis(),
         copied,
-        repeat.timer_wakes
+        previous_wakes + repeat.timer_wakes
     );
     println!("Repeated sync transferred zero events. Demo files are temporary.");
-    drop(tx);
-    worker.await??;
+    session.stop().await?;
     restored_router.shutdown().await?;
     peer_router.shutdown().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// Oracle: the saved heads and exact pending IDs survive a cold journal
+    /// reopen. The two routes converge on four revisions with no repeat sends.
+    #[tokio::test]
+    async fn test_edit_survives_offline_restart_and_automatic_return() -> anyhow::Result<()> {
+        super::run(false, true).await
+    }
 }
