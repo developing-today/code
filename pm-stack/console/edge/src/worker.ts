@@ -67,6 +67,8 @@ interface Env {
   DESKTOP_COMMANDER?: WorkerBinding;
   FLEET_HOSTED?: WorkerBinding;
   FLEET_CONDUCTOR_HOSTED?: WorkerBinding;
+  DRIVE_DOOR?: WorkerBinding;
+  ID_EXPLORER?: WorkerBinding;
   ATLAS_SEARCH?: WorkerBinding;
   D1_GATEWAY?: WorkerBinding;
   COLD_STORE_REHYDRATOR?: WorkerBinding;

@@ -95,6 +95,8 @@ export const WORKER_BINDINGS: WorkerBindingSpec[] = [
   { name: "desktop-commander", binding: "DESKTOP_COMMANDER" },
   { name: "fleet-hosted", binding: "FLEET_HOSTED" },
   { name: "fleet-conductor-hosted", binding: "FLEET_CONDUCTOR_HOSTED" },
+  { name: "drive-door", binding: "DRIVE_DOOR" },
+  { name: "id-explorer", binding: "ID_EXPLORER" },
   { name: "atlas-search", binding: "ATLAS_SEARCH" },
   { name: "d1-gateway", binding: "D1_GATEWAY" },
   { name: "cold-store-rehydrator", binding: "COLD_STORE_REHYDRATOR" },
