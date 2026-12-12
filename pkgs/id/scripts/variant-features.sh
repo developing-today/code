@@ -40,8 +40,8 @@ fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
 source_file="$here/../composition/variants.toml"
-if [[ ! -f $source_file ]]; then
-  echo "Error: profile source not found: $source_file" >&2
+if [[ ! -f $source_file || -L $source_file ]]; then
+  echo "Error: profile source not found or not a regular file: $source_file" >&2
   exit 1
 fi
 
@@ -76,20 +76,40 @@ try:
         data = tomllib.load(f)
 except (OSError, tomllib.TOMLDecodeError) as error:
     refuse(f"cannot parse profile source {path}: {error}")
+# Unknown keys are refused at every level (#23895): this file is the
+# single profile source, so a typo that adds a key (`feature = [...]`
+# beside `features`, `defaults` under [root], a stray top-level table)
+# must fail loudly instead of being silently ignored.
+unknown_top = sorted(set(data) - {"variant", "root"})
+if unknown_top:
+    refuse(f"unknown top-level keys in profile source: {unknown_top}")
 variants = data.get("variant", {})
-if not isinstance(variants, dict):
-    refuse("variant must be a table in the profile source")
+if not isinstance(variants, dict) or not variants:
+    refuse("variant must be a non-empty table in the profile source")
+for name, prof in variants.items():
+    if not isinstance(prof, dict):
+        refuse(f"variant '{name}' must be a table in the profile source")
+    unknown = sorted(set(prof) - {"features", "description"})
+    if unknown:
+        refuse(f"variant '{name}' has unknown keys: {unknown}")
+    if "description" in prof and not isinstance(prof["description"], str):
+        refuse(f"variant '{name}' description must be a string")
+    feature_list(prof.get("features"), f"variant '{name}' features")
+root = data.get("root", {})
+if not isinstance(root, dict):
+    refuse("root must be a table in the profile source")
+unknown_root = sorted(set(root) - {"default"})
+if unknown_root:
+    refuse(f"root has unknown keys: {unknown_root}")
+# Validate root.default whenever root is present, not only under
+# --minus-defaults, so a garbled root cannot hide behind a plain read.
+default = feature_list(root.get("default"), "root default") if root else []
 if variant not in variants:
     refuse(f"unknown variant '{variant}'; known: {sorted(variants)}")
-profile = variants[variant]
-if not isinstance(profile, dict):
-    refuse(f"variant '{variant}' must be a table in the profile source")
-features = feature_list(profile.get("features"), f"variant '{variant}' features")
+features = feature_list(variants[variant].get("features"), f"variant '{variant}' features")
 if minus:
-    root = data.get("root", {})
-    if not isinstance(root, dict):
-        refuse("root must be a table in the profile source")
-    default = feature_list(root.get("default"), "root default")
+    if not root:
+        refuse("root default is required for --minus-defaults")
     features = [f for f in features if f not in default]
 print(",".join(features))
 PY

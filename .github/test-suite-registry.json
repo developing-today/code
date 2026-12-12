@@ -185,6 +185,22 @@
       "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); run on demand via Fleet."
     },
     {
+      "id": "id.scripts.build-midway",
+      "paths": ["pkgs/id/scripts/build-midway-test.sh"],
+      "invocation": "bash pkgs/id/scripts/build-midway-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for build-midway.sh path anchoring (#23896); run on demand via Fleet."
+    },
+    {
+      "id": "scripts.update-nixpkgs-inputs-wrapper",
+      "paths": ["scripts/update-nixpkgs-inputs-wrapper-test.sh"],
+      "invocation": "bash scripts/update-nixpkgs-inputs-wrapper-test.sh",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Boundary tests for both update-nixpkgs-inputs.sh wrappers (#23897); run on demand via Fleet."
+    },
+    {
       "id": "id.scripts.preservation-fixture",
       "paths": [
         "pkgs/id/scripts/preservation-fixture.py",

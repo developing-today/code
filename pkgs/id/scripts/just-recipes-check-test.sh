@@ -115,4 +115,23 @@ rm just-recipes.json
 cp "$tmp/pristine.json" just-recipes.json
 cp "$tmp/pristine.json" "$FRESH"
 check_pass
+# Regression (#23893): the fresh dump gets the same duplicate-key /
+# single-document validation as the committed side. A fresh dump whose
+# second "recipes" object last-wins to the committed projection, or
+# with a trailing second JSON value, must fail closed — jq alone
+# projects both without error.
+# Build a duplicate-key dump: evil first object, pristine second.
+python3 -I - "$tmp/pristine.json" "$FRESH" <<'PY'
+import sys
+pristine = open(sys.argv[1]).read().strip()
+assert pristine.startswith("{")
+with open(sys.argv[2], "w") as fh:
+    fh.write('{"recipes":{},"aliases":{},' + pristine[1:])
+PY
+check_fail 'duplicate keys in fresh dump'
+cat "$tmp/pristine.json" >"$FRESH"
+printf '{"recipes":{},"aliases":{}}\n' >>"$FRESH"
+check_fail 'multiple JSON values in fresh dump'
+cp "$tmp/pristine.json" "$FRESH"
+check_pass
 echo 'just-recipes-check tests passed'

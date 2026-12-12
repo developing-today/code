@@ -26,9 +26,12 @@ if [[ ! -f just-recipes.json || -L just-recipes.json ]]; then
   echo "error: just-recipes.json is missing or not a regular file" >&2
   exit 1
 fi
-# Duplicate JSON keys silently last-win in jq; reject them so a second
-# "recipes" object cannot discard the first (#23824).
-if ! python3 -I -c '
+# Duplicate JSON keys silently last-win in jq, and jq streams multiple
+# JSON values without complaint; reject both so a second "recipes"
+# object (or a trailing second document) cannot discard the first
+# (#23824 committed side, #23893 fresh side).
+validate_json() { # file, label
+  python3 -I -c '
 import json, sys
 def hook(pairs):
     keys = [k for k, _ in pairs]
@@ -36,17 +39,26 @@ def hook(pairs):
         raise ValueError("duplicate key")
     return dict(pairs)
 try:
-    with open("just-recipes.json") as fh:
+    with open(sys.argv[1]) as fh:
         json.load(fh, object_pairs_hook=hook)
 except Exception as exc:
-    print(f"error: just-recipes.json: {exc}", file=sys.stderr)
+    print(f"error: {sys.argv[2]}: {exc}", file=sys.stderr)
     sys.exit(1)
-'; then
+' "$1" "$2"
+}
+if ! validate_json just-recipes.json just-recipes.json; then
   exit 1
 fi
 tmp="$(mktemp -d)"
+if [[ -z $tmp || ! -d $tmp ]]; then
+  echo "error: mktemp -d failed" >&2
+  exit 1
+fi
 trap 'rm -rf "$tmp"' EXIT
 just --dump --dump-format json >"$tmp/fresh.json"
+if ! validate_json "$tmp/fresh.json" "fresh just --dump output"; then
+  exit 1
+fi
 # Compare semantic fields only: recipe presence, doc, parameters,
 # dependencies and the private flag, plus alias targets. The top-level
 # `source` is an absolute path from the generating machine and recipe
