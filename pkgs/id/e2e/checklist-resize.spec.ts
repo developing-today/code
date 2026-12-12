@@ -199,7 +199,7 @@ test("Checklist restores an unfinished edit in a fresh Chromium process at zoom-
       last_msg: "EDITED resume-1 superseded=1",
     });
     await expect(restartedPage.getByRole("button", { name: "Edit selected task" })).toBeVisible();
-    await expect(restartedPage.getByRole("table")).toContainText("Finish the report tomorrow!");
+    await expect(restartedPage.getByRole("table")).toContainText("Finish the !report tomorrow");
     await expect.poll(async () => records(restartedPage, "checklist-restarted")).toMatchObject({ ops: 2, items: 1 });
   } finally {
     await restartedBrowser.close();
