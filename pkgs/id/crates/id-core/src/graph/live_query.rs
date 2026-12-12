@@ -34,8 +34,11 @@
 //! One feed owns one view: run at most one [`QueryFeed`] per visibility
 //! key on a host. Feeds with unambiguous support identities maintain only
 //! matches touched by changed assertions; duplicate support identities and
-//! authority changes retain the full-evaluation path. Wiring the feed to the
-//! store's commit path remains a later slice of #21460.
+//! authority changes retain the full-evaluation path. A [`FeedDriver`]
+//! wires feeds to the store's commit path: the store commits each
+//! assertion batch once, and the driver refreshes every registered feed
+//! against the committed snapshot, so no caller hand-carries snapshots
+//! from a commit to its feeds.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -302,6 +305,178 @@ impl QueryFeed {
             withdrawn,
             policy_reset,
         })
+    }
+}
+
+/// One committed assertion's store identity: its graph, its record's
+/// digest and its position in that record — the identity
+/// [`Snapshot::new`](query::Snapshot::new) dedups by, so a signed record's
+/// assertion slot is one store entry however often it is committed.
+fn assertion_identity(assertion: &query::StoredAssertion) -> ([u8; 32], [u8; 32], u32) {
+    (
+        *assertion.graph.as_bytes(),
+        *assertion.record.content_id().digest(),
+        assertion.index,
+    )
+}
+
+struct DrivenFeed {
+    feed: QueryFeed,
+    policy: Box<dyn GraphReadPolicy>,
+    profile: Profile,
+}
+
+/// The store commit path for query feeds: one committed assertion set
+/// plus every [`QueryFeed`] registered against it.
+///
+/// A store commits assertions in batches (records arriving, records
+/// withdrawn). Today each caller had to rebuild a [`query::Snapshot`]
+/// from the new set and hand it to every feed's
+/// [`QueryFeed::refresh`] itself; miss one feed and its view silently
+/// serves a stale frontier. The driver owns that wiring: [`commit`]
+/// applies the batch to the committed set once, builds the committed
+/// snapshot, and refreshes every registered feed against it, in
+/// registration order.
+///
+/// - **Commit first, refresh second.** The batch is applied to the
+///   committed set before any feed runs, and a feed's failure never
+///   rolls the store back: the per-feed results are returned in
+///   registration order and one feed's [`FeedError`] does not stop the
+///   feeds after it. A failed refresh commits nothing to that feed's
+///   view (see [`QueryFeed::refresh`]), so the feed still diffs from
+///   its last good state on the next commit — no resync is owed.
+/// - **Identity.** Assertions are keyed by [`assertion_identity`]:
+///   committing an assertion whose slot already exists replaces the
+///   stored one, and a removal matches by identity alone, whatever
+///   triple the caller passes. Re-committing an identical batch is
+///   therefore a no-op refresh: every outcome reports no changes.
+/// - **Policy-only changes.** [`refresh_all`](Self::refresh_all) is a
+///   commit of an empty batch: feeds re-evaluate under their policies
+///   as they now stand, which is how an authority-generation move
+///   reaches the views (a gap reset per feed whose generation moved).
+///
+/// One driver owns one store's feeds: run at most one driver per
+/// committed set, and at most one feed per visibility key across all
+/// drivers on a host, as with bare [`QueryFeed`]s.
+pub struct FeedDriver {
+    assertions: Vec<query::StoredAssertion>,
+    feeds: Vec<DrivenFeed>,
+}
+
+impl FeedDriver {
+    /// An empty committed set with no feeds.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            assertions: Vec::new(),
+            feeds: Vec::new(),
+        }
+    }
+
+    /// Registers `feed` to be refreshed on every commit, under `policy`
+    /// and `profile`. Returns the feed's visibility key, the key
+    /// subscribers register with on the host.
+    pub fn register(
+        &mut self,
+        feed: QueryFeed,
+        policy: Box<dyn GraphReadPolicy>,
+        profile: Profile,
+    ) -> VisKey {
+        let vis_key = feed.vis_key();
+        self.feeds.push(DrivenFeed {
+            feed,
+            policy,
+            profile,
+        });
+        vis_key
+    }
+
+    /// How many feeds each commit refreshes.
+    #[must_use]
+    pub fn feed_count(&self) -> usize {
+        self.feeds.len()
+    }
+
+    /// The registered feed holding `vis_key`, if any — for inspecting
+    /// a feed's materialized rows between commits. Feeds are driven
+    /// only through [`commit`](Self::commit); there is no mutable
+    /// access, so a caller cannot refresh one feed out of band and
+    /// leave the driver's committed state behind it.
+    #[must_use]
+    pub fn feed(&self, vis_key: &VisKey) -> Option<&QueryFeed> {
+        self.feeds
+            .iter()
+            .find(|driven| driven.feed.vis_key() == *vis_key)
+            .map(|driven| &driven.feed)
+    }
+
+    /// The committed assertions, in first-commit order.
+    #[must_use]
+    pub fn assertions(&self) -> &[query::StoredAssertion] {
+        &self.assertions
+    }
+
+    /// The committed set as a query snapshot — the snapshot the next
+    /// commit's feeds will diff against until it lands.
+    #[must_use]
+    pub fn snapshot(&self) -> query::Snapshot {
+        query::Snapshot::new(self.assertions.clone())
+    }
+
+    /// Applies one store commit — `removed` assertions leave the
+    /// committed set, `added` assertions enter it (replacing any
+    /// assertion already holding their slot) — then refreshes every
+    /// registered feed against the committed snapshot on `host`.
+    ///
+    /// Returns one result per registered feed, in registration order.
+    /// The commit stands even when some results are errors; see the
+    /// type docs for the failure semantics.
+    pub fn commit(
+        &mut self,
+        host: &mut LiveSubHost,
+        added: Vec<query::StoredAssertion>,
+        removed: Vec<query::StoredAssertion>,
+    ) -> Vec<Result<FeedOutcome, FeedError>> {
+        if !removed.is_empty() {
+            let removed: BTreeSet<_> = removed.iter().map(assertion_identity).collect();
+            self.assertions
+                .retain(|assertion| !removed.contains(&assertion_identity(assertion)));
+        }
+        for assertion in added {
+            let identity = assertion_identity(&assertion);
+            if let Some(slot) = self
+                .assertions
+                .iter_mut()
+                .find(|stored| assertion_identity(stored) == identity)
+            {
+                *slot = assertion;
+            } else {
+                self.assertions.push(assertion);
+            }
+        }
+        let snapshot = self.snapshot();
+        self.feeds
+            .iter_mut()
+            .map(|driven| {
+                driven
+                    .feed
+                    .refresh(&snapshot, &*driven.policy, &driven.profile, host)
+            })
+            .collect()
+    }
+
+    /// Refreshes every feed against the committed set as it stands —
+    /// a commit with an empty batch, for when only the feeds' policies
+    /// changed (an authority generation moved, a graph became readable
+    /// or unreadable) and the views must catch up.
+    pub fn refresh_all(&mut self, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
+        self.commit(host, Vec::new(), Vec::new())
+    }
+}
+
+impl Default for FeedDriver {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
