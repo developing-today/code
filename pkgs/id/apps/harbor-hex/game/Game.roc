@@ -231,8 +231,33 @@ opposite_edge = |step| (edge_index(step) + 3) % 6
 ## it does not call the game's route traversal helpers.
 bfs_oracle : Model, Str -> Bool
 bfs_oracle = |model, owner|
-    starts = List.keep_oks(List.map(model.cells, |cell| if at_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
+    starts = List.keep_oks(List.map(model.cells, |cell| if oracle_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
     bfs_visit(model, owner, starts, [])
+
+oracle_dock : Cell, Str, U64 -> Bool
+oracle_dock = |cell, owner, dock|
+    if cell.owner != owner { Bool.False }
+    else if owner == "X" and dock == 0 { cell.q == -2 and (cell.axis == "q") }
+    else if owner == "X" and dock == 1 { cell.q == 2 and (cell.axis == "q") }
+    else if owner == "O" and dock == 0 { cell.r == -2 and (cell.axis == "r") }
+    else if owner == "O" and dock == 1 { cell.r == 2 and (cell.axis == "r") }
+    else { Bool.False }
+
+reference_edges : List({ dq : I64, dr : I64, from_edge : U64, to_edge : U64 })
+reference_edges = [
+    { dq: 1, dr: 0, from_edge: 0, to_edge: 3 },
+    { dq: 1, dr: -1, from_edge: 1, to_edge: 4 },
+    { dq: 0, dr: -1, from_edge: 2, to_edge: 5 },
+    { dq: -1, dr: 0, from_edge: 3, to_edge: 0 },
+    { dq: -1, dr: 1, from_edge: 4, to_edge: 1 },
+    { dq: 0, dr: 1, from_edge: 5, to_edge: 2 },
+]
+
+oracle_faces : Str, U64 -> Bool
+oracle_faces = |axis, edge|
+    (axis == "q" and (edge == 0 or edge == 3))
+        or (axis == "s" and (edge == 1 or edge == 4))
+        or (axis == "r" and (edge == 2 or edge == 5))
 
 bfs_visit : Model, Str, List(U64), List(U64) -> Bool
 bfs_visit = |model, owner, pending, seen|
@@ -244,16 +269,15 @@ bfs_visit = |model, owner, pending, seen|
                 bfs_visit(model, owner, next_pending, seen)
             } else {
                 cell = cell_at_index(model.cells, index)
-                if at_dock(cell, owner, 1) {
+                if oracle_dock(cell, owner, 1) {
                     Bool.True
                 } else {
                     next_seen = List.append(seen, index)
-                    candidates = List.keep_oks(List.map(edge_steps, |step|
+                    candidates = List.keep_oks(List.map(reference_edges, |step|
                         next = find_cell(model.cells, cell.q + step.dq, cell.r + step.dr)
                         match next {
                             Ok(other_cell) =>
-                                edge = edge_index(step)
-                                if cell.owner == owner and other_cell.owner == owner and axis_faces(cell.axis, edge) and axis_faces(other_cell.axis, (edge + 3) % 6) {
+                                if cell.owner == owner and other_cell.owner == owner and oracle_faces(cell.axis, step.from_edge) and oracle_faces(other_cell.axis, step.to_edge) {
                                     Ok(cell_index(other_cell))
                                 } else { Err({}) }
                             Err(_) => Err({})
@@ -272,6 +296,18 @@ place = |model, q, r, owner, axis|
 row_q : Model, Str -> Model
 row_q = |model, owner|
     List.fold([-2, -1, 0, 1, 2], model, |acc, q| place(acc, q, 0, owner, "q"))
+
+row_r : Model, Str -> Model
+row_r = |model, owner|
+    List.fold([-2, -1, 0, 1, 2], model, |acc, r| place(acc, 0, r, owner, "r"))
+
+## Named geometry test: the radius-two board has exactly nineteen valid cells.
+expect List.len(initial.cells) == 19 and valid_coordinate(2, 0) and not valid_coordinate(2, 1)
+
+## Named oracle test: O connects its north/south docks on the r axis.
+expect
+    model = row_r(initial, "O")
+    has_route(model, "O") == Bool.True and bfs_oracle(model, "O") == Bool.True
 
 ## Named oracle test: a lone west dock does not win.
 expect
