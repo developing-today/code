@@ -726,5 +726,28 @@ class OverrideCaseTests24174(unittest.TestCase):
                  "A/B": {"watch": "inventory-only"}},
             )
 
+
+class GhTimeoutTests24192(unittest.TestCase):
+    """#24192: generate.py's gh calls are timeout-bounded like the
+    checker/pull-in siblings, so a hung gh fails instead of hanging
+    --live regeneration forever."""
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def test_authenticated_login_passes_timeout(self):
+        done = subprocess.CompletedProcess([], 0, stdout='{"login": "dezren39"}')
+        with mock.patch.object(self.gen.subprocess, "run", return_value=done) as run:
+            self.assertEqual(self.gen.authenticated_login(), "dezren39")
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
+
+    def test_fetch_live_passes_timeout(self):
+        done = subprocess.CompletedProcess([], 0, stdout="[]")
+        with mock.patch.object(self.gen.subprocess, "run", return_value=done) as run:
+            self.assertEqual(self.gen.fetch_live("orgs/x/repos"), [])
+        self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
+
 if __name__ == "__main__":
     unittest.main()
