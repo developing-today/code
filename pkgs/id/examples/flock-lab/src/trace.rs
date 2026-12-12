@@ -13,7 +13,6 @@ pub(super) struct Trace {
     last: Option<Instant>,
     request: Option<Instant>,
     pub(super) leg: usize,
-    wait: usize,
     gaps: Vec<Duration>,
     visible: Vec<Duration>,
     switches: Vec<Duration>,
@@ -22,11 +21,7 @@ pub(super) struct Trace {
 
 impl Trace {
     pub(super) fn target(&mut self, frames: usize) -> Option<Backend> {
-        if frames < 6 || self.request.is_some() {
-            return None;
-        }
-        if self.wait > 0 {
-            self.wait -= 1;
+        if self.leg == ROUTE.len() || frames < 6 + self.leg * 12 || self.request.is_some() {
             return None;
         }
         self.request = Some(Instant::now());
@@ -55,12 +50,11 @@ impl Trace {
                         }
                         self.leg += 1;
                         self.request = None;
-                        self.wait = 4;
                     }
                 }
             }
         }
-        self.leg == ROUTE.len()
+        self.leg == ROUTE.len() && frames >= 6 + 12 * ROUTE.len()
     }
 
     pub(super) fn report(&mut self, mode: &str, birds: usize, refused: usize, ticks: usize) {
