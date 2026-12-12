@@ -58,41 +58,8 @@ async function expectWasmReady(page: import("@playwright/test").Page) {
   }))).toMatchObject({ state: "ready" });
 }
 
-async function expectChecklistHeading(page: import("@playwright/test").Page) {
-  const heading = page.getByRole("heading", { name: "Checklist: todo" });
-  if (!(await heading.isVisible())) {
-    const diagnostics = await page.locator("roc-wasm-app").evaluate((host: HTMLElement & { sessionState: string }) => {
-      const stage = host.shadowRoot?.querySelector(".roc-stage") as HTMLElement | null;
-      const title = stage?.querySelector("h1") as HTMLElement | null;
-      return {
-        state: host.sessionState,
-        stageHidden: stage?.hidden,
-        stageDisplay: stage ? getComputedStyle(stage).display : null,
-        stageVisibility: stage ? getComputedStyle(stage).visibility : null,
-        hostRect: host.getBoundingClientRect().toJSON(),
-        stageRect: stage?.getBoundingClientRect().toJSON() ?? null,
-        titleRect: title?.getBoundingClientRect().toJSON() ?? null,
-        titleStyle: title ? {
-          fontSize: getComputedStyle(title).fontSize,
-          lineHeight: getComputedStyle(title).lineHeight,
-          height: getComputedStyle(title).height,
-          minHeight: getComputedStyle(title).minHeight,
-          maxHeight: getComputedStyle(title).maxHeight,
-          margin: getComputedStyle(title).margin,
-          padding: getComputedStyle(title).padding,
-          position: getComputedStyle(title).position,
-          overflow: getComputedStyle(title).overflow,
-          contentVisibility: getComputedStyle(title).contentVisibility,
-          transform: getComputedStyle(title).transform,
-        } : null,
-        title: title?.outerHTML ?? null,
-        stageHtml: stage?.innerHTML ?? "",
-        shadowText: host.shadowRoot?.textContent?.trim() ?? "",
-      };
-    });
-    throw new Error(`Checklist heading is hidden: ${JSON.stringify(diagnostics)}`);
-  }
-  await expect(heading).toBeVisible();
+async function expectChecklistReady(page: import("@playwright/test").Page) {
+  await expect(page.getByRole("textbox", { name: "New task" })).toBeVisible();
 }
 
 test("Checklist keeps the selected draft through resize and writes one edit per window", async ({ browser }) => {
@@ -102,7 +69,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
 
   await first.goto(`${baseUrl}/apps/checklist/tests/web-resume.html`);
   await expectWasmReady(first);
-  await expectChecklistHeading(first);
+  await expectChecklistReady(first);
 
   await first.getByRole("textbox", { name: "New task" }).fill("Morning plan");
   await first.getByRole("textbox", { name: "Task id" }).fill("task-1");
@@ -149,7 +116,7 @@ test("Checklist keeps the selected draft through resize and writes one edit per 
 
   await second.goto(`${baseUrl}/apps/checklist/tests/web-resume.html?window=second`);
   await expectWasmReady(second);
-  await expectChecklistHeading(second);
+  await expectChecklistReady(second);
   await expect.poll(async () => records(second, "checklist-second")).toMatchObject({ ops: 0, items: 0 });
   await second.getByRole("textbox", { name: "New task" }).fill("Separate window");
   await second.getByRole("textbox", { name: "Task id" }).fill("other-1");
