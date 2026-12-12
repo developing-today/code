@@ -84,7 +84,7 @@ class _Reader:
             self.pos = token.end()
         # Exact spelling (#23666): internal spaces are supported, but
         # padded/control spellings are lookalike keys, never identifiers.
-        if name != name.strip() or not name.isprintable() \
+        if not name or name != name.strip() or not name.isprintable() \
                 or len(name.encode()) > 128:
             self.error("expected a nonblank identifier of at most 128 bytes")
         return name
