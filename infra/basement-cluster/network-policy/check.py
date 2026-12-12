@@ -5,7 +5,9 @@ Usage: python3 check.py PATH [PATH...]
 Requires PyYAML. This checker is intentionally narrow: DNS port 53 peers
 must combine the kube-system namespace and CoreDNS pod selectors in one
 NetworkPolicyPeer. Kubernetes ORs separate `to` list entries; it ANDs the
-selectors within one peer.
+selectors within one peer. Namespaces labeled `network-policy: default-deny`
+require both `default-deny-all` and `allow-coredns-egress` policies in the
+checked manifest set.
 """
 
 from __future__ import annotations

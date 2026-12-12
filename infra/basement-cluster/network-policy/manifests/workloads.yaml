@@ -1,3 +1,4 @@
+# Declarative seed for the future basement cluster; not applied until bootstrap wiring lands.
 apiVersion: v1
 kind: Namespace
 metadata:
