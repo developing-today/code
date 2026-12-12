@@ -20,7 +20,7 @@ def obj(value, keys, message):
 
 
 def uint(value):
-    return type(value) is int and value >= 0
+    return type(value) is int and 0 <= value <= 2**53 - 1
 
 
 def digest(value):
@@ -41,7 +41,8 @@ def _constant(name):
 
 
 def _text(value):
-    return (isinstance(value, str) and bool(value.strip())
+    # Boundary: host/process ids were also unbounded in length.
+    return (isinstance(value, str) and bool(value.strip()) and len(value) <= 256
             and not any(0xD800 <= ord(ch) <= 0xDFFF for ch in value))
 
 
@@ -68,6 +69,8 @@ def loads(encoded):
         _refuse_surrogates(parsed)
     except RecursionError:
         raise ValueError("receipt JSON is nested too deeply") from None
+    except (UnicodeDecodeError, UnicodeEncodeError):
+        raise ValueError("receipt is not valid UTF-8 JSON") from None
     return parsed
 
 
