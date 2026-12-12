@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="same-origin">
+    <title>Loomdeep Realms · ID Launchpad</title>
+    <link rel="stylesheet" href="./style.css">
+    <script type="module" src="./app.mjs"></script>
+  </head>
+  <body data-state="loading">
+    <header>
+      <div class="wrap row">
+        <a href="/try/store/" aria-label="ID Launchpad" class="logo">ID</a>
+        <h1>Loomdeep <span>Realms</span></h1>
+        <button id="guide">Guide</button>
+        <button id="account" hidden>Sign in</button>
+      </div>
+    </header>
+    <main class="wrap">
+      <nav class="row" aria-label="World controls">
+        <select id="world" aria-label="Choose realm"></select>
+        <button id="share">Copy link</button>
+        <button id="refresh" title="Refresh realm" aria-label="Refresh realm">↻</button>
+        <span id="clock" class="push">Opening realm…</span>
+      </nav>
+      <noscript>Enable JavaScript to open the realm map.</noscript>
+      <p id="notice" role="status"></p>
+      <section class="ledger" aria-label="Realm status" hidden>
+        <div><small id="season"></small><strong id="day"></strong></div>
+        <div><small>Halls</small><strong id="count"></strong></div>
+        <div id="goal">
+          <small>Shared depth + aid</small>
+          <strong id="score"></strong>
+          <progress aria-label="Realm milestone"></progress>
+        </div>
+      </section>
+      <div class="layout" hidden>
+        <section id="welcome" class="card" hidden>
+          <small>Persistent multiplayer</small>
+          <h2>Carve out a home</h2>
+          <p>Program a crew to farm, mine and dig deeper. They keep working while you’re away. A day takes five minutes.</p>
+          <p id="terms">Claim one permanent hall in this realm. Its position and code are public.</p>
+          <button id="join" class="primary" aria-describedby="terms">Claim a hall</button>
+          <a href="/try/player/?app=loomdeep">Practice solo ↗</a>
+        </section>
+        <section class="card atlas">
+          <div class="row">
+            <h2>World map</h2>
+            <button class="push" id="home">Fit</button>
+            <button id="out" aria-label="Zoom out">−</button>
+            <button id="in" aria-label="Zoom in">+</button>
+          </div>
+          <canvas id="map" width="768" height="768" tabindex="0"
+            aria-label="Realm map. Select halls by number in the inspector. Use arrow keys to move the cursor, Shift for a larger step, plus and minus to zoom."></canvas>
+          <div class="row readout"><output id="coords"></output><span id="scale" class="push"></span></div>
+          <div class="key">
+            <span>Spring</span><span>Lode</span><span>Refuge</span><span>Plain</span>
+          </div>
+          <p id="hint">Select a hall to inspect it or pick a location to see its bonus.</p>
+          <form id="move" class="row" hidden>
+            <label>X<input id="x" type="number" inputmode="numeric" required min="0" max="4095"></label>
+            <label>Y<input id="y" type="number" inputmode="numeric" required min="0" max="4095"></label>
+            <button class="primary">Set course</button>
+          </form>
+          <p id="route" hidden></p>
+        </section>
+        <div class="stack">
+          <section class="card" id="inspector">
+            <div class="row">
+              <h2>Inspector</h2>
+              <select class="push" id="site" aria-label="Inspect a hall"></select>
+            </div>
+            <p id="empty">No halls yet. The first claim starts the clock.</p>
+            <div id="report" hidden>
+              <div class="row">
+                <p id="location"></p>
+                <button id="locate" class="push">Locate</button>
+              </div>
+              <dl id="stats"></dl>
+              <p id="state"></p>
+              <div class="row"><small>Live memory</small><span id="crew" class="push"></span></div>
+              <div id="ram"></div>
+              <div class="row"><small>Plan</small><code id="code"></code></div>
+              <p id="workers"></p>
+            </div>
+          </section>
+          <section class="card" id="orders" hidden>
+            <h2 id="own"></h2>
+            <form id="edit">
+              <label for="plan">Program · 12 instructions</label>
+              <div class="row">
+                <input id="plan" required minlength="12" maxlength="12" autocapitalize="characters"
+                  spellcheck="false" autocomplete="off" pattern="[FMBGSPCJH?NOVDfmbgspcjh?novd]{12}"
+                  title="Use 12 instructions from F M B G S P C J H ? N O V D">
+                <button id="install" class="primary">Install</button>
+              </div>
+              <div class="row" id="presets">
+                <button type="button">Build</button><button type="button">Keep</button>
+                <button type="button">Raid</button><button type="button">Works</button>
+              </div>
+              <p id="draft"></p>
+            </form>
+            <form id="contact">
+              <label for="link">Target hall</label>
+              <div class="row">
+                <select id="link"></select>
+                <button id="setLink">Set link</button>
+              </div>
+              <p id="range"></p>
+              <button id="sendAid" type="button">Give 5 food + 5 ore</button>
+            </form>
+          </section>
+        </div>
+      </div>
+      <footer class="row">
+        <a href="/try/store/">Launchpad</a>
+        <a href="/try/player/?app=loomdeep">Solo &amp; arena ↗</a>
+        <span class="push">Loomdeep · Roc</span>
+      </footer>
+    </main>
+    <dialog id="manual" aria-labelledby="manual-title">
+      <form method="dialog" class="row">
+        <h2 id="manual-title">Field guide</h2>
+        <button class="push">Close</button>
+      </form>
+      <h3>Your first year</h3>
+      <p>Pick a realm, sign in with your Launchpad ID and claim your hall. A Build program starts immediately. Inspect the letters under A and B to predict their next jobs. Try moving to a spring for extra food.</p>
+      <p>Every five minutes each worker executes one instruction. Seasons last 12 days. Each worker eats one food on even days and loses the hall 2 HP per missed meal. Quakes cost 2 HP each season, or 5 at winter’s end. Stock caps at 48 each and health at 20.</p>
+      <p>After a collapse your crew rebuilds here with fresh supplies and Build code. You keep depth, projects and aid credit. The whole realm adds up its floors and aid deliveries. Hitting the goal keeps the world running.</p>
+      <h3>Crossing the map</h3>
+      <p>Choose a point on the map and set a course. Travel up to 32 steps per axis per day, wrapping at the edges. At 128 steps or less on both axes you can give aid or interact with another hall’s code. Select a target and press Set link to focus on it. Giving aid works independently.</p>
+      <h3>Programming the crew</h3>
+      <p>A starts at address 0 and B at 6. C joins at depth 3 and starts at 3. They read the day’s starting memory and spend shared stock in order. Even failed jobs advance. The second half of the loop (12–23) reads your linked hall’s memory in range, or your own again. Each worker acts for its home hall.</p>
+      <p>Choose a preset or edit a program, then install. Red slots differ from your plan. Reserve two ore and a working P to repair them. With a local loop or distant link, S and C cannot change another hall.</p>
+      <dl id="opcodes"></dl>
+      <h3>Permanent works</h3>
+      <p>Each V project costs 10 food and 10 ore. At depth 6 a cellar doubles winter harvests. At 18 a mill raises mining yield to 4. At 36 pillars soften every quake by 1 HP.</p>
+    </dialog>
+    <dialog id="modal" aria-label="Launchpad sign-in">
+      <button id="close" aria-label="Close">×</button>
+      <div id="form"></div>
+    </dialog>
+  </body>
+</html>
