@@ -4,6 +4,10 @@ import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
+import { renderChecklist } from "./checklist.mjs";
+import { renderVault } from "./vault.mjs";
+import { renderCloud } from "./cloud.mjs";
+import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
@@ -56,10 +60,10 @@ function sendKeys(keys) {
 }
 const drawClub = game?.family ? clubBoard(id,sendKeys) : null;
 const drawTiles = game && makeTiles(sendKeys);
-let illustrated = true;
+let illustrated = true, guided = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
-let app, catalog, meta, scorebook, cpuTimer;
+let app, catalog, meta, scorebook, cpuTimer, table;
 let player = 1;
 let paused = false;
 let awaitingStart = false;
@@ -89,6 +93,7 @@ const examples = {
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
+  "obsidian":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
   "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
   "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",
   "lounge":"Change seats to join as another player. The local clock updates every five seconds.",
@@ -110,7 +115,7 @@ const buttons = {
   "light-trails":["w","a","s","d","i","j","k","l","t","f","g","h","up","left","down","right","players 2","players 3","players 4"],
   "trio-drop":["a","d","w","s","x"], "craps":["pass","dont","roll"],
   "connect-four":[..."0123456"], "mancala":[..."123456"], "backgammon":["roll"],
-  "reversi":["23","32","45","54"], "farkle":["roll","bank"], "go":["pass"],
+  "farkle":["roll","bank"], "go":["pass"],
   "patience":["draw","auto"], "yacht":["roll",..."12345","chance"],
 
 };
@@ -156,10 +161,11 @@ function controls(kind) {
     };
     return b;
   }));
-  const note = Object.hasOwn(hints,id) ? hints[id] :
+  if (id==="obsidian") $("line").hidden=true;
+  const note = table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
-  if (id !== "chip8") $("hint").textContent = pad?.hint || classic?.hint || note;
+  if (id !== "chip8") $("hint").textContent = pad?.hint || (table ? note : classic?.hint) || note;
   $("command").placeholder = Object.hasOwn(examples,id) ? examples[id] : "Enter a command";
   if (id === "loomdeep") {
     $("command").placeholder = "FMFMBJMGFMPJ";
@@ -195,7 +201,7 @@ function update(fn) {
   try { fn(); paint(); } catch (error) { fail(error); }
 }
 function input(text) {
-  if (typeof text !== "string" || pair?.input(text)) return;
+  if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
     join();
     if (game) {
@@ -207,7 +213,18 @@ function input(text) {
       if (key && !(game.playhouse && key==="b")) app.update(player,key);
     } else if (pad) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
-    } else app.update(player,text);
+    } else {
+      app.update(player,text);
+      if (id==="chess" || id==="checkers") {
+        // Follow the guest through a local hand-off, including forced jumps.
+        const state=JSON.parse(app.snapshot());
+        const next=state[state.turn+"_pid"];
+        if(state.phase==="playing" && next && seated.has(next)) {
+          player=next;
+          $("seat").value=String(next);
+        }
+      }
+    }
     if (id === "launchpad" && text === "launch") {
       const next = app.records()?.launch;
       if (next && next !== id && catalog.some(item=>item.id === next)) {
@@ -402,6 +419,12 @@ function socialControls() {
 }
 function paint(preserve = false) {
   settle();
+  if ((id==="checklist" && renderChecklist(surface,app,input,preserve)) ||
+      (id==="obsidian" && renderVault(surface,app,input,preserve))) {
+    surface.dataset.kind="semantic";
+    $("records").textContent=app.recordsRaw();
+    return "semantic";
+  }
   const view = id === "layout" || id === "default-view" ? app.layout(innerWidth,innerHeight) : app.view();
   if (!view) throw new Error("Empty view");
   const parsed = parseView(view);
@@ -465,7 +488,22 @@ function paint(preserve = false) {
     slot.replaceChildren(a);
   }
   if (id==="light-trails") configureRiders();
-  if (classic) {
+  if (table) {
+    // Keep a single live input surface. Paired games use the shared canvas
+    // and send all moves through the peer session, never a local opponent.
+    const toggle=$("board-style");
+    toggle.hidden=!!pair?.live || !illustrated;
+    toggle.textContent=guided ? "Arcade view" : "Guided board";
+    $("hint").textContent=guided && illustrated && !pair?.live ? boardHints[id] : classic.hint;
+    if (!pair?.live && (!guided || !illustrated)) table.sync();
+  }
+  if (illustrated && table && guided && !pair?.live) {
+    table.draw();
+    $("graphics").hidden=false;
+  } else if (illustrated && id==="cloud-cobbler") {
+    renderCloud(surface,app.records());
+    $("graphics").hidden=false;
+  } else if (classic) {
     const art=illustrated && drawClassic(view,app.records());
     if(art) {
       // Preserve native buttons, accessible text and guest-provided forms.
@@ -610,8 +648,8 @@ function gameShelf(instantiate) {
   load.onclick = ()=>checkpoint(false);
 }
 
-// One explicit device save per app version. Only the Roc guest's snapshot
-// is serialized. Form drafts, the public discussion panel and publisher
+// One explicit device save per app version with the guest snapshot, seats
+// and board opponent. Form drafts, the public discussion panel and publisher
 // identity never enter the save. The Midway edition keeps its own slots.
 function localProgress(instantiate) {
   // Host-scheduled alarms and the launcher catalog are not guest state.
@@ -634,7 +672,7 @@ function localProgress(instantiate) {
   async function checkpoint(writing) {
     busy(true);
     try {
-      const value = writing ? {id,version:meta.version,player,seats:[...seated],state:app.snapshot()} : JSON.parse(stored);
+      const value = writing ? {id,version:meta.version,player,seats:[...seated],opponent:table?.mode(),state:app.snapshot()} : JSON.parse(stored);
       if (value?.id !== id || value.version !== meta.version ||
           !validSeat(value.player) || !Array.isArray(value.seats) ||
           value.seats.length > seatLimit || !value.seats.every(validSeat) ||
@@ -659,8 +697,9 @@ function localProgress(instantiate) {
           notice.textContent = "Saved for this session only. Browser storage is unavailable.";
         }
       } else {
-        const previous = {app,player,paused,seats:[...seated]};
+        const previous = {app,player,paused,awaitingStart,seats:[...seated],opponent:table?.mode()};
         try {
+          table?.restoreMode(value.opponent);
           awaitingStart=false;
           app = candidate;
           seated.clear();
@@ -671,7 +710,8 @@ function localProgress(instantiate) {
           $("seat").value = String(player);
           notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
         } catch (error) {
-          ({app,player,paused} = previous);
+          table?.restoreMode(previous.opponent);
+          ({app,player,paused,awaitingStart} = previous);
           seated.clear();
           for (const seat of previous.seats) seated.add(seat);
           controls(paint());
@@ -729,7 +769,7 @@ async function start() {
   if (!meta) throw new Error("Unknown app.");
   document.title = $("title").textContent = meta.title;
   const unsupported = (meta.permissions || []).filter(cap=>!localCaps.has(cap.split(":")[0]));
-  const notes = unsupported.length ? "Local demo cannot access "+unsupported.join(", ") : "";
+  const notes = unsupported.length ? "Local session cannot access "+unsupported.join(", ") : "";
   $("capabilities").textContent = (meta.platforms || []).join(" · ");
   const challenge = game && !edition ? new URL(location.href).searchParams.get("seed") : null;
   const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
@@ -744,6 +784,21 @@ async function start() {
   }
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
+  if (boardGames.has(id)) {
+    document.body.dataset.table=id;
+    $("board-style").onclick=()=>{
+      guided=!guided;
+      paint(true);
+      surface.focus({preventScroll:true});
+    };
+    table=createTable({
+      id,surface,current:()=>app,instantiate,send:input,player:()=>player,repaint:()=>paint(true),
+      selectPlayer(number) {
+        $("seat").value=String(number);
+        $("seat").onchange();
+      },
+    });
+  }
   if (!game) {
     if (!portable.has(id)) localProgress(instantiate);
     else installSaves(meta,{
@@ -767,7 +822,10 @@ async function start() {
   $("restart").disabled = false;
   $("restart").onclick = ()=>{
     if(pair?.restart())return;
-    if (id !== "basalt-borough" || confirm("Restart from district one? Your saved copy will stay available.")) location.reload();
+    if (id==="basalt-borough" || id==="cloud-cobbler") {
+      if (!confirm("Restart the campaign from the beginning? Your saved copy will stay available.")) return;
+    }
+    location.reload();
   };
   if (wantsPlayers(app.wants())) {
     $("seats").hidden = false;
@@ -851,6 +909,7 @@ async function start() {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,
       busy:()=>restoring,canJoin:!hasOverride(new URL(location.href).searchParams),
       swap(next,seat){
+        table?.cancel();
         cancelHold();motion.reset();
         const previous={app,player,paused,awaitingStart};
         // Keep the solo scorebook and its turn label with the parked game.
@@ -882,7 +941,8 @@ $("pause").onclick = () => { cancelHold(); awaitingStart=false; paused = !paused
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
-  if (game && !gameKey(e.key)) return;
+  // The vault interprets unstructured key input as a replacement note.
+  if (id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();
@@ -900,5 +960,5 @@ window.addEventListener("resize",()=>{
 document.addEventListener("visibilitychange",()=>{
   if (app && document.body.dataset.state === "ready") syncClocks();
 });
-window.addEventListener("pagehide",e=>{ if (!e.persisted) clearTimers(); });
+window.addEventListener("pagehide",e=>{ if (!e.persisted) { table?.cancel(); clearTimers(); } });
 start().catch(fail);
