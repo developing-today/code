@@ -173,6 +173,31 @@ class BoundaryCases(unittest.TestCase):
             self.assertEqual(bad.returncode, 2)
             self.assertNotIn("Traceback", bad.stderr)
 
+    def test_duplicate_manifest_keys_refuse(self):
+        # #24243: duplicate JSON keys must not silently last-win; a
+        # second "families" key erasing a landed family, or a second
+        # "status" inside a family, is refused naming the duplicate.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.json"
+            listing = root / "list.txt"
+            listing.write_text("real_test: test\n")
+            for text in [
+                '{"harness_tests":["real_test"],'
+                '"families":[{"id":"f1","status":"landed",'
+                '"tests":["missing_test"]}],"families":[]}',
+                '{"harness_tests":["real_test"],"families":'
+                '[{"id":"f1","status":"landed","status":"gated",'
+                '"gating_issue":1,"tests":["missing_test"]}]}',
+            ]:
+                manifest.write_text(text)
+                result = self.run_script(
+                    "check-list", str(manifest), str(listing)
+                )
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn("duplicate key", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
