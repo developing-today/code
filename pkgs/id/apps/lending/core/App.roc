@@ -231,7 +231,7 @@ layout = |model, _width, _height| {
 stdio_view : Model -> Str
 stdio_view = |model| {
     rows = List.map(model.equipment, |item| availability_line(model, item))
-    Line.format_lines(List.concat([title], List.append(rows, [model.message])))
+    Line.format_lines(List.concat([title], List.append(rows, model.message)))
 }
 
 availability_line : Model, Equipment -> Str
