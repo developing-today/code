@@ -173,7 +173,10 @@ export default {
       if (room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
         rewrite.on("#midway", {
           element(el) {
-            el.prepend('<a href="/try/realms/">Play Realms ↗</a>', { html: true });
+            el.prepend(
+              '<a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+              { html: true },
+            );
           },
         });
       if (room === "player" && !hasOverride(url.searchParams))

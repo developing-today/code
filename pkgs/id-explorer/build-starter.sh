@@ -30,7 +30,9 @@ bash ../id/apps/loomdeep/realm/build.sh
 bash ../id/examples/bloom-commons/build.sh
 mkdir -p "$dest/garden"
 cp ../id/examples/bloom-commons/rules.wasm "$dest/garden/"
+bash ../id/apps/loomdeep/trail/build.sh
 mkdir -p "$dest/realms"
+cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
 cp realms/{index.html,style.css,app.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs > "$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
