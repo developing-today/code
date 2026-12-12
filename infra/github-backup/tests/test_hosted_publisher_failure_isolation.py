@@ -74,6 +74,11 @@ class PublisherFailureIsolationTests(unittest.TestCase):
         self.assertFalse(
             upload_runs(cancelled=False, root="", install_outcome="success")
         )
+        self.assertFalse(
+            upload_runs(
+                cancelled=False, root="/tmp/backup", install_outcome="failure"
+            )
+        )
 
 
 if __name__ == "__main__":
