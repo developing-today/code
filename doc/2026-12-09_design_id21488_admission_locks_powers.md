@@ -353,3 +353,13 @@ petname book is local to its owner:
 
 Still open: the web surface, and slice 3b (parcel and room domains, waits
 on #6015).
+
+## 2026-12-10T15:00Z Progress: slice 4d (web routes)
+
+- `id-web` serves the lock and tag frames over HTTP: `GET /api/world/{w}/locks`, `PUT`/`DELETE /api/world/{w}/locks/{verb}`, `GET /api/world/{w}/locks/{verb}/test/{subject}` and `PUT`/`DELETE /api/world/{w}/tags/{subject}/{tag}`.
+- Each route builds the session frame and hands it to the new `id_worlds::world_session::admission_http`, so authority, power checks and audit records are the session's own. The answer is the session's server frame as JSON.
+- Credentials: the world admin secret in either spelling, or a signed request in the `x-id-*` headers. The signature covers the frame's canonical target (`/world/<w>/...`), not the route path, so one signed request works on both carriers.
+- An unsigned, non-admin request is now a typed `Unauthenticated` refusal (401 on HTTP); the message is still "admin denied".
+- The routes never create a world. `contract/world-openapi.v1.json` and its drift test list the new paths.
+
+Still open: slice 3b (parcel and room domains, waits on #6015), and an explorer page over these routes if one is wanted.
