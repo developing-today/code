@@ -260,8 +260,11 @@ function draw(action = "", message = "") {
   $("#cavern").setAttribute("aria-label", regions[f.region][0] + ", floor " + f.depth + ", " + f.crew + " workers");
   scene.render(f, action);
   options(f);
-  document.body.dataset.stage = f.stage;
-  document.body.dataset.day = f.day;
+  // Tools and embedded hosts need the committed position even while
+  // the scene and stocks are showing a hypothetical sequence.
+  document.body.dataset.stage = frame.stage;
+  document.body.dataset.day = frame.day;
+  document.body.dataset.preview = String(planning);
   document.body.dataset.state = "ready";
 }
 function pop(text) {

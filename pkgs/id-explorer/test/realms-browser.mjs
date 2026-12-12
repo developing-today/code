@@ -136,11 +136,18 @@ async function lantern(page) {
     await page.click("#journal");
     assert.match(await page.textContent("#collection"), /1 \/ 15/);
     await page.click("#book [data-close]");
+    const persisted = () => page.evaluate(() => localStorage.getItem("id.loomdeep.lantern.LT1"));
+    const checkpoint = await persisted();
+    assert.match(checkpoint, /^LT1\|/);
     await page.click("#planner");
     await job("dig");
     await job("dig");
     assert.equal(await attr("day"), "1");
+    assert.equal(await attr("preview"), "true");
+    assert.equal(await persisted(), checkpoint);
     await page.click("#run");
+    assert.equal(await attr("preview"), "false");
+    assert.notEqual(await persisted(), checkpoint);
     assert.equal(await attr("day"), "3");
     await fits();
     await job("right");
