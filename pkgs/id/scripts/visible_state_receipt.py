@@ -1,8 +1,10 @@
 """Validate the four-cell visible-state experiment receipt, not the experiment."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import stat
 
 SHAPES = ("small", "large")
 HISTORIES = ("short", "long")
@@ -41,9 +43,14 @@ def _constant(name):
 
 
 def _text(value):
-    # Boundary: host/process ids were also unbounded in length.
-    return (isinstance(value, str) and bool(value.strip()) and len(value) <= 256
-            and not any(0xD800 <= ord(ch) <= 0xDFFF for ch in value))
+    # Boundary: host/process ids were also unbounded in length, and
+    # accepted embedded control characters / padding (#23833) — an id
+    # carrying a newline can forge verdict lines, and a padded id is
+    # a second spelling of the same identity.
+    return (isinstance(value, str) and bool(value) and value == value.strip()
+            and len(value) <= 256
+            and not any(ord(ch) < 0x20 or ord(ch) == 0x7F
+                        or 0xD800 <= ord(ch) <= 0xDFFF for ch in value))
 
 
 def _refuse_surrogates(value):
@@ -116,13 +123,40 @@ def validate(receipt):
     return len(processes), 5 * len(processes)
 
 
+def read_receipt(path):
+    """Read the receipt bytes, refusing non-regular files (#23833).
+
+    Stat before opening, like the sibling validators: opening a FIFO
+    blocks forever, and a directory or device must fail closed with
+    a diagnostic instead of a hang or a leaked OSError shape.
+    """
+    if not isinstance(path, (str, os.PathLike)):
+        raise ValueError("receipt path must be a filesystem path")
+    text = os.fspath(path)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise ValueError("receipt path must be a non-empty filesystem path")
+    try:
+        size = len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise ValueError("receipt path must be a non-empty filesystem path") from None
+    if size > 4096:
+        raise ValueError("receipt path must be at most 4096 bytes")
+    try:
+        mode = Path(text).stat().st_mode
+    except OSError:
+        raise ValueError("receipt path must be a regular file") from None
+    if not stat.S_ISREG(mode):
+        raise ValueError("receipt path must be a regular file")
+    with Path(text).open("rb") as stream:
+        return stream.read(MAX_BYTES + 1)
+
+
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("receipt", type=Path)
     args = parser.parse_args()
     try:
-        with args.receipt.open("rb") as stream:
-            encoded = stream.read(MAX_BYTES + 1)
+        encoded = read_receipt(args.receipt)
         require(len(encoded) <= MAX_BYTES, "receipt is too large")
         processes, pairs = validate(loads(encoded))
     except (OSError, ValueError, RecursionError) as error:
