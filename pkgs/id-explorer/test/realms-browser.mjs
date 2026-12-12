@@ -92,29 +92,62 @@ async function verify(mf) {
   assert.equal((await mf.dispatchFetch(url + "0")).status, 400);
   assert.equal((await read(url)).sites.length, 0);
   const users = [first];
-  while (users.length < 128) users.push(...await Promise.all(
-    Array.from({length: Math.min(8,128-users.length)}, () => signIn(mf))));
+  const capacity = 512;
+  while (users.length < capacity) users.push(...await Promise.all(
+    Array.from({length: Math.min(8, capacity-users.length)}, () => signIn(mf))));
   const join = async user => (await ok(order(user.cookie))).json();
   const seats = [];
-  for (let i = 0; i < 128; i += 32) {
-    seats.push(...(await Promise.all(users.slice(i, i + 32).map(join))).map(s => s.me));
+  for (let i = 0; i < capacity; i += 16) {
+    seats.push(...await Promise.all(users.slice(i, i + 16).map(async u => (await join(u)).me)));
   }
-  assert.equal(new Set(seats).size, 128);
+  assert.equal(new Set(seats).size, capacity);
   assert.equal((await join(first)).me, seats[0]);
   assert.equal((await order((await signIn(mf)).cookie)).status, 409);
   const races = await Promise.all(["go 1 2","go 3 4"].map(k => order(first.cookie, k, seats[0])));
   assert.deepEqual(races.map(r=>r.status).sort(), [200,409]);
-  const moves = await Promise.all(users.slice(1).map(async (u,i) =>
-    (await ok(order(u.cookie, "go " + (i+1) + " 43", seats[i+1]))).json()));
-  assert.ok(moves.every((v,i) => v.me === seats[i+1] && v.version === seats[i+1] + 128));
+  // Bound retained frames independently of roster size.
+  for (let i = 1; i < capacity; i += 16) {
+    await Promise.all(users.slice(i,i+16).map(async (u,j) => {
+      const seat = seats[i+j];
+      const v = await (await ok(order(u.cookie, "go " + (i+j) + " 43", seat))).json();
+      assert.equal(v.me, seat);
+      assert.equal(v.version, seat + capacity);
+    }));
+  }
+  const commit = async (i, key, changes) => {
+    const data = await (await ok(order(users[i].cookie, key, seats[i] + changes*capacity))).json();
+    assert.equal(data.version, seats[i] + (changes+1)*capacity);
+  };
+  const team = [0,1,2,3,4,5];
+  await Promise.all(team.map(i => commit(i,"guild 2",1)));
+  await Promise.all(team.map(i => commit(i,"pledge",2)));
+  assert.equal((await order(first.cookie,"pledge",seats[0]+3*capacity)).status,422);
+  assert.equal((await order(first.cookie,"guild 1",seats[0]+3*capacity)).status,422);
+  assert.equal((await order(first.cookie,"crest 64",seats[0]+3*capacity)).status,400);
+  const beforeSignal = await read(url);
+  await commit(0,"crest 63",3);
+  await commit(0,"signal 3",4);
+  const changed = await mf.dispatchFetch(url + "&since=" + beforeSignal.revision);
+  assert.equal(changed.status, 200);
+  await changed.arrayBuffer();
   const publicView = await read(url);
   assert.equal(publicView.me, 0);
   assert.equal(publicView.signedIn, false);
-  assert.equal(publicView.sites.length, 128);
+  assert.equal(publicView.sites.length, capacity);
+  assert.equal(publicView.guilds[1].level, 1);
+  assert.equal(publicView.guilds[1].total, 6);
+  assert.ok(team.every(i => publicView.sites[seats[i]-1].pledges === 1 && publicView.sites[seats[i]-1].ore === 8));
+  assert.equal(publicView.sites[seats[0]-1].crest, 63);
+  assert.equal(publicView.sites[seats[0]-1].signal, 3);
+  const poll = url + "&since=" + publicView.revision;
+  assert.equal((await mf.dispatchFetch(poll)).status, 204);
+  assert.equal((await read(poll, first.cookie)).me, seats[0]);
+  assert.equal((await read(url.replace("8","64"))).world, 64);
+  assert.equal((await mf.dispatchFetch(url.replace("8","65"))).status, 400);
   assert.ok(!JSON.stringify(publicView).includes(first.actor));
   assert.equal((await read(url.replace("8", "9"), first.cookie)).me, 0);
   assert.equal((await read(url, first.cookie)).me, seats[0]);
-  console.log("REALM WORKER verified 128 signed-in owners, concurrent join and orders, isolated worlds");
+  console.log("REALM WORKER verified 512 signed-in owners, concurrent orders, guild delivery, signals, polling and isolated worlds");
 }
 
 // Oracle: a new guest reaches the first fork in three days without a
@@ -140,6 +173,23 @@ async function lantern(page) {
       const data = canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height);
       return new Set(new Uint32Array(data.data.buffer)).size > 25;
     }));
+    // A legacy browser save must start the same expedition and stay playable.
+    await page.evaluate(() => {
+      const key = "id.loomdeep.lantern.LT1";
+      const saved = localStorage.getItem(key);
+      if (!saved?.startsWith("LT2|")) throw Error("Missing new checkpoint");
+      localStorage.setItem(key, saved.split("|").slice(0,-7).join("|").replace(/^LT2/,"LT1"));
+    });
+    await page.reload();
+    await ready();
+    await page.click("#village [data-site=mine]");
+    await page.locator("#siteForecast").waitFor();
+    await page.click("#jobPreview [data-close]");
+    assert.equal(await attr("day"), "0");
+    await page.click("#camp");
+    await page.click("[data-coat='2']");
+    await page.locator("[data-coat='2'][aria-pressed=true]").waitFor();
+    await page.click("#campPanel [data-close]");
     await job("dig");
     assert.equal(await page.textContent("#prompt"), "Lantern moth");
     await job("share");
@@ -150,7 +200,7 @@ async function lantern(page) {
     await page.click("#book [data-close]");
     const persisted = () => page.evaluate(() => localStorage.getItem("id.loomdeep.lantern.LT1"));
     const checkpoint = await persisted();
-    assert.match(checkpoint, /^LT1\|/);
+    assert.match(checkpoint, /^LT2\|/);
     await page.click("#planner");
     await job("dig");
     await job("dig");
@@ -164,9 +214,16 @@ async function lantern(page) {
     await fits();
     await job("right");
     assert.equal(await attr("stage"), "2");
+    await page.click("#camp");
+    await page.click("[data-order=mica]");
+    assert.equal(await attr("companion"), "2");
     await page.reload();
     await ready();
     assert.equal(await attr("stage"), "2");
+    assert.equal(await attr("companion"), "2");
+    await page.click("#camp");
+    await page.locator("[data-coat='2'][aria-pressed=true]").waitFor();
+    await page.click("#campPanel [data-close]");
     await page.click("#planner");
     await page.click("#auto");
     assert.ok(await page.isEnabled("#run"));
@@ -176,7 +233,7 @@ async function lantern(page) {
     const [download] = await Promise.all([page.waitForEvent("download"), page.click("#export")]);
     const path = await download.path();
     const backup = await readFile(path, "utf8");
-    assert.match(backup, /^LT1\|/);
+    assert.match(backup, /^LT2\|/);
     await page.setInputFiles("#file", {name:"broken.txt",mimeType:"text/plain",buffer:Buffer.from("bad")});
     await page.locator("#file-status:not(:empty)").waitFor();
     assert.equal(await attr("stage"), "2");
@@ -190,7 +247,9 @@ async function lantern(page) {
     await page.emulateMedia({reducedMotion:"reduce"});
     await page.setViewportSize({width:1280,height:900});
     await fits();
-    await job("mine");
+    await page.click("#village [data-site=mine]");
+    await page.click("#sendJob");
+    assert.equal(await attr("day"), "4");
     await page.click("#help");
     await page.locator("#rules[open]").waitFor();
     await page.keyboard.press("Escape");
@@ -241,10 +300,31 @@ async function exercise(page, mf) {
     await page.locator("#orders").waitFor();
     await fits();
     await page.locator("#mission").waitFor();
+    await page.click("#guilds");
+    await page.click("button[data-guild='1']");
+    await page.click("#joinGuild");
+    await page.locator("#pledge").waitFor();
+    await page.click("#pledge");
+    await page.waitForFunction(() => document.querySelector("#pledgeCount").textContent === "1 / 6");
+    await fits();
+    await page.click("#guildHall [data-close]");
+    await page.click("#banner");
+    await page.selectOption("#palette", "2");
+    await page.selectOption("#symbol", "3");
+    await page.click("#saveCrest");
+    await page.locator("#crestNow[data-crest='19']").waitFor();
+    await page.selectOption("#signal", "1");
+    await page.click("#sendSignal");
+    await page.waitForFunction(() => /request aid/i.test(document.querySelector("#signalNow").textContent));
+    await page.click("#heraldry [data-close]");
     await page.click("#styles [data-style=Keep]");
     await page.locator("#styles [data-style=Keep][aria-pressed=true]").waitFor();
     await page.click("#seek [data-site='0']");
     await page.click("#advanced summary");
+    await page.locator("#slots button").nth(2).click();
+    await page.selectOption("#instruction","V");
+    assert.equal((await page.inputValue("#plan"))[2],"V");
+    await page.click("#restorePlan");
     await page.fill("#plan", "FMVMBJMGFMPJ");
     await page.click("#install");
     await page.getByText("Program installed.", {exact:true}).waitFor();
@@ -256,11 +336,23 @@ async function exercise(page, mf) {
     await ready();
     assert.equal(await page.inputValue("#plan"),"FMVMBJMGFMPJ");
     assert.match(await page.textContent("#route"), /4095, 0/);
+    await page.click("#banner");
+    await page.locator("#crestNow[data-crest='19']").waitFor();
+    await page.click("#heraldry [data-close]");
     await page.selectOption("#world", "8");
     await ready();
-    await page.waitForFunction(() => document.querySelector("#site").options.length === 128);
+    await page.waitForFunction(() => document.querySelector("#site").options.length === 512);
     await fits();
     await page.locator("#chronicle").waitFor();
+    await page.click("#directory");
+    await page.selectOption("#hallGuild","2");
+    await page.selectOption("#hallFilter","3");
+    await page.locator("#hallRows button[data-hall]").first().waitFor();
+    assert.equal(await page.locator("#hallRows button[data-hall]").count(),1);
+    await page.selectOption("#hallGuild","");
+    await page.selectOption("#hallFilter","");
+    await page.fill("#hallSearch","512");
+    await page.click("#hallRows button[data-hall='512']");
     await page.click("#in");
     await page.selectOption("#site","120");
     await page.click("#locate");
@@ -268,7 +360,7 @@ async function exercise(page, mf) {
     await page.locator("#manual[open]").waitFor();
     await page.keyboard.press("Escape");
     assert.deepEqual(errors, []);
-    console.log("REALM MOBILE verified passkey, orders, reload, 128-hall atlas and guide");
+    console.log("REALM MOBILE verified passkey, guild, pledge, heraldry, signals, visual program editor, reload, 512-hall directory and guide");
   } catch (e) {
     console.error(errors, await page.locator("#notice,#form-error,#clock,#count").allTextContents());
     throw e;
