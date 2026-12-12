@@ -127,3 +127,12 @@ class CypherTests(unittest.TestCase):
         with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
             cypher_export.export(self.graph, self.path)
         self.assertFalse(self.path.exists())
+
+    def test_overlong_bundle_path_fails_closed(self):
+        # Boundary (lane 0936-R-BE775): an overlong bundle path raises
+        # ValueError, never a raw OSError ENAMETOOLONG from mkdir/open.
+        bad = "x" * 5000
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.export(self.graph, bad)
+        with self.assertRaisesRegex(ValueError, "expected a non-empty bundle path"):
+            cypher_export.read_rows(bad)

@@ -69,9 +69,11 @@ def export(collection, path):
     if not isinstance(text, str) or not text or "\0" in text:
         raise ValueError("expected a non-empty bundle path")
     try:
-        text.encode("utf-8")
+        size = len(text.encode("utf-8"))
     except UnicodeEncodeError:
         raise ValueError("expected a UTF-8-encodable bundle path") from None
+    if size > 4096:
+        raise ValueError("expected a UTF-8-encodable bundle path")
     root = Path(text)
     if not callable(getattr(collection, "objects", None)):
         raise ValueError("expected a collection with objects")
