@@ -117,7 +117,10 @@ export function installSaves(meta, {current, instantiate, replace}) {
   async function open(text) {
     const snapshot = await decodeSave(meta,text);
     const candidate = await stageCopy(snapshot,instantiate);
-    if (!confirm("Replace this open local session? Any unsaved edits will be lost.")) return;
+    if (!confirm("Replace this open local session? Any unsaved edits will be lost.")) {
+      message.textContent = "Open cancelled. The current session is unchanged.";
+      return;
+    }
     replace(candidate);
     message.textContent = "Opened in this tab. The saved copy is unchanged.";
   }
@@ -158,6 +161,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
     const selected = file.files?.[0];
     file.value = "";
     if (!selected) return;
+    message.textContent = "";
     actions.disabled = true;
     try {
       if (selected.size > maxBytes) throw new SaveError("Choose a file up to 512 KB.");

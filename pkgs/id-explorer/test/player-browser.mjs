@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { portable } from "../player/saves.mjs";
 import { starterResponse } from "../src/starter.ts";
 
 import {midway} from "../../id/examples/roc-web-wasm/web/midway.mjs";
@@ -67,7 +68,8 @@ async function exercise() {
   }
   for (const {id} of expected) {
     await open(id);
-    if (await page.isVisible("#copies")) {
+    assert.equal(await page.isVisible("#copies"),portable.has(id),id+" save controls");
+    if (portable.has(id)) {
       await page.tap("#copies summary");
       await page.tap("#copy-save");
       await page.waitForFunction(()=>document.querySelector("#copy-status").textContent);
@@ -204,6 +206,10 @@ async function exercise() {
   await upload(Buffer.from(copy.toString().replace("library","garden")));
   await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("damaged"));
   assert.deepEqual(await records(),fresh);
+  page.once("dialog",dialog=>dialog.dismiss());
+  await upload(copy);
+  await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("cancelled"));
+  assert.deepEqual(await records(),fresh);
   page.once("dialog",dialog=>dialog.accept());
   await upload(copy);
   await page.waitForFunction(()=>document.querySelector("#copy-status").textContent.includes("Opened in"));
@@ -225,6 +231,15 @@ async function exercise() {
     for (const [key,value] of Object.entries(values)) await entry.locator('[name="'+key+'"]').fill(value);
     await entry.locator("button").first().tap();
     assert.ok(check(await records()),id+" form · "+await page.textContent("#records"));
+    if (portable.has(id)) {
+      await page.tap("#copies summary");
+      await page.tap("#copy-save");
+      await page.waitForSelector("#copy-load:enabled");
+      await open(id);
+      await page.tap("#copies summary");
+      await load();
+      assert.ok(check(await records()),id+" restored form · "+await page.textContent("#records"));
+    }
     if (id === "irc") {
       await page.tap(".local-channels button:nth-child(2)");
       assert.equal((await records()).active_channel,"#general");
