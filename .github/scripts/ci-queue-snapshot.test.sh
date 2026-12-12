@@ -140,4 +140,29 @@ expect_reject run-in-both-inputs 1 "appears in both" \
   --queued-json "$TMP/both-q.json" --in-progress-json "$TMP/both-p.json" \
   --now "2026-11-23T04:35:00Z"
 
+
+# #23988: oldest_queued is by instant, not lexical string: a run at
+# 12:00+05:00 (07:00Z) is older than one at 08:00Z; equal instants
+# tie-break by smallest id regardless of input order.
+printf '%s' '{"workflow_runs":[{"id":2,"event":"push","created_at":"2026-11-11T08:00:00Z"},{"id":1,"event":"push","created_at":"2026-11-11T12:00:00+05:00"}]}' >"$TMP/offset-q.json"
+printf '%s' '{"workflow_runs":[]}' >"$TMP/empty-p.json"
+out="$(bash "$SCRIPT" --queued-json "$TMP/offset-q.json" --in-progress-json "$TMP/empty-p.json" --now "2026-11-23T04:35:00Z")"
+echo "$out" | grep -q "ci-queue-snapshot: oldest_queued id=1 created=2026-11-11T12:00:00+05:00"
+echo "pass: oldest queued by instant across offsets"
+printf '%s' '{"workflow_runs":[{"id":9,"event":"push","created_at":"2026-11-11T08:00:00Z"},{"id":3,"event":"push","created_at":"2026-11-11T13:00:00+05:00"}]}' >"$TMP/tie-q.json"
+out="$(bash "$SCRIPT" --queued-json "$TMP/tie-q.json" --in-progress-json "$TMP/empty-p.json" --now "2026-11-23T04:35:00Z")"
+echo "$out" | grep -q "ci-queue-snapshot: oldest_queued id=3 created=2026-11-11T13:00:00+05:00"
+echo "pass: oldest queued tie breaks by smallest id"
+
+# #23988: present-but-null total_count/status are misshapen, never
+# absent; absent keys (above fixtures) stay accepted.
+printf '%s' '{"total_count":null,"workflow_runs":[]}' >"$TMP/null-total.json"
+expect_reject null-total-count 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/null-total.json" --in-progress-json "$TMP/empty-p.json" \
+  --now "2026-11-23T04:35:00Z"
+printf '%s' '{"workflow_runs":[{"id":1,"event":"push","status":null,"created_at":"2026-11-11T00:00:00Z"}]}' >"$TMP/null-status.json"
+expect_reject null-status 1 "not an object with a workflow_runs array" \
+  --queued-json "$TMP/null-status.json" --in-progress-json "$TMP/empty-p.json" \
+  --now "2026-11-23T04:35:00Z"
+
 echo 'PASS ci-queue-snapshot fixtures'
