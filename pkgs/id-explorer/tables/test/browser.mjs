@@ -77,6 +77,21 @@ try {
       await page.tap("#cancel");
       assert.equal(await page.locator("tbody tr").count(),2);
     }
+    // Formula-safe export must never collapse distinct original headings.
+    await upload(Buffer.from("=name,'=name\nleft,right"));
+    await page.locator("#csv-note").waitFor();
+    assert.match(await page.innerText("#csv-note"),/Download JSON/);
+    assert.ok(await page.isDisabled("#csv"));
+    assert.deepEqual(JSON.parse(await save("json")),[{"=name":"left","'=name":"right"}]);
+    await page.tap("#chooser summary");
+    await page.locator("#columns input").last().tap();
+    assert.equal(await page.isDisabled("#csv"),false);
+    assert.equal(await page.isVisible("#csv-note"),false);
+    await upload(Buffer.from("="+"x".repeat(79)+"\nval"));
+    await page.locator("#csv-note").waitFor();
+    assert.match(await page.innerText("#csv-note"),/80 characters/);
+    assert.ok(await page.isDisabled("#csv"));
+    assert.equal(await page.isDisabled("#json"),false);
     await page.tap("#paste");
     await page.fill("#text",Array.from({length:27},(_,i)=>"row "+i+";🍊").join("\n"));
     await page.uncheck("#headings");

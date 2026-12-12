@@ -103,10 +103,27 @@ export function json({headers, rows}) {
 
 // Spreadsheet readers may execute quoted fields. Mark risky values as text,
 // even when an invisible prefix obscures the first character.
+function protectedText(value) {
+  return /^[\s\p{Cf}]*[=+\-@＝＋－＠\t\r\n]/u.test(value) ? "'" + value : value;
+}
+
+// Adding that prefix may make two distinct names identical, or push a
+// name or field past the parser limit. Never publish an ambiguous CSV.
+export function csvIssue({headers, rows}) {
+  const names = headers.map(protectedText);
+  if (new Set(names).size !== names.length)
+    return "Protecting formulas would give two columns the same CSV name. Download JSON to keep both names or deselect one column.";
+  if (names.some(name => name.length > 80))
+    return "Protecting formulas would make a CSV column name longer than 80 characters. Download JSON to keep the original name.";
+  if (rows.some(row => row.some(value => value.length === 32768 && protectedText(value).length > 32768)))
+    return "Protecting formulas would make a CSV cell longer than 32,768 characters. Download JSON to keep its full text.";
+  return "";
+}
 function quote(value) {
-  const protect = /^[\s\p{Cf}]*[=+\-@＝＋－＠\t\r\n]/u.test(value);
-  return '"' + (protect ? "'" : "") + value.replaceAll('"', '""') + '"';
+  return '"' + protectedText(value).replaceAll('"', '""') + '"';
 }
 export function csv({headers, rows}) {
+  const issue = csvIssue({headers, rows});
+  if (issue) throw new Error(issue);
   return "\uFEFF" + [headers, ...rows].map(row => row.map(quote).join(",")).join("\r\n") + "\r\n";
 }

@@ -24,7 +24,9 @@ every matching row, even when previewing a single page.
 CSV uses UTF-8 with a byte order mark, CRLF records and quoted cells.
 Potential formulas and signed numbers get an apostrophe prefix to mark
 them as text. JSON preserves original values as strings under their
-selected column names. Use JSON for lossless transfer of these values.
+selected column names. Use JSON for lossless transfer of these values. If the CSV text prefix
+would create duplicate headers or exceed the name or field limit, CSV is
+disabled and JSON remains available.
 
 Source data stays in memory. No network requests are required after the
 page assets load. **Clear** removes the open table from the page. Downloaded

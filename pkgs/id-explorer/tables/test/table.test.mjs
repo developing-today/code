@@ -72,3 +72,17 @@ test("property: projection, search, stable deduplication and safe round trips ma
     assert.deepEqual(select(data,[],query,true).rows,[]);
   }
 });
+
+test("oracle: formula prefixes cannot introduce duplicate names or overlong CSV data", () => {
+  for (const text of ["=name,'=name\nleft,right", "="+"x".repeat(79)+"\n1", "h\n="+"x".repeat(32767)]) {
+    const table = parse(text);
+    assert.throws(()=>csv(table),/Download JSON/);
+    const decoded = JSON.parse(json(table));
+    assert.deepEqual(Object.keys(decoded[0]),table.headers);
+    assert.deepEqual(Object.values(decoded[0]),table.rows[0]);
+  }
+  const withRoom = parse("="+"x".repeat(78)+"\n="+"x".repeat(32766));
+  const saved = parse(csv(withRoom));
+  assert.equal(saved.headers[0].length,80);
+  assert.equal(saved.rows[0][0].length,32768);
+});
