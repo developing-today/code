@@ -1,5 +1,60 @@
-# ID flock lab
+# Flock Observatory
 
-The experiment in #22767 runs one steering policy on three hosts. Roc owns the policy. Each host owns transient entity storage and executes the same fixed-step arithmetic. The durable graph can retain a seed, policy and boundary checkpoint. Replaying a run needs no graph writes per bird.
+Run one [Roc steering policy](../flock-roc/README.md) on Bevy ECS, hecs, packed arrays or packed arrays with Rayon integration. Switch storage at a tick boundary while the flight continues. Open the same recorded session [offline in a browser](../flock-view/README.md).
 
-Keep simulation timings separate from capture and display. Compare exact states before timing. A faster result on this task says nothing about structural changes, relation queries or full-world throughput.
+## Fly it
+
+Use stable Rust with the committed lockfile. Start in this directory. Linux windowed runs require an X11 display, keyboard support (libxkbcommon) and OpenGL. The comparison runner needs none of these.
+
+```sh
+cargo run --locked --release --features live -- --live --birds 10000 --ticks 256 --plan ../flock-roc/migration.flock
+```
+
+Press **1** for Bevy, **2** for hecs, **3** for packed or **4** for parallel. **Space** pauses. **Right** steps once while paused. **R** returns to the seed. **Esc** closes the window. It aims for 30 logical ticks per second, catches up at most four at a time, and loops the selected policy. Resizing and redraws leave the simulation clock independent. To bound drawing costs the window renders at most 24,000 stable IDs. The simulator moves every bird.
+
+## Compare and replay
+
+```sh
+cargo test --locked
+cargo run --locked --release -- --birds 100000 --ticks 256 --plan ../flock-roc/migration.flock
+cargo run --locked --release -- --backend bevy --switch 60:hecs --birds 10000 --ticks 120 --plan ../flock-roc/migration.flock --record /tmp/demo.flock
+```
+
+The comparator checks every final position and velocity, ordered by stable ID. A fingerprint helps locate the right log. Tests additionally compare every tick through all 16 handoff pairs. A switch rebuilds the target store after 60 completed ticks in the example. It preserves the seed-derived trajectory. The time to copy and spawn is reported separately as `switch_us`. Large worlds may visibly pause.
+
+Open [the viewer](../flock-view/index.html) from disk and select the new file. Existing files are never overwritten. The recording carries positions for display only. After ASCII `IDFLOCK1`, three little-endian u32 values give bird count, tick count and side. Each completed tick writes signed little-endian i32 x and y for each bird. Export is capped at 512 MiB. A simulation checkpoint also needs velocity and policy state.
+
+The checked-in [migration trace](../flock-roc/migration.flock) works without a Roc installation. To author another flight, build `flock-stdio` as described in the policy directory and stream four decisions. The guest emits tick zero at startup and advances for each input line. The host validates the entire plan before stepping.
+
+```sh
+printf 'scatter\nstep\nregroup\nglide\n' | ../flock-roc/flock-stdio | cargo run --locked --release -- --ticks 5 --plan -
+```
+
+## How the comparison works
+
+[Reynolds' flocking rules](https://www.red3d.com/cwr/boids/) inform a deliberately coarse approximation. Each 256-unit cell stores the previous tick's count, position sums and velocity sums. A wrapped 3×3 group supplies cohesion and alignment, including the observing bird. Separation pushes away from the occupied cell's own center. An isolated bird does not repel itself. Coincident birds can stay coincident. This model cannot resolve physical collisions.
+
+Cell-relative integer coordinates keep sums bounded, even when a million birds share one cell. The two traversals and field resolution cost O(birds + cells) per tick. The [Bevy](https://docs.rs/bevy_ecs/0.19.1/bevy_ecs/world/struct.World.html) and [hecs](https://docs.rs/hecs/0.11.2/hecs/struct.World.html) paths use one archetype and single-threaded queries. Packed uses separate position and velocity arrays. Parallel distributes only the final integration pass. A full Bevy app, changes to archetypes, networking, graph lookups, rendering and guest startup are outside this comparison.
+
+The lab owns a transient projection. One possible durable representation is a seed, versioned policy, ordered commands and occasional checkpoints. No per-bird writes, network service or account are needed here.
+
+## Measurements
+
+```sh
+cargo build --release --locked
+RAYON_NUM_THREADS=4 python3 -I measure.py
+```
+
+The script first checks equality at each scale, then rotates the starting backend over three runs. Each number below pairs median **million bird updates/s** with the median of three **p95 tick times in ms**. Timed sections include field clearing, accumulation, resolution and movement. They exclude process and host startup, plan loading, storage migration, recording, snapshots, checksums and display.
+
+| Birds | Ticks | Bevy ECS | hecs | Packed | Parallel |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 120 | 47.65 / 0.222 | 49.01 / 0.216 | 51.65 / 0.206 | 53.79 / 0.208 |
+| 100,000 | 120 | 44.66 / 2.292 | 44.87 / 2.273 | 47.26 / 2.161 | 54.94 / 1.895 |
+| 1,000,000 | 48 | 25.89 / 40.308 | 26.41 / 39.373 | 27.12 / 37.997 | 41.06 / 24.737 |
+
+The [first Fleet sample](https://github.com/dezren39/fleet/actions/runs/48910642822) ran on Intel(R) Xeon(R) 6975P-C, 4 logical CPUs, four Rayon threads and seed 7. See [all 36 samples and build identifiers](evidence/2026-12-12-a.ndjson). The measurement finished before that job stopped in a separate X11 smoke test due to a missing keyboard library.
+
+The [second sample](evidence/2026-12-12-b.ndjson) on the same CPU model and four logical CPUs measured 26.45, 26.03, 27.32 and 40.69 million bird updates/s respectively at one million birds. Bevy and hecs traded places. The parallel path recorded 24.891 ms median p95. [Fleet](https://github.com/dezren39/fleet/actions/runs/48911355421) also opened the native window, migrated all four hosts, compared canonical state and read the displayed pixels. An independent repository-wide registry check later reported 11 uncovered suites outside this example.
+
+At one million birds the parallel path was the only one whose median p95 in the first run fit a 33.33 ms simulation budget. A render loop and networking still need their own time. Treat these numbers as a starting point for [equal-thread comparisons](https://github.com/developing-today/code/issues/22796), [membership churn](https://github.com/developing-today/code/issues/22771) and [device qualification](https://github.com/developing-today/code/issues/21853). They apply to this model and runner.
