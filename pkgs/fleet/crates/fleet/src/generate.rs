@@ -147,6 +147,12 @@ pub enum Algorithm {
     /// [`generate`] refuses this algorithm because the alphabet does
     /// not travel in a [`GenerateRequest`].
     GraphemePassword { len: usize },
+    /// A passphrase of `words` words sampled uniformly from the
+    /// pinned EFF large wordlist (GEN-02, #21758). Produced by
+    /// [`generate_passphrase`], which owns the policy;
+    /// [`generate`] refuses this algorithm because the policy does
+    /// not travel in a [`GenerateRequest`].
+    Passphrase { words: usize },
     /// An RFC 9562 UUIDv4 identifier (GEN-03, #18849). Produced by
     /// [`generate_uuid4`], which owns the construction;
     /// [`generate`] refuses this algorithm because the entry point
@@ -171,6 +177,7 @@ impl Algorithm {
             Algorithm::RandomBytes { .. } => "random-bytes",
             Algorithm::AsciiPassword { .. } => "ascii-password",
             Algorithm::GraphemePassword { .. } => "grapheme-password",
+            Algorithm::Passphrase { .. } => "passphrase",
             Algorithm::Uuid4 => "uuid4",
             Algorithm::TokenUrlsafe => "token-urlsafe",
         }
@@ -182,6 +189,7 @@ impl Algorithm {
             Algorithm::RandomBytes { .. } => false,
             Algorithm::AsciiPassword { .. } => false,
             Algorithm::GraphemePassword { .. } => false,
+            Algorithm::Passphrase { .. } => false,
             Algorithm::Uuid4 => false,
             Algorithm::TokenUrlsafe => false,
         }
@@ -196,6 +204,7 @@ impl Algorithm {
             ) => true,
             (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
             (Algorithm::GraphemePassword { .. }, Format::Raw) => true,
+            (Algorithm::Passphrase { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
             (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
             _ => false,
@@ -840,6 +849,7 @@ pub struct GeneratedArtifact {
     effective_entropy_bits: f64,
     password_profile: Option<&'static str>,
     password_constraints: Option<PasswordConstraintReceipt>,
+    passphrase: Option<PassphraseReceipt>,
     material: Material,
 }
 
@@ -848,6 +858,12 @@ struct PasswordConstraintReceipt {
     required_classes: Vec<String>,
     fallback_used: bool,
     rejection_attempts: usize,
+}
+
+#[derive(Debug)]
+struct PassphraseReceipt {
+    word_count: usize,
+    separator: String,
 }
 
 impl GeneratedArtifact {
@@ -931,6 +947,13 @@ impl GeneratedArtifact {
             receipt["constraint_rejection_attempts"] =
                 serde_json::json!(constraints.rejection_attempts);
         }
+        if let Some(passphrase) = &self.passphrase {
+            receipt["passphrase_word_count"] = serde_json::json!(passphrase.word_count);
+            receipt["passphrase_separator"] = serde_json::json!(passphrase.separator);
+            receipt["wordlist"] = serde_json::json!(EFF_LARGE_WORDLIST_NAME);
+            receipt["wordlist_word_count"] = serde_json::json!(EFF_LARGE_WORDLIST_WORD_COUNT);
+            receipt["wordlist_sha256"] = serde_json::json!(EFF_LARGE_WORDLIST_SHA256);
+        }
         receipt
     }
 }
@@ -974,6 +997,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
         Algorithm::GraphemePassword { .. } => {
             return Err(GenerateError::UnsupportedCapability(
                 "grapheme passwords carry an alphabet; use generate_grapheme_password",
+            ));
+        }
+        Algorithm::Passphrase { .. } => {
+            return Err(GenerateError::UnsupportedCapability(
+                "passphrases carry a policy; use generate_passphrase",
             ));
         }
         Algorithm::Uuid4 => {
@@ -1055,6 +1083,7 @@ pub fn generate(
         locator: request.locator.clone(),
         effective_entropy_bits: (len as f64) * 8.0,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material,
     })
@@ -1678,6 +1707,7 @@ pub fn generate_password(
         locator: policy.locator.clone(),
         effective_entropy_bits,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
@@ -1899,6 +1929,7 @@ pub fn generate_grapheme_password(
             locator: policy.locator.clone(),
             effective_entropy_bits,
             password_profile: None,
+            passphrase: None,
             password_constraints: None,
             material: Material::Secret(SecretBytes(Zeroizing::new(
                 std::mem::take(&mut *password).into_bytes(),
@@ -2172,6 +2203,7 @@ fn constrained_artifact(
         locator: policy.locator.clone(),
         effective_entropy_bits,
         password_profile: None,
+        passphrase: None,
         password_constraints: Some(PasswordConstraintReceipt {
             required_classes: class_names.to_vec(),
             fallback_used,
@@ -2179,6 +2211,187 @@ fn constrained_artifact(
         }),
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
+        ))),
+    })
+}
+
+// ---------------------------------------------------------------------
+// GEN-02 passphrase slice (#21758): passphrases sampled uniformly
+// from the pinned EFF large wordlist.
+//
+// The wordlist is vendored byte-for-byte from the EFF's canonical
+// download (https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt)
+// at `src/generate/eff_large_wordlist.txt` and pinned two ways: its
+// SHA-256 must equal [`EFF_LARGE_WORDLIST_SHA256`], and every line's
+// dice key must be the exact base-6 sequence 11111..=66666 in order.
+// Either check failing refuses generation before any entropy is
+// drawn, so a corrupted or swapped list can never silently change
+// the sample space. Each word is drawn with the same unbiased
+// rejection sampler as the grapheme generators, so a passphrase of
+// `n` words carries exactly `n * log2(7776)` bits of entropy.
+
+/// Stable wordlist identifier recorded in receipts.
+pub const EFF_LARGE_WORDLIST_NAME: &str = "eff-large-wordlist-1.0";
+
+/// Number of words in the pinned EFF large wordlist: 6^5.
+pub const EFF_LARGE_WORDLIST_WORD_COUNT: usize = 7776;
+
+/// SHA-256 of the pinned wordlist file's bytes, as vendored.
+pub const EFF_LARGE_WORDLIST_SHA256: &str =
+    "addd35536511597a02fa0a9ff1e5284677b8883b83e986e43f15a3db996b903e";
+
+const EFF_LARGE_WORDLIST_TEXT: &str = include_str!("generate/eff_large_wordlist.txt");
+
+/// Default number of words in a generated passphrase. Six words
+/// carry ~77.5 bits, above the module's 70-bit default floor.
+pub const DEFAULT_PASSPHRASE_WORDS: usize = 6;
+
+/// Maximum number of words in a generated passphrase.
+pub const MAX_PASSPHRASE_WORDS: usize = 64;
+
+/// Default separator joining passphrase words.
+pub const DEFAULT_PASSPHRASE_SEPARATOR: &str = "-";
+
+/// A passphrase policy: how many words to draw from the pinned EFF
+/// large wordlist, and how to join them. The wordlist itself is not
+/// a policy input — it is pinned by the module — so every caller
+/// samples the same space and receipts stay comparable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PassphrasePolicy {
+    /// Number of words in the generated passphrase.
+    pub words: usize,
+    /// Separator inserted between words. May be empty; must not
+    /// contain control characters.
+    pub separator: String,
+    /// Optional non-secret display name or path, copied to the receipt.
+    pub locator: Option<String>,
+    /// Optional entropy floor override. `None` uses the default
+    /// [`DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS`] floor.
+    pub entropy_floor_bits: Option<u32>,
+}
+
+impl Default for PassphrasePolicy {
+    fn default() -> Self {
+        PassphrasePolicy {
+            words: DEFAULT_PASSPHRASE_WORDS,
+            separator: DEFAULT_PASSPHRASE_SEPARATOR.to_string(),
+            locator: None,
+            entropy_floor_bits: None,
+        }
+    }
+}
+
+/// Verify the pin and return the wordlist words in dice order.
+///
+/// The checksum runs over the vendored bytes on every call: 7,776
+/// short lines hash in well under a millisecond, and re-verifying
+/// per call means no caller can observe an unverified list.
+fn eff_large_wordlist() -> Result<Vec<&'static str>, GenerateError> {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(EFF_LARGE_WORDLIST_TEXT.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    if hex != EFF_LARGE_WORDLIST_SHA256 {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "pinned EFF wordlist checksum does not match its pin",
+        ));
+    }
+    let mut words = Vec::with_capacity(EFF_LARGE_WORDLIST_WORD_COUNT);
+    for (index, line) in EFF_LARGE_WORDLIST_TEXT.lines().enumerate() {
+        let (key, word) = line
+            .split_once('\t')
+            .ok_or(GenerateError::PolicyUnsatisfiable(
+                "pinned EFF wordlist line is malformed",
+            ))?;
+        // The dice key for this position: five base-6 digits, each
+        // one higher than the numeric digit, most significant first.
+        let mut remainder = index;
+        let mut expected = [0u8; 5];
+        for slot in expected.iter_mut().rev() {
+            *slot = b'1' + u8::try_from(remainder % 6).expect("base-6 digit fits in u8");
+            remainder /= 6;
+        }
+        if key.as_bytes() != expected || word.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "pinned EFF wordlist sequence does not match its pin",
+            ));
+        }
+        words.push(word);
+    }
+    if words.len() != EFF_LARGE_WORDLIST_WORD_COUNT {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "pinned EFF wordlist word count does not match its pin",
+        ));
+    }
+    Ok(words)
+}
+
+/// Generate a passphrase from the pinned EFF large wordlist.
+///
+/// Each word is an independent uniform draw over all 7,776 entries,
+/// so the effective entropy is exactly `words * log2(7776)` bits.
+/// Validation of the policy and the wordlist pin happens before any
+/// entropy is drawn; an entropy failure returns no artifact.
+pub fn generate_passphrase(
+    policy: &PassphrasePolicy,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    if policy.words == 0 {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "passphrase must contain at least one word",
+        ));
+    }
+    if policy.words > MAX_PASSPHRASE_WORDS {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "passphrase word count exceeds the passphrase limit",
+        ));
+    }
+    if policy.separator.chars().any(char::is_control) {
+        return Err(GenerateError::InvalidRequest(
+            "passphrase separator contains a control character",
+        ));
+    }
+    let words = eff_large_wordlist()?;
+    let effective_entropy_bits = (policy.words as f64) * (words.len() as f64).log2();
+    let entropy_floor_bits = policy
+        .entropy_floor_bits
+        .unwrap_or(DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS);
+    if effective_entropy_bits < f64::from(entropy_floor_bits) {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "effective entropy is below the policy floor",
+        ));
+    }
+    let mut passphrase = Zeroizing::new(String::new());
+    for position in 0..policy.words {
+        if position > 0 {
+            passphrase.push_str(&policy.separator);
+        }
+        let index = draw_uniform_index(words.len(), entropy)?;
+        passphrase.push_str(words[index]);
+    }
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::Passphrase {
+            words: policy.words,
+        },
+        format: Format::Raw,
+        locator: policy.locator.clone(),
+        effective_entropy_bits,
+        password_profile: None,
+        password_constraints: None,
+        passphrase: Some(PassphraseReceipt {
+            word_count: policy.words,
+            separator: policy.separator.clone(),
+        }),
+        material: Material::Secret(SecretBytes(Zeroizing::new(
+            std::mem::take(&mut *passphrase).into_bytes(),
         ))),
     })
 }
@@ -2238,6 +2451,7 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         locator: None,
         effective_entropy_bits: 122.0,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material: Material::Public(text.into_bytes()),
     })
@@ -2334,6 +2548,7 @@ pub fn generate_token_urlsafe(
         locator: None,
         effective_entropy_bits: TOKEN_URLSAFE_ENTROPY_BITS as f64,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
     })
@@ -4851,5 +5066,83 @@ mod tests {
             IdEncoding::Base36Lower.decode("0_"),
             Err(IdEncodingError::InvalidDigit)
         );
+    }
+
+    #[test]
+    fn pinned_eff_wordlist_matches_its_pin() {
+        // Oracle: the EFF large wordlist's published shape — 7,776
+        // words in dice order, opening on "abacus", closing on
+        // "zoom" — plus the module's SHA-256 pin, both re-verified
+        // by eff_large_wordlist() itself.
+        let words = eff_large_wordlist().expect("the vendored wordlist matches its pin");
+        assert_eq!(words.len(), EFF_LARGE_WORDLIST_WORD_COUNT);
+        assert_eq!(words.first(), Some(&"abacus"));
+        assert_eq!(words.last(), Some(&"zoom"));
+        assert_eq!(EFF_LARGE_WORDLIST_SHA256.len(), 64);
+    }
+
+    #[test]
+    fn passphrase_draws_each_word_uniformly_from_the_pinned_list() {
+        // Oracle: an all-zero entropy stream draws index 0 for every
+        // word, so the default policy must render the first wordlist
+        // word ("abacus") six times, joined by the default separator,
+        // with entropy exactly 6 * log2(7776).
+        let artifact = generate_passphrase(&PassphrasePolicy::default(), &mut ConstantEntropy(0))
+            .expect("the default policy satisfies its default entropy floor");
+        assert_eq!(
+            password_string(&artifact),
+            "abacus-abacus-abacus-abacus-abacus-abacus"
+        );
+        assert_eq!(artifact.algorithm(), Algorithm::Passphrase { words: 6 });
+        assert_eq!(artifact.classification(), Classification::Secret);
+        let expected_entropy = 6.0 * (EFF_LARGE_WORDLIST_WORD_COUNT as f64).log2();
+        assert!((artifact.effective_entropy_bits() - expected_entropy).abs() < 1e-9);
+        let receipt = artifact.receipt();
+        assert_eq!(receipt["algorithm"], "passphrase");
+        assert_eq!(receipt["passphrase_word_count"], 6);
+        assert_eq!(receipt["passphrase_separator"], "-");
+        assert_eq!(receipt["wordlist"], EFF_LARGE_WORDLIST_NAME);
+        assert_eq!(receipt["wordlist_word_count"], 7776);
+        assert_eq!(receipt["wordlist_sha256"], EFF_LARGE_WORDLIST_SHA256);
+    }
+
+    #[test]
+    fn passphrase_refusals_draw_no_entropy() {
+        // Oracle: CountingEntropy's draw count — every refusal below
+        // (no words, too many words, a control-character separator,
+        // and five words at ~64.6 bits against the 70-bit default
+        // floor) happens before the first draw.
+        let policies = [
+            PassphrasePolicy {
+                words: 0,
+                ..PassphrasePolicy::default()
+            },
+            PassphrasePolicy {
+                words: MAX_PASSPHRASE_WORDS + 1,
+                ..PassphrasePolicy::default()
+            },
+            PassphrasePolicy {
+                separator: "\n".to_string(),
+                ..PassphrasePolicy::default()
+            },
+            PassphrasePolicy {
+                words: 5,
+                ..PassphrasePolicy::default()
+            },
+        ];
+        for policy in policies {
+            let mut entropy = CountingEntropy::new(0x2a);
+            assert!(generate_passphrase(&policy, &mut entropy).is_err());
+            assert_eq!(entropy.draws, 0);
+        }
+    }
+
+    #[test]
+    fn passphrase_entropy_failure_returns_no_artifact() {
+        // Oracle: FailingEntropy always fails, so generation must
+        // surface EntropyUnavailable rather than a partial artifact.
+        let mut entropy = FailingEntropy { draws: 0 };
+        let result = generate_passphrase(&PassphrasePolicy::default(), &mut entropy);
+        assert_eq!(result.unwrap_err(), GenerateError::EntropyUnavailable);
     }
 }
