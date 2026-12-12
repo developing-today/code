@@ -72,6 +72,14 @@ class ReceiptTests(unittest.TestCase):
         encoded = json.dumps(fixture()).encode()
         self.assertEqual(MODULE.validate(MODULE.loads(encoded)), (12, 60))
 
+    def test_loads_refuses_malformed_input(self):
+        # Oracle (#23513): loads itself enforces type, size cap, and
+        # strict JSON constants with ValueError.
+        for bad in (123, None, b'{"x": NaN}', b'{"x": Infinity}',
+                    b'{"x": "' + b"a" * MODULE.MAX_BYTES + b'"}'):
+            with self.assertRaises(ValueError):
+                MODULE.loads(bad)
+
 
 if __name__ == "__main__":
     unittest.main()
