@@ -17,4 +17,3 @@ the collection. A match can suggest a record but cannot add a relationship or ch
 Verified when two stores with different inline limits can exchange the same descriptors,
 query annotations and original hashes, hydrate missing data, reject tampering, and resolve
 the same label differently per owner. Check with remote integration and invariant tests.
-
