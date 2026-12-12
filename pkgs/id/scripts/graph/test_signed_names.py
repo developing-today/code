@@ -89,6 +89,22 @@ class SignedNames(unittest.TestCase):
             with self.subTest(expiry=expiry, now=now), self.assertRaises(ValueError):
                 signed_names._expiry(expiry, now)
 
+    def test_non_path_signer_verifier_and_key_file_are_value_errors(self):
+        # Boundary oracle (#23443): executable/key paths fail closed as
+        # ValueError, never TypeError from Path() or cwd for "".
+        with patch("signed_names._run") as call:
+            for bad in (None, 123, b"sign", [], "", "  "):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    signed_names.sign(self.collection, self.policy, ALICE,
+                                      "4102444800", bad, "seed")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    signed_names.sign(self.collection, self.policy, ALICE,
+                                      "4102444800", "sign", bad)
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    signed_names.lookup(self.collection, ALICE, self.pin,
+                                        "chat", bad)
+            call.assert_not_called()
+
     def test_references_cannot_impersonate_an_owner(self):
         path = self.root / "refs"
         self.collection.pack(path)
