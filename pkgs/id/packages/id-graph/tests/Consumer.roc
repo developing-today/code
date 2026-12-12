@@ -58,3 +58,31 @@ expect match Graph.decode_batch(query, [RowAdded([]), Reset, RowAdded([5])]) {
     Ok(BatchResetRequired) => Bool.True
     _ => Bool.False
 }
+
+# Shape oracle: only lower-case 32-byte descriptor identifiers are eligible.
+expect {
+    Graph.is_descriptor_id("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") and
+        !Graph.is_descriptor_id("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") and
+        !Graph.is_descriptor_id("content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaA") and
+        !Graph.is_descriptor_id("id://content/raw-blake3-256.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+}
+
+# Wire oracle: ordered typed operations. Quoted text stays inside its field.
+expect {
+    proposed = Graph.plan([
+        Link("a", "cites", "b", "title \"quoted\"\nend", Bool.True),
+        TextProperty("a", "topic", "α\\β"),
+        IntProperty("a", "n", -3),
+        BoolProperty("b", "visible", Bool.False),
+    ])
+    match proposed {
+        Ok(json) => json == "{\"operations\":[{\"op\":\"link\",\"from\":\"a\",\"relation\":\"cites\",\"to\":\"b\",\"note\":\"title \\\"quoted\\\"\\nend\",\"undirected\":true},{\"op\":\"property\",\"subject\":\"a\",\"key\":\"topic\",\"value\":\"α\\\\β\"},{\"op\":\"property\",\"subject\":\"a\",\"key\":\"n\",\"value\":-3},{\"op\":\"property\",\"subject\":\"b\",\"key\":\"visible\",\"value\":false}]}"
+        Err(_) => Bool.False
+    }
+}
+
+# A request beyond the host limit must never become a truncated batch.
+expect match Graph.plan(List.repeat(BoolProperty("a", "visible", Bool.True), 1025)) {
+    Err(TooManyOperations) => Bool.True
+    _ => Bool.False
+}
