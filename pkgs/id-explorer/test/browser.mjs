@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { starterResponse } from "../src/starter.ts";
 
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
   const dir = await mkdtemp(tmpdir() + "/id-browser-");

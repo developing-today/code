@@ -17,4 +17,5 @@ pkgs.mkShell {
     pkgs.wasm-tools
     pkgs.nodejs_24
   ] ++ pkgs.lib.optional browser pkgs.chromium;
+  ID_BROWSER_FONTS = if browser then pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; } else "";
 }
