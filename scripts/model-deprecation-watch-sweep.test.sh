@@ -123,7 +123,12 @@ printf 'sentinel\n' >"$tmp/linklog-target"
 ln -s "$tmp/linklog-target" "$tmp/linklog/sweep.log"
 MODEL_DEPRECATION_WATCH_DIR="$tmp/linklog" run bash "$sweep" 2>"$tmp/linklog.err"
 check "symlinked sweep.log exits 1" 1 $?
-check "symlinked sweep.log target untouched" "sentinel" "$(cat "$tmp/linklog-target")"
+if [[ $(cat "$tmp/linklog-target") == sentinel ]]; then
+  echo "ok: symlinked sweep.log target untouched"
+else
+  echo "FAIL: symlinked sweep.log target was written through" >&2
+  failures=$((failures + 1))
+fi
 
 # Symlinked snapshots dir: refused, nothing written through it.
 mkdir -p "$tmp/linksnaps" "$tmp/linksnaps-target"
