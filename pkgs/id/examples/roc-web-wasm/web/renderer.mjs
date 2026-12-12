@@ -1169,7 +1169,7 @@ function buildSemanticNode(docRef, node, opts, depth) {
     if (action) {
       el.dataset.action = action;
       el.addEventListener("click", () => {
-        if (el.closest("form.sem-form")) return;
+        if (el.dataset.formSubmit === "true") return;
         if (opts.onAction) {
           opts.onAction(action, node);
         } else if (opts.onInput) {
@@ -1242,7 +1242,10 @@ function buildSemanticNode(docRef, node, opts, depth) {
     const formId = typeof rawFormId === "string" ? sanitizeControlChars(rawFormId, false) : "";
     if (formId) el.dataset.formId = formId;
     appendChildren(el);
-    for (const button of el.querySelectorAll("button.sem-button")) button.type = "submit";
+    for (const button of el.querySelectorAll("button.sem-button")) {
+      button.type = "submit";
+      button.dataset.formSubmit = "true";
+    }
     el.addEventListener("submit", (ev) => {
       ev?.preventDefault?.();
       const submitter = ev?.submitter;

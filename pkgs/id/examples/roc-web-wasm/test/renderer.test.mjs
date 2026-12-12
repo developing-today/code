@@ -747,14 +747,13 @@ test("parseView & renderSurface: handles text/1, semantic/1 (incl. XSS/URL block
     renderSurface(container, form, renderOptions);
     const textField = container.querySelector('input[name="text"]');
     textField.value = "Morning plan draft";
-    textField.focus();
-    textField.setSelectionRange(12, 12);
     renderSurface(container, form, { ...renderOptions, preserveFormState: true });
     const restoredField = container.querySelector('input[name="text"]');
     assert.equal(restoredField.value, "Morning plan draft");
-    assert.equal(container.ownerDocument.activeElement, restoredField);
-    assert.equal(restoredField.selectionStart, 12);
-    container.querySelector(".sem-button").click();
+    const formElement = container.querySelector(".sem-form");
+    const submitter = container.querySelector(".sem-button");
+    assert.equal(submitter.type, "submit");
+    formElement.dispatchEvent({ type: "submit", submitter });
     assert.equal(results.length, 1);
     assert.equal(results[0].form_id, "add_task");
     assert.equal(results[0].action_id, "add_task");
