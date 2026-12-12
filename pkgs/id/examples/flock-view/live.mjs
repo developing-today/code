@@ -83,7 +83,7 @@ function fail(error) {
   ready = running = false;
   cancelAnimationFrame(animation);
   for (const node of document.querySelectorAll("button, select")) node.disabled = true;
-  $("status").textContent = "Flight stopped. " + error.message + " Build the Roc module and reload over HTTP.";
+  $("status").textContent = "Flight stopped. " + error.message + ($("guest") ? " Reopen the original file." : " Build the Roc module and reload over HTTP.");
   $("badge").textContent = "Stopped";
 }
 
@@ -174,9 +174,14 @@ document.addEventListener("visibilitychange", () => {
 });
 
 try {
-  const response = await fetch("../flock-roc/web/flock.wasm");
-  if (!response.ok) throw new Error("flock.wasm returned HTTP " + response.status + ".");
-  moduleBytes = await response.arrayBuffer();
+  const embedded = $("guest");
+  if (embedded) {
+    moduleBytes = Uint8Array.from(atob(embedded.textContent), c => c.charCodeAt(0));
+  } else {
+    const response = await fetch("../flock-roc/web/flock.wasm");
+    if (!response.ok) throw new Error("flock.wasm returned HTTP " + response.status + ".");
+    moduleBytes = await response.arrayBuffer();
+  }
   if (moduleBytes.byteLength > 16 * 1024 * 1024) throw new Error("Roc module exceeds 16 MiB.");
   await reset(!document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches);
 } catch (error) {

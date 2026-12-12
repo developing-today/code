@@ -3,9 +3,11 @@ const { chromium } = require("../../e2e/node_modules/@playwright/test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { join } = require("node:path");
+const { pathToFileURL } = require("node:url");
 
 async function check(root, expected) {
-  const server = Bun.serve({
+  const offline = fs.statSync(root).isFile();
+  const server = offline ? null : Bun.serve({
     hostname: "127.0.0.1", port: 0,
     fetch(request) {
       const path = new URL(request.url).pathname;
@@ -15,13 +17,20 @@ async function check(root, expected) {
       return new Response(Bun.file(join(root, path)));
     },
   });
-  const url = "http://127.0.0.1:" + server.port + "/flock-view/";
+  const url = offline ? pathToFileURL(root).href : "http://127.0.0.1:" + server.port + "/flock-view/live.html";
   const browser = await chromium.launch();
   const errors = [];
-  try {
-    const page = await browser.newPage({ viewport: { width: 1080, height: 900 }, reducedMotion: "reduce" });
+  async function open(options) {
+    const page = await browser.newPage({ ...options, offline });
     page.on("pageerror", error => errors.push(error.message));
-    await page.goto(url + "live.html");
+    if (offline) page.on("request", req => {
+      if (!req.url().startsWith("file:") || !req.isNavigationRequest()) errors.push(req.url());
+    });
+    return page;
+  }
+  try {
+    const page = await open({ viewport: { width: 1080, height: 900 }, reducedMotion: "reduce" });
+    await page.goto(url);
     const get = id => page.locator("#" + id);
     const label = id => get(id).textContent();
     // The module awaits fetch and instantiation after the document load event.
@@ -87,9 +96,8 @@ async function check(root, expected) {
     assert.equal(await label("duration"), "120");
     console.log("PASS rolling export, pixels, reset, clock, 50,000 birds, player round trip");
 
-    const phone = await browser.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
-    phone.on("pageerror", error => errors.push(error.message));
-    await phone.goto(url + "live.html");
+    const phone = await open({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    await phone.goto(url);
     await phone.locator('[data-mode="glide"]').tap();
     await phone.locator("#step").tap();
     await phone.locator("#step").tap();
@@ -98,16 +106,24 @@ async function check(root, expected) {
     await phone.locator("#sky").tap();
     assert.equal(await phone.locator("#badge").textContent(), "Flying · glide");
     await phone.locator("#sky").tap();
-    await phone.route("**/flock.wasm", route => route.fulfill({ status: 404 }));
-    await phone.reload();
-    await phone.waitForFunction(() => !document.querySelector("#status").textContent.startsWith("Loading"));
-    assert.match(await phone.locator("#status").textContent(), /HTTP 404/);
-    assert.ok(await phone.locator("#play").isDisabled());
+    if (offline) {
+      await phone.locator("header a").tap();
+      await phone.locator("#open").waitFor();
+      await phone.locator("header a").tap();
+      await phone.locator("#play:enabled").waitFor();
+      console.log("PASS desktop and touch offline file, no network");
+    } else {
+      await phone.route("**/flock.wasm", route => route.fulfill({ status: 404 }));
+      await phone.reload();
+      await phone.waitForFunction(() => !document.querySelector("#status").textContent.startsWith("Loading"));
+      assert.match(await phone.locator("#status").textContent(), /HTTP 404/);
+      assert.ok(await phone.locator("#play").isDisabled());
+    }
     assert.deepEqual(errors, []);
-    console.log("PASS mobile touch, narrow layout and missing module");
+    console.log("PASS mobile touch and narrow layout");
   } finally {
     await browser.close();
-    server.stop(true);
+    server?.stop(true);
   }
 }
 
