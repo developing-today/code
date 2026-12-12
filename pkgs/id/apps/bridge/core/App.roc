@@ -409,3 +409,23 @@ sha256_hex = |bytes| {
 
 # --- Tests ---------------------------------------------------------------------
 
+## The oracle is the Bridge bidding order and contract ranking: a bid must be
+## higher than the last contract, each accepted call advances one seat, and
+## three passes after a bid close the auction.
+expect {
+    north = update(init(17), 0, "bid 1C")
+    east = update(north, 0, "as e")
+    east_bid = update(east, 0, "bid 1D")
+    south = update(east_bid, 0, "as s")
+    rejected = update(south, 0, "bid 1C")
+    south_pass = update(rejected, 0, "bid pass")
+    west_pass = update({ ..south_pass, viewer: "w" }, 0, "bid pass")
+    north_pass = update({ ..west_pass, viewer: "n" }, 0, "bid pass")
+    Str.contains(north.last_msg, "BID n 1C NEXT e")
+    and Str.contains(east_bid.last_msg, "BID e 1D NEXT s")
+    and Str.contains(rejected.last_msg, "ERROR: bid_not_higher")
+    and Str.contains(records(rejected), "1C")
+    and Str.contains(north_pass.last_msg, "CONTRACT 1D")
+    and Str.contains(north_pass.last_msg, "AUCTION CLOSED")
+}
+
