@@ -1,15 +1,69 @@
 import { WebWasmApp } from "./runtime.mjs";
 import { calculate, maxFileBytes, parseFile, validate } from "./model.mjs";
 
+import { tools } from "./tools.mjs";
+import { csv } from "./tables/table.mjs";
+import { comparisonTable, maxOptions, summary } from "./compare.mjs";
+
 const byId = id => document.getElementById(id);
+function element(tag,text,cls) {
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  if (cls) el.className = cls;
+  return el;
+}
+
+function buildForm(tool) {
+  const form = element("form");
+  form.id = tool.id;
+  form.hidden = true;
+  form.append(element("h2",tool.heading));
+  if (tool.help) form.append(element("p",tool.help));
+  let pair;
+  for (const [i,field] of tool.fields.entries()) {
+    const label = element("label",field.label);
+    const input = element("input");
+    input.type = field.type;
+    input.name = field.name;
+    input.required = true;
+    input.defaultValue = field.example;
+    if (field.type === "number") {
+      input.inputMode = field.digits ? "decimal" : "numeric";
+      input.min = String(field.min);
+      input.max = String(field.max);
+      input.step = String(1 / 10**field.digits);
+    }
+    label.append(input);
+    if (!i && tool.fields.length%2) {
+      form.append(label);
+    } else {
+      if (!pair || pair.childElementCount===2) {
+        pair = element("div",null,"pair");
+        form.append(pair);
+      }
+      pair.append(label);
+    }
+  }
+  if (tool.id === "recipe-scaler") {
+    const list = element("div");
+    list.id = "ingredients";
+    const add = element("button","+ Ingredient");
+    add.type = "button";
+    add.id = "add";
+    form.append(list,add);
+  }
+  form.append(element("button",tool.action,"primary"));
+  if (tool.note) form.append(element("p",tool.note));
+  byId("forms").append(form);
+  return form;
+}
+const titles = new Map(tools.map(tool=>[buildForm(tool),tool.result]));
 const bill = byId("bill-split");
 const recipe = byId("recipe-scaler");
-const titles = new Map([
-  [bill, "Your split"],
-  [recipe, "Scaled ingredients"],
-  [byId("unit-price"), "Better value"],
-  [byId("savings-goal"), "Your weekly plan"],
-]);
+const pin = byId("pin");
+const note = byId("pin-note");
+const choices = new Map();
+let lastResult;
 const ingredients = byId("ingredients");
 const notice = byId("notice");
 const result = byId("result");
@@ -50,17 +104,23 @@ function inputData() {
   return validate(data);
 }
 
+function forgetResult() {
+  copy.disabled = pin.disabled = true;
+  lastResult = null;
+  note.textContent = "";
+}
+
 function invalidate() {
   revision++;
   notice.textContent = "";
   result.textContent = "Choose " + current.querySelector(".primary").textContent + " to update.";
-  copy.disabled = true;
+  forgetResult();
 }
 
 const modules = new Map();
 async function run() {
   const ticket = ++revision;
-  copy.disabled = true;
+  forgetResult();
   result.textContent = "Calculating…";
   try {
     const data = inputData();
@@ -83,7 +143,9 @@ async function run() {
       div.textContent = line;
       return div;
     }));
+    lastResult = {data,lines};
     copy.disabled = false;
+    renderOptions();
   } catch (error) {
     if (ticket !== revision) return;
     if (error instanceof WebAssembly.CompileError || error instanceof WebAssembly.RuntimeError || error instanceof TypeError) {
@@ -113,6 +175,7 @@ function select(app) {
   }
   refreshSaved();
   invalidate();
+  renderOptions();
   run();
 }
 
@@ -172,13 +235,17 @@ action("forget", () => {
   localStorage.removeItem(key());
   notice.textContent = "Saved version removed.";
 });
-action("download", () => {
-  const blob = new Blob([JSON.stringify(inputData(), null, 2)], { type: "application/json" });
+function download(text,type,name) {
+  const blob = new Blob([text],{type});
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = current.id + ".json";
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+action("download", () => {
+  download(JSON.stringify(inputData(), null, 2),"application/json",current.id+".json");
   notice.textContent = "Use Open file to load the downloaded inputs.";
 });
 byId("open").onclick = () => byId("file").click();
@@ -194,6 +261,51 @@ byId("file").onchange = async event => {
     openInputs(data, "Opened " + file.name + " on this device.");
   } catch (error) { notice.textContent = error.message; }
 };
+// Each option is a successful calculation and the precise inputs that
+// produced it. Comparisons stay in this tab and never replace saved data.
+function renderOptions() {
+  const sheet = choices.get(current.id) || [];
+  byId("comparison").hidden = !sheet.length;
+  pin.disabled = !lastResult || sheet.length >= maxOptions || sheet.includes(lastResult);
+  note.textContent = sheet.length >= maxOptions ? "Remove an option to pin another." :
+    sheet.includes(lastResult) ? "Pinned below. Change an input and calculate again." : "";
+  byId("options").replaceChildren(...sheet.map(item=>{
+    const card = element("article");
+    const controls = element("div",null,"tools");
+    const reopen = element("button","Use inputs");
+    reopen.setAttribute("aria-label","Use inputs from "+item.label);
+    reopen.onclick = ()=>openInputs(item.data,"Reopened "+item.label+".");
+    const remove = element("button","Remove");
+    remove.setAttribute("aria-label","Remove "+item.label);
+    remove.onclick = ()=>{
+      sheet.splice(sheet.indexOf(item),1);
+      renderOptions();
+      if (!sheet.length) pin.focus();
+    };
+    controls.append(reopen,remove);
+    card.append(element("small",item.label),element("p",summary(item)),element("strong",item.lines[0]));
+    for (const line of item.lines.slice(1)) card.append(element("div",line));
+    card.append(controls);
+    return card;
+  }));
+}
+
+pin.onclick = ()=>{
+  if (!lastResult) return;
+  const sheet = choices.get(current.id) || [];
+  if (sheet.length >= maxOptions || sheet.includes(lastResult)) return;
+  let n = 1;
+  while (sheet.some(item=>item.label === "Option "+n)) n++;
+  lastResult.label = "Option "+n;
+  sheet.push(lastResult);
+  choices.set(current.id,sheet);
+  renderOptions();
+};
+action("export-options",()=>{
+  const id = current.id;
+  download(csv(comparisonTable(id, choices.get(id) || [])),"text/csv;charset=utf-8",id+"-comparison.csv");
+  notice.textContent = "Open the CSV in Table Workshop or a spreadsheet.";
+});
 addItem("1.5", "cups flour");
 addItem("2", "eggs");
 window.addEventListener("hashchange", () => select(location.hash.slice(1)));
