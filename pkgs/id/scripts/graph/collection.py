@@ -53,15 +53,22 @@ def _reject_constant(name):
 def decode(data):
     if not isinstance(data, (bytes, bytearray, memoryview)):
         raise ValueError("expected encoded JSON bytes")
-    return json.loads(bytes(data).decode("utf-8"), object_pairs_hook=unique,
-                      parse_constant=_reject_constant, parse_float=_finite_float)
+    try:
+        text = bytes(data).decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError("expected UTF-8 encoded JSON bytes") from None
+    try:
+        return json.loads(text, object_pairs_hook=unique,
+                          parse_constant=_reject_constant, parse_float=_finite_float)
+    except RecursionError:
+        raise ValueError("encoded JSON is nested too deeply") from None
 
 
 def encode(value):
     try:
         return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False,
                           separators=(",", ":")).encode("utf-8")
-    except (TypeError, UnicodeEncodeError) as error:
+    except (TypeError, UnicodeEncodeError, RecursionError, ValueError) as error:
         raise ValueError("expected a JSON-encodable value") from error
 
 
@@ -77,15 +84,27 @@ def digest(key):
     return key[len(PREFIX):]
 
 
+def _utf8_len(value):
+    try:
+        return len(value.encode("utf-8"))
+    except UnicodeEncodeError:
+        return None
+
+
 def label(value, limit=1024):
-    if not isinstance(value, str) or not value.strip() or len(value.encode()) > limit:
+    if type(limit) is not int or not 1 <= limit <= 1024 * 1024:
+        raise ValueError("missing or oversized label")
+    size = _utf8_len(value) if isinstance(value, str) else None
+    if size is None or not value.strip() or size > limit:
         raise ValueError("missing or oversized label")
 
 
 def _sources(sources):
-    if (not isinstance(sources, (list, tuple))
+    if (not isinstance(sources, (list, tuple)) or len(sources) > 64
             or not all(isinstance(source, str) for source in sources)):
-        raise ValueError("sources must be a list of strings")
+        raise ValueError("sources must be a list of at most 64 strings")
+    for source in sources:
+        label(source)
     return sorted(set(sources))
 
 
@@ -98,7 +117,8 @@ def _require_path(value, name):
     if not isinstance(value, (str, os.PathLike)):
         raise ValueError(name + " must be a path")
     text = os.fspath(value)
-    if not isinstance(text, str) or not text or "\0" in text:
+    if (not isinstance(text, str) or not text or "\0" in text
+            or _utf8_len(text) is None):
         raise ValueError(name + " must be a non-empty path")
     return Path(text)
 
@@ -139,7 +159,8 @@ def validate(obj):
         label(obj["key"], 128)
         value = obj["value"]
         if not (type(value) is bool or (type(value) is int and abs(value) < 2**53)
-                or (isinstance(value, str) and len(value.encode()) <= 4096)):
+                or (isinstance(value, str) and _utf8_len(value) is not None
+                    and _utf8_len(value) <= 4096)):
             raise ValueError("expected boolean, safe integer or string up to 4096 bytes")
     else:
         raise ValueError("unknown descriptor")
@@ -165,7 +186,7 @@ def inventory(objects):
 
 
 def copy_exact(src, dst, size):
-    if type(size) is not int or size < 0:
+    if type(size) is not int or not 0 <= size <= MAX_PAYLOAD:
         raise ValueError("bad size")
     if not callable(getattr(src, "read", None)):
         raise ValueError("expected a readable content stream")
