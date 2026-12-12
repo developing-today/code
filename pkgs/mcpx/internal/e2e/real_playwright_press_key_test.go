@@ -36,6 +36,9 @@ func TestRealPlaywrightPressKey(t *testing.T) {
 	e.run("ls")
 
 	script := fmt.Sprintf(`await browser.browser_navigate({ url: %q });
+const before = await browser.browser_snapshot({});
+const beforeText = typeof before === "string" ? before : JSON.stringify(before);
+if (beforeText.includes("Submitted")) throw new Error("form was submitted before the key event");
 await browser.browser_press_key({ key: "Enter" });
 const snapshot = await browser.browser_snapshot({});
 console.log("SNAPSHOT " + JSON.stringify(snapshot));`, page.URL)
