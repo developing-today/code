@@ -305,6 +305,14 @@ confined to one port:
   delivery state, adapting an append-only file to the delivery queue
   other sync code consumes.
 
+The in-memory `id-transport-nats::NatsStream` models a distinct
+`MessageStreamPort`: stream ordering and per-consumer acknowledgement are
+not blob range reads, atomic outbox commits, or request transport. Its
+descriptor advertises ordered streaming and refuses unsupported blob and
+atomic-outbox capabilities rather than treating them as equivalent.
+This is contract evidence only: it opens no socket, uses no NATS service,
+and its modeled restart is not a deployment durability claim.
+
 A new adapter must declare the single port it serves. A trait or type
 that claims two rows of the classification table — one kind owning two
 authorities, or one authority answering for two kinds — is a
