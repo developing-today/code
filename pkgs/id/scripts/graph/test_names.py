@@ -70,3 +70,17 @@ class NamespaceTests(unittest.TestCase):
         for day in ("2026-01-01", 20260101, datetime(2026, 1, 1)):
             with self.subTest(day=day), self.assertRaises(ValueError):
                 resolve(daily, ALICE, "quote", {FIRST}, day=day)
+
+    def test_blank_labels_duplicate_daily_and_junk_visible_refused(self):
+        # Oracle (#23503): labels are non-blank, daily ids distinct,
+        # visible entries canonical object IDs.
+        for policy, name, visible in (
+                ({ALICE: [layer(" ", chat=FIRST)]}, "chat", {FIRST}),
+                ({ALICE: [layer("apps", **{"  ": FIRST})]}, "  ", {FIRST}),
+                ({ALICE: [layer("apps", chat=FIRST)]}, " ", {FIRST}),
+                ({ALICE: [layer("app", quote={"app": "daily",
+                                              "ids": [FIRST, FIRST]})]},
+                 "quote", {FIRST}),
+                ({ALICE: [layer("apps", chat=FIRST)]}, "chat", {"junk", FIRST})):
+            with self.assertRaises(ValueError):
+                resolve(policy, ALICE, name, visible)
