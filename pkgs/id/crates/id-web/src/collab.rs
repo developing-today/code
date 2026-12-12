@@ -4822,10 +4822,22 @@ mod tests {
         .await
         .unwrap();
         let existing = Hash::from_bytes([53u8; 32]);
+        let existing_key = note_session_key(&existing);
+        let owner = state.identity.author_key();
         state
             .collab
-            .get_or_create_for_note(&existing, "", Some(b"# secret note"), Some("note.md"))
+            .get_or_create_for_note(&existing, "", Some(b"# base"), Some("note.md"))
             .await;
+        state
+            .collab
+            .publish_note_checkpoint_text(&existing_key, owner, "# secret note")
+            .await
+            .unwrap();
+        state
+            .collab
+            .set_note_access(existing, owner, NoteAccess::Scoped(vec![]))
+            .await
+            .unwrap();
 
         let app = Router::new()
             .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
