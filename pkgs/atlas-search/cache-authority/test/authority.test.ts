@@ -58,6 +58,17 @@ describe("Atlas authority / #20637", () => {
       result: { effective_ceiling: "shareable", effective_corpora: ["a","b"] } });
   });
 
+  it("preserves the no-cache and realtime decisions without admitting an answer", async () => {
+    for (const [flags, decision] of [
+      [{ noCache: true }, "cache_disabled"], [{ realtime: true }, "realtime"],
+    ] as const) {
+      const before = reads;
+      const result = await authorizedSearch({ QUERY_CACHE }, authority, gate, GATE_SCOPE, "bypass", 5, flags);
+      expect(result.payload).toMatchObject({ cache: "miss", meta: { cache_policy: { decision, stored: false } } });
+      expect(reads).toBe(before + 1);
+    }
+  });
+
   it("refuses unavailable, inconsistent, ambiguous and stale authority data", async () => {
     const row = { tenant_id: tenant, policy_epoch: 17 };
     for (const results of [[], [row,row], [{ ...row, tenant_id: "a".repeat(32) }],
@@ -67,7 +78,7 @@ describe("Atlas authority / #20637", () => {
       }) }) }) } as unknown as D1Database;
       expect(await authorizeSearch({ tenant, registry }, gate, GATE_SCOPE)).toBeNull();
     }
-    const registry = { withSession() { throw new Error("unavailable"); } };
+    const registry = { withSession(): never { throw new Error("unavailable"); } };
     expect(await authorizeSearch({ tenant, registry }, gate, GATE_SCOPE)).toBeNull();
     for (const [table, field, inactive] of [["account","state","suspended"], ["binding","status","rebind_pending"],
         ["tenant_db","state","export_only"]]) {
@@ -85,6 +96,7 @@ describe("Atlas authority / #20637", () => {
     const before = reads;
     const search = () => authorizedSearch({ QUERY_CACHE }, authority, gate, GATE_SCOPE, query, 5);
     const key = await gateQueryKey(authority, query, 5);
+    expect(key).toMatch(/^[0-9a-f]{64}$/);
     for (const decision of ["no_control_record", "miss", "serve"]) {
       expect((await search()).payload).toMatchObject({ key, meta: { cache_policy: { decision } } });
     }
