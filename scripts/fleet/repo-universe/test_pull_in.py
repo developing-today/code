@@ -527,5 +527,54 @@ class BoundaryTests23950(unittest.TestCase):
             self.assertEqual(pull_in.main(argv), 2)
 
 
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options last-won; --target-repo unvalidated
+    before interpolation into gh argv."""
+
+    def test_duplicate_options_and_flag_exit_2_without_writes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            for dup in (["--inventory", argv[1]],
+                        ["--target-repo", "a/b", "--target-repo", "c/d"],
+                        ["--now", NOW1], ["--dry-run", "--dry-run"]):
+                with self.assertRaises(SystemExit) as ctx:
+                    pull_in.main(argv + dup)
+                self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_bad_target_repo_exit_2_without_writes(self):
+        import tempfile
+        for bad in ("", " padded/code ", "no-slash", "a/b/c",
+                    "-evil/code", "owner/repo\nFORGED", "owner/..",
+                    "owner/", "/repo", "own er/repo"):
+            with tempfile.TemporaryDirectory() as td:
+                argv = BoundaryTests23950()._argv(td)
+                with self.assertRaises(SystemExit) as ctx:
+                    pull_in.main(argv + ["--target-repo", bad])
+                self.assertEqual(ctx.exception.code, 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_dry_run_flag_actually_sets_true(self):
+        # A custom nargs=0 action receives [] from argparse, not
+        # const; --dry-run must still plan without saving mirrors.
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            mirrors = Path(argv[7])
+            before = mirrors.read_text()
+            self.assertEqual(pull_in.main(argv + ["--dry-run"]), 0)
+            self.assertEqual(mirrors.read_text(), before)
+
+    def test_gh_mirror_store_validates_target_repo(self):
+        for bad in ("", "a/b/c", "owner/repo\nFORGED"):
+            with self.assertRaises(ValueError):
+                pull_in.GhMirrorStore(bad)
+        self.assertEqual(
+            pull_in.GhMirrorStore("developing-today/code").target_repo,
+            "developing-today/code",
+        )
+
 if __name__ == "__main__":
     unittest.main()

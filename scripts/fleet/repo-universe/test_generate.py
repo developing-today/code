@@ -516,5 +516,67 @@ class BoundaryTests23951(unittest.TestCase):
         self.assertIn("- name: developing-today/code", self.out.read_text())
 
 
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options last-won; build() emitted overrides
+    names/values verbatim."""
+
+    def setUp(self) -> None:
+        self.dir = Path(tempfile.mkdtemp())
+        for name in ("org.json", "forks-org.json", "user.json"):
+            (self.dir / name).write_text(json.dumps([repo("developing-today/code")]))
+        (self.dir / "census.md").write_text(CENSUS)
+        self.out = self.dir / "out.yaml"
+        spec = importlib.util.spec_from_file_location("generate", GENERATE)
+        self.gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.gen)
+
+    def _argv(self):
+        return BoundaryTests23951._argv(self)
+
+    def test_duplicate_options_and_flag_exit_2_no_write(self):
+        for dup in (["--output", str(self.dir / "other.yaml")],
+                    ["--census", str(self.dir / "census.md")],
+                    ["--live", "--live"]):
+            with self.assertRaises(SystemExit) as ctx:
+                self.gen.main(self._argv() + dup)
+            self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse(self.out.exists(), dup)
+
+    def test_build_rejects_forged_or_bogus_overrides(self):
+        org = [repo("developing-today/code")]
+        for overrides in (
+            {"evil\nversion: 999": {"class": "owned"}},
+            {"developing-today/code": {"class": "owned\nrepos: []"}},
+            {"developing-today/code": {"class": "bogus"}},
+            {"developing-today/code": {"watch": "everything"}},
+            {"developing-today/code": {"owner": "evil"}},
+            {"not a repo": {"watch": "issues"}},
+            {"developing-today/code": "owned"},
+        ):
+            with self.assertRaises(ValueError, msg=repr(overrides)):
+                self.gen.build(org, [], CENSUS, "fixture census", overrides)
+
+    def test_build_still_emits_valid_overrides(self):
+        artifact = self.gen.build(
+            [repo("developing-today/code")], [], CENSUS, "fixture census",
+            {"developing-today/code": {"class": "fork", "watch": "issues"}},
+        )
+        self.assertIn("  developing-today/code:\n    class: fork", artifact)
+
+    def test_parse_overrides_rejects_duplicates(self):
+        text = (
+            "overrides:\n  a/b:\n    class: owned\n"
+            "  a/b:\n    watch: issues\nrepos:\n"
+        )
+        with self.assertRaises(ValueError):
+            self.gen.parse_overrides(text)
+        text = (
+            "overrides:\n  a/b:\n    class: owned\n"
+            "    class: fork\nrepos:\n"
+        )
+        with self.assertRaises(ValueError):
+            self.gen.parse_overrides(text)
+
 if __name__ == "__main__":
     unittest.main()

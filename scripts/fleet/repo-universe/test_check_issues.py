@@ -577,5 +577,26 @@ class BoundaryTests23925(unittest.TestCase):
             self.assertFalse(list((Path(td) / "state").glob("report-*.md")))
 
 
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options are usage errors, not last-won."""
+
+    def test_duplicate_options_exit_2_without_writes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23925()._argv(td)
+            for dup in (["--inventory", argv[1]], ["--now", NOW1],
+                        ["--state-dir", str(Path(td) / "other")],
+                        ["--fixture", argv[5]]):
+                with self.assertRaises(SystemExit) as ctx:
+                    check_issues.main(argv + dup)
+                self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_abbreviated_option_is_usage_error(self):
+        with self.assertRaises(SystemExit) as ctx:
+            check_issues.main(["--invent", "x.yaml"])
+        self.assertEqual(ctx.exception.code, 2)
+
 if __name__ == "__main__":
     unittest.main()

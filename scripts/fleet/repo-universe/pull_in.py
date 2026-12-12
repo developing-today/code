@@ -71,6 +71,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_issues  # noqa: E402  (sibling module: diff/state semantics)
 
 TARGET_REPO_DEFAULT = "developing-today/code"
+# The GitHub shape of an owner/name target (#23976): --target-repo is
+# interpolated into gh argv as `--repo <value>` for every mirror
+# mutation, so anything else (empty, padded, control-bearing, extra
+# slashes, a leading dash) must fail before any write, not reach gh.
+TARGET_REPO_RE = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9._-]+"
+)
+
+
+def validate_target_repo(value: object) -> str:
+    if (
+        not isinstance(value, str)
+        or not TARGET_REPO_RE.fullmatch(value)
+        or value.split("/")[1] in (".", "..")
+    ):
+        raise ValueError(
+            f"--target-repo is not a well-formed owner/name: {value!r:.80}"
+        )
+    return value
 SOURCE_LABEL = "source/universe"
 CLASSES = ("owned", "fork", "upstream-dependency", "archive-nested")
 DISPOSITION_LABELS = (
@@ -217,7 +236,7 @@ class GhMirrorStore:
     """
 
     def __init__(self, target_repo: str):
-        self.target_repo = target_repo
+        self.target_repo = validate_target_repo(target_repo)
 
     def _gh(self, args: list[str], ok_codes=(0,)) -> subprocess.CompletedProcess:
         try:
@@ -605,26 +624,49 @@ def _resolve(store, existing: dict, key: str, issue: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--inventory", default="doc/fleet/repo-universe.yaml")
-    parser.add_argument(
-        "--state-dir", default="~/.local/state/repo-universe-issue-checker"
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
     )
-    parser.add_argument("--target-repo", default=TARGET_REPO_DEFAULT)
+    store_once = check_issues.StoreOnce
     parser.add_argument(
-        "--fixture", help="JSON fixture replacing GitHub fetches (checker shape)"
+        "--inventory", default="doc/fleet/repo-universe.yaml", action=store_once
+    )
+    parser.add_argument(
+        "--state-dir",
+        default="~/.local/state/repo-universe-issue-checker",
+        action=store_once,
+    )
+    parser.add_argument(
+        "--target-repo", default=TARGET_REPO_DEFAULT, action=store_once
+    )
+    parser.add_argument(
+        "--fixture",
+        help="JSON fixture replacing GitHub fetches (checker shape)",
+        action=store_once,
     )
     parser.add_argument(
         "--fixture-mirrors",
         help="JSON file used as the mirror store instead of live GitHub",
+        action=store_once,
     )
     parser.add_argument(
         "--dry-run",
-        action="store_true",
+        action=store_once,
+        nargs=0,
+        const=True,
+        default=False,
         help="plan actions against the store without mutating it",
     )
-    parser.add_argument("--now", help="ISO-8601 run timestamp (default: now, UTC)")
+    parser.add_argument(
+        "--now",
+        help="ISO-8601 run timestamp (default: now, UTC)",
+        action=store_once,
+    )
     args = parser.parse_args(argv)
+    try:
+        validate_target_repo(args.target_repo)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     # Validate and read every input before any write or mutation
     # (#23950, the write-side twin of check_issues #23925): a bad
