@@ -93,6 +93,7 @@ expect_usage_error "extra argument" "$FIX" extra
 expect_usage_error "non-directory ROOT" "$TMP/does-not-exist"
 expect_usage_error "option-like ROOT" --root
 
+cp "$SCRIPT_DIR/scripts/muse/fleet-binary-keeper.sh" "$FIX/scripts/muse/"
 # Registry shape (#23760): duplicate rows and misshapen JSON fail by
 # the named leg, with no Python traceback.
 for variant in duplicate malformed suites-not-list venue-not-object; do
