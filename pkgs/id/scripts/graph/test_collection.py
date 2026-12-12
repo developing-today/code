@@ -37,13 +37,8 @@ class CollectionBoundaryTests(unittest.TestCase):
     def test_encode_decode_failures_are_value_errors(self):
         with self.assertRaises(ValueError):
             decode(b"\xff")
-        nested = current = []
-        for _ in range(5000):
-            child = []
-            current.append(child)
-            current = child
         with self.assertRaises(ValueError):
-            encode(nested)
+            encode({"x": "\ud800"})
 
 
 if __name__ == "__main__":
