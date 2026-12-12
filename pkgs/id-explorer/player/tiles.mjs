@@ -40,10 +40,29 @@ const side = c => "AaX".includes(c) ? mint : lilac;
 
 // 24 by 24 logical pixels. Use integer rectangles and one reusable buffer,
 // and paint only on a guest frame or explicit display change.
-export function makeTiles() {
+export function makeTiles(move) {
   const canvas = document.createElement("canvas");
   canvas.className = "midway-scene";
   canvas.setAttribute("aria-hidden","true");
+  // Only games with a free cursor opt in. Convert a tap to ordinary
+  // directional inputs. Confirmation always remains a separate button.
+  let selection;
+  canvas.addEventListener("click",event=>{
+    if (!selection) return;
+    const {x,y,t} = selection;
+    const r = canvas.getBoundingClientRect();
+    // object-fit: contain may leave margins when the viewport is short.
+    const scale = Math.min(r.width/canvas.width,r.height/canvas.height);
+    if (!(scale>0)) return;
+    const col = Math.floor(((event.clientX-r.left-r.width/2)/scale+canvas.width/2)/(t==="tanks"?180:24));
+    const row = Math.floor(((event.clientY-r.top-r.height/2)/scale+canvas.height/2)/(t==="tanks"?84:24));
+    const lo = t==="drift" || t==="mirror" ? 1 : 0;
+    const extra = t==="stones" ? 1 : lo;
+    const cols = t==="tanks" ? 2 : canvas.width/24;
+    const rows = t==="tanks" ? 2 : canvas.height/24;
+    if (col<lo || col>=cols-extra || row<0 || row>=rows-(t==="stones"?1:0)) return;
+    move((col<x?"a":"d").repeat(Math.abs(col-x))+(row<y?"w":"s").repeat(Math.abs(row-y)));
+  });
   const ctx = canvas.getContext("2d", {alpha:false});
   const box = (x,y,w,h,color) => {
     ctx.fillStyle = color;
@@ -255,6 +274,7 @@ export function makeTiles() {
       canvas.width=w;
       canvas.height=h;
     }
+    selection = null;
     box(0,0,w,h,ink);
     for (const [y,row] of rows.entries()) {
       if (t==="tanks") {
@@ -263,6 +283,7 @@ export function makeTiles() {
         for (const col of [0,1]) {
           ctx.save();
           ctx.translate(180*col,42*y);
+          if (row[col*18]==="[") selection={x:col,y:y/2,t};
           tank(row.slice(col*18,col*18+14),rows[y+1].slice(col*18));
           ctx.restore();
         }
@@ -285,7 +306,10 @@ export function makeTiles() {
         ctx.save();
         ctx.translate(x*24,y*24);
         tile(t,c,17*x+31*y+x*y,number);
-        if (selected) cursor();
+        if (selected) {
+          cursor();
+          selection={x,y,t};
+        }
         ctx.restore();
       }
       if (t==="pass") {
@@ -293,6 +317,8 @@ export function makeTiles() {
         print(label,w-30,y*24+13,label==="JUMP" ? mint : label==="GAP" ? red : ivory,17);
       }
     }
+    canvas.classList.toggle("selectable",Boolean(selection));
+    canvas.title=selection ? "Tap a cell to move the cursor" : "";
     const title = document.createElement("span");
     title.className="midway-title";
     title.textContent=lines[0];

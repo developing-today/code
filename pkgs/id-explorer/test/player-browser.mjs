@@ -102,6 +102,22 @@ async function exercise() {
     assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.every(n=>n.offsetHeight>=44)),id);
     console.log("Midway touch OK",id);
   }
+  // Tap a cell on the illustrated board. The guest must receive the
+  // same cursor moves as a keyboard player, without spending a turn.
+  for (const id of ["glass-orchard","delta-works","prism-quay","cistern-keep","tide-lines","cairn"]) {
+    await open(id);
+    const canvas = page.locator(".midway-scene.selectable");
+    const text = ()=>page.textContent("#surface");
+    const origin = await text();
+    const position = await canvas.evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      const scale=Math.min(r.width/el.width,r.height/el.height);
+      return {x:r.width/2+scale*el.width*0.17,y:r.height/2+scale*el.height*0.17};
+    });
+    await canvas.tap({position});
+    assert.notEqual(await text(),origin,id+" tap");
+    assert.equal(await page.evaluate(()=>document.activeElement.id),"surface");
+  }
   await open("delta-works");
   const map = async()=>page.locator(".midway-scene").evaluate(el=>el.toDataURL());
   const initialMap = await map();

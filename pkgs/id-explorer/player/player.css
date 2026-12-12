@@ -420,3 +420,7 @@ main:has(.keypad) #surface .screen-grid {
     flex-basis: 7rem;
   }
 }
+.midway-scene.selectable {
+  cursor: pointer;
+  touch-action: manipulation;
+}

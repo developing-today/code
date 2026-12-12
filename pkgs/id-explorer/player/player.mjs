@@ -23,7 +23,14 @@ function appLink(appId) {
 }
 const surface = $("surface");
 const game = midway.get(id);
-const drawTiles = game && makeTiles();
+const drawTiles = game && makeTiles(keys=>{
+  if (!keys) return;
+  update(()=>{
+    join();
+    for (const key of keys) app.update(player,key);
+  });
+  surface.focus({preventScroll:true});
+});
 let illustrated = true;
 const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
