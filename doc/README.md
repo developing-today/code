@@ -4,6 +4,8 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Loomdeep · Lantern Trail](2026-12-12T22-04-00Z_design_loomdeep_lantern_trail/2026-12-12T22-04-00Z_design_loomdeep_lantern_trail.md) — immediate play, repeatable expeditions and accessible colony management.
+
 - [Loomdeep Realms](2026-12-12T21-08-00Z_design_loomdeep_realms/2026-12-12T21-08-00Z_design_loomdeep_realms.md) — persistent multiplayer expeditions on a sparse map with independent player orders.
 
 - [Loomdeep](2026-12-12T19-54-05Z_design_loomdeep/2026-12-12T19-54-05Z_design_loomdeep.md) — programmable settlements, shared memory and deterministic play on three Roc hosts.

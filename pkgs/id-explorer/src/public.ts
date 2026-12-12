@@ -1,7 +1,9 @@
 import { leagueResponse } from "./league.mjs";
+import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
+import { validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
 import { starterResponse } from "./starter";
 import { storeResponse } from "./store.mjs";
@@ -14,16 +16,18 @@ interface Env {
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
+  GOOGLE_CLIENT_ID?: string;
 }
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
   realmModule?: WebAssembly.Module;
+  gardenModule?: WebAssembly.Module;
   constructor(
     private state: DurableObjectState,
     private env: Env,
   ) {
-    this.accounts = new PublisherAccounts(state.storage);
+    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
@@ -48,6 +52,11 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
+    if (path === "/try/player/profile") {
+      const actor = await this.accounts.actor(request);
+      return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
+    }
     if (path.startsWith("/internal/loomdeep/"))
       return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
     if (path === "/try/realms/api")
@@ -74,6 +83,11 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
+    if (url.pathname === "/try/player/profile") {
+      if (request.method !== "GET") return new Response(null,{status:405});
+      if (!request.headers.has("cookie")) return Response.json({id:null},{headers:{"cache-control":"no-store"}});
+    }
     if (url.pathname === "/") return Response.redirect(new URL("/try/store/" + url.search, url), 302);
     if (url.pathname === "/version") return Response.json({ version: env.VERSION || "local" });
     if (url.pathname === "/.well-known/id-graph" && request.method === "GET")
@@ -94,7 +108,7 @@ export default {
       return graphResponse(request, env);
     if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
       return routeRealm(request, env.STORE, null);
-    if (["/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if (["/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -161,17 +175,36 @@ export default {
       if (room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
         rewrite.on("#midway", {
           element(el) {
-            el.prepend('<a href="/try/realms/">Play Realms ↗</a>', { html: true });
+            el.prepend(
+              '<a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+              { html: true },
+            );
+          },
+        });
+      if (room === "player" && !hasOverride(url.searchParams))
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-launchpad", "");
+            el.setAttribute("data-league", "1");
           },
         });
       if (room !== "store" && room !== "realms" && room !== "tables")
         rewrite.on("body", {
           element(el) {
-            if (room === "player" && !hasOverride(url.searchParams)) el.setAttribute("data-league", "1");
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
         });
+      if (["/try/store/", "/try/realms/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
+        // Only public sign-in pages may load Google, after the user opts in.
+        const policy = result.headers.get("content-security-policy")!;
+        result.headers.set("content-security-policy", policy
+          .replace("script-src 'self'", "script-src 'self' https://accounts.google.com/gsi/client")
+          .replace("style-src 'self'", "style-src 'self' https://accounts.google.com/gsi/style")
+          .replace("connect-src 'self'", "connect-src 'self' https://accounts.google.com/gsi/")
+          .replace(/frame-src '(?:none|self)'/, "frame-src 'self' https://accounts.google.com/gsi/"));
+        result.headers.set("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+      }
       return rewrite.transform(result);
     }
     return new Response("Not found", { status: 404 });

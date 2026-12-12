@@ -1,0 +1,849 @@
+// Bloom Commons. The network supplies bounded plot data, never commands,
+// images or executable content. Only an acknowledged revision is durable.
+const API = "/try/garden/api";
+const SIDE = 32, SIZE = SIDE * SIDE, BATCH = 24;
+const tiles = [4, 8, 16, 32];
+const tools = ["Poppy", "Sunny", "Iris", "Lily", "Water", "Nectar"];
+const help = [
+  "Plant in empty tiles. Drag to make a trail.",
+  "Plant in empty tiles. Drag to make a trail.",
+  "Plant in empty tiles. Drag to make a trail.",
+  "Plant in empty tiles. Drag to make a trail.",
+  "Tap or drag across buds to open their flowers.",
+  "Visit sparkling flowers to collect today’s nectar."
+];
+const ink = "#102c36";
+const petals = [
+  ["#ffdcbe","#ff706d","#af3549"],
+  ["#fff9ac","#ffca3d","#cd6029"],
+  ["#fce3ff","#bb94ff","#7545b6"],
+  ["#fcfff2","#8de9f1","#3999ca"],
+];
+const stages = ["Bare earth","Bud","In bloom","Nectar collected"];
+const flowers = [
+  [
+    "..aaa...aaa..",
+    ".abbbbaabbba.",
+    "abbbbbbbbbbba",
+    "abbbbcbbcbbba",
+    "cbbbkyyykbbbc",
+    "cbbkywwyykbbc",
+    ".cbkyyyookbc.",
+    ".abbkoookbbc.",
+    "abbbbkkkbbbba",
+    "cbbbbbcbbbbbc",
+    ".ccbbc.cbbcc.",
+    "...cc...cc..."
+  ], [
+    "..a...a...a..",
+    "..ba.aba.ab..",
+    "a.bbabbbabba.",
+    "bbbkkoookkbbb",
+    ".bkooyyoookb.",
+    "abkoyoyoyokba",
+    "cbkooyoyookbc",
+    ".bkooyooookb.",
+    "abbkkoookkbba",
+    "c.bbbkkkbbbc.",
+    ".cbb.cbc.bbc.",
+    "..c...c...c.."
+  ], [
+    ".....aaa.....",
+    "a...abbba...a",
+    "ab..abbbba.ba",
+    "abba.bbbbabba",
+    "abbcbbybbcbbc",
+    ".abccyyyccbc.",
+    ".cbbbywybbbc.",
+    "abbbbyyybbbba",
+    "abcbbcccbbcba",
+    "cc.abbbbbb.cc",
+    "...cbbaabbc..",
+    "....ccbbcc...",
+    "......cc....."
+  ], [
+    "......a......",
+    ".....aaa.....",
+    "a...aabaa...a",
+    "aa.aabbbaa.aa",
+    "abaabbcbbabba",
+    "aabbcyyycbbaa",
+    "aabcywywycbaa",
+    "caabcyyycbaac",
+    "caabbbcbbbaac",
+    ".caaabbbaaac.",
+    "...ccaaacc...",
+    ".....ccc....."
+  ]
+];
+const sprout = [
+  "...aaa...",
+  "..abbba..",
+  ".abbbbaa.",
+  ".abbbbbb.",
+  ".cbbbbbc.",
+  "..gcbcg..",
+  "...ggg..."
+];
+const stalk = [
+  "......gk.......",
+  "......gk....gg.",
+  "......gk..gglg.",
+  "gg....gk.glgg..",
+  ".lgg..gkglgg...",
+  ".glgg.gkgg.....",
+  "..glgggk.......",
+  "....glgk.......",
+  "......gk......."
+];
+const drop = [
+  "......a......",
+  ".....awa.....",
+  "....awaba....",
+  "....awbba....",
+  "...awbbbba...",
+  "..awbbbbbba..",
+  ".awbbbbbbbba.",
+  ".awbbbbbbbba.",
+  ".awbbbbbbbba.",
+  ".abbbbbbbbca.",
+  ".acbbbbbbcca.",
+  "..accccccca..",
+  "....aaaaa...."
+];
+const bee = [
+  "...a.....a...",
+  "..awa...awa..",
+  "..awba.abwa..",
+  "...abaaaba...",
+  "....kkkkk....",
+  "..kkyoyoakk..",
+  ".kyykyokyyyk.",
+  "koyokyokykok.",
+  ".kooyookyyok.",
+  "..kkkookkkk..",
+  ".....kk......"
+];
+function sprite(c, x, y, rows, kind=1) {
+  const [a,b,dark] = petals[kind-1];
+  const colors = {a,b,c:dark,k:ink,y:"#ffe861",o:"#a65d2e",w:"#fffcec",g:"#99da45",l:"#4ca34e"};
+  rows.forEach((line,j)=>{
+    for(let i=0;i<line.length;) {
+      let end=i+1;
+      while(line[end]===line[i]) end++;
+      if(line[i]!==".") {
+        c.fillStyle=colors[line[i]];
+        c.fillRect(x+i,y+j,end-i,1);
+      }
+      i=end;
+    }
+  });
+}
+function box(c,x,y,w,h,color) {
+  c.fillStyle=color;
+  c.fillRect(x,y,w,h);
+}
+function sparkle(c,x,y) {
+  box(c,x-2,y,5,1,"#fff3a3");
+  box(c,x,y-2,1,5,"#ffec6e");
+  box(c,x,y,1,1,"#fff");
+}
+function plant(c,x,y,value,picked) {
+  if(!value) return;
+  const kind=(value-1)%4+1;
+  box(c,x+6,y+19,12,2,"#23514a");
+  box(c,x+8,y+21,8,1,"#23514a");
+  sprite(c,x+5,y+11,stalk);
+  if(value>4) {
+    sprite(c,x+6,y+2,flowers[kind-1],kind);
+    if(!picked) sparkle(c,x+20,y+4);
+  } else {
+    sprite(c,x+8,y+7,sprout,kind);
+  }
+}
+function turf(c,x,y,n) {
+  box(c,x,y,24,24,"#19493e");
+  box(c,x+1,y+1,23,23,n%2 ? "#307355" : "#2e6d53");
+  box(c,x+1,y+1,23,1,n%2 ? "#468861" : "#3d805a");
+  box(c,x+1,y+23,23,1,"#275d4c");
+  for(let k=0;k<8;k++) {
+    const px=x+2+(n*9+k*13)%20;
+    const py=y+3+(n*5+k*7)%18;
+    box(c,px,py,2,1,k%3 ? "#38835a" : "#2a6047");
+    if(k===0 || k===5) box(c,px,py-1,1,2,"#529559");
+  }
+  box(c,x+8,y+11,9,3,"#285549");
+  box(c,x+10,y+10,5,5,"#285549");
+  box(c,x+10,y+10,5,2,"#203d36");
+  box(c,x+11,y+14,3,1,"#63964e");
+}
+function horizon(c) {
+  for(const [row,color] of ["#5683ce","#6dacf0","#99d7e6","#ffdfa1","#ffa77e"].entries()) {
+    box(c,0,row*10,240,10,color);
+  }
+  for(let y=-14;y<=14;y++) {
+    const r=Math.round(Math.sqrt(14*14-y*y));
+    box(c,168-r,23+y,2*r+1,1,"#fff5b8");
+  }
+  for(const [x,y,w] of [[24,10,24],[72,23,37],[151,27,24],[187,11,32],[119,7,13]]) {
+    box(c,x,y,w,2,"#ffe7bf");
+    box(c,x+5,y-2,w/2|0,2,"#fff6d8");
+  }
+  for(let x=0;x<240;x++) {
+    const y=Math.floor(29+7*Math.sin(x*.07)+4*Math.cos(x*.12));
+    box(c,x,y,1,47-y,"#587990");
+    const near=Math.floor(36+5*Math.cos(x*.08));
+    box(c,x,near,1,47-near,"#305f60");
+    box(c,x,near,1,2,"#71a469");
+    const foreground=Math.floor(41+3*Math.sin(x*.06)+Math.sin(x*.17));
+    box(c,x,foreground,1,48-foreground,"#193d47");
+  }
+  for(const [x,y] of [[41,28],[46,24],[58,27],[131,20],[220,29]]) {
+    box(c,x,y,2,12,"#274349");
+    for(let j=0;j<14;j++) {
+      const r=1+(j*.32|0);
+      box(c,x-r,y+j-5,r*2+1,1,"#245055");
+      box(c,x-r,y+j-5,1,1,"#59a26f");
+    }
+  }
+  // A little watering mill, with four contrasting blades.
+  box(c,81,24,11,15,"#fff2c0");
+  box(c,88,24,4,15,"#ec966a");
+  box(c,84,31,3,8,ink);
+  for(let j=0;j<9;j++) box(c,86-j,16+j,1+2*j,1,j===8?"#813e41":"#d75455");
+  for(let i=0;i<4;i++) {
+    c.save(); c.translate(86,23); c.rotate(i*Math.PI/2);
+    for(let d=1;d<=10;d++) {
+      box(c,d,-d,2,2,ink);
+      if(d>=4) box(c,d-1,-d-2,2,2,"#fff3d2");
+    }
+    c.restore();
+  }
+  box(c,85,22,3,3,"#ffcd5a");
+  sprite(c,193,17,bee,4);
+}
+
+export function gardenPreview(canvas, frame=0) {
+  const c=canvas.getContext("2d");
+  if(!c) return;
+  c.save();
+  c.scale(canvas.width/240,canvas.height/144);
+  horizon(c);
+  for(let j=0;j<4;j++) for(let i=0;i<10;i++) {
+    const x=i*24, y=48+j*24, kind=1+(i+3*j)%4;
+    const blooming=(i+j*2)%6 < 3+frame;
+    turf(c,x,y,i+j);
+    if(i!==7 || j!==1) plant(c,x,y,blooming?kind+4:kind,frame===2);
+  }
+  c.strokeStyle="#fff5ab"; c.lineWidth=2; c.strokeRect(169,73,22,22);
+  sprite(c,174,77,frame===2?bee:drop,4);
+  c.restore();
+}
+
+function icon(canvas, kind) {
+  const c=canvas.getContext("2d");
+  if(!c) return;
+  if(kind<=4) plant(c,0,0,kind+4,true);
+  else sprite(c,6,5,kind===5?drop:bee,4);
+}
+const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+const count=n=>n.toLocaleString();
+const natural=n=>Number.isSafeInteger(n) && n>=0;
+function checked(data,plot) {
+  if(!data || data.plot!==plot || !natural(data.revision) ||
+      !natural(data.planted) || !natural(data.bloomed) || data.planted>SIZE || data.bloomed>data.planted ||
+      typeof data.cells!=="string" || data.cells.length!==SIZE || /[^0-8]/.test(data.cells) ||
+      typeof data.harvested!=="string" || data.harvested.length!==SIZE || /[^01]/.test(data.harvested) ||
+      !natural(data.nectar) || !/^\d{4}-\d{2}-\d{2}$/.test(data.day)) {
+    throw Error("Incomplete plot");
+  }
+  return data;
+}
+export function freshPlot(incoming,old) {
+  return !old || incoming.revision>old.revision ||
+    (incoming.revision===old.revision && incoming.day>=old.day);
+}
+
+// Project only local intent onto the latest accepted server tile. Applying a
+// move twice or racing another visitor can never overwrite a chosen species.
+export function gardenMove(value,kind) {
+  if(value===0 && Number.isInteger(kind) && kind>=1 && kind<=4) return kind;
+  if(kind===5 && value>=1 && value<=4) return value+4;
+  if(kind===6 && value>=5 && value<=8) return value+4;
+  return value;
+}
+
+function projection(snapshot,pending) {
+  const values=new Uint8Array(SIZE);
+  for(let i=0;i<SIZE;i++) values[i]=Number(snapshot.cells[i])+4*Number(snapshot.harvested[i]);
+  for(const [index,kind] of pending) values[index]=gardenMove(values[index],kind);
+  return values;
+}
+
+function item(tag,cls,text) {
+  const node=document.createElement(tag);
+  if(cls) node.className=cls;
+  if(text!=null) node.textContent=text;
+  return node;
+}
+function button(id,text,action,label=text) {
+  const b=item("button","",text);
+  b.type="button";
+  b.id=id;
+  b.title=label;
+  b.setAttribute("aria-label",label);
+  b.onclick=action;
+  return b;
+}
+function canvas(id,w,h) {
+  const el=item("canvas");
+  if(id) el.id=id;
+  el.width=w;
+  el.height=h;
+  return el;
+}
+
+// Pre-render a bounded texture atlas. No canvas or object per world tile.
+function atlas() {
+  const el=canvas("",24*13,24*8), c=el.getContext("2d");
+  for(let row=0;row<8;row++) for(let v=0;v<=12;v++) {
+    turf(c,v*24,row*24,row);
+    plant(c,v*24,row*24,v>8?v-4:v,v>8);
+  }
+  return el;
+}
+
+async function request(plot,moves,day) {
+  const ctrl=new AbortController();
+  const timer=setTimeout(()=>ctrl.abort(),12000);
+  try {
+    const isWorld=plot===undefined;
+    const res=await fetch(API+(isWorld||moves?"":"?plot="+plot),{
+      method:moves?"POST":"GET",cache:"no-store",redirect:"error",
+      credentials:moves?"same-origin":"omit",signal:ctrl.signal,
+      headers:moves?{"content-type":"application/json"}:{},
+      body:moves?JSON.stringify({plot,moves,day}):undefined,
+    });
+    if(!res.ok) {
+      const error=Error("Garden not reachable");
+      error.status=res.status;
+      error.delay=Number(res.headers.get("retry-after"));
+      throw error;
+    }
+    const data=await res.json();
+    return isWorld ? data : checked(data,plot);
+  } finally { clearTimeout(timer); }
+}
+
+function coords(id) { return (id%SIDE+1)+", "+(Math.floor(id/SIDE)+1); }
+function describe(value) {
+  return value ? tools[(value-1)%4]+" · "+stages[Math.ceil(value/4)] : stages[0];
+}
+
+export async function mountGarden(host) {
+  if(!document.querySelector('link[href$="/club/garden.css"]')) {
+    const style=document.createElement("link");
+    style.rel="stylesheet";
+    style.href="./club/garden.css";
+    document.head.append(style);
+  }
+  const url=new URL(location.href);
+  const back=item("a","bc-back","‹ Games");
+  const returnUrl=new URL(url);
+  returnUrl.searchParams.set("app","midway");
+  returnUrl.searchParams.delete("plot");
+  back.href=returnUrl.href;
+  host.classList.add("bc");
+  document.title="Bloom Commons · Midway";
+  const title=item("h1","","Bloom Commons");
+  const header=item("header");
+  header.append(back,title);
+  host.replaceChildren(header);
+  // Never silently reroute an explicit peer or private destination.
+  if([...url.searchParams.keys()].some(key=>key!=="app" && key!=="plot")) {
+    host.append(item("p","","This garden lives on the public Launchpad. Open it without a peer destination to join."));
+    document.body.dataset.state="unavailable";
+    return;
+  }
+  let plot=Number(url.searchParams.get("plot"));
+  if(!natural(plot) || plot>=SIZE) plot=0;
+  let snapshot=null, world=null, activeMap=false, mapCursor=plot, current=0, zoom=1;
+  let left=0, top=0, currentTool=1, actionTime=0, frame=0, pointer=null;
+  let viewing=new Uint8Array(SIZE), pending=[], sending=false;
+  let nextWrite=0, timer, readTimer, writingError="", readingError="", session=0;
+  let backoff=1000, lastMap=0, visits=0, loadingMap=false, mapError=false;
+  const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+  const poster=canvas("",240,48);
+  poster.className="bc-banner";
+  poster.setAttribute("aria-hidden","true");
+  const scene=poster.getContext("2d");
+  if(!scene) {
+    host.append(item("p","","This garden needs a browser with a 2D canvas."));
+    document.body.dataset.state="unavailable";
+    return;
+  }
+  horizon(scene);
+  const identity=item("span","bc-account","Public garden");
+  header.append(identity);
+  const work=item("section","bc-work");
+  const side=item("section","bc-side");
+  const toolsBar=item("div","bc-tools");
+  toolsBar.setAttribute("role","group");
+  toolsBar.setAttribute("aria-label","Gardening tools");
+  const instructions=item("p","bc-hint");
+  function choose(kind) {
+    if(activeMap) toggleMap();
+    currentTool=kind;
+    for(const b of toolsBar.children) b.setAttribute("aria-pressed",String(Number(b.dataset.tool)===kind));
+    instructions.textContent=help[kind-1];
+    readCursor();
+  }
+  tools.forEach((name,i)=>{
+    const key=i+1;
+    const b=button("garden-tool-"+key,name,()=>choose(key),name+" ("+key+")");
+    b.dataset.tool=key;
+    const tile=canvas("",24,24);
+    tile.setAttribute("aria-hidden","true");
+    icon(tile,key);
+    b.prepend(tile);
+    toolsBar.append(b);
+  });
+  const board=canvas("garden-board",384,384);
+  const pad=board.getContext("2d",{alpha:false}), sprites=atlas();
+  board.tabIndex=0;
+  board.setAttribute("role","application");
+  board.setAttribute("aria-label","Garden plot. Arrows move, 1 to 6 choose a tool, space uses it.");
+  board.setAttribute("aria-describedby","garden-cursor garden-how");
+  const topBar=item("div","bc-strip");
+  const position=item("strong");
+  const mapButton=button("garden-world","World",toggleMap);
+  const plus=button("garden-zoom-in","+",()=>scale(-1),"Zoom in");
+  const minus=button("garden-zoom-out","−",()=>scale(1),"Zoom out");
+  const fit=item("span");
+  topBar.append(position,mapButton,minus,fit,plus);
+  const status=item("div","bc-sync");
+  status.setAttribute("role","status");
+  const cursor=item("p","bc-cursor");
+  cursor.id="garden-cursor";
+  cursor.setAttribute("aria-live","polite");
+  const mini=canvas("garden-overview",128,128);
+  const overview=mini.getContext("2d");
+  mini.setAttribute("aria-hidden","true");
+  const locator=item("div","bc-locator");
+  const locate=item("div");
+  const stats=item("p","bc-stats");
+  const jump=item("form","bc-jump");
+  const number=item("input");
+  number.setAttribute("aria-label","Plot number, 1 through 1024");
+  number.type="number"; number.min=1; number.max=SIZE;
+  number.inputMode="numeric"; number.required=true;
+  number.value=plot+1;
+  const go=item("button","","Go");
+  go.type="submit";
+  const link=button("garden-link","Copy link",async()=>{
+    const dest=new URL(location.pathname,location.origin);
+    dest.searchParams.set("app","garden");
+    dest.searchParams.set("plot",plot);
+    try {
+      await navigator.clipboard.writeText(dest.href);
+      link.textContent="Copied";
+      setTimeout(()=>{ link.textContent="Copy link"; },1500);
+    } catch {
+      manual.value=dest.href; manual.hidden=false;
+      manual.focus(); manual.select();
+    }
+  },"Copy link to this plot");
+  const manual=item("input","bc-copy");
+  manual.readOnly=true;
+  manual.hidden=true;
+  manual.setAttribute("aria-label","Plot link");
+  jump.append(number,go,link);
+  jump.onsubmit=e=>{e.preventDefault();openPlot(number.valueAsNumber-1);};
+  locate.append(stats,jump);
+  locator.append(mini,locate);
+  const summary=item("p","bc-summary","Grow a shared garden of 1,048,576 flowers.");
+  const meter=item("progress");
+  meter.max=SIZE*SIZE;
+  meter.setAttribute("aria-label","World flowers in bloom");
+  const objective=item("section","bc-goal");
+  objective.append(summary,meter);
+  const how=item("details");
+  const guide=item("p","","Each public plot has 32 × 32 tiles. Tap or drag a flower to plant permanent buds. Use Water to bloom them, then Nectar to gather from sparkling flowers. Anyone can gather once per flower each day, shared by all. Nectar returns at midnight UTC.");
+  guide.id="garden-how";
+  how.append(item("summary","","How to play"),guide,
+    item("p","","Tap the small plot map to move your view, or open World to visit another plot. Gold means flowers, green means buds. The world map can lag by about 30 seconds."),
+    item("p","","Keyboard controls use arrows to move, Home and End to jump, 1–6 for tools, Space or Enter to act and + or − to zoom. M toggles the world map."),
+    item("p","","Changes are public. Wait for the saved signal before leaving. A move can be superseded if another gardener reaches a flower first."));
+  const retry=button("garden-retry","Retry",()=>{ if(!snapshot || !pending.length) refresh(); else schedule(); });
+  const discard=button("garden-discard","Discard unsent",()=>{
+    if(sending || !pending.length || !confirm("Discard unsent moves? Changes already saved to the garden will stay.")) return;
+    clearTimeout(timer); timer=null;
+    pending=[]; writingError="";
+    project(); refresh();
+  });
+  const failures=item("div","bc-errors");
+  failures.append(retry,discard);
+  const sceneFrame=item("div","bc-scene");
+  sceneFrame.append(board);
+  work.append(topBar,sceneFrame,cursor);
+  side.append(toolsBar,instructions,status,failures,locator,manual,objective,how);
+  host.append(poster,work,side);
+
+  function readCursor() {
+    if(activeMap) {
+      const row=world?.plots[mapCursor];
+      cursor.textContent="Plot "+(mapCursor+1)+(row ? " · "+count(row[1])+" in bloom · "+count(row[2])+" nectar":"");
+    } else cursor.textContent=snapshot ? coords(current)+" · "+describe(viewing[current])+" · "+tools[currentTool-1] : "Opening plot…";
+  }
+  function controls() {
+    position.textContent=activeMap?"World":"Plot "+(plot+1);
+    mapButton.textContent=activeMap?"Return":"World";
+    mapButton.setAttribute("aria-label",activeMap?"Return to plot":"Visit the world map");
+    mapButton.setAttribute("aria-pressed",String(activeMap));
+    fit.textContent=activeMap?"32²":tiles[zoom]+"²";
+    minus.disabled=activeMap || zoom===tiles.length-1;
+    plus.disabled=activeMap || zoom===0;
+    number.disabled=go.disabled=Boolean(pending.length);
+    board.setAttribute("aria-busy",String(!snapshot));
+    if(snapshot) board.dataset.revision=String(snapshot.revision);
+    else delete board.dataset.revision;
+    const problem=writingError || readingError;
+    const queue=pending.length;
+    status.classList.toggle("bc-warning",Boolean(problem));
+    status.textContent=problem || (queue ? "Saving "+queue+(queue===1?" move…":" moves…") :
+      snapshot ? (visits?"Saved · "+count(visits)+(visits===1?" move":" moves")+" this visit":"Shared plot · Ready to plant") : "Joining the garden…");
+    failures.hidden=!problem;
+    retry.disabled=sending;
+    discard.hidden=!queue || sending;
+    readCursor();
+  }
+  function project() {
+    if(!snapshot) return;
+    viewing=projection(snapshot,pending);
+    let planted=0,bloomed=0;
+    for(const cell of viewing) {
+      if(cell) planted++;
+      if(cell>4) bloomed++;
+    }
+    stats.textContent=count(planted)+" planted · "+count(bloomed)+" in bloom · "+count(snapshot.nectar)+" nectar";
+    controls();
+    paintSoon();
+  }
+  function drawMini() {
+    box(overview,0,0,128,128,ink);
+    if(!snapshot) return;
+    for(let i=0;i<SIZE;i++) {
+      const n=viewing[i];
+      box(overview,i%SIDE*4,Math.floor(i/SIDE)*4,4,4,n>4?petals[(n-1)%4][1]:n?"#9ed660":"#25624c");
+    }
+    overview.strokeStyle="#fff6bc"; overview.lineWidth=2;
+    overview.strokeRect(left*4+1,top*4+1,tiles[zoom]*4-2,tiles[zoom]*4-2);
+  }
+  function center() {
+    const size=tiles[zoom];
+    left=clamp(current%SIDE-Math.floor(size/2),0,SIDE-size);
+    top=clamp(Math.floor(current/SIDE)-Math.floor(size/2),0,SIDE-size);
+    drawMini(); paintSoon(); readCursor();
+  }
+  function scale(by) {
+    if(activeMap) return;
+    zoom=clamp(zoom+by,0,tiles.length-1);
+    center(); controls();
+  }
+  function toggleMap() {
+    pointer=null;
+    activeMap=!activeMap;
+    mapCursor=plot;
+    controls(); paintSoon();
+    board.setAttribute("aria-label",activeMap ?
+      "Garden world. Arrows choose a plot, Enter visits it." :
+      "Garden plot. Arrows move, 1 to 6 choose a tool, space uses it.");
+    if(activeMap) updateMap();
+    instructions.textContent=activeMap?"Choose a plot or type its number below.":help[currentTool-1];
+  }
+  function openPlot(id) {
+    if(pending.length || !natural(id) || id>=SIZE) return;
+    if(activeMap) toggleMap();
+    if(plot===id) return;
+    session++;
+    plot=id; current=0; snapshot=null; viewing.fill(0);
+    stats.textContent=""; manual.hidden=true;
+    readingError=writingError=""; pointer=null;
+    number.value=plot+1;
+    document.body.dataset.state="loading";
+    url.searchParams.set("plot",plot);
+    history.replaceState(null,"",url);
+    controls(); center(); refresh();
+  }
+
+  function paintSoon() {
+    if(!frame) frame=requestAnimationFrame(paint);
+  }
+  function paint(now) {
+    frame=0;
+    drawMini();
+    const size=activeMap?SIDE:tiles[zoom];
+    const pitch=board.width/size;
+    const id=activeMap?mapCursor:current;
+    const col=activeMap?0:left, row=activeMap?0:top;
+    pad.imageSmoothingEnabled=false;
+    if(!activeMap && !snapshot) {
+      gardenPreview(board);
+      box(pad,0,0,board.width,board.height,"#0a1328aa");
+      pad.fillStyle="white"; pad.textAlign="center";
+      pad.font="bold "+Math.round(board.width*.047)+"px system-ui";
+      pad.fillText(readingError?"Plot unavailable":"Joining…",board.width/2,board.height/2);
+      return;
+    }
+    for(let r=0;r<size;r++) for(let c=0;c<size;c++) {
+      const pos=(row+r)*SIDE+col+c, x=c*pitch, y=r*pitch;
+      if(activeMap) {
+        const values=world?.plots[pos];
+        const [buds,blooms]=values || [0,0];
+        box(pad,x,y,pitch,pitch,"#143542");
+        const color=blooms>=SIZE?"#fff9cc":blooms>256?"#ffa278":blooms?"#ffca62":buds?"#7ee388":values?"#286451":"#375369";
+        box(pad,x+1,y+1,pitch-1,pitch-1,color);
+        if(pos===plot) box(pad,x+pitch/3,y+pitch/3,pitch/3,pitch/3,"#fff");
+      } else {
+        const shift=(plot+row+r+3*(col+c))%8;
+        pad.drawImage(sprites,viewing[pos]*24,shift*24,24,24,x,y,pitch,pitch);
+      }
+    }
+    const x=(id%SIDE-col)*pitch, y=(Math.floor(id/SIDE)-row)*pitch;
+    const weight=Math.max(2,board.width/220);
+    pad.lineWidth=weight; pad.strokeStyle=ink;
+    pad.strokeRect(x+weight,y+weight,pitch-2*weight,pitch-2*weight);
+    pad.strokeStyle="#fff1a3";
+    pad.strokeRect(x+weight/2,y+weight/2,pitch-weight,pitch-weight);
+    const t=(now-actionTime)/380;
+    if(!activeMap && actionTime && t>=0 && t<1 && !reduced.matches) {
+      pad.save();
+      pad.translate(x+pitch/2,y+pitch/2);
+      pad.scale(pitch/24,pitch/24);
+      pad.globalAlpha=1-t*t;
+      if(currentTool===6) sprite(pad,-6,-7-t*19,bee,4);
+      if(currentTool===5) sprite(pad,-6,-25+t*16,drop,4);
+      for(const sign of [-1,1]) sparkle(pad,sign*(4+6*t),3-12*t);
+      pad.restore();
+      paintSoon();
+    }
+  }
+  function resize() {
+    // Size the backing buffer to an integer multiple of 32 for exact cells.
+    const width=board.getBoundingClientRect().width;
+    const pixels=clamp(Math.ceil(width*(devicePixelRatio||1)/32)*32,320,1536);
+    if(board.width!==pixels) board.width=board.height=pixels;
+    paintSoon();
+  }
+  const observer=typeof ResizeObserver==="function" ? new ResizeObserver(resize) : null;
+  observer?.observe(board);
+  window.addEventListener("resize",resize);
+
+  function mapStats() {
+    if(!world) {
+      if(mapError) summary.textContent="World totals unavailable. Individual plots still work.";
+      return;
+    }
+    let {bloomed,nectar}=world;
+    if(snapshot) {
+      const local=world.plots[plot];
+      bloomed+=Math.max(0,snapshot.bloomed-local[1]);
+      nectar+=Math.max(0,snapshot.nectar-local[2]);
+    }
+    summary.textContent=count(bloomed)+" of 1,048,576 in bloom · "+count(nectar)+" nectar"+(mapError?" · last known totals":"");
+    meter.value=bloomed;
+  }
+  async function updateMap() {
+    if(loadingMap || document.hidden || Date.now()-lastMap<30000) return;
+    loadingMap=true;
+    try {
+      const data=await request();
+      if(!natural(data.bloomed) || !natural(data.nectar) ||
+        !Array.isArray(data.plots) || data.plots.length!==SIZE ||
+        !data.plots.every(row=>Array.isArray(row) && row.length===3 && row.every(natural))) throw Error("Incomplete map");
+      world=data;
+      mapError=false;
+    } catch { mapError=true; }
+    finally {
+      lastMap=Date.now();
+      loadingMap=false;
+      mapStats();
+      if(activeMap) { readCursor(); paintSoon(); }
+    }
+  }
+  const reads=new Set();
+  async function refresh() {
+    clearTimeout(readTimer);
+    const opened=session;
+    if(reads.has(opened)) return;
+    if(!document.hidden && host.isConnected && !pending.length) {
+      reads.add(opened);
+      try {
+        const result=await request(plot);
+        if(session!==opened) return;
+        readingError="";
+        if(freshPlot(result,snapshot)) {
+          snapshot=result;
+          document.body.dataset.state="ready";
+          project(); mapStats();
+        } else controls();
+      } catch {
+        if(session!==opened) return;
+        readingError=snapshot?"Showing the last saved plot. Reconnecting…":"Can’t reach the shared garden. Retrying…";
+        controls(); paintSoon();
+      } finally { reads.delete(opened); }
+    }
+    if(!host.isConnected || session!==opened || document.hidden) return;
+    updateMap();
+    readTimer=setTimeout(refresh,8000+Math.floor(Math.random()*2000));
+  }
+
+  function schedule() {
+    if(sending || timer || !pending.length) return;
+    timer=setTimeout(send,Math.max(260,nextWrite-Date.now()));
+  }
+  async function send() {
+    timer=null;
+    if(!snapshot || sending || !pending.length) return;
+    sending=true;
+    const moves=pending.slice(0,BATCH);
+    nextWrite=Date.now()+1000;
+    controls();
+    try {
+      const data=await request(plot,moves,snapshot.day);
+      pending.splice(0,moves.length);
+      if(freshPlot(data,snapshot)) snapshot=data;
+      visits+=natural(data.changed)?data.changed:0;
+      backoff=1000;
+      identity.textContent=data.guest?"Guest · Public":"ID · Public";
+      readingError=writingError="";
+    } catch(error) {
+      if(error.status===409) {
+        // The server rejected a harvest for the previous UTC day. Never
+        // replay those actions against newly replenished flowers.
+        pending=pending.filter(([,kind])=>kind!==6);
+        readingError="A new day has begun. Updating nectar…";
+        writingError="";
+      } else {
+        const limited=error.status===429;
+        const delay=limited ? clamp(error.delay||60,1,60)*1000 : backoff;
+        nextWrite=Date.now()+delay;
+        backoff=Math.min(backoff*2,30000);
+        writingError=limited?"Taking a breather. Retrying in "+delay/1000+" seconds.":"Not saved yet. Retrying while this page is open.";
+      }
+    } finally {
+      sending=false;
+      project(); mapStats();
+      if(pending.length) schedule();
+      else if(readingError) refresh();
+    }
+  }
+  function act() {
+    if(activeMap) { openPlot(mapCursor); return; }
+    if(!snapshot || pending.length>=4*BATCH) return;
+    const old=viewing[current];
+    if(gardenMove(old,currentTool)===old) {
+      instructions.textContent=!old ? "Choose a flower first to plant this tile." :
+        old<=4 ? "This bud needs Water." :
+        old<=8 ? "Choose Nectar to gather from this flower." :
+        "Already gathered. Nectar returns at midnight UTC.";
+      paintSoon(); readCursor();
+      return;
+    }
+    instructions.textContent=help[currentTool-1];
+    pending.push([current,currentTool]);
+    actionTime=performance.now();
+    project();
+    schedule();
+  }
+  function point(el,e,size) {
+    const rect=el.getBoundingClientRect();
+    const x=Math.floor((e.clientX-rect.left)*size/rect.width);
+    const y=Math.floor((e.clientY-rect.top)*size/rect.height);
+    return x<0 || x>=size || y<0 || y>=size ? null : [x,y];
+  }
+  function drag(e,start) {
+    if(pointer!==e.pointerId) return;
+    const at=point(board,e,activeMap?SIDE:tiles[zoom]);
+    if(!at) return;
+    if(activeMap) {
+      pointer=null;
+      mapCursor=at[1]*SIDE+at[0];
+      act(); return;
+    }
+    const next=(at[1]+top)*SIDE+at[0]+left;
+    if(!start && next===current) return;
+    // Pointer events may skip cells on a fast stroke. Fill the shortest
+    // pixel line in order, within the same bounded write queue.
+    if(!start) {
+      const x=current%SIDE, y=Math.floor(current/SIDE);
+      const dx=next%SIDE-x, dy=Math.floor(next/SIDE)-y;
+      const steps=Math.max(Math.abs(dx),Math.abs(dy));
+      for(let i=1;i<steps;i++) {
+        current=Math.round(y+i*dy/steps)*SIDE+Math.round(x+i*dx/steps);
+        act();
+      }
+    }
+    current=next;
+    act();
+  }
+  board.onpointerdown=e=>{
+    if(!e.isPrimary || e.button!==0) return;
+    board.focus({preventScroll:true});
+    pointer=e.pointerId;
+    board.setPointerCapture(pointer);
+    drag(e,true);
+  };
+  board.onpointermove=e=>drag(e,false);
+  board.onlostpointercapture=board.onpointerup=board.onpointercancel=e=>{
+    if(pointer===e.pointerId) pointer=null;
+  };
+  mini.onclick=e=>{
+    const at=point(mini,e,SIDE);
+    if(!at) return;
+    if(activeMap) toggleMap();
+    current=at[1]*SIDE+at[0];
+    center();
+  };
+  board.onkeydown=e=>{
+    if(e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return;
+    let id=activeMap?mapCursor:current;
+    switch(e.key) {
+      case "ArrowRight": if(id%SIDE<SIDE-1) id++; break;
+      case "ArrowLeft": if(id%SIDE) id--; break;
+      case "ArrowUp": if(id>=SIDE) id-=SIDE; break;
+      case "ArrowDown": if(id<SIZE-SIDE) id+=SIDE; break;
+      case "Home": id=0; break;
+      case "End": id=SIZE-1; break;
+      case " ": case "Enter": e.preventDefault(); if(!e.repeat) act(); return;
+      case "+": case "=": e.preventDefault(); scale(-1); return;
+      case "-": e.preventDefault(); scale(1); return;
+      case "m": case "M": e.preventDefault(); if(!e.repeat) toggleMap(); return;
+      default:
+        if(/^[1-6]$/.test(e.key)) { e.preventDefault(); choose(Number(e.key)); }
+        return;
+    }
+    e.preventDefault();
+    actionTime=0;
+    if(activeMap) mapCursor=id;
+    else {
+      current=id;
+      const x=id%SIDE,y=Math.floor(id/SIDE);
+      if(x<left || x>=left+tiles[zoom] || y<top || y>=top+tiles[zoom]) center();
+    }
+    paintSoon(); readCursor();
+  };
+  window.addEventListener("beforeunload",event=>{
+    if(pending.length) {
+      event.preventDefault();
+      event.returnValue=true;
+    }
+  });
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden) { refresh(); schedule(); }
+    else clearTimeout(readTimer);
+  });
+  window.addEventListener("online",()=>{ refresh(); schedule(); });
+  choose(1); controls(); resize(); drawMini();
+  await refresh();
+}

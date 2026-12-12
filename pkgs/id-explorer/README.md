@@ -109,6 +109,45 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 ## Launchpad
 
+### Identity and sharing
+
+[Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
+in the browser you use for Launchpad. Android opens the same site for
+signed actions. The public store, graph, Forum, Chat and Realms resolve the
+same active publisher. The Access-protected Explorer has its own accounts.
+
+Choose **Linked IDs**, then **Link another ID**. Prove the original ID,
+prove a second ID and confirm mutual access. Each step expires after three
+minutes. Either login can then switch to the other ID. This also grants
+access to publish as that ID or its groups and to read its private library.
+Only link your own accounts. Each ID can have eight direct links. Links
+do not extend to friends of friends. Switching preserves the original
+owner of every release, room post, follow and library entry. Switch back
+to the login ID to disconnect. Switched sessions using that link end on
+all devices. Browser-local saves remain on the device.
+
+Passkeys and external Ed25519 signers work without a Google client. For
+Google Identity Services, register a **Web application** OAuth client
+with authorized JavaScript origin `https://id-launchpad.developing-today.workers.dev`.
+Set the public GitHub Actions repository variable
+`ID_LAUNCHPAD_GOOGLE_CLIENT_ID` and deploy. Leave it unset to omit Google.
+Use a separate client for testing. A verified issuer and subject identify
+the sign-in. Email never joins two IDs. The Worker stores a subject hash and
+a random publisher ID. There is no Google client secret or refresh token.
+
+Choose a publisher on a listing to see their catalog. **Follow publisher**
+adds their releases to **Library → Following** for this ID. Your follow
+list is private. **Share** and **Copy link** send a public listing or room
+address. **Recent topics** reads public posts for the listing. Opening a
+topic or sharing a link never publishes a message by itself.
+
+See [Android](../id/android/README.md) for the native graph, offline
+player and public catalog. The Android app uses the same listing IDs,
+rooms and publisher URLs. Its bundled browser player has separate local
+storage from the online edition.
+
+### Browsing and publishing
+
 Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
 from **App store** in Explorer. Search by title, namespace, capability or
 alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
@@ -129,6 +168,30 @@ Use **Forget save** to remove a local checkpoint. Apps that support portable fil
 show **Save & move** instead. Both types appear in **Saved in this browser**
 in the directory. The directory also recognizes Midway slot keys without
 reading the contents of the saves.
+
+### Games with friends
+
+The [game shelf](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
+includes the earlier ID games and Midway releases. Each [store listing](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+has three previews. The [offline collection](https://id-launchpad.developing-today.workers.dev/try/midway.download)
+contains 89 games in one HTML file. Choose **Text** for the original view
+or **Art** for the illustrated board. Your Launchpad ID works across the
+hosted collection. Nicknames, badge colours and personal results stay in
+this browser.
+
+Filter by **Friend links**, open a game and choose **Play with a friend**.
+Use **Pair tabs** in a single browser or **Host Iroh β** for another device.
+Share the link privately and have the other player select **Join**.
+This starts a new session. Leaving brings back your local position.
+Some games offer shared controls, others use separate seats. See
+[the invitation protocol](player/club/peers.md) for the relay limits.
+
+[Bloom Commons](https://id-launchpad.developing-today.workers.dev/try/player/?app=garden)
+is a shared online garden. Choose a plot with space, plant flowers, water
+the buds and collect nectar. Flowers stay where you plant them. Each one
+can be harvested once a day by the whole community. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
+for the design and [browser checks](test/worlds-release.mjs) for the
+read-only release test.
 
 ### Longer games on Launchpad
 
@@ -484,7 +547,7 @@ node deploy.mjs --dry-run
 
 For the optional end-to-end test, install the Playwright version used by
 `pkgs/id/e2e` with `npm install --no-save playwright-core@1.63.0`, then run
-`nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes.
+`nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes. `node test/realms-browser.mjs` exercises Loomdeep with an isolated synthetic-user store and prints the exact checkout SHA and covered-app denominator; it never writes production data. That acceptance currently covers Loomdeep only, not the full packaged catalog.
 It drives the compiled apps with a simulated static binding at phone and
 desktop widths, with no account or production traffic.
 

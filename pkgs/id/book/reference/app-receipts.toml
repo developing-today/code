@@ -1103,3 +1103,87 @@ surface = "host:roc-stdio"
 task = "run the form example and verify a second edit using the native binary"
 revision = "c12758582accb28389af98bb1dd097eaabbea64b"
 run = "https://github.com/dezren39/fleet/actions/runs/49028969095"
+
+[[receipt]]
+app = "checklist"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: add a task, move it and mark it done"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "obsidian"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: save a note and link to it from a second note"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "sheets"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: edit a cell and recompute dependent totals after a second edit"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "jira"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: create two issues across the transfer"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "mind-map"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: add a named node and link it to Projects"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "sticky-didit"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: add two sticky notes across the transfer"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "phpbb"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: create a local topic and reply after import"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "irc"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: send two local messages across the transfer"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "calc-basic"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: carry the exact decimal answer into a multiplication"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "sketch"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: draw a rectangle and undo it after import"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "cloud-cobbler"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: cross the bridge and reach the perch"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"
+
+[[receipt]]
+app = "basalt-borough"
+surface = "host:roc-web-wasm"
+task = "offline Chromium, 360x820 touch, fresh file import and refusal checks: build both stairs across a save and reach depth two"
+revision = "4d99d50235608aa143e35426cf24c21121f0ac5c"
+run = "https://github.com/dezren39/fleet/actions/runs/49033173633"

@@ -20,14 +20,19 @@ mkdir -p "$dest/graph"
 cp graph/{index.html,graph.css} "$dest/graph/"
 node_modules/.bin/esbuild graph/app.mjs --bundle --format=esm --outfile="$dest/graph/app.mjs"
 mkdir -p "$dest/store"
-cp store/{index.html,store.mjs,account.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
+cp store/{index.html,store.mjs,showcase.mjs,account.mjs,google.mjs,store.css,publish.mjs,publish.css} "$dest/store/"
 cp "$dest/runtime.mjs" "$dest/store/"
 # Regenerate on every release so new app manifests cannot silently disappear.
 python3 catalog.py --write
 web=../id/examples/roc-web-wasm
 bash "$web/build-apps.sh"
 bash ../id/apps/loomdeep/realm/build.sh
+bash ../id/examples/bloom-commons/build.sh
+mkdir -p "$dest/garden"
+cp ../id/examples/bloom-commons/rules.wasm "$dest/garden/"
+bash ../id/apps/loomdeep/trail/build.sh
 mkdir -p "$dest/realms"
+cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
 cp realms/{index.html,style.css,app.mjs} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to play/' store/account.mjs > "$dest/realms/account.mjs"
 wall=../id/examples/tutorials/notes-wall/web
@@ -36,7 +41,8 @@ cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps"
 cp player/{index.html,player.mjs,loomdeep.mjs,forms.mjs,commands.mjs,borough.mjs,tiles.mjs,player.css} "$dest/player/"
 mkdir -p "$dest/player/club"
-cp player/club/{gallery,view,boards,casino,cards,dice,arcade,console,playhouse,scores}.mjs "$dest/player/club/"
+cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,expedition,checker,garden,classics,motion,profile,pair,peers}.mjs "$dest/player/club/"
+cp player/club/{garden,pair}.css "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
 cp player/{saves,checkpoints,hold}.mjs "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
@@ -57,6 +63,7 @@ bash platforms/stage.sh "$dest"
 mkdir -p "$dest/peers"
 cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
+node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
 rm -rf -- built/try

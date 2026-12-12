@@ -1,3 +1,5 @@
+import { relayHosts } from "../player/club/iroh-relays.mjs";
+
 // This route runs only after the Worker's Access checks. Send no
 // assertion, cookies, or query string to the static asset binding.
 export async function starterResponse(request: Request, assets: Fetcher): Promise<Response> {
@@ -18,6 +20,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const store = url.pathname.startsWith("/try/store/");
   const embedded =
     ["/try/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/", "/try/tables/", "/try/realms/"].includes(url.pathname) ||
+    ["/try/realms/expedition", "/try/realms/expedition.html"].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
     url.pathname.startsWith("/try/platforms/");
   const result = await assets.fetch(new Request(url, { method: request.method }));
@@ -31,7 +34,13 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "default-src 'none'",
       "script-src 'self' 'wasm-unsafe-eval'",
       "style-src 'self'",
-      "connect-src 'self'",
+      // Keep all game pages same-origin. Only an explicitly launched
+      // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
+      ...(url.pathname === "/try/player/" ? ["worker-src 'self'"] : []),
+      url.pathname === "/try/player/club/iroh-worker.mjs"
+        ? "connect-src 'self' " + relayHosts.map((name: string) =>
+          "https://" + name + "/ping wss://" + name + "/relay").join(" ")
+        : "connect-src 'self'",
       store ? "img-src 'self' https:" : "img-src 'self'",
       "form-action 'none'",
       "base-uri 'none'",

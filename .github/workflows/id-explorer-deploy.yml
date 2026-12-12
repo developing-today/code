@@ -173,12 +173,14 @@ jobs:
       - name: Enable the community store and private package storage
         if: env.CLOUDFLARE_ACCOUNT_ID != ''
         working-directory: pkgs/id-explorer
+        env:
+          GOOGLE_CLIENT_ID: ${{ vars.ID_LAUNCHPAD_GOOGLE_CLIENT_ID }}
         run: |
           set -euo pipefail
           wrangler=node_modules/.bin/wrangler
           "$wrangler" r2 bucket info id-launchpad-releases || "$wrangler" r2 bucket create id-launchpad-releases
           # /version feeds the running-revision census; preserve the full source SHA.
-          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA}"
+          "$wrangler" deploy -c wrangler.launchpad.jsonc --var "VERSION:${GITHUB_SHA}" --var "GOOGLE_CLIENT_ID:${GOOGLE_CLIENT_ID:-disabled}"
 
   deploy:
     name: "deploy: release the id-explorer Worker"
