@@ -314,13 +314,15 @@ handle_play = |m, raw_card| {
     seat = seat_index(m.viewer)
     table_seat = m.play_turn
     dummy_seat = (m.declarer + 2) % 4
-    controlled_seat = if m.dummy_visible and table_seat == dummy_seat { m.declarer } else { table_seat }
+    controlled_seat = turn_actor(m, table_seat)
     hand_owner = if m.dummy_visible and table_seat == dummy_seat { dummy_seat } else { table_seat }
     card = parse_card(raw_card)
     hand = List.get(m.hands, hand_owner) ?? []
     lead_suit = if List.len(m.trick_cards) == 0 { 99 } else { (List.get(m.trick_cards, 0) ?? 0) / 13 }
     has_suit = List.any(hand, |c| c / 13 == lead_suit)
-    if !m.auction_closed or m.highest_contract == 0 {
+    if List.len(m.played_cards) >= 52 {
+        { ..m, last_msg: "ERROR: hand_complete" }
+    } else if !m.auction_closed or m.highest_contract == 0 {
         { ..m, last_msg: "ERROR: no_contract" }
     } else if seat >= 4 {
         { ..m, last_msg: "ERROR: spectator_cannot_play" }
@@ -344,13 +346,20 @@ handle_play = |m, raw_card| {
         if List.len(cards) == 4 {
             winner = trick_winner(cards, players, List.get(cards, 0) ?? 0, m.highest_contract)
             counts = increment_at(m.tricks_taken, winner)
-            { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "TRICK WON ${seat_name(winner)}; NEXT ${seat_name(winner)}" }
+            if List.len(all_cards) >= 52 {
+                { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "HAND COMPLETE; SCORING AND REVEAL REMAIN" }
+            } else {
+                { ..next, trick_cards: [], trick_players: [], tricks_taken: counts, trick_leader: winner, play_turn: winner, last_msg: "TRICK WON ${seat_name(winner)}; NEXT ${seat_name(turn_actor(next, winner))}" }
+            }
         } else {
             following = (table_seat + 1) % 4
-            { ..next, play_turn: following, last_msg: "PLAY ${seat_name(table_seat)} ${card_name(card)}; NEXT ${seat_name(following)}" }
+            { ..next, play_turn: following, last_msg: "PLAY ${seat_name(table_seat)} ${card_name(card)}; NEXT ${seat_name(turn_actor(next, following))}" }
         }
     }
 }
+
+turn_actor : Model, U64 -> U64
+turn_actor = |m, table_seat| if m.dummy_visible and table_seat == (m.declarer + 2) % 4 { m.declarer } else { table_seat }
 
 replace_at : List(List(U64)), U64, List(U64) -> List(List(U64))
 replace_at = |items, index, value| List.map(seq(List.len(items)), |i| if i == index { value } else { List.get(items, i) ?? [] })
@@ -391,7 +400,7 @@ projection = |m| {
         "auction: ${auction_text(m)}",
         "auction turn: ${seat_name(m.auction_turn)}",
         "declarer: ${if m.declarer < 4 { seat_name(m.declarer) } else { "-" }}",
-        "play turn: ${if m.auction_closed and m.highest_contract > 0 { seat_name(m.play_turn) } else { "-" }}",
+        "play turn: ${if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "-" }}",
         "trick: ${cards_text(m.trick_cards)}",
         "dummy visible: ${if m.dummy_visible { "yes" } else { "no" }}",
         "deck commitment ${m.commitment}",
@@ -426,7 +435,8 @@ records = |m| encode_json_safe(RocJson.Object([
     { key: "doubled", value: RocJson.Number(U64.to_str(m.doubled)) },
     { key: "auction_closed", value: RocJson.Bool(m.auction_closed) },
     { key: "declarer", value: RocJson.String(if m.declarer < 4 { seat_name(m.declarer) } else { "" }) },
-    { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 { seat_name(m.play_turn) } else { "" }) },
+    { key: "play_turn", value: RocJson.String(if m.auction_closed and m.highest_contract > 0 and List.len(m.played_cards) < 52 { seat_name(turn_actor(m, m.play_turn)) } else { "" }) },
+    { key: "hand_complete", value: RocJson.Bool(List.len(m.played_cards) >= 52) },
     { key: "trick_cards", value: RocJson.Array(List.map(m.trick_cards, |card| RocJson.String(card_name(card)))) },
     { key: "trick_players", value: RocJson.Array(List.map(m.trick_players, |seat| RocJson.String(seat_name(seat)))) },
     { key: "played_cards", value: RocJson.Array(List.map(m.played_cards, |card| RocJson.String(card_name(card)))) },
@@ -500,7 +510,7 @@ parse_card = |text| {
     } else {
         suit_byte = List.get(bytes, len - 1) ?? 0
         suit = if suit_byte == 67 { 0 } else if suit_byte == 68 { 1 } else if suit_byte == 72 { 2 } else if suit_byte == 83 { 3 } else { 99 }
-        rank = if len == 3 and List.get(bytes, 0) == Ok(49) and List.get(bytes, 1) == Ok(48) { 8 } else { rank_from_byte(List.get(bytes, 0) ?? 0) }
+        rank = if len == 2 { rank_from_byte(List.get(bytes, 0) ?? 0) } else if List.get(bytes, 0) == Ok(49) and List.get(bytes, 1) == Ok(48) { 8 } else { 99 }
         if rank < 13 and suit < 4 { suit * 13 + rank } else { 99 }
     }
 }
@@ -841,6 +851,49 @@ expect {
     and snapshot(restored) == snapshot(dummy_play)
     and Str.contains(records(played), "dummy_visible")
     and Str.contains(wrong_turn.last_msg, "ERROR: not_your_turn e")
+}
+
+## Card syntax accepts rank+suit or 10+suit, not ambiguous three-byte forms.
+expect {
+    parse_card("10S") == 47
+    and parse_card("9DS") == 99
+    and parse_card("A5H") == 99
+    and parse_card("AS") == 51
+}
+
+## Declarer controls dummy in an actual trick; when dummy wins, public turn
+## reporting names the declarer who must lead from dummy next.
+expect {
+    state = { ..init(47), auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 1, hands: [[14], [0], [12], [13]] }
+    opening = update({ ..state, viewer: "e" }, 0, "play 2C")
+    dummy = update({ ..opening, viewer: "n" }, 0, "play AC")
+    west = update({ ..dummy, viewer: "w" }, 0, "play 2D")
+    won_by_dummy = update({ ..west, viewer: "n" }, 0, "play 3D")
+    turn_actor(won_by_dummy, won_by_dummy.play_turn) == 0
+    and Str.contains(won_by_dummy.last_msg, "TRICK WON s; NEXT n")
+    and Str.contains(Str.join_with(projection(won_by_dummy), "\n"), "play turn: n")
+    and Str.contains(records(won_by_dummy), "play_turn")
+}
+
+## Malformed card commands are rejected before touching a hand or trick.
+expect {
+    state = { ..init(47), viewer: "e", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 1 }
+    rejected = update(state, 0, "play 9DS")
+    Str.contains(rejected.last_msg, "ERROR: invalid_card")
+    and List.len(rejected.played_cards) == 0
+}
+
+## The final card completes the hand, closes the turn and preserves the
+## deferred-scoring state explicitly in the public record.
+expect {
+    state = { ..init(53), viewer: "n", auction_closed: Bool.True, highest_contract: 1, declarer: 0, play_turn: 0, dummy_visible: Bool.True, hands: [[3], [], [], []], trick_cards: [0, 1, 2], trick_players: [1, 2, 3], played_cards: List.repeat(0, 51), played_players: List.repeat(0, 51) }
+    completed = update(state, 0, "play 5C")
+    Str.contains(completed.last_msg, "HAND COMPLETE")
+    and List.len(completed.trick_cards) == 0
+    and Str.contains(records(completed), "\"hand_complete\":true")
+    and Str.contains(records(completed), "\"play_turn\":\"\"")
+    and Str.contains(Str.join_with(projection(completed), "\n"), "play turn: -")
+    and Str.contains(update(completed, 0, "play 2C").last_msg, "ERROR: hand_complete")
 }
 
 ## Trick winner follows Bridge strain rules: a trump beats the led suit, and
