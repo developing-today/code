@@ -4769,6 +4769,84 @@ mod tests {
 
     #[allow(clippy::unwrap_used, clippy::panic)]
     #[tokio::test]
+    async fn test_note_websocket_is_fail_closed_before_upgrade_without_identity_binding() {
+        use axum::{Router, http::StatusCode};
+        use iroh::endpoint::{Endpoint, RelayMode, presets};
+        use iroh_blobs::{api::Store, store::mem::MemStore};
+        use iroh_docs::protocol::Docs;
+        use iroh_gossip::net::Gossip;
+
+        // Oracle: existing and unknown note IDs both receive the same
+        // pre-upgrade denial. A pre-seeded secret note must never reach an
+        // Init/catch-up frame while the WS identity cannot be mapped to an
+        // AuthorKey for the note-grant policy.
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: Store = MemStore::new().into();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::memory()
+            .spawn(endpoint.clone(), store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tags = Arc::new(
+            id_store::tags::TagStore::init_in(
+                &docs,
+                "collab-note-auth-boundary-test",
+                dir.path().join("meta"),
+            )
+            .await
+            .unwrap(),
+        );
+        let state = crate::AppState::new(
+            store,
+            None,
+            "collab-note-auth-boundary-test".to_owned(),
+            tags,
+            [8; 32],
+            dir.path().join(".identity.redb"),
+        )
+        .await
+        .unwrap();
+        let existing = Hash::from_bytes([53u8; 32]);
+        state
+            .collab
+            .get_or_create_for_note(&existing, "", Some(b"# secret note"), Some("note.md"))
+            .await;
+
+        let app = Router::new()
+            .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let existing_url = format!("ws://{addr}/ws/collab/{}", note_session_key(&existing));
+        let unknown_url = format!(
+            "ws://{addr}/ws/collab/{}",
+            note_session_key(&Hash::from_bytes([54u8; 32]))
+        );
+        let handshake_status = |url: String| async move {
+            match tokio_tungstenite::connect_async(url).await {
+                Ok((_socket, _response)) => StatusCode::SWITCHING_PROTOCOLS,
+                Err(tokio_tungstenite::tungstenite::Error::Http(response)) => response.status(),
+                Err(error) => panic!("unexpected WebSocket handshake failure: {error}"),
+            }
+        };
+        let existing_status = handshake_status(existing_url).await;
+        let unknown_status = handshake_status(unknown_url).await;
+        server.abort();
+
+        assert_eq!(existing_status, StatusCode::NOT_FOUND);
+        assert_eq!(unknown_status, existing_status);
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
     async fn test_two_client_note_checkpoint_wire_catch_up_broadcast_and_final_leave() {
         use axum::Router;
         use futures::SinkExt;
