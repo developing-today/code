@@ -214,6 +214,41 @@ pub struct AssetSlot {
     pub grid_rows: Option<u32>,
 }
 
+/// Reason an observed media description exceeds a slot's declared budget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetMediaRefusal {
+    Mime,
+    EncodedBytes,
+    DecodedBytes,
+}
+
+impl AssetSlot {
+    /// Compare independently identified MIME and measured sizes to this slot.
+    ///
+    /// This is a post-measurement check, not validation of untrusted media
+    /// bytes or a limit on a decoder's own memory use.
+    ///
+    /// # Errors
+    /// Returns the first mismatch in MIME, encoded bytes, decoded bytes order.
+    pub fn check_media_budget(
+        &self,
+        mime: &str,
+        encoded_bytes: u64,
+        decoded_bytes: u64,
+    ) -> Result<(), AssetMediaRefusal> {
+        if !self.mime_allow.iter().any(|allowed| allowed.eq_ignore_ascii_case(mime)) {
+            return Err(AssetMediaRefusal::Mime);
+        }
+        if encoded_bytes > self.max_encoded_bytes {
+            return Err(AssetMediaRefusal::EncodedBytes);
+        }
+        if decoded_bytes > self.max_decoded_bytes {
+            return Err(AssetMediaRefusal::DecodedBytes);
+        }
+        Ok(())
+    }
+}
+
 impl Assets {
     fn validate(&self) -> Result<()> {
         let reference = self.default_pack.strip_prefix("id://blob/blake3:");
@@ -1208,6 +1243,27 @@ route = "/tic-tac-toe"
         assert_eq!(
             parse_app_manifest(&roundtrip, "tic-tac-toe").unwrap(),
             parsed
+        );
+    }
+
+    #[test]
+    fn observed_asset_media_must_fit_both_declared_byte_ceilings() {
+        let manifest = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+        let assets = manifest.assets.unwrap();
+        let slot = &assets.slots[0];
+
+        assert_eq!(slot.check_media_budget("Image/PNG", 262_144, 4_194_304), Ok(()));
+        assert_eq!(
+            slot.check_media_budget("application/json", 1, 1),
+            Err(AssetMediaRefusal::Mime)
+        );
+        assert_eq!(
+            slot.check_media_budget("image/png", 262_145, 1),
+            Err(AssetMediaRefusal::EncodedBytes)
+        );
+        assert_eq!(
+            slot.check_media_budget("image/webp", 1, 4_194_305),
+            Err(AssetMediaRefusal::DecodedBytes)
         );
     }
 
