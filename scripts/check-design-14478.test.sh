@@ -13,8 +13,14 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 guard="$here/check-design-14478.sh"
-tmp="$(mktemp -d)" || { echo "FAIL: mktemp -d failed" >&2; exit 1; }
-[[ -n $tmp && -d $tmp ]] || { echo "FAIL: mktemp -d returned no directory" >&2; exit 1; }
+tmp="$(mktemp -d)" || {
+  echo "FAIL: mktemp -d failed" >&2
+  exit 1
+}
+[[ -n $tmp && -d $tmp ]] || {
+  echo "FAIL: mktemp -d returned no directory" >&2
+  exit 1
+}
 trap 'rm -rf "$tmp"' EXIT
 failures=0
 check() { # name expected_rc actual_rc

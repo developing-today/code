@@ -40,7 +40,7 @@ usage_error() {
 }
 
 [[ $# -le 1 ]] || usage_error
-if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
   usage_error
 fi
 
@@ -61,7 +61,6 @@ if [ ! -d "$ROOT" ]; then
   printf 'check-fleet-search-parity: REPO_ROOT is not a directory: %q\n' "$ROOT" >&2
   exit 2
 fi
-
 
 ATLAS_DIR="$ROOT/pkgs/atlas-search/crates/atlas-search/src"
 FLEET_DIR="$ROOT/pkgs/fleet/crates/fleet-search/src"

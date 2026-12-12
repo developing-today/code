@@ -1,66 +1,103 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>Launchpad · ID Explorer</title>
-  <link rel="stylesheet" href="./store.css">
-  <link rel="stylesheet" href="./publish.css">
-  <script type="module" src="./store.mjs"></script>
-</head>
-<body>
-  <header><div class="bar">
-    <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
-    <a class="home" href="/">Workspace ↗</a>
-    <button id="account" hidden>Sign in</button>
-    <button id="manage" hidden>Groups</button>
-    <button id="publish" class="primary" disabled>+ Publish</button>
-  </div></header>
-  <main>
-    <div class="tools">
-      <nav aria-label="Browse">
-        <button aria-pressed="true" data-tab="all">Discover</button>
-        <button aria-pressed="false" data-tab="featured">Featured</button>
-        <button aria-pressed="false" data-tab="platform">Platforms</button>
-        <button aria-pressed="false" data-tab="saved">Library</button>
-      </nav>
-      <input type="search" id="search" placeholder="Search releases" aria-label="Search catalog">
-      <select id="platform" aria-label="Platform"><option value="">All platforms</option></select>
-    </div>
-    <div id="scope" hidden></div>
-    <div id="notice" role="status">Opening the store…</div>
-    <noscript>Enable JavaScript and WebAssembly to use the launcher.</noscript>
-    <div class="layout">
-      <aside>
-        <div class="rail">
-          <button id="all-apps" aria-haspopup="dialog" aria-controls="directory" disabled>All apps</button>
-          <span id="count"></span><span><button id="prev" aria-label="Previous listing">↑</button>
-          <button id="next" aria-label="Next listing">↓</button></span></div>
-        <div id="cards"></div>
-      </aside>
-      <article id="detail" aria-live="polite"></article>
-    </div>
-    <footer><span id="identity"></span><button id="copy" hidden>Copy my ID</button>
-      <span id="engine"></span></footer>
-  </main>
-  <dialog id="directory" aria-labelledby="directory-title">
-    <div class="directory-heading">
-      <h2 id="directory-title">All apps</h2>
-      <button id="directory-close" autofocus>Close</button>
-    </div>
-    <input type="search" id="directory-search" aria-label="Find apps" placeholder="Find chat, forum, notes…" autocomplete="off">
-    <div class="directory-filters">
-      <select id="directory-category" aria-label="Category"><option value="">All categories</option></select>
-      <small id="directory-count" role="status"></small>
-    </div>
-    <ul id="directory-list" aria-label="Available releases"></ul>
-  </dialog>
-  <dialog id="modal" aria-label="Publishing tools"><button id="close" aria-label="Close">×</button><div id="form"></div></dialog>
-  <dialog id="player" aria-label="Current session">
-    <div class="bar"><strong id="playing"></strong><button id="stop">End session</button></div>
-    <iframe title="Running app" id="session" hidden></iframe>
-    <p id="external" hidden></p>
-  </dialog>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Launchpad · ID Explorer</title>
+    <link rel="stylesheet" href="./store.css" />
+    <link rel="stylesheet" href="./publish.css" />
+    <script type="module" src="./store.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
+        <a class="home" href="/">Workspace ↗</a>
+        <button id="account" hidden>Sign in</button>
+        <button id="manage" hidden>Groups</button>
+        <button id="publish" class="primary" disabled>+ Publish</button>
+      </div>
+    </header>
+    <main>
+      <div class="tools">
+        <nav aria-label="Browse">
+          <button aria-pressed="true" data-tab="all">Discover</button>
+          <button aria-pressed="false" data-tab="featured">Featured</button>
+          <button aria-pressed="false" data-tab="platform">Platforms</button>
+          <button aria-pressed="false" data-tab="saved">Library</button>
+        </nav>
+        <input
+          type="search"
+          id="search"
+          placeholder="Search releases"
+          aria-label="Search catalog"
+        />
+        <select id="platform" aria-label="Platform">
+          <option value="">All platforms</option>
+        </select>
+      </div>
+      <div id="scope" hidden></div>
+      <div id="notice" role="status">Opening the store…</div>
+      <noscript
+        >Enable JavaScript and WebAssembly to use the launcher.</noscript
+      >
+      <div class="layout">
+        <aside>
+          <div class="rail">
+            <button
+              id="all-apps"
+              aria-haspopup="dialog"
+              aria-controls="directory"
+              disabled
+            >
+              All apps
+            </button>
+            <span id="count"></span
+            ><span
+              ><button id="prev" aria-label="Previous listing">↑</button>
+              <button id="next" aria-label="Next listing">↓</button></span
+            >
+          </div>
+          <div id="cards"></div>
+        </aside>
+        <article id="detail" aria-live="polite"></article>
+      </div>
+      <footer>
+        <span id="identity"></span><button id="copy" hidden>Copy my ID</button>
+        <span id="engine"></span>
+      </footer>
+    </main>
+    <dialog id="directory" aria-labelledby="directory-title">
+      <div class="directory-heading">
+        <h2 id="directory-title">All apps</h2>
+        <button id="directory-close" autofocus>Close</button>
+      </div>
+      <input
+        type="search"
+        id="directory-search"
+        aria-label="Find apps"
+        placeholder="Find chat, forum, notes…"
+        autocomplete="off"
+      />
+      <div class="directory-filters">
+        <select id="directory-category" aria-label="Category">
+          <option value="">All categories</option>
+        </select>
+        <small id="directory-count" role="status"></small>
+      </div>
+      <ul id="directory-list" aria-label="Available releases"></ul>
+    </dialog>
+    <dialog id="modal" aria-label="Publishing tools">
+      <button id="close" aria-label="Close">×</button>
+      <div id="form"></div>
+    </dialog>
+    <dialog id="player" aria-label="Current session">
+      <div class="bar">
+        <strong id="playing"></strong><button id="stop">End session</button>
+      </div>
+      <iframe title="Running app" id="session" hidden></iframe>
+      <p id="external" hidden></p>
+    </dialog>
+  </body>
 </html>

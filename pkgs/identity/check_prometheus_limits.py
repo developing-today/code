@@ -36,7 +36,9 @@ def iter_relabel_rules(node, path=""):
     """Yield (path, rule) for every relabel rule dict under node."""
     if isinstance(node, dict):
         for key, value in node.items():
-            if key in ("relabel_configs", "metric_relabel_configs") and isinstance(value, list):
+            if key in ("relabel_configs", "metric_relabel_configs") and isinstance(
+                value, list
+            ):
                 for i, rule in enumerate(value):
                     if isinstance(rule, dict):
                         yield f"{path}.{key}[{i}]", rule

@@ -539,9 +539,7 @@ class TestOtherKindsDrain(unittest.TestCase):
             "https://d1-gateway.example/db/fleet-queue",
             token,
         )
-        report = run_drain(
-            store, RecordingEnqueuer(), NOW, run=False, kinds=[]
-        )
+        report = run_drain(store, RecordingEnqueuer(), NOW, run=False, kinds=[])
         text = format_report(report)
         self.assertIn(
             "store endpoint: https://d1-gateway.example/db/fleet-queue",
@@ -558,7 +556,9 @@ class TestOtherKindsDrain(unittest.TestCase):
             private_path_store, RecordingEnqueuer(), NOW, run=False, kinds=[]
         )
         private_path_text = format_report(private_path_report)
-        self.assertIn("store endpoint: https://queue.example/<redacted-path>", private_path_text)
+        self.assertIn(
+            "store endpoint: https://queue.example/<redacted-path>", private_path_text
+        )
         self.assertNotIn("customer-secret", private_path_text)
         self.assertNotIn("opaque-value", private_path_text)
 
@@ -652,7 +652,6 @@ class TestQuotaFile(unittest.TestCase):
         self.assertEqual(rc, 2)
 
 
-
 class TestMalformedInputsFailClosed(unittest.TestCase):
     """#23869: malformed fixtures crashed with tracebacks; garbage or
     future --now stamps, duplicate kinds/options, and newline quota
@@ -709,6 +708,7 @@ class TestMalformedInputsFailClosed(unittest.TestCase):
         lines = quota_lines({"current": 0, "projected": 0})
         self.assertIn("quota current: 0", lines)
         self.assertIn("quota projected: 0", lines)
+
 
 if __name__ == "__main__":
     unittest.main()

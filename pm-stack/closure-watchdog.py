@@ -278,7 +278,7 @@ class GhClient:
         except ValueError:
             blank = len(lines)
         head = lines[:blank]
-        body = "\n".join(lines[blank + 1:]) if blank < len(lines) else ""
+        body = "\n".join(lines[blank + 1 :]) if blank < len(lines) else ""
         next_path = None
         for line in head:
             if line.lower().startswith("link:"):
@@ -420,12 +420,8 @@ class GhClient:
         seen = set()
         chunk_start = start
         while chunk_start < end:
-            chunk_end = min(
-                chunk_start + timedelta(days=LIST_CHUNK_DAYS), end
-            )
-            for item in self._recently_closed_chunk(
-                repo, chunk_start, chunk_end
-            ):
+            chunk_end = min(chunk_start + timedelta(days=LIST_CHUNK_DAYS), end)
+            for item in self._recently_closed_chunk(repo, chunk_start, chunk_end):
                 if "pull_request" in item:
                     continue
                 number = item.get("number")
@@ -455,9 +451,7 @@ class GhClient:
         # follows the Link rel="next" cursor, so no `page`
         # parameter is sent.
         return (
-            self.api_paginated(
-                f"repos/{repo}/issues/{number}/timeline?per_page=100"
-            )
+            self.api_paginated(f"repos/{repo}/issues/{number}/timeline?per_page=100")
             or []
         )
 
@@ -468,9 +462,7 @@ class GhClient:
         # api_paginated follows the Link rel="next" cursor, so no
         # `page` parameter is sent (same fix as #23224/#23235).
         subs = (
-            self.api_paginated(
-                f"repos/{repo}/issues/{number}/sub_issues?per_page=100"
-            )
+            self.api_paginated(f"repos/{repo}/issues/{number}/sub_issues?per_page=100")
             or []
         )
         return sum(1 for s in subs if s.get("state") == "open")
@@ -627,9 +619,7 @@ def _running_watermark(examined, skip_floor, watermark_iso, pending_closes):
         return watermark_iso
     if pending:
         cap = parse_iso(min(pending)) - timedelta(seconds=1)
-        cap_iso = cap.astimezone(timezone.utc).isoformat().replace(
-            "+00:00", "Z"
-        )
+        cap_iso = cap.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
         if candidate is None or cap_iso < candidate:
             candidate = cap_iso
     if (
@@ -641,9 +631,7 @@ def _running_watermark(examined, skip_floor, watermark_iso, pending_closes):
     return candidate
 
 
-def process_repo(
-    client, repo, watermark_iso, dry_run=False, on_progress=None
-):
+def process_repo(client, repo, watermark_iso, dry_run=False, on_progress=None):
     """Process every close newer than the watermark.
 
     Returns (actions, new_watermark_iso). actions is a list of dicts
@@ -721,11 +709,7 @@ def process_repo(
                 close = latest_close(events)
                 if close is None:
                     listed = issue.get("closed_at")
-                    if (
-                        listed is None
-                        or not watermark_iso
-                        or listed > watermark_iso
-                    ):
+                    if listed is None or not watermark_iso or listed > watermark_iso:
                         unresolved.append(listed)
                     continue
                 closed_at, actor, human_before = close
@@ -837,8 +821,7 @@ def process_repo(
                         # iteration's outcome; the next checkpoint
                         # (or the per-repo save) retries the write.
                         print(
-                            f"closure-watchdog: {repo}: checkpoint "
-                            f"save failed — {exc}",
+                            f"closure-watchdog: {repo}: checkpoint save failed — {exc}",
                             flush=True,
                         )
     if skip_floor is not None:
@@ -906,6 +889,7 @@ def main(argv=None):
         state[PENDING_KEY] = pending
         save_state(args.state, state)
     for repo in args.repos or REPOS:
+
         def _checkpoint(wm, repo=repo):
             # Persist the running watermark as the repo is swept
             # (see _running_watermark), so a run killed mid-repo

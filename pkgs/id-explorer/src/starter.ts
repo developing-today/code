@@ -6,14 +6,20 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   }
   const url = new URL(request.url);
 
-  if (["/try", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/platforms"].includes(url.pathname)) {
+  if (
+    ["/try", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/platforms"].includes(
+      url.pathname,
+    )
+  ) {
     url.pathname += "/";
     return Response.redirect(url, 308);
   }
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
-  const embedded = ["/try/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/"].includes(url.pathname) ||
-    url.pathname.startsWith("/try/services/") || url.pathname.startsWith("/try/platforms/");
+  const embedded =
+    ["/try/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/"].includes(url.pathname) ||
+    url.pathname.startsWith("/try/services/") ||
+    url.pathname.startsWith("/try/platforms/");
   const result = await assets.fetch(new Request(url, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
@@ -34,9 +40,9 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     ].join("; "),
   );
   // Static host MIME tables differ on .mjs across releases.
-  if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type","application/wasm");
+  if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
-  if (result.ok && ["/try/everyday.download","/try/midway.download"].includes(url.pathname)) {
+  if (result.ok && ["/try/everyday.download", "/try/midway.download"].includes(url.pathname)) {
     const name = url.pathname === "/try/midway.download" ? "Midway" : "Everyday";
     headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");

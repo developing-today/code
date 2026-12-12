@@ -142,7 +142,9 @@ def run_projector(manifest_path):
 def summary(manifest_path, log_path, rust_rc, projector_rc):
     m = manifest(manifest_path)
     if not m.get("families") and not m.get("harness_tests"):
-        print("FAIL: manifest names no families or harness tests; refusing a vacuous pass")
+        print(
+            "FAIL: manifest names no families or harness tests; refusing a vacuous pass"
+        )
         return 1
     results = {}
     with open(regular_file(log_path, "rust log"), errors="replace") as handle:
@@ -222,7 +224,10 @@ def main(argv):
         rcs = []
         for value in argv[3:]:
             if not re.fullmatch(r"[0-9]{1,3}", value) or int(value) > 255:
-                print(f"FAIL: exit code must be an integer in 0..255: {value}", file=sys.stderr)
+                print(
+                    f"FAIL: exit code must be an integer in 0..255: {value}",
+                    file=sys.stderr,
+                )
                 return 2
             rcs.append(int(value))
         return summary(argv[1], argv[2], rcs[0], rcs[1])

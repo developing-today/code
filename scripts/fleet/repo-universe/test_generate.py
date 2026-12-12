@@ -468,12 +468,18 @@ class BoundaryTests23951(unittest.TestCase):
 
     def _argv(self, **over):
         argv = [
-            "--org-json", str(self.dir / "org.json"),
-            "--forks-org-json", str(self.dir / "forks-org.json"),
-            "--user-json", str(self.dir / "user.json"),
-            "--census", str(self.dir / "census.md"),
-            "--census-label", "fixture census",
-            "--output", str(self.out),
+            "--org-json",
+            str(self.dir / "org.json"),
+            "--forks-org-json",
+            str(self.dir / "forks-org.json"),
+            "--user-json",
+            str(self.dir / "user.json"),
+            "--census",
+            str(self.dir / "census.md"),
+            "--census-label",
+            "fixture census",
+            "--output",
+            str(self.out),
         ]
         for flag, value in over.items():
             argv[argv.index(flag) + 1] = value
@@ -516,7 +522,6 @@ class BoundaryTests23951(unittest.TestCase):
         self.assertIn("- name: developing-today/code", self.out.read_text())
 
 
-
 class BoundaryTests23976(unittest.TestCase):
     """#23976: duplicate options last-won; build() emitted overrides
     names/values verbatim."""
@@ -535,9 +540,11 @@ class BoundaryTests23976(unittest.TestCase):
         return BoundaryTests23951._argv(self)
 
     def test_duplicate_options_and_flag_exit_2_no_write(self):
-        for dup in (["--output", str(self.dir / "other.yaml")],
-                    ["--census", str(self.dir / "census.md")],
-                    ["--live", "--live"]):
+        for dup in (
+            ["--output", str(self.dir / "other.yaml")],
+            ["--census", str(self.dir / "census.md")],
+            ["--live", "--live"],
+        ):
             with self.assertRaises(SystemExit) as ctx:
                 self.gen.main(self._argv() + dup)
             self.assertEqual(ctx.exception.code, 2, dup)
@@ -559,24 +566,24 @@ class BoundaryTests23976(unittest.TestCase):
 
     def test_build_still_emits_valid_overrides(self):
         artifact = self.gen.build(
-            [repo("developing-today/code")], [], CENSUS, "fixture census",
+            [repo("developing-today/code")],
+            [],
+            CENSUS,
+            "fixture census",
             {"developing-today/code": {"class": "fork", "watch": "issues"}},
         )
         self.assertIn("  developing-today/code:\n    class: fork", artifact)
 
     def test_parse_overrides_rejects_duplicates(self):
         text = (
-            "overrides:\n  a/b:\n    class: owned\n"
-            "  a/b:\n    watch: issues\nrepos:\n"
+            "overrides:\n  a/b:\n    class: owned\n  a/b:\n    watch: issues\nrepos:\n"
         )
         with self.assertRaises(ValueError):
             self.gen.parse_overrides(text)
-        text = (
-            "overrides:\n  a/b:\n    class: owned\n"
-            "    class: fork\nrepos:\n"
-        )
+        text = "overrides:\n  a/b:\n    class: owned\n    class: fork\nrepos:\n"
         with self.assertRaises(ValueError):
             self.gen.parse_overrides(text)
+
 
 class CensusNameValidationTests24107(unittest.TestCase):
     """#24107: malformed census owner/name fails closed instead of
@@ -607,8 +614,12 @@ class CensusNameValidationTests24107(unittest.TestCase):
         )
         self.assertEqual(
             found,
-            {"acme/widgets": {"url": "https://github.com/acme/widgets",
-                              "nested": False}},
+            {
+                "acme/widgets": {
+                    "url": "https://github.com/acme/widgets",
+                    "nested": False,
+                }
+            },
         )
 
 
@@ -637,8 +648,11 @@ class DuplicateFullNameTests24141(unittest.TestCase):
         # Same repo in both captures: org entry wins, the user
         # duplicate cannot flip fork/class (old behaviour: last-won).
         artifact = self.gen.build(
-            [repo("acme/widgets")], [repo("acme/widgets", fork=True)],
-            CENSUS, "lbl", {},
+            [repo("acme/widgets")],
+            [repo("acme/widgets", fork=True)],
+            CENSUS,
+            "lbl",
+            {},
         )
         self.assertIn(
             "- name: acme/widgets\n    url: https://github.com/acme/widgets"
@@ -648,8 +662,11 @@ class DuplicateFullNameTests24141(unittest.TestCase):
 
     def test_distinct_repos_still_build(self):
         artifact = self.gen.build(
-            [repo("acme/widgets")], [repo("acme/gadgets")],
-            CENSUS, "lbl", {},
+            [repo("acme/widgets")],
+            [repo("acme/gadgets")],
+            CENSUS,
+            "lbl",
+            {},
         )
         self.assertIn("- name: acme/widgets", artifact)
         self.assertIn("- name: acme/gadgets", artifact)
@@ -665,8 +682,11 @@ class CensusCaseVariantTests24173(unittest.TestCase):
 
     def test_census_case_variant_merges_into_github_entry(self):
         artifact = self.gen.build(
-            [repo("acme/widgets")], [],
-            "see https://github.com/Acme/Widgets end\n", "lbl", {},
+            [repo("acme/widgets")],
+            [],
+            "see https://github.com/Acme/Widgets end\n",
+            "lbl",
+            {},
         )
         self.assertEqual(artifact.count("- name: "), 1)
         self.assertIn("- name: acme/widgets", artifact)
@@ -705,7 +725,10 @@ class OverrideCaseTests24174(unittest.TestCase):
 
     def test_case_mismatched_override_applies_in_build(self):
         artifact = self.gen.build(
-            [repo("acme/widgets")], [], "", "lbl",
+            [repo("acme/widgets")],
+            [],
+            "",
+            "lbl",
             {"Acme/Widgets": {"watch": "inventory-only"}},
         )
         self.assertIn("- name: acme/widgets", artifact)
@@ -721,9 +744,11 @@ class OverrideCaseTests24174(unittest.TestCase):
     def test_build_rejects_case_variant_duplicate_overrides(self):
         with self.assertRaises(ValueError):
             self.gen.build(
-                [repo("a/b")], [], "", "lbl",
-                {"a/b": {"watch": "issues"},
-                 "A/B": {"watch": "inventory-only"}},
+                [repo("a/b")],
+                [],
+                "",
+                "lbl",
+                {"a/b": {"watch": "issues"}, "A/B": {"watch": "inventory-only"}},
             )
 
 
@@ -749,6 +774,7 @@ class GhTimeoutTests24192(unittest.TestCase):
             self.assertEqual(self.gen.fetch_live("orgs/x/repos"), [])
         self.assertEqual(run.call_args.kwargs.get("timeout"), 300)
 
+
 class ExpectedAccountCaseTests24222(unittest.TestCase):
     """#24222: require_expected_account compares logins
     case-insensitively; a different account still refuses."""
@@ -770,6 +796,7 @@ class ExpectedAccountCaseTests24222(unittest.TestCase):
         ):
             with self.assertRaises(SystemExit):
                 self.gen.require_expected_account()
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -546,7 +546,7 @@ FAKE_GH
   # Skipped in the anchor-nested child: the outer run already
   # covers all four sites, and re-running four nested self-tests
   # there multiplies the suite's runtime for no new coverage.
-  if [ -z "${RELEASE_GATE_MKTEMP_NESTED:-}" ] && \
+  if [ -z "${RELEASE_GATE_MKTEMP_NESTED:-}" ] &&
     [ -z "${RELEASE_GATE_ANCHOR_NESTED:-}" ]; then
     local stub_dir="$tmp/mktemp-stub" allow nested_status
     mkdir -p "$stub_dir"
@@ -575,7 +575,7 @@ STUB
         PATH="$stub_dir:$PATH" \
         bash "$0" --self-test >"$tmp/mktemp-out" 2>&1 || nested_status=$?
       rm -f "$tmp/mktemp-count"
-      if [ "$nested_status" != 0 ] && \
+      if [ "$nested_status" != 0 ] &&
         grep -q 'mktemp -d failed' "$tmp/mktemp-out"; then
         echo "ok: empty mktemp result #$((allow + 1)) fails closed naming mktemp"
       else
@@ -676,14 +676,14 @@ command -v jq >/dev/null 2>&1 || die "the jq CLI is required"
 if [[ ! $GH_TOKEN =~ ^[!-~]+$ ]]; then
   die "GH_TOKEN is malformed (contains whitespace/control characters)"
 fi
-if [[ ! $GH_REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] \
-  || [[ $GH_REPO == .* ]] || [[ $GH_REPO == */.* ]] \
-  || [[ $GH_REPO == *..* ]]; then
+if [[ ! $GH_REPO =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
+  [[ $GH_REPO == .* ]] || [[ $GH_REPO == */.* ]] ||
+  [[ $GH_REPO == *..* ]]; then
   die "GH_REPO must be exactly owner/repo with safe name characters, got: $GH_REPO"
 fi
-if [[ ! $MAIN_BRANCH =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] \
-  || [[ $MAIN_BRANCH == *..* ]] || [[ $MAIN_BRANCH == *//* ]] \
-  || [[ $MAIN_BRANCH == */ ]] || [[ $MAIN_BRANCH == *. ]]; then
+if [[ ! $MAIN_BRANCH =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] ||
+  [[ $MAIN_BRANCH == *..* ]] || [[ $MAIN_BRANCH == *//* ]] ||
+  [[ $MAIN_BRANCH == */ ]] || [[ $MAIN_BRANCH == *. ]]; then
   die "MAIN_BRANCH is not a safe branch name, got: $MAIN_BRANCH"
 fi
 

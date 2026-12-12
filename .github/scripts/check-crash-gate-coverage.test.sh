@@ -337,7 +337,6 @@ code=$?
 assert_exit "code after a multiline string closes is processed" 1 "$code"
 assert_contains "test after string close named" "$out" "uncovered_after_string_close_gate"
 
-
 # --- argument contract (#23715): any argument is a usage error -------
 out="$("$scratch_guard" extra-arg 2>&1)"
 code=$?

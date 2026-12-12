@@ -119,7 +119,8 @@ grep -F 'issues: write' "$caller" >/dev/null
 for bad in "--repo --bolt --bolt 5" "--repo developing-today/code --bolt 99999999999999999999999999" "--repo developing-today/code --bolt --palette"; do
   # shellcheck disable=SC2086 # deliberate word-splitting of the arg list
   if bash "$root/attach-scheduled-issues-to-epic.sh" $bad >/dev/null 2>&1; then
-    echo "FAIL: malformed invocation accepted: $bad" >&2; exit 1
+    echo "FAIL: malformed invocation accepted: $bad" >&2
+    exit 1
   fi
 done
 test ! -s "$GH_CALLS"
@@ -131,7 +132,8 @@ test ! -s "$GH_CALLS"
 for bad in "--repo ' developing-today/code' --bolt 5" "--repo developing-today --bolt 5" "--repo developing-today/code/extra --bolt 5" "--repo developing-today/code --bolt 123 --palette 123" "--repo other/repo --bolt 123 --suggestions 123"; do
   # shellcheck disable=SC2086 # deliberate word-splitting of the arg list
   if eval "bash \"$root/attach-scheduled-issues-to-epic.sh\" $bad" >/dev/null 2>&1; then
-    echo "FAIL: malformed invocation accepted: $bad" >&2; exit 1
+    echo "FAIL: malformed invocation accepted: $bad" >&2
+    exit 1
   fi
 done
 test ! -s "$GH_CALLS"
@@ -154,19 +156,24 @@ for bad_token in "   " " padded-secret" "padded-secret " "$(printf 'pad\tded-sec
   code=$?
   set -e
   if [[ $code -eq 0 ]]; then
-    echo "FAIL: malformed GH_TOKEN accepted" >&2; exit 1
+    echo "FAIL: malformed GH_TOKEN accepted" >&2
+    exit 1
   fi
   case "$out" in
   *GH_TOKEN*) ;;
-  *) echo "FAIL: malformed GH_TOKEN error does not name GH_TOKEN: $out" >&2; exit 1 ;;
+  *)
+    echo "FAIL: malformed GH_TOKEN error does not name GH_TOKEN: $out" >&2
+    exit 1
+    ;;
   esac
   case "$out" in
   *padded-secret* | *ded-secret*)
-    echo "FAIL: malformed GH_TOKEN error echoes the token" >&2; exit 1 ;;
+    echo "FAIL: malformed GH_TOKEN error echoes the token" >&2
+    exit 1
+    ;;
   esac
 done
 test ! -s "$GH_CALLS"
-
 
 # Repo shape (#24022): owner-illegal and dot-only names are usage
 # errors with no gh calls, never the foreign-repo skip; a well-formed
@@ -175,7 +182,8 @@ test ! -s "$GH_CALLS"
 for bad_repo in '../..' './.' 'foo_bar/baz' 'foo.bar/baz' 'foo-/baz' 'foo/..' 'foo/.' 'foo/...' 'foo/.git'; do
   if bash "$root/attach-scheduled-issues-to-epic.sh" \
     --repo "$bad_repo" --bolt 5 >/dev/null 2>&1; then
-    echo "FAIL: misshapen repo accepted: $bad_repo" >&2; exit 1
+    echo "FAIL: misshapen repo accepted: $bad_repo" >&2
+    exit 1
   fi
 done
 test ! -s "$GH_CALLS"
@@ -193,11 +201,15 @@ for shape in numeric parent-string wrong-parent-number wrong-child-number; do
   code=$?
   set -e
   if [[ $code -eq 0 ]]; then
-    echo "FAIL: bad GraphQL shape accepted: $shape" >&2; exit 1
+    echo "FAIL: bad GraphQL shape accepted: $shape" >&2
+    exit 1
   fi
   case "$out" in
   *'::error::could not resolve epic and child issue IDs for #808'*) ;;
-  *) echo "FAIL: bad GraphQL shape error is not clean ($shape): $out" >&2; exit 1 ;;
+  *)
+    echo "FAIL: bad GraphQL shape error is not clean ($shape): $out" >&2
+    exit 1
+    ;;
   esac
   ! grep -F addSubIssue "$GH_CALLS" >/dev/null
   ! grep -F 'issue edit' "$GH_CALLS" >/dev/null
@@ -209,7 +221,8 @@ done
 if FAIL_CHILD=202 bash "$root/attach-scheduled-issues-to-epic.sh" \
   --repo developing-today/code --bolt 101 --palette 202 --suggestions 303 \
   >/dev/null 2>&1; then
-  echo "FAIL: partial failure exited 0" >&2; exit 1
+  echo "FAIL: partial failure exited 0" >&2
+  exit 1
 fi
 grep -F 'issue edit 101 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
 grep -F 'issue edit 303 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
@@ -223,7 +236,8 @@ out=$(bash "$tmp/"$'attach\n::error::FORGED.sh' --bogus 1 2>&1)
 code=$?
 set -e
 if [[ $code -ne 2 ]] || printf '%s\n' "$out" | grep -qx '::error::FORGED.sh --repo REPO [--bolt ISSUE] [--palette ISSUE] [--suggestions ISSUE]'; then
-  echo "FAIL: newline-bearing $0 forged a log line (exit $code): $out" >&2; exit 1
+  echo "FAIL: newline-bearing $0 forged a log line (exit $code): $out" >&2
+  exit 1
 fi
 
 # Symlink-decoy regression (#24126): invoking this suite through a

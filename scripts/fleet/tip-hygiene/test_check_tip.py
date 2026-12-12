@@ -205,9 +205,7 @@ class MalformedInputTest(unittest.TestCase):
     def test_git_quoted_path_classifies_by_real_extension(self):
         quoted = '"logs/caf\\303\\251.log"'
         self.assertEqual(check_tip._unquote_git(quoted), "logs/café.log")
-        self.assertEqual(
-            check_tip.classify(check_tip._unquote_git(quoted)), "log"
-        )
+        self.assertEqual(check_tip.classify(check_tip._unquote_git(quoted)), "log")
 
 
 class LeakedGitEnvTest(unittest.TestCase):
@@ -216,11 +214,8 @@ class LeakedGitEnvTest(unittest.TestCase):
         # must not redirect the census away from --repo-dir.
         def make_repo(root, filename):
             root.mkdir()
-            env = {
-                k: v
-                for k, v in os.environ.items()
-                if not k.startswith("GIT_")
-            }
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
             def git(*args):
                 subprocess.run(
                     ["git", "-C", str(root), *args],
@@ -228,6 +223,7 @@ class LeakedGitEnvTest(unittest.TestCase):
                     capture_output=True,
                     env=env,
                 )
+
             git("init", "-q", "-b", "main")
             git("config", "user.name", "t")
             git("config", "user.email", "t@example.invalid")
@@ -245,9 +241,7 @@ class LeakedGitEnvTest(unittest.TestCase):
                 "GIT_WORK_TREE": str(decoy),
                 "GIT_INDEX_FILE": str(decoy / ".git" / "index"),
                 "GIT_OBJECT_DIRECTORY": str(decoy / ".git" / "objects"),
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(
-                    decoy / ".git" / "objects"
-                ),
+                "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(decoy / ".git" / "objects"),
                 "GIT_COMMON_DIR": str(decoy / ".git"),
             }
             with unittest.mock.patch.dict(os.environ, leaked):

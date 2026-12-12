@@ -1367,12 +1367,13 @@ def main(argv: list[str] | None = None) -> int:
         try:
             fixture = json.loads(Path(args.fixture).read_text())
         except (OSError, ValueError) as exc:
-            print(f"error: cannot load fixture {args.fixture}: {exc}",
-                  file=sys.stderr)
+            print(f"error: cannot load fixture {args.fixture}: {exc}", file=sys.stderr)
             return 2
-        if not isinstance(fixture, dict) or not isinstance(
-            fixture.get("issues"), dict
-        ) or not isinstance(fixture.get("coverage"), dict):
+        if (
+            not isinstance(fixture, dict)
+            or not isinstance(fixture.get("issues"), dict)
+            or not isinstance(fixture.get("coverage"), dict)
+        ):
             print(
                 "error: fixture must be a JSON object with 'issues' and "
                 "'coverage' objects",
@@ -1403,7 +1404,9 @@ def main(argv: list[str] | None = None) -> int:
     # for a slice), so the resume-fulfilment check runs offline. An
     # absent map is an empty map (unknown, never fulfilled), never a
     # live lookup: fixtures must not touch the network.
-    resume_states = (fixture.get("resume_targets") or {}) if fixture is not None else None
+    resume_states = (
+        (fixture.get("resume_targets") or {}) if fixture is not None else None
+    )
     for queue, repo in selected:
         try:
             if fixture is not None:

@@ -65,10 +65,14 @@ def load_report(text: str) -> dict:
     if type(report["total"]) is not int or report["total"] < 0:
         raise ValueError("not a drift-census JSON report: 'total' is not a count")
     counts = report["counts"]
-    if not isinstance(counts, dict) or set(counts) != set(STATES) or any(
-        type(counts[state]) is not int or counts[state] < 0 for state in STATES
+    if (
+        not isinstance(counts, dict)
+        or set(counts) != set(STATES)
+        or any(type(counts[state]) is not int or counts[state] < 0 for state in STATES)
     ):
-        raise ValueError("not a drift-census JSON report: 'counts' is not a state tally")
+        raise ValueError(
+            "not a drift-census JSON report: 'counts' is not a state tally"
+        )
     rows = report["rows"]
     if not isinstance(rows, list):
         raise ValueError("not a drift-census JSON report: 'rows' is not a list")
@@ -106,7 +110,9 @@ def load_report(text: str) -> dict:
         raise ValueError("not a drift-census JSON report: 'counts' does not tally rows")
     needs_you = [r["service"] for r in rows if r["state"] in ATTENTION]
     if report["needs_you"] != needs_you:
-        raise ValueError("not a drift-census JSON report: 'needs_you' does not name rows")
+        raise ValueError(
+            "not a drift-census JSON report: 'needs_you' does not name rows"
+        )
     if report["silent"] != (not needs_you):
         raise ValueError("not a drift-census JSON report: 'silent' disagrees with rows")
     return report
@@ -168,7 +174,10 @@ def main(argv: list[str] | None = None) -> int:
         help="census --format json document, or - for stdin",
     )
     parser.add_argument(
-        "--run-url", default=None, action=StoreOnce, help="workflow run link for the footer"
+        "--run-url",
+        default=None,
+        action=StoreOnce,
+        help="workflow run link for the footer",
     )
     parser.add_argument(
         "--issue",

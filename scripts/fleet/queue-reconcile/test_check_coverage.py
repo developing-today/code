@@ -1303,8 +1303,6 @@ class VerdictCoverageTest(unittest.TestCase):
         )
 
 
-
-
 class FixtureBoundaryTests23928(unittest.TestCase):
     """#23928: fixture presence by flag, not truthiness; --now strict."""
 
@@ -1313,19 +1311,31 @@ class FixtureBoundaryTests23928(unittest.TestCase):
         fixture = td / "fixture.json"
         if fixture_text is not None:
             fixture.write_text(fixture_text)
-        return check_coverage.main([
-            "--fixture", str(fixture),
-            "--state-dir", str(td / "state"),
-            "--token-file", str(td / "no-token"),
-            "--now", now,
-        ])
+        return check_coverage.main(
+            [
+                "--fixture",
+                str(fixture),
+                "--state-dir",
+                str(td / "state"),
+                "--token-file",
+                str(td / "no-token"),
+                "--now",
+                now,
+            ]
+        )
 
     def test_empty_and_nonobject_fixture_never_fall_through_to_live(self):
         # With no token file present, live mode would also exit 2 — so
         # assert no state/report is written and the fixture error path
         # is taken for every malformed shape.
-        for bad in ("{}", "[]", '"x"', '{"issues": {}}', '{"coverage": {}}',
-                    "not json"):
+        for bad in (
+            "{}",
+            "[]",
+            '"x"',
+            '{"issues": {}}',
+            '{"coverage": {}}',
+            "not json",
+        ):
             with tempfile.TemporaryDirectory() as td:
                 self.assertEqual(self._run(td, bad), 2, bad)
                 self.assertFalse((Path(td) / "state").exists(), bad)

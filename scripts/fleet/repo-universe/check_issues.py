@@ -70,9 +70,7 @@ class StoreOnce(argparse.Action):
             seen = set()
             namespace._store_once_seen = seen
         if self.dest in seen:
-            parser.error(
-                f"{option_string or self.dest} may be specified only once"
-            )
+            parser.error(f"{option_string or self.dest} may be specified only once")
         seen.add(self.dest)
         # argparse passes [] (not const) to a custom nargs=0 action,
         # unlike store_true; a boolean flag must store its const.
@@ -153,8 +151,7 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
                 # a/b, same as the repos: rule (#24140).
                 if override_name.lower() in {k.lower() for k in overrides}:
                     raise FetchError(
-                        f"duplicate inventory overrides entry: "
-                        f"{override_name!r:.80}"
+                        f"duplicate inventory overrides entry: {override_name!r:.80}"
                     )
                 overrides[override_name] = {}
                 continue
@@ -163,8 +160,7 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
                 key = m.group(1)
                 if key in overrides[override_name]:
                     raise FetchError(
-                        f"duplicate inventory overrides {key} for "
-                        f"{override_name!r:.80}"
+                        f"duplicate inventory overrides {key} for {override_name!r:.80}"
                     )
                 overrides[override_name][key] = _validated_class_watch(
                     f"overrides entry for {override_name}", key, m.group(2)
@@ -178,8 +174,7 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
                 # names are case-insensitive, so A/B duplicates a/b.
                 if m.group(1).lower() in seen_repos:
                     raise FetchError(
-                        f"duplicate inventory repo entry: "
-                        f"{m.group(1)!r:.80}"
+                        f"duplicate inventory repo entry: {m.group(1)!r:.80}"
                     )
                 seen_repos.add(m.group(1).lower())
                 current = {"name": m.group(1)}
@@ -190,8 +185,7 @@ def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
                 key = m.group(1)
                 if key in current:
                     raise FetchError(
-                        f"duplicate inventory {key} for repo "
-                        f"{current['name']!r:.80}"
+                        f"duplicate inventory {key} for repo {current['name']!r:.80}"
                     )
                 current[key] = _validated_class_watch(
                     f"repo {current['name']}", key, m.group(2)
@@ -270,8 +264,13 @@ def fetch_issues_gh(repo: str) -> list[dict]:
     """
     try:
         out = subprocess.run(
-            ["gh", "api", "--paginate", "--slurp",
-             f"repos/{repo}/issues?state=all&per_page=100"],
+            [
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{repo}/issues?state=all&per_page=100",
+            ],
             capture_output=True,
             text=True,
             timeout=300,
@@ -321,9 +320,7 @@ def fetch_issues_fixture(repo: str, fixture: dict) -> list[dict]:
     # lookup_prior_entry for persisted state.
     matches = [k for k in fixture if isinstance(k, str) and k.lower() == repo.lower()]
     if len(matches) > 1:
-        raise FetchError(
-            f"fixture holds case-variant duplicate entries for {repo}"
-        )
+        raise FetchError(f"fixture holds case-variant duplicate entries for {repo}")
     entry = fixture[matches[0]] if matches else None
     if entry is None:
         raise FetchError(f"repo {repo} absent from fixture")
@@ -566,7 +563,9 @@ def main(argv: list[str] | None = None) -> int:
     # exit-2 error, never a traceback and never a partial run.
     try:
         now = validate_now(
-            args.now if args.now is not None else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            args.now
+            if args.now is not None
+            else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         )
         inventory_text = Path(args.inventory).read_text()
         fixture = load_fixture(Path(args.fixture)) if args.fixture else None
@@ -581,8 +580,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}; no report or state written", file=sys.stderr)
         return 2
     except (OSError, ValueError) as exc:
-        print(f"error: cannot load inputs: {exc}; no report or state written",
-              file=sys.stderr)
+        print(
+            f"error: cannot load inputs: {exc}; no report or state written",
+            file=sys.stderr,
+        )
         return 2
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
@@ -590,8 +591,7 @@ def main(argv: list[str] | None = None) -> int:
         # State dir under a regular file / unwritable (#24105): named
         # exit-2 error, never a traceback.
         print(
-            f"error: cannot create state dir: {exc}; "
-            "no report or state written",
+            f"error: cannot create state dir: {exc}; no report or state written",
             file=sys.stderr,
         )
         return 2
@@ -617,9 +617,7 @@ def main(argv: list[str] | None = None) -> int:
         report_path = state_dir / f"report-{date}-{suffix}.md"
     try:
         report_path.write_text("\n".join(lines) + "\n")
-        state_path.write_text(
-            json.dumps(new_state, indent=1, sort_keys=True) + "\n"
-        )
+        state_path.write_text(json.dumps(new_state, indent=1, sort_keys=True) + "\n")
     except OSError as exc:
         # Unwritable/full state dir (#24105): named error, not a
         # traceback. The report may already be written when the
