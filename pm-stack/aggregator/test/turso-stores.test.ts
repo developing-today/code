@@ -292,7 +292,8 @@ test("alerts partial-index dedupe, JSON preference merge and ack are preserved",
 
 test("ack retry repairs event and send ledgers after an interrupted write", async () => {
   const db = new Database(":memory:");
-  db.exec(`create table alerts_incidents(id text primary key, source text, incident_key text, severity text, title text, body text, status text default 'open', occurrences integer default 1, first_seen_at text, last_seen_at text, delivered_at text, escalated_at text, acked_at text, closed_at text);
+  db.exec(`create table alerts_incidents(id text primary key default (lower(hex(randomblob(16)))), source text, incident_key text, severity text, title text, body text, status text default 'open', occurrences integer default 1, first_seen_at text default (strftime('%Y-%m-%dT%H:%M:%fZ','now')), last_seen_at text, delivered_at text, escalated_at text, acked_at text, closed_at text);
+    create unique index alert_open_key on alerts_incidents(source,incident_key) where status <> 'closed';
     create table alerts_incident_events(id integer primary key, incident_id text, kind text, detail text);
     create table alerts_notification_sends(id integer primary key, class text, object_ref text, incident_id text, outcome text, sent_at text, acted_on_at text);
     create table alerts_push_subscriptions(id text default 'sub', endpoint text unique, p256dh text, auth text, classes text, quiet text, user_agent text, last_seen_at text, created_at text, gone_count integer default 0);`);
@@ -301,7 +302,7 @@ test("ack retry repairs event and send ledgers after an interrupted write", asyn
   const flaky: SqlClient = {
     ref: base.ref,
     async query<T>(sql: string): Promise<T[]> {
-      if (failAckEvent && sql.includes("insert into alerts_incident_events") && sql.includes("'acked'")) {
+      if (failAckEvent && sql.includes("insert into") && sql.includes("incident_events") && sql.includes("'acked'")) {
         failAckEvent = false;
         throw new Error("injected acknowledgement event failure");
       }
