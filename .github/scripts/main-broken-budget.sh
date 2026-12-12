@@ -43,8 +43,23 @@
 #          and mutates nothing)
 # Deps:    gh, jq.
 set -euo pipefail
+# Argument contract (#3352, #23733): no positional arguments exist,
+# and DRY_RUN is exactly "true" or "false" -- anything else (a typo
+# like "tru" or "TRUE") is a usage error before any gh call, never
+# a silent live run that labels and comments.
+if [ "$#" -ne 0 ]; then
+  echo "Usage: main-broken-budget.sh (no arguments; env: GH_REPO, DRY_RUN=true|false)" >&2
+  exit 2
+fi
 : "${GH_REPO:?GH_REPO required}"
 DRY_RUN="${DRY_RUN:-false}"
+case "$DRY_RUN" in
+true | false) ;;
+*)
+  echo "main-broken-budget: DRY_RUN must be exactly true or false, got: $DRY_RUN" >&2
+  exit 2
+  ;;
+esac
 BUDGET=3
 
 ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -93,8 +108,14 @@ candidates=$(jq -r '[.[] | select([.labels[].name] | index("queue/queued"))
 for n in $candidates; do
   # Decided? A previous grant/exhaust/release leaves an
   # agent-note naming the holder transition.
-  bodies=$(gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" 2>/dev/null |
-    jq -r '.[].body // empty' || true)
+  # A failed read must not read as "undecided" (#23733): abort
+  # the reconcile rather than grant/note a candidate whose
+  # decided state could not be checked.
+  if ! bodies=$(gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" |
+    jq -r '.[].body // empty'); then
+    echo "main-broken-budget: cannot read comments for candidate #$n; aborting without deciding it" >&2
+    exit 1
+  fi
   if grep -q 'holder: dispatch' <<<"$bodies" ||
     grep -q 'remediation budget exhausted' <<<"$bodies" ||
     grep -q 'released by chain' <<<"$bodies"; then
