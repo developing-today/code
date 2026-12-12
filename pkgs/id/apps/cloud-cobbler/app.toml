@@ -2,7 +2,7 @@
 id = "cloud-cobbler"
 name = "Cloud Cobbler"
 version = "0.1.0"
-description = "A deterministic platform puzzle about stitching a temporary bridge over a vanishing gap."
+description = "Cross twelve floating skies. Stitch bridges, switch lanes, collect sunstones and time lightning crossings to earn all 36 stars."
 
 [program]
 kind = "roc-world"
