@@ -665,7 +665,7 @@ func (s *supervisor) spawnChild() error {
 	s.mu.Unlock()
 	go func() {
 		defer close(errDone)
-		defer errR.Close()
+		defer func() { _ = errR.Close() }()
 		_, _ = io.Copy(s.stderr, errR)
 	}()
 	return nil
@@ -1136,6 +1136,13 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		s.onGraceStart(gen)
 	}
 	graceExpired := false
+	var liveReconnectTimer *time.Timer
+	var liveReconnect <-chan time.Time
+	defer func() {
+		if liveReconnectTimer != nil {
+			liveReconnectTimer.Stop()
+		}
+	}()
 	for {
 		s.mu.Lock()
 		if gen != s.generation {
@@ -1152,10 +1159,14 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 			// finish on the detach alone — the report stays
 			// servable for the rest of the grace (#16797, see the
 			// doc comment above).
+			timeout := grace.C
+			if liveReconnect != nil {
+				timeout = liveReconnect
+			}
 			select {
 			case <-s.stateChanged:
 				continue
-			case <-grace.C:
+			case <-timeout:
 				graceExpired = true
 			}
 			s.mu.Lock()
@@ -1175,9 +1186,8 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 		}
 		if attached != nil && ever {
 			// The exit reaches the attached daemon as EOF after the
-			// drain. Keep the listener up for the report grace as well:
-			// the daemon reconnects after EOF to collect the child's
-			// exit status and stderr tail.
+			// drain. Keep the listener up briefly so the daemon can
+			// reconnect and collect the child's exit status and stderr.
 			attached.closeAfterFlush()
 			s.mu.Lock()
 			if gen != s.generation {
@@ -1188,26 +1198,43 @@ func (s *supervisor) finishWhenDone(gen int, pumpDone, waitDone chan struct{}) {
 				s.attached = nil
 			}
 			s.mu.Unlock()
+			if liveReconnectTimer == nil {
+				// A live attachment already received EOF; retain the report
+				// long enough for its client to reconnect, but do not make
+				// ordinary child-exit shutdown wait for the full report grace.
+				liveReconnectTimer = time.NewTimer(3 * time.Second)
+				liveReconnect = liveReconnectTimer.C
+			}
 			continue
 		}
 		if reported && !graceExpired {
 			// The exit has been reported and the reporter is gone,
 			// but the grace has not run out: keep the listener up
-			// for a racing attacher until it does (#16797).
+			// for a racing attacher until it does (#16797). After a
+			// live attachment received EOF, use the shorter reconnect
+			// grace instead of extending ordinary shutdown.
+			timeout := grace.C
+			if liveReconnect != nil {
+				timeout = liveReconnect
+			}
 			select {
 			case <-s.stateChanged:
-			case <-grace.C:
+			case <-timeout:
 				graceExpired = true
 			}
 			continue
 		}
 		if ever && !reported && !graceExpired {
 			// An attached daemon got EOF but may reconnect to retrieve
-			// the exit report. Give it the same bounded reporting window
-			// as a daemon whose initial attach raced the child exit.
+			// the exit report. Use a short reconnect window; the full
+			// report grace remains for a first attach that raced exit.
+			timeout := grace.C
+			if liveReconnect != nil {
+				timeout = liveReconnect
+			}
 			select {
 			case <-s.stateChanged:
-			case <-grace.C:
+			case <-timeout:
 				graceExpired = true
 			}
 			continue

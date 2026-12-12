@@ -90,4 +90,10 @@ func TestAttachedRestartExitReportsStderrAfterEOF(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "refusing to start") {
 		t.Fatalf("exit should report the child's stderr after EOF, got %v", err)
 	}
+	_ = tr2.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("supervisor did not exit after the exit report was retrieved")
+	}
 }
