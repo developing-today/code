@@ -11,6 +11,7 @@ import sys
 from pyoxigraph import DefaultGraph, QueryBoolean, QuerySolutions, QueryResultsFormat, RdfFormat
 
 import atlas_graph
+import cypher_export
 import exchange
 import local_vectors
 import match_syntax
@@ -50,6 +51,7 @@ def parser():
     command("property", "attach a JSON string, boolean or safe integer", "subject", "key", "value")
     command("show", "inspect a descriptor and its direct properties", "id")
     command("match", "read one indexed GQL/Cypher-style MATCH pattern", "pattern")
+    command("cypher", "export an offline Neo4j Cypher bundle into a new directory", "path")
     command("tigergraph", "export an offline GSQL bundle into a new directory", "path")
     pack = command("pack", "write a new reference pack", "path")
     pack.add_argument("--full", action="store_true", help="require and include all selected payloads")
@@ -131,6 +133,8 @@ def run(c, a):
             print(json.dumps(patterns.show(c, a.id)))
         case "match":
             print(json.dumps(patterns.match(c, a.pattern), ensure_ascii=False))
+        case "cypher":
+            print(cypher_export.export(c, a.path))
         case "tigergraph":
             print(tigergraph.export(c, a.path))
         case "pack":
