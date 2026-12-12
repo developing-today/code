@@ -20,7 +20,14 @@ def validate_catalogue(path: Path | str | os.PathLike[str]) -> int:
     """Return the count of validated provider rows or raise a diagnostic."""
     if not isinstance(path, (str, os.PathLike)):
         raise ValueError("catalogue path must be a filesystem path")
-    with Path(path).open(encoding="utf-8", newline="") as stream:
+    text = os.fspath(path)
+    if not isinstance(text, str) or not text or "\x00" in text:
+        raise ValueError("catalogue path must be a non-empty filesystem path")
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("catalogue path must be a non-empty filesystem path") from None
+    with Path(text).open(encoding="utf-8", newline="") as stream:
         reader = csv.reader(stream, strict=True)
         header = next(reader, [])
         if len(set(header)) != len(header):
