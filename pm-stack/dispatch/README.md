@@ -640,7 +640,16 @@ URL, ensures `~/secrets/dispatch.env` exists (generating
 `pm-stack/systemd/pm-dispatch.service` as a user unit, restarts only on
 change, and fails loudly unless `/health` reports the deployed build
 version. On `amd` that unit-install step is superseded by the
-NixOS module; the env rendering is not.
+NixOS module; the env rendering is not. Concretely (#23342): when
+`~/.config/systemd/user/pm-dispatch.service` is a symlink (the
+Home Manager link into the Nix store), install.sh treats the unit
+as Nix-managed — it never copies the hand-written unit through the
+symlink and never runs `systemctl --user enable`; it still copies
+the tree, renders `.env`, and restarts the managed service when
+anything changed, so a successful run never leaves the service on
+stale configuration. On a fallback host (regular or absent unit
+file) it installs and enables the hand-written unit as before.
+Both modes are covered by `test/install-managed-unit.sh`.
 
 ## Public reachability
 
