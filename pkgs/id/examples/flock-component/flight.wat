@@ -1,8 +1,8 @@
 (component
   ;; build.sh fills the two empty core definitions with the original bytes.
-  (core module $roc)
-  (core module $shim)
-  (core instance $guest (instantiate $roc))
+  (core module) ;; 0 = unchanged Roc web module
+  (core module) ;; 1 = Zig canonical ABI adapter
+  (core instance $guest (instantiate 0))
 
   ;; Keep the web and canonical ABI heaps separate. No host callbacks.
   (core module $bridge
@@ -12,10 +12,12 @@
     (func (export "get") (param i32) (result i32)
       local.get 0 i32.load8_u))
   (core instance $access (instantiate $bridge (with "roc" (instance $guest))))
-  (core instance $adapter (instantiate $shim
+  (core instance $adapter (instantiate 1
     (with "roc" (instance $guest))
     (with "bridge" (instance $access))))
 
+  (alias core export $adapter "memory" (core memory $mem))
+  (alias core export $adapter "alloc" (core func $allocate))
   (type $input (record
     (field "tick" u32) (field "population" u32) (field "same-cell-pairs" u64)
     (field "momentum-x" s64) (field "momentum-y" s64)))
@@ -29,5 +31,5 @@
     (param "inputs" (list $ti))
     (result (result (list $to) (error string)))
     (canon lift (core func $adapter "run")
-      (memory $adapter "memory") (realloc (func $adapter "alloc"))))
+      (memory $mem) (realloc (func $allocate))))
 )

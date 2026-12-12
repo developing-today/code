@@ -99,8 +99,10 @@ export fn run(first: u32, ptr: usize, len: usize) usize {
     for (inputs[0..len], 0..) |s, i| {
         if (s.tick != 0) {
             const cells = geometry(s).?;
-            const cmd = std.fmt.bufPrint(&buf, "observe:{d}:{d}:{d}:{d}:{d}:{d}:{d}", .{
-                s.tick - 1, s.n, cells[0], cells[1], s.pairs, s.vx, s.vy,
+            const cmd = std.fmt.bufPrint(&buf, "observe:{d}:{d}:{d}:{d}:{d}:{s}{d}:{s}{d}", .{
+                s.tick - 1, s.n, cells[0], cells[1], s.pairs,
+                if (s.vx < 0) "-" else "", @abs(s.vx),
+                if (s.vy < 0) "-" else "", @abs(s.vy),
             }) catch @trap();
             model = send(cmd, model);
         }

@@ -47,7 +47,11 @@ fn main() -> wasmtime::Result<()> {
     let start = Instant::now();
     let engine = Engine::new(Config::new().consume_fuel(true))?;
     let component = Component::from_binary(&engine, &bytes)?;
-    println!("component_bytes={} engine_and_compile={:?}", bytes.len(), start.elapsed());
+    println!(
+        "component_bytes={} engine_and_compile={:?}",
+        bytes.len(),
+        start.elapsed()
+    );
     let inputs: Vec<_> = (1..=1024).map(observation).collect();
     for width in [1usize, 64, 256] {
         let init = Instant::now();
@@ -80,7 +84,9 @@ fn main() -> wasmtime::Result<()> {
         }
         println!(
             "PASS width={width} calls={calls} init={ready:?} first={cold:?} warm_mean={:?} input_bytes={} output_bytes={}",
-            total / (calls - 1), width * 32, width * 24
+            total / (calls - 1),
+            width * 32,
+            width * 24
         );
     }
 
