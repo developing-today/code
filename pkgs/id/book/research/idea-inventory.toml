@@ -442,13 +442,13 @@ issues = [22085]
 [[idea]]
 id = "IDEA-0030"
 title = "Port ingest semantics onto the Turso row layer as an EventStoreBackend"
-statement = "The Turso module is not yet an EventStoreBackend; porting id-events' ingest semantics (verification, fork handling, waiting pool, resolution) onto the row layer without forking the semantics is the remaining E6 work."
+statement = "TenantEventStore wraps the Turso row layer in the same EventStoreBackend implementation used by redb. The parity suite exercises reopen, waiting release, fork proofs and retries after a lost commit reply. Qualify the real hosted transport and tenant lifecycle before cutover."
 area = "store-and-data"
 kind = "todo"
 size = "XL"
 tier = 2
 status = "open-issue"
-sources = ["pkgs/id/crates/id-store/src/turso.rs:39", "pkgs/id/tests/turso_table_inventory.rs"]
+sources = ["pkgs/id/crates/id-store/src/turso.rs:39", "pkgs/id/crates/id-events/src/event_store/backend.rs", "pkgs/id/crates/id-events/src/event_store/persistence_tests.rs", "pkgs/id/tests/turso_table_inventory.rs"]
 depends_on = "store_traits backend contract, id-events EventStore semantics"
 unblocks = "hosted/Turso-backed event storage with no facade special cases"
 issues = [22087]
