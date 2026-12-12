@@ -23,6 +23,8 @@ async function open(context, build) {
   page.on("pageerror",err=>errors.push(err.message));
   const assets = {
     async fetch(req) {
+      if (build!=="previous" && req.url===new URL("../community/target.mjs",base).href)
+        return new Response(await readFile("community/target.mjs"),{headers:{"Content-Type":"text/javascript"}});
       assert.ok(req.url.startsWith(base),req.url);
       const path = req.url.slice(base.length) || "index.html";
       const root = build==="previous" || path.startsWith("apps/") ? previous :
@@ -117,6 +119,28 @@ try {
   await status(old,"Opened in this tab");
   assert.deepEqual(await records(old),after);
   assert.deepEqual(await command(old,"add two Pack bag",2,1),next);
+  // Deterministically interleave a change at the confirmation boundary. A
+  // competing write must win even if the user just approved the old prompt.
+  for (const button of ["#copy-save","#copy-load","#copy-clear"]) {
+    await current.evaluate(({original,saved})=>{
+      const key = "id.player-save/v1/checklist";
+      localStorage.setItem(key,saved);
+      const ask = window.confirm;
+      window.confirm = ()=>{
+        window.confirm = ask;
+        localStorage.setItem(key,original);
+        return true;
+      };
+    },{original,saved});
+    await current.tap(button);
+    await status(current,"changed in another tab");
+    assert.equal(await stored(current),original);
+    assert.deepEqual(await records(current),next);
+  }
+  await confirm(current,"#copy-clear","Saved copy removed");
+  assert.equal(await stored(current),null);
+  assert.ok(await current.isDisabled("#copy-backup"));
+  assert.deepEqual(await records(current),next);
   assert.deepEqual(errors,[]);
   console.log("Verified Checklist across player builds, continued edits, version refusal, saved and active downloads, and recovery");
 } finally { await browser.close(); }
