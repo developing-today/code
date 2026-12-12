@@ -1939,6 +1939,21 @@ async fn handle_collab_socket(
 
     let mut rx = doc.broadcast.subscribe();
 
+    // The policy may have changed while the head blob was loading.
+    if let (Some(note), Some(author)) = (note_session, caller_author)
+        && !collab
+            .may_read_note(note, author, &ReadDefaults::none(), unix_millis() / 1_000)
+            .await
+    {
+        let denied = CollabMessage::Error {
+            error: "note unavailable".to_owned(),
+        };
+        let _ = sender.send(Message::Binary(denied.encode().into())).await;
+        let _ = sender.close().await;
+        doc.client_disconnected().await;
+        return;
+    }
+
     // Send initial document state (binary MessagePack)
     let init_msg = CollabMessage::Init {
         version: 0,
@@ -1960,6 +1975,21 @@ async fn handle_collab_socket(
         .is_err()
     {
         tracing::warn!("[collab] Client disconnected during init send");
+        doc.client_disconnected().await;
+        return;
+    }
+
+    // Recheck before catch-up because the preceding Init send yielded.
+    if let (Some(note), Some(author)) = (note_session, caller_author)
+        && !collab
+            .may_read_note(note, author, &ReadDefaults::none(), unix_millis() / 1_000)
+            .await
+    {
+        let denied = CollabMessage::Error {
+            error: "note unavailable".to_owned(),
+        };
+        let _ = sender.send(Message::Binary(denied.encode().into())).await;
+        let _ = sender.close().await;
         doc.client_disconnected().await;
         return;
     }
@@ -2056,12 +2086,35 @@ async fn handle_collab_socket(
     let client_id_for_cleanup: Arc<RwLock<Option<String>>> = Arc::new(RwLock::new(None));
     let client_id_for_disconnect = Arc::clone(&client_id_for_cleanup);
 
-    // Spawn task to forward broadcasts to this client (binary)
+    // Spawn task to forward broadcasts to this client (binary). Note
+    // authorization is rechecked for every live frame so a revoked reader
+    // cannot keep receiving edits on an already-open socket.
     let doc_id_for_broadcast = doc_id.clone();
+    let collab_for_broadcast = Arc::clone(&collab);
+    let note_for_broadcast = note_session;
+    let author_for_broadcast = caller_author;
     let broadcast_task = tokio::spawn(async move {
         loop {
             match rx.recv().await {
                 Ok(msg) => {
+                    if let (Some(note), Some(author)) = (note_for_broadcast, author_for_broadcast)
+                        && !collab_for_broadcast
+                            .may_read_note(
+                                note,
+                                author,
+                                &ReadDefaults::none(),
+                                unix_millis() / 1_000,
+                            )
+                            .await
+                    {
+                        let denied = CollabMessage::Error {
+                            error: "note unavailable".to_owned(),
+                        };
+                        let mut sender = sender_for_broadcast.lock().await;
+                        let _ = sender.send(Message::Binary(denied.encode().into())).await;
+                        let _ = sender.close().await;
+                        break;
+                    }
                     let bytes = msg.encode();
                     let mut sender = sender_for_broadcast.lock().await;
                     if sender.send(Message::Binary(bytes.into())).await.is_err() {
@@ -4841,8 +4894,9 @@ mod tests {
 
         // Oracle: unauthenticated and ungranted clients receive the same
         // denial before Init and before a note document is created. Readers
-        // can hydrate but cannot edit or checkpoint. A granted writer's
-        // checkpoint is attributed to that caller, never the server key.
+        // can hydrate but cannot edit or checkpoint, and an already-open
+        // reader is cut off after revocation. A granted writer's checkpoint
+        // is attributed to that caller, never the server key.
         let endpoint = Endpoint::builder(presets::Minimal)
             .relay_mode(RelayMode::Disabled)
             .bind()
@@ -5046,7 +5100,18 @@ mod tests {
             state.collab.may_write_note(note, owner).await,
             "owner retains write access"
         );
-        drop(reader_client);
+        state
+            .collab
+            .set_note_access(
+                note,
+                owner,
+                NoteAccess::Scoped(vec![NoteGrant {
+                    principal: NotePrincipal::User(writer),
+                    role: NoteRole::Write,
+                }]),
+            )
+            .await
+            .unwrap();
 
         let (mut writer_client, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
         authenticate_wire_client(&mut writer_client, &writer_token).await;
@@ -5070,6 +5135,13 @@ mod tests {
             wait_for_message(&mut writer_client, "ack").await,
             CollabMessage::Ack { version: 1 }
         ));
+        assert!(
+            matches!(
+                next_collab_message(&mut reader_client).await,
+                CollabMessage::Error { ref error } if error == "note unavailable"
+            ),
+            "an open reader socket is closed when its grant is revoked"
+        );
         writer_client
             .send(ClientMessage::Binary(
                 CollabMessage::Checkpoint {
