@@ -151,7 +151,7 @@ at_dock = |cell, owner, dock|
 ## the first dock and succeeds only if that component reaches the second dock.
 has_route : Model, Str -> Bool
 has_route = |model, owner|
-    starts = List.keep_oks(List.map(model.cells, |cell| if at_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
+    starts = keep_oks(List.map(model.cells, |cell| if at_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
     search_route(model.cells, owner, starts, [])
 
 cell_index : Cell -> U64
@@ -184,7 +184,7 @@ search_route = |cells, owner, pending, visited|
                 if at_dock(cell, owner, 1) {
                     Bool.True
                 } else {
-                    neighbors = List.keep_oks(List.map(edge_steps, |step|
+                    neighbors = keep_oks(List.map(edge_steps, |step|
                         if axis_faces(cell.axis, edge_index(step)) {
                             next = find_cell(cells, cell.q + step.dq, cell.r + step.dr)
                             match next {
@@ -231,7 +231,7 @@ opposite_edge = |step| (edge_index(step) + 3) % 6
 ## it does not call the game's route traversal helpers.
 bfs_oracle : Model, Str -> Bool
 bfs_oracle = |model, owner|
-    starts = List.keep_oks(List.map(model.cells, |cell| if oracle_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
+    starts = keep_oks(List.map(model.cells, |cell| if oracle_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
     bfs_visit(model, owner, starts, [])
 
 oracle_dock : Cell, Str, U64 -> Bool
@@ -273,7 +273,7 @@ bfs_visit = |model, owner, pending, seen|
                     Bool.True
                 } else {
                     next_seen = List.append(seen, index)
-                    candidates = List.keep_oks(List.map(reference_edges, |step|
+                    candidates = keep_oks(List.map(reference_edges, |step|
                         next = find_cell(model.cells, cell.q + step.dq, cell.r + step.dr)
                         match next {
                             Ok(other_cell) =>
@@ -288,6 +288,12 @@ bfs_visit = |model, owner, pending, seen|
             }
         }
     }
+
+keep_oks : List(Try(a, e)) -> List(a)
+keep_oks = |items| List.fold(items, [], |acc, item| match item {
+    Ok(value) => List.append(acc, value)
+    Err(_) => acc
+})
 
 place : Model, I64, I64, Str, Str -> Model
 place = |model, q, r, owner, axis|
@@ -305,51 +311,59 @@ row_r = |model, owner|
 expect List.len(initial.cells) == 19 and valid_coordinate(2, 0) and not valid_coordinate(2, 1)
 
 ## Named oracle test: O connects its north/south docks on the r axis.
-expect
+expect {
     model = row_r(initial, "O")
     has_route(model, "O") == Bool.True and bfs_oracle(model, "O") == Bool.True
+}
 
 ## Named oracle test: a lone west dock does not win.
-expect
+expect {
     model = place(initial, -2, 0, "X", "q")
     has_route(model, "X") == Bool.False and bfs_oracle(model, "X") == Bool.False
+}
 
 ## Named oracle test: matching channel ends connect both X docks.
-expect
+expect {
     model = row_q(initial, "X")
     has_route(model, "X") == Bool.True and bfs_oracle(model, "X") == Bool.True
+}
 
 ## Named oracle test: adjacent cells do not connect through a mismatched edge.
-expect
+expect {
     model = place(row_q(initial, "X"), 0, 0, "X", "s")
     has_route(model, "X") == Bool.False and bfs_oracle(model, "X") == Bool.False
+}
 
 ## Named oracle test: an opponent-owned center interrupts the route.
-expect
+expect {
     model = place(row_q(initial, "X"), 0, 0, "O", "q")
     has_route(model, "X") == Bool.False and bfs_oracle(model, "X") == Bool.False
+}
 
 ## Named transition test: invalid coordinates, axes, occupied moves, and moves
 ## after a terminal result leave the entire model unchanged.
-expect
+expect {
     occupied = move(initial, -2, 0, "q")
     move(initial, 9, 9, "q") == initial
         and move(initial, -2, 0, "bad") == initial
         and move(occupied, -2, 0, "r") == occupied
         and move({ ..occupied, result: "X" }, 0, 0, "q") == { ..occupied, result: "X" }
+}
 
 ## Named transition test: the full-board draw is checked with the route oracle.
-expect
+expect {
     almost_full = List.map(initial.cells, |cell|
         if cell.q == 2 and cell.r == 0 { cell } else { { ..cell, owner: "X", axis: "r" } },
     )
     model = { ..initial, cells: almost_full }
     finished = move(model, 2, 0, "r")
     finished.result == "draw" and finished.ply_count == 1 and bfs_oracle(finished, "X") == Bool.False
+}
 
 ## A successful move increments ply exactly once and the same replay is stable.
-expect
+expect {
     moves = [{ q: -2, r: 0, axis: "q" }, { q: 0, r: -2, axis: "r" }, { q: -1, r: 0, axis: "q" }, { q: 0, r: -1, axis: "r" }]
     replay = List.fold(moves, initial, |model, item| move(model, item.q, item.r, item.axis))
     replay == List.fold(moves, initial, |model, item| move(model, item.q, item.r, item.axis))
         and replay.ply_count == 4
+}
