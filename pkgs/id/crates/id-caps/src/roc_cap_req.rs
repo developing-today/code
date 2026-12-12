@@ -191,7 +191,7 @@ mod tests {
         let unsupported = generate_cap_result(&doc(&["http.fetch"]), PurityLevel::UnscopedImpure)
             .unwrap_err();
         assert!(unsupported.to_string().contains("no typed result schema: http.fetch"));
-        assert!(generate_cap_result(&input, PurityLevel::L0Pure).is_err());
+        assert!(generate_cap_result(&input, PurityLevel::L1Pure).is_err());
     }
 
     #[test]
