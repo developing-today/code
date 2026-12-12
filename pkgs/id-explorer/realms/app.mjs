@@ -183,6 +183,7 @@ function view(next, pos = cursor) {
 
 function pick(pos, next = zoom) {
   cursor = { x: pos.x, y: pos.y };
+  if (mine) $("#hint").textContent = "Your hall is mint. Tap a destination or find a site, then Set course.";
   $("#x").value = pos.x;
   $("#y").value = pos.y;
   view(next);
@@ -257,7 +258,7 @@ function range() {
   const sent = mine.aidAt > data.day;
   const stocked = mine.food >= 5 && mine.ore >= 5;
   const room = target && target.food <= 43 && target.ore <= 43;
-  $("#range").textContent = !target ? "Local loop. Your code runs twice with no external writes."
+  $("#range").textContent = !target ? "Choose a hall within 128 steps to give aid. Set a link to enable Raid."
     : !nearby ? "Out of range. Move within 128 steps on each axis for a live link or aid."
     : sent ? "Aid sent today. You can give again tomorrow."
     : !stocked ? "In range. Stock at least 5 food and 5 ore to give aid."
@@ -273,12 +274,102 @@ function draft() {
     : "Ready to install. This program will be public.";
 }
 
+// Goals use the hall's current status, so every device sees the same
+// challenge after a reconnect. No deadline, streak penalty or separate save.
+function challenge() {
+  if (mine.depth < 3) return [
+    "Recruit a third worker", mine.depth, 3,
+    "Keep Build running. Each floor costs 6 ore. Your third worker joins at depth 3.",
+  ];
+  const season = Math.floor(data.day / 12) % 7;
+  if (season === 0 || season === 2 || season === 5) {
+    const type = season === 0 ? 0 : season === 2 ? 1 : 2;
+    const name = ["Spring", "Lode", "Refuge"][type];
+    return [
+      ["Reach fresh water", "Settle on a rich vein", "Shelter from quakes"][type],
+      Number(biome(mine.x, mine.y) === type), 1,
+      `Tap ${name} under the map to preview a destination, then Set course.`,
+    ];
+  }
+  if (season === 1) return ["Stock the pantry", mine.food, 24, "Use Build and live near a spring to store 24 food."];
+  if (season === 3) return ["Mend the walls", mine.hp, 20, "Keep uses 3 ore to restore up to 4 health when a worker repairs the hall."];
+  if (season === 4 && (mine.aidAt > data.day || data.sites.some(s => s !== mine && distance(mine, s) <= 128 && s.food <= 43 && s.ore <= 43)))
+    return ["Deliver supplies today", Number(mine.aidAt > data.day), 1, "Choose a nearby hall in Neighbors and give 5 food and 5 ore."];
+  if (season === 6 && mine.depth >= 6)
+    return ["Raise permanent upgrades", mine.works, mine.depth >= 36 ? 3 : mine.depth >= 18 ? 2 : 1, "Use Works with 10 food and 10 ore in store."];
+  return ["Fill the ore bin", mine.ore, 18, "Move to a lode for one extra ore a day. Try Keep to save ore between repairs."];
+}
+
+function coach() {
+  const name = Object.keys(presets).find(key => presets[key] === mine.plan);
+  $("#own").textContent = `Your hall #${mine.id} · ${name || "Custom"}`;
+  $("#stock").textContent = `Depth ${mine.depth} · ${mine.hp}/20 health · ${mine.food} food · ${mine.ore} ore`;
+  const [title, value, target, tip] = challenge();
+  const met = value >= target;
+  const turns = 12 - data.day % 12;
+  $("#questWhen").textContent = mine.depth < 3 ? "First goal" : `Goal · ${turns} turn${turns === 1 ? "" : "s"} left`;
+  $("#mission").classList.toggle("met", met);
+  $("#questTitle").textContent = title;
+  $("#questCount").textContent = met ? "Met ✓" : `${value} / ${target}`;
+  $("#questProgress").max = target;
+  $("#questProgress").value = value;
+  $("#questHint").textContent = met ? "Goal met. Keep it up until the season turns or explore another corner of the map." : tip;
+  const next = [6, 18, 36][mine.works];
+  $("#advice").textContent = mine.food < mine.crew * 2 ? "Food is low. Use Build near a spring to avoid missed meals."
+    : mine.ram !== mine.plan ? "Your orders are damaged. Keep can patch them with 2 ore. Check your style again after repairs."
+    : mine.hp <= 8 ? "Weak walls. Try Keep for repairs. A refuge restores 1 health at season’s end."
+    : mine.link && distance(mine, hall(mine.link)) > 128 ? "Your linked hall is out of range. Move closer to reconnect."
+    : next && mine.depth >= next ? "Your hall is deep enough for an upgrade. Choose Works and save 10 food and 10 ore."
+    : next ? `Next upgrade at depth ${next}. Your crew keeps working while you’re away.`
+    : "All upgrades built. Keep digging or deliver supplies to advance your realm’s era.";
+  for (const button of $("#styles").children)
+    button.setAttribute("aria-pressed", String(button.dataset.style === name));
+}
+
+// Choose the closest matching sector center, including across map seams.
+// This only previews the trip. The explicit Set course submits the order.
+$("#seek").onclick = e => {
+  if (!mine || !e.target.matches("button")) return;
+  const type = Number(e.target.dataset.site);
+  let aim = mine;
+  if (biome(mine.x, mine.y) !== type) {
+    let best = Infinity;
+    for (let x = 32; x < size; x += 64) for (let y = 32; y < size; y += 64) {
+      if (biome(x, y) !== type) continue;
+      const steps = distance(mine, { x, y });
+      if (steps < best) {
+        best = steps;
+        aim = { x, y };
+      }
+    }
+  }
+  pick(aim, 4);
+  const days = Math.ceil(distance(mine, aim) / 32);
+  $("#hint").textContent = days ? `Trip takes ${days} game day${days === 1 ? "" : "s"}. Tap Set course to go.`
+    : "You’re already here. Set course to stay put if your hall is moving.";
+};
+
+$("#styles").onclick = e => {
+  const button = e.target.closest("button");
+  if (!button || button.disabled) return;
+  const style = button.dataset.style;
+  sync(presets[style], `${style} selected. Your crew acts next game day.`);
+};
+
 function controls() {
   const locked = busy || stale || !!data?.behind;
   $("#refresh").disabled = busy;
   $("#account").disabled = busy;
-  $("#join").disabled = locked || data?.sites.length >= data?.capacity;
-  for (const button of document.querySelectorAll("#orders button, #move button")) button.disabled = locked;
+  $("#join").disabled = locked || !data || data.sites.length >= data.capacity;
+  for (const button of document.querySelectorAll("#orders button, #move button, #contact button")) button.disabled = locked;
+  if (mine) {
+    const linked = hall(mine.link);
+    const inRange = linked && distance(mine, linked) <= 128;
+    for (const button of $("#styles").children) {
+      const style = button.dataset.style;
+      button.disabled = locked || presets[style] === mine.plan || (style === "Raid" && !inRange);
+    }
+  }
   range();
 }
 
@@ -308,21 +399,23 @@ function render(next, command) {
   $("#history").replaceChildren(...data.history.map(entry =>
     element("li", "By day " + entry.day + " · " + entry.event)));
   $("#chronicle").hidden = !data.history.length;
-  $("progress").max = data.goal;
-  $("progress").value = data.progress % data.goal;
+  $("#goal progress").max = data.goal;
+  $("#goal progress").value = data.progress % data.goal;
 
+  $("#terms").textContent = data.sites.length >= data.capacity && !mine
+    ? "This realm is full. Choose another realm above to claim a hall."
+    : "Claim one permanent hall in this realm. Its location and orders are public.";
   $("#account").textContent = data.signedIn ? "Sign out" : "Sign in";
   $("#account").hidden = false;
   $("#welcome").hidden = !!mine;
-  $("#orders").hidden = $("#move").hidden = $("#route").hidden = !mine;
+  $("#orders").hidden = $("#neighbors").hidden = $("#seek").hidden = $("#move").hidden = $("#route").hidden = !mine;
   $("#join").textContent = data.sites.length >= data.capacity ? "Realm full"
     : data.signedIn ? "Claim a hall" : "Sign in to join";
   const option = s => new Option(`Hall #${s.id}${s === mine ? " · You" : ""}`, s.id);
   $("#site").replaceChildren(...data.sites.map(option));
   inspect();
   if (mine) {
-    $("#own").textContent = `Your orders · Hall #${mine.id}`;
-    $("#hint").textContent = "Your hall is mint. Tap a destination or enter coordinates. Travel up to 32 steps per axis each day.";
+    coach();
     $("#route").textContent = mine.tx === mine.x && mine.ty === mine.y
       ? `At rest · ${mine.x}, ${mine.y}`
       : `En route · ${mine.x}, ${mine.y} → ${mine.tx}, ${mine.ty}`;
@@ -335,6 +428,7 @@ function render(next, command) {
     $("#link").value = target;
     if (changed) pick({ x: mine.tx, y: mine.ty });
   }
+  $(".atlas").hidden = $(".stack").hidden = false;
   $(".ledger").hidden = $(".layout").hidden = false;
   draw();
   clock();
@@ -381,6 +475,10 @@ async function sync(command, success) {
     if (!data) {
       document.body.dataset.state = "error";
       $("#clock").textContent = "Unavailable";
+      $("#welcome").hidden = false;
+      $(".layout").hidden = false;
+      $(".atlas").hidden = $(".stack").hidden = true;
+      $("#terms").textContent = "The shared world is unavailable. You can still play Lantern Trail below.";
     } else clock();
     notify(command ? "Could not verify that order. Refresh to check its effect before retrying."
       : "Could not reach the realm. Use refresh to try again.", true);
