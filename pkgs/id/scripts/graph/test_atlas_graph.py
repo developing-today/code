@@ -63,6 +63,12 @@ class GraphSearchTest(unittest.TestCase):
         for query in [" ", "z" * 4097, " ".join(map(str, range(33)))]:
             with self.assertRaises(ValueError):
                 atlas_graph.search({}, query)
+        # Oracle (#23409): documents shape is validated like every other
+        # boundary — ValueError, never AttributeError or non-string hit IDs.
+        for documents in [[("a", "car")], {"a": 123}, {1: "car"},
+                          {None: "car"}, {"a": b"car"}]:
+            with self.assertRaises(ValueError):
+                atlas_graph.search(documents, "car")
 
     def test_real_atlas_notes_index(self):
         # Oracle: inspect the actual provider's SQLite projection. Fake only

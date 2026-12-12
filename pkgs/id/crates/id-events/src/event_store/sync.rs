@@ -270,6 +270,60 @@ pub async fn sync_over_shared(
     deadline: Duration,
     gate: &PullGate,
 ) -> Result<Outcome> {
+    sync_over_shared_inner(
+        store,
+        conn,
+        initiator,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::Never,
+        None,
+    )
+    .await
+}
+
+/// Test support for interrupting the acceptor after it commits a received event,
+/// but before it sends its first offered event or the completion frame.
+pub(crate) async fn sync_over_shared_with_commit_cut(
+    store: &mut Shared,
+    conn: &Connection,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+) -> Result<Outcome> {
+    let signal = CommitSignal::default();
+    sync_over_shared_inner(
+        store,
+        conn,
+        false,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::AfterRecordsWhenCommitted {
+            records: 0,
+            signal: signal.clone(),
+            committed: 1,
+        },
+        Some(signal),
+    )
+    .await
+}
+
+async fn sync_over_shared_inner(
+    store: &mut Shared,
+    conn: &Connection,
+    initiator: bool,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+    cut: Cut,
+    commits: Option<CommitSignal>,
+) -> Result<Outcome> {
     match tokio::time::timeout(
         deadline,
         run(
@@ -278,9 +332,9 @@ pub async fn sync_over_shared(
             initiator,
             params,
             now_ms,
-            Cut::Never,
+            cut,
             gate,
-            None,
+            commits,
             BATCH_BYTES,
         ),
     )

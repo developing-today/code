@@ -27,12 +27,15 @@ def _policy(collection, objects, key, owner):
 
 
 def _owner(owner):
-    if not re.fullmatch("[0-9a-f]{64}", owner):
+    if not isinstance(owner, str) or not re.fullmatch("[0-9a-f]{64}", owner):
         raise ValueError("expected a lowercase owner public key")
 
 
 def _expiry(value, now):
-    if not re.fullmatch("[1-9][0-9]{0,19}", value) or not now < int(value) < 2**64:
+    if (not isinstance(value, str) or isinstance(now, bool)
+            or not isinstance(now, (int, float))
+            or not re.fullmatch("[1-9][0-9]{0,19}", value)
+            or not now < int(value) < 2**64):
         raise ValueError("expected an unexpired Unix timestamp in seconds")
 
 

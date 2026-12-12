@@ -72,7 +72,14 @@ class _S3:
 
 def open_bucket(location: str, endpoint: str | None = None):
     """Open a caller-selected private POSIX directory or S3 bucket and prefix."""
-    location = os.fspath(location)
+    try:
+        location = os.fspath(location)
+    except TypeError:
+        raise ValueError("expected a private directory or s3://bucket/prefix") from None
+    if not isinstance(location, str):
+        raise ValueError("expected a private directory or s3://bucket/prefix")
+    if endpoint is not None and not isinstance(endpoint, str):
+        raise ValueError("expected an HTTPS S3 endpoint")
     if location.startswith("s3://"):
         match = re.fullmatch(
             r"s3://([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])((?:/[a-zA-Z0-9_.-]+)*)/?", location

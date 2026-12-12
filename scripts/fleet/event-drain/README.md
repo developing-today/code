@@ -22,9 +22,10 @@ Design record: `doc/2026-11-26T07-52-58Z_design_c2_event_pipeline/`
   after the cursor reaches the high water. A failed drain leaves
   the signal set and resumes from the last fully handled row. It
   makes no claim, merges nothing, and closes nothing. One report
-  per drain: counts by kind, tasks created or found, and quota
-  current + projected (the projected line says so when C4 has no
-  prediction yet).
+  per drain includes the configured store endpoint identity (scheme,
+  host, and the known `/db/fleet-queue` path; other paths are redacted),
+  counts by kind, tasks created or found, and quota current + projected.
+  Credentials and URL query/fragment data are never printed.
 - `test_drain_events.py` — the design §6 drain-runner oracles
   (high-water stop, failure resume, replay dedupe) plus the
   signal-clearing, key-form, log-only-kind, and thresholds drift

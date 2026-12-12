@@ -46,6 +46,10 @@ def _invoke(command, request):
 
 def generate(db, command, texts, query):
     """Load exact matches and generate all remaining vectors with one process."""
+    if not isinstance(texts, dict) or not isinstance(query, str) or any(
+            not isinstance(text, str) or key != _sha(text)
+            for key, text in texts.items()):
+        raise ValueError("document keys must be the SHA-256 of their text")
     if len(texts) > 1024 or sum(len(t.encode()) for t in texts.values()) > 8 << 20:
         raise ValueError("local embedding supports 1024 distinct texts and 8 MiB total")
     db.execute("""CREATE TABLE IF NOT EXISTS graph_vectors(

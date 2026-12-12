@@ -206,6 +206,20 @@ class PropertyGraph(unittest.TestCase):
             {**base, "filters": [("z", "id", self.a)]},
             {**base, "returns": [("z", "id")]},
             {**base, "returns": [("a", "id"), ("a", "id")]},
+            # #23407: relation/field/value shapes parse() never produces
+            # must refuse with ValueError, not crash later with TypeError.
+            {**base, "relation": 123}, {**base, "relation": " "},
+            {**base, "relation": "r" * 129}, {**base, "left": ["a"]},
+            {**base, "filters": "abc"}, {**base, "returns": "a.id"},
+            {**base, "filters": [("a", 123, "x")]},
+            {**base, "filters": [("a", "id", ["x"])]},
+            {**base, "filters": [("a", "id", 1.5)]},
+            {**base, "filters": [("a", "id", 2**53)]},
+            {**base, "filters": [("a", "id", "x" * 4097)]},
+            {**base, "filters": [("a", "id")]},
+            {**base, "returns": [("a", 123)]},
+            {**base, "returns": [("a", "f" * 129)]},
+            {**base, "returns": [("a",)]},
         ]
         for kwargs in bad:
             with self.subTest(kwargs=kwargs):
