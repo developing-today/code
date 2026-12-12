@@ -111,10 +111,8 @@ fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
     let console_layer: Box<dyn Layer<Registry> + Send + Sync> = match config.format {
         LogFormat::Json => fmt::layer()
             .json()
+            .event_format(id::structured_logging::TraceContextJsonFormat::new(timer))
             .with_writer(std::io::stderr)
-            .with_timer(timer)
-            .with_current_span(true)
-            .with_span_list(true)
             .with_filter(tracing_subscriber::EnvFilter::new(filter))
             .boxed(),
         LogFormat::Text => fmt::layer()
@@ -134,11 +132,10 @@ fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
                     let layer: Box<dyn Layer<Registry> + Send + Sync> = match config.format {
                         LogFormat::Json => fmt::layer()
                             .json()
+                            .event_format(id::structured_logging::TraceContextJsonFormat::new(
+                                timer,
+                            ))
                             .with_writer(move || writer.clone())
-                            .with_timer(timer)
-                            .with_current_span(true)
-                            .with_span_list(true)
-                            .with_ansi(false)
                             .with_filter(tracing_subscriber::EnvFilter::new(&file_filter))
                             .boxed(),
                         LogFormat::Text => fmt::layer()
