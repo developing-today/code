@@ -93,6 +93,27 @@ class CypherTests(unittest.TestCase):
                 cypher_export.import_bundle(bad, self.path)
         self.assertFalse(self.path.exists())
 
+    def test_malformed_session_results_fail_closed(self):
+        # Oracle (BE761): malformed adapter results raise ValueError, never
+        # AttributeError/TypeError/KeyError, and a bool is not a count.
+        cypher_export.export(self.graph, self.path)
+        session = Mock()
+        session.run.return_value = object()
+        with self.assertRaises(ValueError):
+            cypher_export.import_bundle(session, self.path)
+        for record in (None, [], {}, {"applied": True}, {"applied": "9"},
+                       {"applied": -1}, {"applied": 9, "extra": 1}):
+            tx, session = Mock(), Mock()
+            session.execute_write.side_effect = lambda callback: callback(tx)
+            tx.run.return_value.single.return_value = record
+            with self.assertRaises(ValueError):
+                cypher_export.import_bundle(session, self.path)
+        tx, session = Mock(), Mock()
+        session.execute_write.side_effect = lambda callback: callback(tx)
+        tx.run.return_value = object()
+        with self.assertRaises(ValueError):
+            cypher_export.import_bundle(session, self.path)
+
     def test_bounded_private_output(self):
         with patch.object(cypher_export, "MAX_DATA", 80), self.assertRaises(ValueError):
             cypher_export.export(self.graph, self.path)
