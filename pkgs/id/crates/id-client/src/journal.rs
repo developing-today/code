@@ -47,7 +47,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use id_core::connectivity::{DIAL_TIMEOUT, connect};
 use id_events::event_store::sync::ALPN;
-use id_events::event_sync::{SESSION_DEADLINE, sync_with_peer};
+use id_events::event_sync::SESSION_DEADLINE;
 use id_events::local_events::LocalEvents;
 use id_events::pull_policy::PullGate;
 use iroh::{Endpoint, EndpointAddr, EndpointId};
@@ -117,6 +117,8 @@ pub struct ClientJournal {
     events: Arc<Mutex<LocalEvents>>,
     /// Bumped by every save and every session start.
     clock: Mutex<Confirmations>,
+    pub(crate) supervisor: Mutex<()>,
+    exchange: Mutex<()>,
     /// The journal's directory, measured against `budget` before a save.
     dir: PathBuf,
     /// The storage budget in bytes, if the journal was opened with one.
@@ -199,6 +201,8 @@ impl ClientJournal {
         Ok(Self {
             events: Arc::new(Mutex::new(LocalEvents::open(dir, key)?)),
             clock: Mutex::new(Confirmations::default()),
+            supervisor: Mutex::new(()),
+            exchange: Mutex::new(()),
             dir: dir.to_path_buf(),
             budget,
         })
@@ -419,7 +423,7 @@ impl ClientJournal {
             .await
     }
 
-    async fn reconnect_inner(
+    pub(crate) async fn reconnect_inner(
         &self,
         endpoint: &Endpoint,
         peer: EndpointAddr,
@@ -427,6 +431,7 @@ impl ClientJournal {
         max_sessions: u32,
         mut first: Option<iroh::endpoint::Connection>,
     ) -> Result<SyncReport> {
+        let _exchange = self.exchange.lock().await;
         let mut report = SyncReport::default();
         while report.sessions < max_sessions {
             let start = {
@@ -436,18 +441,30 @@ impl ClientJournal {
             };
             // Capture before the exchange so concurrent appends stay pending.
             let through = self.authored_end().await?;
-            let outcome = if let Some(conn) = first.take() {
-                let result = self
-                    .events
-                    .lock()
-                    .await
-                    .sync_session(&conn, true, SESSION_DEADLINE, gate)
-                    .await;
-                conn.close(0_u32.into(), b"done");
-                result?
-            } else {
-                sync_with_peer(endpoint, peer.clone(), &self.events, gate).await?
+            let conn = match first.take() {
+                Some(conn) => conn,
+                None => connect(endpoint, peer.clone(), ALPN).await?,
             };
+            // Hold only the shared event store's per-step lock during sync.
+            // An editor can keep appending while a slow remote is replying.
+            let mut store = self.events.lock().await.shared_store();
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .and_then(|d| u64::try_from(d.as_millis()).ok())
+                .unwrap_or(0);
+            let result = id_events::event_store::sync::sync_over_shared(
+                &mut store,
+                &conn,
+                true,
+                id_events::event_store::range::Params::default(),
+                now,
+                SESSION_DEADLINE,
+                gate,
+            )
+            .await;
+            conn.close(0_u32.into(), b"done");
+            let outcome = result?;
             report.sessions += 1;
             report.sent += outcome.sent;
             report.received += outcome.received;
