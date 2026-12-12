@@ -664,5 +664,76 @@ class OverrideCaseTests24174(unittest.TestCase):
         with self.assertRaises(check_issues.FetchError):
             pull_in.parse_inventory_classes(inv)
 
+
+class CaseIdentityTests24195_24197_24199(unittest.TestCase):
+    """#24195 prior-state case, #24197 target guard case, #24199
+    mirror dedupe marker case."""
+
+    def test_case_changed_spelling_acts_on_delta_not_baseline(self):
+        inv = (
+            "repos:\n  - name: Owner/Repo\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        prior = {"version": 1, "repos": {"owner/repo": {
+            "watermark": None,
+            "issues": {"1": check_issues.normalize_issue(issue(1, repo="Owner/Repo"))},
+        }}}
+        store = pull_in.FixtureMirrorStore()
+        fetch = fetch_from(
+            {"Owner/Repo": [issue(1, repo="Owner/Repo"),
+                            issue(2, "new", repo="Owner/Repo")]}
+        )
+        state, lines, had_error, actions = pull_in.run_pull_in(
+            inv, prior, fetch, store, NOW2
+        )
+        self.assertFalse(had_error)
+        self.assertEqual(len(store.mirrors), 1)
+        self.assertTrue(any("created mirror" in a for a in actions))
+        self.assertEqual(list(state["repos"]), ["Owner/Repo"])
+
+    def test_case_variant_target_repo_is_never_mirrored(self):
+        inv = (
+            "repos:\n  - name: Developing-Today/Code\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        prior = {"version": 1, "repos": {"Developing-Today/Code": {
+            "watermark": None,
+            "issues": {"1": check_issues.normalize_issue(
+                issue(1, repo="developing-today/code"))},
+        }}}
+        store = pull_in.FixtureMirrorStore()
+        fetch = fetch_from(
+            {"Developing-Today/Code": [
+                issue(1, repo="developing-today/code"),
+                issue(2, "new", repo="developing-today/code")]}
+        )
+        _, lines, had_error, actions = pull_in.run_pull_in(
+            inv, prior, fetch, store, NOW2, "developing-today/code"
+        )
+        self.assertFalse(had_error)
+        self.assertEqual(actions, [])
+        self.assertEqual(store.mirrors, [])
+        self.assertTrue(any("never mirrored" in line for line in lines))
+
+    def test_source_key_is_canonical_lower_case(self):
+        self.assertEqual(pull_in.source_key("Owner/Repo", 2), "owner/repo#2")
+        self.assertIn(
+            "<!-- repo-universe:source=owner/repo#2 -->",
+            pull_in.marker_for("Owner/Repo", 2),
+        )
+
+    def test_existing_mixed_case_marker_is_found(self):
+        store = pull_in.FixtureMirrorStore([{
+            "number": 7,
+            "title": "[Owner/Repo#2] new",
+            "body": "<!-- repo-universe:source=Owner/Repo#2 -->",
+            "state": "open",
+            "labels": [],
+            "comments": [],
+        }])
+        found = store.find_mirror(pull_in.source_key("owner/repo", 2))
+        self.assertIsNotNone(found)
+        self.assertEqual(found["number"], 7)
+
 if __name__ == "__main__":
     unittest.main()
