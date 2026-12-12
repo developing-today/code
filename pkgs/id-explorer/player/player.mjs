@@ -3,6 +3,7 @@
 import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers } from "./runtime.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
+import { renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { renderSurface } from "./renderer.mjs";
 
@@ -314,6 +315,7 @@ function paint(preserve = false) {
     preserveFormState:preserve,
   });
   surface.dataset.kind = kind;
+  if (id === "basalt-borough") renderBorough(surface,app.records());
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
   if (id === "sheets" && !preserve) {

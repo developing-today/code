@@ -45,12 +45,20 @@ function short(id) {
   return id.length > 22 ? id.slice(0,7) + "…" + id.slice(-9) : id;
 }
 
-async function request(room, before, post) {
+const validPost = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
+
+// Build share links from allowlisted fields. Never include local state,
+// destination settings or other query parameters from a containing app.
+export function conversationURL(room, id, forum = room === "forum") {
+  if (!validRoom.test(room) || !validPost.test(id)) throw new Error("Invalid conversation.");
+  return "/try/player/?" + new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
+}
+
+async function request(room, filters, post) {
   if (room !== defaultRoom(new URL(location.href), document.body.dataset.graphRoom, navigator.onLine)) {
     throw new Error("Public room disconnected.");
   }
-  const params = new URLSearchParams({room});
-  if (before != null) params.set("before", before);
+  const params = new URLSearchParams({room,...filters});
   const response = await fetch(post ? api : api+"?"+params, {
     ...(post ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(post)} : {}),
     cache:"no-store", redirect:"error", credentials:"same-origin", referrerPolicy:"no-referrer",
@@ -102,7 +110,15 @@ function mount(room) {
   const summary = element("summary", room === "connections" ? "Browse public collections" : "Public discussion · #" + room);
   const status = element("p", "", {role:"status"});
   const list = element("ol", null, {"aria-label":"Newest posts first"});
-  const refresh = button("Latest", () => load());
+  const forum = room === "forum" || (room !== "connections" && new URL(location.href).searchParams.get("app") === "phpbb");
+  const initial = new URL(location.href).searchParams.get("thread");
+  let thread = room !== "connections" && primary ? initial : null;
+  let topics = forum;
+  const refresh = button("Refresh", () => load());
+  const home = button(forum ? "Topics" : "All messages", () => changeView(null,forum));
+  const activity = button("All posts", () => changeView(null,false));
+  const heading = element("h3", null, {class:"context"});
+  const drafts = new Map();
   const older = button("Older posts", () => load(next));
   if (room !== "connections") {
     const links = element("nav",null,{class:"tools","aria-label":"Public rooms"});
@@ -119,31 +135,68 @@ function mount(room) {
     "aria-label":"Message to everyone in #"+room, placeholder:"Write a public message…"});
   const send = element("button","Post publicly",{type:"submit"});
   const reply = element("span");
-  const cancel = button("Cancel reply", () => setReply());
+  const cancel = button("Cancel reply", () => {
+    if (thread) changeView(null);
+    else setReply();
+  });
   composer.append(reply, cancel, title, input, send);
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
-  tools.append(refresh, login);
+  tools.append(home,activity,refresh,login);
   if (!summary.isConnected) panel.append(summary);
   panel.append(element("p",room === "connections" ? "Open a collection to review its ID before importing." : "Anyone can read these posts. Only messages you post here are shared."),
-    tools, composer, status, list, older);
+    tools, heading, composer, status, list, older);
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
 
-  function setReply(item) {
+  function describeView() {
+    home.hidden = !forum && thread === null;
+    activity.hidden = !forum;
+    home.setAttribute("aria-pressed",String(!thread && topics));
+    activity.setAttribute("aria-pressed",String(!thread && !topics));
+    heading.textContent = thread !== null ? "Conversation" : forum ? (topics ? "Topics" : "Latest activity") : "";
+    list.setAttribute("aria-label", thread !== null ? "Original post and direct replies" : topics ? "Newest topics first" : "Newest posts first");
+    older.textContent = thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
+  }
+  describeView();
+
+  // In-memory drafts belong to an exact reply target. Changing views must
+  // not silently turn a room message into a reply or vice versa.
+  function setReply(item, focus = true) {
+    if (replyTo !== item?.id) {
+      if (input.value || title.value) drafts.set(replyTo,{text:input.value,title:title.value,pending});
+      else drafts.delete(replyTo);
+      const draft = drafts.get(item?.id);
+      input.value = draft?.text ?? "";
+      title.value = draft?.title ?? "";
+      pending = draft?.pending;
+    }
     replyTo = item?.id;
     cancel.hidden = !item;
-    title.hidden = room !== "forum" || !!item;
-    input.placeholder = item ? "Write a public reply…" : room === "forum" ? "Start a public discussion…" : "Write a public message…";
-    send.textContent = item ? "Reply publicly" : room === "forum" ? "Post public topic" : "Post publicly";
+    title.hidden = !forum || !!item;
+    input.placeholder = item ? "Write a public reply…" : forum ? "Start a public discussion…" : "Write a public message…";
+    send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : "Post publicly";
     reply.textContent = item ? "Replying to " + short(item.actor) + " · " + item.id.slice(-9) : "";
-    if (item) input.focus();
+    if (item && focus) input.focus();
+  }
+
+  function changeView(target, showTopics = topics) {
+    if (busy) return;
+    thread = target;
+    topics = showTopics;
+    describeView();
+    setReply(null,false);
+    list.replaceChildren();
+    next = null;
+    older.hidden = composer.hidden = true;
+    load();
+    heading.scrollIntoView({block:"nearest"});
   }
   setReply();
 
   function message(item, text) {
     const section = element("div");
     const split = text.indexOf("\n\n");
-    if (room === "forum" && !item.replyTo && split > 0 && split <= 120 && !text.slice(0,split).includes("\n")) {
+    if (forum && !item.replyTo && split > 0 && split <= 120 && !text.slice(0,split).includes("\n")) {
       section.append(element("h3",text.slice(0,split),{dir:"auto"}));
       text = text.slice(split+2);
     }
@@ -152,7 +205,7 @@ function mount(room) {
   }
 
   function card(item) {
-    const row = element("li",null,{id:item.id});
+    const row = element("li",null,{id:item.id,"data-seq":item.seq});
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
     stamp.append(element("strong", item.actor === viewer ? "You" : short(item.actor), {title:item.actor}),
@@ -165,7 +218,7 @@ function mount(room) {
           target.tabIndex = -1;
           target.focus();
           target.scrollIntoView({block:"nearest"});
-        } else status.textContent = "Load older posts to find the original message.";
+        } else changeView(item.replyTo);
       });
       parent.title = "Go to original message";
       stamp.append(parent);
@@ -187,38 +240,88 @@ function mount(room) {
       if (!pack) link.download = "";
       row.append(link);
     } else row.append(element("p",item.object.relation + " → " + short(item.object.to)));
-    if (viewer && room !== "connections") row.append(button("Reply", () => setReply(item)));
+    if (room !== "connections") {
+      const actions = element("div",null,{class:"tools actions"});
+      if (viewer) actions.append(button("Reply", () => setReply(item)));
+      if (thread !== item.id && (forum || item.hasReplies)) {
+        actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
+      }
+      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum),target:"_blank",rel:"noopener noreferrer"}));
+      row.append(actions);
+    }
     return row;
   }
 
   function lock(value) {
     busy = value;
-    refresh.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
+    refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
     for (const button of list.querySelectorAll("button")) button.disabled = value;
   }
 
-  async function load(before, publish = false) {
+  let poll;
+  async function load(before, publish = false, incremental = false) {
     if (busy) return;
-    lock(true);
+    const cursor = incremental && list.firstElementChild?.dataset.seq;
+    if (incremental && poll) return;
+    // Polls may never consume a tap on Send or replace a newer response.
+    const ticket = cursor ? Symbol() : null;
+    poll = ticket;
+    if (!cursor) lock(true);
     let posted = false;
     try {
+      if (thread !== null && !validPost.test(thread)) throw new Error("Invalid post link. Return to the room to browse.");
       if (publish) {
-        pending = postDraft(room, postText(room,title.value,input.value,replyTo), replyTo, pending);
+        const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
+        pending = postDraft(room, text, replyTo, pending);
         status.textContent = "Publishing…";
         await request(room, null, pending);
         pending = undefined;
-        input.value = "";
-        if (!replyTo) title.value = "";
-        setReply();
+        drafts.delete(replyTo);
+        input.value = title.value = "";
+        if (replyTo && (thread || forum)) {
+          thread = replyTo;
+          list.replaceChildren();
+        } else if (!replyTo && thread) {
+          thread = null;
+          list.replaceChildren();
+        }
+        describeView();
+        setReply(null,false);
         posted = true;
       }
-      status.textContent = "Reading posts…";
-      const page = await request(room, before);
+      if (!cursor) status.textContent = "Reading posts…";
+      const filters = thread ? {thread} : topics ? {topics:1} : {};
+      if (before != null) filters.before = before;
+      if (cursor) filters.after = cursor;
+      const page = await request(room, filters);
+      if (cursor && (ticket !== poll || document.hidden || !panel.open || replyTo || pending || input.value || root.activeElement || list.scrollTop !== 0)) return;
       viewer = page.viewer;
       login.hidden = !!viewer;
       composer.hidden = !viewer || room === "connections";
       const rows = page.items.map(card);
+      if (cursor) {
+        if (!rows.length) return;
+        // Include no gaps if more than a page arrived while away. The
+        // existing timeline is still intact until the reader refreshes.
+        if (page.next != null) {
+          status.textContent = "New messages available. Refresh to see the latest.";
+          return;
+        }
+        list.prepend(...rows.reverse());
+        while (list.childElementCount > 25) {
+          list.lastElementChild.remove();
+          next = Number(list.lastElementChild.dataset.seq);
+        }
+        older.hidden = next == null;
+        list.scrollTop = 0;
+        status.textContent = "";
+        return;
+      }
       if (before == null) {
+        if (page.parent) {
+          rows.unshift(card(page.parent));
+          if (!replyTo) setReply(page.parent,false);
+        }
         list.replaceChildren(...rows);
         list.scrollTop = 0;
       } else list.append(...rows);
@@ -227,9 +330,11 @@ function mount(room) {
       older.hidden = next == null;
       status.textContent = posted ? "Posted publicly." : list.children.length ? "" : "No posts yet.";
     } catch (error) {
+      if (cursor && ticket !== poll) return;
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;
     } finally {
-      lock(false);
+      if (!cursor) lock(false);
+      else if (ticket === poll) poll = null;
     }
   }
   composer.onsubmit = event => {
@@ -249,9 +354,9 @@ function mount(room) {
   });
   // Only follow an active chat at the latest page. Never interrupt composition,
   // a selected reply, retries or someone reading the history.
-  if (room === "chat") setInterval(() => {
-    if (panel.open && !document.hidden && navigator.onLine && !root.activeElement &&
-        !browsingHistory && !replyTo && !pending && !input.value && list.scrollTop === 0) load();
+  if (!forum && (room === "chat" || primary)) setInterval(() => {
+    if (thread === null && panel.open && !document.hidden && navigator.onLine && !root.activeElement &&
+        !browsingHistory && !replyTo && !pending && !input.value && list.scrollTop === 0) load(null,false,true);
   }, 30000);
 }
 

@@ -30,6 +30,16 @@
     "surface": "text"
   },
   {
+    "id": "basalt-borough",
+    "title": "Basalt Borough",
+    "version": "0.1.0",
+    "description": "A browser preview of a three-level settlement. Queue stair projects, spend two basalt blocks and reach the deep chamber.",
+    "service": false,
+    "permissions": [],
+    "platforms": ["Web", "roc-web-wasm"],
+    "surface": "text"
+  },
+  {
     "id": "battleship",
     "title": "Battleship",
     "version": "0.1.0",

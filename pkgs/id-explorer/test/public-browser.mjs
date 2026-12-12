@@ -171,15 +171,39 @@ async function exercise(page, mf) {
         await panel.getByText("Weekend project").waitFor();
       }
       assert.equal(await panel.locator("li p").textContent(),body);
+      const parentId = await panel.locator("li").getAttribute("id");
+      const permalink = await panel.getByText("Post link").getAttribute("href");
+      assert.equal(new URL(permalink,origin).searchParams.get("thread"),parentId);
+      await panel.locator("textarea").fill("Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
+      assert.equal(await panel.locator("textarea").inputValue(),"");
+      await panel.locator("textarea").fill("Unfinished reply");
+      await panel.getByText("Cancel reply").click();
+      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+      await panel.getByText("Reply",{exact:true}).click();
+      assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
       assert.equal(await panel.locator("input").isVisible(),false);
       await panel.locator("textarea").fill("See you there");
       await panel.getByText("Reply publicly").click();
       await panel.locator("li p").filter({hasText:"See you there"}).waitFor();
       assert.equal(publicPosts.at(-1).room,room);
-      assert.equal(publicPosts.at(-1).replyTo,await panel.locator("li").nth(1).getAttribute("id"));
+      assert.equal(publicPosts.at(-1).replyTo,parentId);
+      if (room==="forum") {
+        await panel.getByRole("button",{name:"Topics",exact:true}).click();
+        await panel.getByText("View replies").waitFor();
+        assert.equal(await panel.locator("li").count(),1);
+        assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
+        await panel.getByText("All posts").click();
+        await panel.getByText("See you there").waitFor();
+        assert.equal(await panel.locator("li").count(),2);
+      }
+      // Oracle: a clean tab opening the link needs no previously loaded pages.
+      await page.goto(origin+permalink);
+      await panel.getByText("See you there").waitFor();
+      assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
+      assert.equal(await panel.locator("li").count(),2);
       await panel.getByTitle("Go to original message").click();
-      assert.ok(await panel.locator("li").nth(1).evaluate(el=>el.matches(":focus")));
+      assert.ok(await panel.locator("li").first().evaluate(el=>el.matches(":focus")));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
       await page.goto(social+id+"&dns=target.example");
       await page.locator("body[data-state=ready]").waitFor();
