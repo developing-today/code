@@ -80,6 +80,8 @@ mod documents;
 /// Producer-side Android gesture translation (#1831 slice S3a), used by
 /// the Android shell bridge through [`AndroidGestures`] (slice S3d).
 mod gesture;
+/// Local graph viewport zoom gestures; never part of the remote input protocol.
+pub mod graph_zoom;
 /// Bounded hex encoding (split from this module, #12671).
 mod hex;
 /// Module upload and install sessions (split from this module, #16255).
@@ -89,7 +91,11 @@ mod session_core;
 
 /// Read-only carrier join wrapper (split from this module, #19013).
 mod read_only;
+mod session_sends;
+use session_sends::*;
 mod signing;
+/// Transient sensor input contracts shared by browser and native adapters.
+mod tilt;
 /// View state and view sending (split from this module, #8594).
 mod view;
 pub use gesture::{AndroidGestureOutput, AndroidGestures, TouchInput};
@@ -99,6 +105,7 @@ pub(crate) use install::{
     install_module_session_joined,
 };
 pub(crate) use read_only::ReadOnlyIo;
+pub use tilt::{AngularRateSample, AngularRateSampleError};
 
 use audit::{admin_frame_name, audit_admin_frame};
 pub(crate) use session_core::run_world_session;
@@ -1647,8 +1654,29 @@ async fn handle_client_frame<I: SessionIo>(
             presentation_token,
             action,
             values,
+            attempt_id,
+            revision,
             ..
         } => {
+            if attempt_id.is_some() != revision.is_some() {
+                return send_json(
+                    service.frame_meter(),
+                    io,
+                    &ServerFrame::FormResultStatus {
+                        form_id: &form_id,
+                        ok: false,
+                        attempt_id: attempt_id.as_deref(),
+                        revision,
+                        presentation_token: None,
+                        error: Some("bad_args"),
+                        reason: Some("invalid_submission_attempt"),
+                    },
+                )
+                .await;
+            }
+            let attempt = attempt_id
+                .zip(revision)
+                .map(|(id, revision)| crate::world::FormSubmissionAttempt { id, revision });
             let result = id_core::world_presentation::FormResult {
                 form_id: form_id.clone(),
                 presentation_token,
@@ -1656,11 +1684,12 @@ async fn handle_client_frame<I: SessionIo>(
                 values,
             };
             match world
-                .submit_form_result_for_session(
+                .submit_form_result_for_session_with_attempt(
                     token.clone(),
                     session_id,
                     caller_account.map(str::to_owned),
                     result,
+                    attempt.clone(),
                 )
                 .await
             {
@@ -1671,6 +1700,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: true,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: None,
                             reason: None,
@@ -1685,6 +1716,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: Some(&presentation_token),
                             error: Some("bad_args"),
                             reason: Some("field_invalid"),
@@ -1699,6 +1732,8 @@ async fn handle_client_frame<I: SessionIo>(
                         &ServerFrame::FormResultStatus {
                             form_id: &form_id,
                             ok: false,
+                            attempt_id: attempt.as_ref().map(|attempt| attempt.id.as_str()),
+                            revision: attempt.as_ref().map(|attempt| attempt.revision),
                             presentation_token: None,
                             error: Some(error),
                             reason: Some(reason),
@@ -2433,145 +2468,4 @@ async fn handle_client_frame<I: SessionIo>(
         .await;
     }
     send_error(service.frame_meter(), io, "world event rejected").await
-}
-
-/// Serialize and send one server frame, metering its bytes into the
-/// world's host metrics (F11.7 frame bytes).
-async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl Serialize) -> bool {
-    match serde_json::to_string(frame) {
-        Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => {
-            let bytes = encoded.len() as u64;
-            let session_queue = io.outbound_metrics();
-            let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
-            let world_queue = meter.outbound_metrics();
-            let world_ticket = world_queue.enqueue(bytes);
-            let sent = io.send(encoded).await;
-            if sent {
-                meter.add_frame_bytes(bytes);
-                world_queue.deliver(world_ticket);
-                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                    metrics.deliver(ticket);
-                }
-            } else {
-                world_queue.refuse(world_ticket);
-                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                    metrics.refuse(ticket);
-                }
-            }
-            sent
-        }
-        _ => false,
-    }
-}
-
-/// Send one already-encoded binary frame, metered like [`send_json`].
-async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<u8>) -> bool {
-    if frame.len() > MAX_FRAME_BYTES {
-        return false;
-    }
-    let bytes = frame.len() as u64;
-    let session_queue = io.outbound_metrics();
-    let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
-    let world_queue = meter.outbound_metrics();
-    let world_ticket = world_queue.enqueue(bytes);
-    let sent = io.send_bytes(frame).await;
-    if sent {
-        meter.add_frame_bytes(bytes);
-        world_queue.deliver(world_ticket);
-        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-            metrics.deliver(ticket);
-        }
-    } else {
-        world_queue.refuse(world_ticket);
-        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-            metrics.refuse(ticket);
-        }
-    }
-    sent
-}
-
-/// Answer a chat the participant's abuse bucket refused (#20616) with
-/// code `rate_limited`, the refusal's reason and retry delay in the
-/// message, and `retryable` set when the refusal offers a retry.
-async fn send_chat_refusal<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    error: &anyhow::Error,
-) -> bool {
-    let retryable = error
-        .downcast_ref::<crate::abuse::RefusalError>()
-        .map(|refusal| refusal.0.retry_after_ms.is_some());
-    let message = format!("chat {error}");
-    send_json(
-        meter,
-        io,
-        &ServerFrame::Error {
-            message: &message,
-            code: Some("rate_limited"),
-            retryable,
-        },
-    )
-    .await
-}
-
-async fn send_error<I: SessionIo>(meter: &WorldMetrics, io: &mut I, message: &str) -> bool {
-    send_error_with_code(meter, io, None, message).await
-}
-
-/// An error frame carrying a stable denial `code` (design #835 §5).
-/// Existing errors pass `None`, so their serialized shape is unchanged.
-async fn send_error_with_code<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    code: Option<&str>,
-    message: &str,
-) -> bool {
-    send_json(
-        meter,
-        io,
-        &ServerFrame::Error {
-            message,
-            code,
-            retryable: None,
-        },
-    )
-    .await
-}
-
-async fn send_delegation<I: SessionIo>(
-    meter: &WorldMetrics,
-    io: &mut I,
-    result: anyhow::Result<(Participant, JoinCapability)>,
-) -> bool {
-    match result {
-        Ok((participant, capability)) => {
-            let delegated = InviteResponse {
-                capability: capability.expose().to_owned(),
-                participant_id: participant.id,
-                display_name: participant.display_name,
-            };
-            send_json(meter, io, &ServerFrame::Invite(&delegated)).await
-        }
-        Err(_) => send_error(meter, io, "delegation denied").await,
-    }
-}
-
-pub(crate) fn enqueue_all(
-    queue: &mut crate::envelope_outbox::Outbox,
-    outbound: Vec<crate::directory_view::Outbound>,
-) -> anyhow::Result<Vec<String>> {
-    queue.enqueue_many(
-        outbound
-            .into_iter()
-            .map(|crate::directory_view::Outbound { target, payload }| (target, payload))
-            .collect(),
-    )
-}
-
-pub(crate) fn withdraw_all(queue: &mut crate::envelope_outbox::Outbox, keys: &[String]) {
-    for key in keys {
-        if let Err(withdrawn) = queue.withdraw(key) {
-            tracing::error!("{key} stays queued though its change was refused: {withdrawn:#}");
-        }
-    }
 }

@@ -11,9 +11,21 @@ fn pack_sorts_entries_by_name_and_verifies() {
         "bundle-order-1",
         "alice",
         vec![
-            (String::from("z/last.txt"), String::from("text/plain"), b"z".to_vec()),
-            (String::from("a/first.txt"), String::from("text/plain"), b"a".to_vec()),
-            (String::from("m/mid.bin"), String::from("application/octet-stream"), vec![1, 2]),
+            (
+                String::from("z/last.txt"),
+                String::from("text/plain"),
+                b"z".to_vec(),
+            ),
+            (
+                String::from("a/first.txt"),
+                String::from("text/plain"),
+                b"a".to_vec(),
+            ),
+            (
+                String::from("m/mid.bin"),
+                String::from("application/octet-stream"),
+                vec![1, 2],
+            ),
         ],
     )
     .expect("pack valid entries");

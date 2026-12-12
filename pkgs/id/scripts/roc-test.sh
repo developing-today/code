@@ -17,7 +17,15 @@ if [[ $# -ne 0 ]]; then
   exit 1
 fi
 
-cd "$(dirname "$0")/.."
+# Resolve symlinks before anchoring (#23921): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would run/certify the wrong tree.
+script_path="$(readlink -f "$0")" || script_path=""
+if [[ -z $script_path ]]; then
+  echo "error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+  exit 1
+fi
+cd "$(dirname "$script_path")/.."
 
 if ! command -v roc >/dev/null 2>&1; then
   echo "roc-test: the pinned Roc compiler (nix/roc.nix) is not on PATH." >&2
@@ -25,10 +33,12 @@ if ! command -v roc >/dev/null 2>&1; then
   exit 1
 fi
 echo "roc-test: $(roc version)"
-for module in RocJson Screen Key Term RocCap; do
+for module in RocJson Screen Key Term RocCap Viewer; do
   echo "=== roc test examples/roc-world/${module}.roc ==="
   roc test "examples/roc-world/${module}.roc"
 done
+echo "=== viewer identity: exported package consumer and model-based identity matrix (#21985) ==="
+roc test examples/roc-world/viewer-tests/package.roc
 echo "=== key-parity: kitty-disambiguate-v1 corpus vs the actual Roc decoder (#787 Slice D) ==="
 bash scripts/key-parity-test.sh
 echo "=== term-parity: paint-primary fixtures vs the actual Roc Term contract (#14861 slice 2) ==="
@@ -37,10 +47,12 @@ echo "=== roc-cap-demo: capability-dependent library + app, both negative tests 
 bash examples/roc-cap-demo/roc-cap-demo-test.sh
 echo "=== id-currency-quote: synthetic captured-rate importing fixture (#19948) ==="
 roc test packages/id-currency-quote/tests/package.roc
+echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
+roc test packages/id-journal/tests/package.roc
 echo "=== roc-import-policy: #5994 section 4 fixture matrix for the import gate (#10027) ==="
 if command -v cargo >/dev/null 2>&1; then
   bash examples/roc-import-policy/roc-import-policy-test.sh
 else
   echo "roc-test: cargo not on PATH - the roc-import-policy fixtures run in the cargo test suite (cargo test -p id-caps --test roc_import_policy); not skipped silently."
 fi
-echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap; roc-cap-demo positive + negative tests; id-currency-quote captured-rate importer)"
+echo "✓ Roc library expectations passed (RocJson, Screen, Key, Term, RocCap, Viewer; viewer package consumer; roc-cap-demo positive + negative tests; id-currency-quote captured-rate importer)"

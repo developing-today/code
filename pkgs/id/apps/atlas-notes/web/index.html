@@ -14,6 +14,20 @@
       <option value="reader-a">Reader A</option>
       <option value="reader-b">Reader B</option>
     </select>
+    <section id="author" hidden>
+      <h2>Local notebook</h2>
+      <p>Anyone with access to this service can select either demo account. Use non-sensitive notes.</p>
+      <form id="editor">
+        <label for="source">Note to write</label>
+        <select id="source">
+          <option value="note-a">Note A · can be granted to Reader B</option>
+          <option value="note-b">Note B · Reader A only</option>
+        </select>
+        <label for="draft">New revision (up to 1,024 UTF-8 bytes)</label>
+        <textarea id="draft" required maxlength="1024"></textarea>
+        <button>Publish revision</button>
+      </form>
+    </section>
     <button id="publish" type="button">Create Reader A sample notes</button>
     <button id="grant" type="button">Grant note-a@r2 to Reader B</button>
     <button id="revoke" type="button">Revoke Reader B grant</button>
@@ -32,8 +46,26 @@
       <p id="identity"></p>
       <p id="provenance"></p>
       <pre id="text"></pre>
+      <form id="cite">
+        <h3>Quote a passage</h3>
+        <label>Exact quotation <textarea name="exact" required></textarea></label>
+        <label>Immediately before (optional) <textarea name="prefix"></textarea></label>
+        <label>Immediately after (optional) <textarea name="suffix"></textarea></label>
+        <button>Create citation</button>
+      </form>
     </section>
-    <noscript>Enable JavaScript to search this host, or use the Atlas Notes text host.</noscript>
+    <section aria-labelledby="citation-title">
+      <h2 id="citation-title">Reopen a quotation</h2>
+      <p>Copies contain the quoted text and context. Readers need their own permission to reopen it.</p>
+      <form id="resolve">
+        <label>Citation JSON <textarea id="citation" required rows="4"></textarea></label>
+        <button type="button" id="copy">Copy citation</button>
+        <button>Open passage</button>
+      </form>
+      <p id="passage-info" tabindex="-1"></p>
+      <pre id="passage"></pre>
+    </section>
+    <p><a href="/atlas-notes/basic">Search using basic HTML</a></p>
   </main>
 </body>
 </html>

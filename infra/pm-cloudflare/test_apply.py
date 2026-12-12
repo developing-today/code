@@ -35,7 +35,29 @@ BASE_ENV = {
     "PMCF_GITHUB_TOKEN": "github-value",
     "PMCF_QUEUE_TOKEN": "queue-value",
     "PMCF_BRIDGE_TOKEN": "bridge-value",
+    "PMCF_GITHUB_APP_ID": "",
+    "PMCF_GITHUB_APP_PRIVATE_KEY": "",
+    "PMCF_GITHUB_APP_INSTALLATION_ID": "",
 }
+APP_ENV = {
+    "PMCF_GITHUB_APP_ID": "123",
+    "PMCF_GITHUB_APP_PRIVATE_KEY": "-----BEGIN PRIVATE KEY-----\napp-key\n-----END PRIVATE KEY-----",
+    "PMCF_GITHUB_APP_INSTALLATION_ID": "456",
+}
+APP_SECRETS = {
+    "GITHUB_APP_ID": "123",
+    "GITHUB_APP_PRIVATE_KEY": APP_ENV["PMCF_GITHUB_APP_PRIVATE_KEY"],
+    "GITHUB_APP_INSTALLATION_ID": "456",
+}
+APP_FIELDS = {
+    "github_app_id_env": "PMCF_GITHUB_APP_ID",
+    "github_app_private_key_env": "PMCF_GITHUB_APP_PRIVATE_KEY",
+    "github_app_installation_id_env": "PMCF_GITHUB_APP_INSTALLATION_ID",
+}
+
+
+def app_state():
+    return write_state({("worker", key): value for key, value in APP_FIELDS.items()})
 
 
 def run(account, *args, env=None, state=None):
@@ -268,6 +290,107 @@ class Apply(unittest.TestCase):
         with self.assertRaises(SystemExit):
             run(account, "--apply", env={"PMCF_BROKER_ACCESS_ID": "broker-id-value"})
         self.assertEqual(account.order, [])
+
+    # Oracle: the independent fake Cloudflare account's stored secrets and
+    # request count, compared with the all-or-none GitHub App contract.
+    def test_github_app_triplet_uploads_and_is_idempotent(self):
+        account = Account()
+        path = app_state()
+        run(account, "--check", env=APP_ENV, state=path)
+        self.assertEqual(account.worker_secrets, {})
+        run(account, "--apply", env=APP_ENV, state=path)
+        for name, value in APP_SECRETS.items():
+            self.assertEqual(account.worker_secrets[name], value)
+        account.order = []
+        run(account, "--apply", env=APP_ENV, state=path)
+        self.assertEqual(account.order, [])
+        self.assertEqual(account.changes, [])
+        # Missing riders are repaired even when core secrets already exist.
+        del account.worker_secrets["GITHUB_APP_PRIVATE_KEY"]
+        run(account, "--apply", env=APP_ENV, state=path)
+        self.assertEqual(
+            account.worker_secrets["GITHUB_APP_PRIVATE_KEY"],
+            APP_SECRETS["GITHUB_APP_PRIVATE_KEY"],
+        )
+
+    def test_every_partial_github_app_triplet_refuses_before_any_cloudflare_call(self):
+        for mask in range(1, 7):
+            for mode in ("--check", "--apply"):
+                with self.subTest(mask=mask, mode=mode):
+                    account = Account()
+                    partial = {
+                        name: value
+                        for i, (name, value) in enumerate(APP_ENV.items())
+                        if mask & (1 << i)
+                    }
+                    with self.assertRaisesRegex(SystemExit, "GitHub App"):
+                        run(account, mode, env=partial, state=app_state())
+                    self.assertEqual(getattr(account, "asked", 0), 0)
+
+    def test_absent_github_app_triplet_preserves_existing_secrets(self):
+        for existing in ({}, APP_SECRETS):
+            with self.subTest(existing=bool(existing)):
+                account = Account()
+                account.worker_secrets.update(existing)
+                run(account, "--apply", state=app_state())
+                actual = {
+                    key: value
+                    for key, value in account.worker_secrets.items()
+                    if key.startswith("GITHUB_APP_")
+                }
+                self.assertEqual(actual, existing)
+
+    def test_direct_off_removes_app_secrets_without_requiring_the_triplet(self):
+        account = Account()
+        account.worker_secrets.update(APP_SECRETS)
+        account.worker_secrets["UNMANAGED"] = "keep"
+        path = app_state()
+        state = json.loads(path.read_text())
+        state["worker"]["direct"] = "off"
+        path.write_text(json.dumps(state))
+        run(account, "--check", state=path, env={"PMCF_GITHUB_APP_ID": "123"})
+        self.assertTrue(set(APP_SECRETS) <= account.worker_secrets.keys())
+        run(account, "--apply", state=path, env={"PMCF_GITHUB_APP_ID": "123"})
+        self.assertEqual(account.worker_secrets, {"UNMANAGED": "keep"})
+
+    def test_refresh_rotates_present_app_triplet_and_preserves_absent_triplet(self):
+        account = Account()
+        account.worker_secrets.update({key: "old" for key in APP_SECRETS})
+        run(account, "--apply", "--refresh-tokens", state=app_state(), env=APP_ENV)
+        for name, value in APP_SECRETS.items():
+            self.assertEqual(account.worker_secrets[name], value)
+        account.order = []
+        run(account, "--apply", "--refresh-tokens", state=app_state())
+        for name, value in APP_SECRETS.items():
+            self.assertEqual(account.worker_secrets[name], value)
+        self.assertEqual(len(account.order), 4)  # core tokens, opt-in, bridge only
+
+    def test_app_state_schema_all_names_or_none_and_strict_strings(self):
+        checked_in = applier.read_state(HERE / "state.json")
+        for key, value in APP_FIELDS.items():
+            self.assertEqual(checked_in["worker"][key], value)
+        for mask in range(8):
+            with self.subTest(mask=mask):
+                state = copy.deepcopy(checked_in)
+                for i, key in enumerate(APP_FIELDS):
+                    state["worker"].pop(key, None)
+                    if mask & (1 << i):
+                        state["worker"][key] = APP_FIELDS[key]
+                path = write_state({("worker",): state["worker"]})
+                if mask in (0, 7):
+                    applier.read_state(path)
+                else:
+                    with self.assertRaises(SystemExit):
+                        applier.read_state(path)
+        for key in APP_FIELDS:
+            for invalid in ("", None, False, 123, [], {}):
+                with self.subTest(key=key, invalid=invalid):
+                    path = app_state()
+                    state = json.loads(path.read_text())
+                    state["worker"][key] = invalid
+                    path.write_text(json.dumps(state))
+                    with self.assertRaises(SystemExit):
+                        applier.read_state(path)
 
     def test_the_bridge_token_rides_along_when_the_state_holds_it(self):
         account = Account()

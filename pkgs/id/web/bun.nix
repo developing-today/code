@@ -877,10 +877,6 @@
     url = "https://registry.npmjs.org/prosemirror-transform/-/prosemirror-transform-1.12.2.tgz";
     hash = "sha512-PE/aY0HEY4zczvmqrilgkUK/WautF0chvMqkmM/iN5/aPHvwrCWaQZjS6CIZp+K84YrvPFqrL+YArrfJX8xX7g==";
   };
-  "prosemirror-view@1.44.1" = fetchurl {
-    url = "https://registry.npmjs.org/prosemirror-view/-/prosemirror-view-1.44.1.tgz";
-    hash = "sha512-Nbt8y1j4RI1PR/iuarAWTQ9ja/jgy9QaxEUdRdAcitfMxV8I/f15/0IO4b2jwbSN/p10tiaNfvmSjHVn641s3A==";
-  };
   "prosemirror-view@1.44.2" = fetchurl {
     url = "https://registry.npmjs.org/prosemirror-view/-/prosemirror-view-1.44.2.tgz";
     hash = "sha512-/B9Yi/DNOcJG88PA0h1tw+xf5GFjzdpEUcmufhjLeVMP5fgnGYDH4Kn3kAMbnOuSSNV5kiGZACPO8f+X2xX2RA==";

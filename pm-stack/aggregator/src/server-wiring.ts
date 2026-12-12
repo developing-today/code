@@ -61,6 +61,11 @@ import { createDashboardResponseDeadline } from "./assembly-deadline.ts";
 import { dispatchStateFor, fetchRfaState, RFA_NOT_PICKED_UP } from "./sources/ready-for-agent.ts";
 import { TodayCache, TODAY_CACHE_TTL_MS } from "./today-cache.ts";
 import { ItemHistoryStore } from "./item-history.ts";
+import {
+  captureWeeklyItemHistory,
+  weeklyItemHistoryCutoff,
+  type ItemHistoryWriterStore,
+} from "./item-history-writer.ts";
 import { SloJournal } from "./slo-journal.ts";
 import { fireOpenCodeWorkingHook } from "./health-hook-fire.ts";
 import { defaultReportRecordsFile } from "./report-records.ts";
@@ -179,14 +184,44 @@ export async function readyAgentDispatchStates(items: Map<RefKey, GhItem>) {
 
 /** #1220: the coverage snapshot behind the /projects panel — computed
  * from the feed's items + the Project pool, rotated weekly by
- * nextCoverageSnapshot, persisted only when it actually changes. */
+ * nextCoverageSnapshot, persisted only when it actually changes.
+ *
+ * #23272: the same call is the weekly item-history writer's clock.
+ * When the rotation establishes a new anchor, the pool this request
+ * already fetched is captured into the item-history store at the
+ * cutoff the rotation closes (see item-history-writer.ts). No second
+ * collector and no new schedule: the capture rides this lifecycle.
+ * A failed capture defers the rotation (the stored snapshot is
+ * returned unpersisted) so the next request retries the SAME cutoff,
+ * and the failure is logged — a failed week is never claimed as
+ * captured. The panel itself is never broken by a writer failure.
+ * `deps` exists for tests; production callers omit it. */
 export async function coverageSnapshot(
   census: RepoCensus[] | null,
   pool: ProjectPoolItem[],
   poolAvailable: boolean,
+  deps: {
+    coverageStore?: Pick<CoverageSnapshotStore, "read" | "write">;
+    itemHistoryStore?: ItemHistoryWriterStore;
+  } = {},
 ): Promise<CoverageSnapshotFile> {
-  const stored = await coverageStore.read();
+  const cStore = deps.coverageStore ?? coverageStore;
+  const hStore = deps.itemHistoryStore ?? itemHistoryStore;
+  const stored = await cStore.read();
   const next = nextCoverageSnapshot(stored, computeCoverage(census, poolAvailable ? pool : null));
+  const cutoffAt = weeklyItemHistoryCutoff(stored, next);
+  if (cutoffAt) {
+    const result = await captureWeeklyItemHistory(hStore, {
+      pool: poolAvailable ? pool : [],
+      poolAvailable,
+      cutoffAt,
+      fetchedAt: new Date().toISOString(),
+    });
+    if (result.error) {
+      console.error(`[item-history-writer] weekly capture failed for cutoff ${cutoffAt}: ${result.error}`);
+      return stored ?? next;
+    }
+  }
   const strip = (s: CoverageSnapshotFile | null): string =>
     s
       ? JSON.stringify({
@@ -197,7 +232,7 @@ export async function coverageSnapshot(
         })
       : "";
   if (strip(next) !== strip(stored)) {
-    await coverageStore.write(next).catch(() => {});
+    await cStore.write(next).catch(() => {});
   }
   return next;
 }

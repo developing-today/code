@@ -1,5 +1,19 @@
 # id-hosted-worker — hosted data-plane scaffold (#5199)
 
+World identity bridge (#21827): [`src/worker.ts`](src/worker.ts) routes
+`GET /ws/world`, `POST|DELETE /id/session/{id}`, and
+`GET /id/session/{id}/stream` only after bearer authentication and active
+central binding/account checks. It strips caller-supplied identity/context
+headers and jurisdiction/binding query overrides, then forwards a 30-second
+signed caller context through the optional `WORLD_SESSION_SERVICE` binding.
+Missing service or context configuration fails closed. The local-only
+`wrangler.toml` does not provision a production service binding or secret.
+
+The Rust session adapter must verify `x-id-world-caller-context` before
+populating the shared caller-jurisdiction guard. This package change provides
+the authenticated Worker side only; it does not enable a world session or
+complete #21827. See the [boundary and verification contract](../../../doc/2026-12-11T12-43-00Z_component_world_caller_context/2026-12-11T12-43-00Z_component_world_caller_context.md).
+
 First local-only vertical slice of the hosted data plane (slice 3 of
 #2852, child of #3811, grounded in #2258 §5 and the #2046 ruling):
 
@@ -164,6 +178,40 @@ wired yet: snapshot/delta export and replay-in (the rehome slice),
 signing of the manifest (the #5681 manifest authority), and row
 meters (`meters.rows_read`/`rows_written` are reported as null).
 Tests: `test/storage-contract.test.ts`.
+
+### Check attachment availability before a move
+
+A trusted operator can call `attachmentPage` from
+[`src/attachment-availability.ts`](src/attachment-availability.ts) against
+one already resolved tenant or public database with the
+[`content_reference` schema](references/migrations/0001_reference_record.sql).
+Use the same partition as the object plane. Never take a database handle,
+partition or bucket name from a browser. The central directory and legacy
+blob index use different schemas and cannot be used here.
+
+```ts
+const source = { backend: "d1" as const, db: env.TENANT_DB, partition };
+// For an existing Turso store use { backend: "turso" as const, db: libsqlClient, partition }.
+const page = await attachmentPage(source, objectPlane, { limit: 12 });
+if (page.ok) {
+  const { counts, next } = page.value;
+  // Pass { after: next } with the same source and partition to continue if next is non-null.
+}
+```
+
+Each call issues one parameterized read for distinct live content IDs,
+then at most 20 object metadata lookups (each can consult replicas).
+A missing object and a failed metadata lookup are reported separately.
+A database outage returns a typed refusal, never an empty page.
+The report is advisory and can change during paging. It grants no
+access, makes no repairs, and cannot prove integrity or justify
+deletion. Use the existing verified read for bytes. Keep content IDs
+and cursors inside the operator boundary. There is no HTTP route,
+new database, scheduled scan, or change to D1 provisioning defaults.
+
+The R2 adapter uses the Workers [list API](https://developers.cloudflare.com/r2/api/workers/workers-api-reference/)
+for staging cleanup, passing the same partition prefix on every page
+and continuing on `truncated` even when a page is short.
 
 ## Tenancy control plane (component E, #9083)
 

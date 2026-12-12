@@ -47,9 +47,27 @@ divergent step its own expected observation. The suite checks the adapter
 descriptor against that report, compares the two complete traces and separately
 forces a transaction abort. Writes across stores and the operation-ID record
 must roll back together. Retrying the same ID with valid values then commits.
+Two independent connections also submit the same immutable batch concurrently;
+both complete with matching state across namespaces. Replaying that ID after a
+later operation must leave the later values intact. This probes connection
+concurrency, not separate-tab scheduling or browser-process restart.
 
 The measured persistence scope is a database close/reopen and a version upgrade
 in Chromium. The origin may lose its storage through eviction or explicit
 clearing. The suite reports the permission returned by the browser. It supplies
 no guarantee of power-loss durability or protection against quota pressure.
 Firefox, WebKit and a user-facing store selection require their own evidence.
+
+### Gecko and WebKit shared-vector checks
+
+Install the locked dependencies from id/e2e and its Playwright Firefox and
+WebKit builds. Then, from pkgs/id/browser, run:
+
+    ID_INDEXEDDB_ENGINE=cross-engine node --test test/indexeddb_conformance.test.ts
+
+Use firefox or webkit instead of cross-engine for one engine. These checks
+run the same IndexedDB vectors twice and compare both traces, the final scans
+and the capability report with the shared fixture and reference model. They
+print the browser versions and vector counts. This is not a Safari product
+certification or evidence for Chromium's additional lifecycle, quota and
+production draft probes.

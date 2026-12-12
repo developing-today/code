@@ -450,5 +450,343 @@ class PullInCycleTests(unittest.TestCase):
         )
 
 
+class BoundaryTests23950(unittest.TestCase):
+    """#23950: --now validation, unreadable/corrupt inputs, vacuous
+    inventory on the write side (twin of check_issues #23925)."""
+
+    def _argv(self, td, inventory_text=INVENTORY, now=NOW1):
+        import json as _json
+
+        td = Path(td)
+        inventory = td / "inv.yaml"
+        inventory.write_text(inventory_text)
+        fixture_path = td / "fixture.json"
+        fixture_path.write_text(
+            _json.dumps({"dezren39/hatch-personal": [], "someone/upstream": []})
+        )
+        mirrors_path = td / "mirrors.json"
+        mirrors_path.write_text("[]")
+        return [
+            "--inventory",
+            str(inventory),
+            "--state-dir",
+            str(td / "state"),
+            "--fixture",
+            str(fixture_path),
+            "--fixture-mirrors",
+            str(mirrors_path),
+            "--now",
+            now,
+        ]
+
+    def test_garbage_future_and_forged_now_exit_2_without_writes(self):
+        import tempfile
+
+        for bad in (
+            "garbage",
+            "2999-01-01T00:00:00Z",
+            "2999-99-99\nFORGED",
+            "2026-11-01 00:00:00",
+            "",
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                self.assertEqual(pull_in.main(self._argv(td, now=bad)), 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_missing_inputs_exit_2_not_traceback(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            for idx in (1, 5, 7):  # inventory, fixture, fixture-mirrors
+                argv = self._argv(td)
+                argv[idx] = str(Path(td) / "missing")
+                self.assertEqual(pull_in.main(argv), 2, argv[idx])
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_corrupt_state_and_mirrors_exit_2(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td)
+            state = Path(td) / "state"
+            state.mkdir()
+            (state / "state.json").write_text("not json")
+            self.assertEqual(pull_in.main(argv), 2)
+            (state / "state.json").write_text("{}")
+            Path(argv[7]).write_text('[{"no_number": true}]')
+            self.assertEqual(pull_in.main(argv), 2)
+            Path(argv[7]).write_text('{"not": "a list"}')
+            self.assertEqual(pull_in.main(argv), 2)
+
+    def test_empty_inventory_refuses_vacuous_pull_in(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td, inventory_text="")
+            self.assertEqual(pull_in.main(argv), 2)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_state_dir_is_a_file_exit_2(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = self._argv(td)
+            blocker = Path(td) / "blocker"
+            blocker.write_text("x")
+            argv[3] = str(blocker)
+            self.assertEqual(pull_in.main(argv), 2)
+
+
+class BoundaryTests23976(unittest.TestCase):
+    """#23976: duplicate options last-won; --target-repo unvalidated
+    before interpolation into gh argv."""
+
+    def test_duplicate_options_and_flag_exit_2_without_writes(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            for dup in (
+                ["--inventory", argv[1]],
+                ["--target-repo", "a/b", "--target-repo", "c/d"],
+                ["--now", NOW1],
+                ["--dry-run", "--dry-run"],
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    pull_in.main(argv + dup)
+                self.assertEqual(ctx.exception.code, 2, dup)
+            self.assertFalse((Path(td) / "state").exists())
+
+    def test_bad_target_repo_exit_2_without_writes(self):
+        import tempfile
+
+        for bad in (
+            "",
+            " padded/code ",
+            "no-slash",
+            "a/b/c",
+            "-evil/code",
+            "owner/repo\nFORGED",
+            "owner/..",
+            "owner/",
+            "/repo",
+            "own er/repo",
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                argv = BoundaryTests23950()._argv(td)
+                with self.assertRaises(SystemExit) as ctx:
+                    pull_in.main(argv + ["--target-repo", bad])
+                self.assertEqual(ctx.exception.code, 2, bad)
+                self.assertFalse((Path(td) / "state").exists(), bad)
+
+    def test_dry_run_flag_actually_sets_true(self):
+        # A custom nargs=0 action receives [] from argparse, not
+        # const; --dry-run must still plan without saving mirrors.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            mirrors = Path(argv[7])
+            before = mirrors.read_text()
+            self.assertEqual(pull_in.main(argv + ["--dry-run"]), 0)
+            self.assertEqual(mirrors.read_text(), before)
+
+    def test_gh_mirror_store_validates_target_repo(self):
+        for bad in ("", "a/b/c", "owner/repo\nFORGED"):
+            with self.assertRaises(ValueError):
+                pull_in.GhMirrorStore(bad)
+        self.assertEqual(
+            pull_in.GhMirrorStore("developing-today/code").target_repo,
+            "developing-today/code",
+        )
+
+
+class WriteGuardTests24105(unittest.TestCase):
+    """#24105: lock open and report/state writes are named exit-2
+    errors, never tracebacks."""
+
+    def test_lock_open_failure_exits_2_without_mutation(self):
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            mirrors_before = Path(argv[7]).read_text()
+            real_open = open
+
+            def flaky(file, *a, **kw):
+                if str(file).endswith("pull-in.lock"):
+                    raise OSError("read-only (test)")
+                return real_open(file, *a, **kw)
+
+            with patch("builtins.open", flaky):
+                self.assertEqual(pull_in.main(argv), 2)
+            self.assertEqual(Path(argv[7]).read_text(), mirrors_before)
+
+    def test_state_write_failure_exits_2(self):
+        import tempfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            argv = BoundaryTests23950()._argv(td)
+            real_write = Path.write_text
+
+            def flaky(self, *a, **kw):
+                if self.name == "state.json":
+                    raise OSError("disk full (test)")
+                return real_write(self, *a, **kw)
+
+            with patch.object(Path, "write_text", flaky):
+                self.assertEqual(pull_in.main(argv), 2)
+
+
+class InventoryValidationTests24104(unittest.TestCase):
+    """#24104: pull-in shares the checker's validated parser, so a
+    bogus override class never becomes a universe/<bogus> label."""
+
+    def test_bogus_override_class_rejected(self):
+        inv = (
+            "overrides:\n  acme/widgets:\n    class: bogus-class\n"
+            "repos:\n  - name: acme/widgets\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+    def test_duplicate_override_rejected(self):
+        inv = (
+            "overrides:\n  acme/widgets:\n    watch: issues\n"
+            "  acme/widgets:\n    class: fork\n"
+            "repos:\n  - name: acme/widgets\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+    def test_duplicate_repo_entry_rejected(self):
+        # #24140: shared parser, so pull-in never mirrors twice.
+        inv = (
+            "overrides:\n  {}\n"
+            "repos:\n  - name: acme/widgets\n    watch: issues\n"
+            "  - name: acme/widgets\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+
+class OverrideCaseTests24174(unittest.TestCase):
+    """#24174: pull-in applies case-mismatched overrides."""
+
+    def test_case_mismatched_override_unwatches(self):
+        inv = (
+            "overrides:\n  Acme/Widgets:\n    watch: inventory-only\n"
+            "repos:\n  - name: acme/widgets\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        self.assertEqual(pull_in.parse_inventory_classes(inv), [])
+
+    def test_case_variant_duplicate_override_rejected(self):
+        inv = (
+            "overrides:\n  a/b:\n    watch: issues\n"
+            "  A/B:\n    watch: inventory-only\n"
+            "repos:\n  - name: a/b\n    watch: issues\n"
+        )
+        with self.assertRaises(check_issues.FetchError):
+            pull_in.parse_inventory_classes(inv)
+
+
+class CaseIdentityTests24195_24197_24199(unittest.TestCase):
+    """#24195 prior-state case, #24197 target guard case, #24199
+    mirror dedupe marker case."""
+
+    def test_case_changed_spelling_acts_on_delta_not_baseline(self):
+        inv = "repos:\n  - name: Owner/Repo\n    class: owned\n    watch: issues\n"
+        prior = {
+            "version": 1,
+            "repos": {
+                "owner/repo": {
+                    "watermark": None,
+                    "issues": {
+                        "1": check_issues.normalize_issue(issue(1, repo="Owner/Repo"))
+                    },
+                }
+            },
+        }
+        store = pull_in.FixtureMirrorStore()
+        fetch = fetch_from(
+            {
+                "Owner/Repo": [
+                    issue(1, repo="Owner/Repo"),
+                    issue(2, "new", repo="Owner/Repo"),
+                ]
+            }
+        )
+        state, lines, had_error, actions = pull_in.run_pull_in(
+            inv, prior, fetch, store, NOW2
+        )
+        self.assertFalse(had_error)
+        self.assertEqual(len(store.mirrors), 1)
+        self.assertTrue(any("created mirror" in a for a in actions))
+        self.assertEqual(list(state["repos"]), ["Owner/Repo"])
+
+    def test_case_variant_target_repo_is_never_mirrored(self):
+        inv = (
+            "repos:\n  - name: Developing-Today/Code\n"
+            "    class: owned\n    watch: issues\n"
+        )
+        prior = {
+            "version": 1,
+            "repos": {
+                "Developing-Today/Code": {
+                    "watermark": None,
+                    "issues": {
+                        "1": check_issues.normalize_issue(
+                            issue(1, repo="developing-today/code")
+                        )
+                    },
+                }
+            },
+        }
+        store = pull_in.FixtureMirrorStore()
+        fetch = fetch_from(
+            {
+                "Developing-Today/Code": [
+                    issue(1, repo="developing-today/code"),
+                    issue(2, "new", repo="developing-today/code"),
+                ]
+            }
+        )
+        _, lines, had_error, actions = pull_in.run_pull_in(
+            inv, prior, fetch, store, NOW2, "developing-today/code"
+        )
+        self.assertFalse(had_error)
+        self.assertEqual(actions, [])
+        self.assertEqual(store.mirrors, [])
+        self.assertTrue(any("never mirrored" in line for line in lines))
+
+    def test_source_key_is_canonical_lower_case(self):
+        self.assertEqual(pull_in.source_key("Owner/Repo", 2), "owner/repo#2")
+        self.assertIn(
+            "<!-- repo-universe:source=owner/repo#2 -->",
+            pull_in.marker_for("Owner/Repo", 2),
+        )
+
+    def test_existing_mixed_case_marker_is_found(self):
+        store = pull_in.FixtureMirrorStore(
+            [
+                {
+                    "number": 7,
+                    "title": "[Owner/Repo#2] new",
+                    "body": "<!-- repo-universe:source=Owner/Repo#2 -->",
+                    "state": "open",
+                    "labels": [],
+                    "comments": [],
+                }
+            ]
+        )
+        found = store.find_mirror(pull_in.source_key("owner/repo", 2))
+        self.assertIsNotNone(found)
+        self.assertEqual(found["number"], 7)
+
+
 if __name__ == "__main__":
     unittest.main()

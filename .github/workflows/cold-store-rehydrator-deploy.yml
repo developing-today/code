@@ -3,6 +3,8 @@ name: cold-store-rehydrator automatic deploy
 # U6 automatic release for cold-store-rehydrator. The worker's bundle
 # build and the shared 0%-candidate, exact-commit gate run in the reusable
 # CF versions workflow. workflow_dispatch there remains the rollback path.
+# Release mechanism: wrangler upload of the exact main commit, 0% stage,
+# /version gate, promote — run by the reusable CF versions workflow.
 on:
   push:
     branches: [main]

@@ -9,6 +9,17 @@
 //! counted per page in [`CommentsCoverage`] — never silently partial
 //! within a page the importer claims to have covered (§8 check 7).
 //!
+//! Acquisition is per anchor ID (#22222): the list-comments endpoint
+//! returns only the comments anchored to the ID in its `block_id`
+//! parameter, so a page query never returns discussions anchored to
+//! the page's blocks. Conversion therefore queries the page and every
+//! inventoried descendant block independently (each paginating on its
+//! own cursor), and a comment is accepted only from the query for its
+//! own anchor. If any block's endpoint cannot be queried, the page's
+//! acquisition is incomplete: the page records
+//! [`CommentsCoverage::Unavailable`] with the reason — never `Covered`
+//! over a partial fetch.
+//!
 //! Two properties of the Notion comments API shape this module:
 //!
 //! * The list-comments response carries no parent-comment ID: replies
@@ -33,10 +44,13 @@ use serde_json::Value;
 use crate::{Manifest, NotionApi, crawl_pages, required_string};
 
 /// Whether the acquisition path could see a page's comments (§2.4).
-/// `Covered` means the comments endpoint was queried for the page —
-/// including a page with zero comments. `Unavailable` means the path
-/// could not see them at all, and the page is listed as such in the
-/// coverage accounting instead of silently having no comments.
+/// `Covered` means the comments endpoint was queried for the page and
+/// for every inventoried descendant block — including a page with zero
+/// comments. `Unavailable` means the path could not see them all (the
+/// page itself, or any block's endpoint), and the page is listed as
+/// such in the coverage accounting instead of silently having no
+/// comments; the reason is recorded in
+/// `Manifest::comments_uncovered_reasons` when it is known.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CommentsCoverage {
@@ -93,8 +107,14 @@ pub struct CommentConversion {
 /// fails rather than minting identity mid-content. A page whose
 /// comments the acquisition path cannot see records
 /// [`CommentsCoverage::Unavailable`] and yields no claims — and no
-/// comments-endpoint call is made. Conversion is safe to re-run: the
-/// page's claims and coverage are replaced wholesale, so an unchanged
+/// comments-endpoint call is made. The page and each of its
+/// inventoried descendant blocks are queried separately (#22222); if
+/// a block's endpoint cannot be queried, the acquisition is
+/// incomplete and the page likewise records
+/// [`CommentsCoverage::Unavailable`] — with the failing block named
+/// in `Manifest::comments_uncovered_reasons` — instead of `Covered`
+/// over a partial fetch. Conversion is safe to re-run: the page's
+/// claims and coverage are replaced wholesale, so an unchanged
 /// corpus reproduces identical artifacts (§8 check 3).
 pub fn convert_comments(
     api: &mut impl NotionApi,
@@ -138,16 +158,49 @@ pub fn convert_comments(
             coverage: CommentsCoverage::Unavailable,
         });
     }
-    let pages = crawl_pages(|cursor| api.comments(page_id, cursor))?;
     let mut raw_comments = Vec::new();
-    for page in pages {
-        let results = page
-            .get("results")
-            .and_then(Value::as_array)
-            .context("Notion comments response is missing results array")?;
-        for raw in results {
-            raw_comments.push(parse_comment(raw, &note_id, page_id, manifest)?);
-        }
+    let page_responses = crawl_pages(|cursor| api.comments(page_id, cursor))?;
+    collect_comments(
+        &mut raw_comments,
+        &page_responses,
+        &note_id,
+        page_id,
+        page_id,
+        manifest,
+    )?;
+    for block_id in descendant_blocks(manifest, page_id) {
+        let block_responses = match crawl_pages(|cursor| api.comments(&block_id, cursor)) {
+            Ok(responses) => responses,
+            Err(error) => {
+                // An unqueryable block endpoint makes this page's
+                // acquisition incomplete: report it as unavailable
+                // with the reason, never as covered (§2.4, #22222).
+                manifest
+                    .comment_claims
+                    .insert(page_id.to_owned(), Vec::new());
+                manifest
+                    .comments_coverage
+                    .insert(page_id.to_owned(), CommentsCoverage::Unavailable);
+                manifest.comments_uncovered_reasons.insert(
+                    page_id.to_owned(),
+                    format!("comments for block {block_id} could not be queried: {error:#}"),
+                );
+                return Ok(CommentConversion {
+                    page_id: page_id.to_owned(),
+                    note_id,
+                    claims: Vec::new(),
+                    coverage: CommentsCoverage::Unavailable,
+                });
+            }
+        };
+        collect_comments(
+            &mut raw_comments,
+            &block_responses,
+            &note_id,
+            page_id,
+            &block_id,
+            manifest,
+        )?;
     }
     let claims = chain_replies(raw_comments)?;
     manifest
@@ -164,6 +217,58 @@ pub fn convert_comments(
     })
 }
 
+/// The inventoried blocks descending from `page_id`, in ascending ID
+/// order (deterministic across runs). Descent follows block parents
+/// only: a child page starts its own subtree — its blocks convert
+/// with that page, never with an ancestor — and a database's rows are
+/// pages of their own.
+fn descendant_blocks(manifest: &Manifest, page_id: &str) -> Vec<String> {
+    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for object in manifest.inventory.objects.values() {
+        if let Some(parent) = object.parent_id.as_deref() {
+            children.entry(parent).or_default().push(object.id.as_str());
+        }
+    }
+    let mut found = std::collections::BTreeSet::new();
+    let mut pending = vec![page_id];
+    while let Some(parent) = pending.pop() {
+        for child in children.get(parent).into_iter().flatten() {
+            if manifest.inventory.objects[*child].kind != "block" {
+                continue;
+            }
+            if found.insert((*child).to_owned()) {
+                pending.push(*child);
+            }
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Parse every comment in one queried ID's paginated responses into
+/// `raw_comments`. `queried_id` is the page or block the responses
+/// were fetched for; [`parse_comment`] accepts a comment only from
+/// the query for its own anchor, so one ID's response can never
+/// smuggle in another page's or block's comments.
+fn collect_comments(
+    raw_comments: &mut Vec<ParsedComment>,
+    responses: &[Value],
+    note_id: &str,
+    page_id: &str,
+    queried_id: &str,
+    manifest: &Manifest,
+) -> Result<()> {
+    for response in responses {
+        let results = response
+            .get("results")
+            .and_then(Value::as_array)
+            .context("Notion comments response is missing results array")?;
+        for raw in results {
+            raw_comments.push(parse_comment(raw, note_id, page_id, queried_id, manifest)?);
+        }
+    }
+    Ok(())
+}
+
 /// A parsed comment before reply chaining: the root of its discussion
 /// is not yet known.
 struct ParsedComment {
@@ -177,6 +282,7 @@ fn parse_comment(
     raw: &Value,
     note_id: &str,
     page_id: &str,
+    queried_id: &str,
     manifest: &Manifest,
 ) -> Result<ParsedComment> {
     if raw.get("object").and_then(Value::as_str) != Some("comment") {
@@ -217,10 +323,20 @@ fn parse_comment(
             if parent_page != page_id {
                 bail!("Notion comment {comment_id} belongs to page {parent_page}, not {page_id}");
             }
+            if queried_id != page_id {
+                bail!(
+                    "Notion comment {comment_id} is anchored to page {parent_page} but was returned by the comments query for {queried_id}"
+                );
+            }
             None
         }
         Some("block_id") => {
             let block = required_string(parent, "block_id")?;
+            if block != queried_id {
+                bail!(
+                    "Notion comment {comment_id} is anchored to block {block} but was returned by the comments query for {queried_id}"
+                );
+            }
             match manifest.inventory.objects.get(&block) {
                 Some(object) if object.kind == "block" => Some(block),
                 _ => {
@@ -339,12 +455,14 @@ mod tests {
             &raw_comment("c-later", "d1", "2026-11-20T10:05:00Z"),
             "note-1",
             "page-1",
+            "page-1",
             &manifest,
         )
         .unwrap();
         let root = parse_comment(
             &raw_comment("c-root", "d1", "2026-11-20T10:00:00Z"),
             "note-1",
+            "page-1",
             "page-1",
             &manifest,
         )
@@ -362,19 +480,34 @@ mod tests {
         let manifest = empty_manifest();
         let mut no_author = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
         no_author["created_by"] = json!({"object": "user", "name": "Ada"});
-        assert!(parse_comment(&no_author, "note-1", "page-1", &manifest).is_err());
+        assert!(parse_comment(&no_author, "note-1", "page-1", "page-1", &manifest).is_err());
         let mut foreign_page = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
         foreign_page["parent"] = json!({"type": "page_id", "page_id": "page-2"});
-        assert!(parse_comment(&foreign_page, "note-1", "page-1", &manifest).is_err());
+        assert!(parse_comment(&foreign_page, "note-1", "page-1", "page-1", &manifest).is_err());
         let mut unknown_block = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
         unknown_block["parent"] = json!({"type": "block_id", "block_id": "block-missing"});
-        assert!(parse_comment(&unknown_block, "note-1", "page-1", &manifest).is_err());
+        assert!(
+            parse_comment(
+                &unknown_block,
+                "note-1",
+                "page-1",
+                "block-missing",
+                &manifest
+            )
+            .is_err()
+        );
         let mut not_a_comment = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
         not_a_comment["object"] = json!("page");
-        assert!(parse_comment(&not_a_comment, "note-1", "page-1", &manifest).is_err());
+        assert!(parse_comment(&not_a_comment, "note-1", "page-1", "page-1", &manifest).is_err());
+        // A comment returned by the query for a different anchor than
+        // its own fails closed (#22222): per-ID acquisition must not
+        // let one ID's response carry another anchor's comments.
+        let page_comment = raw_comment("c1", "d1", "2026-11-20T10:00:00Z");
+        assert!(parse_comment(&page_comment, "note-1", "page-1", "block-1", &manifest).is_err());
         let first = parse_comment(
             &raw_comment("c1", "d1", "2026-11-20T10:00:00Z"),
             "note-1",
+            "page-1",
             "page-1",
             &manifest,
         )
@@ -382,6 +515,7 @@ mod tests {
         let second = parse_comment(
             &raw_comment("c1", "d1", "2026-11-20T10:01:00Z"),
             "note-1",
+            "page-1",
             "page-1",
             &manifest,
         )

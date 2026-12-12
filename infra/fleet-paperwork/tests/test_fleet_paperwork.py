@@ -509,6 +509,44 @@ class TestResponseShapes(unittest.TestCase):
         ):
             client.assert_repo_in_scope("developing-today/code")  # no SystemExit
 
+    def test_assert_repo_in_scope_accepts_mixed_case(self):
+        client = object.__new__(fp.AppClient)
+        with (
+            unittest.mock.patch.object(fp.AppClient, "token_for", return_value="tok"),
+            unittest.mock.patch.object(
+                fp,
+                "http",
+                return_value=(
+                    200,
+                    {
+                        "repositories": [{"full_name": "Developing-Today/Code"}],
+                        "total_count": 1,
+                    },
+                ),
+            ),
+        ):
+            client.assert_repo_in_scope("DEVELOPING-TODAY/cOdE")
+
+    def test_assert_repo_in_scope_still_rejects_other_repository(self):
+        client = object.__new__(fp.AppClient)
+        with (
+            unittest.mock.patch.object(fp.AppClient, "token_for", return_value="tok"),
+            unittest.mock.patch.object(
+                fp,
+                "http",
+                return_value=(
+                    200,
+                    {
+                        "repositories": [{"full_name": "developing-today/other"}],
+                        "total_count": 1,
+                    },
+                ),
+            ),
+            unittest.mock.patch("sys.stderr"),
+        ):
+            with self.assertRaises(SystemExit):
+                client.assert_repo_in_scope("DEVELOPING-TODAY/code")
+
     def test_find_by_exact_title_skips_non_object_items(self):
         def fake_http(method, path, token, payload=None, **kw):
             return 200, {"items": ["bare-string", {"title": "T", "number": 5}]}

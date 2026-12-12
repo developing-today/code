@@ -39,6 +39,7 @@ secrets-broker = [
   "dep:fleet-cert",
   "dep:fleet-config",
   "dep:libc",
+  "dep:ring",
   "dep:ureq",
   "dep:rustls",
   "dep:rustls-pki-types",

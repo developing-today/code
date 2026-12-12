@@ -79,6 +79,230 @@
   "uncovered_count_definition": "Number of suite rows whose status is uncovered or uncovered-in-fact; mapped rows do not assert the five-rule contract is fully proven.",
   "suites": [
     {
+      "id": "id.atlas-notes.shelf-persistence",
+      "paths": ["pkgs/id/apps/atlas-notes/verify_shelf.py"],
+      "invocation": "python3 pkgs/id/apps/atlas-notes/verify_shelf.py",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Run Atlas Notes shelf persistence oracle",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Proves that a citation retains memberships in multiple collections after reload, tag merging unions assignments, and removing one collection preserves the citation's other membership."
+    },
+    {
+      "id": "id.meeting-planner.python",
+      "paths": ["pkgs/id/apps/meeting-planner/test_meeting.py", "pkgs/id/apps/meeting-planner/test_selection.py"],
+      "invocation": "python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test Meeting Planner calendar and selection contracts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.study.anki-text",
+      "paths": ["pkgs/id/apps/study/tests/anki_text_test.py"],
+      "invocation": "python3 -I pkgs/id/apps/study/tests/anki_text_test.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test Study Cards Anki text exchange",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.scripts.portable-graph",
+      "paths": ["pkgs/id/scripts/graph/test_*.py"],
+      "invocation": "cd pkgs/id/scripts/graph && python3 -m pip install -r requirements.txt && python3 -m unittest discover -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Run on demand via Fleet in a python:3.12-trixie container with pinned BLAKE3 and Oxigraph wheels. The nightly ID guard has no Python package installation step. The graph README documents separate native interoperability checks."
+    },
+    {
+      "id": "id.scripts.bagit-snapshot",
+      "paths": ["pkgs/id/scripts/test_bagit_snapshot.py"],
+      "invocation": "python3 pkgs/id/scripts/test_bagit_snapshot.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test BagIt snapshot manifests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.scripts.board-games-two-player",
+      "paths": ["pkgs/id/scripts/test_board_games_two_player.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_board_games_two_player.py -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run board-games two-player unit tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24217],
+      "reason": "Boundary tests for the checkers helpers in board-games-two-player.py (#23555); wired into scripts-test.yml by #24217. The full two-player game runs in the id-roc-game board-games job, which needs built wasm modules."
+    },
+    {
+      "id": "id.scripts.parity-generators",
+      "paths": ["pkgs/id/scripts/test_parity_generators.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_parity_generators.py -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run parity-generators unit tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24217],
+      "reason": "Boundary tests for key-parity-generate.py / term-parity-generate.py Roc string escaping (#23559); wired into scripts-test.yml by #24217. The full parity oracles run via key-parity-test.sh / term-parity-test.sh with a Roc toolchain."
+    },
+    {
+      "id": "id.scripts.variant-features",
+      "paths": ["pkgs/id/scripts/variant-features-test.sh"],
+      "invocation": "bash pkgs/id/scripts/variant-features-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run variant-features boundary tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24217],
+      "reason": "Boundary tests for variant-features.sh profile-source validation (#23596); wired into scripts-test.yml by #24217."
+    },
+    {
+      "id": "id.scripts.build-midway",
+      "paths": ["pkgs/id/scripts/build-midway-test.sh"],
+      "invocation": "bash pkgs/id/scripts/build-midway-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run build-midway boundary tests (#24217)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24217],
+      "reason": "Boundary tests for build-midway.sh path anchoring (#23896); wired into scripts-test.yml by #24217."
+    },
+    {
+      "id": "scripts.update-nixpkgs-inputs-wrapper",
+      "paths": ["scripts/update-nixpkgs-inputs-wrapper-test.sh"],
+      "invocation": "bash scripts/update-nixpkgs-inputs-wrapper-test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run update-nixpkgs-inputs wrapper boundary tests (#24223)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24223],
+      "reason": "Boundary tests for both update-nixpkgs-inputs.sh wrappers (#23897); wired into scripts-test.yml by #24223."
+    },
+    {
+      "id": "id.scripts.preservation-fixture",
+      "paths": [
+        "pkgs/id/scripts/preservation-fixture.py",
+        "pkgs/id/scripts/test-preservation-fixture.py",
+        "pkgs/id/preservation/fixtures/offline-recovery-v1/**"
+      ],
+      "invocation": "python3 -I pkgs/id/scripts/test-preservation-fixture.py -v; python3 -I pkgs/id/scripts/preservation-fixture.py verify pkgs/id/preservation/fixtures/offline-recovery-v1",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test offline preservation fixture manifest",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Offline-only fixture digest/file-set verifier; no host build or recovery claim."
+    },
+    {
+      "id": "id.scripts.capability-catalogue",
+      "paths": ["pkgs/id/scripts/test_capability_catalogue.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_capability_catalogue.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test capability catalogue validation",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.scripts.app-transcript-oracles",
+      "paths": ["pkgs/id/scripts/test_app_transcript_oracles.py"],
+      "invocation": "python3 -I pkgs/id/scripts/test_app_transcript_oracles.py -v",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test authored ID app transcript oracles",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.firmware.host-conformance",
+      "paths": ["pkgs/id/firmware/tests/conformance.rs"],
+      "invocation": "cd pkgs/id && cargo test --locked -p id-firmware --features host-test --test conformance",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "firmware-host / Run FakeDevice firmware conformance",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch. The host-test feature enables the FakeDevice suite. No ESP32 hardware is required."
+    },
+    {
+      "id": "id.atlas-notes.hosts",
+      "paths": [
+        "pkgs/id/e2e/atlas-notes/basic-html.spec.ts",
+        "pkgs/id/e2e/atlas-notes/browser.spec.ts",
+        "pkgs/id/e2e/atlas-notes/test_basic_html.py"
+      ],
+      "invocation": "bash pkgs/id/apps/atlas-notes/verify_hosts.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "atlas-notes-hosts / Run Atlas Notes browser and terminal hosts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch. The verifier builds the ID and Atlas binaries, runs test_basic_html.py and supplies live services to both Playwright specs via atlas-notes.config.ts."
+    },
+    {
+      "id": "id.meeting-planner.browser",
+      "paths": ["pkgs/id/e2e/meeting-planner/hosts.spec.ts"],
+      "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c meeting-planner.config.ts",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "app-browsers / Exercise Meeting Planner browser and CLI",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch with Chromium and locked Playwright."
+    },
+    {
+      "id": "id.study.browser",
+      "paths": ["pkgs/id/e2e/study/hosts.spec.ts"],
+      "invocation": "cd pkgs/id/e2e && bun ./node_modules/@playwright/test/cli.js test -c study.config.ts",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "app-browsers / Exercise Study Cards browser exchange",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Manual dispatch with Chromium and locked Playwright. The job builds the Study Cards WASM module before serving it."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
@@ -89,6 +313,36 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.roc.flock.host-parity",
+      "paths": [
+        "pkgs/id/examples/flock-roc/core/Flight.roc",
+        "pkgs/id/examples/flock-roc/verify.test.mjs",
+        "pkgs/id/examples/flock-roc/verify.sh"
+      ],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/examples/flock-roc/verify.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify native and WebAssembly flock plans",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Compare the shared Roc policy on native stdio and browser WebAssembly hosts with identical logical ticks, checkpoint recovery and a committed 256-tick plan."
+    },
+    {
+      "id": "id.roc.study.host-parity",
+      "paths": ["pkgs/id/apps/study/core/App.roc", "pkgs/id/apps/study/verify.test.mjs"],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/apps/study/verify.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Verify compiled Study Cards Web and stdio hosts",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Runs inline Roc model expects, builds the standalone WebAssembly and native stdio hosts, then exchanges a Unicode deck and private progress between both compiled hosts."
     },
     {
       "id": "id.rust.id-import-atproto.integration",
@@ -142,14 +396,70 @@
       "notes": "The script runs the offline integration tests and the ignored real-PostgREST contract target separately. Configuration is not evidence of a successful CI run."
     },
     {
+      "id": "id.rust.roc-cap-req",
+      "paths": ["pkgs/id/crates/id-caps/src/roc_cap_req.rs"],
+      "invocation": "cd pkgs/id && cargo nextest run --all-features --lib (via just test-unit; id-caps is a default member)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (Run PR check (test-unit))",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#21984 first composer slice: golden, fail-closed, and property tests for registry-derived closed Roc request declarations. The existing test-unit recipe includes id-caps through workspace default-members."
+    },
+    {
+      "id": "id.rust.flock-lab",
+      "paths": ["pkgs/id/examples/flock-lab/src/**"],
+      "invocation": "nix develop ./pkgs/id --command cargo test --locked --manifest-path ./pkgs/id/examples/flock-lab/Cargo.toml",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "bench / Test flock simulation parity",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#22767 standalone simulator. Manual bench runs check headless parity. Use Fleet separately for large measurements and the native window."
+    },
+    {
+      "id": "id.shell.flock-recordings",
+      "paths": ["pkgs/id/examples/flock-lab/check-recordings.sh"],
+      "invocation": "nix develop ./pkgs/id --command bash pkgs/id/examples/flock-lab/check-recordings.sh",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "bench / Check flock recordings across backends",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#22767 manual bench runs compare full IDFLOCK1 recordings, a storage switch and valid and truncated policy streams."
+    },
+    {
+      "id": "id.rust.flock-avian",
+      "paths": ["pkgs/id/examples/flock-avian/src/**"],
+      "invocation": "nix develop ./pkgs/id --command cargo test --locked --manifest-path pkgs/id/examples/flock-avian/Cargo.toml",
+      "venue": {
+        "workflow": ".github/workflows/id-bench.yml",
+        "job_step": "bench / Test Avian fixed-step replay",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "#22773 standalone Avian contact replay, checked in manual benchmark runs."
+    },
+    {
       "id": "id.rust.unit",
       "paths": [
         "pkgs/id/src/**",
         "pkgs/id/crates/id-core/src/**",
         "pkgs/id/crates/id-store/src/**",
         "pkgs/id/crates/id-cli/src/**",
+        "pkgs/id/crates/id-worlds/src/world_session/graph_zoom.rs",
         "pkgs/id/crates/id-worlds/src/world/http_request.rs",
-        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs"
+        "pkgs/id/crates/id-worlds/src/world/governance_grant_tests.rs",
+        "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
+        "pkgs/id/crates/id-caps/src/preflight.rs",
+        "pkgs/id/crates/id-caps/src/platform_performance.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
@@ -221,7 +531,7 @@
     },
     {
       "id": "id.web.unit",
-      "paths": ["pkgs/id/web/src/*.test.ts"],
+      "paths": ["pkgs/id/web/src/**/*.test.ts"],
       "invocation": "cd pkgs/id/web && bun run test (vitest run)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -253,9 +563,10 @@
         "pkgs/id/packages/id-currency-quote/Quote.roc",
         "pkgs/id/packages/id-currency-quote/package.roc",
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
-        "pkgs/id/packages/id-currency-quote/tests/package.roc"
+        "pkgs/id/packages/id-currency-quote/tests/package.roc",
+        "pkgs/id/packages/id-journal/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
@@ -263,8 +574,8 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [5957, 19948],
-      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Consumer.roc expect assertions pin exact quotient/remainder, source provenance, expiry, and direction refusal."
+      "related_issues": [5957, 19948, 21986],
+      "notes": "Includes roc-cap-demo-test.sh and the #19948 synthetic captured-rate package plus importing fixture through scripts/roc-test.sh; source and test-package paths are registered so edits rerun the oracle. Fails closed if the pinned Roc compiler is missing (#813). Currency Consumer.roc expectations pin exact quotient/remainder, source provenance, expiry, and direction refusal. Journal Consumer.roc checks the immutable append projection across all U8 values and four cursors, plus a concrete record codec and unchanged-handle examples (#21986)."
     },
     {
       "id": "id.roc.examples",
@@ -305,7 +616,7 @@
     },
     {
       "id": "id.examples.plaza-sdk",
-      "paths": ["pkgs/id/examples/rust-world/src/**"],
+      "paths": ["pkgs/id/examples/rust-world/src/**", "pkgs/id/examples/rust-world/tests/*.rs"],
       "invocation": "cargo test --manifest-path examples/rust-world/Cargo.toml (test-rust-examples flake check)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -346,6 +657,57 @@
       "notes": "Standalone crate, no path dependencies; pure domain twin of the Roc colony guest (#13605), oracle-checked against colony/two-deliveries. No wasm build yet."
     },
     {
+      "id": "id.examples.flock-rapier-replay",
+      "paths": ["pkgs/id/examples/flock-rapier-replay/src/**"],
+      "invocation": "cargo test --manifest-path examples/flock-rapier-replay/Cargo.toml --locked (test-rust-examples flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22773, 22762],
+      "notes": "Same-build Rapier 2D checkpoint replay of a fixed-step contact scene driven by bounded impulses derived from the checked-in FLOCK1 Roc policy trace; not cross-engine parity or a live authority handoff."
+    },
+    {
+      "id": "id.examples.flock-comparison",
+      "paths": [
+        "pkgs/id/examples/flock-comparison/**",
+        "pkgs/id/examples/flock-rapier-replay/src/**",
+        "pkgs/id/examples/flock-avian/src/**"
+      ],
+      "invocation": "cargo test --manifest-path examples/flock-comparison/Cargo.toml --locked (test-rust-examples flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22773, 22762],
+      "notes": "Headless FLOCK1 comparison of normalized Rapier and Avian physical measurements; backend-local replay remains the exactness oracle and this does not establish portable state or production handoff."
+    },
+    {
+      "id": "id.examples.flock-component.contract",
+      "paths": [
+        "pkgs/id/examples/flock-component/Cargo.toml",
+        "pkgs/id/examples/flock-component/Cargo.lock",
+        "pkgs/id/examples/flock-component/src/**",
+        "pkgs/id/examples/flock-component/wit/**"
+      ],
+      "invocation": "cargo test --manifest-path examples/flock-component/Cargo.toml --locked (test-rust-examples flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22774],
+      "notes": "Standalone optional Wasmtime component contract; bindgen parses the WIT world and unit tests check bounded, contiguous tick-batch validation. It does not yet instantiate or compare a component guest."
+    },
+    {
       "id": "id.examples.zig-sdk",
       "paths": ["pkgs/id/examples/zig-sdk/zig-sdk-test.sh"],
       "invocation": "bash pkgs/id/examples/zig-sdk/zig-sdk-test.sh (requires Zig 0.16.0 on PATH or ZIG= set)",
@@ -353,6 +715,45 @@
       "status": "uncovered",
       "related_issues": [18102],
       "reason": "Registered by #18102 (boundary-external census, lane 0900-JV): the Zig guest SDK suite (#12596 — version guard, zig fmt --check, zig build test over the json/grid/screen/cap helpers, a wasm32-freestanding guest-target build, and the zig-counter example world's tests) is executed by no venue: repo-wide search finds it referenced only by its own package's README, which documents running it by hand with the pinned toolchain, and neither a workflow nor a pkgs/id flake check names it, unlike its sibling example suites (id.examples.plaza-sdk / rust-counter / rust-colony, mapped to the test-rust-examples flake check). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.web.signed-world-e2e",
+      "paths": ["pkgs/id/e2e/signed-world/*.spec.ts", "pkgs/id/e2e/signed-world-text/plain-counter.spec.ts"],
+      "invocation": "node node_modules/@playwright/test/cli.js test <spec> (test-e2e flake check; signed-world specs use Firefox, plain counter uses its dedicated config)",
+      "venue": {
+        "workflow": ".github/workflows/id-e2e-nightly.yml",
+        "job_step": "Run nix flake check (watchdog, log capture)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The test-e2e buildPhase invokes each signed-world/*.spec.ts file separately with signed-world.config.ts and the Firefox project, then invokes signed-world-text/plain-counter.spec.ts with the same config and the text-counter fixture. id-e2e-nightly.yml runs the full pkgs/id flake check."
+    },
+    {
+      "id": "id.rust.workspace-integration",
+      "paths": [
+        "pkgs/id/crates/id-core/tests/*.rs",
+        "pkgs/id/crates/id-store/tests/*.rs",
+        "pkgs/id/crates/id-worlds/tests/*.rs",
+        "pkgs/id/crates/id-web/tests/*.rs",
+        "pkgs/id/crates/id-caps/tests/*.rs",
+        "pkgs/id/crates/id-events/tests/*.rs",
+        "pkgs/id/crates/id-bridge-irc/tests/*.rs",
+        "pkgs/id/crates/id-client/tests/*.rs",
+        "pkgs/id/crates/id-currency-registry/tests/*.rs",
+        "pkgs/id/crates/id-platform-html/tests/*.rs",
+        "pkgs/id/crates/id-platform-gemini/tests/*.rs",
+        "pkgs/id/crates/id-worlds/src/shell_listing/tests/*.rs"
+      ],
+      "invocation": "cargo nextest run --all-features -E 'not test(serve_tests)' (test-sandbox flake check; default pkgs/id workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The listed crates are default workspace members. pkgs/id/justfile test-sandbox invokes cargo nextest over all features; id-check.yml runs the full flake check containing test-sandbox. id-worlds/src/shell_listing/tests is a unit-test module compiled by the same lib target. Non-default workspace members are deliberately excluded from this group."
     },
     {
       "id": "id.web.playwright",
@@ -444,6 +845,7 @@
         "pkgs/id/hosted-worker/test/migration-snapshot.test.ts",
         "pkgs/id/hosted-worker/test/migration-coordinator.test.ts",
         "pkgs/id/hosted-worker/test/migration-operator.test.ts",
+        "pkgs/id/hosted-worker/test/attachment-availability.test.ts",
         "pkgs/id/hosted-worker/test/object-plane-r2.test.ts",
         "pkgs/id/hosted-worker/test/references.test.ts",
         "pkgs/id/hosted-worker/test/reference-index.test.ts",
@@ -455,7 +857,7 @@
         "pkgs/id/hosted-worker/test/publish-index.test.ts",
         "pkgs/id/hosted-worker/test/tenancy-services-entry.test.ts"
       ],
-      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenancy-rebind.test.ts test/tenancy-rebind-route.test.ts test/tenancy-initial-binding-route.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
+      "invocation": "cd pkgs/id/hosted-worker && npm test (node --experimental-transform-types --test test/routing.test.ts test/persistent-account-directory.test.ts test/hosted-directory-allowlist.test.ts test/admission-gate.test.ts test/provisioning.test.ts test/provisioning-surface.test.ts test/enablement.test.ts test/blobs.test.ts test/cse-blobs.test.ts test/canonical-cbor.test.ts test/usage.test.ts test/request-cap.test.ts test/storage-contract.test.ts test/currency.test.ts test/front-door.test.ts test/front-door-auth.test.ts test/id-uri-vectors.test.ts test/bridge-blake3.test.ts test/bridge-event.test.ts test/bridge-range.test.ts test/bridge-store.test.ts test/d1-bridge-store.test.ts test/d1-serve.test.ts test/bridge-session.test.ts test/bridge-do.test.ts test/sync-peer-auth.test.ts test/sync-coord.test.ts test/tenancy-schema.test.ts test/tenancy-rebind.test.ts test/tenancy-rebind-route.test.ts test/tenancy-initial-binding-route.test.ts test/tenant-ops.test.ts test/tenant-worker-binding.test.ts test/tenancy-entry.test.ts test/tenancy-services-entry.test.ts test/identity-link.test.ts test/credentials.test.ts test/publish-index.test.ts test/export.test.ts test/routing-boundary.test.ts test/migration-control.test.ts test/migration-fence.test.ts test/migration-snapshot.test.ts test/migration-coordinator.test.ts test/migration-operator.test.ts test/attachment-availability.test.ts test/object-plane-r2.test.ts test/references.test.ts test/reference-index.test.ts test/gc-sweep.test.ts test/publication.test.ts test/publication-entry.test.ts test/gc-revocation-conformance.test.ts)",
       "venue": {
         "workflow": ".github/workflows/id-hosted-worker-tests.yml",
         "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
@@ -465,6 +867,28 @@
       "status": "mapped",
       "related_issues": [6095],
       "notes": "The registry paths match every file in npm test, including canonical-cbor and currency; path coverage trued up 2026-11-17 while restoring the #6188 ratchet (#10329). Trued up again 2026-11-23 (#12230): the bridge suites and provisioning had joined npm test without registry rows, and admission-gate was added to the npm test script in the same change (it ran nowhere; verified 8/8 standalone before wiring). Trued up again 2026-11-28 (#12808 slice 6): nine suites had joined npm test without registry rows (storage-contract, sync-peer-auth, sync-coord, migration-fence, migration-snapshot, migration-coordinator, gc-sweep, publication, gc-revocation-conformance); full npm test verified 427/427 green on origin/main and the invocation re-synced to the package.json file list. Trued up again 2026-11-30 (#17791): four suites that had joined npm test without registry paths (front-door-auth, publication-entry, publish-index, tenancy-services-entry); paths and invocation re-synced to the package.json file list."
+    },
+    {
+      "id": "id.hosted-worker.d1-and-custody",
+      "paths": [
+        "pkgs/id/hosted-worker/test/custody.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-dual-write.test.ts",
+        "pkgs/id/hosted-worker/test/d1-blob-refs.test.ts",
+        "pkgs/id/hosted-worker/test/d1-bridge-ingest-parity.test.ts",
+        "pkgs/id/hosted-worker/test/d1-bridge-session.test.ts",
+        "pkgs/id/hosted-worker/test/d1-provider.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome-route.test.ts",
+        "pkgs/id/hosted-worker/test/d1-rehome.test.ts"
+      ],
+      "invocation": "cd pkgs/id/hosted-worker && npm test (package test script)",
+      "venue": {
+        "workflow": ".github/workflows/id-hosted-worker-tests.yml",
+        "job_step": "hosted-worker-tests / Run the hosted-worker routing suite",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The package test script names these eight test files, and the active hosted-worker-tests workflow runs npm test."
     },
     {
       "id": "id.hosted-worker.smoke",
@@ -805,6 +1229,19 @@
       "notes": "Wired 2026-11-14 (#6092): the plugin job runs the v2 directory and asserts the six registered files exist. Verified locally at wiring time: 73 pass, 0 fail, 6 files. Extended 2026-11-23 (#12230): the seven #8472 effect-probe suites (annotate, backend, bin-args, bin, discovery-retry, plugin-tools, remember) had landed in the directory and were running under the directory invocation without registry rows; the workflow assertion list now names all thirteen files. Verified locally: 102 pass, 0 fail, 13 files. Extended 2026-11-30 (#17791): disabled-tools and instructions had landed in the directory and were running under the directory invocation without registry rows; the workflow assertion list and this row now name all fifteen files."
     },
     {
+      "id": "mcpx.worker.release-version",
+      "paths": ["pkgs/mcpx/worker/test/release-version.test.ts"],
+      "invocation": "cd pkgs/mcpx/worker && npm test",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-worker-tests.yml",
+        "job_step": "Run Worker tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "The active workflow runs npm test in pkgs/mcpx/worker; that package script executes this Vitest test."
+    },
+    {
       "id": "mcpx.conformance.official",
       "paths": ["pkgs/mcpx/internal/conformance/**", "pkgs/mcpx/scripts/conformance.sh"],
       "invocation": "bash scripts/conformance.sh $out (pinned upstream suite; nine legs)",
@@ -832,6 +1269,25 @@
       },
       "status": "mapped",
       "notes": "Pinned local servers; real-registry internet leg is intentionally omitted (#65, #1990)."
+    },
+    {
+      "id": "mcpx.realsoftware.playwright-isolation",
+      "paths": [
+        "pkgs/mcpx/internal/e2e/real_playwright_test.go",
+        "pkgs/mcpx/real-browser-servers.nix",
+        "lib/default.nix",
+        ".github/workflows/mcpx-realsoftware-nightly.yml"
+      ],
+      "invocation": "go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
+        "job_step": "browser-isolation / Run browser isolation and process cleanup tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [1990],
+      "notes": "Separate browser-only closure: nixpkgs playwright-mcp pins its Playwright runtime and matching Chromium; does not expand the ordinary real-server nightly dependency set."
     },
     {
       "id": "mcpx.container.tier2",
@@ -1408,6 +1864,7 @@
       "id": "desktop-commander.worker",
       "paths": [
         "pkgs/desktop-commander/worker/test/oauth.test.ts",
+        "pkgs/desktop-commander/worker/test/origin.test.ts",
         "pkgs/desktop-commander/worker/test/promote.test.ts",
         "pkgs/desktop-commander/worker/test/proxy.test.ts",
         "pkgs/desktop-commander/worker/test/version.test.ts"
@@ -2318,17 +2775,25 @@
       },
       "status": "mapped",
       "related_issues": [17913],
-      "notes": "Registered by #17913: the four contract-test suites id-check.yml runs in its basic-tier guard job were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell, id.bench.compare-script) were registered individually \u2014 so these four were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
+      "notes": "Registered by #17913: the four contract-test suites id-check.yml runs in its basic-tier guard job were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell, id.bench.compare-script) were registered individually — so these four were invisible to the registry while check-suite-registry.sh read clean. The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "ci.workflow-lint",
       "paths": [
         ".github/scripts/fleet-sync-probe.test.sh",
         ".github/scripts/check-workflows.test.sh",
+        ".github/scripts/pm-console-edge-cf-release-secrets.test.sh",
+        ".github/scripts/pm-console-edge-deploy-secrets.test.sh",
+        ".github/scripts/worker-deploy-secrets.test.sh",
+        ".github/scripts/kv-nonprod-decision-release-secrets.test.sh",
+        ".github/scripts/deploy-ready-gate-secrets.test.sh",
+        ".github/scripts/auto-release-secrets.test.sh",
         ".github/scripts/check-workflows.sh",
         ".github/scripts/pm-dispatch-queue-post.test.sh",
         ".github/scripts/check-ci-policy-agreement.test.sh",
         ".github/scripts/check-ci-policy-agreement.sh",
+        ".github/scripts/check-cors-policy.test.sh",
+        ".github/scripts/check-cors-policy.sh",
         ".github/scripts/check-suite-registry.test.sh",
         ".github/scripts/check-suite-registry.sh",
         ".github/scripts/check-controlled-pool-tests.test.sh",
@@ -2348,7 +2813,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [12235, 5743, 8950, 7089, 6188, 1342, 2605, 12232, 1782, 9546, 14444, 17912],
+      "related_issues": [12235, 5743, 8950, 7089, 6188, 1342, 2605, 12232, 1782, 9546, 14444, 17912, 24281],
       "notes": "Registered by #17912: the eleven contract-test suites workflow-lint.yml runs across its three basic-tier jobs were wired but had no registry entry in any status, while sibling .github/scripts suites (ci.production-line-limit, ci.root-status-files, fleet.static-release, mcpx-fix-test-guard.shell) were registered individually — so this venue's suites were invisible to the registry while check-suite-registry.sh read clean. Three of the eleven (main-broken-budget, main-broken-find-existing, check-fork-schedule-stall) also run in scripts-test.yml; workflow-lint.yml is the primary venue named here. The registry records configuration, not an automatic coverage claim."
     },
     {
@@ -2485,6 +2950,76 @@
       "status": "mapped",
       "related_issues": [17739],
       "reason": "Truthed by #17739: scripts-test.yml is active and names each of the three suites in its own step; the disabled_manually note was stale registry state."
+    },
+    {
+      "id": "pkgs-id.update-nixpkgs-hydra-gate",
+      "paths": ["pkgs/id/scripts/test_update_nixpkgs_inputs.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_update_nixpkgs_inputs.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run update-nixpkgs-inputs Hydra-gate unit tests (#24154)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24154],
+      "reason": "Registered by #24154: the 14-test Hydra cache-gate unit suite beside the pkgs/id copy of update-nixpkgs-inputs.py had no registry entry and no CI step; only the scripts/tests cross-copy contract suite ran."
+    },
+    {
+      "id": "pkgs-id.check-research-book",
+      "paths": ["pkgs/id/scripts/test_check_research_book.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_check_research_book.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run research-book checker unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24171],
+      "reason": "Registered by #24171: the 14-test research-book checker unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.key-parity-generate",
+      "paths": ["pkgs/id/scripts/test_key_parity_generate.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_key_parity_generate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run key-parity generator unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24171],
+      "reason": "Registered by #24171: the 13-test key-parity generator unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.term-parity-generate",
+      "paths": ["pkgs/id/scripts/test_term_parity_generate.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_term_parity_generate.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run term-parity generator unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24171],
+      "reason": "Registered by #24171: the 8-test term-parity generator unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
+    },
+    {
+      "id": "pkgs-id.visible-state-receipt",
+      "paths": ["pkgs/id/scripts/test_visible_state_receipt.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/id/scripts -p 'test_visible_state_receipt.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "Run visible-state receipt unit tests (#24171)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24171],
+      "reason": "Registered by #24171: the 13-test visible-state receipt unit suite had no registry entry and no CI step; the registered shell wrappers run the generators on the real corpus/fixtures, never this suite."
     },
     {
       "id": "scripts.nix-dep-gate",
@@ -3320,8 +3855,15 @@
     },
     {
       "id": "id.android-shell.structure",
-      "paths": ["pkgs/id/android/check-android-shell.sh"],
-      "invocation": "bash pkgs/id/android/check-android-shell.sh",
+      "paths": [
+        "pkgs/id/android/check-android-shell.sh",
+        ".github/scripts/id-android-guards.test.sh",
+        "pkgs/id/android/app/src/main/AndroidManifest.xml",
+        "pkgs/id/android/app/src/main/java/org/developingtoday/id/MainActivity.kt",
+        "pkgs/id/android/app/src/main/java/org/developingtoday/id/NdefUriDecoder.java",
+        "pkgs/id/android/app/src/test/java/org/developingtoday/id/NdefUriDecoderFixtureTest.java"
+      ],
+      "invocation": "bash pkgs/id/android/check-android-shell.sh; bash .github/scripts/id-android-guards.test.sh",
       "venue": {
         "workflow": ".github/workflows/scripts-test.yml",
         "job_step": "Run id Android shell structural tests (#17917)",
@@ -3397,12 +3939,12 @@
       "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "bun test",
+        "job_step": "bun test plugin/core",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Shared daemon client tests remain active after the v1 OpenCode adapter retirement; the V2 adapter imports this packaged core directly."
+      "notes": "Shared daemon client tests run in the mcpx test workflow's dedicated bun test plugin/core step; the V2 adapter imports this packaged core directly."
     },
     {
       "id": "mcpx.worker",
@@ -3462,6 +4004,8 @@
         "pkgs/id/crates/id-core/tests/legacy_hash_vectors.rs",
         "pkgs/id/crates/id-core/tests/location_ref.rs",
         "pkgs/id/crates/id-core/tests/namespace_definition.rs",
+        "pkgs/id/crates/id-core/tests/namespace_binding.rs",
+        "pkgs/id/crates/id-core/tests/namespace_delegation.rs",
         "pkgs/id/crates/id-core/tests/numeric_order_prop.rs",
         "pkgs/id/crates/id-core/tests/numeric_value_prop.rs",
         "pkgs/id/crates/id-core/tests/signed_envelope_identity.rs",
@@ -3510,9 +4054,7 @@
     },
     {
       "id": "id.rust.id-directory.atlas-reader-grant",
-      "paths": [
-        "pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"
-      ],
+      "paths": ["pkgs/id/crates/id-directory/tests/atlas_reader_grant.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
@@ -3567,6 +4109,19 @@
       },
       "status": "mapped",
       "notes": "Native-redb row oracle for E6 shared event/body/chain/fork persistence, generated keys/bodies and aborted partial writes; tenant protocol and row-layer tests. This is not EventStoreBackend conformance."
+    },
+    {
+      "id": "id.rust.id-store.resolution-chain.unit",
+      "paths": ["pkgs/id/crates/id-store/src/resolution_chain.rs"],
+      "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-store --lib resolution_chain",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pure ordered-upstream priority selection, preserving all matching candidates from the winning authority."
     },
     {
       "id": "id.rust.id-currency-registry.integration",
@@ -3660,7 +4215,9 @@
         "pkgs/id/crates/id-store/tests/location_index_model.rs",
         "pkgs/id/crates/id-store/tests/location_privacy.rs",
         "pkgs/id/crates/id-store/tests/name_candidates.rs",
+        "pkgs/id/crates/id-store/tests/namespace_binding_resolution.rs",
         "pkgs/id/crates/id-store/tests/namespace_registry_model.rs",
+        "pkgs/id/crates/id-store/tests/namespace_resolution_context.rs",
         "pkgs/id/crates/id-store/tests/native_setup_consumer.rs",
         "pkgs/id/crates/id-store/tests/numeric_registry.rs",
         "pkgs/id/crates/id-store/tests/sidecar_migration.rs",
@@ -3753,9 +4310,11 @@
       "id": "id.rust.crate-tests",
       "paths": [
         "pkgs/id/crates/id-caps/tests/query_cap_non_interference.rs",
+        "pkgs/id/crates/id-caps/tests/query_policy.rs",
         "pkgs/id/crates/id-client/tests/android_dependency_boundary.rs",
         "pkgs/id/crates/id-client/tests/authenticated_session.rs",
         "pkgs/id/crates/id-client/tests/enrollment_envelope.rs",
+        "pkgs/id/crates/id-client/tests/local_journal.rs",
         "pkgs/id/crates/id-core/tests/board_view_forest.rs",
         "pkgs/id/crates/id-core/tests/board_view_paging.rs",
         "pkgs/id/crates/id-core/tests/board_view_tokens.rs",
@@ -4090,6 +4649,48 @@
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "scripts.muse-pinned-binaries",
+      "paths": ["scripts/muse/test-pinned-binaries.sh"],
+      "invocation": "bash scripts/muse/test-pinned-binaries.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Muse pinned-binary reader tests (#18344)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18344],
+      "notes": "Stubbed pin-table validator/drift oracle. Runs in a pristine checkout, with an explicit executable-bit assertion so packaging regressions cannot hide behind a local chmod. Registration records configuration, not a completed run."
+    },
+    {
+      "id": "scripts.muse-publish-fleet",
+      "paths": ["scripts/muse/test-publish-fleet.sh", "scripts/muse/publish-fleet.sh"],
+      "invocation": "bash scripts/muse/test-publish-fleet.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run Muse publish-fleet contract tests (#24179)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24179],
+      "notes": "Stubbed git argv oracle plus empty-exit-0 mktemp shim: an empty mktemp -d result must fail by name before any worktree/build step (#24179). Registration records configuration, not a completed run."
+    },
+    {
+      "id": "scripts.muse-bootstrap-pins",
+      "paths": ["scripts/tests/test_muse_bootstrap_pins.py"],
+      "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_muse_bootstrap_pins.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run muse bootstrap pins contract tests (#18344)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [18344],
+      "notes": "Fixture URL and installed-byte oracle for TSV-driven tools bootstrap, standalone table fetch and fail-closed validation. Wired into the existing nightly/manual main-tier scripts-test workflow; registration is configuration, not evidence of a completed run."
+    },
+    {
       "id": "scripts.dependabot-npm-targets",
       "paths": ["scripts/tests/test_dependabot_npm_targets.py"],
       "invocation": "python3 -m unittest discover -s scripts/tests -p 'test_dependabot_npm_targets.py' -v",
@@ -4130,6 +4731,34 @@
       "status": "mapped",
       "related_issues": [7597, 18031],
       "notes": "Registered by #18031: this suite was already wired in scripts-test.yml (job update-nixpkgs-inputs-contract, dedicated step) but had no registry row at all (the checker inventory only covers pkgs/id + pkgs/mcpx, so the omission was invisible to it). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.check-design-19585",
+      "paths": ["scripts/check-design-19585.test.sh", "scripts/check-design-19585.sh"],
+      "invocation": "bash scripts/check-design-19585.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-design-19585 contract tests (#23823)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23823],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: cited refs must be regular files (#23823). The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "scripts.check-seat-scripts",
+      "paths": ["scripts/muse/check-seat-scripts.test.sh", "scripts/muse/check-seat-scripts.sh"],
+      "invocation": "bash scripts/muse/check-seat-scripts.test.sh",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-seat-scripts contract tests (#23821)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23821],
+      "notes": "Registered by lane 0936-R-BE807 with the suite: argument/hash boundary (#23821); the #19390 heal oracle inside the script is separately red on main (stale SB_SOCK grep). The registry records configuration, not an automatic coverage claim."
     },
     {
       "id": "nixos.turso-mesh-snapshots",
@@ -4441,7 +5070,7 @@
       },
       "status": "mapped",
       "related_issues": [17753, 17921],
-      "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (push/PR on pkgs/fleet paths) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
+      "notes": "Boundary-external suites: wired by #17753 in fleet-python-tests.yml (main push on pkgs/fleet paths; no PR trigger per the CI policy) alongside the registered fleet.python-client suites, but never entered in the registry themselves; check-suite-registry.sh discovery only scans pkgs/id/** and pkgs/mcpx/**, so it could not see this family. Stdlib unittest suites, no network or credentials; the venue step runs each file individually and fails loudly if the enumeration comes up empty. Registered by #17921 (boundary-external census, lane 0900-IA)."
     },
     {
       "id": "bws.to-sops-check",
@@ -4979,9 +5608,7 @@
     },
     {
       "id": "id.book.app-roster",
-      "paths": [
-        "pkgs/id/scripts/test_app_roster.py"
-      ],
+      "paths": ["pkgs/id/scripts/test_app_roster.py"],
       "invocation": "python3 -B -m unittest discover -s pkgs/id/scripts -p test_app_roster.py",
       "venue": {
         "workflow": ".github/workflows/id-docs.yml",
@@ -4991,6 +5618,130 @@
       },
       "status": "mapped",
       "notes": "Hermetic oracle covers manifest add/remove/rename, duplicate IDs, and declaration-only hosts; the id-docs workflow also runs the roster freshness check."
+    },
+    {
+      "id": "id.checklist.web-resize",
+      "paths": [
+        "pkgs/id/apps/checklist/core/App.roc",
+        "pkgs/id/apps/checklist/README.md",
+        "pkgs/id/apps/checklist/tests/web-resume.html",
+        "pkgs/id/e2e/checklist-resize.config.ts",
+        "pkgs/id/e2e/checklist-resize.spec.ts",
+        "pkgs/id/examples/roc-web-wasm/web/embed.mjs",
+        "pkgs/id/examples/roc-web-wasm/web/renderer.mjs",
+        "pkgs/id/nix-common.nix"
+      ],
+      "invocation": "Build pkgs/id/apps/checklist/web/checklist-web.wasm, then node node_modules/@playwright/test/cli.js test --config=checklist-resize.config.ts --project=chromium checklist-resize.spec.ts (from pkgs/id/e2e)",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "web-wasm / Run Checklist resize continuity in headless Chromium",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22593],
+      "notes": "Synthetic Checklist browser scenario exercises the normal roc-wasm-app entry point. Its oracle reads the per-window Checklist operation log and selected ID before and after narrow to wide to narrow resize; two page sessions and cancel prove isolation and no duplicate write. Physical posture is outside this browser receipt."
+    },
+    {
+      "id": "model-deprecation-watch-sweep.contract",
+      "paths": ["scripts/model-deprecation-watch-sweep.test.sh", "scripts/model-deprecation-watch-sweep.sh"],
+      "invocation": "bash scripts/model-deprecation-watch-sweep.test.sh (hermetic stub curl; no network)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run model-deprecation sweep contract tests (#23792)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23792],
+      "notes": "Added by lane 0936-R-BE803 (#23792): the sweep previously exited 0 when every provider fetch failed, ignored arguments, and defaulted on an explicitly-empty MODEL_DEPRECATION_WATCH_DIR. The contract suite pins fail-closed exits; wired as an explicit scripts-test step in the same change. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "check-design-14478.contract",
+      "paths": ["scripts/check-design-14478.test.sh", "scripts/check-design-14478.sh"],
+      "invocation": "bash scripts/check-design-14478.test.sh (hermetic fixture git repos)",
+      "venue": {
+        "workflow": ".github/workflows/scripts-test.yml",
+        "job_step": "update-nixpkgs-inputs-contract / Run check-design-14478 contract tests (#23793)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23793],
+      "notes": "Added by lane 0936-R-BE803 (#23793): the scope guard previously ignored arguments and certified scope when origin/main did not resolve (the diff failure was masked inside a command substitution). The contract suite pins refusal paths; wired as an explicit scripts-test step in the same change. The registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "id.examples.midway-controls",
+      "paths": ["pkgs/id/examples/roc-web-wasm/test/midway-controls.test.mjs"],
+      "invocation": "node --test pkgs/id/examples/roc-web-wasm/test/midway-controls.test.mjs",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [23609],
+      "reason": "The suite is invoked by pkgs/id/scripts/verify-midway.sh, but no active workflow or flake check references that wrapper or this test file. id-roc-game.yml runs separate roc-web-wasm tests; it does not run midway-controls.test.mjs."
+    },
+    {
+      "id": "id.hosted-worker.fork-frozen-equivalence",
+      "paths": ["pkgs/id/hosted-worker/test/fork-frozen-equivalence.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/fork-frozen-equivalence.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.hosted-worker.policy-snapshot-matrix",
+      "paths": ["pkgs/id/hosted-worker/test/policy-snapshot-matrix.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/policy-snapshot-matrix.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.hosted-worker.three-store-equivalence",
+      "paths": ["pkgs/id/hosted-worker/test/three-store-equivalence.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/three-store-equivalence.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.hosted-worker.three-store-remainder",
+      "paths": ["pkgs/id/hosted-worker/test/three-store-remainder.test.ts"],
+      "invocation": "cd pkgs/id/hosted-worker && node --experimental-transform-types --test test/three-store-remainder.test.ts",
+      "venue": null,
+      "status": "uncovered",
+      "related_issues": [22076],
+      "reason": "This local test is not named by the hosted-worker package test script, and no workflow or flake check references it."
+    },
+    {
+      "id": "id.peer-explorer.view",
+      "paths": ["pkgs/id/peer-explorer/view.test.ts"],
+      "invocation": "cd pkgs/id-explorer && node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts",
+      "venue": {
+        "workflow": ".github/workflows/id-explorer-deploy.yml",
+        "job_step": "apps / Build and check browser apps before releasing the Worker",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22076],
+      "notes": "The id-explorer apps job explicitly passes this TypeScript test alongside its browser test glob."
+    },
+    {
+      "id": "mcpx.scripts.openapi-sdk-check-args",
+      "paths": ["pkgs/mcpx/scripts/tests/test_openapi_sdk_check_args.py"],
+      "invocation": "python3 -m unittest discover -s pkgs/mcpx/scripts/tests -p 'test_openapi_sdk_check_args.py' -v",
+      "venue": {
+        "workflow": ".github/workflows/mcpx-test.yml",
+        "job_step": "unit job / OpenAPI SDK check argument regressions (#23275)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [23275, 23277],
+      "notes": "The unit job invokes this exact unittest discovery command."
     }
   ],
   "waivers": []

@@ -500,7 +500,7 @@ ${sections.header}${sections.queues}${sections.sessions}${questionsHtml}`,
     provenance,
     "/attention",
     act?.identities ? ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT : "",
-    detail ? freshnessChips(detail, ["orchestration", "attention", "registry"]) : "",
+    detail ? freshnessChips(detail, ["orchestration", "attention"]) : "",
   );
 }
 
@@ -826,6 +826,6 @@ ${attentionFragment("sessions", skel("sessions"), refsQuery, { initial: true })}
     provenance,
     "/attention",
     ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT + FRAG_WATCHDOG_SCRIPT,
-    detail ? freshnessChips(detail, ["orchestration", "attention", "registry"]) : "",
+    detail ? freshnessChips(detail, ["orchestration", "attention"]) : "",
   );
 }

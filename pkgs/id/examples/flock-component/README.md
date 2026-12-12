@@ -1,0 +1,77 @@
+# A typed component around the Roc flight guest
+
+Run one steering policy from Node through the browser ABI and from Rust through
+a typed component. The component embeds the original `flock.wasm` byte for byte.
+The standalone crate and its optional Cranelift compiler stay outside the ID
+workspace and CLI.
+
+## Try the comparison
+
+Use Linux x86-64, the ID Rust toolchain and the pinned tools in
+[`pkgs/id`](../../nix-common.nix). From this directory run
+
+```sh
+cargo test --locked
+bash ../flock-roc/verify.sh
+bash build.sh
+node reference.mjs
+cargo run --locked --features replay --example replay
+```
+
+The normal [Roc tests](../flock-roc/README.md) first build both the native
+and browser guests. [build.sh](build.sh) uses Zig, wasm-tools and Python 3
+to build and validate `target/flight/flight.wasm`. The validated text is
+`target/flight/composed.wat`. The wasm-tools 1.260 WIT printer cannot project
+the two exported record types into a package. Use the original WIT as input.
+The Node oracle then starts the browser ABI with an empty import object and
+writes 1,024 steering rows. The Rust example compiles the component with
+Wasmtime 49.0.7, supplies no imports and uses bindings generated from the
+[checked-in WIT](wit/world.wit). An incompatible export fails instantiation.
+The host compares every tick and all five steering fields with the Node result.
+
+## Observation convention
+
+`tick` names the desired steering row. A nonzero tick carries the observation
+of **the preceding tick**. A fresh call starting at 32 restores migration at
+31 before advancing. Tick zero requires an empty observation and reads the
+initial row. Later calls in the same instance must continue in order. Switch
+instances before rollover, a seek or a different flight.
+
+The WIT record lacks occupied-cell and peak counts. This experiment supports
+four synthetic distributions only.
+
+| Population and same-cell pairs | Occupied cells | Largest cell |
+| --- | ---: | ---: |
+| Empty | 0 | 0 |
+| Dispersed, zero pairs | Population | 1 |
+| Six birds and three pairs | 4 | 3 |
+| All birds in one cell | 1 | Population |
+
+The six-bird fixture chooses the geometry from the [Roc example](../flock-roc/README.md).
+Other geometries can have the same pair count. Never infer geometry from real
+telemetry here. Extend the WIT with explicit counts before live use.
+
+## Bounds and interpretation
+
+- The host checks 1–256 contiguous records before lowering. Each call copies
+  32 bytes per input and 24 bytes per output, plus canonical headers. At 256
+  ticks the adapter reserves 8,192 and 6,144 bytes respectively. These are
+  private fixed buffers reused only after the synchronous lift completes.
+- The Roc instance owns the live model and web allocations. A small internal
+  bridge copies command and view bytes across separate linear memories. No
+  WASI or host I/O is exposed. The Rust store caps each memory at 16 MiB and
+  replenishes one billion fuel units per call. A trap ends the session.
+- The adapter checks the whole list before advancing. A rejected observation
+  returns a WIT error. The browser ABI instead repeats the existing row.
+  A malformed response traps. The example verifies refusal, reuse after
+  refusal, a repeated tick and a forced fuel trap.
+- The Node totals count command and view bytes. The component figures count
+  record payloads per outer call. Inside the component, the adapter still
+  performs the web calls for each tick. Both reports include cold startup
+  and process high-water RSS on Linux. The timed Rust loop excludes the
+  comparison, while Node includes string construction in its row collection.
+  Different engines and JIT costs make these diagnostics unsuitable as a
+  speed ranking. Use the original guest for regular flights.
+
+[#22774](https://github.com/developing-today/code/issues/22774) tracks further
+qualification, including another independent component consumer.

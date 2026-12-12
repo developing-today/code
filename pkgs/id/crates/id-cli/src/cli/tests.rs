@@ -4481,3 +4481,499 @@ fn test_cli_parse_http_request_operator_credentials() {
         Some(std::path::PathBuf::from("secrets"))
     );
 }
+
+/// Oracle: Clap accepts the one-ticket shape and conversion fixes identity inputs.
+/// This format-only fixture does not exercise invitation decoding or signatures.
+#[test]
+fn test_top_level_join_ticket_invitation_is_available() {
+    let ticket = "id://ticket/IFBEGRCFIZDUQSKK";
+    let parsed = try_parse_on_big_stack(["id", "join", ticket]);
+    assert!(
+        parsed.is_ok(),
+        "id join must accept a self-contained ticket; parser returned: {parsed:?}"
+    );
+    let Some(Command::Join(args)) = parsed.unwrap().command else {
+        panic!("expected the top-level join command");
+    };
+    // The ticket carries a capability; Debug must not print it.
+    let debug = format!("{args:?}");
+    assert!(!debug.contains(ticket), "ticket leaked in Debug: {debug}");
+    assert!(debug.contains("<redacted>"));
+    let WorldJoinArgs {
+        node,
+        capability,
+        invitation,
+        world,
+        module_hash,
+        release_identity,
+        via,
+        ..
+    } = args.into_world_join();
+    // Oracle: the ticket alone supplies identity; no override can slip in.
+    assert!(node.is_none() && capability.is_none() && world.is_none());
+    assert!(module_hash.is_none() && release_identity.is_none());
+    assert_eq!(invitation.as_deref(), Some(ticket));
+    assert_eq!(via, WorldVia::Iroh);
+}
+
+/// Oracle: the ticket surface must not allow caller-supplied identity/transport.
+#[test]
+fn test_top_level_join_rejects_identity_overrides() {
+    let ticket = "id://ticket/IFBEGRCFIZDUQSKK";
+    for flag in [
+        "--capability",
+        "--world",
+        "--module-hash",
+        "--release-identity",
+        "--via",
+        "--ssh-host-key",
+    ] {
+        let error = try_parse_on_big_stack(["id", "join", ticket, flag, "override"])
+            .expect_err("ticket identity overrides must be rejected");
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+    let error = try_parse_on_big_stack(["id", "join", ticket, "extra-node"])
+        .expect_err("an extra positional node must be rejected");
+    assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
+}
+
+/// Oracle: the pre-existing world join still accepts both its explicit identity
+/// and invitation forms; the new shorthand must not narrow the legacy parser.
+#[test]
+fn test_legacy_world_join_keeps_identity_and_invitation_options() {
+    let node = "01".repeat(32);
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "join",
+        &node,
+        "--capability",
+        "cap",
+        "--world",
+        "world",
+        "--module-hash",
+        "module",
+        "--release-identity",
+        "release",
+        "--via",
+        "ssh",
+        "--ssh-host-key",
+        "SHA256:host",
+    ]);
+    let Some(Command::World(command)) = cli.command else {
+        panic!("expected world command");
+    };
+    let WorldCommand::Join(args) = *command else {
+        panic!("expected legacy join");
+    };
+    assert_eq!(args.node.as_deref(), Some(node.as_str()));
+    assert_eq!(args.capability.as_deref(), Some("cap"));
+    assert_eq!(args.world.as_deref(), Some("world"));
+    assert_eq!(args.module_hash.as_deref(), Some("module"));
+    assert_eq!(args.release_identity.as_deref(), Some("release"));
+    assert_eq!(args.via, WorldVia::Ssh);
+    assert_eq!(args.ssh_host_key.as_deref(), Some("SHA256:host"));
+    assert!(args.invitation.is_none());
+
+    let ticket = "id://ticket/IFBEGRCFIZDUQSKK";
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "join",
+        "--invitation",
+        ticket,
+        "--receipt",
+        "receipt.json",
+    ]);
+    let Some(Command::World(command)) = cli.command else {
+        panic!("expected world command");
+    };
+    let WorldCommand::Join(args) = *command else {
+        panic!("expected legacy invitation join");
+    };
+    assert_eq!(args.invitation.as_deref(), Some(ticket));
+    assert_eq!(
+        args.receipt.as_deref(),
+        Some(std::path::Path::new("receipt.json"))
+    );
+}
+
+/// Oracle: the public CLI accepts a complete share request without a redundant
+/// --share flag, including QR output. No new symbols are needed for the red test.
+#[test]
+fn test_top_level_share_accepts_ticket_request() {
+    let node = "01".repeat(32);
+    let parsed = try_parse_on_big_stack([
+        "id",
+        "share",
+        &node,
+        "--admin-token",
+        "test-admin-secret",
+        "--name",
+        "Friend",
+        "--world",
+        "garden",
+        "--qr-svg",
+        "invite.svg",
+    ]);
+    assert!(
+        parsed.is_ok(),
+        "id share must accept a ticket request; parser returned: {parsed:?}"
+    );
+}
+
+/// Oracle: share is exactly the existing invite request with share enabled;
+/// omitted limits stay unset so the handler retains its one-use/expiry defaults.
+#[test]
+fn test_top_level_share_adapter_defaults_and_redacted_debug() {
+    let node = "01".repeat(32);
+    let cli = parse_on_big_stack([
+        "id",
+        "share",
+        &node,
+        "--admin-token",
+        "test-admin-secret",
+        "--name",
+        "Friend",
+        "--world",
+        "garden",
+    ]);
+    let debug = format!("{cli:?}");
+    assert!(
+        !debug.contains("test-admin-secret"),
+        "admin token leaked: {debug}"
+    );
+    assert!(debug.contains("<redacted>"));
+    let Some(Command::Share(args)) = cli.command else {
+        panic!("expected share command");
+    };
+    let args = args.into_world_invite();
+    assert!(args.share);
+    assert_eq!(args.node, node);
+    assert_eq!(args.name, "Friend");
+    assert_eq!(args.admin_token, "test-admin-secret");
+    assert_eq!(args.world.as_deref(), Some("garden"));
+    assert!(args.role.is_none() && args.expires_in.is_none() && args.uses.is_none());
+    assert!(args.addrs.is_empty() && !args.no_relay && args.qr_svg.is_none());
+}
+
+/// Oracle: all supported caller options survive unchanged; the legacy invite
+/// parser independently specifies the same request, except for intrinsic share.
+#[test]
+fn test_top_level_share_preserves_invite_options() {
+    let node = "01".repeat(32);
+    let options = [
+        &node,
+        "--admin-token",
+        "test-admin-secret",
+        "--name",
+        "Friend",
+        "--world",
+        "garden",
+        "--role",
+        "observer",
+        "--expires-in",
+        "12h",
+        "--uses",
+        "3",
+        "--addr",
+        "127.0.0.1:17001",
+        "--addr",
+        "[::1]:17002",
+        "--no-relay",
+        "--qr-svg",
+        "invite.svg",
+    ];
+    let cli = parse_on_big_stack(["id", "share"].into_iter().chain(options.iter().copied()));
+    let Some(Command::Share(args)) = cli.command else {
+        panic!("expected share command");
+    };
+    let share = args.into_world_invite();
+    let cli = parse_on_big_stack(
+        ["id", "world", "invite", "--share"]
+            .into_iter()
+            .chain(options.iter().copied()),
+    );
+    let Some(Command::World(command)) = cli.command else {
+        panic!("expected world command");
+    };
+    let WorldCommand::Invite(invite) = *command else {
+        panic!("expected invite command");
+    };
+    assert_eq!(share.node, invite.node);
+    assert_eq!(share.admin_token, invite.admin_token);
+    assert_eq!(share.name, invite.name);
+    assert_eq!(share.world, invite.world);
+    assert_eq!(share.role, invite.role);
+    assert_eq!(share.expires_in, Some(43_200));
+    assert_eq!(share.expires_in, invite.expires_in);
+    assert_eq!(share.uses, Some(3));
+    assert_eq!(share.uses, invite.uses);
+    assert_eq!(share.addrs, invite.addrs);
+    assert_eq!(share.addrs.len(), 2);
+    assert!(share.no_relay && invite.no_relay && share.share && invite.share);
+    assert_eq!(share.qr_svg, invite.qr_svg);
+    assert_eq!(
+        share.qr_svg.as_deref(),
+        Some(std::path::Path::new("invite.svg"))
+    );
+}
+
+/// Oracle: required identities cannot be omitted, repeated or overridden, and
+/// unsupported raw-capability, release and transport switches fail in Clap.
+#[test]
+fn test_top_level_share_rejects_incomplete_and_conflicting_requests() {
+    let node = "01".repeat(32);
+    let required = [
+        &node,
+        "--admin-token",
+        "test-admin-secret",
+        "--name",
+        "Friend",
+        "--world",
+        "garden",
+    ];
+    // The admin token intentionally supports an environment source; do not mutate
+    // process-global environment in a threaded unit suite to test its absence.
+    for omitted in [0..1, 3..5, 5..7] {
+        let args = required
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !omitted.contains(index))
+            .map(|(_, value)| *value);
+        let error = try_parse_on_big_stack(["id", "share"].into_iter().chain(args))
+            .expect_err("missing required share inputs must fail");
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+    }
+    for flag in [
+        "--capability",
+        "--invitation",
+        "--module-hash",
+        "--release-identity",
+        "--via",
+        "--ssh-host-key",
+        "--unknown",
+    ] {
+        let error = try_parse_on_big_stack(
+            ["id", "share"]
+                .into_iter()
+                .chain(required.iter().copied())
+                .chain([flag, "override"]),
+        )
+        .expect_err("unknown identity/transport arguments must fail");
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::UnknownArgument,
+            "{flag}"
+        );
+    }
+    for extra in [
+        vec!["--world", "elsewhere"],
+        vec!["extra-node"],
+        vec!["--share"],
+    ] {
+        assert!(
+            try_parse_on_big_stack(
+                ["id", "share"]
+                    .into_iter()
+                    .chain(required.iter().copied())
+                    .chain(extra),
+            )
+            .is_err(),
+            "conflicting or redundant inputs must fail"
+        );
+    }
+    assert!(
+        try_parse_on_big_stack(
+            ["id", "share"]
+                .into_iter()
+                .chain(required.iter().copied())
+                .chain(["--role", "admin"]),
+        )
+        .is_err(),
+        "unknown role must fail"
+    );
+}
+
+proptest::proptest! {
+    /// Oracle: share cannot be disabled by any supported limit/address option;
+    /// adapting a request preserves caller inputs and never invents limits.
+    #[test]
+    fn test_share_adapter_preserves_limits(
+        expires_in in proptest::option::of(1u64..=2_592_000),
+        uses in proptest::option::of(1u32..=u32::MAX),
+        no_relay in proptest::bool::ANY,
+        port in 1u16..=u16::MAX,
+    ) {
+        let addrs = vec![std::net::SocketAddr::from(([127, 0, 0, 1], port))];
+        let args = ShareTicketArgs {
+            node: "01".repeat(32), admin_token: "test-admin-secret".to_owned(),
+            name: "Friend".to_owned(), world: "garden".to_owned(), role: None,
+            expires_in, uses, no_relay, addrs: addrs.clone(), qr_svg: None,
+        }.into_world_invite();
+        proptest::prop_assert!(args.share);
+        proptest::prop_assert_eq!(args.expires_in, expires_in);
+        proptest::prop_assert_eq!(args.uses, uses);
+        proptest::prop_assert_eq!(args.no_relay, no_relay);
+        proptest::prop_assert_eq!(args.addrs, addrs);
+        proptest::prop_assert_eq!(args.world.as_deref(), Some("garden"));
+    }
+}
+
+/// Oracle: admin authorization remains required and uses the same hidden
+/// environment source as the existing invite command, without global env mutation.
+#[test]
+fn test_top_level_share_admin_environment_contract() {
+    on_big_stack(|| {
+        let command = Cli::command();
+        let share = command.find_subcommand("share").unwrap();
+        let admin = share
+            .get_arguments()
+            .find(|arg| arg.get_id() == "admin_token")
+            .unwrap();
+        assert!(admin.is_required_set());
+        assert_eq!(
+            admin.get_env(),
+            Some(std::ffi::OsStr::new("ID_WORLD_ADMIN_TOKEN"))
+        );
+        assert!(admin.is_hide_env_values_set());
+        let world = share
+            .get_arguments()
+            .find(|arg| arg.get_id() == "world")
+            .unwrap();
+        assert!(world.is_required_set() && world.get_env().is_none());
+    });
+}
+
+/// Oracle: the existing world invite keeps raw-capability mode by default;
+/// only the new surface makes share intrinsic.
+#[test]
+fn test_legacy_world_invite_keeps_raw_default() {
+    let cli = parse_on_big_stack([
+        "id",
+        "world",
+        "invite",
+        "node",
+        "--admin-token",
+        "test-admin-secret",
+        "--name",
+        "Friend",
+    ]);
+    let Some(Command::World(command)) = cli.command else {
+        panic!("expected world command");
+    };
+    let WorldCommand::Invite(args) = *command else {
+        panic!("expected invite command");
+    };
+    assert!(!args.share && args.uses.is_none());
+}
+
+/// Oracle: command counts in the book come from Clap's live command tree,
+/// excluding generated help commands and the web-only `login serve` leaf.
+/// This normalizes to the book's non-web profile under either feature set.
+#[test]
+fn test_book_command_counts_match_live_clap() {
+    fn leaves(command: &clap::Command) -> usize {
+        let children: Vec<_> = command
+            .get_subcommands()
+            .filter(|child| child.get_name() != "help")
+            .filter(|child| !(command.get_name() == "login" && child.get_name() == "serve"))
+            .collect();
+        if children.is_empty() {
+            1
+        } else {
+            children.into_iter().map(leaves).sum()
+        }
+    }
+    let (top, leaf) = on_big_stack(|| {
+        let command = Cli::command();
+        (
+            command
+                .get_subcommands()
+                .filter(|child| child.get_name() != "help")
+                .count(),
+            leaves(&command),
+        )
+    });
+    println!("live Clap counts: {top} top-level commands and {leaf} leaf commands");
+    let expected = format!("{top} top-level commands and {leaf} leaf commands");
+    for (path, content) in [
+        (
+            "reference/cli.md",
+            include_str!("../../../../book/reference/cli.md"),
+        ),
+        (
+            "concepts/architecture.md",
+            include_str!("../../../../book/concepts/architecture.md"),
+        ),
+        (
+            "concepts/shells.md",
+            include_str!("../../../../book/concepts/shells.md"),
+        ),
+        ("index.md", include_str!("../../../../book/index.md")),
+        (
+            "getting-started/shape.md",
+            include_str!("../../../../book/getting-started/shape.md"),
+        ),
+    ] {
+        assert!(
+            content
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(&expected),
+            "{path}: expected live Clap counts: {expected}"
+        );
+    }
+}
+
+/// Oracle: every supported connection/UX option survives the world-join adapter.
+#[test]
+fn test_top_level_join_accepts_connection_options() {
+    let cli = parse_on_big_stack([
+        "id",
+        "join",
+        "id://ticket/IFBEGRCFIZDUQSKK",
+        "--addr",
+        "127.0.0.1:17001",
+        "--addr",
+        "[::1]:17002",
+        "--no-relay",
+        "--after",
+        "7",
+        "--command-mode",
+        "--json",
+        "--receipt",
+        "receipt.json",
+    ]);
+    match cli.command {
+        Some(Command::Join(args)) => {
+            let args = args.into_world_join();
+            assert_eq!(
+                args.addrs,
+                vec![
+                    "127.0.0.1:17001".parse::<std::net::SocketAddr>().unwrap(),
+                    "[::1]:17002".parse::<std::net::SocketAddr>().unwrap(),
+                ]
+            );
+            assert!(args.no_relay && args.command_mode && args.json);
+            assert_eq!(args.after, Some(7));
+            assert_eq!(
+                args.receipt.as_deref(),
+                Some(std::path::Path::new("receipt.json"))
+            );
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert!(
+        try_parse_on_big_stack(["id", "join", "id://ticket/IFBEGRCFIZDUQSKK", "--json"]).is_err(),
+        "--json without --command-mode must be a clap error"
+    );
+}

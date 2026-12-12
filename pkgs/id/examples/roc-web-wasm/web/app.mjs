@@ -1,3 +1,4 @@
+import { midway, gameKey } from "./midway.mjs";
 import {
   encodeKeyEvent,
   parseTickIntervals,
@@ -20,7 +21,7 @@ const CATEGORIES = [
 ];
 
 const APP_CATALOG = [
-  // Games (13)
+  // Games
   {
     id: "chess",
     name: "Chess",
@@ -59,8 +60,14 @@ const APP_CATALOG = [
     controls: "Click any square or press digits 0–8.",
     caps: ["layout.self"],
   },
+  ...Array.from(midway, ([id,g]) => ({
+    id, name:g.name, category:"games", wasm:"./apps/"+id+"-web.wasm",
+    subtitle:g.hint, controls:g.keys.map(([k,v])=>k.toUpperCase()+" "+v).join(" · "),
+    seats:g.seats, caps:["layout.self",...g.caps],
+  })),
   { id: "asteroids", name: "Asteroids", category: "games", wasm: "./apps/asteroids-web.wasm", subtitle: "Vector space shooter with wrap-around physics.", controls: "Left/Right rotate, Up thrust, Space fire.", caps: ["layout.self", "time.tick"] },
   { id: "burrow", name: "Burrow", category: "games", wasm: "./apps/burrow-web.wasm", subtitle: "Grid digging puzzle with falling boulders.", controls: "Arrow keys / WASD move and dig.", caps: ["layout.self"] },
+  { id: "cloud-cobbler", exampleLine: "stitch", name: "Cloud Cobbler", category: "games", wasm: "./apps/cloud-cobbler-web.wasm", subtitle: "Stitch a temporary bridge across a disappearing gap.", controls: "Enter stitch, east, wait, or reset in the command field; the line control also works on touch screens.", caps: ["layout.self"] },
   { id: "cells", name: "Cells", category: "games", wasm: "./apps/cells-web.wasm", subtitle: "Cellular automata playground.", controls: "Space steps generation; arrows move cursor.", caps: ["layout.self", "time.tick"] },
   { id: "chip8", name: "CHIP-8", category: "games", wasm: "./apps/chip8-web.wasm", subtitle: "Pure Roc CHIP-8 virtual machine.", controls: "Hex keypad 0-9 / A-F; Space steps.", caps: ["layout.self", "time.tick"] },
   { id: "colony", name: "Colony", category: "games", wasm: "./apps/colony-web.wasm", subtitle: "Resource and settlement simulation.", controls: "Use semantic actions or command keys.", caps: ["layout.self", "time.tick"] },
@@ -99,6 +106,8 @@ const APP_CATALOG = [
   { id: "qr", name: "QR & D1 URI", category: "viewers", wasm: "./apps/qr-web.wasm", subtitle: "Canonical D1 uppercase alphanumeric QR encode/decode.", controls: "Encode or verify D1 URIs.", caps: ["layout.self"] },
   { id: "cal-personal", name: "Personal Calendar", category: "viewers", wasm: "./apps/cal-personal-web.wasm", subtitle: "Month and agenda views with RFC 5545 .ics import, export, and recurrence.", controls: "Add events, repeat them, page months, import or export .ics.", caps: ["layout.self"] },
   { id: "cal-shared", name: "Shared Calendar", category: "viewers", wasm: "./apps/cal-shared-web.wasm", subtitle: "Multi-writer calendar that keeps concurrent edits visible and shares free/busy per viewer.", controls: "Switch writers, add or move events, grant levels, sync, show free/busy.", caps: ["layout.self"] },
+  { id: "bill-split", exampleLine: "split 42.50 3 18", name: "Bill Split", category: "viewers", wasm: "./apps/bill-split-web.wasm", subtitle: "Share a restaurant bill down to the last cent.", controls: "Try split 42.50 3 18 for three people with an 18% tip.", caps: [] },
+  { id: "recipe-scaler", exampleLine: "scale 4 6 1.5 cups flour", name: "Recipe Scaler", category: "viewers", wasm: "./apps/recipe-scaler-web.wasm", subtitle: "Resize your ingredients for a different number of servings.", controls: "Try scale 4 6 1.5 cups flour, then servings 4 8.", caps: [] },
   { id: "checklist", name: "Checklist", category: "viewers", wasm: "./apps/checklist-web.wasm", subtitle: "Offline shared checklists that merge in any order and flag concurrent edits.", controls: "Switch writers, add, tick, reorder or clear items, sync.", caps: ["layout.self"] },
   { id: "timers", name: "Timers", category: "viewers", wasm: "./apps/timers-web.wasm", subtitle: "Countdown timers and a Pomodoro cycle that ring even while the app is closed.", controls: "Start, pause, resume or cancel named timers; run or skip Pomodoro phases.", caps: ["layout.self"] },
   { id: "poll", name: "Poll", category: "viewers", wasm: "./apps/poll-web.wasm", subtitle: "Plurality, approval, or ranked-choice voting with one ballot each.", controls: "Ask, add options, vote by number, close.", caps: ["layout.self"] },
@@ -175,12 +184,14 @@ let activeAppMeta = APP_CATALOG[0];
 let activeSessionId = null;
 let activeParticipant = 1;
 const joinedSeatsBySession = new Map();
+let clockSignature = "";
 let tickTimers = [];
 let ticksPaused = false;
 let tickSpeed = 1;
 let tickIntervalMs = 1000;
 
 function clearTimers() {
+  clockSignature = "";
   for (const id of tickTimers) clearInterval(id);
   tickTimers = [];
 }
@@ -295,6 +306,7 @@ function syncTickTimers() {
   clearTimers();
   if (!activeSessionId || !sessionPool.has(activeSessionId)) return;
   const intervals = parseTickIntervals(sessionPool.getWants(activeSessionId));
+  clockSignature = intervals.join(",");
   if (intervals.length === 0) {
     tickControlsEl.hidden = true;
     return;
@@ -362,6 +374,11 @@ function render() {
 
   const wants = sessionPool.getWants(activeSessionId);
   wantsEl.textContent = JSON.stringify(wants, null, 2);
+  // Some games subscribe only once the player presses start. Never
+  // restart the clock on every steering input.
+  if (midway.has(activeAppMeta.id) && parseTickIntervals(wants).join(",") !== clockSignature) {
+    syncTickTimers();
+  }
   renderSessionPoolBar();
   renderSecondarySlots();
 }
@@ -415,7 +432,30 @@ function renderCategoryTabs() {
   }
 }
 
+// Line-oriented guests consume a complete command, never a keystroke.
+const lineControls = document.getElementById("line-controls");
+const appLine = document.getElementById("app-line");
+lineControls.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!lineControls.hidden && activeSessionId === sessionIdFor(activeAppMeta)) {
+    dispatchInput(appLine.value);
+    appLine.select();
+  }
+});
+
+const originalKeys = Array.from(keypadEl.childNodes);
 async function selectApp(appMeta) {
+  const game = midway.get(appMeta.id);
+  keypadEl.replaceChildren(...(game ? game.keys.map(([key,label])=>{
+    const btn = document.createElement("button");
+    btn.className = "btn btn-sm";
+    btn.type = "button";
+    btn.dataset.key = key;
+    btn.textContent = label;
+    return btn;
+  }) : originalKeys));
+  lineControls.hidden = true;
+  keypadEl.hidden = Boolean(appMeta.exampleLine);
   clearTimers();
   const prevSid = activeSessionId;
   if (prevSid && prevSid !== sessionIdFor(appMeta) && sessionPool.has(prevSid)) {
@@ -447,6 +487,10 @@ async function selectApp(appMeta) {
       allowedCaps: appMeta.caps ?? ["layout.self"],
     });
     activeSessionId = sid;
+    if (appMeta.exampleLine && appMeta === activeAppMeta) {
+      lineControls.hidden = false;
+      appLine.value = appMeta.exampleLine;
+    }
 
     const wants = sessionPool.getWants(sid);
     const hasPlayers = wantsPlayers(wants);
@@ -508,7 +552,8 @@ btnBackground.addEventListener("click", () => {
 });
 
 screenHost.addEventListener("keydown", (event) => {
-  const encoded = encodeKeyEvent(event);
+  if (activeAppMeta.exampleLine) return;
+  const encoded = midway.has(activeAppMeta.id) ? gameKey(event.key) : encodeKeyEvent(event);
   if (encoded === null) return;
   event.preventDefault();
   dispatchInput(encoded);

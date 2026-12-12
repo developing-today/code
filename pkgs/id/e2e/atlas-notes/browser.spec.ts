@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -48,13 +48,16 @@ async function inspectFirst(page: Page) {
 
 type RevocationService = { child: ChildProcess; url: string; port: number };
 
-async function startRevocationService(statePath: string, port = 0): Promise<RevocationService> {
-  const script = process.env.ATLAS_NOTES_SERVICE_SCRIPT;
+async function startRevocationService(
+  statePath: string, port = 0, script = process.env.ATLAS_NOTES_SERVICE_SCRIPT, authored = false,
+): Promise<RevocationService> {
+  const atlas = process.env.ATLAS_NOTES_SESSION_ATLAS;
   const access = process.env.ID_ATLAS_NOTES_ACCESS;
   const contract = process.env.ID_ATLAS_NOTES_CONTRACT;
   if (!script || !access || !contract) throw new Error("Atlas Notes revocation host paths are missing");
   const child = spawn("python3", [
-    "-I", script, "--port", String(port), "--access-binary", access, "--state", statePath,
+    "-I", script, "--port", String(port), "--access-binary", access, authored ? "--notebook" : "--state", statePath,
+    ...(atlas ? ["--session-atlas-binary", atlas] : []),
   ], {
     env: { ...process.env, ID_ATLAS_NOTES_CONTRACT: contract },
     stdio: ["ignore", "pipe", "pipe"],
@@ -224,19 +227,71 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     await owner.getByRole("button", { name: "Grant note-a@r2 to Reader B" }).click();
     await expect(owner.getByRole("status")).toContainText("Granted Reader B access");
 
+    const searchbox = reader.getByRole("searchbox", { name: "Words from the note" });
+    await expect(searchbox).toHaveAccessibleName("Words from the note");
+    let openRequests = 0;
+    reader.on("request", (request) => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === "/api/atlas-notes/open") {
+        openRequests++;
+      }
+    });
     await search(reader, "orchard");
-    await expect(reader.locator("summary")).toHaveText(["note-a · r2"]);
+    const result = reader.locator("summary");
+    await expect(result).toHaveText(["note-a · r2"]);
+    await expect(result).toBeFocused();
+    const resultsTree = await result.ariaSnapshot();
+    expect(resultsTree).toContain("note-a · r2");
+    expect(await reader.locator("body").ariaSnapshot()).not.toContain("note-b");
     await inspectFirst(reader);
-    await reader.getByRole("button", { name: "Open exact revision" }).click();
+    const openButton = reader.getByRole("button", { name: "Open exact revision" });
+    await expect(openButton).toHaveAccessibleName("Open exact revision");
+    await expect(openButton).toBeFocused();
+    await reader.keyboard.press("Enter");
     await expect(reader.getByRole("status")).toHaveText("Revision opened.");
+    const heading = reader.getByRole("heading", { name: "Opened revision" });
+    await expect(heading).toBeFocused();
+    expect(openRequests).toBe(1);
+    await expect(reader.locator("#identity")).toHaveText("note-a · r2");
+    await expect(reader.locator("#provenance")).toHaveText("Provenance: pub-a2");
     await expect(reader.locator("#text")).toHaveText("The orchard ledger records spring grafts.");
+
+    const downloadStarted = reader.waitForEvent("download");
+    await reader.getByRole("button", { name: "Export revision as JSON" }).click();
+    const download = await downloadStarted;
+    expect(download.suggestedFilename()).toBe("atlas-note.json");
+    const downloaded = join(work, "browser.json");
+    await download.saveAs(downloaded);
+    const terminal = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000,
+      input: "reader b\nsearch orchard\nexport 1 terminal.json\nexport 1 terminal.json\nquit\n",
+    });
+    expect(terminal.status, terminal.stderr).toBe(0);
+    expect(terminal.stdout).toContain("Exported: note-a @ r2");
+    expect(terminal.stdout).toContain("Could not save export:");
+    const exported = readFileSync(downloaded);
+    expect(exported.equals(readFileSync(join(work, "terminal.json")))).toBe(true);
+    expect(JSON.parse(exported.toString("utf8"))).toEqual({
+      format: "id.atlas-note.v1", source: { source_id: "note-a", revision_id: "r2" },
+      provenance_id: "pub-a2", text: "The orchard ledger records spring grafts.",
+    });
+    console.log("Browser download and terminal export match exactly for pub-a2.");
 
     await owner.getByRole("button", { name: "Revoke Reader B grant" }).click();
     await expect(owner.getByRole("status")).toContainText("Revoked Reader B's note-a@r2 grant");
+    const staleExport = reader.waitForResponse((response) => response.url().endsWith("/export"));
+    await reader.getByRole("button", { name: "Export revision as JSON" }).click();
+    expect((await staleExport).status()).toBe(409);
+    await expect(reader.getByRole("status")).toHaveText("Export refused. Search again to check current access.");
     const staleOpen = reader.waitForResponse((response) => response.url().endsWith("/open"));
-    await reader.getByRole("button", { name: "Open exact revision" }).click();
+    await openButton.focus();
+    await reader.keyboard.press("Enter");
     expect((await staleOpen).status()).toBe(409);
     await expect(reader.getByRole("status")).toContainText("Search again");
+    await expect(reader.locator("#text")).toBeEmpty();
+    const deniedTree = await reader.locator("body").ariaSnapshot();
+    expect(deniedTree).not.toContain("The orchard ledger records spring grafts.");
+    expect(deniedTree).not.toContain("note-b");
+    expect(openRequests).toBe(2);
     await search(reader, "orchard");
     await expect(reader.getByRole("status")).toHaveText("No matching notes.");
 
@@ -266,6 +321,16 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
       pre_revoke_open: "allowed",
       revoke: "Reader A revoked Reader B grant through current ID session",
       stale_receipt_open_http_status: 409,
+      accessibility_baseline: {
+        evidence: "Chromium accessibility tree and keyboard, not physical assistive devices",
+        search: { role: "searchbox", name: "Words from the note" },
+        focused_result_tree: resultsTree,
+        open: { role: "button", name: "Open exact revision", requests_per_activation: 1 },
+        focus_after_open: { role: "heading", name: "Opened revision" },
+        confirmed_provenance: "pub-a2",
+        revoked_excerpt_in_accessibility_tree: false,
+        unshared_revision_in_accessibility_tree: false,
+      },
       post_revoke_search: [],
       restart: "same persistent GrantSet state file",
       reader_a_after_restart: ["note-a@r2", "note-b@r1"],
@@ -275,6 +340,223 @@ test("browser receipt: grant revocation denies stale receipts and persists acros
     console.log("Browser receipt: grant, search, open, revoke, stale denial, restart denial; note-b@r1 remained hidden from Reader B.");
     await owner.close();
     await reader.close();
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("identical Unicode text keeps each permitted publication in both hosts", async ({ page }) => {
+  const script = process.env.ATLAS_NOTES_DUPLICATE_SCRIPT;
+  test.skip(!script, "Run verify_hosts.sh for the duplicate publication fixture");
+  const work = mkdtempSync(join(tmpdir(), "id-notes-copies-"));
+  const state = join(work, "grants.json");
+  let service = await startRevocationService(state, 0, script);
+  const terminal = (input: string) => {
+    const result = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000, input: input + "\nquit\n",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  try {
+    const revisions = [
+      { source_id: "note-a", revision_id: "r2", publication: "pub-a2" },
+      { source_id: "note-b", revision_id: "r1", publication: "pub-b1" },
+    ];
+    await page.goto(new URL("/atlas-notes", service.url).href);
+    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    expect(terminal("publish\ngrant")).toContain("Granted Reader B");
+    await search(page, "orchard");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2", "note-b · r1"]);
+    const output = terminal("search orchard\nopen 1\nexport 1 a.json\nopen 2\nexport 2 b.json");
+    for (const [i, { source_id, revision_id, publication }] of revisions.entries()) {
+      expect(output).toContain("Opened: " + source_id + " @ " + revision_id);
+      const details = page.locator("details").nth(i);
+      await details.locator("summary").click();
+      await details.getByRole("button", { name: "Open exact revision" }).click();
+      await expect(page.locator("#provenance")).toHaveText("Provenance: " + publication);
+      await expect(page.locator("#text")).toHaveText("Orchard café — 東京");
+      const pending = page.waitForEvent("download");
+      await details.getByRole("button", { name: "Export revision as JSON" }).click();
+      const path = join(work, "web-" + i + ".json");
+      await (await pending).saveAs(path);
+      const bytes = readFileSync(path);
+      expect(bytes.equals(readFileSync(join(work, i === 0 ? "a.json" : "b.json")))).toBe(true);
+      expect(JSON.parse(bytes.toString("utf8"))).toEqual({
+        format: "id.atlas-note.v1", source: { source_id, revision_id },
+        provenance_id: publication, text: "Orchard café — 東京",
+      });
+    }
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await search(page, "orchard");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
+    await inspectFirst(page);
+    await expect(page.locator("details li")).toHaveCount(0);
+    expect(terminal("revoke\ngrant")).toContain("Granted Reader B");
+    for (const [name, action] of [["Export revision as JSON", "export"], ["Open exact revision", "open"]]) {
+      const denied = page.waitForResponse(response => response.url().endsWith("/" + action));
+      await page.getByRole("button", { name }).click();
+      expect((await denied).status()).toBe(409);
+    }
+    await stopRevocationService(service);
+    service = await startRevocationService(state, 0, script);
+    expect(terminal("publish\nreader b\nsearch orchard\nopen 1")).toContain("Opened: note-a @ r2");
+    await page.goto(new URL("/atlas-notes", service.url).href);
+    await expect(page.getByRole("status")).toContainText("Reader A ID session active");
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await search(page, "orchard");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("author across both hosts, replace a shared revision and reopen the local notebook", async ({ page }) => {
+  test.skip(!process.env.ATLAS_NOTES_SESSION_ATLAS, "Run verify_hosts.sh with Atlas FTS");
+  const work = mkdtempSync(join(tmpdir(), "id-authored-notes-"));
+  const snapshot = join(work, "notebook.json");
+  const start = () => startRevocationService(snapshot, 0, undefined, true);
+  let service = await start();
+  const terminal = (input: string) => {
+    const result = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000, input: input + "\nquit\n",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  const ready = async () => {
+    await page.goto(new URL("/atlas-notes", service.url).href);
+    await expect(page.getByRole("status")).toContainText("Write a note or search this local notebook.");
+    await expect(page.getByRole("button", { name: "Create Reader A sample notes" })).toBeHidden();
+  };
+  const switchToReader = async () => {
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(page.getByRole("status")).toContainText("Reader B session active");
+    await expect(page.getByRole("button", { name: "Publish revision" })).toBeHidden();
+  };
+  try {
+    await ready();
+    await page.getByLabel("New revision").fill("界".repeat(342));
+    await page.getByRole("button", { name: "Publish revision" }).click();
+    await expect(page.getByRole("status")).toContainText("at most 1,024 UTF-8 bytes");
+    await page.getByLabel("New revision").fill("Lantern café — 東京");
+    await page.getByRole("button", { name: "Publish revision" }).click();
+    await expect(page.getByRole("status")).toContainText("Published note-a@r1");
+    const owner = terminal("publish b Lantern owner only\nsearch lantern\nopen 1\nopen 2");
+    expect(owner).toContain("Created note-b@r1");
+    expect(owner).toContain("Lantern café — 東京");
+    expect(owner).toContain("Lantern owner only");
+    await page.getByRole("button", { name: "Grant current Note A to Reader B" }).click();
+    await expect(page.getByRole("status")).toContainText("Granted Reader B access to note-a@r1");
+    await switchToReader();
+    await search(page, "lantern");
+    await expect(page.locator("summary")).toHaveText(["note-a · r1"]);
+    await inspectFirst(page);
+    await page.getByRole("button", { name: "Open exact revision" }).click();
+    await expect(page.locator("#text")).toHaveText("Lantern café — 東京");
+    expect(terminal("publish a Lantern changed")).toContain("Created note-a@r2");
+    const stale = page.waitForResponse(response => response.url().endsWith("/open"));
+    await page.getByRole("button", { name: "Open exact revision" }).click();
+    expect((await stale).status()).toBe(409);
+    await search(page, "lantern");
+    await expect(page.getByRole("status")).toHaveText("No matching notes.");
+    expect(terminal("grant")).toContain("Granted Reader B access to note-a@r2");
+    await search(page, "lantern");
+    await expect(page.locator("summary")).toHaveText(["note-a · r2"]);
+
+    await stopRevocationService(service);
+    service = await start();
+    await ready();
+    await search(page, "lantern");
+    await expect(page.locator("summary")).toHaveCount(2);
+    const reopened = terminal("reader b\nsearch lantern\nopen 1\nexport 1 reopened.json");
+    expect(reopened).toContain("Lantern changed");
+    expect(reopened).not.toContain("note-b @");
+    expect(JSON.parse(readFileSync(join(work, "reopened.json"), "utf8"))).toEqual({
+      format: "id.atlas-note.v1", source: { source_id: "note-a", revision_id: "r2" },
+      provenance_id: "pub-local-note-a-r2", text: "Lantern changed",
+    });
+    await page.getByRole("button", { name: "Revoke Reader B grant" }).click();
+    await expect(page.getByRole("status")).toContainText("Revoked Reader B's note-a@r2");
+    expect(terminal("reader b\nsearch lantern")).toContain("No matches.");
+    await stopRevocationService(service);
+    service = await start();
+    await ready();
+    await switchToReader();
+    await search(page, "lantern");
+    await expect(page.getByRole("status")).toHaveText("No matching notes.");
+    console.log("PASS two authored notes, replacement, regrant, reopen and persisted revocation");
+  } finally {
+    await stopRevocationService(service);
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("reader-scoped quote round trips between the browser and terminal", async ({ page }) => {
+  test.skip(!process.env.ATLAS_NOTES_SESSION_ATLAS, "Run verify_hosts.sh with Atlas FTS");
+  const work = mkdtempSync(join(tmpdir(), "id-citations-"));
+  const service = await startRevocationService(join(work, "notebook.json"), 0, undefined, true);
+  const terminal = (input: string) => {
+    const result = spawnSync(process.env.ID_ATLAS_NOTES_CONTRACT!, ["text", "--port", String(service.port)], {
+      cwd: work, encoding: "utf8", timeout: 15000, input: input + "\nquit\n",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    return result.stdout;
+  };
+  try {
+    const note = "Orchard 🍎 café and cafe\u0301 share a table";
+    expect(terminal("publish a " + note)).toContain("Created note-a@r1");
+    await page.goto(service.url + "/atlas-notes");
+    const status = page.getByRole("status");
+    await expect(status).toContainText("Reader A ID session active");
+    await search(page, "orchard");
+    await inspectFirst(page);
+    await page.getByRole("button", { name: "Open exact revision" }).click();
+    await page.getByLabel("Exact quotation").fill("café");
+    await page.getByRole("button", { name: "Create citation" }).click();
+    await expect(status).toContainText("Ambiguous");
+    await page.getByLabel("Immediately before").fill("and ");
+    await page.getByRole("button", { name: "Create citation" }).click();
+    await expect(page.locator("#passage-info")).toContainText("[19, 23)");
+    await expect(page.locator("#passage")).toHaveText("café");
+    const input = page.getByLabel("Citation JSON");
+    const record = await input.inputValue();
+    expect(JSON.parse(record)).toEqual({
+      format: "id.atlas-quote.v1", source: { source_id: "note-a", revision_id: "r1" },
+      provenance_id: "pub-local-note-a-r1", sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      selector: { type: "TextQuoteSelector", exact: "café", prefix: "and " },
+    });
+    const open = "reader b\nresolve " + record;
+    expect(terminal(open)).toContain("Cited revision unavailable");
+    const copy = terminal("grant\n" + open + '\nsearch orchard\ncite 1 {"exact":"cafe\u0301","suffix":" and"}');
+    expect(copy).toContain("Passage: note-a @ r1 [19,23)");
+    expect(copy).toContain("Passage: note-a @ r1 [10,14)");
+    const other = copy.split("Citation: ").at(-1)!.split("\n")[0];
+    await page.getByLabel("ID session").selectOption("reader-b");
+    await expect(status).toContainText("Reader B session active");
+    await expect(input).toHaveValue("");
+    await expect(page.locator("#passage")).toHaveText("");
+    await input.fill(other);
+    const resolve = page.getByRole("button", { name: "Open passage" });
+    await resolve.click();
+    await expect(page.locator("#passage-info")).toContainText("[10, 14)");
+    expect(terminal("revoke")).toContain("Revoked");
+    await resolve.click();
+    await expect(status).toContainText("Cited revision unavailable");
+    await expect(page.locator("#passage")).toHaveText("");
+    expect(terminal(open)).toContain("Cited revision unavailable");
+    expect(terminal("publish a " + note + " corrected\ngrant")).toContain("Granted Reader B access to note-a@r2");
+    expect(terminal(open + "\nsearch orchard\ncite 1 corrected")).toContain("Passage: note-a @ r2");
+    expect(terminal(open)).toContain("Cited revision unavailable");
+    const refusal = page.waitForResponse(r => r.url().endsWith("/resolve"));
+    await resolve.click();
+    expect(await (await refusal).json()).toEqual({ kind: "unavailable" });
+    await expect(status).toContainText("Cited revision unavailable");
+    await expect(page.locator("#passage")).toHaveText("");
   } finally {
     await stopRevocationService(service);
     rmSync(work, { recursive: true, force: true });

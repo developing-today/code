@@ -17,6 +17,7 @@
 import { describe, expect, test } from "bun:test";
 import { createReadApiHandler } from "../src/read-api/api.ts";
 import { createAsyncReadApiHandler } from "../src/read-api/async-api.ts";
+import { POOL_SQL } from "../src/read-api/store.ts";
 import { landSnapshot } from "../src/collector/store.ts";
 import type { ProjectAudit, ProjectPoolItem } from "../src/collector/pool.ts";
 import { tenantStoreMigrations } from "../src/tenant-store/load.ts";
@@ -213,6 +214,142 @@ describe("async read path parity with the synchronous handler", () => {
       expect(await asyncRes.text()).toBe(await syncRes.text());
     });
   }
+
+  // Oracle: the sync handler's byte-identical 404, plus the invariant that
+  // a missing ref materialises zero rows, independent of unrelated pool size.
+  for (const size of [0, 1, POOL.length]) {
+    test(`missing item uses the ref index without loading the ${size}-row pool (CF-7)`, async () => {
+      const db = await seededDb();
+      db.run("DELETE FROM pm_items WHERE rowid NOT IN (SELECT rowid FROM pm_items LIMIT ?)", [size]);
+      const queries: { sql: string; params: readonly AsyncSqlValue[]; rows: number }[] = [];
+      const tracked: AsyncSqlDb = {
+        all: async <T>(sql: string, params: readonly AsyncSqlValue[] = []) => {
+          const rows = await asyncFromSync(db).all<T>(sql, params);
+          queries.push({ sql, params, rows: rows.length });
+          return rows;
+        },
+      };
+      const missing = `${REPO}#424242' OR 1=1 --`;
+      const request = () => new Request(`https://pm.test/api/item/${encodeURIComponent(missing)}.json`);
+      const expected = await createReadApiHandler({ db })(request());
+      const actual = await createAsyncReadApiHandler({ db: tracked })(request());
+      expect(actual.status).toBe(404);
+      expect(await actual.text()).toBe(await expected.text());
+      expect(queries.reduce((sum, query) => sum + query.rows, 0)).toBe(0);
+      expect(queries).toHaveLength(1);
+      expect(queries[0]!.params).toEqual([missing]);
+      const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${queries[0]!.sql}`, [missing]);
+      expect(plan.some((row) => row.detail.includes("SEARCH") && row.detail.includes("pm_items_ref_idx"))).toBe(true);
+    });
+  }
+
+  test("profile: known-item genealogy uses the indexed traversal, not the pool (CF-7)", async () => {
+    const db = await seededDb();
+    const unrelatedCount = 5_000;
+    const profilePool = [
+      ...POOL,
+      ...Array.from({ length: unrelatedCount }, (_, index) =>
+        poolItem({ number: 10_000 + index, title: `Unrelated fixture ${index}` }),
+      ),
+    ];
+    landSnapshot(db, {
+      snapshotId: "snap-item-profile",
+      boardId: "devtoday-main",
+      generatedAt: T2,
+      audit: { ...AUDIT, generatedAt: T2, totalItems: profilePool.length },
+      counts: { reportedTotal: profilePool.length, emittedEntries: profilePool.length },
+      items: profilePool,
+      now: T2,
+    });
+
+    const queries: { sql: string; rows: number }[] = [];
+    const tracked: AsyncSqlDb = {
+      all: async <T>(sql: string, params: readonly AsyncSqlValue[] = []) => {
+        const rows = await asyncFromSync(db).all<T>(sql, params);
+        queries.push({ sql, rows: rows.length });
+        return rows;
+      },
+    };
+    const path = `/api/item/${encodeURIComponent(ref(4403))}.json`;
+    const request = () => new Request(`https://pm.test${path}`);
+    const expected = await createReadApiHandler({ db, now: () => T2 })(request());
+    const actual = await createAsyncReadApiHandler({ db: tracked, now: () => T2 })(request());
+
+    // Oracle: the synchronous #9060 handler provides exact response
+    // parity; the measured resource is item_json payload rows
+    // returned across every query the traversal issues. Before the
+    // indexed traversal landed (PR #22554's profile), the known-item
+    // read returned all 5,005 pool rows via the unfiltered POOL_SQL;
+    // the traversal returns only the rows the derivation can consult
+    // — the target's copies, its three chain ancestors' copies, and
+    // the primary-epic first match — independent of pool size.
+    expect(actual.status).toBe(expected.status);
+    expect(await actual.text()).toBe(await expected.text());
+    expect(queries.some((query) => query.sql === POOL_SQL)).toBe(false);
+    const rowsReturned = queries.reduce((sum, query) => sum + query.rows, 0);
+    expect(rowsReturned).toBeLessThanOrEqual(8);
+    console.log(
+      `[CF-7 item-profile] known-ref rows returned=${rowsReturned} across ${queries.length} queries; unrelated rows=${unrelatedCount}`,
+    );
+  });
+
+  test("known-item traversal preserves duplicate-board precedence (CF-7)", async () => {
+    const db = await seededDb();
+    // Re-land the main board with the epic's Kind omitted, and land
+    // satellite copies on the forks board: the epic satellite carries
+    // the populated Kind and a different title, the target satellite
+    // omits Kind. Pool order (board_id, ref) makes the main copy the
+    // served item and the merge base; the satellite's Kind fills in,
+    // and the primary-epic find — Kind Epic required — resolves to
+    // the satellite row, exactly as the whole-pool oracle serves it.
+    const mainPool = POOL.map((entry) => (entry.number === 3447 ? { ...entry, kind: null } : entry));
+    landSnapshot(db, {
+      snapshotId: "snap-dup-main",
+      boardId: "devtoday-main",
+      generatedAt: T2,
+      audit: { ...AUDIT, generatedAt: T2, totalItems: mainPool.length },
+      counts: { reportedTotal: mainPool.length, emittedEntries: mainPool.length },
+      items: mainPool,
+      now: T2,
+    });
+    const satellites = [
+      { ...(POOL[1] as ProjectPoolItem), title: "satellite epic copy" },
+      { ...(POOL[0] as ProjectPoolItem), kind: null, title: "satellite target copy" },
+    ];
+    landSnapshot(db, {
+      snapshotId: "snap-dup-forks",
+      boardId: "forks-main",
+      generatedAt: T2,
+      audit: {
+        ...AUDIT,
+        title: "Developing Today Forks",
+        number: 1,
+        url: "https://github.com/orgs/developing-today-forks/projects/1",
+        generatedAt: T2,
+        totalItems: satellites.length,
+      },
+      counts: { reportedTotal: satellites.length, emittedEntries: satellites.length },
+      items: satellites,
+      now: T2,
+    });
+
+    const queries: { sql: string; rows: number }[] = [];
+    const tracked: AsyncSqlDb = {
+      all: async <T>(sql: string, params: readonly AsyncSqlValue[] = []) => {
+        const rows = await asyncFromSync(db).all<T>(sql, params);
+        queries.push({ sql, rows: rows.length });
+        return rows;
+      },
+    };
+    const path = `/api/item/${encodeURIComponent(ref(4403))}.json`;
+    const request = () => new Request(`https://pm.test${path}`);
+    const expected = await createReadApiHandler({ db, now: () => T2 })(request());
+    const actual = await createAsyncReadApiHandler({ db: tracked, now: () => T2 })(request());
+    expect(actual.status).toBe(expected.status);
+    expect(await actual.text()).toBe(await expected.text());
+    expect(queries.some((query) => query.sql === POOL_SQL)).toBe(false);
+    expect(queries.reduce((sum, query) => sum + query.rows, 0)).toBeLessThanOrEqual(12);
+  });
 
   test("POST is a 404 on both handlers", async () => {
     const db = await seededDb();

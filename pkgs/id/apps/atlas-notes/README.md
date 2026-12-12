@@ -20,13 +20,68 @@ In the browser, keep the Reader A ID session selected and choose **Create Reader
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
 
+## Write and reopen a local notebook
+
+Opt in with a new filename in an existing private directory. The application keeps both current notes and their ID grant state in that one local JSON file. Start with non-sensitive example text. Anyone with access to this loopback service can select either demo account, including the owner. The file is plaintext and the app retains only the latest revision in each slot.
+
+    id-atlas-notes --notebook "$HOME/my-practice-notes.json" --port 18690
+
+The same option works with <code>--session-atlas-binary /path/to/atlas-search</code>. In the browser, choose **Note A**, enter text and press **Publish revision**. Write **Note B** the same way. Alternatively run <code>id-atlas-notes text --port 18690</code> and enter these commands.
+
+    publish a Orchard café visit
+    publish b Orchard packing list
+    grant
+    reader b
+    search orchard
+    open 1
+
+Each note holds up to 1,024 UTF-8 bytes. Reader A can grant Reader B the current revision of Note A. Note B stays with Reader A. Publishing a replacement advances its revision, invalidates earlier receipts and leaves the new revision unshared until Reader A grants it. When writing Note B, the grant on Note A stays in place. Restart with the same filename to recover the current revisions and grants. A sibling lock file prevents concurrent writers. Keep sample grants in their separate <code>--state</code> file.
+
+## Search the sample notes with live ID grants and Atlas
+
+Start the same service with the ID access helper installed and the Atlas executable selected.
+
+```sh
+id-atlas-notes --port 18690 --session-atlas-binary /path/to/atlas-search
+```
+
+Use either host as above. The serial server keeps at most one temporary SQLite FTS database and one Atlas process. It indexes only published, current revisions allowed by ID for this reader. Repeated searches of the same visible content and scope reuse the index. A reader change replaces it at the next search. Publishing or changing grants discards it immediately. Revocation clears outstanding search receipts, so granting access again requires a fresh search. Empty scopes need no database. The Rust contract checks ranked candidates and rechecks access on open and export. Provider failure returns unavailable with no receipt. The next search can rebuild the index. This local example still uses sample notes and demo accounts.
+
+## Identical text in several publications
+
+For two permitted notes containing the same text, the temporary index stores one searchable chunk and retains both publication IDs. The provider expands each ranked chunk in source, revision and publication order. ID checks the candidates before the service applies the ten-hit limit. Each result keeps its own links and exact revision for open and export. An inaccessible copy never enters the index or the occurrence list.
+
+This follows [Atlas occurrence tracking](../../../atlas-search/book/concepts/corpus-and-provenance.md). The synthetic adapter groups exact text and hashes its UTF-8 bytes locally. The hash is not a portable publication identifier. The host verifier exercises duplicate Unicode notes in an isolated copy of the sample notebook.
+
+## Copy and reopen a passage
+
+In a local notebook, publish `Orchard 🍎 café and café share a table`. Search for `orchard`, open the revision, enter `café` in **Exact quotation** and choose **Create citation**. Add `and ` (including the space) in **Immediately before** to select the second occurrence. Use **Copy citation** and paste the JSON into **Citation JSON** in another session, then choose **Open passage**. If clipboard access is unavailable, copy the selected text manually.
+
+The same operations work in the terminal. Use the selector object form for context or to preserve surrounding spaces.
+
+    search orchard
+    cite 1 café
+    cite 1 {"exact":"café","prefix":"and "}
+
+Copy the one-line object after `Citation: ` and enter `resolve ` followed by the object. Reader B needs a current grant. After revocation or replacement the same citation cannot reopen that revision, even if the phrase still exists in the new one.
+
+The record uses `id.atlas-quote.v1` with source, revision, publication, SHA-256 of the original UTF-8 note and a [TextQuoteSelector](https://www.w3.org/TR/annotation-model/#text-quote-selector). Resolution compares NFC-normalized Unicode, preserving case, spacing and punctuation. Prefix and suffix must touch the quotation. Offsets count Unicode code points from zero in that normalized text, ending just after the match. Overlapping matches count separately.
+
+**Copies disclose the quoted words and any context.** A digest can reveal whether a guess about note contents is correct. Share with care. Local demo IDs can repeat in another notebook, so use the intended notebook. A citation has no signature or credentials and cannot establish authorship. Revocation cannot erase copies.
+
+## Export one revision
+
+After searching, expand the result and choose **Export revision as JSON**. In the terminal, use `export 1 my-note.json` and select a new filename. Both hosts request a fresh permission check and save the same UTF-8 JSON bytes. Each record includes the format identifier `id.atlas-note.v1`, source and revision IDs, publication ID, and the original Unicode text. Downloaded snapshots stay with their recipients if the source grant is later revoked.
+
+The format uses [RFC 8259 JSON](https://www.rfc-editor.org/rfc/rfc8259) and `application/json`. Keep the source, revision and publication identities together. The [Web Annotation Data Model](https://www.w3.org/TR/annotation-model/) distinguishes a source from a more specific target. An annotation exchange adapter would need an explicit identifier and selector mapping.
+
 ## Retrieval and authority
 
 The default launches the local ID session/grant helper when it is installed beside the app launcher. Its session tokens are checked by `DirectoryAuth` for every search and open; the `note-a@r2` grant is checked by `GrantSet` to construct Reader B's scope. Opaque search receipts bind to the exact session that produced them. In this mode, the service filters the local corpus through ID's exact Rust reader-scoped search/open interfaces. The optional `--atlas-binary /path/to/atlas-search` mode retains the isolated SQLite FTS fixture. The `--fixture` mode exercises ID's exact Rust reference with no Atlas process.
 
 `notebook.json` supplies the two local sample note revisions and their publication IDs. Reader A's session publishes them into the app's visible corpus; Reader B's scope is derived from the exact object grant. Browser and terminal submit a session token, search text, an opaque receipt and a result index. The service resolves current policy before each search and open, and binds each receipt to its session. The helper stores a validated `GrantSetSnapshot` atomically at `--state PATH`; by default, the service uses `$XDG_STATE_HOME/atlas-notes/grants.json` or `~/.local/state/atlas-notes/grants.json`. Restart the service with the same state path to retain grant revocations. A policy file supplied with `--policy PATH` can still narrow the synthetic fixture reader's revision and edge lists.
 
-The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. Production authentication and recovery after a grant change remain outside this slice and are tracked in [#21887](https://github.com/developing-today/code/issues/21887).
+The app binds to loopback and uses locally generated demo accounts; choosing Reader A or Reader B is a test harness, not account sign-in. The [local authoring scenario](https://github.com/developing-today/code/issues/21887) uses these demo sessions. Production sign-in remains outside its scope.
 
 ## Verification
 
@@ -36,10 +91,22 @@ Run from the repo root with absolute executable paths. The policy oracle starts 
 python3 pkgs/id/apps/atlas-notes/verify_policy.py --binary /path/to/id-atlas-notes --atlas-binary /path/to/atlas-search
 python3 pkgs/id/apps/atlas-notes/verify_policy.py --binary /path/to/id-atlas-notes
 python3 pkgs/id/apps/atlas-notes/stdio/verify_session.py --port 18690 --binary /path/to/id-atlas-notes
-python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-notes --access-binary /path/to/id-atlas-notes-access
+python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-notes --access-binary /path/to/id-atlas-notes-access --session-atlas-binary /path/to/atlas-search --receipt /path/to/terminal-receipt.json
 python3 pkgs/id/apps/atlas-notes/verify_grant.py --binary /path/to/id-atlas-notes --access-binary /path/to/id-atlas-notes-access --receipt /path/to/terminal-receipt.json
 ```
 
 The named grant oracle is: Reader B's current session searches and opens exactly `note-a@r2`, and cannot see or open Reader A's unshared `note-b@r1`. The revocation oracle adds that a stale receipt is refused after Reader A revokes, a fresh search returns nothing, and the same denial and `note-b@r1` privacy hold after restart. `verify_hosts.sh` records independent browser and terminal JSON receipts under `target/fleet-output/atlas-notes/`.
 
 With the app listening, the browser smoke runs from `pkgs/id/e2e` with `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 npx playwright test -c atlas-notes.config.ts`.
+
+## Manual assistive-device verification
+
+Use the [Atlas Notes assistive-device task card](accessibility-task-card.md)
+for a consistent software baseline, single-switch scan, and physical braille
+run. The card does not replace the device receipts.
+
+## Search from an HTML-only browser
+
+Open `/atlas-notes`, follow **Search using basic HTML**, choose a local reader and submit the search form. Ranked results include the exact source, revision, match terms, provenance and permitted one-hop links. **Open exact revision** rechecks the current reader grant before displaying the note. This read surface uses native HTML forms and works with JavaScript disabled. The terminal or interactive web host can publish sample notes and manage grants on the same service.
+
+The Playwright case in `e2e/atlas-notes/basic-html.spec.ts` disables JavaScript for the entire browser context. With a running loopback app, published sample notes, and Lynx installed, `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 python3 pkgs/id/e2e/atlas-notes/lynx.py` exercises the same search and open operation with the Lynx client.

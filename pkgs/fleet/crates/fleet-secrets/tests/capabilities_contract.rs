@@ -34,7 +34,10 @@ fn provider_identity_and_capability_check_distinguish_unsupported_from_scope() {
     );
     let read_only = ConfiguredScope::new(Some("ci-ro".to_string()), [ProviderAction::Read]);
 
-    assert_eq!(caps.check(ProviderAction::Read, &read_only), CapabilityCheck::Supported);
+    assert_eq!(
+        caps.check(ProviderAction::Read, &read_only),
+        CapabilityCheck::Supported
+    );
     assert_eq!(
         caps.check(ProviderAction::Update, &read_only),
         CapabilityCheck::InsufficientScope {

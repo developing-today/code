@@ -1,3 +1,6 @@
+import { sweepPackages } from "./r2.mjs";
+import { storeActor, storeResponse } from "./store.mjs";
+import { starterResponse, linkStarter } from "./starter";
 import { Container, getContainer } from "@cloudflare/containers";
 
 // The `id` web interface (pkgs/id, `--features web`) running in a
@@ -46,6 +49,12 @@ export class IdExplorerContainer extends Container {
 }
 
 interface Env {
+  STARTER: Fetcher;
+  STORE: DurableObjectNamespace;
+  COMMUNITY?: DurableObjectNamespace;
+  PACKAGES?: R2Bucket;
+  // Optional additional Access-verified humans. Never grants workspace access.
+  STORE_MEMBERS?: string;
   ID_EXPLORER: DurableObjectNamespace<IdExplorerContainer>;
   // Worker secret: `wrangler secret put ID_WEB_TOKEN` (deploy.mjs /
   // README.md). Optional in the type only so a misconfigured deploy
@@ -82,6 +91,7 @@ const json = (data: unknown, status = 200) =>
 interface AccessIdentity {
   // Set for a user login (the email the IdP vouched for).
   email?: string;
+  subject?: string;
   // Set for an Access service token (its common name). Service tokens
   // are operator-issued and only authenticate while an Access policy
   // names them, so a verified service identity is admitted as-is.
@@ -162,7 +172,10 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
   }
 
   if (typeof payload.email === "string" && payload.email !== "") {
-    return { email: payload.email };
+    return {
+      email: payload.email,
+      subject: typeof payload.sub === "string" && payload.sub ? payload.iss + "/" + payload.sub : undefined,
+    };
   }
   // Service-token JWTs carry the token's Client ID as `common_name`
   // (Cloudflare's documented claim name); `cn` is accepted as an
@@ -173,6 +186,22 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
     return { service: serviceName };
   }
   return null;
+}
+
+// A single consistent catalog. Only this Worker can address the binding.
+// Construct a new request so the catalog never sees cookies or assertions.
+export class Launchpad {
+  constructor(
+    private state: DurableObjectState,
+    private env: Env,
+  ) {}
+  async alarm() {
+    await sweepPackages(this.state.storage, this.env.PACKAGES);
+  }
+  async fetch(request: Request) {
+    const actor = { id: request.headers.get("x-publisher"), admin: request.headers.get("x-curator") === "1" };
+    return storeResponse(request, this.state.storage, actor, this.env.STARTER, this.env.PACKAGES);
+  }
 }
 
 export default {
@@ -218,8 +247,44 @@ export default {
     if (!identity) {
       return json({ error: "invalid cloudflare access identity" }, 403);
     }
+    if (pathname === "/try/store" || pathname.startsWith("/try/store/")) {
+      const actor = await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS);
+      if (!actor) return json({ error: "store membership required" }, 403);
+      if (pathname !== "/try/store/api") return starterResponse(request, env.STARTER);
+      const headers = new Headers({
+        "x-publisher": actor.id,
+        "x-curator": actor.admin ? "1" : "0",
+        "content-type": request.headers.get("content-type") || "",
+        origin: request.headers.get("origin") || "",
+      });
+      const length = request.headers.get("content-length");
+      if (length) headers.set("content-length", length);
+      const community = new URL(request.url).searchParams.get("community") === "1";
+      if (community && (!actor.admin || !env.COMMUNITY))
+        return json({ error: "Public catalog administration unavailable" }, 403);
+      if (community) headers.set("x-explorer-curator", actor.id);
+      const binding = community ? env.COMMUNITY! : env.STORE;
+      const response = await binding.get(binding.idFromName("catalog")).fetch(new Request(request, { headers }));
+      if (!actor.admin || !env.COMMUNITY || request.method !== "GET") return response;
+      const result = new Response(response.body, response);
+      result.headers.set("X-Launchpad-Curation", "enabled");
+      return result;
+    }
     if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL) {
+      // Store members can open bundled apps, never the private container.
+      if (
+        (pathname === "/try" || pathname.startsWith("/try/")) &&
+        (await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS))
+      ) {
+        return starterResponse(request, env.STARTER);
+      }
       return json({ error: "access identity is not authorized for this app" }, 403);
+    }
+
+    // The same identity check protects the starter. No container or
+    // private storage is needed to run these apps in the browser.
+    if (pathname === "/try" || pathname.startsWith("/try/")) {
+      return starterResponse(request, env.STARTER);
     }
 
     // Identity established: the Worker itself presents the app token
@@ -237,6 +302,7 @@ export default {
     const proxied = new Request(request, { headers });
 
     // One singleton node behind the name "main".
-    return getContainer(env.ID_EXPLORER, "main").fetch(proxied);
+    const response = await getContainer(env.ID_EXPLORER, "main").fetch(proxied);
+    return linkStarter(request, response);
   },
 };
