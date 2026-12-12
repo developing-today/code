@@ -1,5 +1,6 @@
 """Cross-device, query and wire-format oracles."""
 import json
+import os
 from pathlib import Path
 import random
 import subprocess
@@ -28,6 +29,19 @@ class PortableTests(unittest.TestCase):
         device = Collection(self.root / name, limit)
         self.addCleanup(device.close)
         return device
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permissions")
+    def test_private_by_default(self):
+        # Oracle: even a permissive umask cannot expose a new store or export.
+        old = os.umask(0)
+        try:
+            device = self.device("private", 1024)
+            device.add(self.path)
+            device.pack(self.pack, True)
+        finally:
+            os.umask(old)
+        for path in (self.root / "private", device.bucket, self.pack):
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
 
     def test_identity_and_rdf(self):
         # Oracle: BLAKE3 known answer, same RDF independent of payload placement.

@@ -109,6 +109,9 @@ class Collection:
         if not 0 <= inline <= MAX_INLINE:
             raise ValueError("inline threshold must be 0..1048576 bytes")
         self.inline = inline
+        # parents=True applies the requested mode only to the last component.
+        # SQLite holds annotation text and inline bytes in the collection root.
+        Path(root).mkdir(parents=True, exist_ok=True, mode=0o700)
         self.bucket = Path(root) / "blobs"
         self.bucket.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.db = sqlite3.connect(Path(root) / "graph.sqlite3")
@@ -284,7 +287,6 @@ def exclusive_output(path):
     """Publish only completed exports, without replacing an existing file."""
     path = Path(path)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-        staged = Path(tmp) / "output"
-        with staged.open("xb") as out:
+        with tempfile.NamedTemporaryFile(dir=tmp, delete=False) as out:
             yield out
-        os.link(staged, path)
+        os.link(out.name, path)
