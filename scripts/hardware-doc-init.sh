@@ -22,6 +22,11 @@
 #   * Only ever fast-forwards. No merge, no rebase, no reset, no checkout of tracked files.
 #   * Re-runnable. Doing nothing is a success.
 set -uo pipefail
+# Caller-set git redirection variables would make every git call below
+# certify/operate on some other tree than the cwd worktree (#24071,
+# the #24007/#23879 pattern).
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 if [ "$#" -ne 0 ]; then
   printf 'hardware-doc-init: usage error: unexpected argument(s): %s\n' "$*" >&2
