@@ -54,6 +54,29 @@ def main():
                 raise AssertionError("unknown citation or collection accepted")
             assert path.read_bytes() == before_bad_detach
         print("atlas shelf: single-membership detach and retry passed")
+        after_restart.create_collection("archive", "Archive")
+        committed = path.read_bytes()
+        for target, failure in [("missing", ValueError), ("archive", OSError)]:
+            with patch("shelf.os.replace", side_effect=OSError("simulated move failure")):
+                try:
+                    after_restart.move_between_collections("citation:alpha", "research", target)
+                except failure:
+                    pass
+                else:
+                    raise AssertionError("unsuccessful move accepted")
+            assert path.read_bytes() == committed
+            assert Shelf(path).collections_for("citation:alpha") == ["research"]
+
+        assert after_restart.move_between_collections("citation:alpha", "research", "archive")
+        reopened = Shelf(path)
+        assert not reopened.move_between_collections("citation:alpha", "research", "archive")
+        assert not reopened.move_between_collections("citation:alpha", "archive", "archive")
+        assert reopened.collections_for("citation:alpha") == ["archive"]
+        assert reopened.move_between_collections("citation:alpha", "archive", "research")
+        assert Shelf(path).collections_for("citation:alpha") == ["research"]
+        assert Shelf(path).collections_for("citation:other") == ["reading"]
+        assert Shelf(path).tags_for("citation:alpha") == ["field-notes"]
+        print("atlas shelf: atomic collection move, retry and reversal passed")
         after_restart.remove_collection("reading")
         restarted_again = Shelf(path)
         assert restarted_again.collections_for("citation:alpha") == ["research"]

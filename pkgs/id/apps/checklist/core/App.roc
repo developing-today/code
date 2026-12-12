@@ -48,6 +48,8 @@ Model : {
     current : Str,
     list : Str,
     show_done : Bool,
+    selected_uid : Str,
+    editing : Bool,
     steps : U64,
     last_msg : Str,
 }
@@ -116,6 +118,8 @@ init = |_seed| {
     current: default_writer,
     list: default_list,
     show_done: Bool.True,
+    selected_uid: "",
+    editing: Bool.False,
     steps: 0,
     last_msg: "READY checklist replica=alice list=todo",
 }
@@ -127,34 +131,93 @@ wants = |_model| "{}"
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
-    cmd = Line.parse_line(raw_ev)
-    next = match cmd.command {
-        "" => model
-        "as" => handle_as(model, cmd.args)
-        "list" => handle_list(model, cmd.args)
-        "lists" => { ..model, last_msg: lists_report(current_ops(model)) }
-        "add" => handle_add(model, cmd.args)
-        "edit" => handle_edit(model, cmd.args)
-        "check" => handle_mark(model, cmd.args, 1)
-        "uncheck" => handle_mark(model, cmd.args, 0)
-        "move" => handle_move(model, cmd.args)
-        "delete" => handle_delete(model, cmd.args)
-        "clear" => handle_clear(model)
-        "filter" => handle_filter(model, cmd.args)
-        "export_vtodo" => handle_export_vtodo(model, cmd.args)
-        "sync" => handle_sync(model, cmd.args)
-        "syncall" => sync_all(model)
-        "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
-        "help" => { ..model, last_msg: help_text }
-        "quit" => { ..model, last_msg: "BYE checklist" }
-        _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
-    }
-    if cmd.command == "" {
-        next
-    } else {
+    if Str.starts_with(raw_ev, "{") {
+        next = handle_form_result(model, raw_ev)
         { ..next, steps: next.steps + 1 }
+    } else {
+        cmd = Line.parse_line(raw_ev)
+        next = match cmd.command {
+            "" => model
+            "as" => handle_as(model, cmd.args)
+            "list" => handle_list(model, cmd.args)
+            "lists" => { ..model, last_msg: lists_report(current_ops(model)) }
+            "add" => handle_add(model, cmd.args)
+            "edit" => handle_edit(model, cmd.args)
+            "select" => handle_select(model, cmd.args)
+            "begin_edit" => begin_edit(model)
+            "cancel_edit" => cancel_edit(model)
+            "check" => handle_mark(model, cmd.args, 1)
+            "uncheck" => handle_mark(model, cmd.args, 0)
+            "move" => handle_move(model, cmd.args)
+            "delete" => handle_delete(model, cmd.args)
+            "clear" => handle_clear(model)
+            "filter" => handle_filter(model, cmd.args)
+            "export_vtodo" => handle_export_vtodo(model, cmd.args)
+            "sync" => handle_sync(model, cmd.args)
+            "syncall" => sync_all(model)
+            "conflicts" => { ..model, last_msg: conflict_report(current_ops(model)) }
+            "help" => { ..model, last_msg: help_text }
+            "quit" => { ..model, last_msg: "BYE checklist" }
+            _ => { ..model, last_msg: "ERROR: unknown_command ${cmd.command}" }
+        }
+        if cmd.command == "" {
+            next
+        } else {
+            { ..next, steps: next.steps + 1 }
+        }
     }
 }
+
+handle_form_result : Model, Str -> Model
+handle_form_result = |model, raw| match RocJson.decode(raw) {
+    Err(_) => model
+    Ok(doc) => {
+        form_id = json_str_or(doc, "form_id", "")
+        action_id = json_str_or(doc, "action_id", "")
+        values = json_field(doc, "values")
+        if form_id == "add_task" and action_id == "add_task" {
+            added = handle_add(model, [json_str_or(values, "id", ""), json_str_or(values, "text", "")])
+            uid = json_str_or(values, "id", "")
+            if Str.starts_with(added.last_msg, "ADDED ") {
+                { ..added, selected_uid: uid, editing: Bool.False }
+            } else {
+                added
+            }
+        } else if form_id == "edit_task" and action_id == "save_edit" {
+            text = json_str_or(values, "text", "")
+            if text == "" {
+                { ..model, last_msg: "ERROR: missing_text" }
+            } else {
+                edited = edit_register(model, model.selected_uid, "text", { ..blank_op, text: text }, |heads| "EDITED ${model.selected_uid} superseded=${U64.to_str(heads)}")
+                { ..edited, editing: Bool.False }
+            }
+        } else {
+            model
+        }
+    }
+}
+
+handle_select : Model, List(Str) -> Model
+handle_select = |model, args| {
+    uid = arg(args, 0)
+    if has_create(current_ops(model), uid) and !is_deleted(current_ops(model), uid) {
+        { ..model, selected_uid: uid, editing: Bool.False, last_msg: "SELECTED ${uid}" }
+    } else {
+        { ..model, last_msg: "ERROR: unknown_item ${uid}" }
+    }
+}
+
+begin_edit : Model -> Model
+begin_edit = |model| {
+    if model.selected_uid == "" {
+        { ..model, last_msg: "ERROR: no_selected_item" }
+    } else {
+        { ..model, editing: Bool.True, last_msg: "EDITING ${model.selected_uid}" }
+    }
+}
+
+cancel_edit : Model -> Model
+cancel_edit = |model| { ..model, editing: Bool.False, last_msg: "EDIT cancelled" }
 
 help_text : Str
 help_text = "COMMANDS: as <writer> | list <name> | lists | add <id> <text> | edit <id> <text> | check <id> | uncheck <id> | move <id> top|bottom|after <id> | delete <id> | clear | filter all|open | export_vtodo <uid-namespace> <YYYYMMDDTHHMMSSZ> | sync <from> <to> | syncall | conflicts | quit"
@@ -660,7 +723,8 @@ checklist_layout = |model, width, height| {
         box = if it.done { "[x]" } else { "[ ]" }
         kinds = conflict_kinds(it)
         note = if List.is_empty(kinds) { "" } else { " (conflict: ${Str.join_with(kinds, ", ")})" }
-        Ui.row([Ui.data_cell(box), Ui.data_cell("${it.text}${note}"), Ui.data_cell(it.author)])
+        selected = if it.uid == model.selected_uid { " (selected)" } else { "" }
+        Ui.row([Ui.data_cell(box), Ui.data_cell("${it.text}${selected}${note}"), Ui.data_cell(it.author)])
     })
     lists = List.map(list_names(ops), |n| {
         mark = if n == model.list { " (open)" } else { "" }
@@ -671,24 +735,58 @@ checklist_layout = |model, width, height| {
         Ui.item_text("${r.name}${mark} ops=${U64.to_str(List.len(r.ops))}")
     })
     filter = if model.show_done { "all" } else { "open" }
-    root = Ui.document([
-        Ui.page("Checklist", [
-            Ui.heading(1, "Checklist: ${model.list}"),
-            Ui.alert("info", model.last_msg),
-            Ui.table("${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
-            Ui.panel("Lists", [Ui.list("unordered", lists)]),
-            Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
-            Ui.status_bar_text(
-                "checklist",
-                "replica=${model.current} list=${model.list} shown=${U64.to_str(List.len(shown))} vp=${U64.to_str(w)}x${U64.to_str(h)}",
-            ),
-        ]),
+    selection = if model.selected_uid == "" { "Selected: none" } else { "Selected: ${model.selected_uid}" }
+    add_form = Ui.form("add_task", [
+        Ui.heading(2, "Add task"),
+        Ui.field("text", "Task id", "id", ""),
+        Ui.field("text", "New task", "text", ""),
+        Ui.button("add_task", "Add task"),
     ])
-    Ui.render_json(Ui.doc("Checklist", root, [
+    edit_form = if model.editing {
+        selected_item = match find_create(current_ops(model), model.selected_uid) {
+            Ok(found) => found
+            Err(_) => blank_op
+        }
+        item = item_of(current_ops(model), selected_item)
+        [Ui.form("edit_task", [
+            Ui.heading(2, "Edit selected task"),
+            Ui.field("text", "Edit task", "text", item.text),
+            Ui.button("save_edit", "Save edit"),
+        ])]
+    } else {
+        []
+    }
+    select_actions = List.map(shown, |it| Ui.action("select-${it.uid}", "select ${it.uid}", "Select ${it.text}"))
+    editing_actions = if model.editing {
+        [Ui.action("cancel_edit", "cancel_edit", "Cancel edit")]
+    } else if model.selected_uid != "" {
+        [Ui.action("begin_edit", "begin_edit", "Edit selected task")]
+    } else {
+        []
+    }
+    page_content = List.concat([
+        Ui.heading(1, "Checklist: ${model.list}"),
+        Ui.alert("info", model.last_msg),
+        Ui.note(selection),
+        Ui.table("${model.list} ${count_text(live)} filter=${filter}", List.prepend(rows, header)),
+        add_form,
+    ], List.concat(edit_form, [
+        Ui.panel("Lists", [Ui.list("unordered", lists)]),
+        Ui.panel("Replicas", [Ui.list("unordered", replicas)]),
+        Ui.status_bar_text(
+            "checklist",
+            "replica=${model.current} list=${model.list} shown=${U64.to_str(List.len(shown))} selected=${model.selected_uid} vp=${U64.to_str(w)}x${U64.to_str(h)}",
+        ),
+    ]))
+    actions = List.concat([
         Ui.action("syncall", "syncall", "Sync all replicas"),
         Ui.action("clear", "clear", "Clear done items"),
         Ui.action("conflicts", "conflicts", "Conflicts"),
-    ]))
+    ], List.concat(select_actions, editing_actions))
+    root = Ui.document([
+        Ui.page("Checklist", page_content),
+    ])
+    Ui.render_json(Ui.doc("Checklist", root, actions))
 }
 
 stdio_view : Model -> Str
@@ -774,6 +872,8 @@ snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "current", value: RocJson.String(model.current) },
     { key: "list", value: RocJson.String(model.list) },
     { key: "show_done", value: RocJson.Bool(model.show_done) },
+    { key: "selected_uid", value: RocJson.String(model.selected_uid) },
+    { key: "editing", value: RocJson.Bool(model.editing) },
     { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
     {
@@ -797,7 +897,9 @@ restore = |raw| match RocJson.decode(raw) {
             replicas = List.keep_if(List.map(json_array_or(obj, "replicas"), restore_replica), |r| valid_name(r.name))
             current = json_str_or(obj, "current", "")
             list = json_str_or(obj, "list", "")
-            if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) {
+            selected_uid = json_str_or(obj, "selected_uid", "")
+            selected_exists = selected_uid == "" or List.any(all_items(current_ops({ ..base, replicas: replicas, current: current })), |it| it.uid == selected_uid)
+            if List.is_empty(replicas) or !(List.any(replicas, |r| r.name == current)) or !selected_exists {
                 base
             } else {
                 {
@@ -805,6 +907,8 @@ restore = |raw| match RocJson.decode(raw) {
                     current: current,
                     list: if valid_name(list) { list } else { default_list },
                     show_done: json_bool_or(obj, "show_done", Bool.True),
+                    selected_uid: selected_uid,
+                    editing: json_bool_or(obj, "editing", Bool.False) and selected_uid != "",
                     steps: json_u64_or(obj, "steps", 0),
                     last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY checklist")),
                 }
@@ -956,6 +1060,12 @@ json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
         Err(_) => fallback
     }
     Err(_) => fallback
+}
+
+json_field : RocJson, Str -> RocJson
+json_field = |obj, key| match RocJson.get(obj, key) {
+    Ok(value) => value
+    Err(_) => RocJson.Null
 }
 
 json_bool_or : RocJson, Str, Bool -> Bool
@@ -1124,17 +1234,37 @@ expect {
     and wants(m) == "{}"
 }
 
-# Snapshot and restore round-trip every replica; a malformed snapshot
-# restores a fresh checklist.
+# Snapshot and restore round-trip every replica and the selected in-progress
+# edit so a fresh process can resume its choice; malformed input starts fresh.
 expect {
     m = run(concurrent, ["sync alice bob", "as carol"])
+    selected = run(shared, ["select m1", "begin_edit"])
     s1 = snapshot(m)
+    resume = restore(snapshot(selected))
     back = restore(s1)
     snapshot(back) == s1
     and records(back) == records(m)
     and replica_digest(back, "bob") == replica_digest(m, "bob")
+    and resume.selected_uid == "m1"
+    and resume.editing
+    and Str.contains(view(resume), "Edit selected task")
     and snapshot(restore("not json")) == snapshot(init(0))
     and update(back, 1, "as bob").last_msg == "AS bob ops=6"
+}
+
+# Oracle: the operation log is unchanged by cancel and grows by exactly one
+# text edit when the selected task's form is saved.
+expect {
+    added = update(init(0), 1, "{\"form_id\":\"add_task\",\"action_id\":\"add_task\",\"values\":{\"id\":\"one\",\"text\":\"Original task\"}}")
+    editing = update(added, 1, "begin_edit")
+    cancelled = update(editing, 1, "cancel_edit")
+    reopened = update(cancelled, 1, "begin_edit")
+    saved = update(reopened, 1, "{\"form_id\":\"edit_task\",\"action_id\":\"save_edit\",\"values\":{\"text\":\"Revised task\"}}")
+    List.len(current_ops(cancelled)) == 1
+    and digest(current_ops(cancelled)) == "one|todo|Original task| |---"
+    and List.len(current_ops(saved)) == 2
+    and digest(current_ops(saved)) == "one|todo|Revised task| |---"
+    and saved.selected_uid == "one"
 }
 
 # VTODO export reads the selected reconciled list, ignores the display filter
