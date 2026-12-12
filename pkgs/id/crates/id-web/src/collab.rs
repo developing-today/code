@@ -5566,7 +5566,7 @@ mod tests {
                 Hash::from_bytes([51u8; 32]),
                 [7u8; 32],
                 fork,
-                vec![events_after_restart[1].id],
+                vec![events_after_restart[2].id],
             )
             .unwrap();
         let other = DocumentRef::for_bytes("text/markdown", b"# Other offline fork").unwrap();
@@ -5576,7 +5576,7 @@ mod tests {
                 Hash::from_bytes([52u8; 32]),
                 [7u8; 32],
                 other,
-                vec![events_after_restart[1].id],
+                vec![events_after_restart[2].id],
             )
             .unwrap();
         state
