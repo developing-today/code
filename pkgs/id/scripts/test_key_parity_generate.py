@@ -54,6 +54,20 @@ class KeyParityGenerateTests(unittest.TestCase):
             with self.subTest(value=repr(value)), self.assertRaises(SystemExit):
                 MODULE.roc_str(value)
 
+    def test_roc_str_escapes_interpolation(self):
+        # Roc interpolation is ${...}; fixture text must stay literal.
+        self.assertEqual(MODULE.roc_str("a ${evil} b"), '"a \\u(24){evil} b"')
+        self.assertEqual(MODULE.roc_str("$x $$"), '"$x $$"')
+        self.assertEqual(
+            MODULE.event_expr({"unknown": "${evil}"}),
+            'EventUnknown("\\u(24){evil}")',
+        )
+
+    def test_scalar_key_must_be_one_character(self):
+        for scalar in ("", "ab", 123, None):
+            with self.subTest(scalar=scalar), self.assertRaises(SystemExit):
+                MODULE.event_expr(press(key={"scalar": scalar}))
+
     def test_expected_must_be_a_list(self):
         with self.assertRaises(SystemExit):
             MODULE.expected_expr("x")
