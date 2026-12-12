@@ -47,8 +47,25 @@ mkdir -p "$out"
 # workflow command, and single-quoted `adb shell input text`. Only a
 # single line from a conservative charset is safe in all three: a
 # newline forges workflow commands / extra host.env keys, and a
-# quote breaks out of the device-shell quoting (#23864).
-valid_token() { [[ $1 =~ ^[A-Za-z0-9._@:~+/=-]+$ ]]; }
+# quote breaks out of the device-shell quoting (#23864). The charset
+# is only what live_host can emit (#24086): the address is
+# <endpoint-id>@10.0.2.2:<port> and the capability is minted as
+# <id>.<lowercase hex>, so `~ + / =` and a leading `-` have no
+# legitimate source — and `input text` typing of those symbols is
+# keymap-dependent, so the typed value could differ from the value
+# that was validated and masked. `%` stays excluded, so the `%s`
+# space encoding of `input text` can never occur either.
+valid_token() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._@:-]*$ ]]; }
+valid_addr() {
+  [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*@([0-9]+)\.([0-9]+)\.([0-9]+)\.([0-9]+):([0-9]+)$ ]] || return 1
+  local octet
+  for octet in "${BASH_REMATCH[@]:1:4}"; do
+    # Length first: a huge digit string would wrap bash arithmetic.
+    ((${#octet} <= 3 && 10#$octet <= 255)) || return 1
+  done
+  ((${#BASH_REMATCH[5]} <= 5 && 10#${BASH_REMATCH[5]} >= 1 && 10#${BASH_REMATCH[5]} <= 65535))
+}
+valid_cap() { [[ $1 =~ ^[0-9]+\.[0-9a-f]+$ ]]; }
 
 # extract_one <prefix> <file>: print the value iff exactly one line
 # carries the prefix; fail otherwise (duplicates forge keys). The
@@ -129,7 +146,7 @@ start_host() {
       local addr cap
       addr=$(extract_one 'ANDROID_ENDPOINT_ADDR=' "$host_log") || break
       cap=$(extract_one 'ANDROID_JOIN_CAPABILITY=' "$host_log") || break
-      valid_token "$addr" && valid_token "$cap" || break
+      valid_addr "$addr" && valid_cap "$cap" || break
       # The capability is a bearer secret for this throwaway host: keep
       # it out of the log and the uploaded host.log.
       echo "::add-mask::$cap"
@@ -278,7 +295,7 @@ drive() {
     echo "id-android-tap-demo: host.env must carry exactly one cap= line" >&2
     exit 2
   }
-  valid_token "$addr" && valid_token "$cap" || {
+  valid_addr "$addr" && valid_cap "$cap" || {
     echo "id-android-tap-demo: host.env address/capability is not a plain token" >&2
     exit 2
   }

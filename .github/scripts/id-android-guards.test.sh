@@ -13,7 +13,10 @@
 # tokens do not satisfy it either and a manifest comment mentioning
 # VpnService does not false-fail it (#23981), a non-NDK
 # ANDROID_NDK_HOME / nonexistent RUSTC fail before cargo (#23982),
-# and a FIFO host.log fails fast instead of hanging (#23985).
+# and a FIFO host.log fails fast instead of hanging (#23985), and
+# address/capability values outside the shapes live_host emits
+# (~ + / = symbols, out-of-range port) are refused before adb
+# (#24086).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -104,6 +107,24 @@ if RUNNER_TEMP="$TMP/runner-temp" ID_TAP_DEMO_OUT="$TMP/tap-out" \
 else
   echo "ok: drive refuses a quote-bearing capability"
 fi
+
+# drive refuses address/capability shapes live_host never emits
+# (#24086): ~ + / = symbols (keymap-dependent `input text` typing)
+# and an out-of-range port, before touching adb.
+for host_env_case in \
+  'addr=node@10.0.2.2:1234\ncap=1.abc+def/ghi=jkl~mno' \
+  'addr=node~evil@10.0.2.2:1234\ncap=1.abc' \
+  'addr=node@10.0.2.2:99999\ncap=1.abc' \
+  'addr=-node@10.0.2.2:1234\ncap=1.abc'; do
+  printf '%b\n' "$host_env_case" >"$TMP/runner-temp/id-tap-demo-host.env"
+  out="$(RUNNER_TEMP="$TMP/runner-temp" ID_TAP_DEMO_OUT="$TMP/tap-out" \
+    bash "$TAP" drive 2>&1 || true)"
+  if [[ $out != *"not a plain token"* ]]; then
+    note_fail "drive accepted a non-live_host host.env shape: $host_env_case ($out)"
+  else
+    echo "ok: drive refuses non-live_host host.env shape: $host_env_case"
+  fi
+done
 
 # start-host refuses duplicate capability lines from the host log
 # (stub cargo materializes a fake live_host) and leaves no host.env.
