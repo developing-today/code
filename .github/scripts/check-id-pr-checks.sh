@@ -92,6 +92,17 @@ unlisted="$(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$listed"))"
 stale="$(comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$listed"))"
 
 failed=0
+# Vacuous-pass guard (#23747): zero expected or zero listed checks
+# means the enumeration or the list collapsed — certifying that as a
+# match would green a PR gate with no checks in it.
+if [[ -z $expected ]]; then
+  failed=1
+  echo "::error::pkgs/id flake enumeration yielded no non-excluded checks — refusing to certify an empty PR gate."
+fi
+if [[ -z $listed ]]; then
+  failed=1
+  echo "::error::${list_file#"$repo_root"/} lists no checks — refusing to certify an empty PR gate."
+fi
 if [[ -n $duplicates ]]; then
   failed=1
   while IFS= read -r name; do

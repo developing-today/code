@@ -126,6 +126,14 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 755 "$NOREAD"
 fi
 
+# Vacuous pass (#23747): an existing but empty root must fail.
+mkdir -p "$TMP/empty-root"
+if bash "$CHECK" "$TMP/empty-root" >/dev/null 2>&1; then
+  note_fail "an empty root should fail, not pass vacuously"
+else
+  echo "ok: an empty root fails closed"
+fi
+
 if [ "$failures" -ne 0 ]; then
   echo "check-root-status-files.test: $failures failure(s)"
   exit 1
