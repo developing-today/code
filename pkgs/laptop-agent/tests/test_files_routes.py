@@ -740,6 +740,9 @@ class FilesRoutesTest(unittest.TestCase):
             },
         )
         self.assertFalse(dest.exists())
+        # A restarted daemon loses only in-memory transfer metadata; a
+        # new begin re-registers the same declared size for the durable temp.
+        self.restart_agent()
         # A fresh client re-derives the temp name and resumes from its size.
         st = self.ok("/files/stat", {"path": temp_for(str(dest), sha), "sha256": False})
         self.assertEqual(st["size"], CHUNK)
@@ -954,7 +957,12 @@ class FilesRoutesTest(unittest.TestCase):
     def test_bad_mode_refused(self):
         reply = self.err(
             "/files/begin",
-            {"path": str(self.work / "x"), "sha256": "a" * 64, "mode": "0755"},
+            {
+                "path": str(self.work / "x"),
+                "sha256": "a" * 64,
+                "size": 0,
+                "mode": "0755",
+            },
         )
         self.assertIn("mode must be an integer", reply["error"])
 
@@ -966,7 +974,11 @@ class FilesRoutesTest(unittest.TestCase):
     def test_begin_requires_existing_parent(self):
         reply = self.err(
             "/files/begin",
-            {"path": str(self.work / "no-such-dir" / "f"), "sha256": "a" * 64},
+            {
+                "path": str(self.work / "no-such-dir" / "f"),
+                "sha256": "a" * 64,
+                "size": 0,
+            },
         )
         self.assertIn("no such directory", reply["error"])
 

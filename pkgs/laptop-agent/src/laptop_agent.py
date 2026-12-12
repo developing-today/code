@@ -2723,16 +2723,16 @@ class Handler(BaseHTTPRequestHandler):
             declared_size = FILES_PENDING_SIZES.get(str(temp))
         if declared_size is None:
             return {"error": "begin required before write"}
-        if offset + len(data) > declared_size:
-            return {"error": f"write exceeds declared size {declared_size}"}
         try:
             with open(temp, "r+b" if temp.exists() else "w+b") as f:
                 f.seek(0, os.SEEK_END)
                 have = f.tell()
-                if have > declared_size:
-                    return {"error": f"existing transfer exceeds declared size {declared_size}"}
                 if offset > have:
                     return {"error": "offset beyond end of temp"}
+                if have > declared_size:
+                    return {"error": f"existing transfer exceeds declared size {declared_size}"}
+                if offset + len(data) > declared_size:
+                    return {"error": f"write exceeds declared size {declared_size}"}
                 # Offset-idempotent: bytes already present must match a
                 # re-sent chunk (a resumed write replays the boundary
                 # chunk), and a genuine conflict is refused rather than
@@ -2765,6 +2765,10 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(sha, str) or not sha:
             return {"error": "sha256 required"}
         temp = Path(files_temp_path(path, sha))
+        with FILES_PENDING_MODES_LOCK:
+            declared_size = FILES_PENDING_SIZES.get(str(temp))
+        if declared_size is None:
+            return {"error": "begin required before commit"}
         if not temp.exists():
             return {"error": "no transfer in progress for this path and sha256"}
         try:
@@ -2775,9 +2779,18 @@ class Handler(BaseHTTPRequestHandler):
             # Keep the temp: the client surfaces the daemon's words and
             # a later attempt can resume or abort it.
             return {"error": "sha256 mismatch", "actual": actual}
-        size = temp.stat().st_size
+        try:
+            size = temp.stat().st_size
+        except OSError as e:
+            return {"error": f"stat {temp}: {e}"}
+        if size != declared_size:
+            # Keep the temp for a retry or /files/abort; never replace
+            # the destination with a payload of the wrong declared size.
+            return {
+                "error": f"transfer size {size} does not match declared size {declared_size}"
+            }
         with FILES_PENDING_MODES_LOCK:
-            mode = FILES_PENDING_MODES.pop(str(temp), None)
+            mode = FILES_PENDING_MODES.get(str(temp))
         try:
             if mode is not None:
                 os.chmod(temp, mode)
@@ -2787,6 +2800,9 @@ class Handler(BaseHTTPRequestHandler):
             _fsync_dir(Path(path).parent)
         except OSError as e:
             return {"error": f"commit {temp} -> {path}: {e}"}
+        with FILES_PENDING_MODES_LOCK:
+            FILES_PENDING_MODES.pop(str(temp), None)
+            FILES_PENDING_SIZES.pop(str(temp), None)
         return {"size": size, "sha256": actual}
 
     def _files_abort(self, body):
@@ -2800,6 +2816,7 @@ class Handler(BaseHTTPRequestHandler):
         temp = Path(files_temp_path(path, sha))
         with FILES_PENDING_MODES_LOCK:
             FILES_PENDING_MODES.pop(str(temp), None)
+            FILES_PENDING_SIZES.pop(str(temp), None)
         try:
             temp.unlink()
         except FileNotFoundError:
