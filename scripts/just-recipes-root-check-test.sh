@@ -115,4 +115,22 @@ rm just-recipes.json
 cp "$tmp/pristine.json" just-recipes.json
 cp "$tmp/pristine.json" "$FRESH"
 check_pass
+# #24009: symlink-decoy regression. A symlinked checker must certify
+# its real tree, not a decoy just-recipes.json beside the link.
+mkdir -p "$tmp/decoy/scripts"
+ln -s "$script" "$tmp/decoy/scripts/just-recipes-root-check.sh"
+cp "$tmp/pristine.json" "$tmp/decoy/just-recipes.json"
+cp "$tmp/pristine.json" "$FRESH"
+jq '.recipes.run.doc = "drifted"' "$tmp/pristine.json" >just-recipes.json
+if bash "$tmp/decoy/scripts/just-recipes-root-check.sh" >"$tmp/output" 2>&1; then
+  echo "unexpected success: symlinked checker certified decoy tree (#24009)" >&2
+  exit 1
+fi
+cp "$tmp/pristine.json" just-recipes.json
+jq '.recipes.run.doc = "decoy-drift"' "$tmp/pristine.json" >"$tmp/decoy/just-recipes.json"
+if ! bash "$tmp/decoy/scripts/just-recipes-root-check.sh" >"$tmp/output" 2>&1; then
+  cat "$tmp/output"
+  echo "unexpected failure: symlinked checker with in-sync real tree (#24009)" >&2
+  exit 1
+fi
 echo 'just-recipes-root-check tests passed'

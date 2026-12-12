@@ -18,7 +18,16 @@ fi
 # CWD-relative file or - worse - certifies whatever just-recipes.json
 # the CWD happens to hold (the pkgs/id guard's #6957 lesson, applied
 # to the root file under #8029).
-cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# Resolve the script file itself first (#24009): dirname of the
+# invocation path + logical cd anchors to a symlink's tree, so a
+# symlinked checker would certify a decoy justfile/json pair beside
+# the link. Fail closed if the real script cannot be resolved.
+self="$(readlink -f -- "${BASH_SOURCE[0]}")" || self=""
+if [[ -z $self || ! -f $self ]]; then
+  echo "error: cannot resolve script path ${BASH_SOURCE[0]} — refusing to certify" >&2
+  exit 1
+fi
+cd "$(dirname "$self")/.."
 # A FIFO/directory/missing committed file must be refused by name,
 # not hang in the jq projection (#23804).
 if [[ ! -f just-recipes.json ]]; then

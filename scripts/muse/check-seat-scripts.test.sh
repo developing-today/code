@@ -55,4 +55,25 @@ if grep -q '^MATCH' "$tmp/out"; then
   echo 'unexpected MATCH with failing sha256sum' >&2
   exit 1
 fi
+# #24009: symlink-decoy regression. With no explicit TRACKED_DIR, a
+# symlinked checker must compare against its real tracked tree, not
+# decoy init.sh/init-ensure.sh beside the link (which match tools).
+mkdir -p "$tmp/decoy"
+printf 'decoy-init\n' >"$tmp/decoy/init.sh"
+printf 'decoy-ensure\n' >"$tmp/decoy/init-ensure.sh"
+cp "$tmp/decoy/init.sh" "$tmp/decoy/init-ensure.sh" "$tmp/tools/"
+ln -s "$script" "$tmp/decoy/check-seat-scripts.sh"
+status=0
+bash "$tmp/decoy/check-seat-scripts.sh" "$tmp/tools" >"$tmp/out" 2>&1 || status=$?
+if [[ $status -eq 0 ]]; then
+  echo "unexpected success: symlinked checker certified decoy tree (#24009)" >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
+grep -q '^DRIFT init\.sh' "$tmp/out"
+if grep -q '^MATCH' "$tmp/out"; then
+  echo 'unexpected MATCH against decoy tracked tree (#24009)' >&2
+  cat "$tmp/out" >&2
+  exit 1
+fi
 echo 'check-seat-scripts tests passed'
