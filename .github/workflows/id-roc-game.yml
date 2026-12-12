@@ -48,6 +48,7 @@ on:
       - "pkgs/id/apps/light-trails/**"
       - "pkgs/id/apps/trio-drop/**"
       - "pkgs/id/apps/patience/**"
+      - "pkgs/id/apps/slipstream-sleds/**"
       - "pkgs/id/examples/roc-world/**"
       - "pkgs/id/examples/roc-web-wasm/**"
       - "pkgs/id/e2e/checklist-resize.*"

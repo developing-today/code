@@ -198,6 +198,7 @@ async function exercise() {
   }
   for (const [id,keys,check] of [
     ["cells",["step"],r=>r.generation===1],
+    ["slipstream-sleds",["a","k"],r=>r.round===1 && r.distance_p1===1 && r.distance_p2===1],
     ["burrow",["dig-e","dig-e","dig-s","walk-e"],r=>r.cleared_count===3],
     ["colony",["mine-e","walk-w","deposit"],r=>r.stored_ore===1],
     ["orbit",["right-fire"],r=>r.tick===1 && r.score===10],
@@ -206,6 +207,10 @@ async function exercise() {
     await open(id);
     for (const key of keys) await page.tap('[data-key="'+key+'"]');
     assert.ok(check(await records()),id+" touch · "+await page.textContent("#records"));
+    if (id === "slipstream-sleds") {
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),id+" 360px viewport overflow");
+      assert.ok(await page.locator("#keys button").evaluateAll(nodes=>nodes.length===6 && nodes.every(n=>n.offsetHeight>=44)),id+" touch target size");
+    }
     console.log("Verified touch",id);
   }
   await open("jira");
