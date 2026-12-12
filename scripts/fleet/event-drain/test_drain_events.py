@@ -47,6 +47,9 @@ Quota-file oracles (#17131 — live-mode quota sourcing):
 - test_quota_file_malformed_is_a_usage_error — an unreadable or
   malformed quota file exits 2 with a named error, never a silent
   fall back to the unavailable lines.
+- test_report_names_configured_store_endpoint — issue #22556: the next
+  read-only event-drain report exposes the configured route identity
+  (scheme/host/path) without credential, query, or fragment material.
 """
 
 from __future__ import annotations
@@ -527,6 +530,45 @@ class TestOtherKindsDrain(unittest.TestCase):
             multi_kind_store(events), RecordingEnqueuer(), NOW, run=True
         )
         self.assertIn("no C4 prediction available yet", format_report(report2))
+
+    def test_report_names_configured_store_endpoint_without_credentials(self):
+        # Oracle: the report exposes the validated D1 gateway route needed for
+        # #22556's next live invocation check, but never the separate token.
+        token = "fixture-only-event-drain-token"
+        store = TursoStore(
+            "https://d1-gateway.example/db/fleet-queue",
+            token,
+        )
+        report = run_drain(
+            store, RecordingEnqueuer(), NOW, run=False, kinds=[]
+        )
+        text = format_report(report)
+        self.assertIn(
+            "store endpoint: https://d1-gateway.example/db/fleet-queue",
+            text,
+        )
+        self.assertNotIn(token, text)
+
+        # Oracle: nonstandard paths are not echoed even if a URL carries a
+        # path segment that looks like a credential.
+        private_path_store = TursoStore(
+            "https://queue.example/customer-secret/opaque-value", token
+        )
+        private_path_report = run_drain(
+            private_path_store, RecordingEnqueuer(), NOW, run=False, kinds=[]
+        )
+        private_path_text = format_report(private_path_report)
+        self.assertIn("store endpoint: https://queue.example/<redacted-path>", private_path_text)
+        self.assertNotIn("customer-secret", private_path_text)
+        self.assertNotIn("opaque-value", private_path_text)
+
+        # Oracle: query parameters are rejected by the existing URL boundary,
+        # so report serialization cannot reveal URL-carried credentials.
+        with self.assertRaisesRegex(StoreError, "invalid turso URL"):
+            TursoStore(
+                "https://d1-gateway.example/db/fleet-queue?token=fixture-secret",
+                token,
+            )
 
 
 class TestQuotaFile(unittest.TestCase):
