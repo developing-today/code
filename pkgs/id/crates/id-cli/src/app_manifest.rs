@@ -1341,7 +1341,10 @@ route = "/tic-tac-toe"
 
     #[test]
     fn observed_asset_geometry_requires_declared_measurements() {
-        let source = format!("{}frame_width = 80\nframe_height = [16, 32]\n", asset_manifest());
+        let source = format!(
+            "{}frame_width = 80\nframe_height = [16, 32]\n",
+            asset_manifest()
+        );
         let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
         let assets = parsed.assets.unwrap();
         let slot = &assets.slots[0];
@@ -1362,19 +1365,31 @@ route = "/tic-tac-toe"
         assert_eq!(slot.check_media_geometry(upper), Ok(()));
         for (measured, refusal) in [
             (
-                ObservedAssetGeometry { tile_width: Some(65), ..upper },
+                ObservedAssetGeometry {
+                    tile_width: Some(65),
+                    ..upper
+                },
                 AssetGeometryRefusal::TileWidth,
             ),
             (
-                ObservedAssetGeometry { frame_width: None, ..upper },
+                ObservedAssetGeometry {
+                    frame_width: None,
+                    ..upper
+                },
                 AssetGeometryRefusal::FrameWidth,
             ),
             (
-                ObservedAssetGeometry { frame_height: Some(0), ..upper },
+                ObservedAssetGeometry {
+                    frame_height: Some(0),
+                    ..upper
+                },
                 AssetGeometryRefusal::FrameHeight,
             ),
             (
-                ObservedAssetGeometry { grid_rows: Some(1), ..upper },
+                ObservedAssetGeometry {
+                    grid_rows: Some(1),
+                    ..upper
+                },
                 AssetGeometryRefusal::GridRows,
             ),
         ] {
