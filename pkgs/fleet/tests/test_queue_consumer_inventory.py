@@ -1,8 +1,8 @@
 """Contract checks for the code#22556 live queue consumer inventory.
 
 Oracle: checked-in route constants, worker bindings and consumer wiring.
-The report must preserve the configured D1 route and keep the stale direct
-Turso claimant path visible until that consumer is migrated.
+The report must preserve the configured D1 route and distinguish the
+claimant's D1 reader from the still-direct-Turso helper.
 """
 
 from pathlib import Path
@@ -27,15 +27,18 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         self.assertIn("backend=d1", REPORT)
         self.assertIn("issuecomment-7634905352", REPORT)
 
-    def test_claimant_direct_turso_read_remains_a_named_cutover_gap(self):
+    def test_claimant_ledger_reader_uses_d1_not_turso_exec(self):
         caller = (ROOT / "pm-stack/opencode-claimant/poll.py").read_text()
         helper = (ROOT / "pkgs/fleet/turso-exec.py").read_text()
-        self.assertIn('TURSO_EXEC = HOME_DIR / "tools" / "turso-exec.py"', caller)
-        self.assertIn('LEDGER_DB = "fleet-queue"', caller)
-        self.assertIn("https://api.turso.tech/v1/organizations/", helper)
+        route = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+        self.assertIn(f'LEDGER_D1_URL = "{route}"', caller)
+        self.assertIn('LEDGER_TOKEN_NAME = "turso.fleet-queue-rw-token"', caller)
+        self.assertIn("/v2/pipeline", caller)
+        self.assertNotIn("TURSO_EXEC", caller)
         self.assertIn(".aws-us-east-1.turso.io/v2/pipeline", helper)
-        self.assertIn("Still reaches the old Turso service", REPORT)
-        self.assertIn("remaining consumer to migrate", REPORT)
+        self.assertIn("claimant now targets", REPORT)
+        self.assertIn("sentinel task ID `0` returned `{}`", REPORT)
+        self.assertIn("not used by this reader", REPORT)
 
     def test_snapshot_writer_route_and_event_drain_unknown_are_explicit(self):
         fetcher = (ROOT / "pkgs/fleet/fleet-fetch.py").read_text()
