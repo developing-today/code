@@ -5,7 +5,15 @@
 # failures must fail the script visibly.
 set -euo pipefail
 
-root="$(cd "$(dirname "$0")" && pwd)"
+# Resolve symlinks before anchoring (#24126): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would test the decoy tree's script.
+script_path="$(readlink -f "$0")" || script_path=""
+if [[ -z $script_path || ! -f $script_path ]]; then
+  echo "test-attach-scheduled-issues-to-epic: cannot resolve script path: $0" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$script_path")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 cat >"$tmp/gh" <<'MOCK'
@@ -206,5 +214,16 @@ fi
 grep -F 'issue edit 101 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
 grep -F 'issue edit 303 --repo developing-today/code --add-label epic/scheduled-tasks' "$GH_CALLS" >/dev/null
 ! grep -F 'issue edit 202' "$GH_CALLS" >/dev/null
+
+# Symlink-decoy regression (#24126): invoking this suite through a
+# symlink in a decoy tree (broken attach script, empty workflows)
+# must still test the real tree and pass. Guarded against recursion.
+if [[ -z ${ATTACH_SYMLINK_DECOY:-} ]]; then
+  decoy="$tmp/decoy"
+  mkdir -p "$decoy/scripts" "$decoy/workflows"
+  printf '#!/usr/bin/env bash\necho decoy attach script >&2\nexit 99\n' >"$decoy/scripts/attach-scheduled-issues-to-epic.sh"
+  ln -s "$script_path" "$decoy/scripts/test-attach-scheduled-issues-to-epic.sh"
+  ATTACH_SYMLINK_DECOY=1 bash "$decoy/scripts/test-attach-scheduled-issues-to-epic.sh" >/dev/null
+fi
 
 echo "scheduled issue lineage test: passed (oracle: mocked label and addSubIssue calls plus workflow wiring)"
