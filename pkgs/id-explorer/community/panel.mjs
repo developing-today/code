@@ -1,0 +1,176 @@
+// Public Launchpad injects this module only into its hosted examples. The room
+// lives outside the guest app. Its dedicated composer is the only write path.
+// App commands, local files, records and explicit peer targets never enter it.
+import { hasOverride } from "./target.mjs";
+
+const api = "/try/graph/api";
+const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+
+export function defaultRoom(url, fallback, online = true) {
+  if (!online || !["http:", "https:"].includes(url.protocol) || hasOverride(url.searchParams)) return null;
+  const app = url.searchParams.get("app");
+  const name = url.searchParams.get("room") ?? (app === "irc" ? "chat" :
+    app === "phpbb" ? "forum" : app ?? fallback ?? "general");
+  // Invalid explicit destinations must never silently redirect to the lobby.
+  return validRoom.test(name) ? name : null;
+}
+
+export function postDraft(room, text, replyTo, pending) {
+  if (!validRoom.test(room) || !text.trim()) throw new Error("Write a message before posting.");
+  if (new TextEncoder().encode(text).length > 32768) throw new Error("Keep your message within 32 KiB of UTF-8 text.");
+  if (pending && room === pending.room && text === pending.text && replyTo === pending.replyTo) return pending;
+  return {room, text, replyTo, nonce:crypto.randomUUID()};
+}
+
+export function contentURL(item) {
+  return item.object.kind === "pack" ? "/try/graph/?pack=" + encodeURIComponent(item.id) :
+    api + "?blob=" + encodeURIComponent(item.id);
+}
+
+function element(tag, text, attributes = {}) {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+}
+
+function button(label, action) {
+  const control = element("button", label, {type:"button"});
+  control.onclick = action;
+  return control;
+}
+
+function short(id) {
+  return id.length > 22 ? id.slice(0,7) + "…" + id.slice(-9) : id;
+}
+
+async function request(room, before, post) {
+  if (room !== defaultRoom(new URL(location.href), document.body.dataset.graphRoom, navigator.onLine)) {
+    throw new Error("Public room disconnected.");
+  }
+  const params = new URLSearchParams({room});
+  if (before != null) params.set("before", before);
+  const response = await fetch(post ? api : api+"?"+params, {
+    ...(post ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(post)} : {}),
+    cache:"no-store", redirect:"error", credentials:"same-origin", referrerPolicy:"no-referrer",
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || "Unable to reach the public room.");
+  return data;
+}
+
+function mount(room) {
+  const host = document.querySelector("[data-public-room]") || document.createElement("aside");
+  if (!host.isConnected) document.body.append(host);
+  const root = host.attachShadow({mode:"open"});
+  // Keep example shortcuts from consuming text typed in the composer.
+  root.addEventListener("keydown", event => event.stopPropagation());
+  const panel = element("details");
+  root.append(element("link",null,{rel:"stylesheet",href:"/try/community/panel.css"}),panel);
+  const summary = element("summary", "Public discussion · #" + room);
+  const status = element("p", "", {role:"status"});
+  const list = element("ol", null, {"aria-label":"Newest posts first"});
+  const refresh = button("Latest", () => load());
+  const older = button("Older posts", () => load(next));
+  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/",target:"_blank",rel:"noopener"});
+  const composer = element("form");
+  const input = element("textarea", null, {rows:2, required:"", maxlength:32768,
+    "aria-label":"Message to everyone in #"+room, placeholder:"Write a public message…"});
+  const send = element("button","Post publicly",{type:"submit"});
+  const reply = element("span");
+  const cancel = button("Cancel reply", () => setReply());
+  composer.append(reply, cancel, input, send);
+  login.hidden = composer.hidden = older.hidden = true;
+  const tools = element("div", null, {class:"tools"});
+  tools.append(refresh, login);
+  panel.append(summary, element("p","Anyone can read these posts. Only messages you post here are shared."),
+    tools, composer, status, list, older);
+  let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
+
+  function setReply(item) {
+    replyTo = item?.id;
+    cancel.hidden = !item;
+    reply.textContent = item ? "Replying to " + short(item.actor) + " · " + item.id.slice(-9) : "";
+    if (item) input.focus();
+  }
+  setReply();
+
+  function card(item) {
+    const row = element("li");
+    const stamp = element("div", null, {class:"stamp"});
+    const date = new Date(item.created);
+    stamp.append(element("strong", item.actor === viewer ? "You" : short(item.actor), {title:item.actor}),
+      element("time", date.toLocaleString(), {datetime:date.toISOString()}),
+      element("small", item.id.slice(-9), {title:item.id}));
+    if (item.replyTo) stamp.append(element("small", "↳ " + item.replyTo.slice(-9), {title:item.replyTo}));
+    row.append(stamp);
+    if (typeof item.text === "string") row.append(element("p", item.text, {dir:"auto"}));
+    else if (item.object.kind === "file" || item.object.kind === "pack") {
+      const pack = item.object.kind === "pack";
+      const link = element("a",(pack ? "Open graph · " : "Download · ") + item.object.label +
+        " (" + item.object.size.toLocaleString() + " bytes)",{href:contentURL(item)});
+      if (!pack) link.download = "";
+      row.append(link);
+    } else row.append(element("p",item.object.relation + " → " + short(item.object.to)));
+    if (viewer) row.append(button("Reply", () => setReply(item)));
+    return row;
+  }
+
+  function lock(value) {
+    busy = value;
+    refresh.disabled = older.disabled = send.disabled = input.disabled = cancel.disabled = value;
+    for (const button of list.querySelectorAll("button")) button.disabled = value;
+  }
+
+  async function load(before, publish = false) {
+    if (busy) return;
+    lock(true);
+    let posted = false;
+    try {
+      if (publish) {
+        pending = postDraft(room, input.value, replyTo, pending);
+        status.textContent = "Publishing…";
+        await request(room, null, pending);
+        pending = undefined;
+        input.value = "";
+        setReply();
+        posted = true;
+      }
+      status.textContent = "Reading posts…";
+      const page = await request(room, before);
+      viewer = page.viewer;
+      login.hidden = !!viewer;
+      composer.hidden = !viewer;
+      const rows = page.items.map(card);
+      if (before == null) {
+        list.replaceChildren(...rows);
+        list.scrollTop = 0;
+      } else list.append(...rows);
+      browsingHistory = before != null;
+      next = page.next;
+      older.hidden = next == null;
+      status.textContent = posted ? "Posted publicly." : list.children.length ? "" : "No posts yet.";
+    } catch (error) {
+      status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;
+    } finally {
+      lock(false);
+    }
+  }
+  composer.onsubmit = event => {
+    event.preventDefault();
+    load(undefined, true);
+  };
+  panel.ontoggle = () => { if (panel.open) load(); };
+  panel.open = room === "chat" || room === "forum";
+  // Only follow an active chat at the latest page. Never interrupt composition,
+  // a selected reply, retries or someone reading the history.
+  if (room === "chat") setInterval(() => {
+    if (panel.open && !document.hidden && navigator.onLine && !root.activeElement &&
+        !browsingHistory && !replyTo && !pending && !input.value && list.scrollTop === 0) load();
+  }, 30000);
+}
+
+if (typeof document !== "undefined") {
+  const room = defaultRoom(new URL(location.href), document.body.dataset.graphRoom, navigator.onLine);
+  if (room) mount(room);
+}
