@@ -114,6 +114,25 @@ for bad_root in "" "--help" "$GOOD/doc/agents/controlled-pool-tests.md" "$TMP/no
   fi
 done
 
+# Newline-forging (#24236): newline-bearing extra arguments and
+# REPO_ROOT must be %q-quoted, never echoed raw where they would
+# forge an ::error:: workflow-command line.
+for forge_case in extra root; do
+  set +e
+  if [ "$forge_case" = extra ]; then
+    out=$(bash "$CHECK" "$GOOD" $'x\n::error::FORGED' 2>&1)
+  else
+    out=$(bash "$CHECK" $'x\n::error::FORGED' 2>&1)
+  fi
+  code=$?
+  set -e
+  if [ "$code" -ne 2 ] || printf '%s\n' "$out" | grep -qx '::error::FORGED'; then
+    note_fail "newline-bearing $forge_case forged a log line (exit $code)"
+  else
+    echo "ok: newline-bearing $forge_case cannot forge log lines"
+  fi
+done
+
 # Heading boundary (#23841): demoted (###) or prefixed
 # (## <section>keeping) required headings must fail, not certify.
 MUT="$TMP/demoted-headings"
