@@ -11,8 +11,9 @@ name: mcpx-seed-collector
 #   + pull-requests: write for the PR). No PAT, no repository variable
 #   (the variable design was rejected in #1953: read-modify-write race
 #   and a 48 KB cap).
-# - Idempotent: a seed whose file already exists is skipped, so
-#   re-runs and overlapping windows never duplicate or conflict.
+# - Idempotent: a seed whose file already exists on main or the existing
+#   collector branch is skipped, so re-runs and overlapping windows never
+#   duplicate or conflict. Existing bot/seeds records are carried forward.
 # - A run with no test-seed artifact is a logged skip, never a
 #   failure — minting (#1949) may land after this collector, and until
 #   it does every dispatch is a clean no-op.
@@ -53,16 +54,31 @@ jobs:
           set -euo pipefail
           store="pkgs/mcpx/testdata/seeds/v1"
           work="$(mktemp -d)"
+          current_store="$work/current/$store"
+          previous_store="$work/previous/$store"
+          new_store="$work/new/$store"
+          mkdir -p "$current_store" "$previous_store" "$new_store"
+          if [ -d "$store" ]; then cp -a "$store/." "$current_store/"; fi
 
-          # Completed runs of the mcpx workflow, newest first. The
-          # keep rules are #1953's "Which seeds are kept": main-branch
-          # push runs, the run that validated a PR's merge, and every
-          # failing seed from anywhere.
-          gh run list --workflow mcpx.yml --status completed --limit 200 \
-            --json databaseId,headSha,headBranch,event,conclusion,url,createdAt \
-            > "$work/runs.json"
+          # Snapshot records on the collector-owned branch before it is
+          # rebuilt from main. An open batch PR may contain records whose
+          # source artifacts have since expired.
+          if git ls-remote --exit-code --heads origin bot/seeds >/dev/null 2>&1; then
+            git fetch --no-tags origin +refs/heads/bot/seeds:refs/remotes/origin/bot/seeds
+            git archive origin/bot/seeds "$store" | tar -x -C "$work/previous"
+          fi
 
-          jq -c '.[]' "$work/runs.json" | while read -r run; do
+          # Fetch every completed mcpx run page in the artifact-retention
+          # window; no run-count cap can hide an older failing seed.
+          cutoff="$(date -u -d '90 days ago' +%F)"
+          today="$(date -u +%F)"
+          gh api --paginate --slurp \
+            "repos/${{ github.repository }}/actions/workflows/mcpx.yml/runs?status=completed&created=${cutoff}..${today}&per_page=100" \
+            > "$work/run-pages.json"
+          python3 -I pkgs/mcpx/scripts/seed_collector.py flatten-pages \
+            --input "$work/run-pages.json" --output "$work/runs.json"
+          jq -c '.[] | {databaseId:.id, headSha:.head_sha, headBranch:.head_branch, event, conclusion, url:.html_url, createdAt:.created_at}' \
+            "$work/runs.json" | while read -r run; do
             id="$(jq -r .databaseId <<<"$run")"
             sha="$(jq -r .headSha <<<"$run")"
             branch="$(jq -r .headBranch <<<"$run")"
@@ -102,11 +118,14 @@ jobs:
             fi
             date="$(jq -r '.date // empty' "$seedfile")"
             [ -n "$date" ] || date="$(jq -r .createdAt <<<"$run" | cut -c1-10)"
-            path="$store/${date:0:4}/${date:5:2}/$seed.json"
-            if [ -f "$path" ]; then
+            relative="${date:0:4}/${date:5:2}/$seed.json"
+            if [ -f "$current_store/$relative" ] || \
+               [ -f "$previous_store/$relative" ] || \
+               [ -f "$new_store/$relative" ]; then
               echo "run $id: seed $seed already stored; skipping"
               continue
             fi
+            path="$new_store/$relative"
 
             # `attempt` is the run's latest attempt number (gh has no
             # `attemptCount` field); default 1 so an old run without one
@@ -129,18 +148,24 @@ jobs:
             echo "run $id: stored seed $seed"
           done
 
-          if [ -z "$(git status --porcelain -- "$store")" ]; then
+          if [ -z "$(find "$new_store" -type f -name '*.json' -print -quit)" ]; then
             echo "No new seeds; nothing to do."
             exit 0
           fi
 
-          # One PR per batch, updated in place on later batches: the
-          # branch is collector-owned, so it is rebuilt from main and
-          # force-pushed with lease, and an open PR simply picks up
-          # the new head.
+          # One PR per batch, updated in place on later batches. Rebuild
+          # the collector-owned branch from main, then union records from
+          # its previous head and this batch; never drop old collected data.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B bot/seeds origin/main
+          python3 -I pkgs/mcpx/scripts/seed_collector.py merge-records \
+            --previous "$previous_store" --current "$current_store" \
+            --new "$new_store" --destination "$store"
+          if [ -z "$(git status --porcelain -- "$store")" ]; then
+            echo "No seed changes after merging the existing batch; nothing to do."
+            exit 0
+          fi
           git add -- "$store"
           git commit -m "chore(mcpx): collect run seeds [skip ci]"
           git push --force-with-lease origin bot/seeds
