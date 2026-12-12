@@ -1,0 +1,110 @@
+// Run through verify-live.sh after building the real guest and native reference.
+const { chromium } = require("../../e2e/node_modules/@playwright/test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { join } = require("node:path");
+
+async function check(root, expected) {
+  const server = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (!/^\/(flock-view|roc-web-wasm\/web|flock-roc\/web)\/[a-z-]+\.(html|mjs|js|css|wasm)$/.test(path)) {
+        return new Response(null, { status: 404 });
+      }
+      return new Response(Bun.file(join(root, path)));
+    },
+  });
+  const url = "http://127.0.0.1:" + server.port + "/flock-view/";
+  const browser = await chromium.launch();
+  const errors = [];
+  try {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 900 }, reducedMotion: "reduce" });
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(url + "live.html");
+    const get = id => page.locator("#" + id);
+    const label = id => get(id).textContent();
+    assert.equal(await label("status"), "");
+    assert.equal(await label("badge"), "Paused · migrate");
+    assert.ok(await get("save").isDisabled());
+    const press = key => page.keyboard.press(key);
+    const save = async () => {
+      const next = page.waitForEvent("download");
+      await get("save").click();
+      return fs.readFileSync(await (await next).path());
+    };
+    await press("g");
+    await press("s");
+    await press("ArrowRight");
+    assert.equal(await label("badge"), "Paused · migrate");
+    assert.equal(await label("hint"), "Queued scatter for tick 2.");
+    await press("ArrowRight");
+    assert.equal(await label("badge"), "Paused · scatter");
+    for (let row = 2; row < 120; row++) {
+      if (row === 21) await press("c");
+      if (row === 42) await press("g");
+      if (row === 63) await press("m");
+      await press("ArrowRight");
+    }
+    assert.equal(await label("frame"), "Tick 120");
+    const capture = await save();
+    const native = fs.readFileSync(expected);
+    assert.equal(capture.length, 9600020);
+    assert.ok(capture.equals(native), "browser recording differs from native Rust");
+    console.log("PASS all 120 frames, 10,000 birds, 9,600,020 identical bytes after four mode changes");
+    await page.screenshot({ path: join(root, "live.png"), fullPage: true });
+    assert.ok(await get("sky").evaluate(canvas => {
+      const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      let bright = 0;
+      for (let i = 1; i < data.length; i += 4) if (data[i] > 200) bright++;
+      return bright > 10000;
+    }));
+    await press("ArrowRight");
+    const rolling = await save();
+    assert.equal(rolling.length, capture.length);
+    assert.ok(rolling.subarray(20, -80000).equals(capture.subarray(80020)));
+    await press("r");
+    await page.waitForFunction(() => document.querySelector("#frame").textContent === "Tick 0");
+    await press("ArrowRight");
+    assert.ok((await save()).subarray(20).equals(native.subarray(20, 80020)));
+    await get("sky").focus();
+    await press("Space");
+    await page.waitForFunction(() => document.querySelector("#frame").textContent !== "Tick 1");
+    await press("Space");
+    assert.equal(await label("badge"), "Paused · migrate");
+    await get("birds").selectOption("50000");
+    await get("step").click();
+    assert.equal((await save()).length, 400020);
+    await page.locator("header a").click();
+    await get("file").setInputFiles({ name: "live.flock", mimeType: "application/octet-stream", buffer: capture });
+    await page.waitForFunction(() => document.querySelector("#badge").textContent === "IDFLOCK1");
+    assert.equal(await label("duration"), "120");
+    console.log("PASS rolling export, pixels, reset, clock, 50,000 birds, player round trip");
+
+    const phone = await browser.newPage({ viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" });
+    phone.on("pageerror", error => errors.push(error.message));
+    await phone.goto(url + "live.html");
+    await phone.locator('[data-mode="glide"]').tap();
+    await phone.locator("#step").tap();
+    await phone.locator("#step").tap();
+    assert.equal(await phone.locator("#badge").textContent(), "Paused · glide");
+    assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await phone.locator("#sky").tap();
+    assert.equal(await phone.locator("#badge").textContent(), "Flying · glide");
+    await phone.locator("#sky").tap();
+    await phone.route("**/flock.wasm", route => route.fulfill({ status: 404 }));
+    await phone.reload();
+    assert.match(await phone.locator("#status").textContent(), /HTTP 404/);
+    assert.ok(await phone.locator("#play").isDisabled());
+    assert.deepEqual(errors, []);
+    console.log("PASS mobile touch, narrow layout and missing module");
+  } finally {
+    await browser.close();
+    server.stop(true);
+  }
+}
+
+check(...process.argv.slice(2)).catch(error => {
+  console.error(error);
+  process.exit(1);
+});
