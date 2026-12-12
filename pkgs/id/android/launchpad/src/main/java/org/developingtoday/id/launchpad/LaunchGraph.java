@@ -6,6 +6,7 @@ import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -228,7 +229,8 @@ final class LaunchGraph {
         JSONObject body = new JSONObject(StandardCharsets.UTF_8.newDecoder().decode(buf).toString());
         JSONObject objects = body.getJSONObject("objects");
         if (body.getBoolean("full") || objects.length() > 250) throw new IOException("Expected references");
-        for (String id : objects.keySet()) {
+        for (Iterator<String> ids = objects.keys(); ids.hasNext();) {
+            String id = ids.next();
             if (!ID.matcher(id).matches()) throw new IOException("Unknown ID");
             JSONObject obj = objects.getJSONObject(id);
             switch (obj.getString("kind")) {
@@ -250,7 +252,8 @@ final class LaunchGraph {
     // different surrounding edges in another collection.
     void addPack(Node pack, JSONObject objects) throws JSONException {
         Map<String, Node> members = new LinkedHashMap<>();
-        for (String id : objects.keySet()) {
+        for (Iterator<String> ids = objects.keys(); ids.hasNext();) {
+            String id = ids.next();
             JSONObject obj = objects.getJSONObject(id);
             String kind = obj.getString("kind");
             boolean file = kind.equals("file"), link = kind.equals("link");
