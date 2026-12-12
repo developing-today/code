@@ -37,6 +37,7 @@ import (
 	ctx "github.com/developing-today/code/src/identity/cmd/context"
 	d "github.com/developing-today/code/src/identity/cmd/do"
 	icfg "github.com/developing-today/code/src/identity/cmd/ssh/configuration"
+	"github.com/developing-today/code/src/identity/cmd/stream"
 	"github.com/developing-today/code/src/identity/configuration"
 	"github.com/developing-today/code/src/identity/observability"
 	"github.com/developing-today/code/src/identity/web"
@@ -131,7 +132,29 @@ func (is *SshServiceImpl) IsSshService() bool {
 	return true
 }
 
-// broken
+// runSshOnly starts only the SSH server (plus its stream-client
+// dependency) and blocks until ctx is cancelled or the server receives a
+// shutdown signal. It is a variable so tests can prove the leaf command
+// enters the startup path without binding a port.
+var runSshOnly = func(goctx context.Context, config *configuration.SshServerConfiguration, cmd *cobra.Command, args []string) {
+	i := do.New()
+	defer func() {
+		if report := i.Shutdown(); report != nil {
+			for service, err := range report.Errors {
+				log.Error("Error shutting down", "service", service.Service, "error", err)
+			}
+		}
+	}()
+	d.Provide(i, ctx.NewContextService(goctx))
+	d.Provide(i, icfg.NewSshServerConfigurationService(config))
+	d.Provide(i, command.NewCommandService(cmd, args))
+	d.Provide(i, stream.NewStreamService)
+	d.Provide(i, NewStreamClientService)
+	streamClient := MustGetStreamClientService(i)
+	streamClient.Start()
+	StartSsh(streamClient, config)(goctx)(cmd, args)
+}
+
 func StartSshFromContext(ctx context.Context, config *configuration.SshServerConfiguration) func(*cobra.Command, []string) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -140,7 +163,7 @@ func StartSshFromContext(ctx context.Context, config *configuration.SshServerCon
 		panic("config is nil")
 	}
 	return func(cmd *cobra.Command, args []string) {
-		// TODO: fix StartSsh(config)(ctx)(cmd, args)
+		runSshOnly(ctx, config, cmd, args)
 	}
 }
 
