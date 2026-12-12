@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from meeting import calendar, local_text, plan
 from selection import (
     ACTION, CONTENT_TYPE, SELECTION_VERSION, DateSelection,
-    MEETING_PLANNER_HANDLER, create_meeting_draft, resolve_handler,
+    LOCAL_DATE_DESTINATIONS, create_meeting_draft, resolve_handler,
 )
 
 
@@ -141,7 +141,8 @@ def selection_page(selection, resolution, draft, origin):
     else:
         content = (f"<h2>Local meeting draft</h2><p>Date: {draft.selected_date.isoformat()}</p>"
                    f"<p>Destination: {escape(draft.recipient)}</p>"
-                   f"<p>Local start: {local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))}</p>")
+                   f"<p>Local start: {local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))} "
+                   f"({escape(str(draft.meeting.zones[0]))})</p>")
     return page(defaults(), "<section>" + content + download + cancel + "</section>")
 
 
@@ -155,7 +156,8 @@ def handoff_review(selection, resolution, origin):
         draft_query = escape(urlencode({
             "date": date, "expires_at": expiry, "origin": origin, "recipient": candidate.id,
         }), quote=True)
-        choices.append(f'<li>Destination: {escape(candidate.id)}. '
+        zone = f" ({escape(candidate.fixed_origin)})" if candidate.fixed_origin else ""
+        choices.append(f'<li>Destination: {escape(candidate.id)}{zone}. '
                        f'<a href="{DRAFT}?{draft_query}">Open local draft</a></li>')
     recipients = "<ul>" + "".join(choices) + "</ul>" if choices else "<p>No installed handler.</p>"
     return page(defaults(), (
@@ -166,6 +168,13 @@ def handoff_review(selection, resolution, origin):
         + f'<p><a href="{PORTABLE}?{portable_query}">Download date selection (JSON)</a></p>'
         + f'<p><a href="{ROUTE}">Decline handoff</a></p></section>'
     ))
+
+
+def add_date_destinations(command):
+    command.add_argument(
+        "--date-destinations", choices=tuple(LOCAL_DATE_DESTINATIONS), default="local",
+        help="enabled built-in local date draft destinations (default: local); none keeps JSON export",
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -200,14 +209,16 @@ class Handler(BaseHTTPRequestHandler):
                     body = portable_json(selection).encode("utf-8")
                     mime, attachment = "application/json; charset=utf-8", "calendar-date-selection.json"
                 elif request.path == REVIEW:
+                    handlers = getattr(self.server, "date_handlers", LOCAL_DATE_DESTINATIONS["local"])
                     parsed = DateSelection.parse(selection)
-                    resolution = resolve_handler(parsed, [MEETING_PLANNER_HANDLER],
+                    resolution = resolve_handler(parsed, handlers,
                                                  query.get("recipient", [None])[0])
                     body = handoff_review(parsed, resolution, query.get("origin", ["UTC"])[0])
                 else:
                     origin = query.get("origin", ["UTC"])[0]
+                    handlers = getattr(self.server, "date_handlers", LOCAL_DATE_DESTINATIONS["local"])
                     resolution, draft = create_meeting_draft(
-                        selection, [MEETING_PLANNER_HANDLER],
+                        selection, handlers,
                         recipient=query.get("recipient", [None])[0], origin=origin)
                     body = selection_page(selection, resolution, draft, origin)
             else:
@@ -258,11 +269,14 @@ def main():
     review.add_argument("--recipient", help="explicit installed handler id")
     serve = modes.add_parser("serve")
     serve.add_argument("--port", type=int, default=18691)
+    for command in (draft, review, serve):
+        add_date_destinations(command)
     args = parser.parse_args()
     if args.mode == "serve":
         if not 0 <= args.port <= 65535:
             parser.error("port must be 0 through 65535")
         with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+            server.date_handlers = LOCAL_DATE_DESTINATIONS[args.date_destinations]
             print(f"http://127.0.0.1:{server.server_port}{ROUTE}", flush=True)
             server.serve_forever()
         return
@@ -276,7 +290,7 @@ def main():
     if args.mode == "review":
         try:
             selection = DateSelection.parse(read_selection_file(args.selection_file))
-            decision = resolve_handler(selection, [MEETING_PLANNER_HANDLER], args.recipient)
+            decision = resolve_handler(selection, LOCAL_DATE_DESTINATIONS[args.date_destinations], args.recipient)
         except (OSError, ValueError) as error:
             parser.exit(2, f"{error}\n")
         print(f"Selected date: {selection.selected_date.isoformat()}")
@@ -293,7 +307,8 @@ def main():
         try:
             selection = read_selection_file(args.selection_file)
             resolution, draft = create_meeting_draft(
-                selection, [MEETING_PLANNER_HANDLER], recipient=args.recipient, origin=args.origin)
+                selection, LOCAL_DATE_DESTINATIONS[args.date_destinations],
+                recipient=args.recipient, origin=args.origin)
         except (OSError, ValueError) as error:
             parser.exit(2, f"{error}\n")
         if resolution.status == "portable":
@@ -304,7 +319,8 @@ def main():
                 print(f"  {handler.id}")
         else:
             print(f"Local meeting draft for {draft.selected_date.isoformat()} ({draft.recipient})")
-            print(f"{local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))} — {draft.meeting.title}")
+            start = local_text(draft.meeting.start.astimezone(draft.meeting.zones[0]))
+            print(f"{start} ({draft.meeting.zones[0]}) — {draft.meeting.title}")
             print("Draft is local and cancellable; no source note or account data was transferred.")
         return
     try:
