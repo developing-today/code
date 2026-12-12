@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'">
+<title>Live flight · ID</title>
+<link rel="stylesheet" href="flight.css">
+<link rel="stylesheet" href="live.css">
+<script type="module" src="live.mjs"></script>
+</head>
+<body>
+<main>
+  <header>
+    <svg class="mark" viewBox="0 0 52 44" aria-hidden="true">
+      <path fill="#76ead7" d="M0 4 30 16 52 1 28 29Z"/>
+      <path fill="#497c93" d="m12 24 16 9 13-6-14 15Z"/>
+    </svg>
+    <div><span class="kicker">ID &nbsp; / &nbsp; SIMULATION</span><h1>Live flight</h1></div>
+    <a href="index.html">Open player ↗</a>
+  </header>
+  <div id="status" role="status">Loading the Roc pilot… Serve this example over HTTP after building flock.wasm.</div>
+  <div class="layout">
+    <section aria-label="Live simulation">
+      <div class="field">
+        <canvas id="sky" width="1024" height="1024" tabindex="0" aria-label="Flock flying around a wrapped square. Tap to pause or resume."></canvas>
+        <div class="badge" id="badge"></div>
+        <div id="frame"></div>
+        <div id="wind"></div>
+      </div>
+      <div class="transport">
+        <button id="play" disabled>Fly</button>
+        <button id="step" disabled>Step →</button>
+        <button id="reset" disabled>Reset</button>
+      </div>
+    </section>
+    <aside>
+      <div class="kicker">ROC &nbsp; / &nbsp; STEERING</div>
+      <div id="modes" role="group" aria-label="Flight mode">
+        <button disabled data-mode="migrate">Migrate <kbd>M</kbd></button>
+        <button disabled data-mode="scatter">Scatter <kbd>S</kbd></button>
+        <button disabled data-mode="regroup">Regroup <kbd>C</kbd></button>
+        <button disabled data-mode="glide">Glide <kbd>G</kbd></button>
+      </div>
+      <p id="hint" role="status"></p>
+      <div class="gains">
+        <label>Cohesion <progress max="16" id="cohesion"></progress><b></b></label>
+        <label>Alignment <progress max="16" id="alignment"></progress><b></b></label>
+        <label>Separation <progress max="16" id="separation"></progress><b></b></label>
+      </div>
+      <hr>
+      <div class="kicker amber">FLIGHT &nbsp; / &nbsp; SEED 7</div>
+      <div class="rule">
+        <label for="birds">Birds</label>
+        <select id="birds" disabled>
+          <option value="1000">1,000</option>
+          <option selected value="10000">10,000</option>
+          <option value="50000">50,000</option>
+        </select>
+      </div>
+      <p>Changing the flock size restarts the flight and clears the recording.</p>
+      <button id="save" disabled>Save flight</button>
+      <p>Open the saved file in the player to inspect the last 120 ticks.</p>
+    </aside>
+  </div>
+  <footer>Space to play or pause &nbsp; · &nbsp; → to step &nbsp; · &nbsp; R to reset &nbsp; · &nbsp; M, S, C, G to steer</footer>
+</main>
+</body>
+</html>
