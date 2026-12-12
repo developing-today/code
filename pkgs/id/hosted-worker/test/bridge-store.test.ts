@@ -289,6 +289,36 @@ test("native/hosted equivalence fixture has the same bounded ingest cut", async 
     waiting: fixture.expected_waiting,
     proofs: [],
   });
+  // The policy snapshot pins the waiting policy and fixed clock this
+  // store was constructed from — the same snapshot the native test
+  // builds its store from.
+  assert.deepEqual(
+    { waiting_limits: fixture.waiting_limits, now_ms: fixture.now_ms },
+    fixture.policy_snapshot,
+  );
+  // The visible projection: the canonical record in author-neutral
+  // list form — the same record the native test builds from its
+  // canonical state and compares against this fixture.
+  const canonical = store.canonical();
+  const byAuthor = <T,>(record: Record<string, T>): [string, T][] =>
+    Object.entries(record).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+  assert.deepEqual(
+    {
+      chains: byAuthor(canonical.chains).map(([chainAuthor, chain]) => ({
+        author: chainAuthor,
+        next_seq: chain.next_seq,
+        head: chain.head,
+        frozen: chain.frozen,
+      })),
+      applied: byAuthor(canonical.applied).map(([appliedAuthor, ids]) => ({
+        author: appliedAuthor,
+        ids,
+      })),
+      waiting: canonical.waiting,
+      proofs: canonical.proofs,
+    },
+    fixture.visible_projection,
+  );
 });
 
 const T = (v: string): CborValue => ({ kind: "text", value: v });
