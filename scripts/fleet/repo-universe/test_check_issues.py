@@ -706,5 +706,51 @@ class OverrideCaseTests24174(unittest.TestCase):
         with self.assertRaises(check_issues.FetchError):
             check_issues.parse_inventory(inv)
 
+
+class PriorStateCaseTests24195(unittest.TestCase):
+    """#24195: persisted-state lookup is case-insensitive; an
+    inventory case change must not re-baseline and drop the delta,
+    and state must not accumulate case-variant duplicate keys."""
+
+    INV = (
+        "repos:\n  - name: Owner/Repo\n"
+        "    class: owned\n    watch: issues\n"
+    )
+
+    def _prior(self, key="owner/repo"):
+        entry = {
+            "watermark": None,
+            "issues": {"1": check_issues.normalize_issue(issue(1, repo="Owner/Repo"))},
+        }
+        return {"version": 1, "repos": {key: entry}}
+
+    def test_case_changed_spelling_reports_delta_not_baseline(self):
+        fetch = fetch_from(
+            {"Owner/Repo": [issue(1, repo="Owner/Repo"),
+                            issue(2, "new", repo="Owner/Repo")]}
+        )
+        state, lines, had_error = check_issues.run_check(
+            self.INV, self._prior(), fetch, NOW2
+        )
+        self.assertFalse(had_error)
+        report = "\n".join(lines)
+        self.assertIn("- new: #2 new", report)
+        self.assertNotIn("baseline:", report)
+        # Migrated to the current spelling; no stale duplicate key.
+        self.assertEqual(list(state["repos"]), ["Owner/Repo"])
+
+    def test_case_variant_duplicate_state_keys_fail_closed(self):
+        prior = self._prior()
+        prior["repos"]["Owner/Repo"] = dict(prior["repos"]["owner/repo"])
+        fetch = fetch_from({"Owner/Repo": [issue(1, repo="Owner/Repo")]})
+        state, lines, had_error = check_issues.run_check(
+            self.INV, prior, fetch, NOW2
+        )
+        self.assertTrue(had_error)
+        self.assertIn("case-variant duplicate", "\n".join(lines))
+        self.assertEqual(
+            sorted(state["repos"]), ["Owner/Repo", "owner/repo"]
+        )
+
 if __name__ == "__main__":
     unittest.main()
