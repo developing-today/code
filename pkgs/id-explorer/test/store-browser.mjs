@@ -102,6 +102,10 @@ async function exercise(browser, width) {
     assert.equal(launched.searchParams.get("dns"),"target.example");
     assert.equal(launched.searchParams.get("app"),"irc");
     await page.frameLocator("#session").locator("body[data-state=ready]").waitFor();
+    const room = page.frameLocator("#session");
+    await room.locator("#copies summary").click();
+    await room.locator("#copy-save").click();
+    await room.locator("#copy-load:enabled").waitFor();
     await command("leave","#stop");
     await page.locator("#directory").waitFor();
     assert.equal(await page.inputValue("#directory-search"),"messaging");
@@ -114,6 +118,9 @@ async function exercise(browser, width) {
     // the touch close action, then keyboard dismissal from the dialog.
     await page.click("#directory-close");
     await page.click("#all-apps");
+    await page.selectOption("#directory-category","copies");
+    assert.equal(await rows.count(),1);
+    assert.equal(await rows.first().getAttribute("data-id"),"irc");
     await page.keyboard.press("Escape");
     await page.locator("#directory").waitFor({state:"hidden"});
 

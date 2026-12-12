@@ -80,6 +80,9 @@ try {
   assert.notEqual(await records(),live);
   await open("tic-tac-toe");
   assert.ok(await page.locator("#load-local").isDisabled());
+  await open("checklist");
+  assert.ok(await page.locator("#copies").isVisible());
+  assert.ok(await page.locator("#progress").isHidden());
   await open("timers");
   assert.ok(await page.locator("#progress").isHidden());
   await open("faultline");

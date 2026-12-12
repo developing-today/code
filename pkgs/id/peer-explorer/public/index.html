@@ -11,7 +11,7 @@
   <main>
     <a href="/try/">← Explore ID</a>
     <h1>Compare copies</h1>
-    <p>What changed between two backups? See which changes they share and recover files. Everything you open stays in this tab.</p>
+    <p>What changed between two backups? Choose what to take to another device or recover a file. Your copies stay on this device.</p>
     <fieldset id="controls">
       <legend>Choose a copy</legend>
       <div class="bar">
@@ -26,11 +26,27 @@
         <h2 id="summary" aria-live="polite"></h2>
         <p id="counts"></p>
         <div class="bar">
+          <select id="location" aria-label="Compare by location">
+            <option value="All">All locations</option>
+            <option value="B only">Missing from A</option>
+            <option value="A only">Missing from B</option>
+            <option value="Both">Shared by both</option>
+          </select>
           <select id="kind" aria-label="Change type"></select>
+          <select id="author" aria-label="Signing key" hidden></select>
+          <select id="event-id" aria-label="Individual change" hidden></select>
+        </div>
+        <div class="bar">
           <button id="save-view" class="light">Save filter</button>
           <label class="light">Open filter<input id="open-view" type="file" accept=".cbor"></label>
         </div>
-        <p class="hint">A saved Willow filter remembers what to show. It contains no files and gives no access.</p>
+        <p class="hint">A Willow filter remembers the type, key and change you select. It contains no files and gives no access. Location stays local.</p>
+        <div class="transfer">
+          <button id="transfer">Download selection</button>
+          <p id="included"></p>
+          <p class="hint">Anyone with the JSON can read the selected data. Send it privately. Open it as copy B to compare with another backup. Choose all locations and all changes to save a combined copy.</p>
+          <p id="progress" role="status"></p>
+        </div>
         <ul id="results"></ul>
       </section>
     </fieldset>
@@ -38,6 +54,7 @@
       <summary>What did ID check?</summary>
       <p>ID checks each p2panda event signature and compares saved files with the fingerprints in the signed changes. Copies can leave changes out. Check who sent the backup before trusting a file.</p>
       <p>A change is counted once by its signed ID. Two people saving the same file can create different changes. This comparison does not connect to another device or sync your data.</p>
+      <p>A selection can leave out earlier changes. It includes the files attached to the selected changes. It cannot restore account settings or prove that an entire history is present.</p>
     </details>
   </main>
 </body>
