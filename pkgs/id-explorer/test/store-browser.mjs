@@ -255,6 +255,50 @@ async function exercise(browser, width) {
       await command("leave","#stop");
     }
 
+    // Oracle: edition labels distinguish the browser route from other
+    // manifest targets and the artwork uses actual opening positions.
+    const guide = page.locator("#detail .launch-guide");
+    for (const [id,copy] of [
+      ["roc-ssh","Browser example"],
+      ["checklist","Save & move"],
+      ["garden","Online only"],
+      ["chess","Tap the board"],
+      ["cloud-cobbler","12 skies"],
+      ["shutter-nine","Three local save slots"],
+    ]) {
+      await page.goto(home+"?id="+id);
+      await guide.waitFor();
+      assert.ok((await guide.innerText()).includes(copy),id);
+      if (id==="garden") {
+        assert.doesNotMatch(await guide.innerText(),/Save here|Offline/);
+        assert.equal(await page.locator("#detail .offline-file").count(),0);
+      }
+      if (id==="roc-ssh") {
+        assert.match(await guide.innerText(),/No network listener/);
+        assert.equal(await page.locator(".runtimes").innerText(),"SSH");
+      }
+      if (["cloud-cobbler","chess","shutter-nine"].includes(id)) {
+        const scene = page.locator('#detail .game-reel[data-game="'+id+'"] canvas');
+        await scene.waitFor();
+        assert.match(await scene.getAttribute("aria-label"),/Opening position/);
+        assert.match(await guide.innerText(),/ID-Midway\.html/);
+        const offline = page.locator("#detail .offline-file");
+        assert.equal(await offline.count(),1);
+        assert.equal(await offline.getAttribute("href"),"/try/midway.download");
+        assert.equal(await offline.getAttribute("download"),"ID-Midway.html");
+      }
+      if (id==="chess") assert.match(await guide.innerText(),/computer opponent/);
+      if (id==="shutter-nine") {
+        assert.match(await page.locator("#download").innerText(),/WASM module/);
+        await guide.locator("summary").press("Enter");
+        await guide.locator("kbd").first().waitFor();
+        assert.ok((await guide.locator("kbd").count())>1);
+        assert.equal(await page.locator("#player").isVisible(),false);
+      }
+      await checkView("guide-"+id);
+    }
+    console.log("Verified browser targets, opening boards, controls and offline files",width);
+
     // Oracle: a built-in Roc app opens and computes its known initial split.
     await page.goto(home);
     await page.locator("#title").filter({ hasText: "Flight Recorder" }).waitFor();
@@ -311,6 +355,9 @@ async function exercise(browser, width) {
     await field("markdown").fill("## Getting started\nDraw a line.");
     await command("publish", ".pub-form button[type=submit]");
     await page.locator("#title").filter({ hasText: name }).waitFor();
+    assert.match(await guide.innerText(),/Download only/);
+    assert.equal(await page.locator("#detail .offline-file").count(),0);
+    assert.deepEqual(await page.locator(".runtimes span").allTextContents(),["Web","Terminal"]);
     await checkView("published");
     const [download] = await Promise.all([
       page.waitForEvent("download"), page.click("#download"),

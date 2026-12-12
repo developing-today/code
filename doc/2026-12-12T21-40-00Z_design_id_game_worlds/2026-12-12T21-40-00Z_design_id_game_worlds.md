@@ -1,6 +1,6 @@
 # ID game worlds
 
-[Play Midway](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway) · [Store](https://id-launchpad.developing-today.workers.dev/try/store/) · [70 games offline](https://id-launchpad.developing-today.workers.dev/try/midway.download) · [Implementation plan](../../.opencode/plans/id-game-worlds.md)
+[Play Midway](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway) · [Store](https://id-launchpad.developing-today.workers.dev/try/store/) · [Download offline games](https://id-launchpad.developing-today.workers.dev/try/midway.download) · [Implementation plan](../../.opencode/plans/id-game-worlds.md)
 
 ## Start a game
 
@@ -26,7 +26,7 @@ Bloom Commons has 1,024 plots with 1,024 planting spaces each. Anyone can plant 
 
 A plot has exactly one writer among 16 SQLite-backed Durable Objects. It applies up to 24 ordered actions per request to the latest plot inside one transaction. The release uses [Roc rules](../../pkgs/id/examples/bloom-commons/main.roc) to materialize all 108 transitions once per isolate. Batches cannot regress a tile, score a flower twice or replay yesterday's harvest. The client reads one plot, refreshes after becoming visible and batches drag gestures. Cached totals are approximate while players update individual plots. The global view aggregates counts, avoiding a read of every cell. This layout limits each operation to one small plot and a bounded batch.
 
-A million addressable tiles do not imply a million simultaneous actors. The [worker exercise](../../pkgs/id-explorer/test/garden-worker.mjs) checks concurrent requests, every plot and competing harvests in isolation. The [replay benchmark](../../pkgs/id-explorer/test/atlas-perf.mjs) measures guest updates and restoration on a Linux runner. Neither measures a phone's frame time or the capacity of a live region.
+A million addressable tiles do not imply a million simultaneous actors. The [worker exercise](../../pkgs/id-explorer/test/garden-worker.mjs) checks concurrent requests, every plot and competing harvests in isolation. For a larger exercise, [fill the entire garden](../../pkgs/id/examples/bloom-commons/full-world.mjs) with 1,024 synthetic guests, then have them all try to harvest one flower. The [replay benchmark](../../pkgs/id-explorer/test/atlas-perf.mjs) measures guest updates and restoration on a Linux runner. These exercises do not measure a phone's frame time or the capacity of a live region.
 
 ## Other worlds worth scaling
 

@@ -169,6 +169,31 @@ show **Save & move** instead. Both types appear in **Saved in this browser**
 in the directory. The directory also recognizes Midway slot keys without
 reading the contents of the saves.
 
+### Working with lists and linked notes
+
+In [Checklist](https://id-launchpad.developing-today.workers.dev/try/player/?app=checklist),
+enter a task and tap **Add task**. A blank ID generates a unique one. Tap
+the checkbox to update progress. **Edit** exposes the title, ordering
+and delete controls. Search works inside the selected completion filter.
+
+In [Obsidian Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=obsidian),
+save a note containing `[[Trip]]` and tap **Trip** to start a linked note.
+Save the new note to follow its backlink. The Markdown download holds
+one note. Use **Save & move** for the saved notes and links in the
+whole vault. Finish editing before exporting or leaving the player.
+Drafts stay in the open tab.
+
+### Playing on a shared screen
+
+In [Chess](https://id-launchpad.developing-today.workers.dev/try/player/?app=chess)
+and Checkers, select a highlighted piece and then a highlighted landing.
+The computer plays the other side unless you choose **Two players** at
+the start. Seats switch after each completed turn. For Reversi and Connect
+Four, choose a shared board, Easy or Tactical. **Save here** keeps both
+the position and that opponent setting. Go ends after two passes. In
+Mancala, the highlighted pits are playable and the banks count captured
+seeds. These opponents and shared turns run on the current device.
+
 ### Games with friends
 
 The [game shelf](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
@@ -194,6 +219,13 @@ for the design and [browser checks](test/worlds-release.mjs) for the
 read-only release test.
 
 ### Longer games on Launchpad
+
+[Cloud Cobbler](https://id-launchpad.developing-today.workers.dev/try/player/?app=cloud-cobbler)
+starts with one gap. Stitch, then walk east three times. Use **Next sky**
+to explore both lanes. The forecast shows when lightning will hit.
+Collect every sunstone and stay within par for three stars in each of
+twelve skies. **Undo** rewinds a move and **Retry** resets the current
+sky. Use **Save & move** to keep the campaign between sessions.
 
 [Basalt Borough](https://id-launchpad.developing-today.workers.dev/try/player/?app=basalt-borough)
 starts with two stair projects. Queue each flight, use **Step** to build it,
@@ -452,6 +484,13 @@ Files are unencrypted. The checksum detects accidental damage and does not prove
 who made the file. Transfer only trusted copies. Snapshots can include earlier
 edits and deleted items. Finish drafts first. Only local chat and forum data
 travel in these files. Public posts are separate.
+
+**Download saved copy** exports the last browser save exactly as stored,
+even when an update can no longer open it. **Download file** and **Share file**
+use the current session instead. If **Replace saved** is blocked, download
+both files and verify the saved copy in a compatible app version before
+using **Remove saved**. The backup preserves damage too. It cannot convert
+a save to a different version or recover data after the slot is removed.
 
 The private Worker authenticates before the static binding for every path under
 `/try/`. The page loads the shared WebWasmApp runtime and compiled Roc

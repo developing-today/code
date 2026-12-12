@@ -24,3 +24,13 @@ roc test main.roc
 bash build.sh
 node ../../../id-explorer/test/garden-roc.mjs
 ```
+
+For an optional full-world exercise install the dependencies in
+`pkgs/id-explorer` on the Fleet runner and run `node full-world.mjs`
+after the steps above. This invokes the public request router with the
+compiled Roc rules in isolated Miniflare objects. It uses 1,024 simulated
+guests to fill every plot with 64 requests in flight, then schedules all
+1,024 guests to contend for one flower and replay their requests. A passing
+run must preserve every seed and grant one harvest. The measured latencies
+include the harness and its connection pool. They do not predict network
+latency or production concurrency.
