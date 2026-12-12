@@ -166,6 +166,25 @@ class Shelf:
             state["memberships"].remove(pair)
             return True
 
+    def move_between_collections(self, citation_id, source_id, target_id):
+        """Relocate one membership without touching the citation or its tags."""
+        for value in (citation_id, source_id, target_id):
+            self._name(value)
+        with self._edit() as state:
+            collections = state["collections"]
+            if citation_id not in state["citations"] or source_id not in collections or target_id not in collections:
+                raise ValueError("unknown citation or collection")
+            before = [citation_id, source_id]
+            after = [citation_id, target_id]
+            memberships = state["memberships"]
+            if before == after or before not in memberships:
+                return False
+            memberships.remove(before)
+            if after not in memberships:
+                memberships.append(after)
+                memberships.sort()
+            return True
+
     def remove_collection(self, collection_id):
         with self._edit() as state:
             if collection_id not in state["collections"]:
