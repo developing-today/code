@@ -394,6 +394,24 @@ def _valid_prior_entry(entry) -> bool:
     )
 
 
+def lookup_prior_entry(prior_repos: dict, repo: str):
+    """(prior_key, entry, ambiguous) for `repo` in persisted state.
+
+    GitHub names are case-insensitive (#24195): an inventory spelling
+    whose case changed since the state was written must still find
+    its prior entry, or the repo silently re-baselines and the
+    intervening delta is dropped. `ambiguous` is True when state
+    holds two case-variant keys for the same repo — callers fail
+    closed rather than silently picking one.
+    """
+    matches = [k for k in prior_repos if k.lower() == repo.lower()]
+    if len(matches) > 1:
+        return None, None, True
+    if not matches:
+        return None, None, False
+    return matches[0], prior_repos[matches[0]], False
+
+
 def run_check(
     inventory_text: str, state: dict, fetch, now: str
 ) -> tuple[dict, list[str], bool]:
@@ -417,7 +435,16 @@ def run_check(
     had_error = False
     total_delta = 0
     for repo in repos:
-        prior_entry = prior_repos.get(repo)
+        prior_key, prior_entry, ambiguous = lookup_prior_entry(prior_repos, repo)
+        if ambiguous:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(
+                "- ERROR: persisted state holds case-variant duplicate "
+                "entries for this repo; repo skipped, state left untouched"
+            )
+            lines.append("")
+            continue
         if prior_entry is not None and not _valid_prior_entry(prior_entry):
             had_error = True
             lines.append(f"## {repo}")
@@ -442,6 +469,10 @@ def run_check(
         }
         if prior_entry and prior_entry.get("issues") == result["state"]:
             entry["watermark"] = prior_entry.get("watermark")
+        # Migrate a case-changed spelling (#24195): drop the stale
+        # case-variant key so state holds exactly one entry per repo.
+        if prior_key is not None and prior_key != repo:
+            new_repos.pop(prior_key, None)
         new_repos[repo] = entry
         lines.append(f"## {repo}")
         if result["baseline"]:
