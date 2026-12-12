@@ -29,8 +29,11 @@ fi
 # Default log level to info unless explicitly set
 export RUST_LOG="${RUST_LOG:-info}"
 
-VARIANT="${1:-web}"
-PROFILE="${2:-debug}"
+# Default only when omitted: an explicitly empty argument (a caller
+# expanding an unset variable) must hit the validation below, not
+# silently build the default variant/profile.
+VARIANT="${1-web}"
+PROFILE="${2-debug}"
 TARGET_DIR="${CARGO_TARGET_DIR:-target}"
 
 # Validate inputs
