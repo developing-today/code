@@ -980,6 +980,10 @@ mod tests {
         )
         .await
         .unwrap();
+        serve_writer(service).await
+    }
+
+    async fn serve_writer(service: WorldService) -> Writer {
         let world = service.world().clone();
         let hub = WorldHub::single(service);
         let server_endpoint = endpoint().await;
@@ -1076,6 +1080,134 @@ mod tests {
         .unwrap();
         assert_eq!(resynced, cursor);
         assert_eq!(receiver.read_journal().unwrap(), journal);
+
+        drop(receiver);
+        stop_writer(writer).await;
+        client_endpoint.close().await;
+    }
+
+    // Oracle: #24393 — a participant-present writer recovery changes
+    // records only when the synthesized leave is represented in the
+    // signed journal cursor; replaying that durable leave brings the
+    // replica to the same records, and another restart is idempotent.
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn writer_recovery_presence_is_journaled_before_replica_resync() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_replication_net::tests::writer_recovery_presence_is_journaled_before_replica_resync",
+        ) {
+            return;
+        }
+        let writer_dir = TempDir::new().unwrap();
+        let blobs: iroh_blobs::api::Store = iroh_blobs::store::mem::MemStore::new().into();
+        let (service, _) = open_world(
+            writer_dir.path(),
+            "lobby",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| {
+                WorldService::new(world, Some("test-admin".to_owned()))
+                    .with_blob_store(blobs.clone())
+            },
+        )
+        .await
+        .unwrap();
+        let wasm = include_bytes!("../../../examples/territory/territory.wasm").to_vec();
+        let module_hash = blake3::hash(&wasm).to_hex().to_string();
+        service
+            .install_wasm(Some("test-admin"), wasm, 7, &module_hash)
+            .await
+            .unwrap();
+        let (_, participant) = service
+            .world()
+            .issue("ann", crate::world::WorldScopes::GUEST)
+            .await
+            .unwrap();
+        service.world().presence(participant.id, true).await;
+        let online_before = service.world().records().1;
+        assert_eq!(
+            online_before["seats"][0]["online"],
+            serde_json::Value::Bool(true),
+            "the joined participant is visible in writer records before restart"
+        );
+
+        let writer = serve_writer(service).await;
+        let signing_key = SigningKey::from_bytes(&[7; 32]);
+        let source = *signing_key.verifying_key().as_bytes();
+        let client_endpoint = endpoint().await;
+        let replica_dir = TempDir::new().unwrap();
+        let mut receiver = DurableReceiver::open(replica_dir.path(), "lobby", source).unwrap();
+        let before = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        let (replica, _, _) = crate::world_store::open_replica(
+            replica_dir.path(),
+            "lobby",
+            source,
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(replica.world().records().1, online_before);
+        replica.world().shutdown().await.unwrap();
+
+        stop_writer(writer).await;
+        let writer = start_writer(writer_dir.path()).await;
+        let offline_after = writer.world.records().1;
+        assert_eq!(
+            offline_after["seats"][0]["online"],
+            serde_json::Value::Bool(false),
+            "writer restart synthesizes the participant leave"
+        );
+        let after = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert!(
+            after.ordinal > before.ordinal,
+            "the recovery effect must advance the signed journal cursor"
+        );
+        let (replica, _, _) = crate::world_store::open_replica(
+            replica_dir.path(),
+            "lobby",
+            source,
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            |world| WorldService::new(world, None),
+        )
+        .await
+        .unwrap();
+        assert_eq!(replica.world().records().1, offline_after);
+        replica.world().shutdown().await.unwrap();
+
+        let recovered_journal = receiver.read_journal().unwrap();
+        stop_writer(writer).await;
+        let writer = start_writer(writer_dir.path()).await;
+        assert_eq!(writer.world.records().1, offline_after);
+        let repeated = sync_replica_once(
+            &client_endpoint,
+            writer.addr.clone(),
+            None,
+            "test-admin",
+            &mut receiver,
+        )
+        .await
+        .unwrap();
+        assert_eq!(repeated, after, "recovery is not appended twice");
+        assert_eq!(receiver.read_journal().unwrap(), recovered_journal);
 
         drop(receiver);
         stop_writer(writer).await;
