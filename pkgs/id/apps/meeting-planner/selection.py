@@ -63,6 +63,7 @@ class Handler:
     id: str
     content_types: tuple[str, ...]
     actions: tuple[str, ...]
+    fixed_origin: str | None = None
 
     def __post_init__(self) -> None:
         if not self.id or not self.id.isprintable():
@@ -73,6 +74,13 @@ class Handler:
 
 
 MEETING_PLANNER_HANDLER = Handler("meeting-planner", (CONTENT_TYPE,), (ACTION,))
+UTC_PLANNER_HANDLER = Handler("meeting-planner-utc", (CONTENT_TYPE,), (ACTION,), "UTC")
+LOCAL_DATE_DESTINATIONS = {
+    "none": (),
+    "local": (MEETING_PLANNER_HANDLER,),
+    "utc": (UTC_PLANNER_HANDLER,),
+    "both": (MEETING_PLANNER_HANDLER, UTC_PLANNER_HANDLER),
+}
 
 
 @dataclass(frozen=True)
@@ -125,5 +133,6 @@ def create_meeting_draft(value: Mapping[str, object], handlers: Sequence[Handler
     if resolution.status != "ready" or resolution.recipient is None:
         return resolution, None
     # Keep the selected wall-calendar day in the selected zone across DST changes.
-    meeting = plan(f"{selection.selected_date.isoformat()}T09:00", origin, "", "30", "ask", "Team meeting")
+    zone = resolution.recipient.fixed_origin or origin
+    meeting = plan(f"{selection.selected_date.isoformat()}T09:00", zone, "", "30", "ask", "Team meeting")
     return resolution, MeetingDraft(selection.selected_date, resolution.recipient.id, meeting)
