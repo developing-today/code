@@ -669,6 +669,23 @@ impl std::fmt::Display for DeclarationRefusal {
 
 impl std::error::Error for DeclarationRefusal {}
 
+/// Why an opt-in heartbeat activation or update was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum HeartbeatRefusal {
+    /// A normal lifecycle check failed.
+    #[error(transparent)]
+    Lifecycle(#[from] DeclarationRefusal),
+    /// This declaration has no active, nonzero heartbeat interval.
+    #[error("declaration heartbeat is not tracked")]
+    NotTracked,
+    /// The supplied monotonic registry clock moved backwards.
+    #[error("declaration heartbeat time regressed")]
+    ClockRegressed,
+    /// The heartbeat interval or the absolute manifest lifetime ended.
+    #[error("declaration heartbeat expired")]
+    Expired,
+}
+
 /// The D6 lifecycle: filed → admitted → live → suspended → superseded /
 /// stale → tombstoned. Availability is dynamic state held outside the
 /// signed manifest (D5, I9) — no transition ever edits a signed field.
@@ -772,6 +789,7 @@ pub struct DeclarationRegistry {
     name_owner: HashMap<String, ProviderIdentity>,
     highest: HashMap<(ProviderIdentity, String), (u64, u64)>,
     highest_live: HashMap<(ProviderIdentity, String, u64), u64>,
+    heartbeat_at: HashMap<String, u64>,
     federation_scopes: BTreeSet<String>,
 }
 
@@ -966,6 +984,61 @@ impl DeclarationRegistry {
         Ok(())
     }
 
+    /// Activate a heartbeat declaration and start tracking its interval.
+    ///
+    /// The host supplies trusted, nondecreasing registry time. It is
+    /// responsible for authenticating any later heartbeat before calling
+    /// `refresh_verified_heartbeat`; this is not an authorization API.
+    pub fn mark_live_with_heartbeat_at(
+        &mut self,
+        digest: &str,
+        now: u64,
+    ) -> Result<(), HeartbeatRefusal> {
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
+        let TtlClass::Heartbeat(interval) = record.declaration.ttl_class else {
+            return Err(HeartbeatRefusal::NotTracked);
+        };
+        if interval == 0 {
+            return Err(HeartbeatRefusal::NotTracked);
+        }
+        let admission = record.admission.as_ref().ok_or(DeclarationRefusal::WrongLifecycleState)?;
+        if now < admission.admitted_at {
+            return Err(HeartbeatRefusal::ClockRegressed);
+        }
+        if record.declaration.expires_at.is_some_and(|expiry| expiry <= now) {
+            return Err(HeartbeatRefusal::Expired);
+        }
+        self.mark_live(digest)?;
+        self.heartbeat_at.insert(digest.to_owned(), now);
+        Ok(())
+    }
+
+    /// Renew only a tracked live declaration, strictly before its deadline.
+    ///
+    /// The host must already have authenticated this heartbeat for the exact
+    /// declaration. Neither this update nor ordinary use changes signed expiry.
+    pub fn refresh_verified_heartbeat(
+        &mut self,
+        digest: &str,
+        now: u64,
+    ) -> Result<(), HeartbeatRefusal> {
+        let record = self.records.get(digest).ok_or(DeclarationRefusal::UnknownManifest)?;
+        if record.state != LifecycleState::Live {
+            return Err(DeclarationRefusal::WrongLifecycleState.into());
+        }
+        let TtlClass::Heartbeat(interval) = record.declaration.ttl_class else {
+            return Err(HeartbeatRefusal::NotTracked);
+        };
+        let last = self.heartbeat_at.get_mut(digest).ok_or(HeartbeatRefusal::NotTracked)?;
+        let elapsed = now.checked_sub(*last).ok_or(HeartbeatRefusal::ClockRegressed)?;
+        if elapsed >= interval || record.declaration.expires_at.is_some_and(|expiry| expiry <= now)
+        {
+            return Err(HeartbeatRefusal::Expired);
+        }
+        *last = now;
+        Ok(())
+    }
+
     /// Suspend a live declaration (D5/D6): a registry-side state —
     /// contents unchanged, the manifest is not edited (I9).
     pub fn suspend(&mut self, digest: &str) -> Result<(), DeclarationRefusal> {
@@ -1021,20 +1094,29 @@ impl DeclarationRegistry {
         Ok(())
     }
 
-    /// Advance time (D6): live, admitted, or suspended declarations at
-    /// their absolute expiry become stale; stale declarations are then
-    /// tombstoned by [`DeclarationRegistry::sweep_tombstones`].
-    /// Expiry is absolute — use never renews it (#5904 §5).
+    /// Advance time (D6). Absolute expiry and opt-in heartbeat expiry make
+    /// a declaration stale, ready for [`DeclarationRegistry::sweep_tombstones`].
+    /// Use never renews either deadline (#5904 §5).
     pub fn tick(&mut self, now: u64) {
-        for record in self.records.values_mut() {
+        for (digest, record) in &mut self.records {
+            let absolute_expired = record.declaration.expires_at.is_some_and(|e| e <= now);
+            let heartbeat_expired = match record.declaration.ttl_class {
+                TtlClass::Heartbeat(interval) => self.heartbeat_at.get(digest)
+                    .and_then(|last| now.checked_sub(*last))
+                    .is_some_and(|elapsed| elapsed >= interval),
+                _ => false,
+            };
             if matches!(
                 record.state,
                 LifecycleState::Live | LifecycleState::Admitted | LifecycleState::Suspended
-            ) && record.declaration.expires_at.is_some_and(|e| e <= now)
+            ) && (absolute_expired || heartbeat_expired)
             {
                 record.state = LifecycleState::Stale;
             }
         }
+        self.heartbeat_at.retain(|digest, _| self.records.get(digest).is_some_and(|record| {
+            matches!(record.state, LifecycleState::Live | LifecycleState::Suspended)
+        }));
     }
 
     /// Tombstone every stale record (D6 bookkeeping over expiry).
@@ -1649,6 +1731,47 @@ mod tests {
                 .state,
             LifecycleState::Tombstoned
         );
+    }
+
+    #[test]
+    fn tracked_heartbeat_renews_only_before_the_deadline() {
+        let provider = key(24);
+        let mut offer = declaration(&provider, "heartbeat.provider", 1);
+        offer.ttl_class = TtlClass::Heartbeat(10);
+        let signed = SignedManifest::sign(offer.clone(), &provider);
+        let mut registry = DeclarationRegistry::new();
+        let digest = registry.file_signed(&signed, 200).unwrap();
+        registry.admit(&digest, "registry", 200).unwrap();
+        registry.mark_live_with_heartbeat_at(&digest, 205).unwrap();
+
+        registry.refresh_verified_heartbeat(&digest, 214).unwrap();
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 213), Err(HeartbeatRefusal::ClockRegressed));
+        registry.tick(223);
+        assert_eq!(registry.declaration_view().len(), 1);
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 224), Err(HeartbeatRefusal::Expired));
+        registry.tick(224);
+        assert!(registry.declaration_view().is_empty());
+        let retained = registry.fetch_by_digest(&digest).unwrap();
+        assert_eq!(retained.state, LifecycleState::Stale);
+        assert_eq!(retained.declaration, offer);
+    }
+
+    #[test]
+    fn heartbeat_never_extends_the_signed_expiry() {
+        let provider = key(25);
+        let mut offer = declaration(&provider, "expiring-heartbeat.provider", 1);
+        offer.ttl_class = TtlClass::Heartbeat(10);
+        offer.expires_at = Some(216);
+        let signed = SignedManifest::sign(offer, &provider);
+        let mut registry = DeclarationRegistry::new();
+        let digest = registry.file_signed(&signed, 200).unwrap();
+        registry.admit(&digest, "registry", 200).unwrap();
+        registry.mark_live_with_heartbeat_at(&digest, 205).unwrap();
+        registry.refresh_verified_heartbeat(&digest, 214).unwrap();
+        assert_eq!(registry.refresh_verified_heartbeat(&digest, 216), Err(HeartbeatRefusal::Expired));
+        registry.tick(216);
+        registry.sweep_tombstones();
+        assert_eq!(registry.fetch_by_digest(&digest).unwrap().state, LifecycleState::Tombstoned);
     }
 
     /// Oracle: D6/#5904 §5 — expiry is absolute: an expired live
