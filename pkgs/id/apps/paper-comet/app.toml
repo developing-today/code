@@ -1,0 +1,21 @@
+[app]
+id = "paper-comet"
+name = "Paper Comet"
+version = "0.1.0"
+description = "Guide an origami swallow through three mountain passes on a handful of wing folds."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/paper-comet"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/paper-comet-web.wasm"
+purity = "pure"
+permissions = []

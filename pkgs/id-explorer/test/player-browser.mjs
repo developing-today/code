@@ -81,9 +81,64 @@ async function exercise() {
     }
     console.log("Ready",id,await page.getAttribute("#surface","data-kind"));
   }
+  // The gallery is a catalog of opening views. Changing categories must
+  // not instantiate a collection of WASM modules in a mobile browser.
+  requests.length=0;
+  await page.goto(base+"?app=midway");
+  await page.waitForSelector('body[data-state="library"]');
+  assert.deepEqual(requests,[]);
+  assert.deepEqual(errors,[]);
+  assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.tap('.shelf-tabs [data-family="boards"]');
+  await page.tap(".shelf-duo");
+  assert.ok(await page.locator(".shelf-card:visible").count()>=4);
+  await page.fill(".shelf-search","lantern boxes");
+  assert.equal(await page.locator(".shelf-card:visible").count(),1);
+  await page.tap('.shelf-card[data-game="lantern-boxes"]');
+  await page.waitForSelector('body[data-state="ready"][data-midway="lantern-boxes"]');
+  assert.deepEqual(requests,[base+"apps/lantern-boxes-web.wasm"]);
+  await page.tap('#keys [data-key="x"]');
+  const positionBeforeBrowse=await records();
+  await page.tap("#browse");
+  await page.tap('#game-dialog .shelf-return');
+  assert.deepEqual(await records(),positionBeforeBrowse);
+  await open("shutter-nine");
+  const roll = async()=>{
+    await page.tap('#keys [data-key="x"]');
+    return [await page.textContent("#surface"),await records()];
+  };
+  const link=await page.inputValue("#deal-url");
+  const firstRoll=await roll();
+  await page.goto(link);
+  await page.waitForSelector('body[data-state="ready"]');
+  assert.deepEqual(await roll(),firstRoll);
+  console.log("Midway gallery and deal replay OK");
   // Oracle: the actual 360px touch pad must change the guest's view.
   // No wall-clock assumptions about how far a timed game has progressed.
   for (const [id,key] of Object.entries({
+    "morris-mill":"x",
+    "pebble-sow":"x",
+    "lantern-boxes":"x",
+    "crown-crossing":"x",
+    "orchard-eights":"d",
+    "pyramid-sun":"d",
+    "pairs-parlor":"d",
+    "crest-tricks":"d",
+    "shutter-nine":"d",
+    "pig-picnic":"x",
+    "summit-dice":"a",
+    "fleet-five":"d",
+    "velvet-twenty-one":"x",
+    "moon-wheel":"d",
+    "twin-banco":"d",
+    "gilded-draw":"x",
+    "honey-run":"w",
+    "pinwheel-pier":"s",
+    "rain-diver":"s",
+    "paper-comet":"d",
+    "crank-castle":"a",
+    "glimmer-otter":"d",
     "night-ferryman":"x","dockyard-dash":"w","glass-orchard":"x",
     "tidal-abbey":"d","delta-works":"d","cistern-keep":"d",
     "cairn":"z","tide-lines":"x","prism-quay":"x","faultline":"d",
@@ -218,6 +273,10 @@ async function exercise() {
   }
   await offline.selectOption("#games","faultline");
   await offline.waitForSelector('body[data-midway="faultline"]');
+  await offline.tap("#browse");
+  await offline.waitForSelector("#game-dialog .shelf-card canvas");
+  assert.equal(await offline.locator("#game-dialog .shelf-card canvas").count(),midway.size);
+  await offline.tap("#game-dialog .shelf-return");
   await offline.tap('[data-key="d"]');
   await offline.tap("#save");
   await offline.tap('[data-key="d"]');

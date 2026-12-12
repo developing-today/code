@@ -552,3 +552,173 @@ main:has(.keypad) #surface .screen-grid {
   background: #282941;
   border-color: #515571;
 }
+
+/* Midway game library. All covers are fixed-size previews, with no timers. */
+.arcade-library {
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 20% 0, #193450, transparent 45rem), #0b111e;
+}
+.game-gallery {
+  color: #edf5ff;
+  font: 16px/1.35 system-ui,sans-serif;
+  text-align: left;
+  box-sizing: border-box;
+  padding: clamp(12px,3vw,32px);
+  margin: auto;
+  width: min(1160px,100%);
+  max-width: none;
+}
+#game-dialog {
+  width: min(1100px,96vw);
+  max-height: 92vh;
+  max-height: 92dvh;
+  overscroll-behavior: contain;
+  border: 1px solid #425679;
+  border-radius: 18px;
+  background: linear-gradient(160deg,#182d48,#0e182a 35rem);
+  color: #edf5ff;
+}
+#game-dialog::backdrop {
+  background: #020718dd;
+}
+body:has(#game-dialog[open]) {overflow:hidden}
+.shelf-top,.shelf-tools,.shelf-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+.shelf-title {
+  font: 1000 clamp(25px,6vw,42px)/1 ui-monospace,monospace;
+  letter-spacing: -.05em;
+  color: #ffebac;
+  text-transform: uppercase;
+  text-shadow: 0 3px #cd6742, 0 6px #48324c;
+  margin: 0 5px 6px 0;
+}
+.shelf-title::before {
+  display:inline-block;
+  width:.39em;
+  height:.7em;
+  transform: skew(-22deg);
+  margin:0 .35em 0 .25em;
+  background:#74f5c4;
+  box-shadow: -.16em 0 #8f89ef,.16em 0 #ff8c76;
+  content:"";
+}
+.shelf-mark {
+  font: bold .78rem ui-monospace,monospace;
+  letter-spacing: .1em;
+  color: #96b6d4;
+}
+.shelf-download,.shelf-return {
+  margin-left: auto;
+}
+.shelf-download {
+  font-size:.87rem;
+  color:#9ffdd4;
+}
+.shelf-search {
+  flex:1 1 10rem;
+  color:#fff;
+  background:#0a1524;
+  font-size:16px;
+}
+.shelf-search::placeholder {color:#90abc5}
+.shelf-tools button,.shelf-tabs button,.shelf-return {
+  min-height:44px;
+  padding:6px 11px;
+  border-radius:10px;
+  font-size:.88rem;
+}
+.shelf-tabs {gap:6px}
+.shelf-tabs button {background:#16243a}
+.game-gallery button[aria-pressed="true"] {
+  color:#0a2420;
+  background:#8df5cc;
+  border-color:#8df5cc;
+}
+.shelf-count {
+  color:#b2c7df;
+  font-size:.9rem;
+  margin: 0 0 14px;
+}
+.shelf-grid {
+  display:grid;
+  gap:clamp(10px,1.5vw,18px);
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,193px),1fr));
+}
+.shelf-card {
+  --cover:#72eff0;
+  background:#172438;
+  border: 1px solid #304761;
+  display:flex;
+  flex-direction:column;
+  text-align:left;
+  align-items:stretch;
+  padding:0;
+  border-radius:13px;
+  overflow:hidden;
+  box-shadow: 0 4px #050c16;
+}
+.shelf-card[data-family="arcade"] {--cover:#ff947f}
+.shelf-card[data-family="console"] {--cover:#91faa1}
+.shelf-card[data-family="cards"] {--cover:#ffadcd}
+.shelf-card[data-family="dice"] {--cover:#c2afff}
+.shelf-card[data-family="casino"] {--cover:#ffd77f}
+.shelf-card[data-family="puzzles"] {--cover:#ffbf89}
+.shelf-card:hover,.shelf-card[aria-current="true"] {
+  border-color:var(--cover);
+  background:#213653;
+}
+.shelf-cover {background:#0d1727;aspect-ratio:5/3}
+.shelf-cover canvas {display:block;width:100%;height:auto}
+.shelf-label {display:grid;gap:4px;padding:12px}
+.shelf-family {
+  font: 700 .7rem ui-monospace,monospace;
+  text-transform:uppercase;
+  letter-spacing:.06em;
+  color:var(--cover);
+}
+.shelf-label strong {font-size:1.08rem;line-height:1.15;color:#f7fbff}
+.shelf-mode {font-size:.8rem;color:#bccde4;font-weight:500}
+#midway #browse {
+  color:#ffdc8c;
+  font-weight:800;
+  border-color:#896847;
+  background:#382c27;
+}
+#surface .club-art {
+  image-rendering:auto;
+  max-height:43vh;
+  max-height:43dvh;
+  border-radius:6px;
+}
+[data-midway] #keys.club-keys { grid-template-columns:repeat(var(--key-count,4),minmax(0,1fr)) }
+[data-midway="crank-castle"] #keys button:nth-child(n + 4) {
+  border-color:#9665b0;
+  color:#e7c5ff;
+  background:#352341;
+}
+#deal .row {margin:6px 0}
+#deal-url {flex:1 1 180px;font-size:16px}
+@media (min-width:560px) {
+  .club-keys button::before {
+    content:attr(data-bind);
+    color:#d0e1ff;
+    font:700 .8em ui-monospace,monospace;
+    opacity:.75;
+    margin-right:.55em;
+  }
+}
+@media (max-width:559px) {
+  .shelf-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .shelf-label {padding:9px}
+  .shelf-label strong {font-size:.98rem}
+  .shelf-tools button,.shelf-tabs button,.shelf-return {font-size:.8rem;padding:6px 9px}
+  .shelf-mark {letter-spacing:0;font-size:.68rem}
+  #midway {gap:5px}
+  #midway button {padding-inline:6px;font-size:13px}
+  #midway select {flex-basis:99px;width:99px}
+}
