@@ -388,7 +388,10 @@ refresh_npm() {
   # accept a hash after a failed prefetch command.
   computed="$(grep -Eo 'sha256-[A-Za-z0-9+/]{43}=' "$prefetch_stdout" | tail -1 || true)"
   if [[ $prefetch_status -ne 0 || -z $computed ]]; then
-    prefetch_detail="$(cat "$prefetch_stderr" "$prefetch_stdout" | tail -n 8 | tr '\n' ' ' | cut -c 1-600)"
+    prefetch_detail="$(cat "$prefetch_stderr" "$prefetch_stdout" | tail -n 8 | tr '\n' ' ')"
+    if ((${#prefetch_detail} > 600)); then
+      prefetch_detail="…${prefetch_detail: -600}"
+    fi
     rm -f -- "$prefetch_stdout" "$prefetch_stderr"
     if [[ $prefetch_status -ne 0 ]]; then
       echo "::error::Refresh FAILED for $dir: prefetch-npm-deps exited $prefetch_status without a usable SRI hash for $dir/package-lock.json; output: ${prefetch_detail:-<empty>} (pin left untouched)." >&2

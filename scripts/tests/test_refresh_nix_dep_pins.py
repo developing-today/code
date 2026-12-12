@@ -310,6 +310,31 @@ class TestRefreshNixDepPins(unittest.TestCase):
         finally:
             tmp.cleanup()
 
+    def test_long_prefetch_diagnostics_keep_the_final_error(self):
+        tmp, repo = make_repo(BASE_FILES)
+        try:
+            shim = write_shim(
+                repo,
+                "fake-prefetch",
+                "for i in 1 2 3 4 5 6 7 8; do\n"
+                "  printf 'copying dependency path %0120d\\n' \"$i\" >&2\n"
+                "done\n"
+                "echo 'Error: No such file or directory (os error 2)' >&2\n"
+                "exit 1\n",
+            )
+            (repo / "pkgs/wrangler/package-lock.json").write_text(
+                '{"lockfileVersion":3,"bump":true}\n'
+            )
+            commit_all(repo, "bump npm dep")
+            result = run_refresh(
+                ["--repo", str(repo), "--base", "base", "--prefetch-cmd", str(shim)]
+            )
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn("No such file or directory", result.stderr)
+            self.assertIn(OLD_HASH, (repo / "pkgs/wrangler/default.nix").read_text())
+        finally:
+            tmp.cleanup()
+
     def test_fetcher_version_passed(self):
         """A companion pinning npmDepsFetcherVersion gets the matching
         --fetcher-version flag (the pkgs/cf case)."""
