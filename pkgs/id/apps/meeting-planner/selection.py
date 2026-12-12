@@ -194,6 +194,23 @@ class Handoffs:
             return value, saved_recipient, saved_origin, True
         return value, recipient, origin or "UTC", False
 
+    def prune_expired(self, *, apply=False):
+        """Count or delete at most 100 expired journal rows, never source files."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
+            cutoff = datetime.now(UTC)
+            earliest = datetime.min.replace(tzinfo=UTC)
+            expired = []
+            for ticket, encoded in db.execute("SELECT ticket, selection FROM date_drafts ORDER BY ticket"):
+                selection = DateSelection.parse(json.loads(encoded), now=earliest)
+                if selection.expires_at <= cutoff:
+                    expired.append((ticket,))
+                    if len(expired) == 100:
+                        break
+            if apply:
+                db.executemany("DELETE FROM date_drafts WHERE ticket = ?", expired)
+            return len(expired)
+
     def revoke(self, ticket):
         with closing(self.connect()) as db, db:
             # A repeat is safe. Revocation cannot roll back an accepted draft.
