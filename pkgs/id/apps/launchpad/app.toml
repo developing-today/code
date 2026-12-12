@@ -1,0 +1,21 @@
+[app]
+id = "launchpad"
+name = "ID Launchpad"
+version = "0.1.0"
+description = "Browse an ID catalog and request a launch by listing ID."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/try/store/"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/launchpad-web.wasm"
+purity = "pure"
+permissions = []

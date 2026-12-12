@@ -88,6 +88,10 @@ jobs:
         run: |
           test -f scripts/just-recipes-root-check-test.sh
           bash scripts/just-recipes-root-check-test.sh
+      - name: Run worktree first-push regression tests (#23218)
+        run: |
+          test -f scripts/worktree-first-push.test.sh
+          bash scripts/worktree-first-push.test.sh
       - name: Run fork schedule-stall classifier contract tests (#17756)
         run: |
           test -f .github/scripts/check-fork-schedule-stall.test.sh

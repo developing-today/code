@@ -17,6 +17,7 @@ Run:  python3 pm-stack/tests/test_closure_watchdog.py
 """
 
 import importlib.util
+import json
 import sys
 import unittest
 import urllib.parse
@@ -462,23 +463,32 @@ class PerIssueFailureTests(unittest.TestCase):
 class RecentlyClosedPaginationTests(unittest.TestCase):
     """#18190 defect 2: the recently-closed list must be read through
     every page — page 1 alone is all stale-updated old closes on a
-    busy repo, which pinned the code watermark at 2026-11-25."""
+    busy repo, which pinned the code watermark at 2026-11-25.
+    #23224: the traversal must be cursor-based — the #18190 offset
+    pagination (?page=N) 422s at page=100 on the code repo's backlog
+    window, so no `page` parameter may be sent at all."""
 
-    def test_all_pages_are_read(self):
-        pages = []
+    def test_paginated_fetch_returns_all_items_without_page_param(self):
+        captured = {}
+
+        class Stdout:
+            def __init__(self, stdout):
+                self.stdout = stdout
 
         class PagingGh(wd.GhClient):
-            def api(self, path):
-                pages.append(path)
-                params = urllib.parse.parse_qs(path.split("?", 1)[1])
-                if params["page"] == ["1"]:
-                    return [{"number": i} for i in range(100)]
-                return [{"number": 1000}, {"number": 1001}]
+            def run(self, args, check=True):
+                captured["args"] = args
+                # Simulate gh --paginate concatenating two pages.
+                payload = [{"number": i} for i in range(102)]
+                return Stdout(json.dumps(payload))
 
         issues = PagingGh().recently_closed_issues(
             "developing-today/code", "2026-11-25T10:25:59+00:00"
         )
-        self.assertEqual(len(pages), 2)
+        self.assertIn("--paginate", captured["args"])
+        path = captured["args"][-1]
+        params = urllib.parse.parse_qs(path.split("?", 1)[1])
+        self.assertNotIn("page", params)
         self.assertEqual(len(issues), 102)
 
 
@@ -493,7 +503,7 @@ class RecentlyClosedIssuesUrlTests(unittest.TestCase):
         captured = {}
 
         class CapturingGh(wd.GhClient):
-            def api(self, path):
+            def api_paginated(self, path):
                 captured["path"] = path
                 return []
 
@@ -504,6 +514,8 @@ class RecentlyClosedIssuesUrlTests(unittest.TestCase):
         params = urllib.parse.parse_qs(query)
         self.assertEqual(params["since"], ["2026-11-25T10:25:59+00:00"])
         self.assertNotIn("+", query)
+        # #23224: no offset-pagination `page` parameter may be sent.
+        self.assertNotIn("page", params)
 
 
 class PartialRepairTests(unittest.TestCase):

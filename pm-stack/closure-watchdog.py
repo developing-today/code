@@ -203,13 +203,22 @@ class GhClient:
         out = self.run(["api", path])
         return json.loads(out.stdout) if out.stdout.strip() else None
 
+    def api_paginated(self, path):
+        # --paginate follows the response's Link: rel="next" URL
+        # verbatim and concatenates every page into one JSON array.
+        # For large result sets GitHub serves that next link with a
+        # cursor instead of an offset, so this never sends a `page`
+        # parameter (see recently_closed_issues, #23224).
+        out = self.run(["api", "--paginate", path])
+        return json.loads(out.stdout) if out.stdout.strip() else []
+
     def recently_closed_issues(self, repo, since_iso):
         # Percent-encode the query: since_iso carries a "+00:00" UTC
         # offset, and a raw "+" in a query string decodes as a space,
         # which makes GitHub silently return an empty list (found
         # live 2026-11-25 during the #10105 fixture verification --
         # the watchdog saw no closes at all).
-        # Paginate through every page (#18190): the list is sorted by
+        # Read through every page (#18190): the list is sorted by
         # updated_at ascending and `since` filters on updated_at, not
         # closed_at, so a busy repo has more than one page of closed
         # issues updated since the watermark — old closes re-touched
@@ -219,24 +228,25 @@ class GhClient:
         # so the watermark never advanced. The fork repos have few
         # enough closed issues that one page sufficed, which is why
         # only the code watermark was stuck.
-        issues = []
-        page = 1
-        while True:
-            query = urllib.parse.urlencode(
-                {
-                    "state": "closed",
-                    "since": since_iso,
-                    "sort": "updated",
-                    "direction": "asc",
-                    "per_page": 100,
-                    "page": page,
-                }
-            )
-            batch = self.api(f"repos/{repo}/issues?{query}") or []
-            issues.extend(i for i in batch if "pull_request" not in i)
-            if len(batch) < 100:
-                return issues
-            page += 1
+        # Cursor pagination, not offset pagination (#23224): the
+        # #18190 fix walked ?page=1, 2, ... and GitHub 422s that on
+        # a large result set ("Pagination with the page parameter is
+        # not supported for large datasets, please use cursor based
+        # pagination") — the 2026-12-12 catch-up run proved it at
+        # page=100 on the code repo's 16-day backlog window, and the
+        # whole code repo was SKIPPED. api_paginated follows the
+        # Link rel="next" cursor, so no `page` parameter is sent.
+        query = urllib.parse.urlencode(
+            {
+                "state": "closed",
+                "since": since_iso,
+                "sort": "updated",
+                "direction": "asc",
+                "per_page": 100,
+            }
+        )
+        issues = self.api_paginated(f"repos/{repo}/issues?{query}") or []
+        return [i for i in issues if "pull_request" not in i]
 
     def timeline(self, repo, number):
         # Paginate through every page (#18190): the timeline is
