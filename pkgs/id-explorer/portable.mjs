@@ -11,7 +11,7 @@ if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(
 const dir = process.argv[2];
 const read = (name, encoding) => readFile(join(dir, name), encoding);
 const wasm = {};
-for (const name of ["bill-split", "recipe-scaler"]) {
+for (const name of ["bill-split", "recipe-scaler", "unit-price", "savings-goal"]) {
   wasm[name] = await read(name + ".wasm", "base64");
 }
 const bundle = await build({
@@ -22,7 +22,7 @@ const css = await read("style.css", "utf8");
 const page = (await read("index.html", "utf8"))
   .replace(/<link rel="stylesheet" href="\.\/style\.css"\s*\/?>/, () =>
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'wasm-unsafe-eval\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
-    "<style>" + css + "@media(min-width:43rem){nav{grid-template-columns:1fr 1fr}}</style>")
+    "<style>" + css + "@media(min-width:53rem){nav{grid-template-columns:repeat(4,1fr)}}</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Everyday apps</strong>Offline edition</header>")
   .replace(/<a href="\.\/peers\/">[\s\S]*?<\/a\s*>/, "")
