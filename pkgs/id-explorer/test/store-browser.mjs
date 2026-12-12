@@ -121,6 +121,20 @@ async function exercise(browser, width) {
     await page.selectOption("#directory-category","copies");
     assert.equal(await rows.count(),1);
     assert.equal(await rows.first().getAttribute("data-id"),"irc");
+    // Oracle: two slots for one game give one local entry. A superseded
+    // version and a stray seed sidecar must never appear as saved games.
+    const version = catalog.find(x=>x.id==="shutter-nine").version;
+    await page.evaluate(v=>{
+      localStorage.setItem("id-midway/v2/shutter-nine/"+v+"/A","a");
+      localStorage.setItem("id-midway/v2/shutter-nine/"+v+"/C","c");
+      localStorage.setItem("id-midway/v2/faultline/obsolete/A","old");
+      localStorage.setItem("id-midway/v1/cairn/deal","seed");
+    },version);
+    await page.click("#directory-close");
+    await page.click("#all-apps");
+    await page.selectOption("#directory-category","copies");
+    assert.equal(await rows.count(),2);
+    assert.equal(await page.locator('#directory-list [data-id="shutter-nine"]').count(),1);
     await page.keyboard.press("Escape");
     await page.locator("#directory").waitFor({state:"hidden"});
 
