@@ -32,7 +32,9 @@ decks still import and are exported as v2.
 V2 defaults a source-linked card with no `answer_mode` or `back` to
 `reference-only`; exports make that mode explicit. Reference-only cards have no
 `back` field, so the quoted answer is not serialized and cannot be revealed
-offline. A `retained-copy` card must explicitly set `answer_mode` and include
+offline. The guest displays “Source unavailable” and preserves the question
+and grades. Use Next Due Card to skip to a due card with a saved answer.
+A `retained-copy` card must explicitly set `answer_mode` and include
 its `back`; that local plaintext is a disclosure and is not silently inferred
 from a citation. Invalid or
 extra fields are rejected before an import changes the deck. A source-linked

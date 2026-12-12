@@ -736,43 +736,44 @@ impl Schedule {
             return Ok(Vec::new());
         }
 
-        let mut departures = Vec::new();
-        for stop_time in self.stop_times.iter().filter(|row| row.stop_id == stop_id) {
-            let trip = self
-                .trips
-                .iter()
-                .find(|trip| trip.trip_id == stop_time.trip_id)
-                .ok_or_else(|| ScheduleError::MissingTrip(stop_time.trip_id.clone()))?;
-            let calendar = self
-                .calendars
-                .iter()
-                .find(|calendar| calendar.service_id == trip.service_id);
-            let mut service_has_dates = false;
-            let exception = self.calendar_dates.iter().rev().find(|row| {
-                if row.service_id == trip.service_id {
-                    service_has_dates = true;
-                    row.date == service_date
-                } else {
-                    false
-                }
+        let matching = || self.stop_times.iter().filter(|row| row.stop_id == stop_id);
+        if matching().next().is_none() {
+            return Ok(Vec::new());
+        }
+
+        // Keep one query-local index per input table. Direct in-memory
+        // schedules retain the original first calendar/trip and last
+        // same-day exception semantics, even though the parser rejects
+        // duplicate definitions.
+        let mut trips = std::collections::BTreeMap::new();
+        for trip in &self.trips {
+            trips.entry(trip.trip_id.as_str()).or_insert(trip);
+        }
+        let weekday = service_date.weekday().num_days_from_monday() as usize;
+        let mut services = std::collections::BTreeMap::new();
+        for calendar in &self.calendars {
+            services.entry(calendar.service_id.as_str()).or_insert_with(|| {
+                (calendar.start_date..=calendar.end_date).contains(&service_date)
+                    && calendar.weekdays[weekday]
             });
-            if calendar.is_none() && !service_has_dates {
-                return Err(ScheduleError::MissingService {
+        }
+        for exception in &self.calendar_dates {
+            let active = services.entry(exception.service_id.as_str()).or_insert(false);
+            if exception.date == service_date {
+                *active = exception.exception == ExceptionType::Added;
+            }
+        }
+
+        let mut departures = Vec::new();
+        for stop_time in matching() {
+            let trip = trips.get(stop_time.trip_id.as_str())
+                .ok_or_else(|| ScheduleError::MissingTrip(stop_time.trip_id.clone()))?;
+            let active = *services.get(trip.service_id.as_str()).ok_or_else(|| {
+                ScheduleError::MissingService {
                     trip_id: trip.trip_id.clone(),
                     service_id: trip.service_id.clone(),
-                });
-            }
-            let active = exception.map_or_else(
-                || {
-                    calendar.is_some_and(|calendar| {
-                        service_date >= calendar.start_date
-                            && service_date <= calendar.end_date
-                            && calendar.weekdays
-                                [service_date.weekday().num_days_from_monday() as usize]
-                    })
-                },
-                |row| row.exception == ExceptionType::Added,
-            );
+                }
+            })?;
             if !active {
                 continue;
             }
@@ -1030,6 +1031,52 @@ mod tests {
             oracle
         );
         assert_eq!(holiday[0].headsign.as_deref(), Some("Holiday, express"));
+    }
+
+    #[test]
+    fn large_shared_stop_keeps_deterministic_order_after_a_service_removal() {
+        let day = date("2024-07-04");
+        let mut schedule = Schedule {
+            agency_timezone: Los_Angeles,
+            calendars: Vec::new(),
+            calendar_dates: vec![CalendarDate {
+                service_id: "s00000".to_owned(), date: day, exception: ExceptionType::Removed,
+            }],
+            trips: Vec::new(),
+            stop_times: Vec::new(),
+        };
+        for seq in (0_u32..10_000).rev() {
+            let service = format!("s{seq:05}");
+            let id = format!("t{seq:05}");
+            schedule.calendars.push(ServiceCalendar {
+                service_id: service.clone(), start_date: day, end_date: day, weekdays: [true; 7],
+            });
+            schedule.trips.push(trip(&id, &service));
+            schedule.stop_times.push(stop_time(&id, "stop-a", "12:00:00", seq + 1));
+        }
+        let rows = schedule.next_departures("stop-a", day, 3).expect("large valid schedule");
+        assert_eq!(rows.iter().map(|d| d.trip_id.as_str()).collect::<Vec<_>>(),
+                   vec!["t00001", "t00002", "t00003"]);
+    }
+
+    #[test]
+    fn direct_schedule_keeps_first_definitions_and_last_matching_exception() {
+        let day = date("2024-07-04");
+        let mut schedule = Schedule {
+            agency_timezone: Los_Angeles,
+            calendars: vec![
+                ServiceCalendar { service_id: "s".into(), start_date: day, end_date: day, weekdays: [true; 7] },
+                ServiceCalendar { service_id: "s".into(), start_date: day, end_date: day, weekdays: [false; 7] },
+            ],
+            calendar_dates: Vec::new(),
+            trips: vec![trip("same", "s"), trip("same", "undefined")],
+            stop_times: vec![stop_time("same", "stop-a", "12:00:00", 1)],
+        };
+        assert_eq!(schedule.next_departures("stop-a", day, 1).expect("first definitions").len(), 1);
+        for exception in [ExceptionType::Added, ExceptionType::Removed] {
+            schedule.calendar_dates.push(CalendarDate { service_id: "s".into(), date: day, exception });
+        }
+        assert!(schedule.next_departures("stop-a", day, 1).expect("last removal").is_empty());
     }
 
     #[test]

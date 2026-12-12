@@ -187,6 +187,51 @@ class SelectionTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), original)
             return result
 
+    def test_terminal_review_shows_date_destination_and_utc_expiry(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T08:00:00-04:00"
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            original = json.dumps(value)
+            path.write_text(original, encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("planner.py")),
+                 "review", "--selection-file", str(path)],
+                capture_output=True, text=True, check=False, timeout=10,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Selected date: 2026-03-08", result.stdout)
+            self.assertIn("Expires: 2099-03-08T12:00:00+00:00", result.stdout)
+            self.assertIn("Destination: meeting-planner", result.stdout)
+            self.assertIn("No draft was opened.", result.stdout)
+            self.assertNotIn("Local meeting draft", result.stdout)
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_all_terminal_handoff_modes_refuse_duplicate_json_fields(self):
+        value = fixture()
+        value["expires_at"] = "2099-03-08T12:00:00Z"
+        original = json.dumps(value)
+        malformed = (
+            original.replace('"version": 1', '"version": 2, "version": 1'),
+            original.replace('"date": "2026-03-08"', '"date": "2000-01-01", "date": "2026-03-08"'),
+        )
+        self.assertTrue(all(text != original for text in malformed))
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "date.json"
+            for body in malformed:
+                path.write_text(body, encoding="utf-8")
+                for mode in ("review", "draft", "portable"):
+                    with self.subTest(mode=mode, body=body):
+                        result = subprocess.run(
+                            [sys.executable, str(Path(__file__).with_name("planner.py")),
+                             mode, "--selection-file", str(path)],
+                            capture_output=True, text=True, check=False, timeout=10,
+                        )
+                        self.assertEqual(result.returncode, 2)
+                        self.assertEqual(result.stdout, "")
+                        self.assertIn("duplicate JSON fields", result.stderr)
+                        self.assertEqual(path.read_text(encoding="utf-8"), body)
+
     def test_expiry_requires_timezone(self):
         value = fixture()
         value["expires_at"] = "2026-03-08T18:00:00"

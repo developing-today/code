@@ -93,6 +93,26 @@ export function postText(room, title, body, replyTo) {
   return title.trim()+"\n\n"+body;
 }
 
+// Only exact, standalone starting deals may become playable. Reconstruct
+// the URL locally and take the game name from the bundled Midway catalog.
+export async function startingDeal(text, origin, load = () => import("../player/midway.mjs")) {
+  const prefix = origin + "/try/player/?app=";
+  if (!text.includes(prefix)) return null;
+  let games;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.startsWith(prefix)) continue;
+    const match = /^([a-z0-9-]{1,80})&seed=([0-9]{1,16})$/.exec(line.slice(prefix.length));
+    if (!match) continue;
+    const [,id,seed] = match;
+    games ??= (await load()).midway;
+    const game = games.get(id);
+    if (["cards","dice","casino"].includes(game?.family)) {
+      return {id, name:game.name, href:prefix + id + "&seed=" + seed};
+    }
+  }
+  return null;
+}
+
 function mount(room) {
   const host = document.querySelector("[data-public-room]") || document.createElement("aside");
   if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
@@ -139,7 +159,31 @@ function mount(room) {
     if (thread) changeView(null);
     else setReply();
   });
-  composer.append(reply, cancel, title, input, send);
+  composer.append(reply, cancel, title, input);
+  // Read only the host's public opening link, never a snapshot or the
+  // current URL. A restored game may change or lose its starting deal.
+  const deal = document.getElementById("deal");
+  const source = document.getElementById("deal-url");
+  const insert = button("Insert starting deal", async () => {
+    const target = replyTo;
+    const link = await startingDeal(source.value, location.origin).catch(()=>null);
+    if (busy || composer.hidden || deal.hidden || replyTo !== target) return;
+    if (!link || source.value !== link.href || document.body.dataset.midway !== link.id) {
+      status.textContent = "No starting deal is available for this game.";
+      return;
+    }
+    if (!input.value.split("\n").includes(link.href)) {
+      input.value += (input.value && !input.value.endsWith("\n") ? "\n" : "") + link.href;
+    }
+    input.focus();
+  });
+  if (deal && source) {
+    const refreshDeal = () => { insert.hidden = deal.hidden; };
+    new MutationObserver(refreshDeal).observe(deal,{attributes:true,attributeFilter:["hidden"]});
+    refreshDeal();
+    composer.append(insert);
+  }
+  composer.append(send);
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
   tools.append(home,activity,refresh,login);
@@ -207,6 +251,11 @@ function mount(room) {
       text = text.slice(split+2);
     }
     section.append(element("p",text,{dir:"auto"}));
+    startingDeal(text,location.origin).then(link=>{
+      if (link) section.append(element("a","Play " + link.name + " · same deal",{
+        href:link.href, class:"challenge", target:"_blank", rel:"noopener noreferrer",
+      }));
+    }).catch(()=>{}); // The message remains readable if Midway is unavailable.
     return section;
   }
 
@@ -260,7 +309,7 @@ function mount(room) {
 
   function lock(value) {
     busy = value;
-    refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
+    insert.disabled = refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
     for (const button of list.querySelectorAll("button")) button.disabled = value;
   }
 

@@ -322,12 +322,45 @@ async function exercise(page, mf) {
       console.log("Verified public and local",room);
     }
     assert.equal(publicPosts.length, 6);
+
+    // Oracle: inserting an opening deal never publishes the game, moves or
+    // room settings. Both social surfaces replay the same first roll.
+    const deal = social+"shutter-nine&seed=2718";
+    await page.goto(deal+"&room=weekly&extra=omit");
+    await page.click('#keys [data-key="x"]');
+    const roll = await page.textContent("#records");
+    const discussion = page.locator("[data-public-room]");
+    await discussion.locator("summary").click();
+    await discussion.locator("textarea").fill("Try this roll");
+    const insert = discussion.getByRole("button",{name:"Insert starting deal"});
+    await insert.click();
+    const text = "Try this roll\n"+deal;
+    await page.waitForFunction(expected =>
+      document.querySelector("[data-public-room]").shadowRoot.querySelector("textarea").value===expected,text);
+    assert.equal(publicPosts.length,6);
+    await discussion.locator("button[type=submit]").click();
+    await discussion.getByText("Posted publicly.").waitFor();
+    assert.equal(publicPosts.at(-1).room,"weekly");
+    assert.equal(publicPosts.at(-1).text,text);
+    for (const app of ["irc","phpbb"]) {
+      await page.goto(social+app+"&room=weekly");
+      const play = panel.getByRole("link",{name:"Play Shutter Nine · same deal"});
+      await play.waitFor();
+      assert.equal(await play.getAttribute("href"),deal);
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    }
+    await page.goto(deal);
+    await page.click('#keys [data-key="x"]');
+    assert.equal(await page.textContent("#records"),roll);
+    assert.equal(publicPosts.length,7);
+    console.log("Verified explicit public challenge and reproducible first roll");
+
     // Oracle: another tab signs out while both a topic and a reply
     // are unsent. Refresh must clear the visible and stashed drafts.
-    const discussion = await page.context().newPage();
+    const draftTab = await page.context().newPage();
     try {
-      await discussion.goto(social+"phpbb");
-      const room = discussion.locator("[data-public-room][data-primary]");
+      await draftTab.goto(social+"phpbb");
+      const room = draftTab.locator("[data-public-room][data-primary]");
       await room.locator("input").fill("Private draft title");
       await room.locator("textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();
@@ -356,7 +389,7 @@ async function exercise(page, mf) {
       assert.equal(records.items.length, 2);
       console.log("Verified interrupted replies, exact paging and draft reset on account change");
     } finally {
-      await discussion.close();
+      await draftTab.close();
     }
     assert.deepEqual(errors, []);
     console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
