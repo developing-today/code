@@ -50,16 +50,13 @@ import (
 )
 
 func StartSshCmd(ctx context.Context, config *configuration.SshServerConfiguration) *cobra.Command {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if config == nil {
 		panic("config is nil")
 	}
 	return &cobra.Command{
 		Use:     "ssh",
-		Short:   "Starts only the ssh server",
-		Run:     StartSshFromContext(ctx, config),
+		Short:   "SSH-only startup is unavailable; use identity start",
+		RunE:    StartSshFromContext(ctx, config),
 		Aliases: []string{"id", "i"},
 	}
 }
@@ -131,16 +128,12 @@ func (is *SshServiceImpl) IsSshService() bool {
 	return true
 }
 
-// broken
-func StartSshFromContext(ctx context.Context, config *configuration.SshServerConfiguration) func(*cobra.Command, []string) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func StartSshFromContext(_ context.Context, config *configuration.SshServerConfiguration) func(*cobra.Command, []string) error {
 	if config == nil {
 		panic("config is nil")
 	}
-	return func(cmd *cobra.Command, args []string) {
-		// TODO: fix StartSsh(config)(ctx)(cmd, args)
+	return func(cmd *cobra.Command, args []string) error {
+		return errors.New("standalone SSH startup is disabled; run `identity start` to start SSH with its required supporting services")
 	}
 }
 

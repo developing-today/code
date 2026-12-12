@@ -6240,6 +6240,7 @@
         "pkgs/identity/cmd/ssh/layout_test.go",
         "pkgs/identity/cmd/ssh/metrics_test.go",
         "pkgs/identity/cmd/ssh/ssh_logging_test.go",
+        "pkgs/identity/cmd/all/start_ssh_test.go",
         "pkgs/identity/cmd/charm/wish_v1_graph_test.go"
       ],
       "invocation": "go test -tags ${{ matrix.tags }} ./... (working-directory pkgs/identity; both tag variants, sqlite and libsql)",

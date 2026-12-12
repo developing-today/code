@@ -95,8 +95,9 @@ jobs:
         working-directory: pkgs/identity
         run: go vet -tags ${{ matrix.tags }} ./...
 
-      # Test (#17783): the module's suite in auth/, web/, cmd/ssh/ and
-      # cmd/charm/ (including credential-material, JWT logging and the
+      # Test (#17783): the module's suite in auth/, web/, cmd/ssh/,
+      # cmd/all/ and cmd/charm/ (including the command-level SSH guard,
+      # credential-material, JWT logging and the
       # Wish v1 module-graph guard)
       # was built and vetted but never run. Guard on the suite files
       # existing so a missing suite fails loudly instead of `go test`
@@ -104,7 +105,7 @@ jobs:
       - name: Test
         working-directory: pkgs/identity
         run: |
-          for f in auth/auth_logging_test.go web/auth_logging_test.go cmd/ssh/layout_test.go cmd/ssh/metrics_test.go cmd/ssh/ssh_logging_test.go cmd/charm/wish_v1_graph_test.go; do
+          for f in auth/auth_logging_test.go web/auth_logging_test.go cmd/ssh/layout_test.go cmd/ssh/metrics_test.go cmd/ssh/ssh_logging_test.go cmd/all/start_ssh_test.go cmd/charm/wish_v1_graph_test.go; do
             if [[ ! -f "$f" ]]; then
               echo "pkgs/identity/$f is missing; refusing to report a test pass with no tests."
               exit 1
