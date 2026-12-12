@@ -862,15 +862,19 @@ impl WorldJournal for FileJournal {
                 .open(&tmp)
                 .with_context(|| format!("create {}", tmp.display()))?;
             file.set_len(0)?;
-            let mut encoded = Vec::new();
-            for entry in entries {
-                serde_json::to_writer(&mut encoded, entry).context("encode journal entry")?;
-                encoded.push(b'\n');
+            // Stream the replacement into a fixed-size writer. Flush before
+            // file sync so the rename can never expose unflushed JSON lines.
+            {
+                let mut writer = std::io::BufWriter::with_capacity(64 * 1024, &mut file);
+                for entry in entries {
+                    serde_json::to_writer(&mut writer, entry).context("encode journal entry")?;
+                    writer.write_all(b"\n").context("write journal newline")?;
+                }
+                writer.flush().context("flush compacted journal")?;
             }
-            file.write_all(&encoded)
-                .context("write compacted journal")?;
+            let compacted_bytes = file.metadata().context("stat compacted journal")?.len();
             file.sync_all().context("sync compacted journal")?;
-            Ok((file, encoded.len() as u64))
+            Ok((file, compacted_bytes))
         })();
         let (file, compacted_bytes) = match built {
             Ok(pair) => pair,
