@@ -25,8 +25,25 @@
 # audited separately (Phase 3 of #6185).
 #
 # Usage: check-suite-registry.sh [REPO_ROOT]
-# Exit: 0 = registry and tree agree; 1 = violations (named on stdout).
+# Exit: 0 = registry and tree agree; 1 = violations (named on stdout);
+# 2 = usage error.
+#
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any work happens.
 set -euo pipefail
+
+usage_error() {
+  echo "Usage: check-suite-registry.sh [REPO_ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+# An explicitly empty or option-like ROOT is unaccounted for, not a
+# request for the default root (#23700).
+if [[ $# -eq 1 && ( -z $1 || $1 == -* ) ]]; then
+  usage_error
+fi
 
 ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
@@ -41,6 +58,43 @@ try:
 except Exception as e:
     print(f"FAIL registry: cannot read {reg_path}: {e}")
     sys.exit(1)
+
+# Validate the registry shape up front (#23700): a malformed
+# registry is a named failure, never a traceback, and an empty
+# registry / missing in-scope boundary must not pass vacuously
+# having examined no suites and no boundary.
+def registry_fail(msg):
+    print(f"FAIL registry: {msg}")
+    sys.exit(1)
+
+if not isinstance(reg, dict):
+    registry_fail(f"top level must be an object, got {type(reg).__name__}")
+suites_raw = reg.get("suites")
+if not isinstance(suites_raw, list) or not suites_raw:
+    registry_fail("suites must be a non-empty list")
+for idx, suite in enumerate(suites_raw):
+    if not isinstance(suite, dict):
+        registry_fail(f"suites[{idx}] must be an object")
+    if not isinstance(suite.get("id"), str) or not suite["id"].strip():
+        registry_fail(f"suites[{idx}] must carry a non-empty string id")
+    paths = suite.get("paths")
+    if not isinstance(paths, list) or not paths or not all(
+        isinstance(x, str) and x.strip() for x in paths
+    ):
+        registry_fail(f"suite {suite['id']} paths must be a non-empty list of strings")
+scope = reg.get("scope")
+boundaries_raw = scope.get("boundaries") if isinstance(scope, dict) else None
+if not isinstance(boundaries_raw, list) or not any(
+    isinstance(b, dict) and b.get("decision") == "in_scope" and b.get("path")
+    for b in boundaries_raw
+):
+    registry_fail("scope.boundaries must name at least one in_scope boundary")
+for key in ("waivers", "excluded_suites"):
+    if reg.get(key) is not None and not isinstance(reg[key], list):
+        registry_fail(f"{key} must be a list")
+for idx, entry in enumerate(reg.get("excluded_suites") or []):
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str) or not entry["path"].strip():
+        registry_fail(f"excluded_suites[{idx}] must carry a non-empty string path")
 
 failures = []
 

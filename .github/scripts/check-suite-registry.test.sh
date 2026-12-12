@@ -96,6 +96,41 @@ jobs:
 YAML
 expect_exit 1 "venue no longer naming suite fails" "id.rust.integration"
 
+# 5. Boundary contract (#23700): an empty/malformed registry fails
+# by name (never vacuously, never a traceback), and the command
+# line is exactly the one optional ROOT. Restore the venue first.
+cat >"$FIXTURE/.github/workflows/id-check.yml" <<'YAML'
+name: id-check
+on: workflow_dispatch
+jobs:
+  checks:
+    steps:
+      - run: bash scripts/test-shard-sandbox.sh
+YAML
+cp "$FIXTURE/.github/test-suite-registry.json" "$TMP/registry.good.json"
+for bad in '{"suites":[]}' '[]' '{"suites":"nope"}' '{"suites":[{"paths":["x"]}]}'; do
+  printf '%s' "$bad" >"$FIXTURE/.github/test-suite-registry.json"
+  expect_exit 1 "malformed/empty registry fails by name: $bad" "FAIL registry"
+done
+cp "$TMP/registry.good.json" "$FIXTURE/.github/test-suite-registry.json"
+expect_exit 0 "restored registry passes again"
+for extra in "extra-arg" ""; do
+  out="$(bash "$CHECK" "$FIXTURE" $extra 2>&1)" && rc=0 || rc=$?
+  # The empty-string case passes one empty positional only when
+  # quoted; exercise it directly below.
+  if [ -n "$extra" ] && [ "$rc" -ne 2 ]; then
+    echo "FAIL extra argument: exit $rc, want 2"
+    fail_count=$((fail_count + 1))
+  fi
+done
+out="$(bash "$CHECK" "" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 2 ]; then
+  echo "FAIL empty ROOT: exit $rc, want 2"
+  fail_count=$((fail_count + 1))
+else
+  echo "pass malformed command lines are usage errors"
+fi
+
 if [ "$fail_count" -ne 0 ]; then
   echo "check-suite-registry.test: $fail_count failure(s)"
   exit 1
