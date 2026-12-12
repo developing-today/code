@@ -646,6 +646,25 @@ def validate_crawl_url(raw):
     )
 
 
+def _uts46_case_fold(text):
+    # The case fold in UTS-46 mapping, as the Worker's WHATWG
+    # domain-to-ASCII applies it: every character folds the way
+    # str.lower() folds it EXCEPT the Cherokee uppercase letters
+    # U+13A0-U+13F4, which UTS-46 preserves — they entered Unicode
+    # without a case mapping (the Cherokee lowercase block
+    # U+AB70-U+ABBF is a later addition IDNA does not fold to), so
+    # Python's lower() would map a decoded label carrying one to a
+    # different label than the Worker judges (#24047). Folding per
+    # character instead of whole-string changes no other verdict of
+    # the mapped-form equivalence check in _judge_a_label: the only
+    # context-sensitive fold in lower() (word-final sigma) maps to a
+    # character that differs from the decoded form either way, so
+    # such labels are refused under both foldings.
+    return "".join(
+        c if 0x13A0 <= ord(c) <= 0x13F4 else c.lower() for c in text
+    )
+
+
 def _judge_a_label(label, host):
     # Judge one A-label ("xn--...") by its punycode-decoded form
     # (#580). The Worker's WHATWG domain-to-ASCII decodes the label
@@ -689,7 +708,7 @@ def _judge_a_label(label, host):
     # fullwidth solidus U+FF0F, a space-class character such as
     # U+2000, or an ignored codepoint) passed every check while the
     # Worker's WHATWG validator refuses the label outright (#588).
-    mapped = unicodedata.normalize("NFKC", decoded).lower()
+    mapped = _uts46_case_fold(unicodedata.normalize("NFKC", decoded))
     mapped = mapped.translate({cp: None for cp in _UTS46_IGNORED})
     if mapped != decoded:
         raise ValueError(
