@@ -199,6 +199,38 @@ class RefGuardTest(unittest.TestCase):
                 self.assertEqual(proc.stdout.strip(), "")
         self.assertEqual(self.call_lines(), [])
 
+    def test_duplicate_keys_and_control_chars_exit_2_without_lookup(self):
+        # #23873: duplicate JSON keys used to collapse last-wins in jq
+        # before validation (an abbreviated-SHA ref overwritten by
+        # "main" passed silently), and a newline-bearing repo split the
+        # tab-separated intermediate so ls-remote ran against a repo
+        # named after the ref. Both are misshapen: exit 2, no lookup.
+        cases = [
+            '[{"mode":"single","repo":"developing-today/code",'
+            '"ref":"deadbee","ref":"main"}]',
+            '[{"mode":"together","mode":"single",'
+            '"repo":"developing-today/code","ref":"main"}]',
+            '[{"mode":"together","checkouts":'
+            '[{"repo":"developing-today/code","ref":"deadbee",'
+            '"ref":"main"}]}]',
+            json.dumps([{"mode": "single",
+                         "repo": "developing-today/code\n",
+                         "ref": "deadbee"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "deadbee\n"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "deadbee\r"}]),
+            json.dumps([{"mode": "single", "repo": CODE,
+                         "ref": "main branch"}]),
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                proc = self.run_guard_raw(raw)
+                self.assertEqual(proc.returncode, 2, proc.stdout)
+                self.assertIn("org-run-ref-guard:", proc.stderr)
+                self.assertEqual(proc.stdout.strip(), "")
+        self.assertEqual(self.call_lines(), [])
+
     def test_extra_argument_exits_2(self):
         proc = self.run_guard_raw(json.dumps(single(CODE, "main")),
                                    args=("extra",))
