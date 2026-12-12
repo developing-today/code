@@ -56,13 +56,15 @@ def _require_regular_file(path, what: str) -> None:
     # Opening a FIFO blocks until a writer appears; a non-regular
     # input is a fixture defect, refused before any open.
     if not isinstance(path, (str, os.PathLike)):
-        refuse(f"cannot read {what} {path}: expected a filesystem path")
+        refuse(f"cannot read {what} {path!r}: expected a filesystem path")
     try:
         mode = os.stat(path).st_mode
-    except OSError as exc:
-        refuse(f"cannot read {what} {path}: {exc}")
+    except (OSError, ValueError) as exc:
+        # ValueError: a NUL-bearing path; repr keeps a newline/ANSI/
+        # surrogateescape path from forging extra diagnostic lines.
+        refuse(f"cannot read {what} {path!r}: {exc!r}")
     if not stat.S_ISREG(mode):
-        refuse(f"cannot read {what} {path}: not a regular file")
+        refuse(f"cannot read {what} {path!r}: not a regular file")
 
 
 def _refuse_non_regular_output(path) -> None:
@@ -70,10 +72,12 @@ def _refuse_non_regular_output(path) -> None:
     # or an existing regular file (the usual overwrite) is fine.
     try:
         mode = os.stat(path).st_mode
+    except ValueError as exc:
+        refuse(f"cannot write output {path!r}: {exc!r}")
     except OSError:
         return
     if not stat.S_ISREG(mode):
-        refuse(f"cannot write output {path}: not a regular file")
+        refuse(f"cannot write output {path!r}: not a regular file")
 
 
 def load_corpus(path: str):
@@ -91,7 +95,7 @@ def load_corpus(path: str):
         raise
     except (OSError, UnicodeDecodeError, ValueError,
             RecursionError) as exc:
-        refuse(f"cannot read corpus {path}: {exc}")
+        refuse(f"cannot read corpus {path!r}: {exc!r}")
 
 
 def roc_str(value: str) -> str:
@@ -244,10 +248,10 @@ def main() -> None:
             fh.write("\n".join(lines))
             fh.write("\n")
     except (OSError, UnicodeDecodeError) as exc:
-        refuse(f"cannot read/write Roc source: {exc}")
+        refuse(f"cannot read/write Roc source: {exc!r}")
     print(
         f"key-parity-generate: {len(cases)} terminal cases, "
-        f"{browser_cases} browser cases -> {out_path}"
+        f"{browser_cases} browser cases -> {out_path!r}"
     )
 
 
