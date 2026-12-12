@@ -11,6 +11,7 @@ test("vendored Datastar morph preserves repeated session cards on reorder", asyn
   const after = occurrenceHtml([session("B"), session("A")], [session("A"), session("B")]);
   await page.route(`${ORIGIN}/morph.js`, (route) => route.fulfill({ contentType: "text/javascript", body: datastar }));
   await page.route(`${ORIGIN}/patch`, (route) => route.fulfill({ contentType: "text/html", body: attentionFragment("sessions", after.sessions) }));
+  await page.goto(`${ORIGIN}/api/health`);
   await page.setContent(`<script src="${ORIGIN}/morph.js"></script><div id="attn-queues">${before.queues}</div><div id="attn-sessions">${before.sessions}</div>`);
   // Directly apply the fragment through Datastar's real watcher. The plugin
   // does the actual morph with the vendored asset; no replacement mock.
