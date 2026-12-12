@@ -140,8 +140,13 @@ class Host:
                     capture_output=True,
                     text=True,
                     errors="replace",
+                    # Bound each poll by the remaining deadline: one
+                    # hanging id call must not defeat the loop (#24130).
+                    timeout=max(0.1, deadline - time.time()),
                     check=False,
                 ).stdout.strip()
+            except subprocess.TimeoutExpired:
+                break
             except (OSError, ValueError) as exc:
                 raise Failure(f"cannot run id {self.id_bin!r}: {exc!r}") from exc
             if NODE_RE.match(out):
@@ -167,8 +172,13 @@ class Host:
                         "--no-relay",
                     ],
                     capture_output=True,
+                    # Bound each poll by the remaining deadline: one
+                    # hanging id call must not defeat the loop (#24130).
+                    timeout=max(0.1, deadline - time.time()),
                     check=False,
                 )
+            except subprocess.TimeoutExpired:
+                break
             except (OSError, ValueError) as exc:
                 raise Failure(f"cannot run id {self.id_bin!r}: {exc!r}") from exc
             if done.returncode == 0:
@@ -229,9 +239,10 @@ class Host:
                 text=True,
                 errors="replace",
                 env=env,
+                timeout=self.timeout,
                 check=False,
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             raise Failure(f"invite {name!r} failed: {exc!r}") from exc
         capability = done.stdout.strip()
         if done.returncode != 0 or not capability or any(
