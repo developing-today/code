@@ -4,11 +4,13 @@ import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
-import { renderBorough } from "./borough.mjs";
+import { boroughTools, renderBorough } from "./borough.mjs";
 import { commandPad, commands } from "./commands.mjs";
 import { gallery, modeOf, populatePicker } from "./club/gallery.mjs";
 import { mountScorebook } from "./club/scores.mjs";
 import { clubBoard } from "./club/view.mjs";
+import { installHold } from "./hold.mjs";
+import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { installSaves, portable } from "./saves.mjs";
 import { renderSurface } from "./renderer.mjs";
@@ -46,6 +48,8 @@ const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$
 let app, catalog, meta, scorebook, cpuTimer;
 let player = 1;
 let paused = false;
+let cancelHold = () => {};
+let restoring = false;
 let intervals = [];
 const seated = new Set();
 const clocks = new Map();
@@ -115,6 +119,7 @@ function controls(kind) {
     if (game?.family) b.dataset.bind=key.toUpperCase();
     b.title = key === " " ? "Space" : key;
     b.onclick = () => {
+      if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
       input(!pad && screenKeys.includes(key) ? encode(key) : key);
       surface.focus({preventScroll:true});
     };
@@ -154,7 +159,7 @@ function fail(error) {
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
 function update(fn) {
-  if (document.body.dataset.state !== "ready") return;
+  if (restoring || document.body.dataset.state !== "ready") return;
   try { fn(); paint(); } catch (error) { fail(error); }
 }
 function input(text) {
@@ -195,7 +200,7 @@ function tick(ms) {
 // from guest records after a load, tab switch, or return from the shelf.
 function syncComputer() {
   clearTimeout(cpuTimer);
-  if (!game?.playhouse || browsing || document.hidden || !app.records().cpu) return;
+  if (!game?.playhouse || restoring || browsing || document.hidden || !app.records().cpu) return;
   cpuTimer=setTimeout(()=>{
     if (document.hidden || browsing || !app.records().cpu) return;
     const before=app.snapshot();
@@ -212,7 +217,7 @@ function syncClocks() {
   if (id === "loomdeep" && !intervals.length) paused = false;
   $("pause").hidden = $("step").hidden = intervals.length === 0;
   $("pause").textContent = paused ? "Resume" : "Pause";
-  const wanted = paused || browsing || document.hidden ? [] : intervals;
+  const wanted = paused || browsing || restoring || document.hidden ? [] : intervals;
   for (const [ms,handle] of clocks) {
     if (!wanted.includes(ms)) {
       clearInterval(handle);
@@ -370,7 +375,11 @@ function paint(preserve = false) {
   });
   surface.dataset.kind = kind;
   if (scorebook) scorebook.sync(app.records());
-  if (id === "basalt-borough") renderBorough(surface,app.records());
+  if (id === "basalt-borough") {
+    const state = app.records();
+    renderBorough(surface,state,input);
+    boroughTools($("keys"),state);
+  }
   surface.classList.toggle("wrap-lines",id === "bridge" || id === "codenames");
   socialControls();
   if (id === "sheets" && !preserve) {
@@ -424,7 +433,7 @@ function paint(preserve = false) {
   return kind;
 }
 
-function gameShelf() {
+function gameShelf(instantiate) {
   $("graphics").onclick = ()=>{
     illustrated = !illustrated;
     $("graphics").textContent = illustrated ? "Text" : "Art";
@@ -448,6 +457,7 @@ function gameShelf() {
     surface.focus({preventScroll:true});
   };
   $("browse").onclick=async()=>{
+    cancelHold();
     browsing=true;
     syncClocks();
     dialog.showModal();
@@ -457,59 +467,84 @@ function gameShelf() {
   };
   $("offline").hidden = Boolean(edition);
   $("midway").hidden = false;
-  // A browser may deny storage in an embedded or file:// context. Keep
-  // one in-memory checkpoint usable even in that case.
-  const slot = "id-midway/v1/"+id;
-  let checkpoint, savedLink, savedSeats;
-  try {
-    checkpoint = localStorage.getItem(slot);
-    const info = JSON.parse(localStorage.getItem(slot+"/deal"));
-    if (info?.save===checkpoint) savedSeats=info?.seats;
-    if (info?.save===checkpoint && /^\d{1,16}$/.test(info?.seed)) savedLink=info.seed;
-  } catch {}
-  const load = $("resume");
-  load.disabled = !checkpoint || checkpoint.length > 2048;
-  $("save").onclick = ()=>{
-    checkpoint = app.snapshot();
-    savedSeats=scorebook.seats();
-    if (!$("deal").hidden) savedLink=new URL($("deal-url").value).searchParams.get("seed");
-    load.disabled = false;
+  const bank = checkpoints(meta,()=>localStorage);
+  const slot = $("slot"), save = $("save"), load = $("resume");
+  for (const name of slots) slot.add(new Option(name,name));
+  slot.value = slots.find(bank.exists) ?? "A";
+  $("manage-slots").hidden = false;
+  const forget = $("forget-slot");
+  forget.onclick = ()=>{
+    if (!confirm("Remove checkpoint "+slot.value+"? Your open game will stay here.")) return;
     try {
-      localStorage.setItem(slot,checkpoint);
-      localStorage.setItem(slot+"/deal",JSON.stringify({save:checkpoint,seed:savedLink,seats:savedSeats}));
-      $("status").textContent = "Checkpoint saved in this browser.";
+      bank.forget(slot.value);
+      $("status").textContent = "Removed checkpoint "+slot.value+".";
     } catch {
-      $("status").textContent = "Checkpoint available until you leave this page.";
+      $("status").textContent = "Browser storage unavailable. The checkpoint may still be saved.";
     }
-    surface.focus({preventScroll:true});
+    refresh();
   };
-  load.onclick = ()=>{
-    update(()=>{
-      const previous=app.snapshot();
-      app.restore(checkpoint);
-      if (app.snapshot()!==checkpoint) {
-        app.restore(previous);
-        $("status").textContent="Invalid checkpoint. Current session kept.";
-        return;
-      }
-      scorebook.restoreSeats(savedSeats);
-      if (!$("deal").hidden) {
-        if (savedLink) {
-          const link=new URL($("deal-url").value);
-          link.searchParams.set("seed",savedLink);
-          $("deal-url").value=link.href;
-          $("deal-copy").textContent="Copy link";
-        } else {
-          // A checkpoint saved without a matching seed must never share
-          // a different deal from the current session.
-          $("deal").hidden=true;
+  function refresh() {
+    for (const option of slot.options) {
+      option.textContent = option.value + (bank.exists(option.value) ? " · saved" : " · empty");
+    }
+    forget.textContent = "Remove checkpoint "+slot.value;
+    load.disabled = forget.disabled = !bank.exists(slot.value);
+  }
+  slot.onchange = refresh;
+  window.addEventListener("storage",()=>{ if (!slot.disabled) refresh(); });
+  refresh();
+  async function checkpoint(writing) {
+    cancelHold();
+    slot.disabled = save.disabled = load.disabled = forget.disabled = true;
+    const name = slot.value;
+    const status = $("status");
+    try {
+      if (writing) {
+        const seed = $("deal").hidden ? undefined : new URL($("deal-url").value).searchParams.get("seed");
+        const durable = await bank.save(name,app.snapshot(),seed,instantiate,scorebook.seats());
+        status.textContent = durable ? "Saved to "+name+" in this browser." :
+          "Storage unavailable. "+name+" is saved only until you leave this page.";
+      } else {
+        restoring = true;
+        syncClocks();
+        const restored = await bank.load(name,instantiate);
+        const previous = app, wasPaused = paused, order=scorebook.seats();
+        try {
+          app = restored.app;
+          scorebook.restoreSeats(restored.order);
+          paused = parseTickIntervals(app.wants()).length > 0;
+          paint();
+        } catch (error) {
+          app = previous;
+          paused = wasPaused;
+          scorebook.restoreSeats(order);
+          paint();
+          throw error;
         }
+        if ($("deal-url").value) {
+          $("deal").hidden = !restored.seed;
+          if (restored.seed) {
+            const link = new URL($("deal-url").value);
+            link.searchParams.set("seed",restored.seed);
+            $("deal-url").value = link.href;
+            $("deal-copy").textContent = "Copy link";
+          }
+        }
+        status.textContent = "Loaded "+name+"."+(paused ? " Resume when ready." : "");
       }
-      paused = parseTickIntervals(app.wants()).length > 0;
-      $("status").textContent = paused ? "Loaded · Resume when ready." : "Checkpoint loaded.";
-    });
-    surface.focus({preventScroll:true});
-  };
+    } catch {
+      status.textContent = writing ? "This position could not be saved. Slot "+name+" is unchanged." :
+        "Cannot reopen "+name+". Your current game is unchanged.";
+    } finally {
+      restoring = false;
+      syncClocks();
+      slot.disabled = save.disabled = false;
+      refresh();
+      surface.focus({preventScroll:true});
+    }
+  }
+  save.onclick = ()=>checkpoint(true);
+  load.onclick = ()=>checkpoint(false);
 }
 
 // One explicit device save per app version. Only the Roc guest's snapshot
@@ -518,7 +553,7 @@ function gameShelf() {
 function localProgress(instantiate) {
   // Host-scheduled alarms and the launcher catalog are not guest state.
   if (meta.permissions?.includes("schedule.at") || id === "launchpad" ||
-      id === "lending" || id === "basalt-borough") return;
+      id === "lending") return;
   const slot = "id-progress/v1/"+id+"/"+meta.version;
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
@@ -628,13 +663,17 @@ async function start() {
   const challenge = game && !edition ? new URL(location.href).searchParams.get("seed") : null;
   const seed = challenge && /^\d{1,16}$/.test(challenge) ? BigInt(challenge) : BigInt(Date.now());
   const url = "./apps/"+id+"-web.wasm";
-  if (!edition && !game) {
-    // Keep one local copy of this guest so restoring needs no second fetch.
+  // Keep the bytes for an isolated candidate when reopening a save.
+  let bytes;
+  if (edition) bytes = Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0));
+  else {
     const response = await fetch(url);
     if (!response.ok) throw new Error("Could not load the app.");
-    const bytes = await response.arrayBuffer();
-    const instantiate = () => WebWasmApp.instantiate(bytes,seed);
-    app = await instantiate();
+    bytes = await response.arrayBuffer();
+  }
+  const instantiate = () => WebWasmApp.instantiate(bytes,seed);
+  app = await instantiate();
+  if (!game) {
     if (!portable.has(id)) localProgress(instantiate);
     else installSaves(meta,{
       current:()=>app, instantiate,
@@ -646,10 +685,6 @@ async function start() {
         $("command").value = "";
       },
     });
-  } else {
-    app = edition
-      ? await WebWasmApp.instantiate(Uint8Array.from(atob(edition.wasm[id]),c=>c.charCodeAt(0)),seed)
-      : await WebWasmApp.load(url,seed);
   }
   if (id === "chip8") {
     for (const event of commands(id,"sample")) app.update(player,event);
@@ -659,7 +694,9 @@ async function start() {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
   }
   $("restart").disabled = false;
-  $("restart").onclick = ()=>location.reload();
+  $("restart").onclick = ()=>{
+    if (id !== "basalt-borough" || confirm("Restart from district one? Your saved copy will stay available.")) location.reload();
+  };
   if (wantsPlayers(app.wants())) {
     $("seats").hidden = false;
     for (let i=1;i<=4;i++) $("seat").add(new Option("P"+i,i));
@@ -668,7 +705,7 @@ async function start() {
   if (game) {
     document.body.dataset.midway = id;
     watchControllers(surface,id,input);
-    gameShelf();
+    gameShelf(instantiate);
     scorebook=mountScorebook({
       id, game, host:$("scorebook"), redraw:()=>paint(true),
       online:!edition && document.body.dataset.league==="1",
@@ -707,6 +744,27 @@ async function start() {
   }
   const kind = paint();
   controls(kind);
+  if (id === "basalt-borough") {
+    document.body.dataset.borough = "";
+    boroughTools($("keys"),app.records());
+  }
+  if (game) {
+    cancelHold = installHold($("keys"),id,input,()=>
+      !paused && !restoring && !browsing && document.body.dataset.state === "ready");
+  }
+  if (game || id === "basalt-borough") {
+    const focus = $("focus-game");
+    focus.hidden = false;
+    focus.onclick = ()=>{
+      cancelHold();
+      const on = document.body.toggleAttribute("data-focus");
+      focus.setAttribute("aria-pressed",String(on));
+      focus.textContent = on ? "Exit focus" : "Focus";
+      paint(true);
+      window.scrollTo(0,0);
+      surface.focus({preventScroll:true});
+    };
+  }
   $("status").textContent = game?.family
     ? [modeOf(id,game),game.caps.includes("time.tick") ? "Live" : "Turn-based",
        game.family==="casino" ? "Fictional chips only" : "Local play",challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : ""].filter(Boolean).join(" · ")
@@ -714,8 +772,8 @@ async function start() {
   document.body.dataset.state = "ready";
   if (!document.querySelector("[data-public-room][data-primary]")) surface.focus({preventScroll:true});
 }
-$("seat").onchange = () => update(()=>{player = Number($("seat").value);join();});
-$("leave").onclick = () => update(()=>{if (seated.delete(player)) presence("left");});
+$("seat").onchange = () => update(()=>{cancelHold(); player = Number($("seat").value);join();});
+$("leave").onclick = () => update(()=>{cancelHold(); if (seated.delete(player)) presence("left");});
 $("line").onsubmit = e=>{
   e.preventDefault();
   const text = $("command").value;
@@ -726,7 +784,7 @@ $("line").onsubmit = e=>{
   } else input(text);
   $("command").select();
 };
-$("pause").onclick = () => { paused = !paused; syncClocks(); };
+$("pause").onclick = () => { cancelHold(); paused = !paused; syncClocks(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
@@ -736,10 +794,14 @@ surface.onkeydown = e=>{
   e.preventDefault();
   input(text);
 };
+let resizeFrame;
 window.addEventListener("resize",()=>{
-  if (document.body.dataset.state === "ready") {
+  if (resizeFrame) return;
+  resizeFrame = requestAnimationFrame(()=>{
+    resizeFrame = null;
+    if (document.body.dataset.state !== "ready") return;
     try { paint(true); } catch (error) { fail(error); }
-  }
+  });
 });
 document.addEventListener("visibilitychange",()=>{
   if (document.body.dataset.state === "ready") syncClocks();

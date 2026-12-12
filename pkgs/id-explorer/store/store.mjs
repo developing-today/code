@@ -238,7 +238,9 @@ function localCopies() {
     for (const key of Object.keys(localStorage)) {
       const match = /^(?:id\.everyday\.v1\.|id\.player-save\/v1\/)([a-z0-9-]+)$/.exec(key);
       if (match) copies.add(match[1]);
-      if (key.startsWith("id-progress/v1/")) {
+      const legacy = /^id-midway\/v1\/([a-z0-9-]+)$/.exec(key);
+      if (legacy) copies.add(legacy[1]);
+      if (key.startsWith("id-progress/v1/") || /^id-midway\/v2\/[^/]+\/[^/]+\/[ABC]$/.test(key)) {
         const [, , appId, version] = key.split("/");
         if (data.listings.some(x=>x.id===appId && x.namespace==="id" && x.version===version))
           copies.add(appId);

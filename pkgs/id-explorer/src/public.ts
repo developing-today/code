@@ -1,4 +1,5 @@
 import { leagueResponse } from "./league.mjs";
+import { routeRealm, serveRealm } from "./realms.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { PublisherAccounts } from "./identity.mjs";
@@ -17,6 +18,7 @@ interface Env {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  realmModule?: WebAssembly.Module;
   constructor(
     private state: DurableObjectState,
     private env: Env,
@@ -45,12 +47,17 @@ export class PublicLaunchpad {
     await sweepPackages(this.state.storage, this.env.PACKAGES);
   }
   async fetch(request: Request) {
-    if (new URL(request.url).pathname === "/try/store/auth") return this.accounts.handle(request);
-    if (new URL(request.url).pathname === "/try/league/api") {
+    const path = new URL(request.url).pathname;
+    if (path.startsWith("/internal/loomdeep/"))
+      return serveRealm(this, this.state, this.env.STORE, request, this.realmModule);
+    if (path === "/try/realms/api")
+      return routeRealm(request, this.env.STORE, await this.accounts.actor(request));
+    if (path === "/try/league/api") {
       return leagueResponse(request, this.state.storage, await this.accounts.actor(request), (id: string) =>
         this.admitGraph("league:" + id),
       );
     }
+    if (path === "/try/store/auth") return this.accounts.handle(request);
     if (new URL(request.url).pathname === "/try/graph/api") {
       return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
     }
@@ -85,7 +92,9 @@ export default {
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request, env);
-    if (["/try/store/api", "/try/store/auth", "/try/graph/api", "/try/league/api"].includes(url.pathname)) {
+    if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
+      return routeRealm(request, env.STORE, null);
+    if (["/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -149,7 +158,13 @@ export default {
             );
           },
         });
-      if (room !== "store")
+      if (room === "player" && url.searchParams.get("app") === "loomdeep" && !hasOverride(url.searchParams))
+        rewrite.on("#midway", {
+          element(el) {
+            el.prepend('<a href="/try/realms/">Play Realms ↗</a>', { html: true });
+          },
+        });
+      if (room !== "store" && room !== "realms")
         rewrite.on("body", {
           element(el) {
             if (room === "player" && !hasOverride(url.searchParams)) el.setAttribute("data-league", "1");
