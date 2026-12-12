@@ -18,7 +18,26 @@
       </div>
     </div>
     <div class="stats"><span id="counts"></span><span id="missing"></span></div>
-    <p id="status" role="status">Files stay in this tab. Download your work before leaving.</p>
+    <p id="status" role="status">Local until you publish. Download your work before leaving.</p>
+    <details id="public" hidden>
+      <summary>Public collections</summary>
+      <div class="exchange">
+        <form id="retrieve">
+          <label>Public pack ID<input id="root" required autocomplete="off" spellcheck="false" placeholder="content/raw-blake3-256.…"></label>
+          <label><input type="checkbox" id="hydrate"> Fetch files and note text if published</label>
+          <button>Verify and merge</button>
+        </form>
+        <div>
+          <p><strong>Anyone can read and copy this collection.</strong> Publishing shares every object, including hidden search results, names, hashes, sources, links and annotations. Only a complete pack sends file bytes and note text.</p>
+          <p><a href="/try/store/" target="_blank" rel="noopener noreferrer">Sign in to publish</a> · Up to 250 objects and 8 MiB</p>
+          <div class="tools">
+            <button id="publishRefs">Publish references</button>
+            <button id="publishFull">Publish complete pack</button>
+          </div>
+          <a id="permalink" hidden target="_blank" rel="noopener noreferrer"></a>
+        </div>
+      </div>
+    </details>
     <div class="workspace">
       <section class="library">
         <h2>Collection</h2>

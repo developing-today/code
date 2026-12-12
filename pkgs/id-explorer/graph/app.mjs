@@ -1,4 +1,6 @@
 import { MAX_PACK, descriptor, digest, merge, pack, unpack } from "./pack.mjs";
+import { hasOverride } from "../community/target.mjs";
+import { publicHost, loadPack, publishPack } from "./remote.mjs";
 
 const $ = id => document.getElementById(id);
 const blank = () => ({ objects: new Map(), blobs: new Map() });
@@ -66,6 +68,7 @@ function file(delta, label, data, format = "text") {
 
 function commit(delta, focus, message) {
   state = merge(state, delta);
+  $("permalink").hidden = true;
   selected = focus || selected || state.objects.keys().next().value;
   dirty = true;
   $("filter").value = "";
@@ -177,6 +180,8 @@ function render() {
   $("refs").disabled = !selected;
   $("full").disabled = !selected || count > 0;
   $("link").disabled = !selected;
+  $("publishRefs").disabled = !selected;
+  $("publishFull").disabled = !selected || count > 0;
   $("empty").hidden = Boolean(selected);
   $("view").toggleAttribute("hidden", !selected);
   $("inspector").hidden = !selected;
@@ -291,6 +296,47 @@ for (const id of ["full","refs"]) $(id).onclick = () => action(() => {
   if (full || !state.blobs.size) dirty = false;
   status(full ? "Complete pack prepared." : "Reference pack prepared. Original file bytes are excluded.");
 });
+function publicEnabled() {
+  const url = new URL(location.href);
+  return publicHost(url) && !hasOverride(url.searchParams);
+}
+
+if (publicEnabled()) {
+  $("public").hidden = false;
+  const shared = new URL(location.href).searchParams.get("pack");
+  if (shared) {
+    $("root").value = shared;
+    $("public").open = true;
+  }
+  $("retrieve").onsubmit = event => {
+    event.preventDefault();
+    action(async () => {
+      if (!publicEnabled()) return;
+      status("Fetching and verifying the collection…");
+      const delta = await loadPack($("root").value.trim(), $("hydrate").checked);
+      commit(delta, null, "Public collection verified and merged. Local changes stay in this tab.");
+    });
+  };
+  for (const id of ["publishRefs", "publishFull"]) $(id).onclick = () => action(async () => {
+    if (!publicEnabled()) return;
+    const full = id === "publishFull";
+    const warning = "Publish all " + state.objects.size +
+      " objects publicly, including names, hashes, sources, links and annotations? " +
+      (full ? "This includes every file and note in full. " : "File bytes and note text are excluded. ") +
+      "Anyone can keep a copy.";
+    if (!window.confirm(warning)) return;
+    $("permalink").hidden = true;
+    status("Publishing the collection…");
+    const root = await publishPack(state, full);
+    const link = new URL("/try/graph/", location.origin);
+    link.searchParams.set("pack", root);
+    $("root").value = root;
+    $("permalink").href = link.href;
+    $("permalink").textContent = "Share this public collection · " + root;
+    $("permalink").hidden = false;
+    status(full ? "Complete collection published." : "References published. No file contents sent.");
+  });
+}
 window.addEventListener("beforeunload", event => {
   if (dirty) { event.preventDefault(); event.returnValue = true; }
 });
