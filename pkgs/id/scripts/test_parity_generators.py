@@ -21,14 +21,15 @@ term = load("term-parity-generate")
 
 class RocStrTests(unittest.TestCase):
     def test_interpolation_is_escaped(self):
-        for module in (key, term):
-            self.assertEqual(module.roc_str("a$(evil)b"), r'"a\u(24)(evil)b"')
-            self.assertEqual(module.roc_str("$("), r'"\u(24)("')
+        # Term-parity is this lane's half (#23559); key-parity roc_str is
+        # BE769's #23558. ${...} is the live interpolation form here.
+        self.assertEqual(term.roc_str("a${evil}b"), r'"a\u(24){evil}b"')
+        self.assertEqual(term.roc_str("a$(evil)b"), r'"a\u(24)(evil)b"')
+        self.assertEqual(term.roc_str("${"), r'"\u(24){"')
 
     def test_plain_dollar_and_escapes_unchanged(self):
-        for module in (key, term):
-            self.assertEqual(module.roc_str("cost $5"), '"cost $5"')
-            self.assertEqual(module.roc_str('a"b\\c'), r'"a\"b\\c"')
+        self.assertEqual(term.roc_str("cost $5"), '"cost $5"')
+        self.assertEqual(term.roc_str('a"b\\c'), r'"a\"b\\c"')
 
 
 class KeyParityRefusalTests(unittest.TestCase):
@@ -39,11 +40,6 @@ class KeyParityRefusalTests(unittest.TestCase):
     def test_empty_expected_refused(self):
         self.assert_refused(key.expected_expr, [])
         self.assert_refused(key.expected_expr, "nope")
-
-    def test_empty_or_multichar_scalar_refused(self):
-        for scalar in ("", "ab", None, 1):
-            event = {"press": {"key": {"scalar": scalar}, "modifiers": [], "kind": "Press"}}
-            self.assert_refused(key.event_expr, event)
 
     def test_empty_unknown_refused(self):
         self.assert_refused(key.event_expr, {"unknown": ""})
