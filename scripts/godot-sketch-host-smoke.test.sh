@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Regression tests for #23927: godot-sketch-host-smoke trusted a
+# padded/relative TMPDIR and a padded roc-version pin, failing as an
+# obscure mktemp error / curl 404 instead of a named error.
+#
+# Oracle: malformed TMPDIR and malformed roc pin each exit 1 with the
+# named diagnostic, before any network access (curl is stubbed).
+set -u
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/godot-smoke-test.XXXXXXXX")"
+if [[ -z $work || ! -d $work ]]; then
+  echo "FAIL: mktemp did not create a work directory" >&2
+  exit 1
+fi
+trap 'rm -rf "$work"' EXIT
+fail=0
+
+# Fake repo root: the smoke script resolves roc-version from
+# `git rev-parse --show-toplevel`.
+repo="$work/repo"
+mkdir -p "$repo/scripts" "$repo/pkgs/id/nix" "$work/stubs"
+cp "$script_dir/godot-sketch-host-smoke.sh" "$repo/scripts/"
+git -C "$repo" init -q
+for tool in nix bun curl; do
+  printf '#!/bin/sh\nexit 0\n' >"$work/stubs/$tool"
+  chmod +x "$work/stubs/$tool"
+done
+printf 'nightly-2026-10-04-130536d\n' >"$repo/pkgs/id/nix/roc-version"
+
+run_smoke() {
+  (cd "$repo" && PATH="$work/stubs:$PATH" TMPDIR="$1" "${BASH:-bash}" scripts/godot-sketch-host-smoke.sh 2>&1)
+}
+
+for bad_tmpdir in ' /tmp ' 'relative-tmp' '/nonexistent-be822-dir'; do
+  out="$(run_smoke "$bad_tmpdir")"
+  code=$?
+  if [[ $code -ne 1 || $out != *"TMPDIR must be an absolute existing directory"* ]]; then
+    echo "FAIL: TMPDIR='$bad_tmpdir' exit=$code out=$out" >&2
+    fail=1
+  fi
+done
+
+for bad_pin in ' nightly-2026-10-04 ' '' 'garbage'; do
+  # A padded pin is trimmed and accepted by design; only shapes that
+  # remain malformed after trimming must fail. Whitespace inside the
+  # tag is removed by the trim, so use truly malformed shapes here.
+  printf '%s\n' "$bad_pin" >"$repo/pkgs/id/nix/roc-version"
+  out="$(run_smoke "$work")"
+  code=$?
+  if [[ $bad_pin == ' nightly-2026-10-04 ' ]]; then
+    # Trimmed pin is well-formed: the run proceeds past pin validation
+    # (and fails later against the stubs), never with the pin error.
+    if [[ $out == *"malformed roc-version pin"* ]]; then
+      echo "FAIL: padded-but-valid pin rejected: $out" >&2
+      fail=1
+    fi
+  elif [[ $code -ne 1 || $out != *"malformed roc-version pin"* ]]; then
+    echo "FAIL: pin='$bad_pin' exit=$code out=$out" >&2
+    fail=1
+  fi
+done
+
+if [[ $fail -eq 0 ]]; then
+  echo "godot-sketch-host-smoke.test.sh: all checks passed"
+fi
+exit "$fail"
