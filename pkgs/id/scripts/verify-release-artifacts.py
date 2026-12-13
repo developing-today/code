@@ -10,6 +10,7 @@ it does not authorize promotion, activation, or independent trust decisions.
 import argparse
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -30,10 +31,19 @@ def unique_fields(pairs):
 
 
 def open_regular(path):
-    path = Path(path)
-    if not stat.S_ISREG(path.lstat().st_mode):
-        raise ValueError("inputs must be explicitly mapped regular local files")
-    return path.open("rb")
+    # Open without following symlinks, then validate the regular-file type
+    # on the opened descriptor itself: the object checked is the object
+    # read, so a path swapped for a symlink after any name-based check
+    # cannot redirect the read (code#24697).
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("inputs must be explicitly mapped regular local files")
+    except BaseException:
+        os.close(fd)
+        raise
+    return os.fdopen(fd, "rb")
 
 
 def readback(manifest_path, profile, mappings):
