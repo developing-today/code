@@ -894,6 +894,40 @@ pub struct ReplayedSegment {
     pub frames: Vec<Vec<u8>>,
 }
 
+/// Maximum segments accepted by a single all-or-nothing verification call.
+pub const MAX_VERIFY_BATCH_SEGMENTS: usize = 8;
+
+/// Borrowed inputs for one segment of a verified replay batch.
+#[derive(Clone, Copy)]
+pub struct ReplaySegmentRef<'a> {
+    /// The journal entry already opened by the caller.
+    pub entry: &'a OpenedJournalEntry,
+    /// The blob object described by that entry.
+    pub blob: &'a OpenedBlobObject,
+    /// The compressed bytes to verify.
+    pub bytes: &'a [u8],
+}
+
+/// An all-or-nothing replay batch could not be verified.
+#[derive(Debug, Error)]
+pub enum ReplayBatchError {
+    /// More segments were supplied than the batch accepts.
+    #[error("replay batch exceeds the segment count limit")]
+    TooManySegments,
+    /// The supplied compressed bytes exceed the caller's budget.
+    #[error("replay batch exceeds its compressed byte budget")]
+    ByteBudget,
+    /// An individual segment was refused.
+    #[error("replay batch segment {index}: {error}")]
+    Segment {
+        /// Zero-based index in the supplied batch.
+        index: usize,
+        /// The same verification error as for an individual segment.
+        #[source]
+        error: CaptureError,
+    },
+}
+
 /// Replays sealed segments in journal order, checking continuity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReplayCursor {
@@ -957,6 +991,35 @@ impl ReplayCursor {
         bytes: &[u8],
     ) -> Result<SegmentCommit, CaptureError> {
         self.apply_inner(entry, blob, bytes, false).map(|segment| segment.commit)
+    }
+
+    /// Verify a bounded batch without retaining frames. Commit cursor state
+    /// only if every segment is valid, in order, and within the byte budget.
+    /// The caller still verifies the entries' place in the journal fold.
+    ///
+    /// # Errors
+    /// Refuses excessive count or input bytes before decoding, and reports
+    /// the first refused segment and its zero-based input index.
+    pub fn verify_batch(
+        &mut self,
+        segments: &[ReplaySegmentRef<'_>],
+        compressed_byte_budget: usize,
+    ) -> Result<Vec<SegmentCommit>, ReplayBatchError> {
+        if segments.len() > MAX_VERIFY_BATCH_SEGMENTS {
+            return Err(ReplayBatchError::TooManySegments);
+        }
+        let mut remaining = compressed_byte_budget;
+        for segment in segments {
+            remaining = remaining.checked_sub(segment.bytes.len()).ok_or(ReplayBatchError::ByteBudget)?;
+        }
+        let mut candidate = *self;
+        let mut commits = Vec::with_capacity(segments.len());
+        for (index, segment) in segments.iter().enumerate() {
+            commits.push(candidate.verify(segment.entry, segment.blob, segment.bytes)
+                .map_err(|error| ReplayBatchError::Segment { index, error })?);
+        }
+        *self = candidate;
+        Ok(commits)
     }
 
     fn apply_inner(
