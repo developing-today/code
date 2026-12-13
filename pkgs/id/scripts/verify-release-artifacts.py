@@ -8,8 +8,10 @@ used as a filesystem path. The optional receipt binds the exact manifest bytes;
 it does not authorize promotion, activation, or independent trust decisions.
 """
 import argparse
+import errno
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import stat
@@ -31,9 +33,18 @@ def unique_fields(pairs):
 
 def open_regular(path):
     path = Path(path)
-    if not stat.S_ISREG(path.lstat().st_mode):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(
+                "inputs must be explicitly mapped regular local files") from exc
+        raise
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+        os.close(descriptor)
         raise ValueError("inputs must be explicitly mapped regular local files")
-    return path.open("rb")
+    return os.fdopen(descriptor, "rb")
 
 
 def readback(manifest_path, profile, mappings):
