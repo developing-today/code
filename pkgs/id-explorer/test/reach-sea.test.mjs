@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {paint, worldAt, viewport, beacon, distance, bearing, hulls} from "../reach/sea.mjs";
+import {paint, reachPreview, voyageScenes, worldAt, viewport, beacon, distance, bearing, hulls} from "../reach/sea.mjs";
 
 const me=Object.freeze({id:"000000000000001a",x:4095,y:0,h:1,c:0});
 const peer=Object.freeze({id:"0000000000000001",x:5,y:4094,h:3,c:5});
@@ -123,4 +123,31 @@ test("oracle: crowded ports aggregate nearby contacts and cull distant or duplic
   paint(empty.canvas,{me});
   assert.equal(empty.ops.length,0);
   paint({getBoundingClientRect:()=>({width:344,height:321}),getContext:()=>null},{me});
+});
+
+test("oracle: three distinct, repeatable store scenes work without layout or a live world",()=>{
+  assert.equal(new Set(voyageScenes).size,3);
+  for (const width of [160,960]) {
+    const height=width*.6, frames=new Set();
+    for (const index of [0,1,2]) {
+      const frame=fake(), again=fake();
+      for (const out of [frame,again]) {
+        const canvas={width,height,getContext:out.canvas.getContext};
+        assert.equal(reachPreview(canvas,index),canvas);
+        assert.equal(canvas.width,width);
+        assert.equal(canvas.height,height);
+        assert.ok(out.colors.size>20);
+        assert.equal(out.colors.has("#fff3989c"),index>0);
+        out.balanced();
+      }
+      assert.deepEqual(frame.ops,again.ops);
+      // Compare actual hull colors, independent of viewport or animation time.
+      const fleet=hulls.filter(color=>frame.colors.has(color));
+      assert.equal(fleet.length,[1,4,6][index]);
+      frames.add(JSON.stringify(frame.ops.filter(op=>op[0]==="fillRect")));
+    }
+    assert.equal(frames.size,3);
+  }
+  for (const invalid of [-1,3,NaN]) assert.equal(reachPreview({},invalid),null);
+  assert.equal(reachPreview({getContext:()=>null}),null);
 });

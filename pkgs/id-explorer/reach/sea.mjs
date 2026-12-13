@@ -339,15 +339,22 @@ function marker(c,scene,target) {
   }
 }
 
-export function paint(canvas,{me,others=[],lights=new Map(),time=0,target=null}) {
+export function paint(canvas,state) {
   const {width:w,height:h}=canvas.getBoundingClientRect();
-  if (w<1 || h<1 || !me) return;
-  const c=canvas.getContext("2d",{alpha:false});
-  if (!c) return;
+  if (w<1 || h<1 || !state.me) return;
   const dpr=bound(globalThis.devicePixelRatio||1,1,2);
   const width=Math.round(w*dpr),height=Math.round(h*dpr);
   if (canvas.width!==width) canvas.width=width;
   if (canvas.height!==height) canvas.height=height;
+  render(canvas,w,h,state);
+}
+
+// Live play and store samples share every drawing operation. A detached
+// store canvas has no CSS dimensions and must retain its requested bitmap.
+function render(canvas,w,h,{me,others=[],lights=new Map(),time=0,target=null}) {
+  const c=canvas.getContext("2d",{alpha:false});
+  if (!c) return null;
+  const {width,height}=canvas;
   const {cx,cy,sky,scale:s}=viewport(w,h);
   const p=bound(Math.round(s/5.5),2,3);
   const scene={w,h,cx,cy,sky,s,p,me,sun:w*.24,t:time/1000};
@@ -367,4 +374,33 @@ export function paint(canvas,{me,others=[],lights=new Map(),time=0,target=null})
   } finally {
     c.restore();
   }
+  return canvas;
+}
+
+// Sample poses follow the opening trip, a convoy on the second leg,
+// and a rendezvous where all four corners of the chart meet. Never read
+// an account, live water, network or a saved voyage to browse the store.
+export const voyageScenes=Object.freeze([
+  "A coral sailboat heads east toward the first lighthouse",
+  "Four crews cross the channel beside a lit beacon",
+  "Sailors meet among three golden lights at the edge of the world",
+]);
+
+export function reachPreview(canvas,index=0) {
+  if (!Number.isInteger(index) || index<0 || index>=voyageScenes.length) return null;
+  const boat=(id,x,y,h,c)=>({id:id.toString(16).padStart(16,"0"),x,y,h,c});
+  if (index===0) return render(canvas,640,384,{
+    time:400,me:boat(1,4,8,1,0),target:{x:8,y:8},
+  });
+  if (index===1) return render(canvas,480,288,{
+    time:9200,me:boat(1,16,8,1,1),target:{x:24,y:8},
+    others:[boat(2,3,14,1,5),boat(3,11,2,1,2),boat(4,30,13,3,3)],
+    lights:new Map([[0,1]]),
+  });
+  return render(canvas,800,480,{
+    time:25300,me:boat(1,0,0,2,3),target:{x:8,y:8},
+    others:[boat(2,4081,5,1,4),boat(3,4,4092,3,1),boat(4,18,1,2,5),
+      boat(5,4083,4092,0,2),boat(6,11,3,3,0)],
+    lights:new Map([[4095,1<<15],[4032,1<<12],[63,1<<3]]),
+  });
 }

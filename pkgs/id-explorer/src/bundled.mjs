@@ -8,14 +8,19 @@ export const bundled = [
   ...apps.filter(x=>!everyday.includes(x.id)).map(x=>{
     const asset = x.service ? null : "/try/player/apps/"+x.id+"-web.wasm";
     const game = classics.get(x.id);
+    // Reach uses the same pure WASM guest in its own sailing client.
+    // All sectors belong to one ocean, with no launch-time shard choice.
+    const reach = x.id === "aurora-reach";
     return {
       ...x, namespace:"id", name:x.id, kind:"app", featured:false,
       description:game?.description ?? x.description,
       asset, filename:asset?.split("/").pop() ?? null,
-      launch:x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
-      topology:"local", shards:1, capacity:null, audience:"", image:"", video:"",
-      required:x.service ? [] : ["WebAssembly"], optional:x.permissions, pages:[],
-      degraded:x.service ? "Local browser edition. No private service connection." :
+      launch:reach ? "/try/reach/" : x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
+      topology:reach ? "global" : "local", shards:1, capacity:null, audience:reach ? "Solo sailors and shared crews" : "", image:"", video:"",
+      required:reach ? ["WebAssembly","Canvas"] : x.service ? [] : ["WebAssembly"],
+      optional:reach ? ["Network","Local storage"] : x.permissions, pages:[],
+      degraded:reach ? "Sail solo without a connection after loading. Cloudflare and Iroh voyages require a network." :
+        x.service ? "Local browser edition. No private service connection." :
         ["phpbb","irc"].includes(x.id) ? "The public room and local demo have separate forms. Local changes stay on this device unless you share a save." :
         x.permissions.length ? "Local session. Network, execution and private workspace capabilities are unavailable." : "",
     };
