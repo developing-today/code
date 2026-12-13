@@ -371,7 +371,7 @@ class AppClient:
                 f"bound ({GITHUB_LIST_MAX_PAGES} pages of 100) before reaching its "
                 "total_count (#9150)"
             )
-        if repo not in seen:
+        if repo.casefold() not in {name.casefold() for name in seen}:
             die(
                 f"repo {repo} is not in the app installation scope for {owner} "
                 f"(in scope: {sorted(seen)})"

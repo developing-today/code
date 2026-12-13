@@ -33,6 +33,8 @@
 //!   peers      Discover and list known peers
 //!   tag        Manage metadata tags (set, del, list, search) (aliases: label, link)
 //!   world        Mint invites for, and join, multiplayer worlds hosted over Iroh
+//!   share        Mint a signed-release id://ticket invitation for one world
+//!   join         Join a world from one id://ticket invitation
 //!   gallery      Administer a program gallery directory (removals, appeals, review)
 //!   registry     Browse, search and show worlds in registry lists
 //!   shell-listing Publish, inspect and attest signed shell listings
@@ -49,6 +51,7 @@
 //!   doc          Documents: publish a file, fetch its bytes; list events, frontier, history
 //!   claim        Tag claims on any subject (set, clear, list, search)
 //!   compact      Reclaim live-class event bytes with one retention pass
+//!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
@@ -120,6 +123,7 @@ use clap::{Args, CommandFactory, Parser, Subcommand};
 pub mod claim;
 pub mod doc;
 pub mod gallery;
+pub mod graph;
 pub mod groups;
 pub mod host;
 pub mod hosted;
@@ -157,14 +161,15 @@ pub use tag::TagCommand;
 pub use talk::TalkCommand;
 pub use walk::WalkCommand;
 pub use world::{
-    JournalCommand, ProgramCommand, ProgramPolicyArg, WorldAnnounceArgs, WorldApplyArgs,
-    WorldCapsArgs, WorldCommand, WorldCompileArgs, WorldCrossWorldWriteArgs, WorldDevArgs,
-    WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs, WorldFileScopeArgs,
-    WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs, WorldIsolationArgs,
-    WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs, WorldLogsArgs, WorldLookupArgs,
-    WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs, WorldProfileArgs, WorldProgramArgs,
-    WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs, WorldReplicaArgs, WorldRuntimeArgs,
-    WorldSshTunnelArgs, WorldStatsArgs, WorldTagArgs, WorldVerifyArgs, WorldVia,
+    JoinTicketArgs, JournalCommand, ProgramCommand, ProgramPolicyArg, ShareTicketArgs,
+    WorldAnnounceArgs, WorldApplyArgs, WorldCapsArgs, WorldCommand, WorldCompileArgs,
+    WorldCrossWorldWriteArgs, WorldDevArgs, WorldDiffArgs, WorldDoctorArgs, WorldDownloadArgs,
+    WorldFileScopeArgs, WorldForceCrossWorldWriteArgs, WorldInstallArgs, WorldInviteArgs,
+    WorldIsolationArgs, WorldJoinArgs, WorldJournalArgs, WorldListArgs, WorldLockArgs,
+    WorldLogsArgs, WorldLookupArgs, WorldMeasureArgs, WorldMirrorArgs, WorldPresentationArgs,
+    WorldProfileArgs, WorldProgramArgs, WorldRecordArgs, WorldRecordsArgs, WorldReplayArgs,
+    WorldReplicaArgs, WorldRuntimeArgs, WorldSshTunnelArgs, WorldStatsArgs, WorldTagArgs,
+    WorldVerifyArgs, WorldVia,
 };
 pub use writer_sets::WriterSetCommand;
 
@@ -388,6 +393,11 @@ fn parse_world_partition(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Keep the native world clock at one second unless the operator opts in.
+pub(crate) const DEFAULT_WORLD_MIN_TICK_MS: u64 = 1_000;
+/// Runtime and CLI callers share the per-subscription interval bounds.
+pub(crate) const WORLD_MIN_TICK_MS_RANGE: std::ops::RangeInclusive<u64> = 40..=60_000;
+
 /// The arguments of `id serve`, extracted from the `Command`
 /// variant into their own `Args` struct (#4751): clap's derive inlines
 /// a struct-style variant's argument construction into the parent
@@ -603,6 +613,18 @@ pub struct ServeArgs {
     /// others keep their full history. `0` never trims.
     #[arg(long, default_value_t = 1000, requires = "world")]
     pub world_checkpoint_every: u64,
+    /// Shortest allowed time.tick interval in milliseconds for all served worlds.
+    ///
+    /// Accepts 40 to 60000 inclusive. Faster subscriptions are refused.
+    /// The guest still needs permission to use time.tick.
+    #[arg(
+        long,
+        value_name = "MS",
+        default_value_t = DEFAULT_WORLD_MIN_TICK_MS,
+        requires = "world",
+        value_parser = clap::value_parser!(u64).range(WORLD_MIN_TICK_MS_RANGE)
+    )]
+    pub world_min_tick_ms: u64,
     /// Most worlds open at once; idle durable worlds close to make room.
     #[arg(long, default_value_t = 256, requires = "world")]
     pub world_max_open: usize,
@@ -634,6 +656,11 @@ pub struct ServeArgs {
     /// `id host list` shows the states.
     #[arg(long, requires = "world", conflicts_with = "ephemeral")]
     pub world_host: bool,
+    /// JSON configuration for an already-synchronized member read replica.
+    /// The file names one hosted world, its replica directory, the pinned
+    /// writer source key, and that writer's signed admission lease.
+    #[arg(long, requires_all = ["world", "world_host"])]
+    pub world_member_read_replica_config: Option<PathBuf>,
     /// Serve worlds inside one jurisdiction partition (#3898). Every world
     /// this server creates is bound to the label before its first journal
     /// byte; a world bound to another partition, or never bound, is treated
@@ -773,6 +800,9 @@ pub struct ServeArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Evaluate graph proposals, query local descriptors and share verified packs.
+    Graph(Box<graph::GraphArgs>),
+
     /// Start a server that accepts put/get requests from peers.
     ///
     /// This is the only command that hosts a world or serves stored
@@ -1541,6 +1571,19 @@ pub enum Command {
     /// ```
     #[command(subcommand)]
     World(Box<WorldCommand>),
+    /// Join a world from one self-contained `id://ticket/<base32>` ticket.
+    ///
+    /// The ticket from `id world invite --share` carries the host, capability,
+    /// exact world, and signed-release identity; this command verifies all
+    /// four through the same path as `id world join --invitation`. It rejects
+    /// explicit node, capability, module/release or alternate-transport
+    /// arguments because those would override what the ticket authorizes.
+    Join(JoinTicketArgs),
+    /// Mint one self-contained `id://ticket/<base32>` invitation for a named world.
+    ///
+    /// Uses the same admin authorization and signed-release verification as
+    /// `id world invite --share`. Defaults to one use; never prints a raw capability.
+    Share(ShareTicketArgs),
     /// Administer a program gallery directory: removals, appeals, review,
     /// posture and operator tags, all on the public transparency list.
     Gallery(GalleryArgs),

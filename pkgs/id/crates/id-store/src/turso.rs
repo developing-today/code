@@ -32,21 +32,18 @@
 //!   identical observable results: the same tests pass against this
 //!   backend and the native backend at the layer this slice owns.
 //! - Explicit transactions over the baton session (`BEGIN`/`COMMIT`/
-//!   `ROLLBACK` as statements in one session), so a later semantics port
-//!   gets the native store's one-transaction-per-batch write shape
-//!   (design §5.2) from the same seam.
+//!   `ROLLBACK` as statements in one session), so the shared event
+//!   store can commit a batch as one transaction.
 //!
-//! # What this module is not yet
+//! # Event-store integration
 //!
-//! It is not yet an [`crate::store_traits::EventStoreBackend`]. The
-//! ingest semantics (verification, fork handling, the waiting pool, the
-//! resolution) live in `id-events`' `EventStore`, written directly
-//! against redb transactions; porting them onto this row layer — without
-//! forking the semantics into a second implementation — is the remaining
-//! E6 work, tracked separately. Callers above `store_traits` therefore
-//! have no hosted-only special case today and gain none from this slice:
-//! nothing in the sync or facade layers names this module's types except
-//! through the re-export.
+//! This row transport sits below [`crate::store_traits::EventStoreBackend`].
+//! In `id-events`, `TenantEventStore::open_tenant` wraps it in a
+//! `TenantBackend` and uses the same `EventStore` implementation as redb.
+//! An uncertain commit can retire the tenant session. Reopen the same
+//! tenant and retry the original signed bytes so the durable rows decide
+//! whether this is a new ingest or a duplicate. See #22087 for remaining
+//! hosted integration and qualification.
 
 use std::fmt;
 use std::io::Read as _;

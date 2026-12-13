@@ -165,10 +165,20 @@ fn sync_outbox_failure_recovers_on_retry() {
     let ev = signed_event(22, 0, None);
     let env = carrier("alice", 11, TENANT_A, ev.bytes.clone());
     let out = admission
-        .admit(&mut store, op("op-sync-ob"), &env, &ctx("alice", TENANT_A), 0)
+        .admit(
+            &mut store,
+            op("op-sync-ob"),
+            &env,
+            &ctx("alice", TENANT_A),
+            0,
+        )
         .unwrap();
     match out {
-        SyncAdmissionOutcome::Committed { pending_outbox, ingest, .. } => {
+        SyncAdmissionOutcome::Committed {
+            pending_outbox,
+            ingest,
+            ..
+        } => {
             assert!(matches!(ingest, Ingest::Accepted { .. }));
             assert_eq!(pending_outbox, vec![HookId::new("fanout").unwrap()]);
         }

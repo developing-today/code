@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -97,17 +97,51 @@ fn world_journal_enforces_cross_tenant_isolation() {
     let (mut journal, initial) = FileJournal::open(&jpath, "world-mt").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
 
-    let ea = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(1)).unwrap());
-    let eb = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), "tenant-b", serde_json::to_vec(&sample_entry(2)).unwrap());
+    let ea = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(1)).unwrap(),
+    );
+    let eb = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        "tenant-b",
+        serde_json::to_vec(&sample_entry(2)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-mt-bad1"), &ea, &ctx("alice", "tenant-b")).is_err());
-    assert!(admission.admit_append(&mut journal, op("wj-mt-bad2"), &eb, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(
+                &mut journal,
+                op("wj-mt-bad1"),
+                &ea,
+                &ctx("alice", "tenant-b")
+            )
+            .is_err()
+    );
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-mt-bad2"), &eb, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-mt-ok1"), &ea, &ctx("alice", TENANT_A)).unwrap(),
+        admission
+            .admit_append(&mut journal, op("wj-mt-ok1"), &ea, &ctx("alice", TENANT_A))
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-mt-ok2"), &eb, &ctx("alice", "tenant-b")).unwrap(),
+        admission
+            .admit_append(
+                &mut journal,
+                op("wj-mt-ok2"),
+                &eb,
+                &ctx("alice", "tenant-b")
+            )
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
 

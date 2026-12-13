@@ -23,16 +23,67 @@
 # Usage: check-fleet-smoke.sh [ROOT]   (default: repo root)
 set -euo pipefail
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+# Argument contract (#3352): the whole command line is the single
+# optional positional argument below; anything else is a usage
+# error (exit 2) before any file is read. An explicitly empty or
+# option-like ROOT is unaccounted for, not a request for the
+# default root: silently substituting the script's own tree would
+# certify a tree the caller never named.
+usage_error() {
+  echo "Usage: check-fleet-smoke.sh [ROOT]" >&2
+  exit 2
+}
+
+[[ $# -le 1 ]] || usage_error
+if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
+  usage_error
+fi
+
+# Symlink anchor (#24080): resolve the script file before anchoring
+# the default ROOT, or a symlinked invocation certifies the decoy
+# tree beside the symlink. An explicit ROOT is unchanged.
+if [[ $# -eq 1 ]]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [[ -z $script_path || ! -f $script_path ]]; then
+    echo "check-fleet-smoke: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 WF="$ROOT/.github/workflows/fleet-smoke.yml"
 POLICY="$ROOT/.github/ci-policy.md"
 REGISTRY="$ROOT/.github/test-suite-registry.json"
 SUITE="$ROOT/pkgs/fleet/smoke.sh"
 
+if [ ! -d "$ROOT" ]; then
+  echo "check-fleet-smoke: ROOT is not a directory: $ROOT" >&2
+  exit 2
+fi
+
 fail=0
 err() {
   echo "::error::fleet-smoke contract: $1"
   fail=1
+}
+
+# Evidence must be live workflow text (#23805): a commented-out line
+# certifies nothing, and a trigger key counts only under `on:` -- a
+# `push:` key under some other mapping is not a trigger. A trailing
+# comment is not evidence either (#23945): `- run: echo hi # bash
+# pkgs/fleet/smoke.sh` runs echo, not the suite, so strip everything
+# from a whitespace-preceded '#' before matching.
+wf_live() { grep -v '^[[:space:]]*#' "$WF" | sed 's/[[:space:]][[:space:]]*#.*$//'; }
+wf_has() { wf_live | grep -qF "$1"; }
+# Anchored evidence (#23978): the line must actually execute the
+# command, not echo or quote it. grep without -q consumes wf_live's
+# output so pipefail cannot SIGPIPE the verdict.
+wf_line() { wf_live | grep -E "$1" >/dev/null; }
+on_block="$(awk '/^on:/{inon=1; print; next} inon && /^[^[:space:]#]/{inon=0} inon{print}' "$WF" | grep -v '^[[:space:]]*#' || true)"
+has_trigger() {
+  printf '%s\n' "$on_block" | grep -qE "^[[:space:]]+$1:" ||
+    printf '%s\n' "$on_block" | grep -qE "^on:[[:space:]]*(\[[^]]*\b$1\b|$1[[:space:]]*$)"
 }
 
 for f in "$WF" "$POLICY" "$REGISTRY" "$SUITE"; do
@@ -48,38 +99,106 @@ fi
 # workflow runs on push to main and workflow_dispatch only; a
 # pull_request trigger is a contract violation, not a requirement.
 for trigger in push workflow_dispatch; do
-  if ! grep -qE "^  ${trigger}:" "$WF"; then
+  if ! has_trigger "$trigger"; then
     err "workflow does not declare the ${trigger} trigger"
   fi
 done
 for trigger in pull_request pull_request_target merge_group; do
-  if grep -qE "^  ${trigger}:" "$WF"; then
+  if has_trigger "$trigger"; then
     err "workflow declares the ${trigger} trigger - main-only CI policy forbids PR triggers"
   fi
 done
-if ! grep -qF '"pkgs/fleet/**"' "$WF"; then
+# The push trigger must be scoped to main exactly (#23945): the
+# branch filter was never read, so branches: [dev],
+# branches-ignore: [main], and no filter at all (push to any branch)
+# all certified a workflow that no longer runs on main.
+push_block="$(printf '%s\n' "$on_block" | awk '
+  function indent(line) { match(line, /^[[:space:]]*/); return RLENGTH }
+  /^[[:space:]]+push:/ { inpush=1; push_indent=indent($0); print; next }
+  inpush && /^[[:space:]]*[A-Za-z_-]+:/ && indent($0) <= push_indent { inpush=0 }
+  inpush { print }')"
+if printf '%s\n' "$push_block" | grep -qE '^[[:space:]]+(branches|tags)-ignore:'; then
+  err "push trigger uses branches-ignore/tags-ignore - main-only CI policy requires an explicit branches: [main] filter"
+fi
+branches_line="$(printf '%s\n' "$push_block" | grep -E '^[[:space:]]+branches:' | head -1 || true)"
+if [ -z "$branches_line" ]; then
+  err "push trigger has no branches filter - it would run on pushes to any branch, not only main"
+elif ! printf '%s' "$branches_line" | grep -qE 'branches:[[:space:]]*\[[[:space:]]*"?main"?[[:space:]]*\][[:space:]]*$'; then
+  # Block-list form: branches: followed by `- main` entries only.
+  branch_entries="$(printf '%s\n' "$push_block" | awk '/^[[:space:]]+branches:[[:space:]]*$/{inb=1; next} inb && /^[[:space:]]+-/{print; next} inb{inb=0}')"
+  if [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-[[:space:]]+"?main"?[[:space:]]*$' || true)" -ne 1 ] ||
+    [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-' || true)" -ne 1 ]; then
+    err "push trigger branches filter does not name exactly main: ${branches_line#*branches:}"
+  fi
+fi
+# Path filters count only under the push trigger's own paths: list
+# (#23978): the same strings under paths-ignore: would skip exactly
+# the changes the suite exists to cover, and strings elsewhere in
+# the workflow filter nothing.
+if printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths-ignore:' >/dev/null; then
+  err "push trigger uses paths-ignore - the path filter must include fleet changes, not skip them"
+fi
+if ! printf '%s\n' "$push_block" | grep -E '^[[:space:]]+paths:' >/dev/null; then
+  err "push trigger has no paths filter"
+fi
+if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/fleet/**"' >/dev/null; then
   err "workflow path filter does not cover pkgs/fleet/** — a Fleet change could silently skip the suite"
 fi
-if ! grep -qF 'basic: fleet per-variant smoke suite' "$WF"; then
+if ! wf_line '^[[:space:]]+name:[[:space:]]*"?basic: fleet per-variant smoke suite"?[[:space:]]*$'; then
   err "job display name lost its basic-tier prefix ('basic: fleet per-variant smoke suite')"
 fi
 
 # 2. The four outputs, the suite invocation, and the summary assertion.
-if ! grep -qF '.#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static' "$WF"; then
+# Evidence is anchored to executing lines (#23978): an echo of the
+# invocation, a fifth flake output beside the pinned four, or a
+# `|| true` mask on the suite/lock/summary lines certifies a run
+# that cannot fail the job.
+if ! wf_line '^[[:space:]]*\.#fleet \.#fleet-serve \.#fleet-connect \.#fleet-connect-static\)[[:space:]]*$'; then
   err "workflow build step does not build exactly the four flake outputs (.#fleet .#fleet-serve .#fleet-connect .#fleet-connect-static)"
 fi
-if ! grep -qF 'bash pkgs/fleet/smoke.sh' "$WF"; then
+flake_outputs="$(wf_live | grep -oE '\.#[A-Za-z0-9_-]+' | sort -u | tr '\n' ' ' || true)"
+if [ "$flake_outputs" != ".#fleet .#fleet-connect .#fleet-connect-static .#fleet-serve " ]; then
+  err "workflow names flake outputs other than exactly the four fleet variants: ${flake_outputs:-none}"
+fi
+if ! wf_line '^[[:space:]]*bash pkgs/fleet/smoke\.sh([[:space:]\\]|$)'; then
   err "workflow run step does not invoke pkgs/fleet/smoke.sh"
 fi
-if ! grep -qF 'passed, 0 failed' "$WF"; then
+if ! wf_line '^[[:space:]]*grep .*passed, 0 failed'; then
   err "workflow does not assert the suite's 'passed, 0 failed' summary — a skipped suite could report green"
+fi
+if wf_line '(smoke\.sh|check-fleet-lock\.sh|passed, 0 failed).*(\|\|[[:space:]]*(true|:|exit[[:space:]]+0)|;[[:space:]]*true([[:space:]]|$))'; then
+  err "workflow masks the smoke suite, lock guard, or summary assertion with || true - a failing suite would report green"
+fi
+if wf_line '^[[:space:]]*set \+e([[:space:]]|$)'; then
+  err "workflow disables errexit (set +e) - a failing contract step would report green"
+fi
+# A disabled job or a continue-on-error contract step runs nothing
+# that can fail. The magic-nix-cache step legitimately carries
+# continue-on-error, so that check is scoped to steps carrying the
+# suite, lock guard, or summary assertion.
+if wf_line '^[[:space:]]+if:[[:space:]]*(false|\$\{\{[[:space:]]*false[[:space:]]*\}\})[[:space:]]*$'; then
+  err "workflow disables a job or step with if: false - the suite would never run"
+fi
+if wf_live | awk '
+  /^[[:space:]]*- (name|uses):/ {
+    if (step ~ /continue-on-error:[[:space:]]*true/ &&
+        step ~ /(pkgs\/fleet\/smoke\.sh|check-fleet-lock\.sh|passed, 0 failed)/) bad = 1
+    step = ""
+  }
+  { step = step $0 "\n" }
+  END {
+    if (step ~ /continue-on-error:[[:space:]]*true/ &&
+        step ~ /(pkgs\/fleet\/smoke\.sh|check-fleet-lock\.sh|passed, 0 failed)/) bad = 1
+    exit !bad
+  }'; then
+  err "a contract step carries continue-on-error: true - a failing suite would report green"
 fi
 
 # 5. The lock guard and the atlas path filter (#10363).
-if ! grep -qF 'bash .github/scripts/check-fleet-lock.sh' "$WF"; then
+if ! wf_line '^[[:space:]]*bash \.github/scripts/check-fleet-lock\.sh[[:space:]]*$'; then
   err "workflow does not run check-fleet-lock.sh — a stale fleet lock would only fail inside the nix build"
 fi
-if ! grep -qF '"pkgs/atlas-search/crates/**"' "$WF"; then
+if ! printf '%s\n' "$push_block" | grep -F -- '- "pkgs/atlas-search/crates/**"' >/dev/null; then
   err "workflow path filter does not cover pkgs/atlas-search/crates/** — an atlas dependency change could skip the lock guard"
 fi
 
@@ -88,8 +207,25 @@ python3 - "$REGISTRY" <<'PYEOF' || err "registry row fleet.smoke is not mapped t
 import json
 import sys
 
-with open(sys.argv[1]) as fh:
-    registry = json.load(fh)
+
+def no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.load, so a row saying
+    # "status":"uncovered","status":"mapped" would certify coverage
+    # the registry does not unambiguously state (#23945; same guard
+    # as check-suite-registry.sh, #23906).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in registry JSON")
+        obj[key] = value
+    return obj
+
+
+try:
+    with open(sys.argv[1]) as fh:
+        registry = json.load(fh, object_pairs_hook=no_duplicate_keys)
+except Exception:
+    sys.exit(1)
 rows = [s for s in registry["suites"] if s["id"] == "fleet.smoke"]
 if len(rows) != 1:
     sys.exit(1)
@@ -98,7 +234,9 @@ venue = row.get("venue") or {}
 if row.get("status") != "mapped" or venue.get("workflow") != ".github/workflows/fleet-smoke.yml":
     sys.exit(1)
 PYEOF
-if ! grep -qiF "fleet-smoke" "$POLICY"; then
+# The tier row itself, not a mention (#23978): "fleet-smoke was
+# removed" must not certify the policy leg.
+if ! grep -E '^\| fleet-smoke[[:space:]]*\| main push, path gated \| yes[[:space:]]*\|[[:space:]]*$' "$POLICY" >/dev/null; then
   err "ci-policy.md names no tier row for fleet-smoke"
 fi
 

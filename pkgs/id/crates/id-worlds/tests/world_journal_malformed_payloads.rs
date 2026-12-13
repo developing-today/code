@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -125,7 +125,13 @@ fn malformed_journal_payloads_are_refused_without_appending() {
 
     let payloads: [&[u8]; 5] = [b"", b"{", b"null", b"[]", br#"{"unknown":true}"#];
     for (idx, payload) in payloads.iter().enumerate() {
-        let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &alice, TENANT_A, payload.to_vec());
+        let env = carrier(
+            WORLD_JOURNAL_DOMAIN,
+            "alice",
+            &alice,
+            TENANT_A,
+            payload.to_vec(),
+        );
         let err = admission
             .admit_append(
                 &mut journal,

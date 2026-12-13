@@ -5,6 +5,8 @@ import { TenancyRegistry, type TenancyDatabase } from "./tenancy-registry.ts";
 
 const PATH = "/v1/internal/tenancy/initial-binding";
 const PREFIX = "/v1/internal/tenancy/";
+const ACCOUNT_READ_PATH = "/v1/internal/tenancy/account";
+const BINDING_READ_PATH = "/v1/internal/tenancy/binding";
 const MAX_BODY_BYTES = 4096;
 const ACCOUNT_KEYS = ["account_id", "sub", "email_contact", "created_at", "tier"];
 const BINDING_KEYS = ["binding_id", "account_id", "iroh_id", "bound_at"];
@@ -134,6 +136,25 @@ export async function handleInitialBindingRequest(req: Request, env: InitialBind
   try {
     const url = new URL(req.url);
     if (!url.pathname.startsWith(PREFIX)) return json({ error: "not_found" }, 404);
+    if (url.pathname === ACCOUNT_READ_PATH || url.pathname === BINDING_READ_PATH) {
+      if (req.method !== "GET") throw new FailClosed(405, "method_not_allowed", "registry read route requires GET");
+      if (!enabled(env)) throw new FailClosed(503, "registry_read_unconfigured", "trusted registry read token is required");
+      const match = /^Bearer (\S{1,4096})$/.exec(req.headers.get("authorization") ?? "");
+      if (!match || !(await sameToken(match[1]!, env.TENANCY_REGISTRY_WRITE_TOKEN))) {
+        throw new FailClosed(401, "registry_read_auth_required", "valid registry authorization is required");
+      }
+      const registry = new TenancyRegistry(env.TENANCY_DB);
+      if (url.pathname === ACCOUNT_READ_PATH) {
+        const sub = url.searchParams.get("sub");
+        if (sub === null) throw new FailClosed(400, "invalid_account_subject", "provider subject is required");
+        const account = await registry.accountBySubject(sub);
+        return account ? json({ result: "found", ...account }) : json({ result: "missing" });
+      }
+      const bindingId = url.searchParams.get("binding_id");
+      if (bindingId === null) throw new FailClosed(400, "invalid_binding_record", "binding id is required");
+      const binding = await registry.bindingDetails(bindingId);
+      return binding ? json({ result: "found", ...binding }) : json({ result: "missing" });
+    }
     if (url.pathname !== PATH) throw new FailClosed(404, "not_found", "no such tenancy registry route");
     if (req.method !== "POST") throw new FailClosed(405, "method_not_allowed", "initial-binding route requires POST");
     if ((req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() !== "application/json") {

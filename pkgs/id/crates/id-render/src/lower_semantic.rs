@@ -143,6 +143,13 @@ pub struct GeminiLowerOutput {
     pub input_prompts: Vec<(String, String, bool)>,
 }
 
+// UAX #9 embedding, override and isolate controls are format characters,
+// not is_control(). Strip these from authored display text without
+// removing ordinary characters in right-to-left scripts.
+pub(crate) const fn is_directional_formatting(ch: char) -> bool {
+    matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn escape_html(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -152,6 +159,7 @@ fn escape_html(raw: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
+            c if is_directional_formatting(c) => {}
             c if c.is_control() && c != '\n' && c != '\t' => {}
             c => out.push(c),
         }
@@ -204,6 +212,34 @@ fn contains_wasm_embed(node: &SemanticDocNode) -> bool {
     }
 }
 
+// Language metadata is explicit. This is a conservative shape check for
+// language tags, not a locale registry or language inference system.
+fn document_html_metadata(root: &SemanticDocNode) -> (&str, &'static str) {
+    let SemanticDocNode::Element { attrs, .. } = root else {
+        return ("en", "");
+    };
+    let valid_language = |value: &str| {
+        if value.len() > 63 {
+            return false;
+        }
+        let mut subtags = value.split('-');
+        subtags.next().is_some_and(|first| {
+            (1..=8).contains(&first.len()) && first.bytes().all(|byte| byte.is_ascii_alphabetic())
+        }) && subtags.all(|part| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
+    };
+    let language = attrs.get("lang").map(String::as_str).filter(|value| valid_language(value))
+        .unwrap_or("en");
+    let direction = match attrs.get("dir").map(String::as_str) {
+        Some("ltr") => " dir=\"ltr\"",
+        Some("rtl") => " dir=\"rtl\"",
+        Some("auto") => " dir=\"auto\"",
+        _ => "",
+    };
+    (language, direction)
+}
+
 /// Lower a [`SemanticDoc`] into native semantic HTML5 + ARIA **without WASM**
 /// and **without any terminal emulator**.
 ///
@@ -233,6 +269,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
         return body;
     }
 
+    let (language, direction) = document_html_metadata(&doc.root);
     let has_wasm = contains_wasm_embed(&doc.root);
     let embed_script = if has_wasm {
         opts.wasm_embed_script
@@ -250,13 +287,17 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
     };
 
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+        "<!doctype html>\n<html lang=\"{language}\"{direction}>\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n\
          <title>{}</title>\n\
          <style>body{{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:0;padding:1rem}}\
-         .id-split{{display:flex;gap:1rem;flex-wrap:wrap}}.id-panel,.id-card{{border:1px solid #30363d;border-radius:8px;padding:0.75rem;background:#161b22}}\
+         .id-split{{display:flex;gap:1rem;flex-wrap:wrap}}.id-split[data-direction=v]{{flex-direction:column}}.id-panel,.id-card{{border:1px solid #30363d;border-radius:8px;padding:0.75rem;background:#161b22}}\
          .id-status-bar{{border-top:1px solid #30363d;padding:0.5rem;font-family:monospace;font-size:0.85rem}}\
          a{{color:#58a6ff}}button{{background:#21262d;color:#e6edf3;border:1px solid #30363d;border-radius:6px;padding:0.35rem 0.7rem;cursor:pointer}}\
+         a:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,summary:focus-visible,[tabindex]:focus-visible{{outline:3px solid #58a6ff;outline-offset:3px}}\
+         button{{min-inline-size:24px;min-block-size:24px}}\
+         @media (forced-colors:active){{:focus-visible{{outline-color:Highlight}}button{{border-color:ButtonText}}}}\
+         @media (prefers-reduced-motion:reduce){{html{{scroll-behavior:auto}}main[data-id-surface],main[data-id-surface] *{{animation:none;transition:none;scroll-behavior:auto}}}}\
          table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #30363d;padding:0.35rem 0.5rem}}</style>\n\
          </head>\n<body>\n<main data-id-surface=\"semantic-native\">\n{}\n</main>\n{}\n</body>\n</html>\n",
         escape_html(&doc.title),
@@ -513,7 +554,13 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 let _ = write!(out, "</{tag}>");
             }
             "split" => {
-                let dir = attrs.get("direction").map(String::as_str).unwrap_or("h");
+                // The wire attribute is `dir` (`Ui.split`, `id-core` layout);
+                // `direction` is the older spelling, still read.
+                let dir = attrs
+                    .get("dir")
+                    .or_else(|| attrs.get("direction"))
+                    .map(String::as_str)
+                    .unwrap_or("h");
                 let _ = write!(
                     out,
                     "<div class=\"id-split\" data-direction=\"{}\">",
@@ -1432,6 +1479,93 @@ mod tests {
         assert!(embed_html.contains("<roc-wasm-app"));
         assert!(embed_html.contains("<noscript>"));
         assert!(embed_html.contains("Chess Board (No JS)"));
+    }
+
+    #[test]
+    fn native_html_accessibility_styles_are_full_document_only() {
+        let doc = sample_doc(false);
+        let full = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(full.contains("button:focus-visible"));
+        assert!(full.contains("outline:3px solid"));
+        assert!(full.contains("button{min-inline-size:24px;min-block-size:24px}"));
+        assert!(full.contains("@media (forced-colors:active)"));
+        assert!(full.contains("outline-color:Highlight"));
+        assert!(full.contains("@media (prefers-reduced-motion:reduce)"));
+        assert!(full.contains("animation:none;transition:none;scroll-behavior:auto"));
+        assert!(full.contains("New Topic"));
+
+        let fragment = lower_semantic_html(
+            &doc,
+            &HtmlLowerOptions {
+                full_document: false,
+                ..HtmlLowerOptions::default()
+            },
+        );
+        assert!(fragment.contains("New Topic"));
+        assert!(!fragment.contains("<style>"));
+    }
+
+    #[test]
+    fn native_html_uses_explicit_root_language_and_direction_only_for_the_full_document() {
+        let mut doc = sample_doc(false);
+        let default = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(default.contains("<html lang=\"en\">"));
+
+        if let SemanticDocNode::Element { attrs, .. } = &mut doc.root {
+            attrs.insert("lang".into(), "ar-EG".into());
+            attrs.insert("dir".into(), "rtl".into());
+        }
+        let full = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(full.contains("<html lang=\"ar-EG\" dir=\"rtl\">"));
+        let fragment = lower_semantic_html(
+            &doc,
+            &HtmlLowerOptions { full_document: false, ..HtmlLowerOptions::default() },
+        );
+        assert!(!fragment.contains("<html"));
+
+        if let SemanticDocNode::Element { attrs, .. } = &mut doc.root {
+            attrs.insert("lang".into(), "en_US".into());
+            attrs.insert("dir".into(), "right-to-left".into());
+        }
+        let fallback = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(fallback.contains("<html lang=\"en\">"));
+        assert!(!fallback.contains("en_US") && !fallback.contains("right-to-left"));
+    }
+
+    #[test]
+    fn native_html_strips_bidi_controls_from_text_and_attributes() {
+        // Every BiDi embedding/override/isolate control is removed, while
+        // the surrounding visible text is preserved verbatim.
+        for ch in [
+            '\u{202A}', '\u{202B}', '\u{202C}', '\u{202D}', '\u{202E}', '\u{2066}', '\u{2067}',
+            '\u{2068}', '\u{2069}',
+        ] {
+            assert_eq!(escape_html(&format!("a{ch}b")), "ab", "U+{:04X}", ch as u32);
+        }
+        // Ordinary directional text (Hebrew letters) is not a control and
+        // must pass through untouched.
+        assert_eq!(escape_html("שלום"), "שלום");
+
+        let doc = SemanticDoc {
+            title: "For\u{202E}um".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::from([("title".into(), "Gen\u{2066}eral".into())]),
+                text: None,
+                children: vec![SemanticDocNode::Text("Read\u{202E} Thread".into())],
+            },
+            actions: vec![],
+        };
+        let html = lower_semantic_html(&doc, &HtmlLowerOptions::default());
+        assert!(html.contains("Forum"));
+        assert!(html.contains("Read Thread"));
+        for c in html.chars() {
+            assert!(
+                !('\u{202A}'..='\u{202E}').contains(&c) && !('\u{2066}'..='\u{2069}').contains(&c),
+                "emitted HTML still contains BiDi control U+{:04X}",
+                c as u32
+            );
+        }
     }
 
     #[test]

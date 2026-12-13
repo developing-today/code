@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 const INITIAL_BINDING_PATH: &str = "/v1/internal/tenancy/initial-binding";
+const ACCOUNT_READ_PATH: &str = "/v1/internal/tenancy/account";
+const BINDING_READ_PATH: &str = "/v1/internal/tenancy/binding";
 const REBIND_PATH: &str = "/v1/internal/bindings/rebind";
 
 /// Public account fields sent after identity and ID-key proof verification.
@@ -48,6 +50,45 @@ pub struct InitialBindingResult {
     pub binding_id: String,
     /// Public key stored by the central registry.
     pub iroh_id: String,
+}
+
+/// Account state read from the authoritative tenancy registry.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CentralAccount {
+    pub account_id: String,
+    pub sub: String,
+    pub state: String,
+    pub tier: String,
+}
+
+/// Binding state read from the authoritative tenancy registry.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct CentralBinding {
+    pub binding_id: String,
+    pub binding_status: String,
+    pub account_state: String,
+    pub account_id: String,
+    pub iroh_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountReadResponse {
+    result: String,
+    account_id: Option<String>,
+    sub: Option<String>,
+    state: Option<String>,
+    tier: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BindingReadResponse {
+    result: String,
+    binding_id: Option<String>,
+    binding_status: Option<String>,
+    account_state: Option<String>,
+    account_id: Option<String>,
+    iroh_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -98,9 +139,119 @@ pub enum CentralRegistryError {
     /// The central route rejected or failed to persist the public record.
     #[error("central registry write failed: {0}")]
     WriteFailed(String),
+    /// The central registry read failed or returned invalid authoritative state.
+    #[error("central registry read failed: {0}")]
+    ReadFailed(String),
 }
 
 impl CentralRegistryClient {
+    /// Read an account by its authenticated provider subject.
+    pub fn account(&self, sub: &str) -> Result<Option<CentralAccount>, CentralRegistryError> {
+        let mut endpoint = self.endpoint(ACCOUNT_READ_PATH);
+        endpoint.query_pairs_mut().append_pair("sub", sub);
+        let response = self
+            .http
+            .get(endpoint)
+            .bearer_auth(&self.write_token)
+            .send()
+            .map_err(|_| CentralRegistryError::ReadFailed("request failed".to_owned()))?;
+        if !response.status().is_success() {
+            return Err(CentralRegistryError::ReadFailed(format!(
+                "account read returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        let body: AccountReadResponse = response
+            .json()
+            .map_err(|_| CentralRegistryError::ReadFailed("invalid response".to_owned()))?;
+        if body.result == "missing" {
+            return Ok(None);
+        }
+        let account = CentralAccount {
+            account_id: body
+                .account_id
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete account".to_owned()))?,
+            sub: body
+                .sub
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete account".to_owned()))?,
+            state: body
+                .state
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete account".to_owned()))?,
+            tier: body
+                .tier
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete account".to_owned()))?,
+        };
+        if body.result != "found"
+            || account.sub != sub
+            || account.account_id.is_empty()
+            || account.state.is_empty()
+            || account.tier.is_empty()
+        {
+            return Err(CentralRegistryError::ReadFailed(
+                "conflicting account".to_owned(),
+            ));
+        }
+        Ok(Some(account))
+    }
+
+    /// Read binding and owning-account state by immutable binding id.
+    pub fn binding(
+        &self,
+        binding_id: &str,
+    ) -> Result<Option<CentralBinding>, CentralRegistryError> {
+        let mut endpoint = self.endpoint(BINDING_READ_PATH);
+        endpoint
+            .query_pairs_mut()
+            .append_pair("binding_id", binding_id);
+        let response = self
+            .http
+            .get(endpoint)
+            .bearer_auth(&self.write_token)
+            .send()
+            .map_err(|_| CentralRegistryError::ReadFailed("request failed".to_owned()))?;
+        if !response.status().is_success() {
+            return Err(CentralRegistryError::ReadFailed(format!(
+                "binding read returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        let body: BindingReadResponse = response
+            .json()
+            .map_err(|_| CentralRegistryError::ReadFailed("invalid response".to_owned()))?;
+        if body.result == "missing" {
+            return Ok(None);
+        }
+        let binding = CentralBinding {
+            binding_id: body
+                .binding_id
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete binding".to_owned()))?,
+            binding_status: body
+                .binding_status
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete binding".to_owned()))?,
+            account_state: body
+                .account_state
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete binding".to_owned()))?,
+            account_id: body
+                .account_id
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete binding".to_owned()))?,
+            iroh_id: body
+                .iroh_id
+                .ok_or_else(|| CentralRegistryError::ReadFailed("incomplete binding".to_owned()))?,
+        };
+        if body.result != "found"
+            || binding.binding_id != binding_id
+            || binding.account_id.is_empty()
+            || !binding.iroh_id.bytes().all(|b| b.is_ascii_hexdigit())
+            || binding.iroh_id.len() != 64
+            || binding.binding_status.is_empty()
+            || binding.account_state.is_empty()
+        {
+            return Err(CentralRegistryError::ReadFailed(
+                "conflicting binding".to_owned(),
+            ));
+        }
+        Ok(Some(binding))
+    }
     /// Build a client. Remote endpoints must use HTTPS; HTTP is accepted only on loopback.
     pub fn new(
         base_url: &str,
@@ -263,7 +414,7 @@ mod tests {
                 name.eq_ignore_ascii_case("content-length")
                     .then(|| value.trim().parse::<usize>().expect("content length"))
             })
-            .expect("content length header");
+            .unwrap_or(0);
         while received.len() < body_start + content_length {
             let count = stream.read(&mut buffer).expect("read request body");
             assert_ne!(count, 0, "connection closed before body");
@@ -358,6 +509,46 @@ mod tests {
     }
 
     #[test]
+    fn central_account_and_binding_reads_are_authenticated_and_validate_identity() {
+        // Oracle: both typed reads request the authenticated central routes,
+        // decode authoritative state, and reject records for another identity.
+        let account_json = r#"{"result":"found","accountId":"acct-1","sub":"subject-1","state":"active","tier":"standard"}"#;
+        let (base, server) = start_server(account_json.to_owned());
+        let client = CentralRegistryClient::new(&base, "registry-read-secret").expect("client");
+        let account = client
+            .account("subject-1")
+            .expect("read account")
+            .expect("account row");
+        assert_eq!(account.account_id, "acct-1");
+        assert_eq!(account.state, "active");
+        let wire = server.join().expect("server");
+        assert!(wire.starts_with("GET /v1/internal/tenancy/account?sub=subject-1 HTTP/1.1"));
+        assert!(
+            wire.to_ascii_lowercase()
+                .contains("authorization: bearer registry-read-secret")
+        );
+
+        let binding_json = format!(
+            r#"{{"result":"found","bindingId":"{}","bindingStatus":"active","accountState":"active","accountId":"acct-1","irohId":"{}"}}"#,
+            "a".repeat(32),
+            "b".repeat(64)
+        );
+        let (base, server) = start_server(binding_json);
+        let client = CentralRegistryClient::new(&base, "registry-read-secret").expect("client");
+        let binding = client
+            .binding(&"a".repeat(32))
+            .expect("read binding")
+            .expect("binding row");
+        assert_eq!(binding.account_id, "acct-1");
+        assert_eq!(binding.iroh_id, "b".repeat(64));
+        let wire = server.join().expect("server");
+        assert!(wire.starts_with(&format!(
+            "GET /v1/internal/tenancy/binding?binding_id={} HTTP/1.1",
+            "a".repeat(32)
+        )));
+    }
+
+    #[test]
     fn an_invalid_client_key_proof_never_calls_the_registry() {
         // Oracle: the accepted boundary is submit_proof's signature check;
         // before a valid proof there must be no socket connection or write.
@@ -431,7 +622,9 @@ mod tests {
             ),
             Err(CeremonyError::RegistryWrite)
         );
-        assert_eq!(service.account("provider-sub-3").unwrap().binding_id, None);
+        // The central registry rejected the write, so the read accessor
+        // fails closed instead of returning the still-cached empty account.
+        assert_eq!(service.account("provider-sub-3"), None);
         let wire = server.join().expect("registry thread");
         assert!(wire.starts_with("POST /v1/internal/tenancy/initial-binding HTTP/1.1"));
     }

@@ -1926,12 +1926,12 @@ impl WorldCore {
 
     pub(super) fn restore_admin_history(
         &mut self,
-        events: Vec<WorldEvent>,
-        complete: bool,
+        mut events: Vec<WorldEvent>,
+        mut complete: bool,
         sequence: u64,
     ) -> Result<()> {
         ensure!(
-            events.len() <= self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS),
+            events.len() <= MAX_ADMIN_HISTORY_EVENTS,
             "checkpoint admin history exceeds its event bound"
         );
         ensure!(
@@ -1979,17 +1979,27 @@ impl WorldCore {
                     .is_some_and(|event| event.sequence == 1),
             "complete checkpoint admin history does not start at sequence 1"
         );
+
+        let retained_events = self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS);
+        let trim_count = events.len().saturating_sub(retained_events);
+        if trim_count > 0 {
+            events.drain(..trim_count);
+            complete = false;
+        }
         self.admin_history_ledger = AdminHistoryByteLedger::rebuild(&events);
         self.admin_history = events.into();
         self.admin_history_complete = complete;
         Ok(())
     }
 
-    /// Return the current bounded snapshot after validating join scope. Its
-    /// events are the viewer's projection: no chat without `chat` or
-    /// `history`, and no install seeds (#240).
+    /// Return the current bounded snapshot after validating join scope and
+    /// remaining committed-action budget. Reading does not spend a use, but
+    /// an exhausted capability cannot open a new snapshot. Its events are the
+    /// viewer's projection: no chat without `chat` or `history`, and no
+    /// install seeds (#240).
     pub fn snapshot(&self, token: &JoinCapability) -> Result<WorldSnapshot> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
+        self.ensure_uses_left(participant_id)?;
         Ok(self.snapshot_unchecked(self.viewer_scopes(participant_id)))
     }
 
@@ -2002,8 +2012,12 @@ impl WorldCore {
         token: &JoinCapability,
         event: &WorldEvent,
     ) -> Result<Option<WorldEvent>> {
+        Ok(project_event_for(self.projection_scopes(token)?, event))
+    }
+
+    pub(crate) fn projection_scopes(&self, token: &JoinCapability) -> Result<WorldScopes> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        Ok(project_event_for(self.viewer_scopes(participant_id), event))
+        Ok(self.viewer_scopes(participant_id))
     }
 
     pub(crate) fn viewer_scopes(&self, participant_id: u64) -> WorldScopes {

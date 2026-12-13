@@ -836,6 +836,12 @@ export function authorOptionsHtml(identities: AuthorIdentity[]): string {
     .join("");
 }
 
+/** The first-visit token entry shared by standalone and per-card comment forms. */
+function operatorTokenControlHtml(): string {
+  return `<label>Operator token <span class="muted">(needed for verified Drew/Muse posts after setup; saved only in this browser)</span></label><input type="password" name="operatorToken" autocomplete="off" placeholder="Paste operator token when issued">
+<button type="button" data-forget-operator-token>Forget saved token</button>`;
+}
+
 export function commentFormHtml(objectRef: string, opts: CommentFormOpts): string {
   const ghRefs = opts.githubRefs ?? [];
   const authorOptions = authorOptionsHtml(opts.identities);
@@ -847,8 +853,7 @@ export function commentFormHtml(objectRef: string, opts: CommentFormOpts): strin
     : "";
   return `<form class="cform" data-object="${esc(objectRef)}">
 <label>Comment as</label><select name="author" data-author-picker>${authorOptions}</select>
-<label>Operator token <span class="muted">(needed for verified Drew/Muse posts after setup; saved only in this browser)</span></label><input type="password" name="operatorToken" autocomplete="off" placeholder="Paste operator token when issued">
-<button type="button" data-forget-operator-token>Forget saved token</button>
+${operatorTokenControlHtml()}
 <label>Kind</label><div class="kinds">
 <label><input type="radio" name="kind" value="note" checked> Note — read when this is next picked up</label>
 <label><input type="radio" name="kind" value="message"> ✉ Message to Muse — the orchestrator triages it on its next pass</label>
@@ -984,10 +989,17 @@ export interface ActionFormOpts {
   disabledReason?: string;
 }
 
-/** Stable DOM id for one card, from its object ref (#1444 fragments
- *  patch sections; #1443's in-place feedback finds cards by ref). */
-export function cardDomId(objectRef: string): string {
-  return `card-${objectRef.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+/** DOM identity belongs to a semantic render occurrence, not the action
+ * object. Section + ancestor refs stay stable across sorting, while the
+ * same object in another section/path must not be stolen by a morph.
+ * Fixed-width UTF-16 encoding is injective (including punctuation and
+ * lone surrogates) and uses only selector-safe characters. Never use
+ * this ID as an action/comment objectRef. */
+export function cardDomId(objectRef: string, occurrence: readonly string[]): string {
+  return `card-${JSON.stringify([occurrence, objectRef])
+    .split("")
+    .map((unit) => unit.charCodeAt(0).toString(16).padStart(4, "0"))
+    .join("")}`;
 }
 
 /** The card's action history (#1445): every recorded action with its
@@ -1040,6 +1052,7 @@ export function cardCommentHtml(
   return `<div class="cbox"><details><summary>💬 Comments for the orchestrator${comments?.length ? ` (${comments.length})` : ""}</summary>${list}<form class="cform" data-object="${esc(objectRef)}"${ghRef ? ` data-ghref="${esc(ghRef)}"` : ""}>
 <input type="hidden" name="kind" value="message">
 <label>Comment as</label><select name="author" data-author-picker>${authorOptions}</select>
+${operatorTokenControlHtml()}
 <label>Comment</label><textarea name="body" rows="2" required placeholder="Note for the orchestrator…"></textarea>
 <div class="kinds">${ghBox}</div>
 <button type="submit">Send comment</button><div class="err"></div></form></details></div>`;

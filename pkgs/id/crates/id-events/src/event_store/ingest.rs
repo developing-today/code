@@ -171,7 +171,7 @@ impl<B: super::EventStoreStorage> EventStore<B> {
     /// - A body that is not a group operation, or no body at all, makes the event content.
     /// - A body that claims to be a group operation decodes to its action, or it is refused.
     /// - A body that is not the one the header commits to, by BLAKE3 hash and size, is refused.
-    /// - A writer-set or rescind event's verified body is retained with the store
+    /// - A writer-set, rescind, or view descriptor event's verified body is retained with the store
     ///   (`writer_set_bodies`), so the stored object can be read back and projected
     ///   (issue #6690; see the `writer_set` submodule).
     /// - A device operation carried by a `group.event` body is recorded with the store
@@ -202,12 +202,25 @@ impl<B: super::EventStoreStorage> EventStore<B> {
             Err(err) => return Ok(Ingest::Refused(Refusal::Malformed(err.to_string()))),
         };
         let kind = &event.header.extensions.kind;
-        // A writer-set or rescind body is retained with its event (issue
-        // #6690): the header commits to it by hash, and `body_action` below
-        // has already refused a body that is not the committed one, so what
-        // is retained here is the object the signer published.
-        let retain_body = body
-            .filter(|_| crate::idset::is_writer_kind(kind) || crate::idset::is_rescind_kind(kind));
+        let is_view = crate::idset::is_view_kind(kind);
+        // Decode descriptor bodies before retaining them; an absent body
+        // can still arrive later, as with other signed content.
+        if is_view && let Some(body) = body {
+            let descriptor = match crate::idset::decode_view_body(body) {
+                Ok(descriptor) => descriptor,
+                Err(error) => return Ok(Ingest::Refused(Refusal::Malformed(error.to_string()))),
+            };
+            if descriptor.owner != super::resolve::author_of(&event) {
+                return Ok(Ingest::Refused(Refusal::Malformed(
+                    "view descriptor owner does not match the signer".to_owned(),
+                )));
+            }
+        }
+        // The verified writer-object body is retained after body_action
+        // checks the header's commitment and the store accepts the event.
+        let retain_body = body.filter(|_| {
+            crate::idset::is_writer_kind(kind) || crate::idset::is_rescind_kind(kind) || is_view
+        });
         let event_id = event.id;
         let action = if is_tag_kind(kind) || is_document_kind(kind) || is_removal_kind(kind) {
             if body.is_some() {

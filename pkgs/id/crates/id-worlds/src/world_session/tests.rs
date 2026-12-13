@@ -65,6 +65,7 @@ mod tests {
         inbound: mpsc::Receiver<Inbound>,
         outbound: mpsc::Sender<String>,
         authenticated_caller_account: Option<String>,
+        authenticated_caller_jurisdiction: Option<String>,
     }
 
     impl SessionIo for ChannelIo {
@@ -77,6 +78,10 @@ mod tests {
 
         fn authenticated_caller_account(&self) -> Option<&str> {
             self.authenticated_caller_account.as_deref()
+        }
+
+        fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+            self.authenticated_caller_jurisdiction.as_deref()
         }
     }
 
@@ -108,13 +113,22 @@ mod tests {
         }
 
         fn connect_hub(hub: WorldHub, config: SessionConfig) -> Self {
-            Self::connect_hub_with_account(hub, config, None)
+            Self::connect_hub_with_context(hub, config, None, None)
         }
 
         fn connect_hub_with_account(
             hub: WorldHub,
             config: SessionConfig,
             authenticated_caller_account: Option<String>,
+        ) -> Self {
+            Self::connect_hub_with_context(hub, config, authenticated_caller_account, None)
+        }
+
+        fn connect_hub_with_context(
+            hub: WorldHub,
+            config: SessionConfig,
+            authenticated_caller_account: Option<String>,
+            authenticated_caller_jurisdiction: Option<String>,
         ) -> Self {
             let (to_server, inbound) = mpsc::channel(16);
             let (outbound, from_server) = mpsc::channel(64);
@@ -123,6 +137,7 @@ mod tests {
                     inbound,
                     outbound,
                     authenticated_caller_account,
+                    authenticated_caller_jurisdiction,
                 };
                 run_session_with(&hub, &mut io, config).await;
             });
@@ -411,6 +426,7 @@ mod tests {
                             "form": {
                                 "version": 1,
                                 "form_id": "session-form",
+                                "revision": 4,
                                 "title": "Profile",
                                 "fields": [{"kind":"text","id":"name","label":"Name","required":true,"max_length":32}],
                                 "actions": [
@@ -451,6 +467,7 @@ mod tests {
                     "kind": "form",
                     "version": 1,
                     "form_id": "session-form",
+                    "revision": 4,
                     "presentation_token": token,
                     "title": "Profile",
                     "fields": [{"kind":"text","id":"name","label":"Name","required":true,"max_length":32}],
@@ -465,7 +482,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_joined_form_result_frame_uses_session_auth_and_reaches_program() {
+    async fn lost_form_result_ack_retry_returns_one_recorded_response() {
         let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
         core.ledger.set_granted(BTreeSet::from([
             "form.present".to_owned(),
@@ -518,14 +535,55 @@ mod tests {
             "type": "form_result",
             "form_id": "session-form",
             "presentation_token": presentation_token,
+            "attempt_id": "attempt-0001",
+            "revision": 4,
             "action": "submit",
             "values": {"name": "Ada"},
         }))
         .await;
-        let ack = next_reply(&mut peer).await;
-        assert_eq!(ack["type"], "form_result_status");
-        assert_eq!(ack["ok"], true);
+        // The shell transport receives this status but the presenter loses it
+        // before it can settle the local attempt.
+        let _lost_ack = next_reply(&mut peer).await;
+        assert_eq!(results.lock().unwrap().len(), 1);
+        assert_eq!(results.lock().unwrap()[0]["attempt_id"], "attempt-0001");
+        assert_eq!(results.lock().unwrap()[0]["revision"], 4);
         assert_eq!(results.lock().unwrap()[0]["values"]["name"], "Ada");
+
+        // Simulate a lost acknowledgement: the presenter reloads and sends
+        // exactly the persisted attempt again. The host returns success from
+        // its durable receipt without delivering another form.result event.
+        peer.say(serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "attempt-0001",
+            "revision": 4,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }))
+        .await;
+        let retry = next_reply(&mut peer).await;
+        assert_eq!(retry["type"], "form_result_status");
+        assert_eq!(retry["ok"], true);
+        assert_eq!(retry["attempt_id"], "attempt-0001");
+        assert_eq!(retry["revision"], 4);
+        assert_eq!(results.lock().unwrap().len(), 1);
+
+        peer.say(serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "attempt-0001",
+            "revision": 5,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }))
+        .await;
+        let conflict = next_reply(&mut peer).await;
+        assert_eq!(conflict["type"], "form_result_status");
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["reason"], "attempt_id_conflict");
+        assert_eq!(results.lock().unwrap().len(), 1);
         peer.close().await;
     }
 
@@ -2478,6 +2536,22 @@ mod tests {
 
     proptest! {
         #[test]
+        fn partition_admission_requires_an_exact_authenticated_jurisdiction(
+            partition in "[a-z]{1,12}",
+            caller in proptest::option::of("[a-z]{1,12}"),
+        ) {
+            let admitted = crate::world_hub::caller_partition_matches(
+                Some(&partition),
+                caller.as_deref(),
+            );
+            prop_assert_eq!(admitted, caller.as_deref() == Some(partition.as_str()));
+            prop_assert!(crate::world_hub::caller_partition_matches(
+                None,
+                caller.as_deref(),
+            ));
+        }
+
+        #[test]
         fn duplicate_json_keys_are_rejected_at_any_nesting_depth(
             key in "[a-zA-Z_][a-zA-Z0-9_]{0,15}",
             depth in 0usize..8,
@@ -2742,6 +2816,199 @@ mod tests {
         )
         .await;
         assert_eq!(peer.next().await.unwrap()["message"], "delegation denied");
+    }
+
+    #[tokio::test]
+    async fn selected_records_returns_only_requested_values_and_statuses() {
+        // Oracle: explicit IDs receive one request-scoped status; only granted
+        // requested IDs carry values, while missing, denied and over-budget
+        // outcomes disclose neither values nor unrequested records.
+        let svc = service_with_records(None);
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "selected_records",
+            "requestId": 1,
+            "capability": token.expose(),
+            "ids": ["key-0000", "key-0001", "not-present"],
+            "maxObjects": 1,
+            "maxBytes": 4096
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["type"], "selected_records");
+        assert_eq!(
+            reply["selection"][0],
+            serde_json::json!({"id":"key-0000","status":"granted"})
+        );
+        assert_eq!(
+            reply["selection"][1],
+            serde_json::json!({"id":"key-0001","status":"over_budget"})
+        );
+        assert_eq!(
+            reply["selection"][2],
+            serde_json::json!({"id":"not-present","status":"missing"})
+        );
+        assert_eq!(
+            reply["records"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec!["key-0000"]
+        );
+        let serialized = reply.to_string();
+        assert!(!serialized.contains("key-0002"));
+
+        let mut denied = Peer::connect(service_with_records(None), SessionConfig::default());
+        denied
+            .say(serde_json::json!({
+                "type": "selected_records",
+                "requestId": 1,
+                "capability": "not-a-capability",
+                "ids": ["key-0000"],
+                "maxObjects": 1,
+                "maxBytes": 4096
+            }))
+            .await;
+        let reply = denied.next().await.unwrap();
+        assert_eq!(
+            reply,
+            serde_json::json!({
+                "type": "selected_records", "requestId": 1,
+                "selection": [{"id": "key-0000", "status": "denied"}], "records": {}
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn selected_records_bounds_the_whole_serialized_response() {
+        // Oracle: the largest permitted selection, record values and escaped
+        // record keys still fit the whole serialized response cap. Values
+        // retain the world's existing independent 8 KiB per-record limit.
+        fn selected_id(n: usize) -> String {
+            format!("{}{n:06}", "\"".repeat(250))
+        }
+        struct MaximumSelection;
+        impl crate::world::WorldProgram for MaximumSelection {
+            fn records(&mut self) -> anyhow::Result<Option<String>> {
+                let records: crate::world::Records = (0..64)
+                    .map(|n| {
+                        (
+                            selected_id(n),
+                            serde_json::json!("x".repeat(crate::world::MAX_RECORD_VALUE_BYTES - 2)),
+                        )
+                    })
+                    .collect();
+                Ok(Some(serde_json::to_string(&records)?))
+            }
+        }
+        let svc = WorldService::new(
+            WorldHandle::spawn_with_program(
+                WorldCore::new("lobby", WorldLimits::default()).unwrap(),
+                Box::new(MaximumSelection),
+            ),
+            None,
+        );
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let ids: Vec<_> = (0..64).map(selected_id).collect();
+        let mut peer = Peer::connect(svc, SessionConfig::default());
+        peer.say(serde_json::json!({
+            "type": "selected_records", "requestId": 1, "capability": token.expose(),
+            "ids": ids, "maxObjects": 64, "maxBytes": MAX_RECORDS_PAGE_BYTES
+        }))
+        .await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["selection"].as_array().unwrap().len(), 64);
+        assert!(
+            reply["selection"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["status"] == "granted")
+        );
+        assert_eq!(reply["records"].as_object().unwrap().len(), 64);
+        assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RECORDS_PAGE_BYTES);
+    }
+
+    #[tokio::test]
+    async fn selected_records_rejects_invalid_bounds_and_counts_encoded_value_bytes() {
+        // Oracle: request bounds are strict, byte budgets count JSON VALUES
+        // (not keys), and joining makes the session token authoritative.
+        let svc = service_with_records(None);
+        let (_, token) = svc
+            .world()
+            .issue("ann".to_owned(), WorldScopes::GUEST)
+            .await
+            .unwrap();
+        let request = serde_json::json!({
+            "type": "selected_records", "requestId": 8, "capability": token.expose(),
+            "ids": ["key-0000"], "maxObjects": 1, "maxBytes": 1026
+        });
+        for patch in [
+            serde_json::json!({"ids": []}),
+            serde_json::json!({"ids": ["key-0000", "key-0000"]}),
+            serde_json::json!({"ids": [""]}),
+            serde_json::json!({"ids": ["é".repeat(129)]}),
+            serde_json::json!({"ids": (0..65).map(|n| format!("id-{n}")).collect::<Vec<_>>()}),
+            serde_json::json!({"maxObjects": 65}),
+            serde_json::json!({"maxBytes": MAX_RECORDS_PAGE_BYTES + 1}),
+            serde_json::json!({"requestId": 9_007_199_254_740_992_u64}),
+        ] {
+            let mut peer = Peer::connect(svc.clone(), SessionConfig::default());
+            let mut invalid = request.clone();
+            invalid
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            peer.say(invalid).await;
+            assert_eq!(peer.next().await.unwrap()["type"], "error");
+        }
+        let mut peer = Peer::connect(svc.clone(), SessionConfig::default());
+        peer.say(request.clone()).await;
+        let reply = peer.next().await.unwrap();
+        assert_eq!(reply["requestId"], 8);
+        let value_bytes = serde_json::to_vec(&reply["records"]["key-0000"])
+            .unwrap()
+            .len();
+        assert_eq!(value_bytes, 1026);
+        assert_eq!(reply["selection"][0]["status"], "granted");
+        for patch in [
+            serde_json::json!({"maxBytes": 1025}),
+            serde_json::json!({"maxObjects": 0}),
+        ] {
+            let mut bounded = request.clone();
+            bounded
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            peer.say(bounded).await;
+            let reply = peer.next().await.unwrap();
+            assert_eq!(reply["selection"][0]["status"], "over_budget");
+            assert_eq!(reply["records"], serde_json::json!({}));
+            assert!(serde_json::to_vec(&reply).unwrap().len() <= MAX_RECORDS_PAGE_BYTES);
+        }
+        let mut joined = Peer::connect(svc, SessionConfig::default());
+        joined
+            .say(serde_json::json!({"type": "join", "capability": token.expose()}))
+            .await;
+        assert_eq!(joined.next().await.unwrap()["type"], "snapshot");
+        let mut request = request;
+        request["capability"] = serde_json::json!("invalid-frame-capability");
+        joined.say(request).await;
+        assert_eq!(
+            joined.next().await.unwrap()["selection"][0]["status"],
+            "granted"
+        );
     }
 
     #[tokio::test]
@@ -3035,6 +3302,73 @@ mod tests {
             WorldHub::new(dyn_opener, Some("admin".to_owned()), "lobby", limits),
             opener,
         )
+    }
+
+    #[tokio::test]
+    async fn partitioned_session_refuses_missing_or_foreign_caller_jurisdiction_uniformly() {
+        use crate::world_hub::{OpenFuture, WorldOpener};
+
+        struct PartitionedOpener(Arc<crate::world_hub::testing::MemoryOpener>);
+
+        impl WorldOpener for PartitionedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                self.0.open(name, create)
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.0.exists(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.0.list()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                Some("us")
+            }
+
+            fn durable(&self) -> bool {
+                self.0.durable()
+            }
+        }
+
+        let opener = Arc::new(PartitionedOpener(
+            crate::world_hub::testing::MemoryOpener::new(false),
+        ));
+        let hub = WorldHub::new(
+            opener,
+            Some("admin".to_owned()),
+            "lobby",
+            crate::world_hub::HubLimits::default(),
+        );
+        assert_eq!(hub.partition(), Some("us"));
+
+        async fn first_error(hub: &WorldHub, jurisdiction: Option<&str>) -> String {
+            let mut peer = Peer::connect_hub_with_context(
+                hub.clone(),
+                SessionConfig::default(),
+                None,
+                jurisdiction.map(str::to_owned),
+            );
+            peer.say(serde_json::json!({
+                "type": "join",
+                "world": "not-present",
+                "capability": "invalid",
+            }))
+            .await;
+            let response = peer.next().await.unwrap();
+            peer.close().await;
+            response["message"].as_str().unwrap().to_owned()
+        }
+
+        let anonymous = first_error(&hub, None).await;
+        let foreign = first_error(&hub, Some("eu")).await;
+        let unknown_world = first_error(&hub, Some("us")).await;
+
+        assert_eq!(anonymous, "unknown world");
+        assert_eq!(foreign, unknown_world);
+        assert_eq!(foreign, "unknown world");
+        assert_eq!(hub.open_count(), 0);
     }
 
     /// Invite `name` into `world` (creating it) and return the capability.
@@ -4899,6 +5233,125 @@ mod tests {
             crate::world::journal_version_required_by(entry),
             crate::world::JOURNAL_VERSION_PROGRAM_BUNDLE
         );
+    }
+
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn bundle_install_persists_bound_capability_audit_in_the_install_event() {
+        use crate::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use crate::world::{JournalEntry, ModuleProvenance};
+        use iroh_blobs::store::mem::MemStore;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let author = SigningKey::from_bytes(&[43; 32]);
+        let bundle = export_with_capability_release(
+            wasm,
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &author,
+        )
+        .unwrap();
+        let used = id_caps::used_caps::UsedCaps::new(
+            BTreeSet::from(["chat.say".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let journal = CapturingJournal::default();
+        let world = WorldHandle::spawn_durable(
+            WorldCore::new("capability-audit", WorldLimits::default()).unwrap(),
+            Box::new(NoProgram),
+            Some(Box::new(journal.clone())),
+        );
+        let service = WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        let undeclared = id_caps::used_caps::UsedCaps::new(
+            BTreeSet::from(["records.read".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            service
+                .install_bundle_with_capability_scan(
+                    Some("admin"),
+                    &bundle.to_bytes(),
+                    5,
+                    &undeclared,
+                    [3; 32],
+                )
+                .await,
+            Err(crate::program_bundle::BundleInstallError::Bundle(error))
+                if error.check() == "manifest"
+        ));
+        assert!(
+            journal.entries().is_empty(),
+            "a rejected scan installs nothing"
+        );
+
+        service
+            .install_bundle_with_capability_scan(
+                Some("admin"),
+                &bundle.to_bytes(),
+                5,
+                &used,
+                [3; 32],
+            )
+            .await
+            .unwrap();
+
+        let provenance = journal
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                JournalEntry::Committed { event } => match &event.kind {
+                    WorldEventKind::ProgramInstalled {
+                        provenance: Some(ModuleProvenance::Bundle(provenance)),
+                        ..
+                    } => Some(provenance.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("the install event persists the bound capability audit");
+        let audit = provenance.capability_audit.as_ref().unwrap();
+        assert_eq!(
+            audit["release_blake3"],
+            blake3::hash(bundle.record().manifest.as_bytes())
+                .to_hex()
+                .to_string(),
+        );
+        assert_eq!(
+            audit["program_blake3"],
+            blake3::hash(bundle.payload()).to_hex().to_string(),
+        );
+        assert_eq!(
+            audit["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"certified","caps":["chat.say"]}),
+        );
+        let restored: ModuleProvenance = serde_json::from_value(
+            serde_json::to_value(ModuleProvenance::Bundle(provenance.clone())).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(restored, ModuleProvenance::Bundle(provenance));
     }
 
     /// #8546: a counter release line for the update tests. Version 2's

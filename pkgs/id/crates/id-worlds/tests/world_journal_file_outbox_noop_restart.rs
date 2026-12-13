@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,7 +92,9 @@ impl Reauthorizer for AllowReauth {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -106,7 +108,13 @@ fn world_journal_file_outbox_clean_delivery_stays_noop_after_restart() {
     let ldir = tmp.path().join("ledger");
     let odir = tmp.path().join("outbox");
     let cnt = Arc::new(AtomicUsize::new(0));
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(12)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(12)).unwrap(),
+    );
 
     {
         let (mut journal, _) = FileJournal::open(&jpath, "world-fonr").unwrap();
@@ -118,7 +126,9 @@ fn world_journal_file_outbox_clean_delivery_stays_noop_after_restart() {
         );
         p.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), cnt.clone())));
         let adm = WorldJournalAdmission::new(p);
-        let _ = adm.admit_append(&mut journal, op("wj-fonr-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+        let _ = adm
+            .admit_append(&mut journal, op("wj-fonr-1"), &env, &ctx("alice", TENANT_A))
+            .unwrap();
         assert_eq!(cnt.load(Ordering::SeqCst), 1);
     }
 

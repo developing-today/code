@@ -42,7 +42,7 @@
 //! event: the connection closes with an application code, and the peer's next read fails.
 
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -164,12 +164,34 @@ impl Tally {
 /// The events one side has committed, shared between the two sides of a loopback session so
 /// a cut can wait for a commit instead of guessing from a record count. Test plumbing only:
 /// production sessions ([`sync_over`]) never create one.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct CommitSignal {
     count: Arc<AtomicUsize>,
+    pause_after: Option<usize>,
+    cut_complete: Arc<AtomicBool>,
+    cut_notified: Arc<tokio::sync::Notify>,
+}
+
+impl Default for CommitSignal {
+    fn default() -> Self {
+        Self {
+            count: Arc::new(AtomicUsize::new(0)),
+            pause_after: None,
+            cut_complete: Arc::new(AtomicBool::new(false)),
+            cut_notified: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
 }
 
 impl CommitSignal {
+    /// Test signal that pauses the receiver after the first matching committed batch until the sender cuts.
+    fn pause_after(committed: usize) -> Self {
+        Self {
+            pause_after: Some(committed),
+            ..Self::default()
+        }
+    }
+
     /// Records that `events` more events were committed, in one batch.
     fn note(&self, events: usize) {
         self.count.fetch_add(events, Ordering::SeqCst);
@@ -178,6 +200,25 @@ impl CommitSignal {
     /// How many events have been committed so far.
     fn committed(&self) -> usize {
         self.count.load(Ordering::SeqCst)
+    }
+
+    /// Hold a test receiver at its first qualifying page until the concurrent sender cuts the connection.
+    async fn wait_for_cut(&self) -> Result<()> {
+        if !self
+            .pause_after
+            .is_some_and(|count| self.committed() >= count)
+        {
+            return Ok(());
+        }
+        if !self.cut_complete.load(Ordering::SeqCst) {
+            self.cut_notified.notified().await;
+        }
+        bail!("test cut after committed batch");
+    }
+
+    fn complete_cut(&self) {
+        self.cut_complete.store(true, Ordering::SeqCst);
+        self.cut_notified.notify_one();
     }
 }
 
@@ -270,6 +311,60 @@ pub async fn sync_over_shared(
     deadline: Duration,
     gate: &PullGate,
 ) -> Result<Outcome> {
+    sync_over_shared_inner(
+        store,
+        conn,
+        initiator,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::Never,
+        None,
+    )
+    .await
+}
+
+/// Test support for interrupting the acceptor after it commits a received event,
+/// but before it sends its first offered event or the completion frame.
+pub(crate) async fn sync_over_shared_with_commit_cut(
+    store: &mut Shared,
+    conn: &Connection,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+) -> Result<Outcome> {
+    let signal = CommitSignal::pause_after(1);
+    sync_over_shared_inner(
+        store,
+        conn,
+        false,
+        params,
+        now_ms,
+        deadline,
+        gate,
+        Cut::AfterRecordsWhenCommitted {
+            records: 0,
+            signal: signal.clone(),
+            committed: 1,
+        },
+        Some(signal),
+    )
+    .await
+}
+
+async fn sync_over_shared_inner(
+    store: &mut Shared,
+    conn: &Connection,
+    initiator: bool,
+    params: Params,
+    now_ms: u64,
+    deadline: Duration,
+    gate: &PullGate,
+    cut: Cut,
+    commits: Option<CommitSignal>,
+) -> Result<Outcome> {
     match tokio::time::timeout(
         deadline,
         run(
@@ -278,9 +373,9 @@ pub async fn sync_over_shared(
             initiator,
             params,
             now_ms,
-            Cut::Never,
+            cut,
             gate,
-            None,
+            commits,
             BATCH_BYTES,
         ),
     )
@@ -839,6 +934,9 @@ async fn run_session<S: RangeStore>(
                     if let Some(conn) = conn {
                         conn.close(1u32.into(), b"cut");
                     }
+                    if let Some((signal, _)) = wait {
+                        signal.complete_cut();
+                    }
                     bail!("cut before event {}", sent + 1);
                 }
             }
@@ -936,21 +1034,21 @@ async fn receive_data<S: RangeStore>(
         // always takes the event, so one larger than the bound forms a batch of
         // its own rather than being refused.
         if !pending.is_empty() && pending_bytes + record_len > batch_bytes {
-            flush(store, &mut pending, now_ms, &mut tally, commits)?;
+            flush(store, &mut pending, now_ms, &mut tally, commits).await?;
             pending_bytes = 0;
         }
         pending.push((event, body));
         pending_bytes += record_len;
         if pending.len() == BATCH_EVENTS {
-            flush(store, &mut pending, now_ms, &mut tally, commits)?;
+            flush(store, &mut pending, now_ms, &mut tally, commits).await?;
             pending_bytes = 0;
         }
     }
-    flush(store, &mut pending, now_ms, &mut tally, commits)?;
+    flush(store, &mut pending, now_ms, &mut tally, commits).await?;
     Ok((count, tally))
 }
 
-fn flush<S: RangeStore>(
+async fn flush<S: RangeStore>(
     store: &Mutex<&mut S>,
     pending: &mut Vec<(Event, Option<Vec<u8>>)>,
     now_ms: u64,
@@ -962,12 +1060,16 @@ fn flush<S: RangeStore>(
     }
     let events = std::mem::take(pending);
     let committed = events.len();
-    let mut guard = lock(store)?;
-    apply_batch(&mut **guard, events, now_ms, tally)?;
+    {
+        let mut guard = lock(store)?;
+        apply_batch(&mut **guard, events, now_ms, tally)?;
+    }
     // Only a batch that committed is reported: an error above ends the batch, and
-    // nothing in it commits.
+    // nothing in it commits. The test-only signal can hold this receiver here so the
+    // concurrent sender closes the session before another batch is read.
     if let Some(signal) = commits {
         signal.note(committed);
+        signal.wait_for_cut().await?;
     }
     Ok(())
 }

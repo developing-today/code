@@ -767,3 +767,26 @@ consumer, a resume from before the history, or a policy-epoch bump gets a
 come from `query::run` under the caller's read policy, so a subscription
 never sees more than a one-shot query. This slice re-evaluates and diffs
 on each update; shared incremental views and transport remain open.
+
+## 2026-12-10T14-30-00Z Implementation: query feeds for GraphSub (#21460)
+
+`graph::live_sub` (#21693) already held the shared GraphSub v1 core: views
+per visibility key, chained delta batches, credits, resume and gap resets.
+It took raw `Change`s and knew nothing about queries, and
+`graph::subscription` (the slice above) duplicated it with its own
+per-subscriber stream. The new `graph::live_query` connects the two halves
+instead of adding a third. A `QueryFeed` holds one conjunctive query under
+a caller scope. It evaluates the query with `query::run` under the read
+policy, diffs the result against the last one, and commits per-match
+`Assert`/`Withdraw` changes to the `LiveSubHost` view keyed by
+BLAKE3(scope ‖ query digest). Row keys are the projected terms as
+length-prefixed canonical CBOR, so the value stays empty. A single-pattern
+match is supported by its record digest and index, and a join match by one
+hashed support over every matched pair. When `authority_generation`
+changes, the feed commits first and then bumps the view's policy epoch, so
+every subscriber is gap-reset before it can read the batch that crossed
+the policy change. The same change fixes `Subscription::resume`, which
+accepted the chain base as a resume point after the oldest retained batch
+had been pruned and so skipped it. New consumers should build on
+`live_sub` + `live_query`. Retiring `graph::subscription`, incremental
+evaluation and the store commit hook remain open.

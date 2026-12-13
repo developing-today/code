@@ -18,7 +18,23 @@
 # Usage: check-fleet-rust-tests.sh [ROOT]   (default: repo root)
 set -euo pipefail
 
-ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && { [ -z "$1" ] || [ ! -d "$1" ]; }; }; then
+  echo "usage: check-fleet-rust-tests.sh [ROOT]" >&2
+  exit 2
+fi
+# Resolve symlinks before anchoring (#24089): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+if [ "$#" -eq 1 ]; then
+  ROOT="$1"
+else
+  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+  if [ -z "$script_path" ] || [ ! -f "$script_path" ]; then
+    echo "check-fleet-rust-tests: usage error: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
+    exit 2
+  fi
+  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
+fi
 WF="$ROOT/.github/workflows/fleet-rust-tests.yml"
 POLICY="$ROOT/.github/ci-policy.md"
 REGISTRY="$ROOT/.github/test-suite-registry.json"
@@ -60,19 +76,30 @@ done
 if ! grep -qE '^    - cron: "[^"]+"' "$WF"; then
   err "workflow schedule declares no cron line — the nightly run would never fire"
 fi
-if ! grep -qF 'basic: fleet Rust workspace tests' "$WF"; then
+# Anchored to the job name line: a comment or echo carrying the
+# basic-tier string must not certify the tier (#23870).
+if ! grep -qE '^[[:space:]]*name: "?basic: fleet Rust workspace tests"?[[:space:]]*$' "$WF"; then
   err "job display name lost its basic-tier prefix ('basic: fleet Rust workspace tests')"
 fi
 
 # 2. The locked workspace test command, with the pinned toolchain.
+channel_count="$(grep -cE '^channel = "[^"]*"' "$TOOLCHAIN" || true)"
 channel="$(sed -n 's/^channel = "\([^"]*\)".*/\1/p' "$TOOLCHAIN" | head -1)"
-if [ -z "$channel" ]; then
+if [ "$channel_count" -gt 1 ]; then
+  # Duplicate pins contradict each other; picking the first silently
+  # certifies a toolchain the file does not unambiguously name (#23767).
+  err "rust-toolchain.toml declares $channel_count channel lines; exactly one pin is allowed"
+  channel=""
+elif [ -z "$channel" ]; then
   err "could not read the toolchain channel from pkgs/fleet/rust-toolchain.toml"
 else
-  if ! grep -qF "rustup toolchain install ${channel}" "$WF"; then
+  channel_re="${channel//./\\.}"
+  # Anchored to actual run: step lines (#23870): the command surviving
+  # only in a shell comment (run: echo hi # cargo ...) runs no tests.
+  if ! grep -qE "^[[:space:]]*run: rustup toolchain install ${channel_re}([[:space:]]|$)" "$WF"; then
     err "workflow does not install the pinned toolchain (${channel}) from rust-toolchain.toml"
   fi
-  if ! grep -qF "cargo +${channel} test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked" "$WF"; then
+  if ! grep -qE "^[[:space:]]*run: cargo \\+${channel_re} test --manifest-path pkgs/fleet/Cargo\\.toml --workspace --all-targets --locked[[:space:]]*$" "$WF"; then
     err "workflow test step is not the locked workspace command (cargo +${channel} test --manifest-path pkgs/fleet/Cargo.toml --workspace --all-targets --locked)"
   fi
 fi
@@ -82,17 +109,50 @@ python3 - "$REGISTRY" <<'PYEOF' || err "registry row fleet.rust is not mapped to
 import json
 import sys
 
-with open(sys.argv[1]) as fh:
-    registry = json.load(fh)
-rows = [s for s in registry["suites"] if s["id"] == "fleet.rust"]
+# Misshapen registry = named failure, never a traceback (#23767).
+def no_duplicate_keys(pairs):
+    # Duplicate keys last-win in plain json.load, so a row saying
+    # "status":"unmapped","status":"mapped" would certify a mapping
+    # the file does not unambiguously name (#23870; same class as the
+    # duplicate toolchain channel in #23767).
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError(f"duplicate key {key!r} in registry JSON")
+        obj[key] = value
+    return obj
+
+
+try:
+    with open(sys.argv[1]) as fh:
+        registry = json.load(fh, object_pairs_hook=no_duplicate_keys)
+except Exception as exc:
+    print(f"registry is not readable JSON: {exc}", file=sys.stderr)
+    sys.exit(1)
+if not isinstance(registry, dict) or not isinstance(registry.get("suites"), list):
+    print("registry suites must be a list", file=sys.stderr)
+    sys.exit(1)
+rows = []
+for suite in registry["suites"]:
+    if not isinstance(suite, dict):
+        print("registry suite rows must be objects", file=sys.stderr)
+        sys.exit(1)
+    if suite.get("id") == "fleet.rust":
+        rows.append(suite)
 if len(rows) != 1:
     sys.exit(1)
 row = rows[0]
-venue = row.get("venue") or {}
+venue = row.get("venue")
+if venue is not None and not isinstance(venue, dict):
+    print("registry fleet.rust venue must be an object or null", file=sys.stderr)
+    sys.exit(1)
+venue = venue or {}
 if row.get("status") != "mapped" or venue.get("workflow") != ".github/workflows/fleet-rust-tests.yml":
     sys.exit(1)
 PYEOF
-if ! grep -qiF "fleet-rust-tests" "$POLICY"; then
+# Anchored to the tier table row (#23870): a comment or prose mention
+# must not certify a deleted row.
+if ! grep -qE '^\|[[:space:]]*fleet-rust-tests[[:space:]]*\|' "$POLICY"; then
   err "ci-policy.md names no tier row for fleet-rust-tests"
 fi
 
