@@ -80,8 +80,8 @@ const APP_CATALOG = [
   { id: "spades", name: "Spades", category: "games", wasm: "./apps/spades-web.wasm", subtitle: "Partnership Spades where each seat sees only its own hand, with bids, nil, bags and a committed shuffle.", controls: "Pick a seat, bid 1 to 13 or nil, play a card on your turn.", caps: ["layout.self"] },
 
   // Social (6)
-  { id: "irc", name: "IRC Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type IRC slash commands or click actions.", caps: ["layout.self", "chat.say", "chat.history"] },
-  { id: "phpbb", name: "phpBB Forums", category: "social", wasm: "./apps/phpbb-web.wasm", subtitle: "Threaded boards, replies, quotes, and moderation audit log.", controls: "Navigate boards and topics via semantic links.", caps: ["layout.self"] },
+  { id: "irc", name: "Chat", category: "social", wasm: "./apps/irc-web.wasm", subtitle: "Channel chat with /join, /say, /reply, /quote, /hist.", controls: "Type a slash command or choose an action.", caps: ["layout.self", "chat.say", "chat.history"] },
+  { id: "phpbb", name: "Forums", category: "social", wasm: "./apps/phpbb-web.wasm", subtitle: "Threaded boards, replies, quotes, and moderation audit log.", controls: "Navigate boards and topics via semantic links.", caps: ["layout.self"] },
   { id: "twitter", name: "Microblog / ATProto", category: "social", wasm: "./apps/twitter-web.wasm", subtitle: "Deterministic timeline, petnames, hashtags, and CAR verification.", controls: "Compose posts or filter hashtags.", caps: ["layout.self"] },
   { id: "instagram", name: "Photo & Media Feed", category: "social", wasm: "./apps/instagram-web.wasm", subtitle: "Content-addressed albums and captions.", controls: "Browse albums or add captions.", caps: ["layout.self"] },
   { id: "sticky-didit", name: "Sticky Notes & Did-It", category: "social", wasm: "./apps/sticky-didit-web.wasm", subtitle: "Revision heads and WriterSet trust evaluation.", controls: "Create notes, supersede heads, evaluate expectations.", caps: ["layout.self"] },
@@ -89,7 +89,7 @@ const APP_CATALOG = [
 
   // Knowledge (6)
   { id: "notion", name: "Notion Workspace", category: "knowledge", wasm: "./apps/notion-web.wasm", subtitle: "Pages, databases, filters, rollups, and read-authority rules.", controls: "Browse pages and query tables.", caps: ["layout.self"] },
-  { id: "obsidian", name: "Obsidian Vault", category: "knowledge", wasm: "./apps/obsidian-web.wasm", subtitle: "Wikilinks, verbatim YAML frontmatter, and ACL-safe backlinks.", controls: "Edit notes and inspect wikilink backlinks.", caps: ["layout.self"] },
+  { id: "obsidian", name: "Vault", category: "knowledge", wasm: "./apps/obsidian-web.wasm", subtitle: "Wikilinks, verbatim YAML frontmatter, and ACL-safe backlinks.", controls: "Edit notes and inspect wikilink backlinks.", caps: ["layout.self"] },
   { id: "jira", name: "Jira Tracker", category: "knowledge", wasm: "./apps/jira-web.wasm", subtitle: "Kanban workflow transitions and hard-blocks DAG.", controls: "Create issues, transition statuses, and add links.", caps: ["layout.self"] },
   { id: "core-graph", name: "Core Graph", category: "knowledge", wasm: "./apps/core-graph-web.wasm", subtitle: "id:// URIs with live vs snapshot transclusion.", controls: "Inspect transcluded objects and delegated grants.", caps: ["layout.self"] },
   { id: "mind-map", name: "Mind Map", category: "knowledge", wasm: "./apps/mind-map-web.wasm", subtitle: "Stable-ID tree nodes with cross-links and reparenting.", controls: "Add cross-links, reparent, or rename nodes.", caps: ["layout.self"] },
