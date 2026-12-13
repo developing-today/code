@@ -83,6 +83,29 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
         Self { backend, store }
     }
 
+    fn record_from_request(request: &ConversionRequest) -> Result<IntentRecord> {
+        let legs = Self::build_legs(request)?;
+        let amount_out = request.quote.amount_out(request.amount_in).context(
+            "rate quote is malformed (zero denominator) or its multiplication overflows",
+        )?;
+        Ok(IntentRecord {
+            conversion_id: request.conversion_id,
+            legs,
+            user_source: request.user_source,
+            lp_source: request.lp_source,
+            fee_account: request.fee_account,
+            lp_dest: request.lp_dest,
+            user_dest: request.user_dest,
+            source_ledger: request.source_ledger,
+            dest_ledger: request.dest_ledger,
+            amount_in: request.amount_in,
+            amount_out,
+            fee_amount: request.fee_amount,
+            authorisation_id: request.quote.authorisation_id.clone(),
+            state: IntentState::Recorded,
+        })
+    }
+
     /// Build the legs for a request. Every leg but the last is
     /// `linked`; the batch is submitted as one chain.
     pub fn build_legs(request: &ConversionRequest) -> Result<Vec<Transfer>> {
@@ -259,36 +282,16 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
     /// even though its persisted intent is already `Posted`. A
     /// genuinely new conversion still runs the full preflight below.
     pub fn prepare(&mut self, request: &ConversionRequest) -> Result<IntentRecord> {
-        let legs = Self::build_legs(request)?;
-        let amount_out = request.quote.amount_out(request.amount_in).context(
-            "rate quote is malformed (zero denominator) or its multiplication overflows",
-        )?;
-        let record = IntentRecord {
-            conversion_id: request.conversion_id,
-            legs,
-            user_source: request.user_source,
-            lp_source: request.lp_source,
-            fee_account: request.fee_account,
-            lp_dest: request.lp_dest,
-            user_dest: request.user_dest,
-            source_ledger: request.source_ledger,
-            dest_ledger: request.dest_ledger,
-            amount_in: request.amount_in,
-            amount_out,
-            fee_amount: request.fee_amount,
-            authorisation_id: request.quote.authorisation_id.clone(),
-            state: IntentState::Recorded,
-        };
-        // A conversion ID is the identity of ONE conversion: never
-        // replace its persisted intent. An identical retry reuses the
-        // original record (with its state); a conflicting request is
-        // rejected, so a retry can never erase the recovery record of
-        // an earlier, possibly-posted submission.
+        // A conversion ID is the identity of ONE conversion: never replace
+        // its persisted intent. Resolve a prior intent before funding
+        // preflight so an exact retry still works after the source balance
+        // was spent by its original posting.
         if let Some(existing) = self
             .store
-            .get(record.conversion_id)
+            .get(request.conversion_id)
             .context("intent lookup before persist failed")?
         {
+            let record = Self::record_from_request(request)?;
             let mut comparable = existing.clone();
             comparable.state = record.state;
             if comparable == record {
@@ -299,7 +302,12 @@ impl<B: LedgerBackend, S: IntentStore> ConversionExecutor<B, S> {
                 record.conversion_id
             );
         }
+
+        // For a new conversion validate the exact ID count before building
+        // positional legs. Otherwise build_legs can mask the clearer
+        // preflight expected/got diagnostic with a generic missing-leg error.
         self.preflight(request)?;
+        let record = Self::record_from_request(request)?;
         self.store
             .put(&record)
             .context("write-ahead intent persist failed")?;
