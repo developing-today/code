@@ -1,3 +1,4 @@
+import { snapshot } from "../history-snapshot.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -129,4 +130,45 @@ test("archive reads page both directions, skip sparse windows and never write to
     await request("feed=recent",503);
     assert.deepEqual(calls,[]);
   }
+});
+
+test("offline snapshots reproduce public windows with neither blobs nor unrelated objects",async t=>{
+  const primary=new DatabaseSync(":memory:"), archive=new DatabaseSync(":memory:");
+  t.after(()=>{primary.close();archive.close();});
+  const binding=db=>({
+    prepare:sql=>({sql,first:()=>db.prepare(sql).get(),bind:(...params)=>({
+      all:()=>({results:db.prepare(sql).all(...params)}),
+    })}),
+    batch:stmts=>db.exec(stmts.map(s=>s.sql).join(";")),
+  });
+  const env={GRAPH:binding(primary),GRAPH_LOG_01:binding(archive)};
+  await readFeed(env.GRAPH,new URLSearchParams("feed=recent"));
+  primary.exec("INSERT INTO blobs VALUES('unrelated',2,X'0001')");
+  const add=primary.prepare("INSERT INTO events VALUES(?,?,?,?,?,?)");
+  const context=primary.prepare("INSERT INTO post_context VALUES(?,?,?,?,?,?)");
+  for(let i=1;i<=112;i++) {
+    add.run(i,i%2?"forum":"chat","post-"+i,i%3?"alice":"bob",i,i===2?"post-1":null);
+    context.run(i,i%5?"id:weekly":null,"tips",null,null,"a'\n; DROP TABLE events; -- "+i);
+  }
+  primary.exec("INSERT INTO objects(id,body,actor,created) VALUES ('pack','{\"kind\":\"pack\",\"label\":\"Maps\"}','alice',113)");
+  add.run(113,"connections","pack","alice",113,null);
+  add.run(114,"chat","new","alice",114,null);
+  await snapshot(primary,1,113,sql=>archive.exec(sql));
+  assert.deepEqual(archive.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all()
+    .map(x=>x.name),["events","sealed_window"]);
+  const read=async(query,settings)=>{
+    const response=await graphResponse(new Request("https://local.invalid/try/graph/api?"+query),settings,{id:"alice"});
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const catalog=JSON.stringify([{binding:"GRAPH_LOG_01",through:113,format:"preview-v1"}]);
+  for (const query of ["feed=recent","feed=forum&before=100","feed=target&target=id:weekly&after=3",
+    "feed=mine&limit=32","feed=connections","feed=chat&before=5"]) {
+    const page=await read(query,{...env,GRAPH_HISTORY:catalog});
+    assert.deepEqual(page,await read(query,env),query);
+    if(query==="feed=connections")assert.equal(page.items[0].label,"Maps");
+  }
+  primary.exec("DELETE FROM events WHERE seq=4");
+  await assert.rejects(snapshot(primary,1,113,()=>{}),/Gap/);
+  await assert.rejects(snapshot(primary,1,999,()=>{}),/Gap/);
 });

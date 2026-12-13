@@ -338,10 +338,11 @@ export function feedQuery(p,viewer=null,range=null) {
     else first=Math.max(first,after+1);
   } else if (p.has("before")) last=Math.min(last,number(p.get("before"),Number.MAX_SAFE_INTEGER)-1);
   const order=newer?"ASC":"DESC";
+  const compact=range?.format==="preview-v1";
   let source="events", scope="";
   const args=[];
   if (feed==="target") {
-    source="post_context INDEXED BY by_target";
+    source=compact?"events INDEXED BY by_target":"post_context INDEXED BY by_target";
     scope="target=? AND ";
     args.push(normalized(normalizeTarget,p.get("target")));
   } else if (feed==="mine") {
@@ -355,6 +356,11 @@ export function feedQuery(p,viewer=null,range=null) {
     args.push(feed==="room"?room(p.get("room")):feed);
   }
   args.push(first,last,limit+1);
+  // A compact immutable snapshot has only public card fields. It can
+  // satisfy a page directly from one range without touching payloads.
+  if (compact) return {sql:`SELECT id,seq,room,actor,created,reply,
+      target,category,image,quote_id,preview,pack_label FROM ${source}
+      WHERE ${scope}seq BETWEEN ? AND ? ORDER BY seq ${order} LIMIT ?`,args,limit};
   const sql=`SELECT e.id,e.seq,e.room,e.actor,e.created,e.reply,
       c.target,c.category,c.image,c.quote_id,c.preview,o.body,b.data,b.size
     FROM (SELECT seq FROM ${source} WHERE ${scope}seq BETWEEN ? AND ?
@@ -376,6 +382,7 @@ function feedItem(row) {
   if (row.quote_id) result.quote=row.quote_id;
   // Use the bounded preview saved on publication for large files. Never
   // fetch external bytes, quote bodies, thumbnails or pack members here.
+  if (row.pack_label!=null) result.label=row.pack_label;
   if (row.preview!=null) result.text=preview(row.preview);
   else if (row.body!=null) {
     const object=JSON.parse(row.body);
@@ -405,13 +412,14 @@ function historyRanges(env) {
   const ranges=[], seen=new Set([env.GRAPH]);
   let first=1;
   for (const entry of catalog) {
-    const {binding,through}=entry ?? {};
+    const {binding,through,format}=entry ?? {};
+    check(format===undefined || format==="preview-v1",invalid,503);
     check(typeof binding==="string" && /^GRAPH_LOG_[A-Z0-9_]{1,32}$/.test(binding) &&
       Number.isSafeInteger(through) && through>=first && through<Number.MAX_SAFE_INTEGER,invalid,503);
     const db=env[binding];
     check(db && typeof db.prepare==="function" && !seen.has(db),invalid,503);
     seen.add(db);
-    ranges.push({db,first,last:through});
+    ranges.push({db,first,last:through,format});
     first=through+1;
   }
   ranges.push({db:env.GRAPH,first,last:Number.MAX_SAFE_INTEGER});
@@ -422,9 +430,13 @@ function historyRanges(env) {
 // both endpoint events on first use, without counting an entire interval
 // on the request path. Operators verify the full snapshot before binding.
 const checkedMirrors=new WeakMap();
-async function checkMirror(primary,{db,first,last}) {
+async function checkMirror(primary,{db,first,last,format}) {
   const cached=checkedMirrors.get(db);
-  if (cached?.primary===primary && cached.first===first && cached.last===last) return;
+  if (cached?.primary===primary && cached.first===first && cached.last===last && cached.format===format) return;
+  if (format==="preview-v1") {
+    const seal=await db.prepare("SELECT first_seq,last_seq FROM sealed_window").first();
+    check(seal && seal.first_seq===first && seal.last_seq===last,"Incomplete graph history",503);
+  }
   const boundaries=async source=>(await source.prepare(
     "SELECT seq,room,id,actor,created,reply FROM events WHERE seq IN (?,?) ORDER BY seq"
   ).bind(first,last).all()).results;
@@ -432,7 +444,7 @@ async function checkMirror(primary,{db,first,last}) {
   const keys=["seq","room","id","actor","created","reply"];
   check(expected.length===(first===last?1:2) && actual.length===expected.length &&
     expected.every((row,i)=>keys.every(k=>row[k]===actual[i][k])),"Graph history mismatch",503);
-  checkedMirrors.set(db,{primary,first,last});
+  checkedMirrors.set(db,{primary,first,last,format});
 }
 
 async function historyPage(env,p,viewer) {
