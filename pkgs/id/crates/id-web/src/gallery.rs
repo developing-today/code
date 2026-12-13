@@ -231,6 +231,17 @@ async fn bundle_handler(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/octet-stream"),
     );
+    let content_disposition = match HeaderValue::from_str(&format!(
+        "attachment; filename=\"id-gallery-bundle-{content_hash}.bundle\""
+    )) {
+        Ok(value) => value,
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    headers.insert(header::CONTENT_DISPOSITION, content_disposition);
+    headers.insert(
+        "x-content-type-options",
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static(BUNDLE_CACHE),
