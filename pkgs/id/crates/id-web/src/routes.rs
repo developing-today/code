@@ -29,6 +29,7 @@ use id_store::tags::TagStore;
 use id_sync::fileops::{FileOpError, FileOps, claim_archive_name, snapshot_provenance_tags};
 use iroh_base::EndpointId;
 
+mod discussions;
 pub(crate) mod file_handlers;
 use file_handlers::*;
 
@@ -618,6 +619,12 @@ fn create_router_inner(state: AppState) -> Router {
         )
         .route("/api/talk/threads/accept", post(talk_thread_accept_handler))
         .route("/api/talk/object", get(talk_object_handler))
+        .route(
+            "/api/talk/discussions",
+            get(discussions::list)
+                .post(discussions::create)
+                .layer(DefaultBodyLimit::max(16 * 1024)),
+        )
         .route(
             "/talk/threads/accept",
             post(talk_thread_accept_page_handler),
@@ -2375,6 +2382,30 @@ mod save_publication_tests {
         // alive for the rest of the test process.
         std::mem::forget(dir);
         (state, endpoint, docs)
+    }
+
+    #[tokio::test]
+    async fn test_discussion_handlers_require_local_group_membership() {
+        // Oracle: a non-member sees neither history nor a signed write,
+        // and neither refusal may be stored by a shared HTTP cache.
+        let (state, _endpoint, _docs) = state().await;
+        let group = p2panda_core::Hash::digest(b"other group").to_hex();
+        let read = serde_json::from_value(json!({ "group": group })).unwrap();
+        let write = serde_json::from_value(json!({
+            "group": group, "target": "id:app/forum", "text": "Not a member",
+        }))
+        .unwrap();
+        for response in [
+            discussions::list(State(state.clone()), Query(read)).await,
+            discussions::create(State(state), Json(write)).await,
+        ] {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            assert_eq!(
+                response.headers()[header::CACHE_CONTROL],
+                "private, no-store"
+            );
+            assert!(response_json(response).await["error"].is_string());
+        }
     }
 
     #[tokio::test]
