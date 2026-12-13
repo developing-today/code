@@ -25,15 +25,12 @@ D1_QUERY_URL = (
     "https://api.cloudflare.com/client/v4/accounts/"
     f"{D1_ACCOUNT_ID}/d1/database/{D1_DATABASE_ID}/query"
 )
-TURSO_PIPELINE_URL = (
-    "https://fleet-queue-dezren39.aws-us-east-1.turso.io/v2/pipeline"
-)
+TURSO_PIPELINE_URL = "https://fleet-queue-dezren39.aws-us-east-1.turso.io/v2/pipeline"
 D1_TOKEN_SECRET = "cloudflare.api-token-day-to-day"
 TURSO_TOKEN_SECRET = "turso.fleet-queue-rw-token"
 LEASE_FIELDS = ("worker_id", "lease_until", "heartbeat_at")
 LEASE_QUERY = (
-    "SELECT task_id, worker_id, lease_until, heartbeat_at "
-    "FROM leases ORDER BY task_id"
+    "SELECT task_id, worker_id, lease_until, heartbeat_at FROM leases ORDER BY task_id"
 )
 
 
@@ -70,7 +67,9 @@ def compare_rows(
         "d1_only_task_ids": len(d1) - len(common),
         "turso_only_task_ids": len(turso) - len(common),
         "field_mismatches": {
-            field: sum(d1[task_id][field] != turso[task_id][field] for task_id in common)
+            field: sum(
+                d1[task_id][field] != turso[task_id][field] for task_id in common
+            )
             for field in LEASE_FIELDS
         },
     }
@@ -86,7 +85,9 @@ def _fetch_secret(name: str) -> str:
             text=True,
         )
     except OSError:
-        raise LeaseParityError(f"Fleet secret resolver is unavailable for {name}") from None
+        raise LeaseParityError(
+            f"Fleet secret resolver is unavailable for {name}"
+        ) from None
     value = result.stdout.strip()
     if result.returncode != 0 or not value:
         raise LeaseParityError(f"required Fleet secret is unavailable: {name}")
@@ -124,7 +125,11 @@ def _read_d1(token: str, post: Callable) -> list[dict[str, object]]:
     if body.get("success") is not True:
         raise LeaseParityError("D1 lease query failed; check D1 access")
     result = body.get("result")
-    rows = result[0].get("results") if isinstance(result, list) and result and isinstance(result[0], dict) else None
+    rows = (
+        result[0].get("results")
+        if isinstance(result, list) and result and isinstance(result[0], dict)
+        else None
+    )
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise LeaseParityError("D1 lease query returned a malformed row set")
     return rows
@@ -134,17 +139,28 @@ def _read_turso(token: str, post: Callable) -> list[dict[str, object]]:
     body = post(
         TURSO_PIPELINE_URL,
         token,
-        {"requests": [{"type": "execute", "stmt": {"sql": LEASE_QUERY}}, {"type": "close"}]},
+        {
+            "requests": [
+                {"type": "execute", "stmt": {"sql": LEASE_QUERY}},
+                {"type": "close"},
+            ]
+        },
     )
     results = body.get("results")
     first = results[0] if isinstance(results, list) and results else None
-    response = first.get("response") if isinstance(first, dict) and first.get("type") == "ok" else None
+    response = (
+        first.get("response")
+        if isinstance(first, dict) and first.get("type") == "ok"
+        else None
+    )
     result = response.get("result") if isinstance(response, dict) else None
     columns = result.get("cols") if isinstance(result, dict) else None
     rows = result.get("rows") if isinstance(result, dict) else None
     if not isinstance(columns, list) or not isinstance(rows, list):
         raise LeaseParityError("Turso lease query returned a malformed result set")
-    names = [column.get("name") if isinstance(column, dict) else None for column in columns]
+    names = [
+        column.get("name") if isinstance(column, dict) else None for column in columns
+    ]
     if names != ["task_id", *LEASE_FIELDS]:
         raise LeaseParityError("Turso lease query returned unexpected columns")
     out = []
@@ -155,8 +171,12 @@ def _read_turso(token: str, post: Callable) -> list[dict[str, object]]:
         try:
             task_id = int(values[0])
         except (TypeError, ValueError):
-            raise LeaseParityError("Turso lease query returned a malformed task id") from None
-        out.append({"task_id": task_id, **dict(zip(LEASE_FIELDS, values[1:], strict=True))})
+            raise LeaseParityError(
+                "Turso lease query returned a malformed task id"
+            ) from None
+        out.append(
+            {"task_id": task_id, **dict(zip(LEASE_FIELDS, values[1:], strict=True))}
+        )
     return out
 
 

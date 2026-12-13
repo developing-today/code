@@ -16,7 +16,12 @@ parity = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(parity)
 
 
-def lease(task_id, worker_id="worker-a", lease_until="2030-01-01T00:00:00Z", heartbeat_at="2030-01-01T00:00:00Z"):
+def lease(
+    task_id,
+    worker_id="worker-a",
+    lease_until="2030-01-01T00:00:00Z",
+    heartbeat_at="2030-01-01T00:00:00Z",
+):
     return {
         "task_id": task_id,
         "worker_id": worker_id,
