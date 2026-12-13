@@ -4926,6 +4926,32 @@ mod serve_tests {
         let mut server = ServerHandle::spawn(tmp.path());
         server.wait_ready();
         assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "0\n");
+        // The running collection is independent of disk. Exercise two
+        // query groups, overlapping results and global limits over QUIC.
+        for name in ["rank-fixture-a", "rank-fixture-b", "rank-fixture-c"] {
+            let path = tmp.path().join(name);
+            fs::write(&path, name).unwrap();
+            run_cmd_success(&["put", path.to_str().unwrap()], tmp.path());
+        }
+        let search = |args: &[&str]| run_cmd_success_stdout(args, tmp.path());
+        let rows = search(&["search", "--last", "2", "rank-fixture", "rank-fixture-a"]);
+        assert!(rows.contains("rank-fixture-c") && rows.contains("rank-fixture-a"));
+        assert!(!rows.contains("rank-fixture-b"));
+        assert_eq!(
+            search(&[
+                "search",
+                "--first",
+                "2",
+                "--count",
+                "rank-fixture",
+                "rank-fixture-a"
+            ]),
+            "2\n"
+        );
+        assert_eq!(
+            search(&["search", "--count", "rank-fixture", "rank-fixture-a"]),
+            "4\n"
+        );
         server.stop();
         assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
     }

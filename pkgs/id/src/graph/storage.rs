@@ -287,9 +287,9 @@ impl GraphStore {
             && scan.is_some()
             && request.get("view").is_none_or(super::query::streamable)
             && request.get("filter").is_none()
-            && request["where"].as_array().is_none_or(|predicates| {
-                predicates.iter().all(|p| p["key"] == "nodeNamespace")
-            });
+            && request["where"]
+                .as_array()
+                .is_none_or(|predicates| predicates.iter().all(|p| p["key"] == "nodeNamespace"));
         // A restricted descriptor scan can use an ID or a node namespace.
         // Unrestricted scans share the same explicit bounds as wildcard hops.
         let indexed_scan =
