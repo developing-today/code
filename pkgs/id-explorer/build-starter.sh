@@ -33,6 +33,10 @@ mkdir -p "$dest/garden"
 cp ../id/examples/bloom-commons/rules.wasm "$dest/garden/"
 bash ../id/apps/loomdeep/trail/build.sh
 mkdir -p "$dest/realms"
+bash ../id/apps/loomdeep/hollow/build.sh
+cp ../id/apps/loomdeep/hollow/hollow.wasm "$dest/realms/"
+cp realms/{hollow.html,hollow.css,hollow.mjs,hollow-saves.mjs,town-art.mjs,town-panel.mjs,town-panel.css,mine-engine.mjs,mine-art.mjs} "$dest/realms/"
+node realms/pack-hollow.mjs "$dest"
 cp realms/{vale-game.mjs,vale-walk.mjs,vale-land.mjs,vale-art.mjs,vale-rules.mjs,vale-peers.mjs,vale.css,vale-look.mjs,vale-look.css,vale-bonds.mjs,vale-plots.mjs,vale-social.mjs,vale-circuit.mjs} "$dest/realms/"
 cp realms/{expedition.html,trail.css,trail.mjs,cavern.mjs} ../id/apps/loomdeep/trail/trail.wasm "$dest/realms/"
 cp realms/{index.html,style.css,app.mjs,map-art.mjs,party.mjs,party-engine.mjs,party.css,journeys.mjs,journeys.css} ../id/apps/loomdeep/realm/realm.wasm "$dest/realms/"

@@ -16,6 +16,7 @@ interface Env {
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
   GRAPH: D1Database;
+  GRAPH_HISTORY?: string;
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
@@ -112,6 +113,8 @@ export default {
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections" },
+          feeds: ["recent","forum","chat","links","connections","room","target"],
+          feedPage: { max:50, cursors:["before","after"], signedIn:["mine"] },
           roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           publication: "launchpad-session",
@@ -130,6 +133,10 @@ export default {
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
+      }
+      if (url.pathname === "/try/haven/api") {
+        const view = request.headers.get("x-haven-view");
+        if (view && view.length <= 96) headers.set("x-haven-view", view);
       }
       if ((url.pathname === "/try/realms/api" || url.pathname === "/try/haven/api") && request.method === "GET") {
         const tag = request.headers.get("if-none-match");
@@ -173,6 +180,8 @@ export default {
           }
         },
       });
+      if (!hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-public-activity", ""); } });
       if (everyday)
         rewrite.on("noscript", {
           element(el) {
@@ -198,7 +207,7 @@ export default {
         rewrite.on("#midway", {
           element(el) {
             el.prepend(
-              '<a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+              '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
               { html: true },
             );
           },
