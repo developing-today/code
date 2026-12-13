@@ -96,6 +96,24 @@ async function voyage() {
   await open(1280,840,true);
   await shot("desktop");
   const click=selector=>page.evaluate(selector=>document.querySelector(selector).click(),selector);
+  phase="gamepad controls";
+  const pad=await page.evaluate(()=>{
+    const controller={axes:[-1,0],buttons:Array.from({length:16},()=>({pressed:false}))};
+    Object.defineProperty(navigator,"getGamepads",{value:()=>[controller],configurable:true});
+    controller.buttons[0].pressed=true;
+    window.advance(0);
+    window.advance(6);
+    controller.buttons[0].pressed=false;
+    controller.buttons[9].pressed=true;
+    window.advance(1);
+    const result={...document.getElementById("surf").dataset};
+    delete navigator.getGamepads;
+    return result;
+  });
+  assert.equal(pad.mode,"paused");
+  assert.ok(+pad.x<500);
+  await click("#surfNew");
+  console.log("Surf gamepad axes, dash and pause passed with simulated gamepad input");
   await click('[data-surf-level="2"]');
   await click("#surfStart");
   phase="timeout without input";

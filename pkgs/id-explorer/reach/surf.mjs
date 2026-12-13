@@ -85,17 +85,20 @@ export function mountSurf(game) {
       icon.className=friend.state;
       icon.setAttribute("aria-label",names[friend.kind]+" "+friend.state);
     }
-    for(const btn of root.querySelectorAll("[data-surf-level]"))
+    if(force) for(const btn of root.querySelectorAll("[data-surf-level]"))
       btn.setAttribute("aria-pressed",String(+btn.dataset.surfLevel===level));
     $("surfChoice").hidden=mode!=="ready";
     $("surfLive").hidden=mode==="ready";
     $("surfPause").disabled=mode!=="playing";
-    $("surfSound").setAttribute("aria-pressed",String(sound));
+    if(force) $("surfSound").setAttribute("aria-pressed",String(sound));
     text("dashTime",s.cooldown>0?s.cooldown.toFixed(1)+"s":"Dash");
     dash.classList.toggle("cool",s.cooldown>0);
     dash.style.setProperty("--charge",Math.round(100*(1-s.cooldown/(2.3-.6*s.turbo)))+"%");
   }
+  let nubX,nubY;
   function nub(x,y) {
+    if(nubX===x && nubY===y) return;
+    nubX=x;nubY=y;
     const k=stick.clientWidth*.24;
     $("nub").style.transform="translate("+x*k+"px,"+y*k+"px)";
   }
@@ -242,12 +245,12 @@ export function mountSurf(game) {
   function pollGamepad() {
     // Embedded players may have the gamepad permission disabled.
     try {gamepad=navigator.getGamepads?.()?.[0];}catch {gamepad=null;}
-    if(!gamepad) {padDash=false;padPause=false;return;}
+    if(!gamepad || gamepad.connected===false) {gamepad=null;padDash=false;padPause=false;return;}
     const fire=!!gamepad.buttons[0]?.pressed,start=!!gamepad.buttons[9]?.pressed;
     if(fire&&!padDash) boost();
     if(start&&!padPause) {
       if(mode==="playing")pause();
-      else if(mode==="ready"&&!dialog.open||$("surfResume")&&mode==="paused")go();
+      else if((mode==="ready"&&!dialog.open) || ($("surfResume")&&mode==="paused"))go();
     }
     padDash=fire;padPause=start;
   }
@@ -294,6 +297,7 @@ export function mountSurf(game) {
       finish();
     } else if(s.frame%60===0||s.events.length) save();
   }
+  let lastRunFrame=-1;
   function animate(now) {
     requestAnimationFrame(animate);
     if(document.hidden)return;
@@ -305,7 +309,9 @@ export function mountSurf(game) {
       if(sound) music.update(s.stage,Math.min(1,Math.max(0,1-s.remaining/13,s.tow*.20)));
       hud();
     }
+    if(mode==="playing" && lastRunFrame===s.frame)return;
     if(mode!=="playing" && now-lastPaint<65)return;
+    lastRunFrame=mode==="playing"?s.frame:-1;
     lastPaint=now;
     const unit=Math.min(152,Math.max(1,Math.round(board.clientWidth*Math.min(devicePixelRatio||1,2)/11)));
     if(board.width!==unit*11){board.width=unit*11;board.height=unit*9;}

@@ -34,6 +34,37 @@ for(const [level,time,hull] of [[0,48,5],[1,35,3],[2,25,2]]) {
   assert.ok(s.remaining<=0 || s.hull===0);
   assert.equal(s.total,0);
 }
+
+// Drive into the first rescue and wait away from port. The hunter must
+// inflict real damage, and the shield must prevent a second immediate hit.
+{
+  const s=createSurf(guest,{level:1,seed:0});
+  for(let i=0;i<65;i++)tick(s,left);
+  assert.equal(s.tow,1);
+  for(let i=0;i<450 && s.hull===3;i++)tick(s,still);
+  assert.equal(s.hull,2);
+  assert.ok(s.boat.shield>0);
+  for(let i=0;i<45;i++)tick(s,still);
+  assert.equal(s.hull,2);
+  while(s.status==="playing" && s.frame<1600)tick(s,still);
+  assert.equal(s.hull,0);
+  assert.ok(s.remaining>0);
+}
+// A player in the harbor can intercept the first charge with a dash.
+// The contact must grant a stun and leave the hull intact.
+{
+  const s=createSurf(guest,{level:0,seed:0});
+  const e=s.enemies[0];
+  for(let i=0;i<320 && distance(e,s.boat)>55;i++)tick(s,still);
+  assert.ok(distance(e,s.boat)<=55);
+  tick(s,{x:e.x-s.boat.x,y:e.y-s.boat.y,dash:true});
+  assert.deepEqual([e.mode,s.score,s.hull],["stunned",40,5]);
+  for(let i=0;i<25;i++)tick(s,still);
+  assert.equal(s.score,40);
+  assert.equal(e.mode,"stunned");
+}
+console.log("Surf hazard checks passed, including autonomous damage, hull loss and a dash counter");
+
 function launch(dash) {
   const s=createSurf(guest,{level:0,seed:0});
   const x=s.boat.x;
