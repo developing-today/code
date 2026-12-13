@@ -76,6 +76,7 @@ pub mod identities;
 pub mod merge;
 pub mod openmetrics;
 pub mod passkeys;
+pub mod prepared_xacts;
 pub mod prom_lint;
 pub mod ratelimit;
 pub mod registry;
