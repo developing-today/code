@@ -127,6 +127,12 @@ pub fn record_world_tombstone(
     deleted_at_secs: u64,
 ) -> Result<WorldTombstoneRecord> {
     let journal_path = dir.join("journal.jsonl");
+    let metadata = std::fs::symlink_metadata(&journal_path)
+        .with_context(|| format!("checking world journal for deletion of {world_id:?}"))?;
+    ensure!(
+        metadata.file_type().is_file(),
+        "world journal for {world_id:?} is not a regular file"
+    );
     let opened = match jurisdiction {
         Some(jurisdiction) => {
             FileJournal::open_in_partition(&journal_path, world_id, jurisdiction)
@@ -7289,6 +7295,26 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         let me = view.accounts.iter().find(|a| a.name == "Ann").unwrap();
         assert_eq!(me.outgoing, Some(vec![bo]));
         assert_eq!(view.deliveries.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn live_journal_lock_refuses_a_tombstone_until_the_writer_drains() {
+        // Oracle: deletion cannot pass a live journal writer; after the
+        // writer drains, the same durable fence can be recorded.
+        let dir = TempDir::new().unwrap();
+        let (svc, _) = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await
+        .unwrap();
+        assert!(record_world_tombstone(dir.path(), "w", None, 1_700_000_100).is_err());
+        assert!(read_world_tombstone(dir.path()).unwrap().is_none());
+        svc.world().shutdown().await.unwrap();
+        assert!(record_world_tombstone(dir.path(), "w", None, 1_700_000_100).is_ok());
     }
 
     #[tokio::test]
