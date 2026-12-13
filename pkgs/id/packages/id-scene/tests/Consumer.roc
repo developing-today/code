@@ -336,3 +336,20 @@ expect match Grid.step_by({ columns: 0, rows: 5 }, { x: 0, y: 0 }, Grid.Directio
 expect stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.West, Grid.Edges.Wrap, 12, 3, 4) and
     stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.South, Grid.Edges.Wrap, 12, 0, 1) and
     stride_cell({ columns: 18446744073709551615, rows: 1 }, { x: 18446744073709551614, y: 0 }, Grid.Direction.East, Grid.Edges.Wrap, 18446744073709551614, 18446744073709551613, 0)
+
+
+expect Grid.obstacle_distance({ columns: 5, rows: 3 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Stop, [{ x: 2, y: 0 }, { x: 2, y: 1 }, { x: 2, y: 1 }], 15) == Ok(6)
+
+expect Grid.obstacle_distance({ columns: 5, rows: 3 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Stop, [{ x: 2, y: 0 }, { x: 2, y: 1 }, { x: 2, y: 2 }], 15) == Err(NoPath)
+
+expect Grid.obstacle_distance({ columns: 5, rows: 1 }, { x: 0, y: 0 }, { x: 4, y: 0 }, Grid.Edges.Wrap, [{ x: 1, y: 0 }], 5) == Ok(1) and
+    Grid.obstacle_distance({ columns: 1, rows: 1 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap, [], 1) == Ok(0)
+
+expect Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [{ x: 0, y: 0 }], 2) == Err(Blocked) and
+    Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [{ x: 2, y: 0 }], 2) == Err(Outside)
+
+expect Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [], 2) == Err(Outside) and
+    Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [], 1) == Err(OverCellBudget)
+
+expect Grid.obstacle_distance({ columns: 256, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Ok(255) and
+    Grid.obstacle_distance({ columns: 257, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Err(OverCellBudget)
