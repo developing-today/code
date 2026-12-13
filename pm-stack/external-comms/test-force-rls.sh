@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Oracle: PostgreSQL 16 catalog state and real writes prove the migration
+# refuses an unsafe owner, forces an RLS-enabled table, keeps the bypass
+# service role usable, and rolls back without losing rows.
 
 if (($#)); then
   echo "usage: $0" >&2
@@ -8,7 +11,7 @@ fi
 
 comms_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 base="$comms_dir/migration-0001-agent-external-comms.sql"
-up="$comms_dir/migration-0003-agent-external-comms-force-rls.sql"
+up="$comms_dir/migration-0003-agent-external-comms-force-rls.up.sql"
 down="$comms_dir/migration-0003-agent-external-comms-force-rls.down.sql"
 container="external-comms-force-rls-test-$$"
 
@@ -76,14 +79,19 @@ if [[ $state != "true:true" ]]; then
   exit 1
 fi
 
-owner_write="$(psql_test -Atc "INSERT INTO agent.external_comms (id, sent_at, identity, channel, destination, kind, approval_basis, summary) VALUES ('owner-check', now(), 'fleet:test', 'github', 'o/r', 'issue', 'per-item approval', 'owner path remains available') RETURNING id")"
+owner_write="$(psql_test -qAtc "INSERT INTO agent.external_comms (id, sent_at, identity, channel, destination, kind, approval_basis, summary) VALUES ('owner-check', now(), 'fleet:test', 'github', 'o/r', 'issue', 'per-item approval', 'owner path remains available') RETURNING id")"
 if [[ $owner_write != "owner-check" ]]; then
   echo "table owner could not write after FORCE RLS: $owner_write" >&2
   exit 1
 fi
-service_write="$(psql_service -Atc "INSERT INTO agent.external_comms (id, sent_at, identity, channel, destination, kind, approval_basis, summary) VALUES ('service-check', now(), 'fleet:test', 'github', 'o/r', 'issue', 'per-item approval', 'BYPASSRLS service path remains available') RETURNING id")"
+service_write="$(psql_service -qAtc "INSERT INTO agent.external_comms (id, sent_at, identity, channel, destination, kind, approval_basis, summary) VALUES ('service-check', now(), 'fleet:test', 'github', 'o/r', 'issue', 'per-item approval', 'BYPASSRLS service path remains available') RETURNING id")"
 if [[ $service_write != "service-check" ]]; then
   echo "BYPASSRLS service role could not write after FORCE RLS: $service_write" >&2
+  exit 1
+fi
+service_read="$(psql_service -qAtc "SELECT id FROM agent.external_comms WHERE id = 'service-check'")"
+if [[ $service_read != "service-check" ]]; then
+  echo "BYPASSRLS service role could not read after FORCE RLS: $service_read" >&2
   exit 1
 fi
 
