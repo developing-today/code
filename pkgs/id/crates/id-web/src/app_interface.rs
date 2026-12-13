@@ -135,6 +135,7 @@ pub(crate) const HOST_RESERVED_ROUTES: &[&str] = &[
     "/api/talk/threads",
     "/api/talk/threads/accept",
     "/api/talk/object",
+    "/api/talk/discussions",
     "/talk/threads",
     "/talk/threads/accept",
     "/api/save",

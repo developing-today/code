@@ -112,7 +112,9 @@ export function setupDock(pets,goods) {
     try {
       const res=await fetch("./api?dock="+dock,action?{
         method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({...action,version:frame.version}),
+        body:JSON.stringify({...action,version:frame.version,
+          ...(action.op==="gather" && frame.me?.seatRevision ? {seatRevision:frame.me.seatRevision} : {}),
+        }),
       }:tag && frame ? {headers:{"If-None-Match":tag}} : {});
       if (ticket!==seq) return;
       if (!action && res.status===304 && tag && frame) {
