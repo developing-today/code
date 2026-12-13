@@ -318,10 +318,7 @@ fn merge_patch_does_not_mutate_inputs() {
     let doc = json!({"a": {"b": "c"}});
     let patch = json!({"a": {"b": null, "d": "e"}});
     let (doc_before, patch_before) = (doc.clone(), patch.clone());
-    assert_eq!(
-        apply_merge_patch(&doc, &patch),
-        json!({"a": {"d": "e"}})
-    );
+    assert_eq!(apply_merge_patch(&doc, &patch), json!({"a": {"d": "e"}}));
     assert_eq!(doc, doc_before);
     assert_eq!(patch, patch_before);
 }
