@@ -65,6 +65,27 @@ class VerifyReleaseArtifactsTest(unittest.TestCase):
         self.assertNotEqual(json.loads(rebuilt.stdout)["manifest_sha256"],
                             receipt["manifest_sha256"])
 
+    def test_symlink_artifact_refused_even_with_matching_digest(self):
+        # Regression for the lstat/open race: the mapped path itself is a
+        # symlink to a file whose bytes match the declared digest. Following
+        # it would validate the target; the verifier must refuse instead.
+        target = self.directory / "symlink-target"
+        target.write_bytes(b"helper")
+        self.dependency.unlink()
+        self.dependency.symlink_to(target)
+        result = self.call("--receipt")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+
+    def test_symlink_manifest_refused(self):
+        target = self.directory / "manifest-target.json"
+        target.write_bytes(self.raw)
+        self.manifest.unlink()
+        self.manifest.symlink_to(target)
+        result = self.call()
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+
     def test_refused_artifact_has_no_receipt(self):
         self.dependency.write_bytes(b"changed")
         result = self.call("--receipt")
