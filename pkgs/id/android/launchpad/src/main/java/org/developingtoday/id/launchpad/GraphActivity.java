@@ -1,14 +1,12 @@
 package org.developingtoday.id.launchpad;
 
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
@@ -50,14 +48,15 @@ public final class GraphActivity extends Activity {
     static final String SHARED = "publicGraphKey";
     private static final int PAGE = 24;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
-    private final ArrayDeque<String> history = new ArrayDeque<>();
+    private final ArrayDeque<Bundle> history = new ArrayDeque<>();
     private LaunchGraph graph;
     private Node focus;
     private LinearLayout body;
     private EditText search;
     private ScrollView scroll;
     private int limit = PAGE;
-    private int ticket;
+    private volatile int ticket;
+    private boolean returningFromDiscussion;
     private boolean fetching, failed, retryOlder;
     private String catalogNote = "";
 
@@ -65,6 +64,8 @@ public final class GraphActivity extends Activity {
         super.onCreate(state);
         LinearLayout page = column();
         page.setBackgroundColor(BG);
+        page.setFocusableInTouchMode(true);
+        page.requestFocus();
         page.setPadding(dp(14), dp(10), dp(14), 0);
         Edges.apply(page);
         LinearLayout bar = row();
@@ -134,26 +135,59 @@ public final class GraphActivity extends Activity {
         if (key == null) key = "listing:" + getIntent().getStringExtra("listingId");
         if (state != null) {
             key = state.getString("focus", key);
-            List<String> trail = state.getStringArrayList("trail");
-            if (trail != null) for (String item : trail) {
-                if (model.destination(item) != null) history.addLast(item);
+            for (int i = 0; i < state.getInt("depth"); i++) {
+                Bundle step = state.getBundle("step" + i);
+                if (step != null && model.destination(step.getString("focus")) != null)
+                    history.addLast(step);
             }
         }
         search.setEnabled(true);
         Node target = model.destination(key);
-        show(target != null ? target : model.nodes.get(LaunchGraph.ROOT));
-        if (state != null) search.setText(state.getString("query", ""));
+        restore(target != null ? target : model.nodes.get(LaunchGraph.ROOT), state);
     }
 
     @Override public Object onRetainNonConfigurationInstance() { return graph; }
 
+    // Long directories and search results must return to the selected row.
+    // Keep only navigation state here, never discussion or collection data.
+    private Bundle position() {
+        Bundle step = new Bundle();
+        step.putString("focus", focus.key);
+        step.putString("query", search.getText().toString());
+        step.putInt("limit", limit);
+        step.putInt("scroll", scroll.getScrollY());
+        return step;
+    }
+
+    private void restore(Node node, Bundle step) {
+        show(node);
+        if (step == null) return;
+        String query = step.getString("query", "");
+        if (!query.isEmpty()) search.setText(query);
+        limit = step.getInt("limit", PAGE);
+        if (limit != PAGE) render(false);
+        int request = ticket;
+        scroll.post(() -> {
+            if (request == ticket) scroll.scrollTo(0, step.getInt("scroll"));
+        });
+    }
+
     @Override protected void onSaveInstanceState(Bundle state) {
         if (focus != null) {
-            state.putString("focus", focus.key);
-            state.putStringArrayList("trail", new ArrayList<>(history));
-            state.putString("query", search.getText().toString());
+            state.putAll(position());
+            state.putInt("depth", history.size());
+            int index = 0;
+            for (Bundle step : history) state.putBundle("step" + index++, step);
         }
         super.onSaveInstanceState(state);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (returningFromDiscussion && focus != null) {
+            returningFromDiscussion = false;
+            load(focus, false);
+        }
     }
 
     @Override protected void onDestroy() {
@@ -172,14 +206,15 @@ public final class GraphActivity extends Activity {
         } else if (history.isEmpty()) {
             finish();
         } else {
-            show(graph.nodes.get(history.pop()));
+            Bundle step = history.pop();
+            restore(graph.nodes.get(step.getString("focus")), step);
         }
     }
 
     private void navigate(Node n) {
         if (focus != n) {
             if (history.size() == 100) history.removeLast();
-            history.push(focus.key);
+            history.push(position());
         }
         show(n);
     }
@@ -212,6 +247,7 @@ public final class GraphActivity extends Activity {
         render(false);
         io.execute(() -> {
             try {
+                if (request != ticket) return;
                 byte[] bytes = read(path, pack ? (8 << 20) + 32 : 2 << 20);
                 JSONObject page = pack ? LaunchGraph.readPack(bytes) :
                         new JSONObject(new String(bytes, StandardCharsets.UTF_8));
@@ -283,14 +319,20 @@ public final class GraphActivity extends Activity {
                 body.addView(label(catalogNote, 15, MUTED));
             boolean listing = !current.listing.isEmpty();
             if (listing || !current.path.isEmpty()) {
+                if (current.launchable != null) {
+                    Button launch = button("Launch", () -> LaunchpadActivity.launch(this, current.launchable));
+                    launch.setBackground(card(MINT));
+                    launch.setTextColor(BG);
+                    body.addView(launch);
+                }
                 LinearLayout actions = row();
                 String link = listing ? Catalog.listingUrl(current.listing) : Catalog.ORIGIN + current.path;
                 boolean inPack = current.key.startsWith("pack:") && current.request.isEmpty();
-                actions.addView(button(listing ? "View listing" : inPack ? "Open collection" : "Open online",
+                actions.addView(button(listing ? "View listing" : inPack ? "Open collection" : "Open in app",
                         () -> {
                             if (listing) startActivity(new Intent(this, LaunchpadActivity.class)
                                     .putExtra("listingId", current.listing));
-                            else browser(link);
+                            else openHosted(current, link);
                         }), slot());
                 actions.addView(button(inPack ? "Share collection" : "Share", () -> share(link)), slot());
                 body.addView(actions);
@@ -330,12 +372,13 @@ public final class GraphActivity extends Activity {
                 .putExtra(Intent.EXTRA_TEXT, link), "Share public link"));
     }
 
-    private void browser(String link) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
-        } catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(this, "No browser is available.", Toast.LENGTH_SHORT).show();
+    private void openHosted(Node current, String link) {
+        if (!HostedActivity.open(this, link)) {
+            Toast.makeText(this, "This link cannot open in Launchpad.", Toast.LENGTH_SHORT).show();
+            return;
         }
+        returningFromDiscussion = current.key.startsWith("post:") ||
+                (current.key.startsWith("room:") && !current.key.equals("room:connections"));
     }
 
     // The diagram uses real buttons. Touch, TalkBack and keyboard traversal

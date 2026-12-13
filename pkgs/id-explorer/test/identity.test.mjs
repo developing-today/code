@@ -84,6 +84,38 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
     assert.equal((await post(request,cookie)).status,200);
     assert.equal((await post(request,cookie)).status,409);
   };
+  // Oracle: the browser knows the public ticket, the app alone knows
+  // the verifier, and each approval can create only one other session.
+  const start=()=>post({op:"android-start"});
+  const allow=(r,cookie=ac,code=r.code)=>post({op:"android-approve",ticket:r.ticket,owner:a.owner,response:{code}},cookie);
+  const finish=r=>post({op:"android-finish",response:{verifier:r.verifier}});
+  const bad=await start();
+  assert.equal((await allow(bad,bc)).status,409);
+  assert.equal((await allow(bad,"")).status,409);
+  assert.equal((await allow(bad,ac,bad.code==="000000"?"111111":"000000")).status,401);
+  assert.equal((await allow(bad)).status,401);
+  const expired=await start();
+  storage.sql.exec("UPDATE android_grants SET expires=0 WHERE ticket=?",expired.ticket);
+  assert.equal((await allow(expired)).status,401);
+  const signedOut=await start();
+  const temp=(await prove(a)).cookie;
+  assert.equal((await allow(signedOut,temp)).status,200);
+  await post({op:"logout"},temp);
+  assert.equal((await finish(signedOut)).status,409);
+  const device=await start();
+  assert.equal((await finish(device)).pending,true);
+  assert.equal((await allow(device)).approved,true);
+  assert.equal((await allow(device)).status,401);
+  assert.equal((await finish({verifier:device.ticket})).status,401);
+  const pair=await Promise.all([finish(device),finish(device)]);
+  assert.deepEqual(pair.map(x=>x.status).sort(),[200,401]);
+  const phone=pair.find(x=>x.cookie).cookie;
+  assert.notEqual(phone,ac);
+  assert.equal((await actor(phone)).id,a.owner);
+  await post({op:"logout"},phone);
+  assert.ok((await actor(phone)).guest);
+  assert.equal((await actor(ac)).id,a.owner);
+
   await link(a,b,ac);
   await link(b,c,bc);
   assert.deepEqual((await post({op:"ids",owner:a.owner},ac)).peers,[b.owner]);

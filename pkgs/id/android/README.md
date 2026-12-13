@@ -29,21 +29,25 @@ and publisher releases. Its last public snapshot remains available offline.
 - Search across titles, publisher IDs, platforms and capability names. Use
   **Graph** for related apps, **Share** to send a link through Android, or
   share a Launchpad listing to this app to open it without executing it.
-- **Launch** opens the bundled edition in your browser. **View in store**
-  lets you review publisher content, external destinations and shards first.
-  **ID** opens account management in the same browser. Use **Store** to
-  publish, save to your library or update a release.
-- Browser sign-in is shared across online apps, Forum and Chat in the same
-  browser profile. Android keeps no copy of the browser's credentials.
-  Opening apps in another browser or a private tab may require signing in.
-- When the APK includes a staged web player and matching Roc module,
-  **Play offline** runs the local edition. No account or network is needed.
-  This local player has a separate storage area from the browser.
+- **Launch** runs a compatible installed Roc app inside Launchpad. It
+  uses device-local storage and needs no network. **Live** opens the
+  network edition inside the app, including any hosted room. An app
+  without an installed module opens its hosted edition or its store
+  review page. External links and publisher downloads may use the browser.
+- **ID** opens your Launchpad account. To use Google or a passkey, start
+  sign-in, remember the six digits, and tap **Continue in browser**.
+  Verify your publisher ID and enter the code only in the tab you opened
+  from the app. Return to Launchpad. Approvals last three minutes and
+  create an independent signed-in app session. No credentials travel in
+  the link. Signing out of one session leaves the other signed in.
+- **Graph**, **Store**, **Forum** and **Chat** share hosted sessions.
+  Public directory and graph requests remain anonymous. **Browser** in
+  the live toolbar is optional. Online and installed saves stay separate.
 
-Manual checks should include a cold start in airplane mode, launch and
-rotation of an offline game, a refresh on Wi-Fi, a shared Chat or Forum
-room, a graph-to-app round trip and returning from browser sign-in. Verify
-the browser retains the same publisher ID when opening a different app.
+To check a build, start offline, launch Asteroids, steer, thrust and fire.
+Rotate the display. Reconnect, refresh the catalog and open a shared room.
+Follow an app to Graph and back, then check the account shown after
+browser approval in both the hosted store and a live discussion.
 
 ## Android remote-drive PoC (#1831)
 
