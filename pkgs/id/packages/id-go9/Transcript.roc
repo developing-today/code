@@ -46,6 +46,26 @@ Transcript := {}.{
         }
     }
 
+    TypedDecoded := { trace : TypedTrace, state : Go9.State, score : Str }.{}
+
+    ## Reconstruct typed turns from a verified wire record. The format
+    ## carries no player strings, so accepted turns alternate from Black.
+    decode_typed : Str -> Try(TypedDecoded, Failure)
+    decode_typed = |wire| match decode(wire) {
+        Err(problem) => Err(problem)
+        Ok(decoded) => match recover_actions(decoded.trace.moves, 0, Go9.Player.Black, []) {
+            Err(problem) => Err(problem)
+            Ok(moves) => match recover_anchors(decoded.trace.dead, 0, []) {
+                Err(problem) => Err(problem)
+                Ok(dead) => Ok({
+                    trace: { komi_half: decoded.trace.komi_half, moves, dead },
+                    state: decoded.state,
+                    score: decoded.score,
+                })
+            }
+        }
+    }
+
     decode : Str -> Try(Decoded, Failure)
     decode = |wire| {
         if Str.count_utf8_bytes(wire) > 3000 { Err(Failure.TooLong) }
@@ -63,6 +83,39 @@ Transcript := {}.{
                 }
             }
         }
+    }
+}
+
+typed_action : Str, Go9.Player -> Try(Go9.Action, GoText.Failure)
+typed_action = |word, player| {
+    if word == "pass" { Ok(Go9.Action.Pass(player)) }
+    else match GoText.coordinate(word) {
+        Err(problem) => Err(problem)
+        Ok(at) => Ok(Go9.Action.Place({ player, at }))
+    }
+}
+
+recover_actions : List(Str), U64, Go9.Player, List(Go9.Action) -> Try(List(Go9.Action), Transcript.Failure)
+recover_actions = |words, index, player, found| match List.get(words, index) {
+    Err(_) => Ok(found)
+    Ok(word) => match typed_action(word, player) {
+        Err(problem) => Err(Transcript.Failure.Turn({ ordinal: index + 1, reason: Transcript.TurnIssue.Refused(problem) }))
+        Ok(action) => {
+            next = match player {
+                Go9.Player.Black => Go9.Player.White
+                Go9.Player.White => Go9.Player.Black
+            }
+            recover_actions(words, index + 1, next, List.append(found, action))
+        }
+    }
+}
+
+recover_anchors : List(Str), U64, List(Go9.Position) -> Try(List(Go9.Position), Transcript.Failure)
+recover_anchors = |words, index, found| match List.get(words, index) {
+    Err(_) => Ok(found)
+    Ok(word) => match GoText.coordinate(word) {
+        Err(_) => Err(Transcript.Failure.NonCanonicalAnchor(index + 1))
+        Ok(at) => recover_anchors(words, index + 1, List.append(found, at))
     }
 }
 
@@ -245,5 +298,32 @@ expect match Transcript.export_typed({ komi_half: 15, moves: [Go9.Action.Pass(Go
 
 expect match Transcript.export_typed({ komi_half: 15, moves: typed_moves, dead: [{ x: 8, y: 9 }] }) {
     Err(Transcript.TypedFailure.Score(Go9.ScoreFailure.AnchorOutOfBounds)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Transcript.decode_typed("go9-v1|15|A9,J1,pass,pass|J1") {
+    Err(_) => Bool.False
+    Ok(decoded) => match (List.get(decoded.trace.moves, 1), List.get(decoded.trace.moves, 3), List.first(decoded.trace.dead)) {
+        (Ok(Go9.Action.Place(stone)), Ok(Go9.Action.Pass(Go9.Player.White)), Ok(anchor)) =>
+            match (stone.player, Transcript.export_typed(decoded.trace)) {
+                (Go9.Player.White, Ok(wire)) =>
+                    stone.at.x == 8 and stone.at.y == 8 and anchor.x == 8 and anchor.y == 8 and
+                    wire == "go9-v1|15|A9,J1,pass,pass|J1" and List.len(decoded.trace.moves) == 4 and decoded.state.ply == 4
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect match Transcript.decode_typed("go9-v1|15|pass,pass|-") {
+    Ok(decoded) => match List.first(decoded.trace.moves) {
+        Ok(Go9.Action.Pass(Go9.Player.Black)) => List.is_empty(decoded.trace.dead) and decoded.state.ply == 2
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Transcript.decode_typed("go9-v1|15|A9,A9,pass,pass|-") {
+    Err(Transcript.Failure.Turn(problem)) => problem.ordinal == 2
     _ => Bool.False
 }
