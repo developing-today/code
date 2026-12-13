@@ -1,0 +1,206 @@
+// Usage: CHROME_BIN="$(command -v chromium)" node test/reach-browser.mjs
+// Run from pkgs/id-explorer after staging built/try. Real HTTPS, browser
+// contexts, WebSockets, Worker routing, Durable Objects and the Roc guest.
+// The DNS rule confines both players to this disposable workerd instance.
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { mkdir, readFile } from "node:fs/promises";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+
+if (process.argv.length !== 2) throw new Error("Usage: node test/reach-browser.mjs");
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { outputFiles } = await build({
+  entryPoints:["src/public.ts"], bundle:true, format:"esm", write:false,
+  external:["cloudflare:*","node:*"],
+});
+const types = {mjs:"text/javascript", html:"text/html", css:"text/css", wasm:"application/wasm"};
+async function assets(req) {
+  let path = new URL(req.url).pathname;
+  if (path.endsWith("/")) path += "index.html";
+  if (!/^\/try\/[a-z0-9_\/-]+\.(?:html|mjs|css|wasm)$/.test(path)) return new Response(null,{status:404});
+  try {
+    return new Response(await readFile("built"+path),{headers:{"content-type":types[path.split(".").at(-1)]}});
+  } catch (e) {
+    if (e.code === "ENOENT") return new Response(null,{status:404});
+    throw e;
+  }
+}
+const options = {
+  host:"127.0.0.1", port:0, https:true, cf:{},
+  workers:[{
+    name:"reach",
+    modules:[{type:"ESModule",path:"reach-worker.mjs",contents:outputFiles[0].text}],
+    compatibilityDate:"2026-10-01", compatibilityFlags:["nodejs_compat"],
+    durableObjects:{STORE:{className:"PublicLaunchpad",useSQLite:true}},
+    serviceBindings:{STARTER:assets},
+  }],
+};
+const home = "https://id.test/try/reach/#meet=4,8";
+const output = "../../fleet-output";
+const errors = [], pages = new Map();
+let browser;
+
+async function sailor(name,width,height) {
+  const context = await browser.newContext({
+    viewport:{width,height}, hasTouch:true, serviceWorkers:"block", ignoreHTTPSErrors:true,
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(14000);
+  pages.set(name,page);
+  const zones = new Set();
+  page.on("pageerror", e=>errors.push(name+" "+e.message));
+  page.on("response", r=>{
+    if (r.url().includes("/try/") && r.status()>=400) errors.push(name+" HTTP "+r.status()+" "+r.url());
+  });
+  page.on("websocket", ws=>{
+    const u = new URL(ws.url());
+    if (u.origin !== "wss://id.test" || u.pathname !== "/try/reach/ws") {
+      errors.push("Unexpected WebSocket "+u.origin+u.pathname);
+    }
+    ws.on("framereceived", ({payload})=>{
+      const frame = JSON.parse(payload);
+      if (frame.t === "frame") zones.add(frame.z);
+    });
+  });
+  page.on("console", m=>{
+    if (m.type()==="error") console.error(name,m.text().slice(0,260));
+  });
+  const response=await page.goto(home);
+  assert.equal(response.status(),200);
+  await at(page,4,8);
+  await fits(page);
+  assert.equal(zones.size,0,"solo mode must start without a cloud session");
+  return {page,zones};
+}
+
+async function at(page,x,y) {
+  await page.waitForFunction(([x,y])=>{
+    const pos=document.querySelector("#position").textContent.match(/\d+/g);
+    return pos && Number(pos[0])===x && Number(pos[1])===y;
+  },[x,y]);
+}
+async function read(page,id,n) {
+  await page.waitForFunction(([id,n])=>Number(document.getElementById(id).textContent)===n,[id,n]);
+}
+async function fits(page) {
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),"horizontal overflow");
+}
+async function crew(page,open) {
+  if ((await page.locator("#crew").evaluate(node=>node.open)) !== open) {
+    await page.tap("#crew summary");
+  }
+  assert.equal(await page.locator("#crew").evaluate(node=>node.open),open);
+  await fits(page);
+}
+async function online(page,hull) {
+  await crew(page,true);
+  await page.tap('[data-hull="'+hull+'"]');
+  assert.equal(await page.getAttribute('[data-hull="'+hull+'"]',"aria-pressed"),"true");
+  await page.tap("#cloud");
+  await crew(page,false);
+}
+async function travel(page,x,y) {
+  await crew(page,true);
+  await page.fill("#x",String(x));
+  await page.fill("#y",String(y));
+  await page.tap("#travel [type=submit]");
+  await at(page,x,y);
+  await crew(page,false);
+}
+async function snapshot(page,name) {
+  await fits(page);
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await page.waitForFunction(()=>["sea","chart"].every(id=>{
+    const source=document.getElementById(id);
+    const sample=document.createElement("canvas");
+    sample.width=128; sample.height=96;
+    const ctx=sample.getContext("2d");
+    ctx.drawImage(source,0,0,128,96);
+    return new Set(new Uint32Array(ctx.getImageData(0,0,128,96).data.buffer)).size>5;
+  }));
+  await page.screenshot({path:output+"/reach-"+name+".png",fullPage:true});
+}
+
+async function exercise() {
+  const {page:phone,zones:a}=await sailor("mobile",360,820);
+  // Oracle: the first four eastward moves sail the tutorial leg exactly
+  // on par, earning 100 + a 25 point streak bonus. Reload must keep it.
+  for (let x=5;x<=8;x++) {
+    await phone.tap('[data-key="d"]');
+    await at(phone,x,8);
+  }
+  await read(phone,"score",125);
+  await read(phone,"visits",1);
+  await phone.reload();
+  await at(phone,8,8);
+  await read(phone,"score",125);
+  await read(phone,"visits",1);
+  assert.equal(a.size,0);
+  const {page:desktop,zones:b}=await sailor("desktop",1280,840);
+  await read(desktop,"score",0);
+  // Both pages explicitly choose the meeting point. Independent contexts
+  // cannot communicate via local storage or BroadcastChannel.
+  await online(phone,0);
+  await online(desktop,1);
+  await read(phone,"nearby",1);
+  await read(desktop,"nearby",1);
+  await at(desktop,4,8);
+  await travel(phone,8,8);
+  for (const page of [phone,desktop]) {
+    await read(page,"nearby",1);
+    await read(page,"lit",1);
+  }
+  assert.ok(a.has(0) && b.has(0),"both sessions receive real sector 0 frames");
+  await read(desktop,"visits",0);
+  await snapshot(phone,"mobile");
+  await snapshot(desktop,"desktop");
+  // Remove the first player from the old sector before trying a seam. Two
+  // neighbors one cell apart must see each other across x=4095 / x=0.
+  await travel(phone,4095,72);
+  await read(desktop,"nearby",0);
+  await travel(desktop,0,72);
+  await read(phone,"nearby",1);
+  await read(desktop,"nearby",1);
+  assert.ok(a.has(127) && b.has(64),"both edge sectors are live");
+  await phone.tap('[data-key="d"]');
+  await at(phone,0,72);
+  // The chart displays one sector. Tap the middle of local cell (8,8)
+  // to sail east to global (8,72). The stationary skipper sees the light.
+  const chart=phone.locator("#chart");
+  const box=await chart.boundingBox();
+  await chart.tap({position:{x:box.width*8.5/64,y:box.height*8.5/64}});
+  await at(phone,8,72);
+  for (const page of [phone,desktop]) {
+    await read(page,"lit",1);
+    await read(page,"nearby",1);
+    await fits(page);
+  }
+  await crew(phone,true);
+  await phone.tap("#offline");
+  await read(desktop,"nearby",0);
+  assert.deepEqual(errors,[]);
+  console.log("Aurora Reach HTTPS workerd + Chromium OK: solo save, two isolated players, shared lights, world wrap, chart navigation, departure");
+}
+
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+try {
+  const {port}=await mf.ready;
+  await mkdir(output,{recursive:true});
+  browser=await chromium.launch({
+    executablePath:process.env.CHROME_BIN,
+    args:["--no-proxy-server","--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"],
+  });
+  await exercise();
+} catch (err) {
+  for (const [name,page] of pages) {
+    console.error(name,errors,await page.locator("body").innerText().catch(()=>"Unavailable"));
+    await page.screenshot({path:output+"/reach-"+name+"-failure.png",fullPage:true}).catch(()=>{});
+  }
+  throw err;
+} finally {
+  await browser?.close();
+  await mf.dispose();
+}

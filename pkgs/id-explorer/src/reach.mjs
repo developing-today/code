@@ -82,6 +82,14 @@ export class FleetWater {
     let p;
     try { p=JSON.parse(raw); } catch { return this.drop(ws,4000,"Bad packet"); }
     if (p?.t==="ping") return this.send(ws,'{"t":"pong"}');
+    if (p?.t==="watch") {
+      if (a.row) {
+        this.boats.delete(a.row[0]);
+        a.row=null;
+        this.changed();
+      }
+      return;
+    }
     if (!validPose(p) || sector(p.x,p.y)!==this.z) return this.drop(ws,4000,"Invalid position");
     if (a.row && a.row[0]!==p.id) return this.drop(ws,4000,"One boat per connection");
     if (p.seq<=a.seq) return;

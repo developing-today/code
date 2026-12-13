@@ -1,4 +1,6 @@
-// Usage: node test/reach-load.mjs [--players N] (64..8192, default 4096).
+// Usage: node test/reach-load.mjs [--players N] [--watchers] (default 4096).
+// Default 64..8192. With three extra watchers per boat, use a multiple of
+// 128 up to 4096 to fill adjacent 2x2 blocks with 32 active boats per sector.
 // Run from pkgs/id-explorer on a Fleet Linux runner with the Worker dependencies.
 // Real loopback WebSocket upgrades to a disposable workerd + SQLite deployment.
 // No production endpoint. Numbers include the Node driver on the same machine.
@@ -8,10 +10,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { build } from "esbuild";
 
 const args = process.argv.slice(2);
+const watching = args.at(-1) === "--watchers";
+if (watching) args.pop();
 const count = args.length ? Number(args[1]) : 4096;
-if (args.length && (args.length !== 2 || args[0] !== "--players" ||
-    !/^[1-9]\d{1,3}$/.test(args[1]) || count < 64 || count > 8192)) {
-  throw new Error("Usage: node test/reach-load.mjs [--players N] (64..8192)");
+if ((watching && (count%128 !== 0 || count>4096)) || (args.length && (args.length !== 2 || args[0] !== "--players" ||
+    !/^[1-9]\d{1,3}$/.test(args[1]) || count < 64 || count > 8192))) {
+  throw new Error("Usage: node test/reach-load.mjs [--players N] [--watchers] (64..8192, or multiples of 128 through 4096 with --watchers)");
 }
 
 const require = createRequire(import.meta.url);
@@ -124,8 +128,13 @@ async function provision(n, sector) {
 }
 
 function pose(c, seq, onBeacon=false) {
-  const x = c.z%64 * 64 + (onBeacon ? 7 : 26) + seq;
-  const y = Math.floor(c.z/64)*64 + (onBeacon ? 8 : 16+c.slot);
+  // In a crowded view, keep each active boat near its block's central
+  // intersection, so radius 30 always spans its three extra subscriptions.
+  const col = c.z%64, row = Math.floor(c.z/64);
+  const dx = watching ? (col%2 ? 43 : 12)+3*Math.floor(c.slot/16) : 26;
+  const dy = watching ? (row%2 ? 39 : 5)+c.slot%16 : 16+c.slot;
+  const x = col*64 + (onBeacon ? 7 : dx) + seq;
+  const y = row*64 + (onBeacon ? 8 : dy);
   const value = {t:"pose",id:c.id,x,y,h:1,c:c.slot%6,seq};
   c.pending = value;
   c.sent = now();
@@ -144,14 +153,27 @@ function caughtUp(c, expected) {
     });
 }
 
+// Each group of 128 occupies the four corners around one intersection.
+// The first group straddles both seams. At 4096 players this forms a
+// contiguous 16 by 8 grid with 128 simultaneous subscribers per sector.
+function block(i,offset=0) {
+  const group=Math.floor(i/128);
+  const corner=(Math.floor(i/32)+offset)%4;
+  const x=(64+group%8*2-corner%2)%64;
+  const y=(64+Math.floor(group/8)*2-Math.floor(corner/2))%64;
+  return y*64+x;
+}
+
 async function spread() {
   // Multiplication by an odd number permutes a power-of-two grid. This
   // populates different rows/columns of the same torus in groups of 32.
   const start = now();
-  const clients = await provision(count, i => Math.floor(i/32)*137 % 4096);
+  const clients = await provision(count, watching ? i=>block(i) : i=>Math.floor(i/32)*137 % 4096);
+  const observers = watching ? await provision(count*3,i=>block(Math.floor(i/3),i%3+1)) : [];
+  const sockets = clients.concat(observers);
   const ready = now();
-  assert.equal(live.size,count);
-  assert.ok(clients.every(c=>c.last.mask===0 && c.last.n===0));
+  assert.equal(live.size,sockets.length);
+  assert.ok(sockets.every(c=>c.last.mask===0 && c.last.n===0));
   const echo = [], barriers = [];
   const rounds = 6;
   const initialBytes=bytes, initialFrames=frames;
@@ -161,21 +183,22 @@ async function spread() {
       if (!expected.has(c.z)) expected.set(c.z,new Map());
       expected.get(c.z).set(c.id,pose(c,round,c.z===0 && c.slot===0));
     }
-    await until(()=>clients.every(c=>!c.pending && caughtUp(c,expected)), "all peers at pose "+round);
-    assert.equal(live.size,count);
+    await until(()=>sockets.every(c=>!c.pending && caughtUp(c,expected)), "all peers at pose "+round);
+    assert.equal(live.size,sockets.length);
     for(const c of clients) echo.push(c.elapsed);
     barriers.push(Math.ceil(now()-launched));
   }
   const seconds = (now()-ready)/1000;
   assert.equal(echo.length,count*rounds);
   console.log("Reach spread",JSON.stringify({
-    players:count, sectors:new Set(clients.map(c=>c.z)).size, rounds,
-    rampMs:Math.ceil(ready-start), upgradeMs:percentile(clients.map(c=>c.openMs)),
+    players:count, sockets:sockets.length, adjacentWatchers:observers.length,
+    sectors:new Set(clients.map(c=>c.z)).size, rounds,
+    rampMs:Math.ceil(ready-start), upgradeMs:percentile(sockets.map(c=>c.openMs)),
     poses:echo.length, posesPerSecond:Math.floor(echo.length/seconds), echoMs:percentile(echo),
     completeWaveMs:barriers, frames:frames-initialFrames, frameBytes:bytes-initialBytes,
-    maxFrameBytes:maxFrame, disconnected:count-live.size,
+    maxFrameBytes:maxFrame, disconnected:sockets.length-live.size,
   }));
-  for (const c of clients) close(c);
+  for (const c of sockets) close(c);
 
   // A new connection sees only durable lighthouse changes. Move the same
   // skipper across the seam and check the new sector lights independently.
@@ -183,7 +206,7 @@ async function spread() {
   await until(()=>old.last?.n===0,"old positions retired");
   assert.equal(old.last.mask,1);
   const moved = await connect(0,1);
-  await until(()=>moved.last,"neighbor initial frame");
+  await until(()=>moved.last?.n===0,"neighbor initial frame");
   assert.equal(moved.last.mask,0);
   pose(moved,1,true);
   await until(()=>moved.last.n===1 && moved.last.mask===1,"beacon in new sector");
@@ -193,7 +216,7 @@ async function spread() {
 }
 
 async function crowded() {
-  const z = 300*137 % 4096;
+  const z = watching ? 2080 : 300*137 % 4096;
   const clients = await provision(256,()=>z);
   // Oracle: 128 participants, 128 listeners, one bounded sample. Excess
   // upgrades and seats fail, then a listener can fill a vacated seat.

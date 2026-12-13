@@ -64,6 +64,8 @@ bash platforms/stage.sh "$dest"
 mkdir -p "$dest/peers"
 cp ../id/peer-explorer/public/{index.html,view.css} "$dest/peers/"
 node_modules/.bin/esbuild ../id/peer-explorer/main.ts --bundle --format=esm --outfile="$dest/peers/main.js"
+mkdir -p "$dest/reach"
+cp reach/{app,world,mesh,iroh,protocol,sea}.mjs reach/{index.html,reach.css} "$dest/reach/"
 node stage-iroh.mjs "$dest"
 node portable.mjs "$dest"
 # Publish only the allowlisted files, and only after all builds succeed.
