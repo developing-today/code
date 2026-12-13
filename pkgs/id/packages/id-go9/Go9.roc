@@ -117,6 +117,18 @@ Go9 := {}.{
         }
     )
 
+    ## Turn the simple hint policy into an ordinary, replayable action
+    ## for the active player. Pass only when no stone placement is legal.
+    ## Once both players pass, the bot cannot continue into scoring.
+    suggest_action : State -> Try(Action, Failure)
+    suggest_action = |state| match state.status {
+        Status.ScoringReady => Err(Failure.Finished)
+        Status.ToMove(player) => match suggest_placement(state) {
+            Ok(hint) => Ok(Action.Place({ player, at: hint.at }))
+            Err(NoPlacement) => Ok(Action.Pass(player))
+        }
+    }
+
     center_gap : Position -> U64
     center_gap = |point| {
         dx = if point.x < 4 { 4 - point.x } else { point.x - 4 }
@@ -571,5 +583,56 @@ expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.
     Ok(hint_finished) => match Go9.suggest_placement(hint_finished) {
         Err(NoPlacement) => Bool.True
         Ok(_) => Bool.False
+    }
+}
+
+
+collect_auto_actions : Go9.State, U64, List(Go9.Action) -> Try(List(Go9.Action), [Unavailable])
+collect_auto_actions = |position, left, trace| {
+    if left == 0 { Ok(trace) }
+    else {
+        match Go9.suggest_action(position) {
+            Err(_) => Err(Unavailable)
+            Ok(action) => match Go9.apply(position, action) {
+                Err(_) => Err(Unavailable)
+                Ok(applied) => collect_auto_actions(applied.state, left - 1, List.append(trace, action))
+            }
+        }
+    }
+}
+
+expect match collect_auto_actions(Go9.start, 12, []) {
+    Err(_) => Bool.False
+    Ok(trace) => match (List.first(trace), List.get(trace, 1), Go9.replay(trace), collect_auto_actions(Go9.start, 12, [])) {
+        (Ok(Go9.Action.Place(first)), Ok(Go9.Action.Place(second)), Ok(done), Ok(repeated)) =>
+            code(first.player) == 1 and first.at.x == 4 and first.at.y == 4 and
+            code(second.player) == 2 and second.at.x == 4 and second.at.y == 3 and
+            done.ply == 12 and List.len(trace) == 12 and
+            match Go9.replay(repeated) {
+                Ok(again) => same_board(done.board, again.board) and same_board(done.previous, again.previous)
+                Err(_) => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect {
+    saturated = { ..Go9.start, board: List.repeat(1, 81) }
+    match Go9.suggest_action(saturated) {
+        Ok(Go9.Action.Pass(side)) =>
+            code(side) == 1 and
+            match Go9.apply(saturated, Go9.Action.Pass(side)) {
+                Ok(passed) => passed.state.consecutive_passes == 1 and passed.state.ply == 1
+                Err(_) => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(auto_finished) => match Go9.suggest_action(auto_finished) {
+        Err(Go9.Failure.Finished) => Bool.True
+        _ => Bool.False
     }
 }
