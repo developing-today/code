@@ -26,6 +26,18 @@ GoText := {}.{
         }
     }
 
+    ## Format a board cell in canonical uppercase Go notation. The skipped
+    ## I column and the inverted ranks are the same as coordinate().
+    format_coordinate : Go9.Position -> Try(Str, Failure)
+    format_coordinate = |position| {
+        if position.x >= 9 or position.y >= 9 {
+            Err(Failure.BadCoordinate)
+        } else {
+            column = List.get(["A", "B", "C", "D", "E", "F", "G", "H", "J"], position.x) ?? ""
+            Ok(Str.concat(column, rank_label(position.y)))
+        }
+    }
+
     ## Exact ASCII "pass"/"PASS" or a board coordinate, no trimming.
     play : Go9.State, Str -> Try(Go9.Accepted, Failure)
     play = |state, command| match state.status {
