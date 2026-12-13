@@ -82,6 +82,7 @@ pub mod openmetrics;
 pub mod passkeys;
 pub mod prepared_xacts;
 pub mod prom_lint;
+pub mod pg_migration_lint;
 pub mod pushgateway;
 pub mod quic_v2;
 pub mod ratelimit;
