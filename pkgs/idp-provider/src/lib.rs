@@ -86,6 +86,7 @@ pub mod jws_b64;
 pub mod merge;
 pub mod openmetrics;
 pub mod otel_batch;
+pub mod owner_ref_lint;
 pub mod passkeys;
 pub mod paxos_faults;
 pub mod prepared_xacts;
