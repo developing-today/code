@@ -538,3 +538,196 @@ fn shared_fork_bytes_freeze_the_native_chain() {
     assert_eq!(after.applied, before.applied);
     assert_eq!(after.proofs, before.proofs);
 }
+
+/// The native side of the policy-snapshot matrix (#22076, IDEA-0021):
+/// the shared fixture now carries the same signed inputs and waiting
+/// snapshots the hosted matrix suite
+/// (`hosted-worker/test/policy-snapshot-matrix.test.ts`, PR #24178)
+/// drives through the two hosted stores, and the native store must
+/// decide every cell the same way — identical outcome labels per
+/// delivery, an identical canonical record in author-neutral list
+/// form (the visible projection), and an identical
+/// application-visible projection: every applied event's author,
+/// sequence, ID, kind and backlink, in (author, seq) order — the
+/// graph an application reads, beyond the canonical record's IDs.
+///
+/// Oracle: the native decision procedure itself (`EventStore`), held
+/// to the per-cell labels and projections the shared fixture pins,
+/// which are the hosted stores' verified outcomes at the same cells.
+#[test]
+fn shared_policy_matrix_matches_native_decisions_and_projections() {
+    let fixture = shared_vectors();
+    let matrix = &fixture["bridge_policy_matrix"];
+    let events = matrix["events"].as_array().expect("matrix events");
+    assert_eq!(events.len(), 6, "matrix fixture retains every event");
+    let mut bytes_by_name: std::collections::BTreeMap<String, Vec<u8>> =
+        std::collections::BTreeMap::new();
+    for event in events {
+        let name = event["name"].as_str().expect("event name").to_owned();
+        let raw = unhex(event["bytes_hex"].as_str().expect("event bytes"));
+        let decoded = id::chain::decode(&raw).expect("matrix event decodes natively");
+        assert_eq!(
+            hex(decoded.id.as_bytes()),
+            event["id_hex"].as_str().expect("event id"),
+            "{name} id"
+        );
+        assert_eq!(
+            u64::from(decoded.header.seq_num),
+            event["seq"].as_u64().expect("event seq"),
+            "{name} seq"
+        );
+        let authors = common::ingest::authors_of(std::slice::from_ref(&raw));
+        assert_eq!(authors.len(), 1);
+        assert_eq!(
+            hex(&authors[0]),
+            event["author_hex"].as_str().expect("event author"),
+            "{name} author"
+        );
+        bytes_by_name.insert(name, raw);
+    }
+
+    let cells = matrix["cells"].as_array().expect("matrix cells");
+    assert_eq!(cells.len(), 5, "matrix fixture retains every cell");
+    for cell in cells {
+        let cell_name = cell["name"].as_str().expect("cell name");
+        let limits = &cell["waiting_limits"];
+        let per_author = limits["per_author"].as_u64().expect("per-author cap") as usize;
+        let total = limits["total"].as_u64().expect("total cap") as usize;
+        let max_age = limits["max_age_ms"].as_u64().expect("waiting age cap");
+        let limits = WaitingLimits::new(per_author, max_age).with_total(total);
+        let steps = cell["steps"].as_array().expect("cell steps");
+        let first_now = steps[0]["now_ms"].as_u64().expect("first step clock");
+        let storage = MemStorage::default();
+        let mut store =
+            EventStore::open_with(&storage, limits, first_now).expect("open store");
+        let mut delivered: Vec<Vec<u8>> = Vec::new();
+        for step in steps {
+            let now = step["now_ms"].as_u64().expect("step clock");
+            let batch: Vec<Vec<u8>> = step["deliver"]
+                .as_array()
+                .expect("step deliveries")
+                .iter()
+                .map(|name| {
+                    let raw = bytes_by_name
+                        .get(name.as_str().expect("delivered event name"))
+                        .expect("delivered event is in the fixture")
+                        .clone();
+                    delivered.push(raw.clone());
+                    raw
+                })
+                .collect();
+            let outcomes = store.ingest_batch(&batch, now).expect("native ingest step");
+            let labels: Vec<String> = outcomes
+                .iter()
+                .map(|outcome| match outcome {
+                    Ingest::Waiting { .. } => "waiting".to_owned(),
+                    Ingest::Accepted { released, .. } => format!(
+                        "accepted+released:{}",
+                        released
+                            .iter()
+                            .map(|id| hex(id.as_bytes()))
+                            .collect::<Vec<_>>()
+                            .join(",")
+                    ),
+                    Ingest::Duplicate { .. } => "duplicate".to_owned(),
+                    Ingest::Refused(id::event_store::Refusal::WaitingFull) => {
+                        "refused:waiting_full".to_owned()
+                    }
+                    Ingest::Refused(id::event_store::Refusal::Malformed(_)) => {
+                        "refused:malformed".to_owned()
+                    }
+                    other => format!("unexpected:{other:?}"),
+                })
+                .collect();
+            let expected: Vec<&str> = step["expected"]
+                .as_array()
+                .expect("pinned step outcomes")
+                .iter()
+                .map(|label| label.as_str().expect("outcome label"))
+                .collect();
+            assert_eq!(labels, expected, "cell {cell_name} step at {now}");
+        }
+
+        let authors = common::ingest::authors_of(&delivered);
+        let canonical =
+            common::ingest::canonical(&store, &authors).expect("native canonical projection");
+        // The visible projection: the canonical record in
+        // author-neutral list form, as in the bounded ingest cut.
+        let mut projection_chains = Vec::new();
+        let mut projection_applied = Vec::new();
+        for (author, chain) in &canonical.chains {
+            let mut ids = Vec::new();
+            for seq in 0..chain.next_seq {
+                let event = store
+                    .event(author, seq)
+                    .expect("read applied event")
+                    .expect("applied event is stored");
+                ids.push(hex(event.id.as_bytes()));
+            }
+            projection_chains.push(serde_json::json!({
+                "author": hex(author),
+                "next_seq": chain.next_seq,
+                "head": chain.head.map(|id| hex(id.as_bytes())),
+                "frozen": chain.frozen,
+            }));
+            projection_applied.push(serde_json::json!({
+                "author": hex(author),
+                "ids": ids,
+            }));
+        }
+        let projection_proofs: Vec<String> = canonical
+            .proofs
+            .iter()
+            .map(|(author, (seq, first, second))| {
+                format!(
+                    "{}:{}:{}:{}",
+                    hex(author),
+                    seq,
+                    hex(first.as_bytes()),
+                    hex(second.as_bytes())
+                )
+            })
+            .collect();
+        let projection_waiting: Vec<String> = store
+            .waiting_ids()
+            .expect("read waiting IDs")
+            .iter()
+            .map(|id| hex(id.as_bytes()))
+            .collect();
+        assert_eq!(
+            serde_json::json!({
+                "chains": projection_chains,
+                "applied": projection_applied,
+                "waiting": projection_waiting,
+                "proofs": projection_proofs,
+            }),
+            cell["visible_projection"],
+            "cell {cell_name} visible projection"
+        );
+
+        // The application-visible projection: the applied graph
+        // itself — author, sequence, ID, kind and backlink of every
+        // applied event, in (author, seq) order.
+        let mut application_projection = Vec::new();
+        for (author, chain) in &canonical.chains {
+            for seq in 0..chain.next_seq {
+                let event = store
+                    .event(author, seq)
+                    .expect("read applied event")
+                    .expect("applied event is stored");
+                application_projection.push(serde_json::json!({
+                    "author": hex(author),
+                    "seq": seq,
+                    "id": hex(event.id.as_bytes()),
+                    "kind": event.header.extensions.kind,
+                    "backlink": event.header.backlink.map(|id| hex(id.as_bytes())),
+                }));
+            }
+        }
+        assert_eq!(
+            serde_json::json!(application_projection),
+            cell["application_projection"],
+            "cell {cell_name} application-visible projection"
+        );
+    }
+}
