@@ -16,6 +16,8 @@ This chapter is the inventory of named, versioned formats a reader, operator or 
 
 A "file" in ID is a name (an iroh-blobs tag) pointing at an immutable blob hash, plus TagStore metadata. That model is implemented once, in FileOps (below), and shared by the CLI, the REPL, the meta protocol and the web layer.
 
+When `id serve` has an explicit `[storage] fetched_blob_cache_bytes` cap, it runs periodic mark/sweep GC over untagged fetched blobs. The LRU uses successful range-transfer starts as touches. The active blob-gate reference index is a conservative GC root: all world-referenced content is retained, and the pass aborts if that index is unavailable. Tagged files remain ordinary Iroh GC roots regardless of the cache cap.
+
 ## The tag store and registry
 
 | Item             | Value                                                                                                                                                  |

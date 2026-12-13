@@ -88,6 +88,8 @@ pub struct ServerConfig {
     /// The #2247 rolling-window abuse budgets. Defaults apply when
     /// the file has no `[budgets]` table.
     budgets: id_core::abuse::BudgetPolicy,
+    /// Storage retention settings. Missing `[storage]` keeps blob GC disabled.
+    storage: StoragePolicy,
     /// The `[[boundaries]]` declarations in force and the `[residency]` policy (#8851).
     boundaries: Boundaries,
     /// Every local key, for users and groups alike. Keys are unique within the config.
@@ -129,6 +131,13 @@ pub struct PolicySpec {
     pub freshness_window: Option<Duration>,
     /// Who may pull a world's events from this server.
     pub pull_policy: PullPolicy,
+}
+
+/// Optional disk cap for untagged fetched blobs kept for re-serving.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StoragePolicy {
+    /// Maximum bytes retained in the fetched-blob LRU. `None` disables GC.
+    pub fetched_blob_cache_bytes: Option<u64>,
 }
 
 /// Who may create a group. Anyone may by default. A config may list who may.
@@ -244,6 +253,12 @@ impl ServerConfig {
     #[must_use]
     pub const fn budgets(&self) -> &id_core::abuse::BudgetPolicy {
         &self.budgets
+    }
+
+    /// Storage retention settings as configured (or unset).
+    #[must_use]
+    pub const fn storage(&self) -> StoragePolicy {
+        self.storage
     }
 
     /// The boundary declarations in force and the residency policy (#8851). A config with

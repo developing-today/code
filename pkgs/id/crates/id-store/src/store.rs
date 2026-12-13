@@ -45,11 +45,17 @@
 //! # }
 //! ```
 
+use std::path::{Path, PathBuf};
+
 use anyhow::Result;
 use iroh_base::SecretKey;
 use iroh_blobs::{
     api::Store,
-    store::{fs::FsStore, mem::MemStore},
+    store::{
+        GcConfig,
+        fs::{FsStore, options::Options as FsOptions},
+        mem::MemStore,
+    },
 };
 use tokio::fs as afs;
 
@@ -386,12 +392,23 @@ impl StoreType {
 /// # }
 /// ```
 pub async fn open_store(ephemeral: bool) -> Result<StoreType> {
+    open_store_with_gc(ephemeral, None).await
+}
+
+/// Opens the blob store with optional Iroh file-store garbage collection.
+///
+/// A GC policy is ignored for an ephemeral store. Persistent callers that do
+/// not need automatic collection should keep using [`open_store`].
+pub async fn open_store_with_gc(ephemeral: bool, gc: Option<GcConfig>) -> Result<StoreType> {
     if ephemeral {
-        Ok(StoreType::Ephemeral(MemStore::new()))
-    } else {
-        let store = FsStore::load(STORE_PATH).await?;
-        Ok(StoreType::Persistent(store))
+        return Ok(StoreType::Ephemeral(MemStore::new()));
     }
+    let root = Path::new(STORE_PATH);
+    let mut options = FsOptions::new(root);
+    options.gc = gc;
+    let db_path = PathBuf::from(STORE_PATH).join("blobs.db");
+    let store = FsStore::load_with_opts(db_path, options).await?;
+    Ok(StoreType::Persistent(store))
 }
 
 #[cfg(test)]
@@ -420,6 +437,17 @@ mod tests {
     #[tokio::test]
     async fn test_ephemeral_store() {
         let store = open_store(true).await.unwrap();
+        assert!(matches!(store, StoreType::Ephemeral(_)));
+        store.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_ephemeral_store_ignores_persistent_gc_configuration() {
+        let gc = GcConfig {
+            interval: std::time::Duration::from_secs(1),
+            add_protected: None,
+        };
+        let store = open_store_with_gc(true, Some(gc)).await.unwrap();
         assert!(matches!(store, StoreType::Ephemeral(_)));
         store.shutdown().await.unwrap();
     }
