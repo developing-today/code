@@ -1,5 +1,19 @@
 # Aurora Reach
 
+## Last Rescue
+
+Launch [the rescue campaign](https://id-launchpad.developing-today.workers.dev/try/reach/) or enter `rescue 0` in the terminal. Charts 0 through 5 rotate the three passengers and mirror the coastline. Get two to the lighthouse in each of three bays. Save all nine for a perfect rescue.
+
+- Move with `w`, `a`, `s`, `d` or wait with `.`. Every legal move spends one unit of fuel. Krakens aim at your current square. Watch the forecast. Swapping places with one costs a heart too.
+- Capital letters jump two tiles. Skip a reef or sail through a strike unhurt. Only the landing tile counts. Try `a` then `A` on the first chart to rescue Pip. The jump costs one charge and he returns two.
+- Rue adds four fuel and Bo adds a heart. A can holds six fuel. The pearl is worth 300 points. Each passenger adds 150 and all three together earn a further 200 on docking. Reaching port adds 500 plus ten per unused fuel.
+- Docking with two aboard ends that bay immediately. Choose `tank`, `jets` or `armor` for the rest of the voyage. `ocean` starts Free Sail.
+- The browser saves locally. Its logbook can race a completed voyage turn by turn. Each LR1 replay carries a chart number and accepted actions, capped at 256 bytes. The guest reconstructs the score. A replay does not authenticate who sailed.
+
+Run `node apps/aurora-reach/test-rescue.mjs` from `pkgs/id` on Fleet after building the web guest. The pilot plans routes with a separate model, checks the forecast and score after each action, and reopens checkpoints in a second instance.
+
+## Free Sail
+
 Sail from lighthouse to lighthouse and keep a chain of perfect crossings. The world wraps after 4,096 cells on each axis. Every 64-cell square has 16 lights, spaced 16 cells apart. The voyage works offline, including the score, destination, next direction, and the last three ports.
 
 - Use `w`, `a`, `s`, `d` to sail north, west, south or east one cell.
@@ -8,7 +22,7 @@ Sail from lighthouse to lighthouse and keep a chain of perfect crossings. The wo
 - Use `sail 72 72` to travel to another crew. Coordinates range from 0 to 4095. Travel keeps points and deliveries, starts a new leg and clears the chain. Travel itself never earns points.
 - Use `reset` for a new voyage.
 
-Each browser, Plaza and terminal instance runs the same pure Roc rules. `records` includes your position, heading (north is zero, then clockwise), sector, destination, route statistics, and the lighthouse index in row order (16 when at sea). Your personal course is independent of the cooperative lights visible in the [shared world](https://id-launchpad.developing-today.workers.dev/try/reach/).
+Each browser, Plaza and terminal instance runs the same pure Roc rules. `records` includes your position, heading (north is zero, then clockwise), sector, destination, route statistics, and the lighthouse index in row order (16 when at sea). Your personal course is independent of the cooperative lights visible in the [shared world](https://id-launchpad.developing-today.workers.dev/try/reach/#free).
 
 The `AR1` checkpoint contains only the current leg, counters and three port IDs. It is bounded to 128 bytes and never includes remote identities or network traffic. Personal scores are for play, with no proof of authorship. The counters saturate at one billion deliveries or steps per leg and 300 billion points.
 
