@@ -951,11 +951,15 @@ async function curate(command) {
   await api(command);
   await refresh();
 }
+// A feature change or catalog refresh may redraw this listing while
+// the administrator is typing. Keep only the alias for this release.
+let aliasDraft;
 function curation(x) {
   const section = el("section",null,"curation");
   const input = el("input");
   input.id = "alias";
-  input.value = x.name;
+  input.value = aliasDraft?.id===x.id ? aliasDraft.value : x.name;
+  input.oninput = ()=>{ aliasDraft = {id:x.id,value:input.value}; };
   input.maxLength = 256;
   input.setAttribute("aria-label","Default alias");
   const assign = button("Set default",()=>curate({op:"alias",alias:input.value,id:x.id}),"assign");

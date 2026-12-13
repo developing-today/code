@@ -214,9 +214,9 @@ async function exercise(page, mf) {
     assert.deepEqual(first.history.map(item=>item.id),[first.head]);
     await page.waitForSelector("#auto-history button:enabled");
     // The second automatic write may wait for the ten-second upload window.
-    const second = await progress("write",()=>editSheet(137));
-    assert.notEqual(second.head,first.head);
-    assert.deepEqual(second.history.map(item=>item.id),[second.head,first.head]);
+    const secondBackup = await progress("write",()=>editSheet(137));
+    assert.notEqual(secondBackup.head,first.head);
+    assert.deepEqual(secondBackup.history.map(item=>item.id),[secondBackup.head,first.head]);
 
     page.once("dialog",dialog=>dialog.accept());
     const older = await progress("read",()=>page.locator("#auto-history button").nth(1).click());
@@ -224,7 +224,7 @@ async function exercise(page, mf) {
     await page.waitForFunction(()=>JSON.parse(document.getElementById("records").textContent).values.A2===86);
     // Inspecting an older version must leave the newest remote copy intact.
     const freshList = ()=>progress("list",()=>page.click("#auto-refresh"));
-    assert.deepEqual(await freshList(),second);
+    assert.deepEqual(await freshList(),secondBackup);
     page.once("dialog",dialog=>dialog.accept());
     await progress("clear",()=>page.click("#auto-clear"));
     await page.waitForSelector("#auto-clear",{state:"hidden"});

@@ -505,6 +505,8 @@ async function exercise(browser, width) {
     await command("feature", "#feature");
     assert.equal((await read()).listings.find(entry => entry.id === item.id).featured, true);
     await page.fill("#alias", "daily");
+    await page.locator("#feature").filter({hasText:"Unfeature"}).waitFor();
+    assert.equal(await page.inputValue("#alias"),"daily");
     await command("alias", "#assign");
     assert.equal((await read()).aliases.daily, item.id);
     for (const query of ["alias=daily", new URLSearchParams({ namespace:group, name }).toString()]) {

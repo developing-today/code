@@ -974,11 +974,8 @@ body:has(#game-dialog[open]) {overflow:hidden}
 #activity.unsaved::before {background:currentColor}
 #controls > details > summary { cursor:pointer; padding:.82rem 0; color:var(--text); }
 #controls > details {border-top:1px solid var(--border); min-width:0; margin-top:.4rem;}
-#recovery fieldset {margin:1rem 0; min-width:0; border:1px solid var(--border); border-radius:.8rem;}
 #recovery p, #progress-note {font-size:.87rem;line-height:1.5}
 #recovery button, #restart {min-height:44px}
-#backup-delete:not(:disabled) {color:#ffbdac}
-#backup-status {color:var(--accent)}
 #restart {background:transparent; color:var(--muted); border-color:transparent; font-size:.86rem;}
 #restart:focus-visible, #restart:hover {color:var(--text);border-color:var(--border)}
 
