@@ -51,3 +51,10 @@ export function readContext(params, room) {
     throw new Error("Invalid forum quote.");
   return {target, quote};
 }
+
+export function conversationURL(room, id, forum = room === "forum", target) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(room) || !graphId.test(id)) throw new Error("Invalid conversation.");
+  const params = new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
+  if (room === "links" && target) params.set("target",normalizeTarget(target));
+  return "/try/player/?" + params;
+}

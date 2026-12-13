@@ -39,7 +39,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.standard(panel(model), "Try four focus blocks")
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try four focus blocks")
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -51,8 +51,10 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.parse(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "That line is too long." }
+update = |model, _pid, raw| match Commands.read(raw, 160) {
+    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
+    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
+    Help => { ..model, ok: Bool.True, message: "Use a 24-hour clock and 1 to 12 blocks. Breaks go between blocks only. ${help}" }
     Reset => init(0)
     Example => example(model)
     Submit(words) => apply(model, words)

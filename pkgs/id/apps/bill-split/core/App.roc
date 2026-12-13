@@ -39,7 +39,7 @@ panel : Model -> Panel.Data
 panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| Panel.standard(panel(model), "Try an example")
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 
 stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
@@ -51,8 +51,10 @@ arg : List(Str), U64 -> Str
 arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| match Commands.parse(raw, 160) {
-    TooLong => { ..model, ok: Bool.False, message: "That line is too long." }
+update = |model, _pid, raw| match Commands.read(raw, 160) {
+    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
+    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
+    Help => { ..model, ok: Bool.True, message: "Use 1 to 100 people and a whole tip percent. Omit currency and percent signs. ${help}" }
     Reset => init(0)
     Example => example(model)
     Submit(words) => apply(model, words)
@@ -62,9 +64,10 @@ Model : { cents : U64, people : U64, percent : U64, message : Str, ok : Bool }
 
 title = "Bill Split"
 app_id = "bill-split"
+help = "Enter the bill, people and tip percent. Try split 42.50 3 18"
 
 init : U64 -> Model
-init = |_seed| { cents: 0, people: 0, percent: 0, message: "Enter the bill, people and tip percent. Try split 42.50 3 18", ok: Bool.True }
+init = |_seed| { cents: 0, people: 0, percent: 0, message: help, ok: Bool.True }
 
 example : Model -> Model
 example = |model| apply(model, ["split", "42.50", "3", "18"])

@@ -17,6 +17,7 @@ interface Env {
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
   GRAPH: D1Database;
+  GRAPH_HISTORY?: string;
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
@@ -117,6 +118,8 @@ export default {
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
+          feeds: ["recent","forum","chat","links","connections","room","target"],
+          feedPage: { max:50, cursors:["before","after"], signedIn:["mine"] },
           roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
           sprites: { editor: new URL("/try/sprites/", url).href, sdk: new URL("/try/sprites/sdk.mjs", url).href,
             reference: new URL("/try/graph/api?room=sprites&reference=1", url).href,
@@ -140,6 +143,10 @@ export default {
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
+      }
+      if (url.pathname === "/try/haven/api") {
+        const view = request.headers.get("x-haven-view");
+        if (view && view.length <= 96) headers.set("x-haven-view", view);
       }
       if ((url.pathname === "/try/realms/api" || url.pathname === "/try/haven/api") && request.method === "GET") {
         const tag = request.headers.get("if-none-match");
@@ -191,6 +198,8 @@ export default {
           }
         },
       });
+      if (!hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-public-activity", ""); } });
       if (everyday)
         rewrite.on("noscript", {
           element(el) {
@@ -216,7 +225,7 @@ export default {
         rewrite.on("#midway", {
           element(el) {
             el.prepend(
-              '<a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
+              '<a href="/try/realms/hollow.html">Play Bell Hollow</a><a href="/try/realms/expedition.html">Play Lantern Trail</a><a href="/try/realms/">Play Realms ↗</a>',
               { html: true },
             );
           },

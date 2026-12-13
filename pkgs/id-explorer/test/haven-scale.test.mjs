@@ -139,3 +139,61 @@ test("4,096 synthetic residents join, refresh and exchange supplies across 64 do
     fullMs:Math.round(full-joined),fullBytes,idleMs:Math.round(idle-full),idleBytes:0,idleQueries:0,
   }));
 });
+
+// Oracle: applying a compact reply to the matching public frame must give
+// exactly the same JSON as a fresh unhinted read, including on clock changes.
+test("private updates reuse only the current roster for the same viewer",async t=>{
+  const db=catalogDb(), other=catalogDb();
+  t.after(db.close);
+  t.after(other.close);
+  for (const storage of [db,other]) {
+    assert.equal(dockFrame(storage,"Alice",join(0),now).status,200);
+    assert.equal(dockFrame(storage,"Bob",join(1),now).status,200);
+  }
+  const view=res=>res.headers.get("x-haven-view");
+  const full=(id,ms=0)=>dockFrame(db,id,null,now+ms);
+  const alice=full("Alice"),bob=full("Bob"),guest=full("");
+  const base=view(alice), first=await alice.json();
+  assert.ok(base && !base.includes("Alice") && base!==view(bob));
+  const gather={op:"gather",good:2,version:2,seatRevision:first.me.seatRevision};
+  const compact=async(res,prior,ms)=>{
+    assert.equal(res.status,200);
+    assert.equal(view(res),base);
+    const data=await res.json();
+    assert.deepEqual(Object.keys(data).sort(),["me","reuse","signedIn","version"]);
+    assert.equal(data.reuse,base);
+    const merged={...prior,me:data.me,version:data.version,signedIn:data.signedIn};
+    assert.deepEqual(merged,await full("Alice",ms).json());
+    return merged;
+  };
+  const sent=dockFrame(db,"Alice",gather,now,null,base);
+  const current=await compact(sent,first,0);
+  assert.equal(current.version,3);
+  assert.deepEqual(current.me.stock,[1,1,2]);
+  assert.equal(current.me.energy,5);
+  assert.equal(dockFrame(db,"Alice",gather,now,null,base).status,409);
+  assert.equal(dockFrame(db,"Alice",null,now,tag(sent),base).status,304);
+  assert.equal(dockFrame(db,"Bob",null,now,tag(bob),view(bob)).status,200);
+  assert.notEqual(tag(full("Bob")),tag(bob));
+  const spectator=await dockFrame(db,"",null,now,tag(guest),view(guest)).json();
+  assert.equal(spectator.reuse,view(guest));
+  assert.equal(spectator.me,null);
+  assert.doesNotMatch(JSON.stringify(spectator),/seatRevision|stock|energy/);
+  for (const id of ["Bob","Cara",""]) {
+    const switched=await dockFrame(db,id,null,now,null,base).json();
+    assert.deepEqual(switched,await full(id).json());
+  }
+  for (const storage of [other,{...db}])
+    assert.equal((await dockFrame(storage,"Alice",null,now,null,base).json()).members.length,2);
+  assert.equal((await compact(dockFrame(db,"Alice",null,now+1000,tag(sent),base),current,1000)).me.refill,59);
+  assert.equal((await compact(dockFrame(db,"Alice",null,now+60_000,tag(sent),base),current,60_000)).me.energy,6);
+  const late=now+300_000;
+  const expired=dockFrame(db,"Alice",null,late,null,base);
+  assert.ok((await expired.json()).members.every(p=>!p.recent));
+  // Returning from inactivity changes the public badge, even on a gather.
+  const active=dockFrame(db,"Alice",{...gather,version:3,seatRevision:current.me.seatRevision},late,null,view(expired));
+  assert.deepEqual((await active.json()).members.map(p=>p.recent),[true,false]);
+  const offered=dockFrame(db,"Alice",{op:"offer",version:4,give:0,want:1},late,null,view(active));
+  assert.deepEqual((await offered.json()).members[0].offer,{give:0,want:1});
+  assert.notEqual(view(offered),view(active));
+});

@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="./style.css">
     <link rel="stylesheet" href="./party.css">
     <link rel="stylesheet" href="./journeys.css">
+    <link rel="stylesheet" href="./vale.css">
     <script type="module" src="./app.mjs"></script>
   </head>
   <body data-state="loading">
@@ -28,6 +29,13 @@
         <button id="refresh" title="Refresh realm" aria-label="Refresh realm">↻</button>
         <span id="clock" class="push">Opening realm…</span>
       </nav>
+      <section id="valeGate" hidden>
+        <div><small>WALKING ADVENTURE</small><strong>Lantern Vale</strong>
+          <p>Find Mira’s fox, open a mountain pass and rebuild a town. Solo, shared and private journeys save separately.</p>
+        </div>
+        <a id="playVale" href="./?vale=1">Play solo</a>
+        <button id="enterVale" hidden>Enter shared town</button>
+      </section>
       <section id="partyPanel" class="card" hidden>
         <div class="partyRow">
           <svg class="partyMark" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
@@ -116,6 +124,11 @@
           <p>Pick a play style, move your hall and help other crews. Your workers take a turn every five minutes, even when you’re away.</p>
           <p id="terms">Claim one permanent hall in this realm. Its location and orders are public.</p>
           <button id="join" class="primary" aria-describedby="terms">Claim a hall</button>
+          <div class="solo">
+            <strong>Bell Hollow</strong>
+            <a href="/try/realms/hollow.html">Enter mine</a>
+            <p>Explore on foot, help the townsfolk and rebuild a village.</p>
+          </div>
           <div class="solo">
             <strong>Lantern Trail</strong>
             <a id="solo" href="/try/realms/expedition.html">Play solo</a>
@@ -256,11 +269,13 @@
       </div>
       <footer class="row">
         <a href="/try/store/">Launchpad</a>
+        <a href="/try/realms/hollow.html">Bell Hollow ↗</a>
         <a href="/try/realms/expedition.html">Lantern Trail ↗</a>
         <a href="/try/player/?app=loomdeep">Classic &amp; arena ↗</a>
         <span class="push">Loomdeep · Roc</span>
       </footer>
     </main>
+    <section id="valeGame" aria-label="Lantern Vale" hidden></section>
     <dialog id="guildHall" class="social" aria-labelledby="guildTitle">
       <div class="row dialogHeading">
         <h2 id="guildTitle">Guild hall</h2>
