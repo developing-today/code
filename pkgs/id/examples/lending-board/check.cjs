@@ -10,7 +10,8 @@ async function run() {
  const browser = await chromium.launch({args:["--no-sandbox"]});
  try {
   for (const mobile of [false,true]) {
-    const context = await browser.newContext({offline:true,hasTouch:mobile,isMobile:mobile,viewport:{width:mobile?360:1100,height:800}});
+    const settings = {offline:true,hasTouch:mobile,isMobile:mobile,viewport:{width:mobile?360:1100,height:800}};
+    const context = await browser.newContext(settings);
     const page = await context.newPage();
     page.on("pageerror", e => console.error(e));
     const bad = [];
@@ -70,8 +71,23 @@ async function run() {
     });
     await page.getByText("Could not load that desk file. Current loans were kept.").waitFor();
     assert.equal(await page.innerText("#summary"),"2 of 3 available");
-    const other = {...saved, loans:[{equipment:"DRILL-01", borrower:"BORROWER-BOB"}]};
-    const conflict = {name:"conflict.json", mimeType:"application/json", buffer:Buffer.from(JSON.stringify(other))};
+    // Generate the conflicting save from a second independently prepared desk,
+    // not by editing the first desk's file. Both contexts are offline.
+    const secondContext = await browser.newContext(settings);
+    const second = await secondContext.newPage();
+    second.on("request", req => {if (/^https?:/.test(req.url())) bad.push(req.url());});
+    second.setDefaultTimeout(8000);
+    await second.goto(pathToFileURL(process.argv[2]).href);
+    await second.waitForSelector(row);
+    assert.equal(await second.innerText("#summary"),"3 of 3 available");
+    await second.selectOption("#person","BORROWER-BOB");
+    const clickSecond = sel => mobile ? second.tap(sel) : second.click(sel);
+    await clickSecond(row);
+    assert.equal(await second.innerText(row),"Return");
+    const [otherDownload] = await Promise.all([second.waitForEvent("download"), clickSecond("#save-desk")]);
+    const otherBytes = fs.readFileSync(await otherDownload.path());
+    assert.deepEqual(JSON.parse(otherBytes).loans, [{equipment:"DRILL-01", borrower:"BORROWER-BOB"}]);
+    const conflict = {name:"conflict.json", mimeType:"application/json", buffer:otherBytes};
     await input.setInputFiles(conflict);
     await page.getByText("Cordless drill: Different borrower").waitFor();
     assert.equal(await page.innerText(row),"Return");
@@ -86,7 +102,22 @@ async function run() {
     await click("#apply-desk");
     await page.getByText("Desk changed during review. Choose the file again.").waitFor();
     assert.equal(await page.innerText("#summary"),"3 of 3 available");
+    assert.equal(await second.innerText(row),"Return");
+    await input.setInputFiles(conflict);
+    await page.getByText("Cordless drill: Loan added").waitFor();
+    await click("#apply-desk");
+    await page.getByText("Private desk restored.").waitFor();
+    assert(await page.isDisabled(row));
+    await page.selectOption("#person","BORROWER-BOB");
+    assert.equal(await page.innerText(row),"Return");
+    page.once("dialog", dlg=>dlg.accept());
+    await click(row);
+    assert.equal(await page.innerText("#summary"),"3 of 3 available");
+    assert.equal(await second.innerText("#summary"),"2 of 3 available");
+    assert.equal(await second.innerText(row),"Return");
     assert.deepEqual(bad,[]);
+    console.log("TOOLROOM_TWO_DESKS_OK", mobile?"touch":"desktop");
+    await secondContext.close();
     console.log("TOOLROOM_OK", mobile?"touch":"desktop", JSON.stringify(rows));
     await context.close();
   }
