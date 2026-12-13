@@ -99,6 +99,99 @@ async function photo(client) {
   return result[2];
 }
 
+// Oracle: editing an existing picture stays local until Send. The original
+// download, the on-screen markup and the new graph object are checked separately.
+async function editPhoto(reader,sender,src) {
+  const {page,rows,form,writes} = reader;
+  const viewer = page.locator("dialog.picture-viewer[open]");
+  const stage = viewer.locator(".picture-stage[data-zoom][data-x][data-y]");
+  const control = name=>viewer.getByRole("button",{name,exact:true});
+  const tap = name=>control(name).tap();
+  const pose = ()=>stage.evaluate(async node=>{
+    await new Promise(resolve=>requestAnimationFrame(resolve));
+    return [node.dataset.zoom,node.dataset.x,node.dataset.y].map(Number);
+  });
+  const open = async()=>{
+    await rows.locator("img").first().tap();
+    await stage.locator("canvas").first().waitFor();
+    assert.deepEqual(await pose(),[1,0,0]);
+  };
+  // Use coordinates relative to the fitted canvas area on a phone screen.
+  const drag = async(x1,y1,x2,y2)=>{
+    await stage.scrollIntoViewIfNeeded();
+    const {x,y,width,height} = await stage.boundingBox();
+    await page.mouse.move(x+width*x1,y+height*y1);
+    await page.mouse.down();
+    await page.mouse.move(x+width*x2,y+height*y2,{steps:12});
+    await page.mouse.up();
+  };
+  await open();
+  await tap("Zoom in");
+  const [zoom] = await pose();
+  assert.ok(zoom>1);
+  await drag(.45,.45,.65,.55);
+  const [,dx,dy] = await pose();
+  assert.ok(Math.hypot(dx,dy)>1,"Zoomed picture did not move");
+  await tap("Zoom out");
+  assert.ok((await pose())[0]<zoom);
+  await tap("Zoom in");
+  await tap("Fit");
+  assert.deepEqual(await pose(),[1,0,0]);
+  await tap("Close");
+  await viewer.waitFor({state:"hidden"});
+
+  await open();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    control("Download").or(viewer.getByRole("link",{name:"Download",exact:true})).tap(),
+  ]);
+  assert.equal(await download.failure(),null);
+  const bytes = await readFile(await download.path());
+  const dimensions = await page.evaluate(async data=>{
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(data),c=>c.charCodeAt(0))]));
+    try { return [image.width,image.height]; }
+    finally { image.close(); }
+  },bytes.toString("base64"));
+  assert.deepEqual(dimensions,[1600,1067]);
+  await tap("Crop");
+  await drag(.26,.40,.74,.60);
+  await tap("Apply crop");
+  await tap("Draw");
+  const pixels = ()=>stage.evaluate(async node=>{
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    const sample = document.createElement("canvas");
+    sample.width = sample.height = 100;
+    for (const layer of node.querySelectorAll("canvas"))
+      sample.getContext("2d").drawImage(layer,0,0,100,100);
+    return sample.toDataURL();
+  });
+  const before = await pixels();
+  await drag(.32,.45,.68,.55);
+  assert.ok(await pixels()!==before,"Pen stroke did not appear");
+  await tap("Undo");
+  assert.ok(await pixels()===before,"Undo did not remove the pen stroke");
+  await drag(.33,.54,.67,.46);
+  assert.ok(await pixels()!==before,"Pen stroke after Undo did not appear");
+  await tap("Add to message");
+  await viewer.waitFor({state:"hidden"});
+  await form.locator(".picture-preview canvas").waitFor({state:"attached"});
+  assert.equal(writes.length,1,"Editing must not publish a picture automatically");
+  await form.locator("button[type=submit]").tap();
+  const photos = sender.rows.locator("img");
+  const copy = photos.nth(1);
+  await copy.waitFor();
+  await copy.scrollIntoViewIfNeeded();
+  const edited = await copy.evaluate(async img=>{
+    await img.decode();
+    return [img.currentSrc,img.naturalWidth,img.naturalHeight];
+  });
+  assert.equal(writes.length,2);
+  assert.notEqual(edited[0],src);
+  assert.ok(edited[1]>0 && edited[1]<1600 && edited[2]>0 && edited[2]<1067,"Expected a smaller crop");
+  assert.equal(await photos.first().evaluate(img=>img.currentSrc),src);
+  console.log("Verified tap to open, zoom, pan, fit, download, crop, markup, undo and explicit repost");
+}
+
 async function exercise() {
   const sender = await client("chat");
   const reader = await client("chat");
@@ -232,6 +325,7 @@ async function exercise() {
   assert.deepEqual(await archive.rows.locator("p").allTextContents(),
     Array.from({length:28},(_,n)=>"Update "+n));
   console.log("Verified gap-free 26-message catch-up, scroll anchoring, jump to latest and history paging");
+  await editPhoto(reader,sender,src);
   assert.deepEqual(errors,[]);
 }
 

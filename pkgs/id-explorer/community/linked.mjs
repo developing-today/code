@@ -1,4 +1,5 @@
 import { discussionURL, graphId, normalizeCategory, normalizeTarget, quoteURL } from "./discussion.mjs";
+import { openPicture } from "./picture.mjs";
 import { hasOverride } from "./target.mjs";
 
 function el(tag, text, attributes = {}) {
@@ -118,7 +119,7 @@ async function picture(file) {
   } finally { bitmap.close(); }
 }
 
-export function attachments() {
+export function attachments(viewerOptions) {
   const box = el("details",null,{class:"link-tools"});
   const label = el("summary","Add category or image");
   const category = field("Post category",{maxlength:32,spellcheck:"false"});
@@ -144,7 +145,21 @@ export function attachments() {
     task?.then(({thumb,error})=>{
       if (prepared !== task) return;
       note.textContent = error ? error.message : "Selected · "+selected.name;
-      if (thumb) preview.append(thumb);
+      if (thumb) {
+        const edit=action("",async()=>{
+          const source=selected;
+          const options=viewerOptions(true);
+          if (!source || !options.attach) return;
+          try {
+            const bitmap=await createImageBitmap(source);
+            if (source!==selected || options.signal.aborted || !edit.isConnected) return bitmap.close();
+            openPicture(edit.getRootNode(),bitmap,options);
+          } catch { note.textContent="Unable to edit this image."; }
+        });
+        edit.setAttribute("aria-label","Edit picture");
+        edit.append(thumb,"Edit");
+        preview.append(edit);
+      }
     });
     describe();
   }
@@ -172,6 +187,17 @@ export function attachments() {
         box.open = true;
         file.dispatchEvent(new Event("change",{bubbles:true}));
       });
+    },
+    attach({file:next,image}) {
+      file.value="";
+      existing.value=image;
+      box.open=true;
+      choose(next);
+      if (image) {
+        const img=el("img",null,{alt:"Attached public picture",referrerpolicy:"no-referrer"});
+        img.src="/try/graph/api?image="+encodeURIComponent(image);
+        preview.append(img);
+      }
     },
     get hasImage() { return hasImage(); },
     snapshot() { return {file:selected, image:existing.value, category:category.value}; },
@@ -226,7 +252,7 @@ export function preview(source,conversationURL,contentURL) {
   return block;
 }
 
-export function enrich(row,item,conversationURL,contentURL) {
+export function enrich(row,item,conversationURL,contentURL,viewerOptions) {
   if (item.category) row.append(el("span","#"+item.category,{class:"tag"}));
   if (item.target) row.append(targetLink(item.target,"On "+item.target));
   if (item.quoted) row.append(preview(item.quoted,conversationURL,contentURL));
@@ -243,6 +269,12 @@ export function enrich(row,item,conversationURL,contentURL) {
     function show() {
       const image = el("img",null,{loading:"lazy",decoding:"async",alt:"Image attached to this post",referrerpolicy:"no-referrer"});
       image.onerror = ()=>open.replaceWith(retry);
+      open.onclick=event=>{
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+            !image.naturalWidth || !viewerOptions) return;
+        event.preventDefault();
+        openPicture(open.getRootNode(),image,{...viewerOptions(false),href,id:item.image});
+      };
       open.replaceChildren(image);
       image.src = href;
     }

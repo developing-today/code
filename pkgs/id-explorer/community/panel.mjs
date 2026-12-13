@@ -185,7 +185,7 @@ function mount(room,embed) {
   }
   const subject = target && targetInfo(target,forum);
   const quotation = element("section",null,{class:"quotation"});
-  const extra = attachments();
+  const extra = attachments(viewerOptions);
   const filter = makeFilters(()=>changeView(null,topics));
   let contextLoaded = false;
   let thread = room !== "connections" && (primary || embed) ? initial : null;
@@ -432,6 +432,19 @@ function mount(room,embed) {
     imageHash=undefined;
     persist();
   }
+  function viewerOptions(local) {
+    const actor=viewer, parent=replyTo, draft=drafts;
+    const attach=actor && !composer.hidden ? picture=>{
+      if (!guard() || busy || composer.hidden || viewer!==actor || replyTo!==parent || drafts!==draft)
+        throw Error("Room or account changed. Open the picture again.");
+      if (!local && (extra.hasImage || needsImage) && !confirm("Replace the picture in your draft?")) return;
+      extra.attach(picture);
+      needsImage=false;
+      edited();
+      return input;
+    } : null;
+    return {signal,local,attach};
+  }
   function imageChanged() {
     const {file,image}=extra.snapshot();
     if (file || image) needsImage=false;
@@ -447,7 +460,7 @@ function mount(room,embed) {
     if (event.target.type==="file") imageChanged();
   });
   extra.box.addEventListener("click",event=>{
-    if (event.target.matches("button")) {
+    if (event.target.matches("button") && !event.target.closest(".picture-preview")) {
       needsImage=false;
       edited();
     }
@@ -490,6 +503,7 @@ function mount(room,embed) {
   }
 
   function forgetAccount() {
+    root.querySelector("dialog.picture-viewer")?.close();
     const discarded = drafts?.clear();
     drafts=undefined;
     pending=undefined;
@@ -554,7 +568,7 @@ function mount(room,embed) {
       stamp.append(parent);
     }
     row.append(stamp);
-    enrich(row,item,conversationURL,contentURL);
+    enrich(row,item,conversationURL,contentURL,viewerOptions);
     // Resolve citations from real publication records on demand. A pack
     // containing a self-declared quote edge cannot manufacture a backlink.
     if (item.hasForumQuotes) {

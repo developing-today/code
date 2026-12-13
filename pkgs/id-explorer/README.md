@@ -124,6 +124,15 @@ full address you post. Remove private parameters before sharing.
   send with or without a caption. Only the re-encoded picture is uploaded.
   Drafts require you to reattach files after a reload. Tap a picture to open
   it or **Retry picture** if it fails to load. **Filter posts** narrows the timeline.
+- Pinch, double-tap, use the wheel or press + and − to zoom. Drag to pan.
+  **Fit** resets the view. **Download** saves the original or the current edit.
+  The Android hosted app can hand downloads off to the system browser.
+- Start with **Edit** on an upload preview or tap a posted picture. Drag in
+  **Crop** and choose **Apply crop**. **Draw** offers pen colors, widths and
+  **Undo**. Edits stay in memory. **Use edits** updates an attachment.
+  **Add to message** prepares a draft, reusing the original graph ID when
+  unchanged. Only sending the draft publishes it. Edits create a new image
+  and leave the source post intact.
 - **Groups** has its own composer and membership list. The host and all
   current members, including new members, can read prior messages. Group
   text and replies stay out of the public graph.
