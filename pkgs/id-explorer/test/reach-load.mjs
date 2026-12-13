@@ -1,5 +1,5 @@
-// Usage: node test/reach-load.mjs [--players N] [--watchers] (default 4096).
-// Default 64..8192. With three extra watchers per boat, use a multiple of
+// Usage: node test/reach-load.mjs [--players N] [--watchers | --shared] (default 4096).
+// Default 64..8192. With three extra sockets or one shared view, use a multiple of
 // 128 up to 4096 to fill adjacent 2x2 blocks with 32 active boats per sector.
 // Run from pkgs/id-explorer on a Fleet Linux runner with the Worker dependencies.
 // Real loopback WebSocket upgrades to a disposable workerd + SQLite deployment.
@@ -11,11 +11,13 @@ import { build } from "esbuild";
 
 const args = process.argv.slice(2);
 const watching = args.at(-1) === "--watchers";
-if (watching) args.pop();
+const shared = args.at(-1) === "--shared";
+const adjacent = watching || shared;
+if (adjacent) args.pop();
 const count = args.length ? Number(args[1]) : 4096;
-if ((watching && (count%128 !== 0 || count>4096)) || (args.length && (args.length !== 2 || args[0] !== "--players" ||
+if ((adjacent && (count%128 !== 0 || count>4096)) || (args.length && (args.length !== 2 || args[0] !== "--players" ||
     !/^[1-9]\d{1,3}$/.test(args[1]) || count < 64 || count > 8192))) {
-  throw new Error("Usage: node test/reach-load.mjs [--players N] [--watchers] (64..8192, or multiples of 128 through 4096 with --watchers)");
+  throw new Error("Usage: node test/reach-load.mjs [--players N] [--watchers | --shared] (64..8192, or multiples of 128 through 4096 for adjacent views)");
 }
 
 const require = createRequire(import.meta.url);
@@ -41,7 +43,7 @@ const upgrade = (z, from = origin) => mf.dispatchFetch(url(z), {
 });
 
 const live = new Set();
-let failure, frames = 0, bytes = 0, maxFrame = 0, maxRoster = 0;
+let failure, sectorFrames = 0, vistas = 0, frames = 0, bytes = 0, maxFrame = 0, maxRoster = 0;
 const now = () => performance.now();
 function percentile(samples) {
   const data = samples.slice().sort((a,b) => a-b);
@@ -55,7 +57,12 @@ async function until(test, label) {
   const deadline = now()+30000;
   while (!test()) {
     if (failure) throw failure;
-    if (now() > deadline) throw new Error("Timed out: "+label+"; live="+live.size+"; frames="+frames);
+    if (now() > deadline) {
+      const stalled = Array.from(live).filter(c=>c.zones && !c.synced);
+      if (stalled.length) console.error("Waiting on shared views",stalled.length,"first sector",stalled[0].z,
+        "missing or stale",stalled[0].missing);
+      throw new Error("Timed out: "+label+"; live="+live.size+"; frames="+frames);
+    }
     await delay(10);
   }
   if (failure) throw failure;
@@ -68,12 +75,38 @@ function receive(c, data) {
   assert.equal(typeof data,"string");
   const size = Buffer.byteLength(data);
   assert.ok(size <= 8192, "oversized frame: "+size);
-  const frame = JSON.parse(data);
-  if (frame.t === "pong") return;
+  const packet = JSON.parse(data);
+  if (packet.t === "pong") return;
+  if (packet.t === "vista") {
+    assert.ok(c.zones,"unexpected shared view");
+    const views = packet.frames;
+    assert.ok(Array.isArray(views) && views.length>0 && views.length<=4);
+    assert.equal(new Set(views.map(f=>f.z)).size,views.length,"duplicate sector");
+    for (const view of views) {
+      assert.ok(c.zones.has(view.z),"unsubscribed sector "+view.z);
+      validate(c,view);
+    }
+    // Require all four exact snapshots in one packet. A partial packet
+    // must never pass because a previous packet supplied its missing data.
+    c.missing = [...c.zones].filter(z=>!views.some(view=>view.z===z && caughtUp(view,c.expected)));
+    c.synced = c.missing.length===0;
+    if (c.synced) c.vistaMs ??= now()-c.sent;
+    vistas++;
+  } else {
+    assert.equal(packet.z,c.z,"a sector sent a neighbor's frame");
+    validate(c,packet);
+    c.synced = false;
+  }
+  frames++;
+  bytes += size;
+  maxFrame = Math.max(maxFrame,size);
+}
+function validate(c,frame) {
   assert.equal(frame.t,"frame");
-  assert.equal(frame.z,c.z,"a sector sent a neighbor's frame");
   assert.ok(Number.isInteger(frame.mask) && frame.mask >= 0 && frame.mask <= 65535);
-  assert.equal(frame.mask & (c.last?.mask ?? 0), c.last?.mask ?? 0, "beacon regression");
+  const previous = c.masks ? c.masks.get(frame.z) ?? 0 : c.last?.mask ?? 0;
+  assert.equal(frame.mask & previous,previous,"beacon regression");
+  c.masks?.set(frame.z,frame.mask);
   assert.ok(Number.isInteger(frame.n) && frame.n >= 0 && frame.n <= 128);
   assert.ok(Array.isArray(frame.players) && frame.players.length <= Math.min(frame.n,64));
   const ids = new Set();
@@ -81,16 +114,14 @@ function receive(c, data) {
     const [id,x,y] = row;
     assert.ok(!ids.has(id),"duplicate player");
     ids.add(id);
-    assert.equal(Math.floor(y/64)*64+Math.floor(x/64), c.z,"out-of-sector position");
+    assert.equal(Math.floor(y/64)*64+Math.floor(x/64), frame.z,"out-of-sector position");
     if (c.pending && id === c.id && x === c.pending.x && y === c.pending.y) {
       c.elapsed = now()-c.sent;
       c.pending = null;
     }
   }
-  c.last = frame;
-  frames++;
-  bytes += size;
-  maxFrame = Math.max(maxFrame, size);
+  if (frame.z===c.z) c.last = frame;
+  sectorFrames++;
   maxRoster = Math.max(maxRoster, frame.players.length);
 }
 
@@ -131,11 +162,12 @@ function pose(c, seq, onBeacon=false) {
   // In a crowded view, keep each active boat near its block's central
   // intersection, so radius 30 always spans its three extra subscriptions.
   const col = c.z%64, row = Math.floor(c.z/64);
-  const dx = watching ? (col%2 ? 43 : 12)+3*Math.floor(c.slot/16) : 26;
-  const dy = watching ? (row%2 ? 39 : 5)+c.slot%16 : 16+c.slot;
+  const dx = adjacent ? (col%2 ? 43 : 12)+3*Math.floor(c.slot/16) : 26;
+  const dy = adjacent ? (row%2 ? 39 : 5)+c.slot%16 : 16+c.slot;
   const x = col*64 + (onBeacon ? 7 : dx) + seq;
   const y = row*64 + (onBeacon ? 8 : dy);
   const value = {t:"pose",id:c.id,x,y,h:1,c:c.slot%6,seq};
+  if (c.zones) value.watch = true;
   c.pending = value;
   c.sent = now();
   c.ws.send(JSON.stringify(value));
@@ -144,12 +176,12 @@ function pose(c, seq, onBeacon=false) {
 
 // Oracle: a frame must contain every boat and its exact pose for that
 // sector, even on receivers which did not cause the last update.
-function caughtUp(c, expected) {
-  const group = expected.get(c.z), {n,players,mask} = c.last;
-  return n === group.size && players.length === n && mask === (c.z===0 ? 1 : 0) &&
+function caughtUp({z,n,players,mask}, expected) {
+  const group = expected.get(z);
+  return n === group.size && players.length === n && mask === (z===0 ? 1 : 0) &&
     players.every(row => {
       const want = group.get(row[0]);
-      return want && want.every((v,i)=>row[i]===v);
+      return want && row.length===want.length && want.every((v,i)=>row[i]===v);
     });
 }
 
@@ -168,30 +200,44 @@ async function spread() {
   // Multiplication by an odd number permutes a power-of-two grid. This
   // populates different rows/columns of the same torus in groups of 32.
   const start = now();
-  const clients = await provision(count, watching ? i=>block(i) : i=>Math.floor(i/32)*137 % 4096);
+  const clients = await provision(count, adjacent ? i=>block(i) : i=>Math.floor(i/32)*137 % 4096);
   const observers = watching ? await provision(count*3,i=>block(Math.floor(i/3),i%3+1)) : [];
+  if (shared) for (const [i,c] of clients.entries()) {
+    c.zones = new Set([0,1,2,3].map(offset=>block(i,offset)));
+    c.masks = new Map([[c.z,c.last.mask]]);
+  }
   const sockets = clients.concat(observers);
   const ready = now();
   assert.equal(live.size,sockets.length);
   assert.ok(sockets.every(c=>c.last.mask===0 && c.last.n===0));
-  const echo = [], barriers = [];
+  const echo = [], barriers = [], vistaMs = [];
   const rounds = 6;
-  const initialBytes=bytes, initialFrames=frames;
+  const initialBytes=bytes, initialFrames=frames, initialSectors=sectorFrames;
   for(let round=1;round<=rounds;round++) {
     const launched = now(), expected = new Map();
     for(const c of clients) {
+      if (shared) {
+        c.expected = expected;
+        c.synced = false;
+        c.vistaMs = undefined;
+      }
       if (!expected.has(c.z)) expected.set(c.z,new Map());
       expected.get(c.z).set(c.id,pose(c,round,c.z===0 && c.slot===0));
     }
-    await until(()=>sockets.every(c=>!c.pending && caughtUp(c,expected)), "all peers at pose "+round);
+    await until(()=>sockets.every(c=>!c.pending && (shared ? c.synced : caughtUp(c.last,expected))), "all peers at pose "+round);
     assert.equal(live.size,sockets.length);
-    for(const c of clients) echo.push(c.elapsed);
+    for(const c of clients) {
+      echo.push(c.elapsed);
+      if (shared) vistaMs.push(c.vistaMs);
+    }
     barriers.push(Math.ceil(now()-launched));
   }
   const seconds = (now()-ready)/1000;
   assert.equal(echo.length,count*rounds);
   console.log("Reach spread",JSON.stringify({
     players:count, sockets:sockets.length, adjacentWatchers:observers.length,
+    mode:shared ? "shared" : watching ? "watchers" : "home", sectorFrames:sectorFrames-initialSectors,
+    ...(shared ? {vistas, completeVistas:vistaMs.length, vistaMs:percentile(vistaMs)} : {}),
     sectors:new Set(clients.map(c=>c.z)).size, rounds,
     rampMs:Math.ceil(ready-start), upgradeMs:percentile(sockets.map(c=>c.openMs)),
     poses:echo.length, posesPerSecond:Math.floor(echo.length/seconds), echoMs:percentile(echo),
@@ -216,7 +262,7 @@ async function spread() {
 }
 
 async function crowded() {
-  const z = watching ? 2080 : 300*137 % 4096;
+  const z = adjacent ? 2080 : 300*137 % 4096;
   const clients = await provision(256,()=>z);
   // Oracle: 128 participants, 128 listeners, one bounded sample. Excess
   // upgrades and seats fail, then a listener can fill a vacated seat.

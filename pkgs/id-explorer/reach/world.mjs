@@ -53,8 +53,8 @@ export class Water {
       if(p.id!==this.id && Math.abs(delta(p.x,this.me.x))<=30 &&
          Math.abs(delta(p.y,this.me.y))<=30) out.set(p.id,p);
     };
-    for(const conn of this.links.values()) {
-      for(const [id,x,y,h,c] of conn.view?.players??[]) collect({id,x,y,h,c});
+    for(const f of this.links.get(this.z)?.frames??[]) {
+      for(const [id,x,y,h,c] of f.players) collect({id,x,y,h,c});
     }
     for(const p of this.crew.values()) collect(p);
     return [...out.values()];
@@ -66,12 +66,6 @@ export class Water {
     this.dirty=true;
     const bit=maskOf(boat.x,boat.y);
     if(this.mode==="cloud") {
-      // Keep the old connection as a spectator across a sector seam.
-      for(const [area,conn] of this.links) if(area!==z && conn.active) {
-        if (conn.ws?.readyState===1) conn.ws.send('{"t":"watch"}');
-        conn.active=false;
-        conn.pending=null;
-      }
       this.sync();
       if (entered || bit) this.announce(true);
     } else {
@@ -86,15 +80,14 @@ export class Water {
   }
   sync() {
     const now=Date.now();
-    const want=neighborhood(this.me.x,this.me.y);
-    for(const [z,conn] of this.links) if(!want.has(z)) {
+    // Adjacent feeds are shared at the sector. Keep only one socket
+    // even where four sectors meet.
+    for(const [z,conn] of this.links) if(z!==this.z) {
       this.links.delete(z);
       conn.ws?.close();
     }
-    for(const z of want) {
-      const conn=this.links.get(z)??{retry:0,delay:650};
-      if(!conn.ws && conn.retry<=now) this.open(z,conn);
-    }
+    const conn=this.links.get(this.z)??{retry:0,delay:650};
+    if(!conn.ws && conn.retry<=now) this.open(this.z,conn);
   }
   open(z,conn) {
     this.links.set(z,conn);
@@ -103,7 +96,7 @@ export class Water {
     url.search="?z="+z;
     const lost=code=>{
       conn.ws=null;
-      conn.active=false;
+      conn.frames=null;
       conn.view=null;
       conn.pending=null;
       conn.retry=Date.now()+conn.delay+Math.random()*500;
@@ -124,17 +117,23 @@ export class Water {
     ws.onerror=()=>ws.close();
     ws.onmessage=ev=>{
       if(!current()) return;
-      if(typeof ev.data!=="string" || ev.data.length>8192) return ws.close();
+      if(typeof ev.data!=="string" || ev.data.length>16384) return ws.close();
       let f;
       try { f=JSON.parse(ev.data); } catch { ws.close(); return; }
       conn.last=Date.now();
       if(f?.t==="pong") return;
-      if(!validFrame(f,z)) return ws.close();
-      if(conn.view && f.seq<=conn.view.seq) return;
+      const frames=f?.t==="vista" ? f.frames : [f];
+      if(!Array.isArray(frames) || !frames.length || frames.length>4 ||
+        !validFrame(frames[0],z) || !frames.every(row=>cell(row?.z) && validFrame(row,row.z)) ||
+        new Set(frames.map(row=>row.z)).size!==frames.length) return ws.close();
+      f=frames[0];
+      if(conn.view && f.seq<conn.view.seq) return;
+      const want=neighborhood(this.me.x,this.me.y);
+      conn.frames=frames.filter(row=>want.has(row.z));
+      for(const row of conn.frames) this.lights.set(row.z,row.mask);
       conn.view=f;
-      this.lights.set(z,f.mask);
       if(this.z===z) {
-        if(f.players.some(p=>p[0]===this.id)) {
+        if(f.players.some(p=>p[0]===this.id && p[1]===conn.x && p[2]===conn.y)) {
           conn.pending=null;
           conn.delay=650;
         }
@@ -156,8 +155,10 @@ export class Water {
       // Under load collapse intermediate moves into the newest position.
       // Entering a beacon always gets priority over ordinary sailing.
       if(!force && conn.pending && now-conn.pending<1100) return;
-      conn.active=true;
+      msg.watch=true;
       conn.pending=now;
+      conn.x=x;
+      conn.y=y;
       conn.ws.send(JSON.stringify(msg));
     }
     this.sent=now;

@@ -1,3 +1,4 @@
+import {Lookout} from "./lookout.mjs";
 import {cell, sector, validPose, maskOf} from "../reach/protocol.mjs";
 
 export const path = "/try/reach/ws";
@@ -23,7 +24,8 @@ export function routeReach(request, store) {
 // A sector's socket set and actor map are strictly bounded. Only a newly lit
 // beacon writes to SQLite. Synchronous SQL serializes the OR before broadcast.
 export class FleetWater {
-  constructor(z,sql) {
+  constructor(z,sql,store) {
+    this.lookout=new Lookout(this,store);
     this.z=z;
     this.sql=sql;
     sql.exec("CREATE TABLE IF NOT EXISTS reach_lights (slot INTEGER PRIMARY KEY, mask INTEGER NOT NULL)");
@@ -47,7 +49,8 @@ export class FleetWater {
         // sample bounds fanout at a crowded stop without hiding a boat forever.
         this.offset=(this.offset+64)%Math.max(1,this.boats.size);
         const frame=this.view();
-        for(const ws of this.members.keys()) this.send(ws,frame);
+        for(const ws of this.members.keys()) if(!this.lookout.viewers.has(ws)) this.send(ws,frame);
+        this.lookout.refresh(frame);
         if(this.boats.size>64) this.changed();
       },200);
     }
@@ -56,6 +59,7 @@ export class FleetWater {
     const entry=this.members.get(ws);
     if (!entry) return;
     this.members.delete(ws);
+    this.lookout.watch(ws,null);
     if (entry.row) this.boats.delete(entry.row[0]);
     if (!this.members.size) {
       clearTimeout(this.flush);
@@ -86,6 +90,7 @@ export class FleetWater {
       if (a.row) {
         this.boats.delete(a.row[0]);
         a.row=null;
+        this.lookout.watch(ws,null);
         this.changed();
       }
       return;
@@ -100,6 +105,7 @@ export class FleetWater {
     }
     a.seq=p.seq;
     a.row=[p.id,p.x,p.y,p.h,p.c];
+    this.lookout.watch(ws,p.watch===true?p:null);
     const lights=this.mask|maskOf(p.x,p.y);
     if(lights!==this.mask) {
       this.sql.exec("INSERT OR REPLACE INTO reach_lights(slot,mask) VALUES(1,?)",lights);
@@ -124,7 +130,7 @@ export class FleetWater {
 export function serveReach(host, state, request) {
   const z=zone(request.url);
   if (z<0 || request.headers.get("Upgrade")?.toLowerCase()!=="websocket") return reject(400,"Missing sector");
-  const sea=host.water ??= new FleetWater(z,state.storage.sql);
+  const sea=host.water ??= new FleetWater(z,state.storage.sql,host.env.STORE);
   if(sea.z!==z) return reject(409,"Wrong sector");
   if(sea.members.size>=256) return reject(503,"Sector busy");
   const [client,server]=Object.values(new WebSocketPair());
