@@ -324,7 +324,9 @@ export function buildQueueView(input: QueueViewInput): QueueView {
       const titleRefs = refsFromTitle(candidate.title);
       const matchingRefs = titleRefs.filter((ref) => directRefs.has(ref));
       const inferredRef = candidate.ref ?? (matchingRefs.length === 1 ? matchingRefs[0] : refFromTitle(candidate.title));
-      const normalized = inferredRef && !candidate.ref ? { ...candidate, ref: inferredRef } : candidate;
+      const normalized = inferredRef && !candidate.ref
+        ? { ...candidate, id: `gh:${inferredRef}`, ref: inferredRef, repo: repoForRef(inferredRef, candidate.repo) }
+        : candidate;
       const key = inferredRef ? `ref:${inferredRef}` : `title:${norm(candidate.title)}:${candidate.repo}`;
       const existing = byKey.get(key);
       if (!existing) {
