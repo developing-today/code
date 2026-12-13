@@ -61,7 +61,17 @@ describe("browser ticket join preflight", () => {
     // Golden oracle: the deterministic invitation() fixture in
     // crates/id-cli/src/commands/world/invitation.rs serializes this payload.
     const ticket = decodeBrowserWorldTicket(
-      "id://ticket/PMRHMZLSONUW63RCHIYSYITON5SGKIR2EIYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJRGEYTCMJREIWCE53POJWGIIR2EJQXEZLOMERCYITDMFYGCYTJNRUXI6JCHIRHIZLTOQWWGYLQMFRGS3DJOR4S23TPOQWWCLLTMVRXEZLUEIWCE3LPMR2WYZK7NBQXG2BCHIRDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIZDEMRSGIRCYITSMVWGKYLTMVPWSZDFNZ2GS5DZEI5CEMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZTGMZSELBCOB2WE3DJONUGK4RCHIRDINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQ2DINBUGQRH2",
+      ticketUri(
+        JSON.stringify({
+          version: 1,
+          node: "11".repeat(32),
+          world: "arena",
+          capability: "test-capability-not-a-secret",
+          module_hash: "22".repeat(32),
+          release_identity: "33".repeat(32),
+          publisher: "44".repeat(32),
+        }),
+      ),
     );
     expect(ticket).toEqual({
       node: "11".repeat(32),
@@ -81,23 +91,40 @@ describe("browser ticket join preflight", () => {
         tableVersion: 3,
       }),
     ).toBe(true);
-    expect(
-      matchesVerifiedWorldTicketRelease(ticket, {
-        moduleHash: "55".repeat(32),
-        releaseIdentity: ticket.releaseIdentity,
-        publisher: ticket.publisher,
-        messageSet: [],
-        tableVersion: 3,
-      }),
-    ).toBe(false);
+    expect(Object.isFrozen(ticket)).toBe(true);
+    expect(Object.isFrozen(ticket.endpointHints)).toBe(true);
+    for (const release of [
+      { moduleHash: "55".repeat(32), releaseIdentity: ticket.releaseIdentity, publisher: ticket.publisher },
+      { moduleHash: ticket.moduleHash, releaseIdentity: "66".repeat(32), publisher: ticket.publisher },
+      { moduleHash: ticket.moduleHash, releaseIdentity: ticket.releaseIdentity, publisher: "77".repeat(32) },
+    ]) {
+      expect(
+        matchesVerifiedWorldTicketRelease(ticket, {
+          ...release,
+          messageSet: [],
+          tableVersion: 3,
+        }),
+      ).toBe(false);
+    }
   });
 
   it("rejects unsupported, malformed, and ambiguous browser tickets", () => {
     expect(() => decodeBrowserWorldTicket("id://ticket/not-base32!")).toThrow();
     expect(() => decodeBrowserWorldTicket("idworld:invite:v1:AA")).toThrow();
+    const payload = {
+      version: 1,
+      node: "11".repeat(32),
+      world: "arena",
+      capability: "secret",
+      module_hash: "22".repeat(32),
+      release_identity: "33".repeat(32),
+      publisher: "44".repeat(32),
+    };
+    expect(() => decodeBrowserWorldTicket(ticketUri(JSON.stringify({ ...payload, unexpected: true })))).toThrow();
     const duplicateWorld = ticketUri(
       '{"version":1,"node":"1111111111111111111111111111111111111111111111111111111111111111","world":"arena","world":"other","capability":"secret","module_hash":"2222222222222222222222222222222222222222222222222222222222222222","release_identity":"3333333333333333333333333333333333333333333333333333333333333333","publisher":"4444444444444444444444444444444444444444444444444444444444444444"}',
     );
     expect(() => decodeBrowserWorldTicket(duplicateWorld)).toThrow();
+    expect(() => decodeBrowserWorldTicket(duplicateWorld.toLowerCase())).toThrow();
   });
 });
