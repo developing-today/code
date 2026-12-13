@@ -107,3 +107,22 @@ expect match Page.window(18446744073709551615, 2, 18446744073709551615) {
     Ok(view) => view.start == 18446744073709551614 and view.end == 18446744073709551615
     _ => Bool.False
 }
+
+expect {
+    reversed = Selected({ anchor: 5, cursor: 2 })
+    Selection.after_remove(8, reversed, 0) == Selected({ anchor: 4, cursor: 1 }) and
+        Selection.after_remove(8, reversed, 3) == Selected({ anchor: 4, cursor: 2 }) and
+        Selection.after_remove(8, reversed, 7) == reversed
+}
+
+expect {
+    forward = Selected({ anchor: 2, cursor: 5 })
+    reversed = Selected({ anchor: 5, cursor: 2 })
+    Selection.after_remove(8, forward, 5) == Selected({ anchor: 2, cursor: 4 }) and
+        Selection.after_remove(8, reversed, 2) == Selected({ anchor: 4, cursor: 2 })
+}
+
+expect Selection.after_remove(1, Selected({ anchor: 0, cursor: 0 }), 0) == Empty and
+    Selection.after_remove(4, Selected({ anchor: 3, cursor: 3 }), 3) == Selected({ anchor: 2, cursor: 2 }) and
+    Selection.after_remove(4, Selected({ anchor: 0, cursor: 0 }), 0) == Selected({ anchor: 0, cursor: 0 }) and
+    Selection.after_remove(4, Selected({ anchor: 10, cursor: 9 }), 4) == Selected({ anchor: 3, cursor: 3 })
