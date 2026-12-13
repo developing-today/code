@@ -1647,6 +1647,15 @@ mod tests {
     /// Secret key for the store tests, which open real files.
     const STORE_SECRET: [u8; 32] = [7u8; 32];
 
+    #[test]
+    fn identity_encryption_key_uses_the_structured_info_label() {
+        let (_, encryption_key) = derive_keys(&STORE_SECRET).unwrap();
+        assert_eq!(
+            hex_encode(&encryption_key),
+            "7a6307cc6f086f5107e14ab9a004faae00f5967383c389c7f4ba5218dc446442"
+        );
+    }
+
     /// Set only in the child process of `test_second_process_cannot_open_store`.
     const PROBE_PATH_ENV: &str = "ID_IDENTITY_PROBE_PATH";
 
