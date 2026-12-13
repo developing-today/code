@@ -230,31 +230,53 @@ def laptop_pin(root: Path) -> str:
 
 
 def sandbox_pins(root: Path) -> dict[str, str]:
-    """Bootstrap pin per binary, read from the URLs scripts/muse/bootstrap.sh fetches."""
+    """Read Fleet's pin from bootstrap and other binary pins from its TSV."""
     try:
-        text = (root / "scripts" / "muse" / "bootstrap.sh").read_text()
+        bootstrap = (root / "scripts" / "muse" / "bootstrap.sh").read_text()
     except OSError:
         return {}
+
     pinned: dict[str, str] = {}
-    for name, url_key in (
-        ("fleet", "FLEET_URL"),
-        ("bws", "BWS_URL"),
-        ("restic", "RESTIC_URL"),
-        ("tailscale", "TS_URL"),
-    ):
-        match = re.search(
-            rf'{url_key}="\$\{{{url_key}:-([^}}]+)\}}"', text
-        ) or re.search(rf'{url_key}="([^"]+)"', text)
-        if match:
-            url = match.group(1)
-            if name == "fleet":
-                fleet_pin = re.search(
-                    r"/releases/download/fleet-static-([0-9a-f]{7,40})/", url
-                )
-                if fleet_pin:
-                    pinned[name] = fleet_pin.group(1)
-            else:
-                pinned[name] = _pin_of(url)
+    fleet_match = re.search(
+        r'FLEET_URL="\$\{FLEET_URL:-([^}]+)\}"', bootstrap
+    ) or re.search(r'FLEET_URL="([^"]+)"', bootstrap)
+    if fleet_match:
+        fleet_pin = re.search(
+            r"/releases/download/fleet-static-([0-9a-f]{7,40})/",
+            fleet_match.group(1),
+        )
+        if fleet_pin:
+            pinned["fleet"] = fleet_pin.group(1)
+
+    table_path = root / "scripts" / "muse" / "pinned-binaries.tsv"
+    try:
+        lines = [
+            line
+            for line in table_path.read_text().splitlines()
+            if line.strip() and not line.startswith("#")
+        ]
+    except OSError:
+        return pinned
+
+    header = "binary\tversion\turl\tsha256\tformat\tversion_args"
+    table_pins: dict[str, str] = {}
+    valid = bool(lines) and lines[0] == header
+    seen: set[str] = set()
+    for line in lines[1:] if valid else ():
+        fields = line.split("\t")
+        if len(fields) != 6 or not all(fields) or fields[0] in seen:
+            valid = False
+            break
+        name, version = fields[0], fields[1]
+        seen.add(name)
+        if name not in SANDBOX_BINARIES or version == "-":
+            continue
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?", version):
+            valid = False
+            break
+        table_pins[name] = version
+    if valid:
+        pinned.update(table_pins)
     return pinned
 
 
