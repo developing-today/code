@@ -8,8 +8,13 @@ const sessions = new WeakMap();
 // another tab, so a changed key forks a new draft instead of overwriting it.
 // Drafts never enter the guest, public graph or portable file until saved.
 const draftPrefix = scope=>"id.vault-draft/v1/"+encodeURIComponent(scope)+"/";
-export function draftShelf(scope="local", storage=()=>localStorage) {
-  const prefix = draftPrefix(scope);
+export function draftShelf(scope="local",storage) {
+  return browserDrafts(draftPrefix(scope),storage);
+}
+
+// Shared by Vault and Checklist. The caller owns the storage namespace
+// and the interpretation of name, content and the original version.
+export function browserDrafts(prefix,storage=()=>localStorage) {
   function keys(db) {
     const found = [];
     for (let i=0; i<db.length; i++) {
