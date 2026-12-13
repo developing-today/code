@@ -1347,6 +1347,11 @@ async fn joined<I: SessionIo>(
                 }
                 revocation_notify.notified().await;
             } => {
+                // Keep the existing protocol signal for idle revocations. A
+                // send already pending at the transport boundary is canceled
+                // by the same flag and closes without exposing its payload.
+                io.set_revocation_flag(None);
+                let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
                 break;
             }
         }
