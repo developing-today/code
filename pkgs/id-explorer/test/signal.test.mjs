@@ -35,7 +35,8 @@ test("board address and difficulty preserve only supported positive integers",()
   for (const x of ["0","-4","bad","1e2","6.0","000001","1000000","Infinity",""]) {
     assert.deepEqual(address("?dock="+x+"&board="+x),{dock:1, board:1});
   }
-  assert.deepEqual(address("?dock=17&board=999999"),{dock:1,board:lastBoard});
+  assert.deepEqual(address("?dock=64&board=999999"),{dock:64,board:lastBoard});
+  assert.deepEqual(address("?dock=65&board=999999"),{dock:1,board:lastBoard});
   for (const n of [0,-1,1.5,lastBoard+1,"3",NaN]) assert.throws(()=>puzzle(n),RangeError);
   assert.deepEqual([1,3,4,10,11,21,22,lastBoard].map(n=>puzzle(n).size),[3,3,4,4,5,5,6,6]);
 });

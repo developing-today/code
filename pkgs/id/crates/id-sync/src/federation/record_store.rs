@@ -1447,9 +1447,10 @@ impl DiskReplica {
 /// A stored node serving federation exchanges: the responder half
 /// of the composition of the on-disk store (B2(b)) with the
 /// transport (B2(c)). The replica sits behind the exchange
-/// protocol's lock; each session's admissions come back over the
-/// channel [`ServingNode::protocol`] hands out, and the node's
-/// owner persists them with [`ServingNode::persist_session`] —
+/// protocol's lock. [`ServingNode::durable_protocol`] waits for
+/// persistence before replying. For manually managed sessions,
+/// [`ServingNode::protocol`] returns a bounded queue to drain
+/// with [`ServingNode::persist_session`]. Both paths store
 /// versions first, then every report that changed since the last
 /// persisted snapshot, in one index update per session, the same
 /// write-through shape as [`StoredReplica::persist_admission`].
@@ -1495,24 +1496,45 @@ impl<B: BlobBackend + Sync> ServingNode<B> {
         }
     }
 
-    /// The exchange protocol handler for this node, and the
-    /// receiver its session admissions arrive on. Register the
-    /// handler with the router; drain the receiver with
-    /// [`ServingNode::persist_session`] for as long as the node
-    /// serves.
-    pub fn protocol(&self) -> (ExchangeProtocol, mpsc::UnboundedReceiver<SessionAdmissions>) {
-        let (send, receive) = mpsc::unbounded_channel();
-        let observer = Arc::new(move |admissions: SessionAdmissions| {
-            // The receiver lives as long as the node serves; a send
-            // that fails means the owner stopped draining, and the
-            // admissions are lost the way a crash loses them (see
-            // the type's docs) — never a reason to fail the session.
-            let _ = send.send(admissions);
-        });
+    /// A manually drained, bounded admission queue. The owner must
+    /// persist each session in order. The peer receives no guarantee
+    /// of a disk commit here. Use [`Self::durable_protocol`] for that.
+    pub fn protocol(&self) -> (ExchangeProtocol, mpsc::Receiver<SessionAdmissions>) {
+        let (send, receive) = mpsc::channel(32);
         (
-            ExchangeProtocol::with_observer(self.replica.clone(), observer),
+            ExchangeProtocol::queued(Arc::clone(&self.replica), send),
             receive,
         )
+    }
+
+    /// A write-through exchange handler and its writer. Run the
+    /// writer alongside the router. Stop serving and reopen from
+    /// disk if it fails. After dropping the router, await the writer
+    /// to finish any outstanding commit before closing the store.
+    pub fn durable_protocol(
+        self,
+    ) -> (
+        ExchangeProtocol,
+        impl Future<Output = Result<(), RecordStoreError>>,
+    ) {
+        let (send, mut receive) = mpsc::channel(1);
+        let protocol = ExchangeProtocol::durable(Arc::clone(&self.replica), send);
+        let writer = async move {
+            while let Some(pending) = receive.recv().await {
+                if let Err(error) = self
+                    .persist_locked(&pending.replica, &pending.admissions)
+                    .await
+                {
+                    receive.close();
+                    return Err(error);
+                }
+                drop(pending.replica);
+                // A disconnected peer can safely retry after this commit.
+                let _ = pending.committed.send(());
+            }
+            Ok(())
+        };
+        (protocol, writer)
     }
 
     /// Persist one session's admissions: the version records for
@@ -1531,29 +1553,32 @@ impl<B: BlobBackend + Sync> ServingNode<B> {
         &self,
         admissions: &SessionAdmissions,
     ) -> Result<(), RecordStoreError> {
+        let replica = self.replica.lock().await;
+        self.persist_locked(&replica, admissions).await
+    }
+
+    async fn persist_locked(
+        &self,
+        replica: &Replica,
+        admissions: &SessionAdmissions,
+    ) -> Result<(), RecordStoreError> {
         let mut node = self.node.lock().await;
-        {
-            let replica = self.replica.lock().await;
-            for event_id in &admissions.admitted {
-                if let Some(envelope) = replica.envelope(event_id).cloned() {
-                    node.append_version(&VersionRecord {
-                        envelope,
-                        path: IngressPath::Internal,
-                        source: admissions.initiator.clone(),
-                        admitted_at: admissions.now,
-                    })
-                    .await?;
-                }
+        for event_id in &admissions.admitted {
+            if let Some(envelope) = replica.envelope(event_id).cloned() {
+                node.append_version(&VersionRecord {
+                    envelope,
+                    path: IngressPath::Internal,
+                    source: admissions.initiator.clone(),
+                    admitted_at: admissions.now,
+                })
+                .await?;
             }
         }
-        let current: BTreeMap<ReportId, StoredReport> = {
-            let replica = self.replica.lock().await;
-            replica
-                .store()
-                .reports()
-                .map(|(id, report)| (*id, report.clone()))
-                .collect()
-        };
+        let current: BTreeMap<ReportId, StoredReport> = replica
+            .store()
+            .reports()
+            .map(|(id, report)| (*id, report.clone()))
+            .collect();
         let mut snapshot = self.reports.lock().await;
         for (report_id, report) in &current {
             if snapshot.get(report_id) != Some(report) {

@@ -2,6 +2,7 @@ package org.developingtoday.id.launchpad;
 
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -171,6 +172,52 @@ final class LaunchGraph {
         return nodes.containsKey(n.key) ? nodes.get(n.key) : room(n.key.substring("room:".length()));
     }
 
+    /** Return a native graph key, never a URL or executable app action. */
+    static String shared(String text) {
+        try {
+            URI uri = Catalog.publicLink(text);
+            if (uri == null) return null;
+            Map<String, String> q = Catalog.parameters(uri);
+            if (q == null) return null;
+            if ("/try/graph/".equals(uri.getRawPath())) {
+                if (q.isEmpty()) return "room:connections";
+                String pack = q.remove("pack");
+                return q.isEmpty() && pack != null && ID.matcher(pack).matches() ? "pack:" + pack : null;
+            }
+            if (!"/try/player/".equals(uri.getRawPath())) return null;
+            String app = q.remove("app"), room = q.remove("room"), thread = q.remove("thread");
+            if (!q.isEmpty() || !("phpbb".equals(app) || "irc".equals(app))
+                    || !Catalog.validRoom(room) || "connections".equals(room)
+                    || thread == null || !ID.matcher(thread).matches()) return null;
+            return "post:" + room + ":" + thread;
+        } catch (IOException | IllegalArgumentException invalid) {
+            return null;
+        }
+    }
+
+    /** Rebuild public routes after process death without persisting downloaded contents. */
+    Node destination(String key) {
+        Node existing = nodes.get(key);
+        if (existing != null || key == null) return existing;
+        String[] parts = key.split(":", 3);
+        if (parts.length == 2 && "room".equals(parts[0]) && Catalog.validRoom(parts[1]))
+            return room(parts[1]);
+        if (parts.length == 2 && "pack".equals(parts[0]) && ID.matcher(parts[1]).matches())
+            return collection(parts[1], "Collection");
+        if (parts.length == 3 && "post".equals(parts[0]) && Catalog.validRoom(parts[1])
+                && !"connections".equals(parts[1]) && ID.matcher(parts[2]).matches())
+            return post(parts[1], parts[2], "");
+        return null;
+    }
+
+    private Node collection(String id, String title) {
+        Node n = node("pack:" + id, "Collection", title + " · " + id.substring(id.length() - 8));
+        n.request = API + "pack=" + encode(id) + "&full=0";
+        n.path = "/try/graph/?pack=" + encode(id);
+        n.link("In room", room("connections"));
+        return n;
+    }
+
     private Node post(String room, String id, String text) {
         Node n = node("post:" + room + ":" + id, "Public post", "Post · " + id.substring(id.length() - 8));
         n.request = API + "room=" + room + "&thread=" + encode(id);
@@ -186,9 +233,7 @@ final class LaunchGraph {
         if (!ID.matcher(id).matches() || object == null) return null;
         Node n;
         if ("pack".equals(object.optString("kind"))) {
-            n = node("pack:" + id, "Collection", object.optString("label") + " · " + id.substring(id.length() - 8));
-            n.request = API + "pack=" + encode(id) + "&full=0";
-            n.path = "/try/graph/?pack=" + encode(id);
+            n = collection(id, object.optString("label"));
         } else {
             String text = item.optString("text");
             n = post(room, id, text.isEmpty() ? object.optString("label") : text);

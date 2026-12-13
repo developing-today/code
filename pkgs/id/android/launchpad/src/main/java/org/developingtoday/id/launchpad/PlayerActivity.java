@@ -5,7 +5,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.util.JsonReader;
 import android.view.Gravity;
@@ -73,7 +72,7 @@ public final class PlayerActivity extends Activity {
     }
 
     public static boolean available(Context context, String id) {
-        return id != null && OfflineAssets.resolve(OfflineAssets.ROOT + "?app=" + id, true, catalog(context.getAssets())) != null
+        return id != null && OfflineAssets.resolve(OfflineAssets.page(id), true, catalog(context.getAssets())) != null
                 && catalog(context.getAssets()).contains(id);
     }
 
@@ -98,14 +97,14 @@ public final class PlayerActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.rgb(17, 27, 44));
+        root.setBackgroundColor(0xff101922);
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         int spacing = Math.round(12 * getResources().getDisplayMetrics().density);
         bar.setPadding(spacing, 0, spacing, 0);
         TextView status = new TextView(this);
         status.setText("Offline  ·  Saves on this device");
-        status.setTextColor(Color.rgb(191, 235, 227));
+        status.setTextColor(0xff70e1c2);
         status.setTextSize(14);
         bar.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
         Button close = new Button(this);
@@ -119,6 +118,7 @@ public final class PlayerActivity extends Activity {
             unavailable();
             return;
         }
+        player.setBackgroundColor(0xff101922);
         root.addView(player, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         Edges.apply(root);
@@ -133,10 +133,11 @@ public final class PlayerActivity extends Activity {
         player.setWebChromeClient(new WebChromeClient()); // Standard confirmation prompts for saves.
         player.setWebViewClient(new BundleClient(getAssets(), catalog(getAssets())));
         player.setNetworkAvailable(false);
-        player.loadUrl(OfflineAssets.ROOT + "?app=" + id);
+        player.loadUrl(OfflineAssets.page(id));
     }
 
     private void unavailable() {
+        if (isFinishing() || isDestroyed()) return;
         Toast.makeText(this, "Offline player unavailable. Try opening online or updating Android System WebView.",
                 Toast.LENGTH_LONG).show();
         finish();
@@ -165,8 +166,8 @@ public final class PlayerActivity extends Activity {
                     if (path.endsWith("player.css")) {
                         // Browser-only downloads, file transfers and public deal URLs
                         // have no destination in this local origin. Preserve local slots.
-                        String css = "\n#offline,.shelf-download,#deal,#copy-actions>p,"
-                                + "#copy-actions>p+.row{display:none!important}\n";
+                        String css = "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
+                                + "#copy-actions>p+.row,.nb-files>button:not(:first-child){display:none!important}\n";
                         content = new SequenceInputStream(content,
                                 new ByteArrayInputStream(css.getBytes(StandardCharsets.UTF_8)));
                     }
@@ -188,6 +189,15 @@ public final class PlayerActivity extends Activity {
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request.isForMainFrame()) unavailable();
+        }
+
+        @Override public void onReceivedHttpError(WebView view, WebResourceRequest request,
+                                                  WebResourceResponse response) {
+            // A missing static module prevents start() from ever running.
+            // Gallery thumbnails, unlike the player module graph, are optional.
+            String path = request.getUrl().getPath();
+            if (request.isForMainFrame() || (path != null && path.endsWith(".mjs")
+                    && !path.endsWith("/club/openings.mjs"))) unavailable();
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {

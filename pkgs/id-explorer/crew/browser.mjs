@@ -23,6 +23,8 @@ async function device(width,timezoneId) {
   await p.route("**/*",async route=>{
     const req=route.request();
     const url=new URL(req.url());
+    if (req.method()==="GET" && url.href===new URL("../haven/address.mjs",base).href)
+      return route.fulfill({contentType:"text/javascript",body:await readFile(new URL("../haven/address.mjs",import.meta.url))});
     const file=url.pathname.slice(new URL(base).pathname.length);
     if (!url.href.startsWith(base)||req.method()!=="GET"||!types.has(file)||req.url().includes("#crew1.")) {
       errors.push("Unexpected request");

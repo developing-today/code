@@ -7,7 +7,7 @@ if [[ $# != 1 || ! "$1" =~ ^\./starter-stage\.[a-zA-Z0-9]+/try$ ]]; then
 fi
 dest="$1"
 mkdir -p "$dest"/{haven,signal,crew}
-cp haven/{index.html,style.css,scene.mjs,dock.mjs,app.mjs} "$dest/haven/"
+cp haven/{index.html,style.css,scene.mjs,address.mjs,dock.mjs,app.mjs} "$dest/haven/"
 cp signal/{index.html,style.css,model.mjs,app.mjs,preview.mjs} "$dest/signal/"
 cp crew/{index.html,style.css,model.mjs,app.mjs} "$dest/crew/"
 sed 's|fetch("./auth"|fetch("/try/store/auth"|; s/Sign in to publish/Sign in to visit the dock/' store/account.mjs > "$dest/haven/account.mjs"

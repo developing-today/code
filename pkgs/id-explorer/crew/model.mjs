@@ -1,3 +1,4 @@
+import {lastDock} from "../haven/address.mjs";
 // Crew Calls v1. Share the proposal and each person's own choices only.
 // Names identify rows for the organizer. No server verifies the sender.
 export const maxGuests = 32;
@@ -35,7 +36,7 @@ export function proposal(value) {
   fields(value, ["id","title","dock","minutes","times"]);
   const {id,dock,minutes,times} = value;
   check(typeof id==="string" && /^[0-9a-f]{32}$/.test(id), "This invite is missing its event ID.");
-  check(Number.isInteger(dock) && dock >= 0 && dock <= 16, "Choose a dock between 1 and 16 or no dock.");
+  check(Number.isInteger(dock) && dock >= 0 && dock <= lastDock, "Choose a dock between 1 and "+lastDock+" or no dock.");
   check(durations.includes(minutes), "Choose a duration from the list.");
   check(Array.isArray(times) && times.length >= 1 && times.length <= maxSlots &&
     times.every(t => Number.isSafeInteger(t) && t % 60000 === 0 && t >= Date.UTC(1999,11,31) && t < Date.UTC(2100,0,2)),

@@ -1,3 +1,5 @@
+import {dockNumber} from "../haven/address.mjs";
+
 // Board numbers are shareable. Keep the generator and its random stream stable.
 export const lastBoard = 999999;
 export const arms = [1, 2, 4, 8]; // North, east, south, west.
@@ -10,7 +12,7 @@ export function address(search) {
     const raw = params.get(key);
     return /^[1-9][0-9]{0,5}$/.test(raw) && +raw <= limit ? +raw : 1;
   };
-  return { board: take("board", lastBoard), dock: take("dock", 16) };
+  return { board: take("board", lastBoard), dock: dockNumber(params.get("dock")) || 1 };
 }
 
 export function rotate(mask) {

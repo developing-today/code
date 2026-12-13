@@ -1,3 +1,4 @@
+import { dockNumber, lastDock } from "./address.mjs";
 import { accountDialog, signOut } from "./account.mjs";
 import { drawScene } from "./scene.mjs";
 
@@ -41,7 +42,8 @@ const decor=["Stargazer","Orchard","Observatory","Festival"];
 export function setupDock(pets,goods) {
   const params=new URLSearchParams(location.search);
   const online=document.body.hasAttribute("data-haven-online");
-  let dock=/^([1-9]|1[0-6])$/.test(params.get("dock"))?Number(params.get("dock")):1;
+  let dock=dockNumber(params.get("dock")) || 1;
+  let tag=null;
   let frame=null, visiting, busy=false, seq=0, lastUse=Date.now(), refreshAt=0;
   const harbor=$("community");
   const url=()=>"/try/haven/?dock="+dock;
@@ -54,11 +56,12 @@ export function setupDock(pets,goods) {
     $("forum").href="/try/player/?app=phpbb&room=haven-"+dock;
     $("chat").hidden=$("forum").hidden=$("refresh").hidden=$("invite").hidden=!online;
   }
-  for(let n=1;n<=16;n++) $("number").add(new Option("Dock "+n,n));
+  for(let n=1;n<=lastDock;n++) $("number").add(new Option("Dock "+n,n));
   $("number").onchange=()=>{
     dock=choice("number");
     history.replaceState(null,"",url()+"#dock");
     links();
+    tag=null;
     frame=null;
     visiting=null;
     harbor.replaceChildren();
@@ -110,17 +113,24 @@ export function setupDock(pets,goods) {
       const res=await fetch("./api?dock="+dock,action?{
         method:"POST",headers:{"content-type":"application/json"},
         body:JSON.stringify({...action,version:frame.version}),
-      }:{});
+      }:tag && frame ? {headers:{"If-None-Match":tag}} : {});
+      if (ticket!==seq) return;
+      if (!action && res.status===304 && tag && frame) {
+        refreshAt=Date.now();
+        if (!passive) message("");
+        return;
+      }
       const data=await res.json();
       if (ticket!==seq) return;
       if (!res.ok) {
-        if (res.status===409 || res.status===401) {
+        if (action && (res.status===409 || res.status===401 || res.status===403)) {
           busy=false;
           await request();
         }
         message(data.error || "Try again.");
         return;
       }
+      tag=res.headers.get("ETag");
       refreshAt=Date.now();
       const changed=!frame || frame.version!==data.version || frame.me?.id!==data.me?.id ||
         frame.signedIn!==data.signedIn || frame.me?.energy!==data.me?.energy ||
