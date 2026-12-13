@@ -78,20 +78,29 @@ Go9 := {}.{
         }
     }
 
-    ## List legal stone placements for the current player, top row first.
-    ## Uses the same board rules as `apply` and never mutates its input.
-    ## Pass is not a placement. A board awaiting scoring has no placements.
-    legal_placements : State -> List(Position)
-    legal_placements = |state| match state.status {
+    ## A legal placement and the number of opponent stones it would take.
+    PlacementPreview := { at : Position, captured : U64 }.{}
+
+    ## List legal placements for the current player in row-major order.
+    ## Uses the same board rules as apply without changing the input state.
+    ## Quiet placements have zero captures. Pass is not a placement.
+    placement_previews : State -> List(PlacementPreview)
+    placement_previews = |state| match state.status {
         Status.ScoringReady => []
-        Status.ToMove(turn) => List.fold_with_index(state.board, [], |positions, stone, cell_index|
-            if cell_index >= 81 or stone != 0 { positions }
+        Status.ToMove(turn) => List.fold_with_index(state.board, [], |offers, stone, cell_index|
+            if cell_index >= 81 or stone != 0 { offers }
             else match placing(state, turn, cell_index) {
-                Ok(_) => List.append(positions, { x: cell_index % 9, y: cell_index / 9 })
-                Err(_) => positions
+                Ok(accepted) =>
+                    List.append(offers, { at: { x: cell_index % 9, y: cell_index / 9 }, captured: accepted.captured })
+                Err(_) => offers
             }
         )
     }
+
+    ## List legal stone placements for the current player, top row first.
+    ## Pass is not a placement. A board awaiting scoring has no placements.
+    legal_placements : State -> List(Position)
+    legal_placements = |state| List.map(placement_previews(state), |preview| preview.at)
 
     replay : List(Action) -> Try(State, Rejection)
     replay = |actions| replay_from(start, actions, 0)
@@ -494,4 +503,31 @@ expect match Go9.apply(ko_position, place(Go9.Player.Black, 1, 2)) {
 expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
     Err(_) => Bool.False
     Ok(legal_placements_finished_board) => List.is_empty(Go9.legal_placements(legal_placements_finished_board))
+}
+
+
+expect {
+    tactical = fixture([3, 9, 11], [0, 2])
+    hints = Go9.placement_previews(tactical)
+    List.any(hints, |hint| hint.at.x == 1 and hint.at.y == 0 and hint.captured == 2) and
+        List.any(hints, |hint| hint.at.x == 8 and hint.at.y == 8 and hint.captured == 0) and
+        List.all(hints, |hint| match Go9.apply(tactical, Go9.Action.Place({ player: Go9.Player.Black, at: hint.at })) {
+            Ok(taken) => taken.captured == hint.captured
+            Err(_) => Bool.False
+        }) and
+        tactical.ply == 0 and cell(tactical.board, 0) == 2 and cell(tactical.board, 2) == 2
+}
+
+expect match Go9.apply(ko_position, place(Go9.Player.Black, 1, 2)) {
+    Err(_) => Bool.False
+    Ok(ko_preview_taken) => {
+        offers_after_take = Go9.placement_previews(ko_preview_taken.state)
+        !List.any(offers_after_take, |hint| hint.at.x == 1 and hint.at.y == 1) and
+            List.any(offers_after_take, |hint| hint.at.x == 8 and hint.at.y == 8 and hint.captured == 0)
+    }
+}
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(tactical_finished) => List.is_empty(Go9.placement_previews(tactical_finished))
 }
