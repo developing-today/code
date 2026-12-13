@@ -49,7 +49,9 @@ pub enum AbiRefusal {
 /// One kind of guest invocation, as counted by [`CallMetrics`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
-    /// Module start function, ABI negotiation and `plaza_init`, run once at instantiation.
+    /// Module start and ABI negotiation plus `plaza_init` for a new world.
+    /// A hibernation wake records start/ABI setup here but restores the model
+    /// without running `plaza_init` again.
     Init,
     /// `plaza_update`, including the input allocation and free around it.
     Update,
@@ -150,6 +152,21 @@ impl CallMetrics {
         stats.fuel_total = stats.fuel_total.saturating_add(fuel);
         stats.fuel_max = stats.fuel_max.max(fuel);
         stats.fuel_last = fuel;
+    }
+
+    /// Merge an earlier lifetime's totals before recording wake-time calls.
+    fn include_prior(&mut self, prior: Self) {
+        for call in GuestCall::ALL {
+            let previous = prior.get(call);
+            let current = &mut self.stats[call.index()];
+            let current_calls = current.calls;
+            current.calls = current.calls.saturating_add(previous.calls);
+            current.fuel_total = current.fuel_total.saturating_add(previous.fuel_total);
+            current.fuel_max = current.fuel_max.max(previous.fuel_max);
+            if current_calls == 0 {
+                current.fuel_last = previous.fuel_last;
+            }
+        }
     }
 }
 
@@ -740,8 +757,21 @@ impl Sandbox {
             .map_err(|e| anyhow::anyhow!("prepare import-free pooled guest: {e}"))
     }
 
-    /// Create an isolated, long-lived guest instance for one world.
+    /// Create an isolated, long-lived guest instance for a new world.
     pub fn instantiate(&self, seed: u64) -> Result<WorldInstance> {
+        self.instantiate_with_mode(seed, true)
+    }
+
+    /// Create a fresh store for a snapshot restore without running the
+    /// guest's initial-state constructor again. Module start/ABI setup remains
+    /// fuel-capped and recorded as Init, outside per-world admission just like
+    /// first-world construction; `plaza_restore` runs later under the carried
+    /// world context.
+    fn instantiate_for_restore(&self, seed: u64) -> Result<WorldInstance> {
+        self.instantiate_with_mode(seed, false)
+    }
+
+    fn instantiate_with_mode(&self, seed: u64, initialize: bool) -> Result<WorldInstance> {
         let state = StoreLimitsBuilder::new()
             .memory_size(self.limits.memory_bytes)
             .table_elements(10_000)
@@ -885,13 +915,24 @@ impl Sandbox {
             None
         };
 
-        let model = init.call(&mut store, seed.cast_signed()).map_err(|e| {
-            anyhow::anyhow!("guest `plaza_init` failed (trap or fuel exhausted): {e}")
-        })?;
-        // One budget covers the start function, ABI getter and `plaza_init`:
-        // all ran on the fuel set above, without a refill between them.
+        let model = if initialize {
+            init.call(&mut store, seed.cast_signed()).map_err(|e| {
+                anyhow::anyhow!("guest `plaza_init` failed (trap or fuel exhausted): {e}")
+            })?
+        } else {
+            // A snapshot restore replaces the model. Running `plaza_init`
+            // would execute guest code outside the carried world accounting
+            // context and could reset non-model state before restore.
+            0
+        };
+        // Start and ABI negotiation always run in the fresh store; new worlds
+        // additionally run `plaza_init`. Restore-only instantiation records
+        // any setup fuel without re-running the initial-state constructor.
         let mut metrics = CallMetrics::default();
-        metrics.record(GuestCall::Init, fuel_spent(&store, self.limits.fuel));
+        let init_fuel = fuel_spent(&store, self.limits.fuel);
+        if initialize || init_fuel > 0 {
+            metrics.record(GuestCall::Init, init_fuel);
+        }
         Ok(WorldInstance {
             runner: self.clone(),
             seed,
@@ -1035,8 +1076,9 @@ impl std::fmt::Display for HibernationRefusalReason {
     }
 }
 
-/// A hibernation refusal that retains the original live instance.
-#[must_use = "recover the still-live instance with into_world"]
+/// A hibernation refusal that retains the original instance for the caller's
+/// recovery path. A snapshot trap can leave that instance poisoned.
+#[must_use = "recover the retained instance with into_world"]
 pub struct HibernationRefusal {
     world: WorldInstance,
     reason: HibernationRefusalReason,
@@ -1056,7 +1098,8 @@ impl HibernationRefusal {
         &self.reason
     }
 
-    /// Recover the active world without losing its store or state.
+    /// Recover the retained instance. When `reason()` is `SnapshotFailed`,
+    /// its poisoned state requires the normal journal/recovery path.
     pub fn into_world(self) -> WorldInstance {
         self.world
     }
@@ -1109,7 +1152,7 @@ impl HibernatedWorld {
     /// On a full pool or guest restore error, the failure returns the
     /// hibernated value so the caller can retry without losing the snapshot.
     pub fn wake(mut self) -> std::result::Result<WorldInstance, HibernationWakeFailure> {
-        let mut world = match self.runner.instantiate(self.seed) {
+        let mut world = match self.runner.instantiate_for_restore(self.seed) {
             Ok(world) => world,
             Err(error) => {
                 return Err(HibernationWakeFailure {
@@ -1118,7 +1161,9 @@ impl HibernatedWorld {
                 });
             }
         };
-        world.metrics = self.metrics;
+        // Keep setup fuel from this wake and all prior guest-call totals.
+        // Snapshot restore runs below under the carried world context.
+        world.metrics.include_prior(self.metrics);
         world.fuel_rate = self.fuel_rate.clone();
         #[cfg(test)]
         {
@@ -2390,6 +2435,8 @@ mod tests {
         live.set_fuel_rate_budget(id_caps::account_quota::FuelRateBudget::new(20_000_000));
         live.update(1, &[7]).unwrap();
         let expected_view = live.view().unwrap();
+        let initial_init_metrics = live.metrics().get(GuestCall::Init);
+        assert!(initial_init_metrics.fuel_total > 0);
         let hibernated = live.try_hibernate().unwrap();
         assert_eq!(hibernated.snapshot_bytes(), 4);
 
@@ -2407,6 +2454,10 @@ mod tests {
         assert_eq!(resumed.metrics().get(GuestCall::Update).calls, 1);
         assert_eq!(resumed.metrics().get(GuestCall::Snapshot).calls, 1);
         assert_eq!(resumed.metrics().get(GuestCall::Restore).calls, 1);
+        let init_metrics = resumed.metrics().get(GuestCall::Init);
+        assert_eq!(init_metrics.calls, initial_init_metrics.calls);
+        assert_eq!(init_metrics.fuel_total, initial_init_metrics.fuel_total);
+        assert_eq!(init_metrics.fuel_last, initial_init_metrics.fuel_last);
         assert!(std::sync::Arc::ptr_eq(resumed.burn_budget(), &burn_budget));
         assert_eq!(resumed.charge_key, "world-hibernate");
         assert_eq!(
@@ -2426,6 +2477,17 @@ mod tests {
         assert_eq!(
             resumed.fuel_rate_budget().unwrap().total_charged(),
             10_000_000
+        );
+        let burn_snapshot = burn_budget.snapshot();
+        assert_eq!(
+            burn_snapshot.keys.get("world-hibernate").unwrap().admitted,
+            5,
+            "restore must use the carried world burn key"
+        );
+        assert_eq!(
+            burn_snapshot.accounts.get("registry-account").unwrap().admitted,
+            5,
+            "restore must use the carried account registry"
         );
     }
 
