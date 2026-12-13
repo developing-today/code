@@ -1050,6 +1050,64 @@ fn conversion_id_reuse_cannot_replace_persisted_intent() {
 }
 
 #[test]
+fn exact_balance_execute_retry_returns_original_posted_intent_without_double_posting() {
+    // Oracle: a lost success response can be retried even though the
+    // first exact-balance conversion left no source funds. The retry
+    // returns the persisted Posted record and every balance still
+    // reflects exactly one posting.
+    let mut executor = executor();
+    let mut exact_balance = request();
+    exact_balance.amount_in = 9_975;
+
+    let posted = executor
+        .execute(&exact_balance)
+        .expect("an exact-balance conversion posts");
+    assert_eq!(posted.state, IntentState::Posted);
+    assert_eq!(executor.backend.account_balance(USER_SRC).unwrap().spendable(), 0);
+
+    let retry = executor
+        .execute(&exact_balance)
+        .expect("an identical retry returns the persisted Posted result");
+    assert_eq!(retry, posted);
+    assert_eq!(executor.store.get(777).unwrap().unwrap(), posted);
+    assert_eq!(executor.backend.transfers_with_user_data_128(777).len(), 3);
+    assert_eq!(
+        executor.backend.account_balance(LP_SRC).unwrap().credits_posted,
+        9_975
+    );
+    assert_eq!(
+        executor.backend.account_balance(FEE).unwrap().credits_posted,
+        25
+    );
+    assert_eq!(
+        executor.backend.account_balance(USER_DST).unwrap().credits_posted,
+        19_950
+    );
+    assert_eq!(
+        executor.backend.account_balance(LP_DST).unwrap().spendable(),
+        30_050
+    );
+}
+
+#[test]
+fn a_new_conversion_still_fails_when_the_user_cannot_fund_it() {
+    // Oracle: a fresh conversion ID follows the ordinary funding
+    // preflight and persists no intent when amount + fee exceed funds.
+    let mut executor = executor();
+    let mut underfunded = request();
+    underfunded.conversion_id = 888;
+    underfunded.transfer_ids = vec![604, 605, 606];
+    underfunded.amount_in = 10_000;
+
+    let error = executor
+        .execute(&underfunded)
+        .expect_err("a new conversion cannot spend more than the source balance");
+    assert!(error.to_string().contains("user source spendable"));
+    assert!(executor.store.get(888).unwrap().is_none());
+    assert!(executor.backend.transfers_with_user_data_128(888).is_empty());
+}
+
+#[test]
 fn recovery_scan_continues_after_a_rejected_resubmission() {
     let mut executor = executor();
     let _record_a = executor.prepare(&request()).expect("intent A prepared");
