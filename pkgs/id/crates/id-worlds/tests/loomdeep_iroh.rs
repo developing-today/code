@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use id_worlds::world::{Records, WorldEvent, WorldEventKind, WorldLimits, WorldScopes};
 use id_worlds::world_limits::RuntimeLimits;
 use id_worlds::world_net::{WORLD_ALPN, WorldClient, WorldProtocol};
-use id_worlds::world_session::{WorldService, module_hash};
+use id_worlds::world_session::{WorldService, encode_hex, module_hash};
 use id_worlds::world_store::open_world;
 
 async fn endpoint(relay: Option<&RelayMap>) -> Result<Endpoint> {
@@ -70,8 +70,9 @@ async fn frame(client: &mut WorldClient, kind: &str) -> Result<Value> {
         // skip an event while waiting for the next event or a fresh join.
         ensure!(
             reply["type"] == "view",
-            "expected {kind}, got {}",
-            reply["type"]
+            "expected {kind}, got {} ({})",
+            reply["type"],
+            reply["message"]
         );
     }
 }
@@ -80,11 +81,17 @@ async fn join(
     peer: &Endpoint,
     addr: &EndpointAddr,
     invitation: &str,
+    expected_hash: &str,
     after: Option<u64>,
 ) -> Result<WorldClient> {
     let mut client = WorldClient::connect(peer, addr.clone()).await?;
     client
-        .send_json(&json!({"type":"join","capability":invitation,"after":after}))
+        .send_json(&json!({
+            "type": "join",
+            "capability": invitation,
+            "expected_module_hash": expected_hash,
+            "after": after,
+        }))
         .await?;
     if after.is_none() {
         let reply = frame(&mut client, "snapshot").await?;
@@ -103,11 +110,7 @@ async fn state(client: &WorldClient, invitation: &str) -> Result<(u64, Records)>
 }
 
 async fn input(client: &mut WorldClient, command: &str) -> Result<()> {
-    use std::fmt::Write;
-    let mut data = String::new();
-    for byte in command.bytes() {
-        write!(data, "{byte:02x}")?;
-    }
+    let data = encode_hex(command.as_bytes());
     client
         .send_json(&json!({"type":"input","data_hex":data}))
         .await
@@ -137,6 +140,8 @@ async fn duel(relay: Option<&RelayMap>) -> Result<Records> {
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/loomdeep/program/loomdeep.wasm");
     let wasm = std::fs::read(path).context("build apps/loomdeep/program/build.sh first")?;
+    // Pin the local build for every dial, including the replacement peer.
+    let expected_hash = module_hash(&wasm);
     let dir = tempfile::tempdir()?;
     let service = room(dir.path(), &wasm, false).await?;
     let (m, moss) = service.world().issue("Moss", WorldScopes::GUEST).await?;
@@ -158,8 +163,8 @@ async fn duel(relay: Option<&RelayMap>) -> Result<Records> {
     let a = endpoint(relay).await?;
     let b = endpoint(relay).await?;
     ensure!(a.id() != b.id() && a.id() != host.id() && b.id() != host.id());
-    let mut left = join(&a, &addr, moss.expose(), None).await?;
-    let mut right = join(&b, &addr, iris.expose(), None).await?;
+    let mut left = join(&a, &addr, moss.expose(), &expected_hash, None).await?;
+    let mut right = join(&b, &addr, iris.expose(), &expected_hash, None).await?;
     turn(&mut left, &mut right, m.id, "p").await?;
     turn(&mut right, &mut left, i.id, "p").await?;
     turn(&mut left, &mut right, m.id, "SNNNNNFNNNNN").await?;
@@ -178,7 +183,14 @@ async fn duel(relay: Option<&RelayMap>) -> Result<Records> {
 
     let replacement = endpoint(relay).await?;
     ensure!(replacement.id() != a.id());
-    let mut left = join(&replacement, &addr, moss.expose(), Some(last.sequence)).await?;
+    let mut left = join(
+        &replacement,
+        &addr,
+        moss.expose(),
+        &expected_hash,
+        Some(last.sequence),
+    )
+    .await?;
     ensure!(event(&mut left).await? == missed, "wrong replay on rejoin");
     ensure!(state(&left, moss.expose()).await? == pending);
 
