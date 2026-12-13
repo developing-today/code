@@ -7,6 +7,9 @@ import { starterResponse } from "../src/starter.ts";
 import { storeResponse } from "../src/store.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
+// --navigation needs only the store and its imports, plus launchpad.wasm.
+const navigation = process.argv[2] === "--navigation";
+if (process.argv.length !== (navigation ? 3 : 2)) throw Error("usage: node test/store-browser.mjs [--navigation]");
 const origin = "https://id.test";
 const home = origin + "/try/store/";
 const api = home + "api";
@@ -95,6 +98,41 @@ async function exercise(browser, width) {
     // All releases remain reachable even from an empty personal library.
     await page.goto(home+"?dns=target.example");
     await page.locator("#title").waitFor();
+    // Oracle: a single tab stop follows the visible release at both widths.
+    await page.press("#search","ArrowDown");
+    assert.equal(await page.locator("#cards button:focus").count(),1);
+    await page.keyboard.press("End");
+    assert.equal(await page.locator("#cards button:last-child:focus").count(),1);
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await page.locator('#cards button:nth-child(2)[aria-current=true]:focus').count(),1);
+    assert.equal(await page.locator('#cards button[tabindex="0"]').count(),1);
+    await page.fill("#search","missing-app-8451379");
+    await page.click("#clear-filters");
+    assert.equal(await page.inputValue("#search"),"");
+    const releases = (await read()).listings;
+    const cardIds = () => page.locator("#cards button").evaluateAll(nodes=>nodes.map(x=>x.dataset.id).sort());
+    await page.selectOption("#platform","@browser");
+    assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.launch && x.kind!=="platform").map(x=>x.id).sort());
+    await checkView("browser-apps");
+    await page.selectOption("#platform","@example");
+    assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.kind==="platform").map(x=>x.id).sort());
+    assert.ok(!(await cardIds()).includes("notebook"));
+    await page.selectOption("#platform","@offline");
+    assert.ok((await cardIds()).includes("shutter-nine"));
+    assert.ok(!(await cardIds()).includes("notebook"));
+    const host = releases.find(x=>x.id==="notebook").platforms[0];
+    await page.selectOption("#platform","host:"+host);
+    assert.deepEqual(await cardIds(),releases.filter(x=>x.platforms.includes(host)).map(x=>x.id).sort());
+    await page.selectOption("#platform","@browser");
+    await page.fill("#search","notebook");
+    await page.press("#search","Enter");
+    assert.equal(await page.locator("#launch:focus").count(),1);
+    if (navigation) {
+      assert.deepEqual(errors,[]);
+      console.log("Verified store navigation, availability and platform filters at",width);
+      return;
+    }
     await page.click('[data-tab="saved"]');
     await page.click("#all-apps");
     const rows = page.locator("#directory-list button");
@@ -520,7 +558,7 @@ async function exercise(browser, width) {
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN });
 try {
-  for (const width of [360, 1200]) await exercise(browser, width);
+  for (const width of (navigation ? [320, 360, 768, 1200] : [360, 1200])) await exercise(browser, width);
 } finally {
   await browser.close();
 }

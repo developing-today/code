@@ -732,11 +732,7 @@ pub async fn cmd_walk(command: WalkCommand) -> anyhow::Result<()> {
                 dir.display()
             );
             server
-                .serve_until(async {
-                    tokio::signal::ctrl_c()
-                        .await
-                        .context("waiting for Ctrl-C")
-                })
+                .serve_until(async { tokio::signal::ctrl_c().await.context("waiting for Ctrl-C") })
                 .await
         }
         WalkCommand::Sync { dir, peer } => {
@@ -800,7 +796,9 @@ mod tests {
         let b = tmp.path().join("b");
         init_node(&a, "a").await.unwrap();
         init_node(&b, "b").await.unwrap();
-        let written = write_record(&a, "alice", "first", &[], 10_000).await.unwrap();
+        let written = write_record(&a, "alice", "first", &[], 10_000)
+            .await
+            .unwrap();
         let server = start_server(&b).await.unwrap();
         let peer = server.peer.clone();
         std::fs::create_dir(b.join("index.tmp")).unwrap();
@@ -811,7 +809,10 @@ mod tests {
             .expect("writer failure must wake serve without Ctrl-C")
             .unwrap()
             .unwrap_err();
-        assert!(error.to_string().contains("persisting a session"), "{error:#}");
+        assert!(
+            error.to_string().contains("persisting a session"),
+            "{error:#}"
+        );
         std::fs::remove_dir(b.join("index.tmp")).unwrap();
         assert!(node_reports(&b).await.unwrap().heads.is_empty());
 
@@ -821,7 +822,12 @@ mod tests {
         server.shutdown().await.unwrap();
         assert_eq!(node_reports(&b).await.unwrap().heads, vec![written.event]);
         let server = start_server(&b).await.unwrap();
-        assert!(sync_node(&a, &server.peer, 10_003).await.unwrap().is_quiet());
+        assert!(
+            sync_node(&a, &server.peer, 10_003)
+                .await
+                .unwrap()
+                .is_quiet()
+        );
         server.shutdown().await.unwrap();
     }
 
