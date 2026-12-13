@@ -231,6 +231,10 @@ impl WorldProtocol {
     /// visibility surface for #2244 P0-A charging.
     #[must_use]
     pub fn abuse_counters(&self) -> Vec<((NodeId, AbuseEndpointId), Counters)> {
+        self.abuse_counters_at(abuse_now_ms())
+    }
+
+    fn abuse_counters_at(&self, now_ms: u64) -> Vec<((NodeId, AbuseEndpointId), Counters)> {
         self.abuse
             .lock()
             .map(|abuse| abuse.counters().snapshot())
@@ -2456,6 +2460,33 @@ mod tests {
             .await
             .expect("timed out waiting for a world frame")
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn abuse_counter_snapshot_prunes_expired_rows_without_new_accepts() {
+        let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+        let protocol = WorldProtocol::new(WorldService::new(world, None));
+        let now_ms = ABUSE_COUNTER_RETENTION_MS + 10_000;
+        let expired_endpoint = [11; 32];
+        let fresh_endpoint = [22; 32];
+
+        assert!(protocol.abuse_counters_at(now_ms).is_empty());
+
+        {
+            let mut abuse = protocol.abuse.lock().unwrap();
+            abuse
+                .check_frame_and_bytes(expired_endpoint, true, 1, 10)
+                .unwrap();
+            abuse
+                .check_frame_and_bytes(fresh_endpoint, true, 1, now_ms - 1)
+                .unwrap();
+        }
+
+        let snapshot = protocol.abuse_counters_at(now_ms);
+        assert_eq!(snapshot.len(), 1, "expired counter row must be pruned");
+        assert_eq!(snapshot[0].0.1, fresh_endpoint);
+        assert_eq!(snapshot[0].1.frames, 1, "fresh counters must remain");
+        assert_eq!(snapshot[0].1.bytes, 1, "fresh counters must remain");
     }
 
     #[tokio::test]
