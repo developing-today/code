@@ -1,1 +1,0 @@
-../model-labs/xiaomi.md
