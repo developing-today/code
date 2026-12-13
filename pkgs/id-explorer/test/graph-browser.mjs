@@ -10,6 +10,7 @@ const allowed = new Map([
   [home, ["index.html", "text/html; charset=utf-8"]],
   [home + "graph.css", ["graph.css", "text/css"]],
   [home + "app.mjs", ["app.mjs", "text/javascript"]],
+  [new URL("../community/activity.css", home).href, ["../community/activity.css", "text/css"]],
 ]);
 for (const module of ["activity","discussion","recents","target"]) {
   const file = "../community/" + module + ".mjs";
