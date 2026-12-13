@@ -90,7 +90,7 @@ restore = |_snapshot| initial
 ## game are no-ops, which makes retries deterministic.
 move : Model, I64, I64, Str -> Model
 move = |model, q, r, axis|
-    if model.result != "" or not valid_axis(axis) or not valid_coordinate(q, r) or not has_empty_cell(model.cells, q, r) {
+    if model.result != "" or !valid_axis(axis) or !valid_coordinate(q, r) or !has_empty_cell(model.cells, q, r) {
         model
     } else {
         owner = model.turn
@@ -150,9 +150,10 @@ at_dock = |cell, owner, dock|
 ## The game oracle explores the connected channel component from every cell on
 ## the first dock and succeeds only if that component reaches the second dock.
 has_route : Model, Str -> Bool
-has_route = |model, owner|
+has_route = |model, owner| {
     starts = keep_oks(List.map(model.cells, |cell| if at_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
     search_route(model.cells, owner, starts, [])
+}
 
 cell_index : Cell -> U64
 cell_index = |cell| index_of(coordinates, cell.q, cell.r, 0)
@@ -230,9 +231,10 @@ opposite_edge = |step| (edge_index(step) + 3) % 6
 ## The test oracle intentionally uses a separate BFS over coordinate neighbors;
 ## it does not call the game's route traversal helpers.
 bfs_oracle : Model, Str -> Bool
-bfs_oracle = |model, owner|
+bfs_oracle = |model, owner| {
     starts = keep_oks(List.map(model.cells, |cell| if oracle_dock(cell, owner, 0) { Ok(cell_index(cell)) } else { Err({}) }))
     bfs_visit(model, owner, starts, [])
+}
 
 oracle_dock : Cell, Str, U64 -> Bool
 oracle_dock = |cell, owner, dock|
@@ -273,7 +275,7 @@ bfs_visit = |model, owner, pending, seen|
                     Bool.True
                 } else {
                     next_seen = List.append(seen, index)
-                    candidates = keep_oks(List.map(reference_edges, |step|
+                    candidates = keep_oks(List.map(reference_edges, |step| {
                         next = find_cell(model.cells, cell.q + step.dq, cell.r + step.dr)
                         match next {
                             Ok(other_cell) =>
@@ -281,8 +283,8 @@ bfs_visit = |model, owner, pending, seen|
                                     Ok(cell_index(other_cell))
                                 } else { Err({}) }
                             Err(_) => Err({})
-                        },
-                    ))
+                        }
+                    }))
                     bfs_visit(model, owner, List.concat(next_pending, candidates), next_seen)
                 }
             }
@@ -308,7 +310,7 @@ row_r = |model, owner|
     List.fold([-2, -1, 0, 1, 2], model, |acc, r| place(acc, 0, r, owner, "r"))
 
 ## Named geometry test: the radius-two board has exactly nineteen valid cells.
-expect List.len(initial.cells) == 19 and valid_coordinate(2, 0) and not valid_coordinate(2, 1)
+expect List.len(initial.cells) == 19 and valid_coordinate(2, 0) and !valid_coordinate(2, 1)
 
 ## Named oracle test: O connects its north/south docks on the r axis.
 expect {
