@@ -32,6 +32,34 @@ fn argument(value: std::ffi::OsString) -> io::Result<String> {
     value.into_string().map_err(|_| invalid("zone, date, and stop id must be UTF-8"))
 }
 
+enum BoardPositionals {
+    Favorite { favorite: PathBuf, directory: PathBuf, day: std::ffi::OsString },
+    Direct { directory: PathBuf, zone: std::ffi::OsString, day: std::ffi::OsString, stop: std::ffi::OsString },
+}
+
+fn parse_board_positionals(args: impl IntoIterator<Item = std::ffi::OsString>) -> io::Result<BoardPositionals> {
+    let mut args = args.into_iter();
+    let first = args.next().ok_or_else(|| invalid("missing board arguments"))?;
+    let mut remaining: Vec<_> = args.collect();
+    if first == "--favorite" {
+        if remaining.len() != 3 {
+            return Err(invalid("expected --favorite FILE DIR YYYY-MM-DD"));
+        }
+        let day = remaining.pop().unwrap();
+        let directory = PathBuf::from(remaining.pop().unwrap());
+        let favorite = PathBuf::from(remaining.pop().unwrap());
+        Ok(BoardPositionals::Favorite { favorite, directory, day })
+    } else {
+        if remaining.len() != 3 {
+            return Err(invalid("expected DIR IANA_TZ YYYY-MM-DD STOP_ID"));
+        }
+        let stop = remaining.pop().unwrap();
+        let day = remaining.pop().unwrap();
+        let zone = remaining.pop().unwrap();
+        Ok(BoardPositionals::Direct { directory: PathBuf::from(first), zone, day, stop })
+    }
+}
+
 const FAVORITE_FORMAT: &str = "id.gtfs-stop-favorite.v1";
 const FAVORITE_MAX_BYTES: u64 = 4096;
 
@@ -232,17 +260,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         emit_board(&file, Some(destination))?;
         return Ok(());
     }
-    let (directory, zone, day, stop) = if args.peek().is_some_and(|arg| arg.as_os_str() == "--favorite") {
-        args.next();
-        let [favorite, directory, day]: [std::ffi::OsString; 3] = args.take(4).collect::<Vec<_>>()
-            .try_into().map_err(|_| invalid(USAGE))?;
-        let (zone, stop) = read_favorite(PathBuf::from(favorite))?;
-        (PathBuf::from(directory), zone, day, stop)
-    } else {
-        let [directory, zone, day, stop]: [std::ffi::OsString; 4] = args.take(5).collect::<Vec<_>>()
-            .try_into().map_err(|_| invalid(USAGE))?;
-        let zone = argument(zone)?.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
-        (PathBuf::from(directory), zone, day, argument(stop)?)
+    let (directory, zone, day, stop) = match parse_board_positionals(args) {
+        Ok(BoardPositionals::Favorite { favorite, directory, day }) => {
+            let (zone, stop) = read_favorite(favorite)?;
+            (directory, zone, day, stop)
+        }
+        Ok(BoardPositionals::Direct { directory, zone, day, stop }) => {
+            let zone = argument(zone)?.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+            (directory, zone, day, argument(stop)?)
+        }
+        Err(_) => return Err(invalid(USAGE).into()),
     };
     let day = NaiveDate::parse_from_str(&argument(day)?, "%Y-%m-%d")?;
     if stop.is_empty() {
@@ -294,6 +321,36 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn documented_board_invocations_accept_exact_arguments_and_reject_trailing_ones() {
+        let direct = ["feed", "America/Chicago", "2026-12-13", "S1"]
+            .map(std::ffi::OsString::from);
+        assert!(matches!(
+            parse_board_positionals(direct.clone()),
+            Ok(BoardPositionals::Direct { directory, zone, day, stop })
+                if directory == PathBuf::from("feed")
+                    && zone == "America/Chicago"
+                    && day == "2026-12-13"
+                    && stop == "S1"
+        ));
+        let mut direct_with_extra = direct.to_vec();
+        direct_with_extra.push("extra".into());
+        assert!(parse_board_positionals(direct_with_extra).is_err());
+
+        let favorite = ["--favorite", "saved.json", "feed", "2026-12-13"]
+            .map(std::ffi::OsString::from);
+        assert!(matches!(
+            parse_board_positionals(favorite.clone()),
+            Ok(BoardPositionals::Favorite { favorite, directory, day })
+                if favorite == PathBuf::from("saved.json")
+                    && directory == PathBuf::from("feed")
+                    && day == "2026-12-13"
+        ));
+        let mut favorite_with_extra = favorite.to_vec();
+        favorite_with_extra.push("extra".into());
+        assert!(parse_board_positionals(favorite_with_extra).is_err());
+    }
 
     #[test]
     fn board_publication_never_replaces_existing_bytes() {
