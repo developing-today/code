@@ -1,4 +1,4 @@
-//! Pure v1 schema lenses for reversible top-level JSON field renames.
+//! Pure v1 schema lenses for reversible top-level JSON field renames and wraps.
 //! This does not select a schema, verify signatures, or write graph records.
 
 use serde_json::Value;
@@ -72,6 +72,97 @@ impl RenameLens {
 
 fn valid_field(field: &str) -> bool {
     !field.is_empty() && field.len() <= MAX_FIELD_BYTES && !field.chars().any(char::is_control)
+}
+
+const WRAP_DOMAIN: &[u8] = b"id.schema-lens.wrap.v1\0";
+
+/// Refusal from wrapping or unwrapping one root field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrapError {
+    /// Field and wrapper must be different valid names.
+    InvalidDeclaration,
+    /// A root JSON object is required.
+    NotAnObject,
+    /// The field or wrapper for this direction is absent.
+    MissingSource,
+    /// The destination already exists.
+    DestinationExists,
+    /// The wrapper is not an object containing exactly the declared field.
+    InvalidWrapper,
+}
+
+/// Move a root field into a new single-member object and back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrapLens {
+    field: String,
+    wrapper: String,
+}
+
+impl WrapLens {
+    /// # Errors
+    /// Refuses identical names, empty names, controls and overlong UTF-8 names.
+    pub fn new(field: &str, wrapper: &str) -> Result<Self, WrapError> {
+        if field == wrapper || !valid_field(field) || !valid_field(wrapper) {
+            return Err(WrapError::InvalidDeclaration);
+        }
+        Ok(Self { field: field.to_owned(), wrapper: wrapper.to_owned() })
+    }
+
+    /// Ordered content identity, domain-separated from renames.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(WRAP_DOMAIN);
+        for name in [&self.field, &self.wrapper] {
+            hasher.update(&(name.len() as u64).to_be_bytes());
+            hasher.update(name.as_bytes());
+        }
+        *hasher.finalize().as_bytes()
+    }
+
+    /// Wrap a field without changing the input.
+    ///
+    /// # Errors
+    /// Refuses missing fields, collisions and non-object inputs.
+    pub fn project(&self, input: &Value) -> Result<Value, WrapError> {
+        let fields = input.as_object().ok_or(WrapError::NotAnObject)?;
+        if !fields.contains_key(&self.field) {
+            return Err(WrapError::MissingSource);
+        }
+        if fields.contains_key(&self.wrapper) {
+            return Err(WrapError::DestinationExists);
+        }
+        let mut output = fields.clone();
+        let payload = output.remove(&self.field).ok_or(WrapError::MissingSource)?;
+        let mut wrapper = serde_json::Map::new();
+        wrapper.insert(self.field.clone(), payload);
+        output.insert(self.wrapper.clone(), Value::Object(wrapper));
+        Ok(Value::Object(output))
+    }
+
+    /// Unwrap the projected payload, including edits inside the named field.
+    ///
+    /// # Errors
+    /// Refuses missing or malformed wrappers and collisions. In particular,
+    /// extra wrapper members cannot be dropped by the inverse.
+    pub fn reverse(&self, input: &Value) -> Result<Value, WrapError> {
+        let fields = input.as_object().ok_or(WrapError::NotAnObject)?;
+        let wrapper = fields.get(&self.wrapper).ok_or(WrapError::MissingSource)?;
+        if fields.contains_key(&self.field) {
+            return Err(WrapError::DestinationExists);
+        }
+        let wrapper = wrapper.as_object().ok_or(WrapError::InvalidWrapper)?;
+        if wrapper.len() != 1 || !wrapper.contains_key(&self.field) {
+            return Err(WrapError::InvalidWrapper);
+        }
+        let mut output = fields.clone();
+        let Some(Value::Object(mut wrapper)) = output.remove(&self.wrapper) else {
+            return Err(WrapError::InvalidWrapper);
+        };
+        let payload = wrapper.remove(&self.field).ok_or(WrapError::InvalidWrapper)?;
+        output.insert(self.field.clone(), payload);
+        Ok(Value::Object(output))
+    }
 }
 
 const MAX_RENAME_STEPS: usize = 32;
@@ -283,5 +374,38 @@ mod tests {
         assert_eq!(RenameChain::new(Vec::new()), Err(RenameChainError::InvalidLength));
         assert!(RenameChain::new(vec![lens.clone(); 32]).is_ok());
         assert_eq!(RenameChain::new(vec![lens; 33]), Err(RenameChainError::InvalidLength));
+    }
+
+    #[test]
+    fn wrap_round_trips_nested_edits_and_keeps_other_fields() {
+        let lens = WrapLens::new("body", "note").unwrap();
+        let source = json!({"body":{"tags":[1, 2]}, "unknown":null});
+        let mut view = lens.project(&source).unwrap();
+        assert_eq!(view, json!({"note":{"body":{"tags":[1, 2]}}, "unknown":null}));
+        assert_eq!(lens.reverse(&view), Ok(source.clone()));
+        view["note"]["body"]["tags"] = json!([3]);
+        assert_eq!(lens.reverse(&view), Ok(json!({"body":{"tags":[3]}, "unknown":null})));
+        assert_eq!(source["body"]["tags"], json!([1, 2]));
+    }
+
+    #[test]
+    fn wrap_refuses_collisions_and_nonreversible_wrapper_edits() {
+        let lens = WrapLens::new("body", "note").unwrap();
+        assert_eq!(lens.project(&json!({"body":1,"note":2})), Err(WrapError::DestinationExists));
+        assert_eq!(lens.reverse(&json!({"body":1,"note":{"body":2}})), Err(WrapError::DestinationExists));
+        assert_eq!(lens.reverse(&json!({"note":{"body":1,"extra":2}})), Err(WrapError::InvalidWrapper));
+        assert_eq!(lens.reverse(&json!({"note":{"different":1}})), Err(WrapError::InvalidWrapper));
+        assert_eq!(lens.reverse(&json!({"note":null})), Err(WrapError::InvalidWrapper));
+        assert_eq!(lens.reverse(&json!({})), Err(WrapError::MissingSource));
+    }
+
+    #[test]
+    fn wrap_identity_is_ordered_and_distinct_from_rename() {
+        let lens = WrapLens::new("body", "note").unwrap();
+        assert_eq!(lens.lens_hash(), WrapLens::new("body", "note").unwrap().lens_hash());
+        assert_ne!(lens.lens_hash(), WrapLens::new("note", "body").unwrap().lens_hash());
+        assert_ne!(lens.lens_hash(), RenameLens::new("body", "note").unwrap().lens_hash());
+        assert_eq!(WrapLens::new("x", "x"), Err(WrapError::InvalidDeclaration));
+        assert_eq!(WrapLens::new("x\n", "y"), Err(WrapError::InvalidDeclaration));
     }
 }
