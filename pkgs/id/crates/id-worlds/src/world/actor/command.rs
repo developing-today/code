@@ -289,10 +289,11 @@ pub(crate) enum WorldCommand {
         sequence: u64,
         reply: oneshot::Sender<Result<EventPage>>,
     },
+    // The committed event stays with its listener. Revalidate once
+    // per delivery, without putting the payload on the actor queue.
     ProjectEvent {
         token: JoinCapability,
-        event: WorldEvent,
-        reply: oneshot::Sender<Result<Option<WorldEvent>>>,
+        reply: oneshot::Sender<Result<WorldScopes>>,
     },
     View {
         token: JoinCapability,

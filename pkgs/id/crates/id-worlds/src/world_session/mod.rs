@@ -61,6 +61,8 @@ pub use crate::frames::MAX_FRAME_BYTES;
 
 #[cfg(test)]
 mod contract_tests;
+#[cfg(test)]
+mod fanout_tests;
 mod resume;
 #[cfg(test)]
 mod tests;
@@ -163,6 +165,21 @@ struct SendDeadlineIo<'a, I> {
     outbound: std::sync::Arc<crate::world::SessionQueueMetrics>,
 }
 
+impl<I: SessionIo> SendDeadlineIo<'_, I> {
+    async fn timed_send(&mut self, frame: Outbound<'_>) -> bool {
+        if self.closed {
+            return false;
+        }
+        let sent = tokio::time::timeout(self.timeout, frame.write(self.inner))
+            .await
+            .unwrap_or(false);
+        if !sent {
+            self.closed = true;
+        }
+        sent
+    }
+}
+
 impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     fn recv(&mut self) -> impl std::future::Future<Output = Inbound> + Send {
         async move {
@@ -180,18 +197,11 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     }
 
     fn send(&mut self, frame: String) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Text(frame))
+    }
+
+    fn send_shared(&mut self, frame: &str) -> impl std::future::Future<Output = bool> + Send {
+        self.timed_send(Outbound::Shared(frame))
     }
 
     fn supports_bytes(&self) -> bool {
@@ -203,18 +213,7 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
     }
 
     fn send_bytes(&mut self, frame: Vec<u8>) -> impl std::future::Future<Output = bool> + Send {
-        async move {
-            if self.closed {
-                return false;
-            }
-            let sent = tokio::time::timeout(self.timeout, self.inner.send_bytes(frame))
-                .await
-                .unwrap_or(false);
-            if !sent {
-                self.closed = true;
-            }
-            sent
-        }
+        self.timed_send(Outbound::Binary(frame))
     }
 
     fn mark_authorized(&mut self) {
@@ -983,7 +982,7 @@ async fn joined<I: SessionIo>(
     let session_id = service.next_session_id();
     // Subscribe before taking the snapshot so no event can fall in the gap;
     // events at or below the cursor are skipped when delivered.
-    let mut events = world.subscribe();
+    let mut events = world.subscribe_live();
     let mut revocations = world.subscribe_revocations();
     let mut provider_requests = world.shared_provider_broker().subscribe_requests();
     let Ok(participant_id) = world
@@ -1190,7 +1189,8 @@ async fn joined<I: SessionIo>(
                 Inbound::Closed => break,
             },
             event = events.recv() => match event {
-                Ok(event) => {
+                Ok(live) => {
+                    let event = &live.event;
                     if let crate::world::WorldEventKind::ProgramInstalled { ref module_hash, .. } = event.kind {
                         if event.sequence > cursor {
                             pending_view_deadline = None;
@@ -1230,33 +1230,34 @@ async fn joined<I: SessionIo>(
                     // Projecting the event re-validates the capability on every
                     // delivery, which is what disconnects a revoked
                     // participant, and applies what this viewer may see now.
-                    let Ok(projected) = world.project_event(token.clone(), event.clone()).await else {
-                        break;
-                    };
                     // A withheld event still moves the cursor past it.
                     cursor = event.sequence;
+                    let Ok(projected) = world.project_live(token.clone(), live).await else {
+                        break;
+                    };
                     let Some(shown) = projected else {
                         continue;
                     };
-                    if !send_json(service.frame_meter(), io, &ServerFrame::Event { event: &shown }).await {
+                    if !send_live(service.frame_meter(), io, &shown).await {
                         break;
                     }
                     // Agent profile (contract revision 11, #6300 section
                     // 4.2): a subscribed agent session also receives the
                     // event as a semantic diff — what changed in world
                     // terms, scoped to its subscription's event classes.
-                    if let Some((class, change)) = semantic_event_change(&shown) {
-                        if view_state.wants_event_diff(class) {
-                            let diff_frame = ServerFrame::SemanticDiff {
-                                sequence: shown.sequence,
-                                view_revision: view_state.current_revision().unwrap_or(0),
-                                base_view_revision: None,
-                                changes: vec![change],
-                                region: None,
-                            };
-                            if !send_json(service.frame_meter(), io, &diff_frame).await {
-                                break;
-                            }
+                    if view_state.agent_profile
+                        && let Some((class, change)) = semantic_event_change(&shown.live().event)
+                        && view_state.wants_event_diff(class)
+                    {
+                        let diff_frame = ServerFrame::SemanticDiff {
+                            sequence: shown.live().event.sequence,
+                            view_revision: view_state.current_revision().unwrap_or(0),
+                            base_view_revision: None,
+                            changes: vec![change],
+                            region: None,
+                        };
+                        if !send_json(service.frame_meter(), io, &diff_frame).await {
+                            break;
                         }
                     }
                     pending_view_sequence = cursor;

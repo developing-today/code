@@ -3,7 +3,7 @@
 #[derive(Clone, Debug)]
 pub struct WorldHandle {
     commands: mpsc::Sender<WorldCommand>,
-    events: broadcast::Sender<WorldEvent>,
+    events: fanout::EventFanout,
     revocations: broadcast::Sender<u64>,
     records: watch::Receiver<(u64, Arc<Records>)>,
     view_changed: watch::Receiver<u64>,
@@ -43,6 +43,15 @@ use crate::world_intent::IntentResolver;
 
 mod admission;
 mod portal;
+
+/// Only a successful viewer projection can construct this delivery.
+pub(crate) struct ProjectedLive(Arc<LiveEvent>);
+
+impl ProjectedLive {
+    pub(crate) fn live(&self) -> &LiveEvent {
+        &self.0
+    }
+}
 
 #[derive(Default)]
 struct FunctionTickRuntimeInit {
@@ -325,7 +334,7 @@ impl WorldHandle {
         function_tick_runtime: FunctionTickRuntimeInit,
     ) -> Self {
         let (commands, receiver) = mpsc::channel(256);
-        let (events, _) = broadcast::channel(256);
+        let events = fanout::EventFanout::new();
         let (revocations, _) = broadcast::channel(256);
         let (replication_sender, _) = broadcast::channel(256);
         let (view_changed_sender, view_changed) = watch::channel(core.sequence);
@@ -657,6 +666,10 @@ impl WorldHandle {
     #[must_use]
     pub fn subscribe(&self) -> broadcast::Receiver<WorldEvent> {
         self.events.subscribe()
+    }
+
+    pub(crate) fn subscribe_live(&self) -> broadcast::Receiver<Arc<LiveEvent>> {
+        self.events.subscribe_live()
     }
 
     /// Subscribe to capability revocations.
@@ -2059,13 +2072,29 @@ impl WorldHandle {
         token: JoinCapability,
         event: WorldEvent,
     ) -> Result<Option<WorldEvent>> {
+        let scopes = self.projection_scopes(token).await?;
+        Ok(project_event_for(scopes, &event))
+    }
+
+    pub(crate) async fn project_live(
+        &self,
+        token: JoinCapability,
+        live: Arc<LiveEvent>,
+    ) -> Result<Option<ProjectedLive>> {
+        let scopes = self.projection_scopes(token).await?;
+        Ok(match projected_event(scopes, &live.event) {
+            Some(std::borrow::Cow::Borrowed(_)) => Some(ProjectedLive(live)),
+            Some(std::borrow::Cow::Owned(shown)) => {
+                Some(ProjectedLive(Arc::new(LiveEvent::new(shown))))
+            }
+            None => None,
+        })
+    }
+
+    async fn projection_scopes(&self, token: JoinCapability) -> Result<WorldScopes> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ProjectEvent {
-                token,
-                event,
-                reply,
-            })
+            .send(WorldCommand::ProjectEvent { token, reply })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
