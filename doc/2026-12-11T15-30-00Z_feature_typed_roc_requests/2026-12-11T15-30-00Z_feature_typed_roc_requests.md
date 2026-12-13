@@ -20,3 +20,11 @@ Verified when: the focused unit tests compare generated source with a golden Roc
 - Positive Roc compilation and negative undeclared-request/refusal-match compiler fixtures remain required before claiming compile-time guarantees.
 
 References: [issue #21984](https://github.com/developing-today/code/issues/21984), [Track F R1](../2026-12-02T19-30-00Z_research_track-f-apps-starter-library-roc/README.md#proposal-r1--composable-typed-capability--purity-profiles-replacing-stringly-typed-roccap-json).
+
+---
+
+## 2026-12-13T10-18-39Z Update: pure capability profiles omit the declaration pair
+
+The next composer seam treats an empty `CapRequirementsDoc` as a pure profile with no generated capability declaration pair, rather than fabricating an inhabited request tag or failing generation. This matches the existing `platform-pure.roc` contract: pure guests omit both the capability module and `wants`. Non-empty surfaces still require a complete typed request/result pair; unsupported result schemas fail without partial output.
+
+Verified when: the existing local Roc declaration emitter returns empty output for an empty pure profile; non-empty profiles retain their paired declarations. The oracle is the platform-pure omission contract plus exact generated source tests. This slice does not add runtime encoding, grants, or provider execution.
