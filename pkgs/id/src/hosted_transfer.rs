@@ -204,7 +204,9 @@ impl TransferPlan {
             if sha256_hex(&blob.bytes) != blob.hash {
                 return Err(TransferError::Export(ExportError::BlobHashMismatch));
             }
-            carried.insert(blob.hash.clone());
+            if !carried.insert(blob.hash.clone()) {
+                return Err(TransferError::Export(ExportError::DuplicateBlob));
+            }
         }
         for cited in &reachable {
             if !carried.contains(cited) {
