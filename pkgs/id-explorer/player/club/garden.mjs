@@ -397,6 +397,47 @@ export function trailStep(trail,values,seed) {
   return null;
 }
 
+// Each crossing has two gates on opposite edges, at different heights.
+// They move with the server day. Both crossings share the same flowers.
+export function runGates(plot,day,axis) {
+  const turn=(71*dayNumber(day)+127*plot+(axis==="ns"?83:0))&255;
+  let a=2+turn%10, b=20+Math.floor(turn/10)%10;
+  if(turn&128) [a,b]=[b,a];
+  return axis==="we"?[a*SIDE,b*SIDE+SIDE-1]:[a,(SIDE-1)*SIDE+b];
+}
+
+// Dial's shortest-path queue, measured in actual remaining garden moves.
+// Entering a tile costs the same from every neighbour, so the first
+// predecessor to reach it has minimum cost. Each tile queues at most once.
+// Harvested flowers cost zero and extend the current bucket in place.
+export function nectarRun(snapshot,axis) {
+  const [start,end]=runGates(snapshot.plot,snapshot.day,axis);
+  const from=new Int16Array(SIZE).fill(-1), buckets=[];
+  function reach(i,parent,cost) {
+    if(from[i]!==-1) return;
+    from[i]=parent;
+    const value=Number(snapshot.cells[i]);
+    const remaining=snapshot.harvested[i]==="1"?0:value>4?1:value?2:3;
+    (buckets[cost+remaining]??=[]).push(i);
+  }
+  reach(start,start,0);
+  for(let cost=0;cost<buckets.length;cost++) {
+    if(!buckets[cost]) continue;
+    for(const i of buckets[cost]) {
+      if(i===end) {
+        const path=[end];
+        while(path.at(-1)!==start) path.push(from[path.at(-1)]);
+        const reverse=new Set(path);
+        return {start,end,moves:cost,cells:new Set(path.reverse()),reverse};
+      }
+      if(i%SIDE<SIDE-1) reach(i+1,i,cost);
+      if(i%SIDE) reach(i-1,i,cost);
+      if(i>=SIDE) reach(i-SIDE,i,cost);
+      if(i<SIZE-SIDE) reach(i+SIDE,i,cost);
+    }
+  }
+}
+
 function coords(id) { return (id%SIDE+1)+", "+(Math.floor(id/SIDE)+1); }
 function describe(value) {
   return value ? tools[(value-1)%4]+" · "+stages[Math.ceil(value/4)] : stages[0];
@@ -415,6 +456,7 @@ export async function mountGarden(host) {
   returnUrl.searchParams.set("app","midway");
   returnUrl.searchParams.delete("plot");
   returnUrl.searchParams.delete("trail");
+  returnUrl.searchParams.delete("run");
   back.href=returnUrl.href;
   host.classList.add("bc");
   document.title="Bloom Commons · Midway";
@@ -423,7 +465,7 @@ export async function mountGarden(host) {
   header.append(back,title);
   host.replaceChildren(header);
   // Never silently reroute an explicit peer or private destination.
-  if([...url.searchParams.keys()].some(key=>!["app","plot","trail"].includes(key))) {
+  if([...url.searchParams.keys()].some(key=>!["app","plot","trail","run"].includes(key))) {
     host.append(item("p","","This garden lives on the public Launchpad. Open it without a peer destination to join."));
     document.body.dataset.state="unavailable";
     return;
@@ -432,6 +474,9 @@ export async function mountGarden(host) {
   if(!natural(plot) || plot>=SIZE) plot=0;
   const requested=url.searchParams.get("trail");
   let trail=/^(?:[0-9]|1[0-5])$/.test(requested)?Number(requested):null;
+  const crossing=url.searchParams.get("run");
+  let run=trail===null && (crossing==="we" || crossing==="ns")?crossing:null;
+  let reverse=false, plans;
   let patches=[], patchDay="", seed=1, celebration=0;
   let snapshot=null, world=null, activeMap=false, mapCursor=plot, current=0, zoom=1;
   let left=0, top=0, currentTool=1, actionTime=0, frame=0, pointer=null;
@@ -512,6 +557,7 @@ export async function mountGarden(host) {
     dest.searchParams.set("app","garden");
     dest.searchParams.set("plot",plot);
     if(trail!==null) dest.searchParams.set("trail",trail);
+    if(run) dest.searchParams.set("run",run);
     try {
       await navigator.clipboard.writeText(dest.href);
       link.textContent="Copied";
@@ -551,10 +597,13 @@ export async function mountGarden(host) {
   const actions=item("div","bc-actions");
   const start=button("garden-start","Start here",()=>selectTrail(nextTrail(-1)));
   const meet=button("garden-meet","Daily meetup",()=>openPlot(meetupPlot(snapshot.day),0));
+  const cross=button("garden-run","Nectar run",()=>selectTrail(null,"we"),"Nectar run · connect the gates");
+  const swap=button("garden-swap","",()=>selectTrail(null,run==="we"?"ns":"we"));
+  const flip=button("garden-flip","",()=>{ reverse=!reverse; focusTrail(true); });
   const guideBee=button("garden-guide","Guide me",()=>focusTrail(true));
   const next=button("garden-next","Next trail",()=>selectTrail(nextTrail(trail)));
   const free=button("garden-free","Free play",()=>selectTrail(null));
-  actions.append(start,meet,guideBee,next,free);
+  actions.append(start,meet,cross,guideBee,flip,next,swap,free);
   quest.append(emblem,caption,actions);
   const how=item("details");
   const guide=item("p","","Each public plot has 32 × 32 tiles. Tap or drag a flower to plant permanent buds. Use Water to bloom them, then Nectar to gather from sparkling flowers. Anyone can gather once per flower each day, shared by all. Nectar returns at midnight UTC.");
@@ -562,8 +611,10 @@ export async function mountGarden(host) {
   how.append(item("summary","","How to play"),guide,
     item("p","","Choose Daily meetup to find today's community plot. Start here keeps your current plot. Follow the gold marks, planting first, watering buds and collecting nectar. Guide me selects a tool and tile. Tap or press Space to use it."),
     item("p","","Each plot has 16 trails. Marks turn mint when someone gathers the nectar. Copy link brings a friend to the same patch. Each midnight UTC brings new patterns and fresh nectar. Free play lets you tend any tile."),
+    item("p","","In Nectar run, connect the two pink gates with flowers gathered today. Touching sides count, diagonals don’t. The gold route takes the fewest moves, but any path works. A friend can start from the other gate. Join both pairs before midnight UTC."),
+    item("p","","Each bare tile takes three moves to gather. Buds take two, blooms take one, and mint tiles are free. After each save the route follows the best path through everyone’s work."),
     item("p","","Tap the small plot map to move your view, or open World to visit another plot. Gold means flowers, green means buds. The world map can lag by about 30 seconds."),
-    item("p","","Keyboard controls use arrows to move, Home and End to jump, 1–6 for tools, Space or Enter to act and + or − to zoom. G finds the next trail tile. M toggles the world map."),
+    item("p","","Keyboard controls use arrows to move, Home and End to jump, 1–6 for tools, Space or Enter to act and + or − to zoom. G finds the next goal tile. R guides from the other gate. M toggles the world map."),
     item("p","","Changes are public. Wait for the saved signal before leaving. A move can be superseded if another gardener reaches a flower first."));
   const retry=button("garden-retry","Retry",()=>{ if(!snapshot || !pending.length) refresh(); else schedule(); });
   const discard=button("garden-discard","Discard unsent",()=>{
@@ -591,57 +642,77 @@ export async function mountGarden(host) {
     url.searchParams.set("plot",plot);
     if(trail===null) url.searchParams.delete("trail");
     else url.searchParams.set("trail",trail);
+    if(run) url.searchParams.set("run",run);
+    else url.searchParams.delete("run");
     history.replaceState(null,"",url);
     manual.hidden=true;
     link.textContent="Copy link";
-    link.setAttribute("aria-label",trail===null?"Copy link to this plot":"Copy link to this bee trail");
+    link.setAttribute("aria-label",run?"Copy link to this nectar run":trail===null?"Copy link to this plot":"Copy link to this bee trail");
   }
-  function selectTrail(id) {
+  function selectTrail(id,axis=null) {
     if(pending.length || !snapshot) return;
     if(activeMap) toggleMap();
     pointer=null; celebration=0; actionTime=0;
-    trail=id;
+    trail=id; run=axis; reverse=false;
     setDestination();
-    if(id!==null) focusTrail(false);
+    if(id!==null || run) focusTrail(false);
     else instructions.textContent=help[currentTool-1];
     controls(); paintSoon();
   }
+  // Only solve active crossings, once per confirmed plot. Pointer motion,
+  // speculative strokes, animations and unchanged polls reuse the plan.
+  function goal() {
+    if(!run || !snapshot) return patches[trail];
+    if(plans?.snapshot!==snapshot) plans={snapshot,we:nectarRun(snapshot,"we"),ns:nectarRun(snapshot,"ns")};
+    return plans[run];
+  }
+  function nextStep(patch) {
+    return trailStep(reverse?{cells:patch.reverse}:patch,viewing,seed);
+  }
   function focusTrail(focus) {
     if(activeMap) toggleMap();
-    const patch=patches[trail];
+    const patch=goal();
     if(!patch) return;
-    const step=trailStep(patch,viewing,seed);
+    const step=nextStep(patch);
     current=step?.cell ?? patch.cells.values().next().value;
     if(step) choose(step.tool);
-    zoom=1; left=patch.left; top=patch.top;
+    if(run) {
+      zoom=focus?1:tiles.length-1;
+      center();
+    } else {
+      zoom=1; left=patch.left; top=patch.top;
+    }
     actionTime=0;
     controls(); paintSoon();
     if(focus) board.focus();
   }
   function showTrail() {
-    const patch=patches[trail];
+    const patch=goal();
     const ctx=emblem.getContext("2d");
     ctx.clearRect(0,0,32,32);
-    start.hidden=meet.hidden=Boolean(patch);
-    guideBee.hidden=next.hidden=free.hidden=!patch;
-    for(const button of [start,meet,next,free]) button.disabled=!snapshot || Boolean(pending.length);
+    start.hidden=meet.hidden=cross.hidden=Boolean(patch);
+    guideBee.hidden=free.hidden=!patch;
+    next.hidden=!patch || Boolean(run);
+    swap.hidden=flip.hidden=!patch || !run;
+    actions.classList.toggle("bc-crossing",Boolean(patch && run));
+    for(const button of [start,meet,cross,next,swap,free]) button.disabled=!snapshot || Boolean(pending.length);
+    if(run && patch) {
+      showRun(patch,ctx);
+      return;
+    }
     const total=snapshot?patches.filter(p=>trailCount(p,snapshot)===p.cells.size).length:0;
     if(!patch) {
       ctx.save(); ctx.scale(2,2); sprite(ctx,1,2,bee,4); ctx.restore();
       heading.textContent="Bee trails";
       fraction.textContent=total+" / 16";
-      hint.textContent=total===16?"All trails complete! New patterns at midnight UTC.":"Finish a flower pattern together. New trails daily.";
+      hint.textContent=total===16?"All trails complete! Try a Nectar run across this plot.":"Grow a pattern together or connect two gates in Nectar run.";
       quest.dataset.state="idle";
       return;
     }
     const collected=trailCount(patch,snapshot);
     const complete=collected===patch.cells.size;
     const step=trailStep(patch,viewing,seed);
-    const key=plot+"/"+snapshot.day+"/"+trail;
-    if(complete && quest.dataset.state==="active" && quest.dataset.key===key && !reduced.matches)
-      celebration=performance.now();
-    quest.dataset.key=key;
-    quest.dataset.state=complete?"complete":"active";
+    markGoal(complete);
     heading.textContent=patch.name+" · "+(trail+1);
     fraction.textContent=collected+" / "+patch.cells.size;
     hint.textContent=complete?"Trail complete! "+total+" of 16 finished here.":
@@ -653,14 +724,44 @@ export async function mountGarden(host) {
       box(ctx,x,y,3,3,snapshot.harvested[i]==="1"?"#82f6c5":"#ffda76");
     }
   }
+  function markGoal(complete) {
+    const key=plot+"/"+snapshot.day+"/"+(run || trail);
+    if(complete && quest.dataset.state==="active" && quest.dataset.key===key && !reduced.matches)
+      celebration=performance.now();
+    quest.dataset.key=key;
+    quest.dataset.state=complete?"complete":"active";
+  }
+  function showRun(patch,ctx) {
+    const other=run==="we"?"ns":"we";
+    const [first,last]=run==="we"?["west","east"]:["north","south"];
+    const step=nextStep(patch);
+    const complete=patch.moves===0;
+    markGoal(complete);
+    heading.textContent="Nectar run · "+(run==="we"?"West–east":"North–south");
+    fraction.textContent=patch.moves===1?"1 move":patch.moves+" moves";
+    hint.textContent=complete?(plans[other].moves===0?"Both crossings complete! New gates at midnight UTC.":"Gates connected! Join the other pair next."):
+      !step?"Saving the crossing…":"Connect pink gates with collected flowers. No diagonals. "+
+      (step.tool<=4?"Plant":step.tool===5?"Water":"Gather nectar")+" along the gold route or choose your own.";
+    guideBee.disabled=flip.disabled=!step;
+    flip.textContent="From "+(reverse?first:last);
+    flip.setAttribute("aria-label",flip.title="Guide from the "+(reverse?first:last)+" gate");
+    swap.textContent=(other==="we"?"West–east":"North–south")+(plans[other].moves===0?" ✓":"");
+    swap.setAttribute("aria-label",swap.title="Switch to "+swap.textContent);
+    for(const i of patch.cells) {
+      box(ctx,i%SIDE,Math.floor(i/SIDE),1,1,snapshot.harvested[i]==="1"?"#82f6c5":"#ffda76");
+    }
+    for(const i of [patch.start,patch.end]) box(ctx,i%SIDE-1,Math.floor(i/SIDE)-1,3,3,"#ff92bb");
+  }
 
   function readCursor() {
     if(activeMap) {
       const row=world?.plots[mapCursor];
       cursor.textContent="Plot "+(mapCursor+1)+(row ? " · "+count(row[1])+" in bloom · "+count(row[2])+" nectar":"");
     } else {
-      const patch=patches[trail];
-      const mark=!patch?"":!patch.cells.has(current)?" · Outside trail":
+      const patch=goal();
+      const mark=!patch?"":run ?
+        (current===patch.start || current===patch.end?" · Gate":patch.cells.has(current)?" · Route":" · Off route"):
+        !patch.cells.has(current)?" · Outside trail":
         snapshot.harvested[current]==="1"?" · Trail ✓":" · Trail target";
       cursor.textContent=snapshot ? coords(current)+" · "+describe(viewing[current])+mark+" · "+tools[currentTool-1] : "Opening plot…";
     }
@@ -687,7 +788,7 @@ export async function mountGarden(host) {
     discard.hidden=!queue || sending;
     showTrail();
     if(!activeMap && quest.dataset.state==="complete")
-      instructions.textContent="Choose Next trail to keep exploring, or return to Free play.";
+      instructions.textContent=run?"Crossing complete. Choose another direction or return to Free play.":"Choose Next trail to keep exploring, or return to Free play.";
     readCursor();
   }
   function project() {
@@ -697,7 +798,7 @@ export async function mountGarden(host) {
       patches=beeTrails(plot,snapshot.day);
       patchDay=snapshot.day;
       celebration=0;
-      if(trail!==null) focusTrail(false);
+      if(trail!==null || run) focusTrail(false);
     }
     let planted=0,bloomed=0;
     for(const cell of viewing) {
@@ -708,17 +809,25 @@ export async function mountGarden(host) {
     controls();
     paintSoon();
   }
+  // A projected stroke gets its own array. Cursor motion within the window,
+  // map polls and each frame of a bee flight can reuse the same 1,024 tiles.
+  let lastMini;
   function drawMini() {
+    const patch=goal();
+    if(lastMini && lastMini.viewing===viewing && lastMini.snapshot===snapshot &&
+       lastMini.patch===patch && lastMini.left===left && lastMini.top===top && lastMini.zoom===zoom) return;
+    lastMini={viewing,snapshot,patch,left,top,zoom};
     box(overview,0,0,128,128,ink);
     if(!snapshot) return;
     for(let i=0;i<SIZE;i++) {
       const n=viewing[i];
       box(overview,i%SIDE*4,Math.floor(i/SIDE)*4,4,4,n>4?petals[(n-1)%4][1]:n?"#9ed660":"#25624c");
     }
-    const patch=patches[trail];
     if(patch) for(const i of patch.cells) {
       box(overview,i%SIDE*4,Math.floor(i/SIDE)*4,4,4,snapshot.harvested[i]==="1"?"#82f6c5":"#ffe078");
     }
+    if(run && patch) for(const i of [patch.start,patch.end])
+      box(overview,i%SIDE*4,Math.floor(i/SIDE)*4,4,4,"#ff92bb");
     overview.strokeStyle="#fff6bc"; overview.lineWidth=2;
     overview.strokeRect(left*4+1,top*4+1,tiles[zoom]*4-2,tiles[zoom]*4-2);
   }
@@ -726,7 +835,7 @@ export async function mountGarden(host) {
     const size=tiles[zoom];
     left=clamp(current%SIDE-Math.floor(size/2),0,SIDE-size);
     top=clamp(Math.floor(current/SIDE)-Math.floor(size/2),0,SIDE-size);
-    drawMini(); paintSoon(); readCursor();
+    paintSoon(); readCursor();
   }
   function scale(by) {
     if(activeMap) return;
@@ -750,7 +859,8 @@ export async function mountGarden(host) {
     if(plot===id) { selectTrail(desired); return; }
     session++;
     plot=id; current=0; snapshot=null; viewing.fill(0);
-    trail=desired; patches=[]; patchDay=""; actionTime=celebration=0;
+    trail=desired; run=null; reverse=false; plans=null;
+    patches=[]; patchDay=""; actionTime=celebration=0;
     stats.textContent=""; manual.hidden=true;
     readingError=writingError=""; pointer=null;
     number.value=plot+1;
@@ -769,7 +879,7 @@ export async function mountGarden(host) {
     const pitch=board.width/size;
     const id=activeMap?mapCursor:current;
     const col=activeMap?0:left, row=activeMap?0:top;
-    const patch=patches[trail];
+    const patch=goal();
     pad.imageSmoothingEnabled=false;
     if(!activeMap && !snapshot) {
       gardenPreview(board);
@@ -792,13 +902,22 @@ export async function mountGarden(host) {
         const shift=(plot+row+r+3*(col+c))%8;
         pad.drawImage(sprites,viewing[pos]*24,shift*24,24,24,x,y,pitch,pitch);
         if(patch) {
-          if(!patch.cells.has(pos)) box(pad,x,y,pitch,pitch,"#0a192a80");
+          if(!patch.cells.has(pos)) {
+            if(run && snapshot.harvested[pos]==="1") {
+              box(pad,x+pitch/3,y+pitch*3/4,pitch/3,pitch/8,"#82f6c5");
+            } else box(pad,x,y,pitch,pitch,run?"#0a192a55":"#0a192a80");
+          }
           else {
             const done=snapshot.harvested[pos]==="1";
+            const gate=run && (pos===patch.start || pos===patch.end);
             const w=Math.max(1,Math.floor(pitch/16));
             pad.lineWidth=w;
-            pad.strokeStyle=done?"#82f6c5":"#ffdb76";
+            pad.strokeStyle=gate?"#ff92bb":done?"#82f6c5":"#ffdb76";
             pad.strokeRect(x+w,y+w,pitch-2*w,pitch-2*w);
+            if(gate) {
+              box(pad,x+pitch/2-2*w,y+2*w,4*w,4*w,"#ff92bb");
+              box(pad,x+pitch/2-w,y+3*w,2*w,2*w,"#651f44");
+            }
             if(done) {
               box(pad,x+3*w,y+4*w,w,2*w,"#82f6c5");
               for(let j=0;j<3;j++) box(pad,x+(4+j)*w,y+(6-j)*w,w,w,"#82f6c5");
@@ -1039,7 +1158,10 @@ export async function mountGarden(host) {
       case "+": case "=": e.preventDefault(); scale(-1); return;
       case "-": e.preventDefault(); scale(1); return;
       case "g": case "G":
-        if(!activeMap && patches[trail] && !e.repeat) { e.preventDefault(); focusTrail(false); }
+        if(!activeMap && goal() && !e.repeat) { e.preventDefault(); focusTrail(Boolean(run)); }
+        return;
+      case "r": case "R":
+        if(!activeMap && run && snapshot && !e.repeat && !flip.disabled) { e.preventDefault(); flip.click(); }
         return;
       case "m": case "M": e.preventDefault(); if(!e.repeat) toggleMap(); return;
       default:
@@ -1067,7 +1189,7 @@ export async function mountGarden(host) {
     else clearTimeout(readTimer);
   });
   window.addEventListener("online",()=>{ refresh(); schedule(); });
-  if(trail!==null) setDestination();
+  if(trail!==null || run) setDestination();
   choose(1); controls(); resize(); drawMini();
   await refresh();
 }

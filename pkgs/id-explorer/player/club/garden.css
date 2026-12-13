@@ -71,9 +71,11 @@ main.bc {
 .bc-caption p {flex-basis:100%;font-size:.83rem;margin:0;color:#d5e5ef}
 .bc-actions {grid-column:1/-1;display:flex;gap:5px}
 .bc-actions button {flex:1;padding:6px 3px;font-size:.83rem}
+.bc-actions.bc-crossing {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.bc-actions #garden-run:enabled {background:#4a2c45;color:#ffcee2;border-color:#cb759d}
 .bc-actions :is(#garden-guide,#garden-meet):enabled,
-.bc-trail[data-state=complete] #garden-next {color:#122a2b;background:#ffdd8a;border-color:#ffedbf}
-.bc-trail[data-state=complete] #garden-next {background:#a6ffdc}
+.bc-trail[data-state=complete] :is(#garden-next,#garden-swap) {color:#122a2b;background:#ffdd8a;border-color:#ffedbf}
+.bc-trail[data-state=complete] :is(#garden-next,#garden-swap) {background:#a6ffdc}
 .bc-locator {display:grid;grid-template-columns:5.6rem minmax(0,1fr);align-items:center;gap:12px}
 #garden-overview {display:block;width:100%;image-rendering:pixelated;cursor:pointer;outline:1px solid #406a63;border-radius:3px}
 .bc-stats {font-size:.83rem;color:#c3d9e7;margin:0 0 8px;font-variant-numeric:tabular-nums}
