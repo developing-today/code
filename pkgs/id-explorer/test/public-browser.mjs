@@ -171,11 +171,11 @@ async function exercise(page, mf) {
     const {actor, namespaces, maxPackageBytes} = await catalog();
     // Separate browser stores. The app can redeem only the code approved
     // in the existing, authenticated browser and receives its own cookie.
-    const embedded=await page.context().browser().newContext({
+    const androidContext=await page.context().browser().newContext({
       ignoreHTTPSErrors:true, userAgent:"Mozilla/5.0 Android IDLaunchpadAndroid/1.0",
     });
     try {
-      const app=await embedded.newPage();
+      const app=await androidContext.newPage();
       await app.goto(home+"?account=1");
       await app.click("#android-begin");
       const code=await app.textContent("#android-code");
@@ -190,11 +190,11 @@ async function exercise(page, mf) {
       await tab.close();
       await app.click("#android-finish");
       await app.waitForFunction(async id=>(await (await fetch("/try/store/api")).json()).actor.id===id,actor.id);
-      const appCookie=(await embedded.cookies(origin)).find(c=>c.name==="__Host-launchpad");
+      const appCookie=(await androidContext.cookies(origin)).find(c=>c.name==="__Host-launchpad");
       const browserCookie=(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
       assert.ok(appCookie.httpOnly && appCookie.secure && appCookie.value!==browserCookie.value);
       console.log("Verified Android sign-in with browser approval and independent app session");
-    } finally { await embedded.close(); }
+    } finally { await androidContext.close(); }
 
     assert.match(actor.id, /^u-[a-f0-9]{64}$/);
     assert.equal(actor.admin, false);
