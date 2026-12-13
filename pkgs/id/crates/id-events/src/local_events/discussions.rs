@@ -16,6 +16,8 @@ use url::Url;
 
 use super::LocalEvents;
 
+mod graph;
+
 const PREFIX: &str = "id.discussion.v1 ";
 
 /// Input to a group discussion. Event IDs are local to the chosen group's

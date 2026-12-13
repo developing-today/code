@@ -126,6 +126,8 @@ export default {
             reference: new URL("/try/graph/api?room=sprites&reference=1", url).href,
             filters: ["sprite", "name", "slot", "sha256", "q", "origin", "width", "height", "frames"], maxBytes: 1048576 },
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
+          activity: { schema:"id.public-action/v1", queries:["pull","actionsFor","verb","activity"] },
+          modules: { embed:"/try/community/embed.mjs", objects:"/try/community/objects.mjs", replica:"/try/community/replica.mjs" },
           publication: "launchpad-session",
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
@@ -248,10 +250,17 @@ export default {
         ["sprites", "header"], ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
         ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
       ]).get(room);
+      if ((discussionHost || room === "store") && !hasOverride(url.searchParams))
+        rewrite.on("body", {
+          element(el) {
+            el.setAttribute("data-graph-room",room);
+            el.append('<script type="module" src="/try/community/dock.mjs"></script>', { html:true });
+          },
+        });
       if (discussionHost && !hasOverride(url.searchParams)) {
         rewrite.on(discussionHost, {
           element(el) {
-            el.append('<a target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+            el.append('<a data-discuss-app target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
               room + '">Discuss this app ↗</a>', { html: true });
           },
         });
