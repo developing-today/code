@@ -1,6 +1,82 @@
-// The Roc guest owns order, edits, conflict resolution and every saved task.
-// Transient search and unsubmitted text stay with this instance of the app.
+// Roc owns task state and merges. Only unfinished forms stay in the browser.
+import {browserDrafts} from "./vault.mjs";
+
 const sessions = new WeakMap();
+const prefix = scope=>"id.task-draft/v1/"+encodeURIComponent(scope)+"/";
+export function forgetTaskDrafts(scope="local") {
+  return browserDrafts(prefix(scope)).clear();
+}
+
+// A successful guest command alone doesn't mean the new list was persisted.
+export function confirmTaskSave(app) {
+  const pending = sessions.get(app)?.waiting;
+  if (!pending) return;
+  for (const [draft,shelf] of pending) {
+    if (shelf.remove(draft)) pending.delete(draft);
+  }
+}
+
+function workspace(app,r,scope) {
+  let session = sessions.get(app);
+  if (session?.scope!==scope) {
+    session = {scope,lists:new Map(),waiting:new Map()};
+    sessions.set(app,session);
+  }
+  const key = encodeURIComponent(r.replica)+"/"+encodeURIComponent(r.list)+"/";
+  if (!session.lists.has(key)) {
+    const shelf = browserDrafts(prefix(scope)+key);
+    session.lists.set(key,{shelf,...shelf.load(),query:"",doneOnly:false});
+  }
+  const s = session.lists.get(key);
+  if (s.pending) {
+    const {draft,verb,id,text} = s.pending;
+    if (r.last_msg.startsWith(verb+" "+id+" ") && r.tasks.some(t=>t.id===id && t.text===text)) {
+      if (draft.id) session.waiting.set(draft,s.shelf);
+      s.drafts = s.drafts.filter(d=>d!==draft);
+      if (verb==="ADDED") {
+        s.query = "";
+        s.doneOnly = false;
+      }
+    }
+    s.pending = null;
+  }
+  return s;
+}
+
+// A move or a checkbox toggle doesn't invalidate an edit. A changed text,
+// creator or conflict state does. Never attach two edits to the same row.
+const version = t=>JSON.stringify([t.author,t.text,t.conflicts.includes("text")]);
+function matchDrafts(drafts,tasks) {
+  const byId = new Map(tasks.map(t=>[t.id,t]));
+  const edits = new Map(), others = [];
+  let addition;
+  for (const d of drafts) {
+    const task = byId.get(d.name);
+    if (d.base===null && !addition) addition = d;
+    else if (task && d.base?.name===task.id && d.base.content===version(task) && !edits.has(task.id)) {
+      edits.set(task.id,d);
+    } else others.push(d);
+  }
+  return {addition,edits,others};
+}
+
+function describeDraft(s,draft,label) {
+  const active = s.drafts.includes(draft);
+  label.classList.toggle("task-warning",active && !draft.kept);
+  const message = !active ? "" : !draft.kept ? "Draft only in this tab. Copy it before closing."
+    : draft.recovered ? "Recovered draft from this browser." : "Draft saved in this browser.";
+  if (label.textContent!==message) label.textContent = message;
+  label.hidden = !active;
+}
+function changeDraft(s,draft,label,unchanged) {
+  if (unchanged && s.shelf.remove(draft)) {
+    s.drafts = s.drafts.filter(d=>d!==draft);
+  } else {
+    if (!s.drafts.includes(draft)) s.drafts.unshift(draft);
+    s.shelf.write(draft);
+  }
+  describeDraft(s,draft,label);
+}
 
 export function taskMatches(task,filter,query) {
   if (filter === "done" && !task.done || filter === "open" && task.done) return false;
@@ -119,27 +195,23 @@ function calendar(text,list,input) {
   return out;
 }
 
-export function renderChecklist(surface,app,input,preserve=false) {
-  if (preserve && surface.querySelector(".task-shell")) return true;
+export function renderChecklist(surface,app,input,preserve=false,scope="local") {
+  if (preserve && sessions.get(app)?.scope===scope && surface.querySelector(".task-shell")) return true;
   const r = app.records();
   if (!Array.isArray(r?.tasks)) return false;
   if (r.last_msg.startsWith("BEGIN:VCALENDAR")) {
     surface.replaceChildren(calendar(r.last_msg,r.list,input));
     return true;
   }
-  let s = sessions.get(app);
-  const key = r.replica+"/"+r.list;
-  if (!s || s.key!==key) {
-    s = {key,query:"",draft:"",id:"",doneOnly:false};
-    sessions.set(app,s);
+  const s = workspace(app,r,scope);
+  const {addition,edits,others} = matchDrafts(s.drafts,r.tasks);
+  function redraw() { renderChecklist(surface,app,input,false,scope); }
+  function discard(draft) {
+    if (!confirm("Discard this draft? Saved tasks will stay intact.")) return;
+    if (s.shelf.remove(draft)) s.drafts = s.drafts.filter(d=>d!==draft);
+    else s.warning = "Could not remove this draft from the browser.";
+    redraw();
   }
-  if (r.last_msg.startsWith("ADDED ") && s.adding) {
-    s.draft = s.id = s.query = "";
-    s.doneOnly = false;
-  }
-  s.adding = false;
-  if (!r.editing || s.editing!==r.selected_uid) s.edit = undefined;
-  s.editing = r.editing ? r.selected_uid : "";
   if (!r.show_done) s.doneOnly = false;
   const root = node("div","task-shell");
   const status = node("p","task-feedback");
@@ -152,10 +224,20 @@ export function renderChecklist(surface,app,input,preserve=false) {
   } else if (/^(COMMANDS|CONFLICTS|LISTS|SYNCED|BYE)/.test(note)) status.textContent = note;
   const add = node("form","task-add");
   add.dataset.formId = "add_task";
-  const entry = textField("New task",s.draft,value=>s.draft=value);
-  const id = field("id","ID (optional)",s.id);
+  const draft = addition ?? {name:"",content:"",base:null};
+  const saved = node("small","task-reminder");
+  saved.setAttribute("role","status");
+  const drop = button("discard-add","Discard draft",()=>discard(draft));
+  function change() {
+    changeDraft(s,draft,saved,!draft.content && !draft.name);
+    drop.hidden = saved.hidden;
+  }
+  describeDraft(s,draft,saved);
+  drop.hidden = saved.hidden;
+  const entry = textField("New task",draft.content,value=>{draft.content=value;change();});
+  const id = field("id","ID (optional)",draft.name);
   id.maxLength = 64;
-  id.oninput = ()=>{s.id=id.value;id.setCustomValidity("");};
+  id.oninput = ()=>{draft.name=id.value;id.setCustomValidity("");change();};
   add.onsubmit = event=>{
     event.preventDefault();
     const uid = id.value.trim() || "t-"+crypto.randomUUID();
@@ -164,8 +246,9 @@ export function renderChecklist(surface,app,input,preserve=false) {
       id.reportValidity();
       return;
     }
-    s.adding = true;
-    input(taskForm("add_task",{id:uid,text:entry.value.trim()}));
+    const text = entry.value.trim();
+    s.pending = {draft,verb:"ADDED",id:uid,text};
+    input(taskForm("add_task",{id:uid,text}));
   };
   const submit = button("add","Add task");
   submit.className = "primary";
@@ -205,7 +288,8 @@ export function renderChecklist(surface,app,input,preserve=false) {
     title.append(node("span","",t.text));
     if (t.conflicts.length) title.append(node("small","task-warning","Conflict · "+t.conflicts.join(", ")));
     const active = r.editing && t.id===r.selected_uid;
-    const edit = button("edit",active?"Cancel":"Edit",()=>{
+    const revision = edits.get(t.id);
+    const edit = button("edit",active?"Close":revision?"Resume edit":"Edit",()=>{
       if (active) return input("cancel_edit");
       input("select "+t.id);
       input("begin_edit");
@@ -215,10 +299,23 @@ export function renderChecklist(surface,app,input,preserve=false) {
     if (active) {
       const form = node("form","task-edit");
       form.dataset.formId = "edit_task";
-      const text = textField("Edit task",s.edit ?? t.text,value=>s.edit=value);
+      const editDraft = revision ?? {name:t.id,content:t.text,base:{name:t.id,content:version(t)}};
+      const label = node("small","task-source");
+      label.setAttribute("role","status");
+      const dropEdit = button("discard-edit","Discard",()=>discard(editDraft));
+      describeDraft(s,editDraft,label);
+      dropEdit.hidden = label.hidden;
+      const text = textField("Edit task",editDraft.content,value=>{
+        editDraft.content = value;
+        changeDraft(s,editDraft,label,value===t.text);
+        dropEdit.hidden = label.hidden;
+      });
       form.onsubmit = event=>{
         event.preventDefault();
-        input(taskForm("edit_task",{text:text.value.trim()}));
+        if (t.conflicts.includes("text") && !confirm("Replace all conflicting versions with this text?")) return;
+        const value = text.value.trim();
+        s.pending = {draft:editDraft,verb:"EDITED",id:t.id,text:value};
+        input(taskForm("edit_task",{text:value}));
       };
       form.append(text,button("save","Save edit"));
       const tools = node("div","task-tools");
@@ -228,10 +325,10 @@ export function renderChecklist(surface,app,input,preserve=false) {
         b.disabled = !cmd;
         tools.append(b);
       }
-      tools.append(button("delete","Delete",()=>{
+      tools.append(dropEdit,button("delete","Delete",()=>{
         if (confirm("Delete “"+t.text+"” from "+r.list+"?")) input("delete "+t.id);
       }));
-      row.append(form,tools,node("small","task-source","Added by "+t.author+" · "+t.id));
+      row.append(form,label,tools,node("small","task-source","Added by "+t.author+" · "+t.id));
     }
     tasks.append(row);
     return row;
@@ -252,8 +349,26 @@ export function renderChecklist(surface,app,input,preserve=false) {
     if (confirm("Delete all "+r.done+" completed tasks in "+r.list+", including hidden matches?")) input("clear");
   });
   clear.disabled = !r.done;
-  root.append(progress(r),chooserPanel,add,status,nav,search,tasks,empty,clear,
-    node("p","task-reminder","Use Save & move below before closing this tab."));
+  root.append(progress(r),chooserPanel,add,status,saved,drop);
+  if (s.warning) root.append(node("p","task-warning",s.warning));
+  for (const other of others) {
+    const card = node("div","task-recovery");
+    card.append(node("small","task-warning",other.base ?
+      "Separate edit · "+other.name+" changed, was removed or has another draft." : "Another new task draft"),
+      node("p","",other.content || other.name),
+      button("recover","Use as new task",()=>{
+        // Preserve the current input as a separate draft when switching.
+        if (other.base) other.name = "";
+        other.base = null;
+        s.drafts = [other,...s.drafts.filter(d=>d!==other)];
+        s.shelf.write(other);
+        redraw();
+        surface.querySelector(".task-add [name=text]")?.focus();
+      }),
+      button("discard","Discard",()=>discard(other)));
+    root.append(card);
+  }
+  root.append(nav,search,tasks,empty,clear);
   surface.replaceChildren(root);
   return true;
 }
