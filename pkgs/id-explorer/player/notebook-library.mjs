@@ -234,7 +234,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved,sc
     if (busy() || saving || !confirm("Remove “"+row.title+"” and its saved versions from this device?")) return;
     try {
       await access(scope,"readwrite",(table,run)=>current(table,run,row,()=>table.delete(row.id)));
-      globalThis.idSaveChanged?.("notebook",row.id);
+      globalThis.idSaveChanged?.("notebook",row.id,true);
       if (active?.id===row.id) { reset(title.value); unsaved(); }
       message.textContent="Removed from this device. The editor is unchanged.";
       refresh();
