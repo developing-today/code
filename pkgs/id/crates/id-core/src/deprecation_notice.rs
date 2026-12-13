@@ -83,12 +83,61 @@ pub fn review_exact(
     if matches.next().is_some() {
         return Err(NoticeReviewError::AmbiguousSubject);
     }
+    review_selected(notice, now).map(Some)
+}
+
+fn review_selected(notice: VersionNotice<'_>, now: i64) -> Result<NoticeReview, NoticeReviewError> {
     let sunset = notice.checked_sunset().map_err(NoticeReviewError::InvalidSchedule)?;
     let now = utc_second(now).map_err(NoticeReviewError::InvalidSchedule)?;
-    Ok(Some(NoticeReview {
+    Ok(NoticeReview {
         phase: notice.phase(now, sunset.as_ref()),
         headers: notice.headers(sunset),
-    }))
+    })
+}
+
+const MAX_INDEXED_NOTICES: usize = 4096;
+
+/// The notice input exceeds the local index budget.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NoticeIndexTooLarge;
+
+/// Caller-selected notices indexed once for repeated exact-subject review.
+/// An entry with no value is explicitly ambiguous, not a missing notice.
+pub struct NoticeIndex<'a> {
+    subjects: std::collections::BTreeMap<&'a str, Option<VersionNotice<'a>>>,
+}
+
+impl<'a> NoticeIndex<'a> {
+    /// Index up to the lower of the caller budget and the 4,096-record limit.
+    /// Schedules are validated only if their unique exact subject is reviewed.
+    ///
+    /// # Errors
+    /// Refuses an oversized input, including identical duplicates.
+    pub fn new(notices: &[VersionNotice<'a>], max_records: usize) -> Result<Self, NoticeIndexTooLarge> {
+        if notices.len() > max_records.min(MAX_INDEXED_NOTICES) {
+            return Err(NoticeIndexTooLarge);
+        }
+        let mut subjects = std::collections::BTreeMap::new();
+        for &notice in notices {
+            subjects.entry(notice.subject)
+                .and_modify(|entry| *entry = None)
+                .or_insert(Some(notice));
+        }
+        Ok(Self { subjects })
+    }
+
+    /// Review an exact canonical subject without scanning unrelated schedules.
+    /// Does not select publishers, infer routing or decide availability.
+    ///
+    /// # Errors
+    /// Refuses duplicate subjects and invalid matching schedules or times.
+    pub fn review(&self, resource: &str, now: i64) -> Result<Option<NoticeReview>, NoticeReviewError> {
+        match self.subjects.get(resource) {
+            None => Ok(None),
+            Some(None) => Err(NoticeReviewError::AmbiguousSubject),
+            Some(Some(notice)) => review_selected(*notice, now).map(Some),
+        }
+    }
 }
 
 impl VersionNotice<'_> {
@@ -270,5 +319,28 @@ mod tests {
             review_exact(&[FIXTURE], FIXTURE.subject, -1),
             Err(NoticeReviewError::InvalidSchedule(NoticeError::DateOutOfRange))
         );
+    }
+
+    #[test]
+    fn notice_index_matches_single_review_and_isolates_duplicates() -> Result<(), NoticeIndexTooLarge> {
+        let sibling = VersionNotice { subject: "world-api:v1/neighbor", ..FIXTURE };
+        let bad = VersionNotice { subject: "world-api:v2", deprecates_at: -1, sunsets_at: None };
+        let records = [sibling, FIXTURE, sibling, bad, sibling];
+        let index = NoticeIndex::new(&records, 5)?;
+        for name in [FIXTURE.subject, sibling.subject, bad.subject, "absent"] {
+            assert_eq!(index.review(name, FIXTURE.deprecates_at), review_exact(&records, name, FIXTURE.deprecates_at));
+        }
+        assert_eq!(index.review(sibling.subject, -1), Err(NoticeReviewError::AmbiguousSubject));
+        assert_eq!(index.review("absent", -1), Ok(None));
+        Ok(())
+    }
+
+    #[test]
+    fn notice_index_bounds_records_before_collapsing_duplicates() -> Result<(), NoticeIndexTooLarge> {
+        assert!(matches!(NoticeIndex::new(&[FIXTURE, FIXTURE], 1), Err(NoticeIndexTooLarge)));
+        assert!(matches!(NoticeIndex::new(&vec![FIXTURE; MAX_INDEXED_NOTICES + 1], usize::MAX), Err(NoticeIndexTooLarge)));
+        let accepted = NoticeIndex::new(&vec![FIXTURE; MAX_INDEXED_NOTICES], usize::MAX)?;
+        assert_eq!(accepted.review(FIXTURE.subject, 0), Err(NoticeReviewError::AmbiguousSubject));
+        Ok(())
     }
 }
