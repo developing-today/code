@@ -41,7 +41,6 @@ pub enum QueryOrigin {
 ///
 /// Construct this only from trusted server state. Query inputs must never
 /// choose the classification catalogue, clearance, or execution origin.
-#[derive(Debug, Clone, Copy)]
 pub struct ClassifiedQueryContext<'a> {
     classifications: &'a HashMap<LogicalGraphId, QuerySensitivity>,
     clearance: QuerySensitivity,

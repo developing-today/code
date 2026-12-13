@@ -531,7 +531,9 @@ pub fn serve_classified(
     if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
         return Err(ServeError::FrontierMismatch);
     }
-    Ok(run(query, snapshot, &cap.policy(), profile)?)
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
 }
 
 /// Serve a read under a path cap: check the cap against the
@@ -597,7 +599,9 @@ pub fn serve_path_classified(
     if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
         return Err(ServeError::FrontierMismatch);
     }
-    Ok(run(query, snapshot, &cap.policy(), profile)?)
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
 }
 
 #[cfg(test)]
@@ -694,12 +698,13 @@ mod tests {
         assert_eq!(page.rows.len(), 1);
         assert!(page.complete);
 
+        let unclassified = HashMap::new();
         let denied =
-            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S0, QueryOrigin::Local);
+            ClassifiedQueryContext::new(&unclassified, QuerySensitivity::S1, QueryOrigin::Local);
         let page =
             serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &denied).unwrap();
-        // S2 is the default classification, so the cap's S1 graph is hidden
-        // from an S0 caller under low disclosure.
+        // Missing classifications default to S2, so the cap's graph is hidden
+        // from an S1 caller under low disclosure.
         assert!(page.rows.is_empty());
         assert!(page.complete);
     }
@@ -753,7 +758,9 @@ mod tests {
             ServeError::FrontierMismatch
         );
 
-        let path = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        let mut path = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        path.frontier_pin = Frontier([9; 32]);
+        // Membership refusal precedes a wrong frontier, just as in `serve_path`.
         assert_eq!(
             serve_path_classified(
                 &path,
@@ -765,6 +772,11 @@ mod tests {
             )
             .unwrap_err(),
             ServeError::DigestNotInSet
+        );
+        assert_eq!(
+            serve_path_classified(&path, &query, &snapshot, &Profile::INITIAL, 500, &context,)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
         );
     }
 
