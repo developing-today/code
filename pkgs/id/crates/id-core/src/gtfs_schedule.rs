@@ -117,6 +117,9 @@ pub enum ScheduleError {
     /// The timezone could not resolve local noon for the service date.
     #[error("cannot resolve local noon for {date} in timezone {timezone}")]
     InvalidServiceNoon { date: NaiveDate, timezone: String },
+    /// The computed UTC departure instant fell outside the representable range.
+    #[error("departure time {departure_time} on {date} is outside the representable range")]
+    DepartureOutOfRange { date: NaiveDate, departure_time: String },
 }
 
 /// Explicit resource bounds for parsing four in-memory GTFS text tables.
@@ -895,7 +898,12 @@ impl Schedule {
                 service_epoch = Some(epoch);
                 epoch
             };
-            let departure_utc = epoch + Duration::seconds(seconds);
+            let departure_utc = epoch
+                .checked_add_signed(Duration::seconds(seconds))
+                .ok_or_else(|| ScheduleError::DepartureOutOfRange {
+                    date: service_date,
+                    departure_time: stop_time.departure_time.clone(),
+                })?;
             let candidate = (departure_utc, stop_time.stop_sequence, trip.trip_id.as_str(), index);
             // Input index preserves stable order for equal public keys.
             // Keep only the requested winners and clone their fields later.
@@ -1066,6 +1074,31 @@ mod tests {
         assert!(matches!(
             schedule.next_departures("stop-a", date("2024-07-04"), 1),
             Err(ScheduleError::InvalidDepartureTime(time)) if time == "bad-time"
+        ));
+    }
+
+    // Oracle: NaiveDate::MAX plus a 999-hour GTFS offset is beyond Chrono's
+    // representable range by construction, so the query must report the
+    // typed error instead of panicking in DateTime + TimeDelta.
+    #[test]
+    fn departure_beyond_representable_range_returns_typed_error() {
+        let max = NaiveDate::MAX;
+        let schedule = Schedule {
+            agency_timezone: Los_Angeles,
+            calendars: vec![ServiceCalendar {
+                service_id: "edge".into(),
+                start_date: max,
+                end_date: max,
+                weekdays: [true; 7],
+            }],
+            calendar_dates: Vec::new(),
+            trips: vec![trip("edge-1", "edge")],
+            stop_times: vec![stop_time("edge-1", "stop-a", "999:00:00", 1)],
+        };
+        assert!(matches!(
+            schedule.next_departures("stop-a", max, 1),
+            Err(ScheduleError::DepartureOutOfRange { date, departure_time })
+                if date == max && departure_time == "999:00:00"
         ));
     }
 
