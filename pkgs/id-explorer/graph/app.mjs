@@ -1,4 +1,5 @@
 import { MAX_PACK, descriptor, digest, merge, pack, unpack } from "./pack.mjs";
+import { discussionURL } from "../community/discussion.mjs";
 import { hasOverride } from "../community/target.mjs";
 import { publicHost, loadPack, publishPack } from "./remote.mjs";
 
@@ -9,6 +10,8 @@ let state = blank();
 let selected;
 let busy = false;
 let dirty = false;
+// Local IDs stay private even when a public collection is in the same tab.
+const published = new Set();
 
 function status(message, error = false) {
   $("status").textContent = message;
@@ -179,6 +182,13 @@ function inspect(obj, links, properties) {
   }
   const ids = $("ids");
   ids.replaceChildren("Object ID", el("code", selected));
+  if (publicEnabled() && published.has(selected)) {
+    const discuss = el("a","Discuss this object ↗");
+    discuss.href = discussionURL(selected);
+    discuss.target = "_blank";
+    discuss.rel = "noopener noreferrer";
+    ids.append(discuss);
+  }
   if (obj.hash) ids.append("Content ID", el("code", obj.hash));
   for (const source of obj.sources || []) ids.append("Source", el("code", source));
   $("properties").replaceChildren();
@@ -380,6 +390,7 @@ if (publicEnabled()) {
       if (!publicEnabled()) return;
       status("Fetching and verifying the collection…");
       const delta = await loadPack($("root").value.trim(), $("hydrate").checked);
+      for (const id of delta.objects.keys()) published.add(id);
       commit(delta, null, "Public collection verified and merged. Local changes stay in this tab.");
     });
   };
@@ -394,6 +405,8 @@ if (publicEnabled()) {
     $("permalink").hidden = true;
     status("Publishing the collection…");
     const root = await publishPack(state, full);
+    for (const id of state.objects.keys()) published.add(id);
+    render();
     const link = new URL("/try/graph/", location.origin);
     link.searchParams.set("pack", root);
     $("root").value = root;

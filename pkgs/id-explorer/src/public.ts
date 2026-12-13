@@ -2,6 +2,7 @@ import { routeHaven, serveHaven } from "./haven.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
+import { circleResponse } from "./circles.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { validClientId } from "./google.mjs";
@@ -61,6 +62,9 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
+    if (path === "/try/community/circles")
+      return circleResponse(request, this.state.storage, await this.accounts.actor(request),
+        (id: string) => this.admitGraph("circles:" + id));
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
       return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
@@ -104,8 +108,8 @@ export default {
           version: 1,
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
-          rooms: { chat: "chat", forum: "forum", collections: "connections" },
-          roomQueries: ["topics", "thread", "before", "after", "limit"],
+          rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections" },
+          roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images"],
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           publication: "launchpad-session",
         },
@@ -118,7 +122,7 @@ export default {
       return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
       return routeRealm(request, env.STORE, null);
-    if (["/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if (["/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -181,7 +185,8 @@ export default {
               '<nav class="graph-links" aria-label="Public graph">' +
                 '<strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
                 '<a href="/try/player/?app=phpbb">Forum</a>' +
-                '<a href="/try/graph/">Connections</a></nav>',
+                '<a href="/try/graph/">Connections</a>' +
+                '<a href="/try/player/?app=irc&amp;room=links">Link discussions</a></nav>',
               { html: true },
             );
           },
@@ -204,6 +209,16 @@ export default {
         });
       if (room === "haven" && !hasOverride(url.searchParams))
         rewrite.on("body", { element(el) { el.setAttribute("data-haven-online",""); } });
+      // Dedicated game layouts keep their own controls. Offer a clean
+      // discussion link without exposing the current world, ticket or save.
+      if (["realms","tables","haven","crew","signal"].includes(room) && !hasOverride(url.searchParams)) {
+        rewrite.on(["tables","signal"].includes(room) ? "header" : "footer", {
+          element(el) {
+            el.append('<a target="_blank" rel="noopener noreferrer" href="/try/player/?app=irc&amp;room=links&amp;target=id%3Aapp%2F' +
+              room + '">Discuss this app ↗</a>', { html: true });
+          },
+        });
+      }
       if (!["store","realms","tables","haven","crew","signal"].includes(room))
         rewrite.on("body", {
           element(el) {
