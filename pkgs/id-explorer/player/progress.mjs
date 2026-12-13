@@ -213,7 +213,10 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
       body,keepalive:document.hidden && body.length<16000,
     });
     if (res.status===401 || res.status===403) {
-      if (automatic && !retried) {
+      if (automatic) {
+        // Blocked cookies can reject renewal without an identity change.
+        // Keep the local slot editable and let the ordinary backoff run.
+        if (retried) throw Error();
         // Renew an expired backup credential only for the same owner.
         const current=await progressOwner(true);
         if (current===undefined) throw Error();
