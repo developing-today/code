@@ -181,6 +181,40 @@ async function exercise(page, mf) {
     await signedIn(true);
     assert.equal((await catalog()).actor.id, actor.id);
 
+    // A backup is an explicit, private account copy. Clear the device
+    // state and reopen the app before downloading, then check persistence.
+    const accountApp = origin+"/try/player/?app=sheets";
+    const openSheet = async ()=>{
+      await page.goto(accountApp);
+      await page.waitForSelector('body[data-state="ready"]');
+      await page.click("#recovery > summary");
+    };
+    const backup = async (action,expect,confirm=false)=>{
+      if (confirm) page.once("dialog",d=>d.accept());
+      await page.click("#backup-"+action);
+      await page.locator("#backup-status").filter({hasText:expect}).waitFor();
+    };
+    await openSheet();
+    await page.fill("#command","set A2 86");
+    await page.press("#command","Enter");
+    const sheet = ()=>page.evaluate(()=>JSON.parse(document.getElementById("records").textContent).values.A2);
+    assert.equal(await sheet(),86);
+    await backup("check","No backup");
+    await backup("put","Backup saved");
+    await page.evaluate(()=>localStorage.removeItem("id-activity/v1/sheets"));
+    await openSheet();
+    assert.notEqual(await sheet(),86);
+    await backup("check","Backup found");
+    await backup("load","Backup loaded",true);
+    assert.equal(await sheet(),86);
+    await openSheet();
+    assert.equal(await sheet(),86);
+    await backup("check","Backup found");
+    await backup("delete","Backup removed",true);
+    await backup("check","No backup");
+    assert.equal(await sheet(),86);
+    console.log("Verified private account copy round trip and local recovery after deletion");
+
     // Oracle: the account used for publication follows the player across
     // game types. The local alias survives navigation without joining a peer.
     for (const game of ["chess","fleet-five","honey-run","garden","midway"]) {

@@ -43,6 +43,7 @@
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
         <div class="row" id="keys"></div>
+        <p id="activity" hidden></p>
         <div class="row" id="seats" hidden>
           <label
             >Player
@@ -85,11 +86,34 @@
             <button id="load-local" disabled>Restore</button>
             <button id="forget-local" disabled>Forget save</button>
           </div>
-          <p id="progress-note" role="status">Save local progress on this browser.</p>
+          <p id="progress-note" role="status">Keep a separate checkpoint on this device.</p>
           <small>Shared by anyone using this browser profile. Each save replaces the last for this version.</small>
         </section>
+        <details id="recovery" hidden>
+          <summary>Backups &amp; recovery</summary>
+          <p>Work reopens automatically in this browser profile. Anyone using it can see your data. Keep a backup before clearing site data.</p>
+          <div class="row">
+            <button id="activity-export">Download session</button>
+            <button id="activity-import">Open session</button>
+            <input id="activity-file" type="file" accept=".json,application/json" hidden />
+            <button id="activity-original" hidden>Download original save</button>
+            <button id="activity-retry" hidden>Retry save</button>
+          </div>
+          <p>Session files are unencrypted. They may include earlier edits. Finish drafts before backing up. Public posts and peer sessions stay separate.</p>
+          <fieldset id="account-copy" hidden>
+            <legend>Private account backup</legend>
+            <p>Save a copy to your Launchpad ID to open on another device. Only Back up sends your session. Changes stay here until you back up again.</p>
+            <div class="row">
+              <button id="backup-check">Check account</button>
+              <button id="backup-put" disabled>Back up</button>
+              <button id="backup-load" disabled>Restore backup</button>
+              <button id="backup-delete" disabled>Remove backup</button>
+            </div>
+            <p id="backup-status" role="status"></p>
+          </fieldset>
+        </details>
         <details id="copies" hidden>
-          <summary>Save &amp; move</summary>
+          <summary>Manual checkpoint &amp; app files</summary>
           <p>
             A copy can include earlier edits, deleted items and names. Finish
             any drafts first. Public room posts stay separate. Anyone using
@@ -114,10 +138,9 @@
           <p id="copy-status" role="status"></p>
         </details>
         <details>
-          <summary>Session details</summary>
+          <summary>Platform &amp; session details</summary>
           <p>
-            Local browser session. Closing the player ends the session and its
-            timers.
+            Timers run while the app is open. Overdue alarms are checked when you return.
           </p>
           <p id="capabilities"></p>
           <pre id="records"></pre>

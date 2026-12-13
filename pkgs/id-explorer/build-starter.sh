@@ -45,7 +45,7 @@ mkdir -p "$dest/player/club"
 cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhouse,scores,atlas,parlor,retro,expedition,checker,garden,classics,motion,profile,pair,peers}.mjs "$dest/player/club/"
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,hold,boards,board-bot,checklist,cloud,vault}.mjs "$dest/player/"
+cp player/{saves,checkpoints,hold,boards,board-bot,checklist,cloud,vault,activity,backup}.mjs "$dest/player/"
 cp player/{boards,checklist,vault}.css "$dest/player/"
 node --input-type=module - "$dest/player" <<'JS'
 import { readFileSync, copyFileSync, writeFileSync } from "node:fs";

@@ -176,9 +176,7 @@ async function exercise([id,first,firstOK,next,nextOK]) {
     // silently install the imported file as the next default session.
     target.off("request",rejectNetwork);
     await b.setOffline(false);
-    if (id==="basalt-borough" || id==="cloud-cobbler") {
-      target.once("dialog",dialog=>dialog.accept());
-    }
+    target.once("dialog",dialog=>dialog.accept());
     await Promise.all([target.waitForEvent("load"),target.tap("#restart")]);
     await target.waitForSelector('body[data-state="ready"]');
     assert.deepEqual(await records(target),fresh);

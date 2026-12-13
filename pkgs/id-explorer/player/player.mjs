@@ -4,8 +4,8 @@ import { WebWasmApp, encodeKeyEvent, parseTickIntervals, parseView, wantsPlayers
 import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
-import { renderChecklist } from "./checklist.mjs";
-import { renderVault } from "./vault.mjs";
+import { renderChecklist, confirmTaskSave, forgetTaskDrafts } from "./checklist.mjs";
+import { renderVault, confirmVaultSave, forgetVaultDrafts } from "./vault.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
 import { boroughTools, renderBorough } from "./borough.mjs";
@@ -23,7 +23,9 @@ import { hasOverride } from "../community/target.mjs";
 import { installHold } from "./hold.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
-import { installSaves, portable } from "./saves.mjs";
+import { connectActivity, decodeActivity } from "./activity.mjs";
+import { installBackup } from "./backup.mjs";
+import { installSaves, portable, stageCopy } from "./saves.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -31,8 +33,10 @@ const $ = id => document.getElementById(id);
 // repository-built files shipped in the player, with no user content.
 const edition = typeof MIDWAY_EDITION === "undefined" ? null : MIDWAY_EDITION;
 const selected = location.hash.slice(1);
+const queryId = new URL(location.href).searchParams.get("app");
+const aliases = new Map([["chat","irc"],["forums","phpbb"],["vault","obsidian"]]);
 const id = edition ? (midway.has(selected) || classics.has(selected) ? selected : "switchback") :
-  new URL(location.href).searchParams.get("app");
+  aliases.get(queryId) || queryId;
 // Keep explicit destinations on same-page app switches, including an
 // empty or unusable peer selection. Never fall back to public by accident.
 function appLink(appId) {
@@ -73,7 +77,7 @@ let restoring = false;
 let intervals = [];
 const seated = new Set();
 const clocks = new Map();
-const alarms = new Map();
+const alarms = new Map(), deadlines = new Map();
 const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
 
 const examples = {
@@ -198,6 +202,7 @@ function clearTimers() {
   for (const handle of alarms.values()) clearTimeout(handle);
   clocks.clear();
   alarms.clear();
+  deadlines.clear();
 }
 function fail(error) {
   clearTimers();
@@ -205,9 +210,9 @@ function fail(error) {
   $("status").textContent = "Unable to run this app. " + error.message;
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
-function update(fn) {
+function update(fn,timed=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
-  try { fn(); paint(); } catch (error) { fail(error); }
+  try { fn(); paint(); activity?.save(timed); } catch (error) { fail(error); }
 }
 function input(text) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
@@ -224,6 +229,7 @@ function input(text) {
       for (const event of commands(id,text,app.records())) app.update(player,event);
     } else {
       app.update(player,text);
+      if (calculators.has(id)) lastCalculation=text;
       if (id==="chess" || id==="checkers") {
         // Follow the guest through a local hand-off, including forced jumps.
         const state=JSON.parse(app.snapshot());
@@ -253,7 +259,7 @@ function join() {
 }
 function tick(ms) {
   if (pair?.tick(ms)) return;
-  update(()=>app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()}));
+  update(()=>app.sendHostEvent({cap:"time.tick",interval:ms,now:Date.now()}),true);
 }
 // One visible turn per timer lets players watch each opponent. Resume
 // from guest records after a load, tab switch, or return from the shelf.
@@ -289,10 +295,12 @@ function syncClocks() {
   }
 }
 function schedule(id,at) {
+  deadlines.set(id,at);
   clearTimeout(alarms.get(id));
   alarms.set(id,setTimeout(()=>{
     if (Date.now() < at) return schedule(id,at);
     alarms.delete(id);
+    deadlines.delete(id);
     update(()=>app.sendHostEvent({cap:"schedule",event:"fired",id}));
   },Math.max(0,Math.min(at-Date.now(),2147483647))));
 }
@@ -314,6 +322,7 @@ function settle() {
       if (r.cap === "schedule.cancel") {
         clearTimeout(alarms.get(id));
         alarms.delete(id);
+        deadlines.delete(id);
         value = {id};
       } else if (Number.isSafeInteger(at) && at > 0 && (alarms.has(id) || alarms.size < 256)) {
         schedule(id,at);
@@ -428,8 +437,8 @@ function socialControls() {
 }
 function paint(preserve = false) {
   settle();
-  if ((id==="checklist" && renderChecklist(surface,app,input,preserve)) ||
-      (id==="obsidian" && renderVault(surface,app,input,preserve))) {
+  if ((id==="checklist" && renderChecklist(surface,app,input,preserve,scope)) ||
+      (id==="obsidian" && renderVault(surface,app,input,preserve,scope))) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
     return "semantic";
@@ -640,6 +649,7 @@ function gameShelf(instantiate) {
             $("deal-copy").textContent = "Copy link";
           }
         }
+        activity?.save();
         status.textContent = "Loaded "+name+"."+(paused ? " Resume when ready." : "");
       }
     } catch {
@@ -717,6 +727,7 @@ function localProgress(instantiate) {
           paused = parseTickIntervals(app.wants()).length > 0;
           controls(paint());
           $("seat").value = String(player);
+          activity?.save();
           notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
         } catch (error) {
           table?.restoreMode(previous.opponent);
@@ -746,6 +757,98 @@ function localProgress(instantiate) {
     stored = null;
     busy(false);
   };
+}
+
+// The one-shot calculators have no guest snapshot. Their last
+// command reproduces the answer. Never replay a generic app's input log.
+const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
+  "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
+  "shift-hours","trip-cost","unit-price"]);
+let activity, lastCalculation="", scope="local";
+function capture() {
+  const state=calculators.has(id) ? JSON.stringify([lastCalculation]) : app.snapshot();
+  if (!state || state==="{}" || state==="null") throw new Error("No state available");
+  const seed=$("deal-url").value ? new URL($("deal-url").value).searchParams.get("seed") : null;
+  const data=JSON.stringify({
+    format:"id.activity/v1",id,version:meta.version,state,player,seats:[...seated],
+    order:scorebook?.seats(),opponent:table?.mode(),alarms:[...deadlines],seed,
+  });
+  return {source:app,data};
+}
+async function enableRecovery(instantiate,challenge) {
+  if (id==="launchpad") return;
+  const params=new URL(location.href).searchParams;
+  const directed=hasOverride(params);
+  if (directed) {
+    const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(params.toString()));
+    scope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  if (challenge) scope+=".deal-"+challenge;
+  const active=()=>!pair?.live;
+  const available=()=>active() && !restoring && document.body.dataset.state==="ready";
+  const forgetDrafts=()=>id==="obsidian" ? forgetVaultDrafts(scope) :
+    id==="checklist" ? forgetTaskDrafts(scope) : true;
+  async function install(data,stillCurrent,initial) {
+    const value=decodeActivity(data,meta,seatLimit);
+    let next, command="";
+    if (calculators.has(id)) {
+      const commands=JSON.parse(value.state);
+      if (!Array.isArray(commands) || commands.length!==1 ||
+          typeof commands[0]!=="string" || commands[0].length>16384) throw new Error("Invalid input");
+      command=commands[0];
+      next=await instantiate();
+      if (command) next.update(value.player,command);
+    } else {
+      next=await stageCopy(value.state,instantiate);
+    }
+    if (!stillCurrent() || !active()) throw new Error("This session changed.");
+    const old={app,player,seats:[...seated],order:scorebook?.seats(),opponent:table?.mode(),
+      alarms:[...deadlines],paused,awaitingStart,lastCalculation};
+    const apply=(model,saved)=>{
+      cancelHold();
+      clearTimers();
+      motion?.reset();
+      table?.restoreMode(saved.opponent);
+      scorebook?.restoreSeats(saved.order);
+      app=model;
+      seated.clear();
+      for (const n of saved.seats) seated.add(n);
+      player=saved.player;
+      $("seat").value=String(player);
+      for (const [name,at] of saved.alarms) schedule(name,at);
+    };
+    try {
+      apply(next,value);
+      lastCalculation=command;
+      awaitingStart=false;
+      paused=parseTickIntervals(app.wants()).length>0;
+      if (!initial) {
+        controls(paint());
+        $("command").value="";
+      }
+      if (value.seed && $("deal-url").value) {
+        const link=new URL($("deal-url").value);
+        link.searchParams.set("seed",value.seed);
+        $("deal-url").value=link.href;
+      }
+    } catch (error) {
+      apply(old.app,old);
+      ({paused,awaitingStart,lastCalculation}=old);
+      if (!initial) controls(paint());
+      throw error;
+    }
+  }
+  activity=await connectActivity({
+    id,key:id+(scope==="local"?"":"/"+scope),capture,install,active,forgetDrafts,
+    committed(source) {
+      if (id==="obsidian") confirmVaultSave(source);
+      if (id==="checklist") confirmTaskSave(source);
+    },
+  });
+  if (!directed && !edition) {
+    $("account-copy").hidden=false;
+    installBackup({id,available,capture:()=>capture().data,replace:activity.replace});
+  }
 }
 
 async function start() {
@@ -801,7 +904,7 @@ async function start() {
       surface.focus({preventScroll:true});
     };
     table=createTable({
-      id,surface,current:()=>app,instantiate,send:input,player:()=>player,repaint:()=>paint(true),
+      id,surface,current:()=>app,instantiate,send:input,player:()=>player,repaint:()=>{ paint(true); activity?.save(); },
       selectPlayer(number) {
         $("seat").value=String(number);
         $("seat").onchange();
@@ -818,6 +921,7 @@ async function start() {
         try { paint(); }
         catch (error) { app = previous; paint(true); throw error; }
         $("command").value = "";
+        activity?.save();
       },
     });
   }
@@ -828,13 +932,11 @@ async function start() {
   if (id === "launchpad") {
     for (const item of catalog) app.update(1,"add\t"+item.id+"\t"+item.title.replace(/[\t\n\r]/g," "));
   }
+  $("restart").textContent = playable ? "Restart" : "Start over";
   $("restart").disabled = false;
   $("restart").onclick = ()=>{
     if(pair?.restart())return;
-    if (id==="basalt-borough" || id==="cloud-cobbler") {
-      if (!confirm("Restart the campaign from the beginning? Your saved copy will stay available.")) return;
-    }
-    location.reload();
+    if (!activity || activity.reset()) location.reload();
   };
   if (wantsPlayers(app.wants())) {
     $("seats").hidden = false;
@@ -847,7 +949,7 @@ async function start() {
     if (game) {
       watchControllers(surface,id,input);
       scorebook=mountScorebook({
-        id, game, host:$("scorebook"), redraw:()=>paint(true),
+        id, game, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
         online:!edition && document.body.dataset.league==="1" && !hasOverride(new URL(location.href).searchParams),
       });
     }
@@ -878,13 +980,15 @@ async function start() {
         }
       };
       $("redeal").onclick=()=>{
+        if (!challenge && activity && !activity.reset()) return;
         const fresh=new URL(location.href);
         fresh.searchParams.delete("seed");
         location.assign(fresh.href);
       };
     }
   }
-  if(classic && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
+  await enableRecovery(instantiate,challenge && /^\d{1,16}$/.test(challenge) ? challenge : null);
+  if(classic && !paused && parseTickIntervals(app.wants()).length) awaitingStart=paused=true;
   const kind = paint();
   controls(kind);
   if (id === "basalt-borough") {
@@ -912,12 +1016,15 @@ async function start() {
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
-    : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
+    : notes;
   document.body.dataset.state = "ready";
   if (playable && !edition) {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,
       busy:()=>restoring,canJoin:!hasOverride(new URL(location.href).searchParams),
       swap(next,seat){
+        activity?.flush();
+        $("recovery").hidden=true;
+        $("activity").hidden=true;
         table?.cancel();
         cancelHold();motion.reset();
         const previous={app,player,paused,awaitingStart};
@@ -928,6 +1035,8 @@ async function start() {
         return ()=>{
           cancelHold();motion.reset();
           ({app,player,paused,awaitingStart}=previous);
+          $("recovery").hidden=false;
+          $("activity").hidden=false;
           for (const panel of panels) panel.hidden=false;
         };
       }});
@@ -946,7 +1055,7 @@ $("line").onsubmit = e=>{
   } else input(text);
   $("command").select();
 };
-$("pause").onclick = () => { cancelHold(); awaitingStart=false; paused = !paused; syncClocks(); };
+$("pause").onclick = () => { cancelHold(); awaitingStart=false; paused = !paused; syncClocks(); activity?.flush(); };
 $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
@@ -967,7 +1076,8 @@ window.addEventListener("resize",()=>{
   });
 });
 document.addEventListener("visibilitychange",()=>{
+  if (document.hidden) activity?.flush();
   if (app && document.body.dataset.state === "ready") syncClocks();
 });
-window.addEventListener("pagehide",e=>{ if (!e.persisted) { table?.cancel(); clearTimers(); } });
+window.addEventListener("pagehide",e=>{ activity?.flush(); if (!e.persisted) { table?.cancel(); clearTimers(); } });
 start().catch(fail);

@@ -291,7 +291,7 @@ function scanCopies() {
   activity.clear();
   try {
     for (const key of Object.keys(localStorage)) {
-      const current = /^id-activity\/v1\/([a-z0-9-]+)$/.exec(key);
+      const current = /^(?:id-activity\/v1\/|id\.everyday\.workspace\.v1\.)([a-z0-9-]+)$/.exec(key);
       if (current) {
         activity.add(current[1]);
         copies.add(current[1]);
