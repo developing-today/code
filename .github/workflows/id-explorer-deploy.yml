@@ -139,6 +139,10 @@ jobs:
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css; do
+            cmp "realms/$file" "built/try/realms/$file"
+          done
+          node test/party-engine.mjs
           node test/store-worker.mjs
           node ../id/examples/roc-web-wasm/test/portions.mjs
 
