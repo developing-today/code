@@ -51,6 +51,7 @@ echo "=== id-journal: immutable typed append descriptor model (#21986) ==="
 roc test packages/id-journal/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
+python3 scripts/test_roc_kit_catalog.py
 for app in bill-split drive-time floor-pack focus-blocks paint-plan power-cost print-fit \
     reading-pace recipe-scaler sale-price savings-goal shift-hours trip-cost unit-price; do
   echo "=== roc test apps/$app/core/main.roc ==="

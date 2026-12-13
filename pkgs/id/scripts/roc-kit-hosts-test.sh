@@ -56,9 +56,16 @@ function send(text) {
   apply(text, (ptr, n) => world.plaza_update(model, 1, ptr, n));
 }
 assert.equal(pad.records().app_id, "field-notes");
-assert.deepEqual(JSON.parse(pad.view()).actions.map(a => a.action), ["undo", "redo", "example", "reset"]);
+assert.deepEqual(JSON.parse(pad.view()).actions.map(a => a.action), ["undo", "redo", "example", "help", "reset"]);
 const line = "set " + "é".repeat(60);
 send(line);
+assert.equal(pad.snapshot(), line);
+assert.equal(pad.records().input.value, "é".repeat(60));
+send("re\nset");
+assert.equal(pad.records().ok, false);
+assert.equal(pad.snapshot(), line);
+send("?");
+assert.equal(pad.records().ok, true);
 assert.equal(pad.snapshot(), line);
 send("set another draft");
 send("undo");

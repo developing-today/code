@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Discover, scaffold and export portable Roc app code.
+"""Find Roc APIs, start an app, build it or export portable libraries.
 
 Parse the entire command line with argparse before reading inputs or writing.
-The destination must be new and its parent must exist. Never overwrite a tree.
+Scaffold and bundle require new directories. Build only replaces files with --replace.
 """
 import argparse
-import json
 import os
 from pathlib import Path
 import re
 import shutil
 import sys
+import subprocess
 
-PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit")
+from roc_kit_catalog import PACKAGES, show
+
 HOSTS = {"web": "roc-web-wasm", "stdio": "roc-stdio", "program": "roc-world"}
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
@@ -21,51 +22,24 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="search modules and signatures", allow_abbrev=False)
-    listing.add_argument("query", nargs="?", default="")
+    listing.add_argument("query", nargs="*", help="module, signature or qualified member")
+    listing.add_argument("--all", action="store_true", help="include source-only packages outside the portable kit")
     listing.add_argument("--json", action="store_true")
     scaffold = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
     scaffold.add_argument("destination", type=Path, help="new directory with a lower-kebab-case name")
     scaffold.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
     bundle = commands.add_parser("bundle", help="copy packages with their local dependencies", allow_abbrev=False)
     bundle.add_argument("destination", type=Path)
-    bundle.add_argument("--package", choices=PACKAGES, action="append", help="repeat to select several, defaults to all")
+    bundle.add_argument("--package", choices=PACKAGES, type=lambda name: name.removeprefix("id-"), action="append", help="e.g. runtime or id-runtime. Repeat to select several, defaults to all")
+    builder = commands.add_parser("build", help="test a core and build a standalone app", allow_abbrev=False)
+    builder.add_argument("project", type=Path, help="app directory created by new, or an existing kit app")
+    builder.add_argument("--target", choices=HOSTS, default="web", help="web (offline HTML), stdio (Linux) or program (world Wasm)")
+    builder.add_argument("--output", type=Path, help="new output path, defaults to PROJECT/dist/")
+    builder.add_argument("--replace", action="store_true", help="replace an existing output after a successful build")
     args = parser.parse_args()
     if args.command == "new" and not SLUG.fullmatch(args.destination.name):
         parser.error("use a lower-kebab-case app directory, e.g. my-notes")
     return args
-
-
-def catalog(root):
-    """Index the kit's conventions: a module doc line and single-line signatures."""
-    for name in PACKAGES:
-        folder = root / "packages" / f"id-{name}"
-        manifest = (folder / "package.roc").read_text(encoding="utf-8")
-        exports = re.search(r"package\s*\[([^\]]+)\]", manifest)
-        if not exports:
-            raise ValueError(f"missing package exports in {folder}")
-        alias = "kit" if name == "app-kit" else name
-        for module in map(str.strip, exports[1].split(",")):
-            source = (folder / f"{module}.roc").read_text(encoding="utf-8")
-            summary = re.search(rf"^## (.+)\n{module} :=", source, re.M)
-            members = re.findall(r"^    ([a-z][a-z0-9_]* : .+)$", source, re.M)
-            if not summary or not members:
-                raise ValueError(f"missing module summary or signatures for {module}")
-            yield dict(package=f"id-{name}", module=module, summary=summary[1],
-                       path=f"packages/id-{name}/package.roc", alias=alias,
-                       signatures=members)
-
-
-def show(root, args):
-    matches = [r for r in catalog(root) if args.query.casefold() in
-               " ".join([r["package"], r["module"], r["summary"], *r["signatures"]]).casefold()]
-    if args.json:
-        print(json.dumps(matches, indent=2))
-    else:
-        for row in matches:
-            print(f"{row['package']}  import {row['alias']}.{row['module']}  {row['summary']}")
-            for member in row["signatures"]:
-                print(f"    {member}")
-    return 0 if matches else 1
 
 
 def relative(path, base):
@@ -139,7 +113,12 @@ def create(dest, files):
 def main():
     args = parse_args()
     root = Path(__file__).resolve().parents[1]
+    if args.command == "build":
+        from roc_kit_build import build
+        build(root, args, HOSTS)
+        return 0
     if args.command == "list":
+        args.query = " ".join(args.query)
         return show(root, args)
     # Resolve the parent only. A dangling destination symlink must be refused.
     dest = args.destination.parent.resolve(strict=True) / args.destination.name
@@ -148,11 +127,20 @@ def main():
     else:
         files = bundle(root, args.package)
     create(dest, files)
+    if args.command == "new":
+        import shlex
+        host = "web" if args.target == "all" else args.target
+        if host == "core":
+            print("Test with " + shlex.join(["roc", "test", str(args.destination / "core/main.roc")]))
+        else:
+            print("Build with " + shlex.join(["python3", sys.argv[0], "build", str(args.destination), "--target", host]))
     return 0
 
 
 if __name__ == "__main__":
     try:
         sys.exit(main())
+    except subprocess.CalledProcessError as exc:
+        sys.exit(f"roc-kit: {exc.cmd[0]} {exc.cmd[1]} failed (exit {exc.returncode})")
     except (OSError, ValueError) as exc:
         sys.exit(f"roc-kit: {exc}")
