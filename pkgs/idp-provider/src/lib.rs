@@ -101,6 +101,7 @@ pub mod signing;
 pub mod traffic_distribution;
 pub mod binary_heap_queue;
 pub mod upstream;
+pub mod uri_template_policy;
 pub mod vecdeque_ring;
 pub mod verify;
 
