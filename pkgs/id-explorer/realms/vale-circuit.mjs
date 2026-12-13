@@ -5,6 +5,7 @@ const rings = [
   [[12,22],[4,22],[4,18],[9,18],[4,18],[4,25],[6,25],[6,35],[4,35],[6,25],[16,22]],
   [[27,22],[34,22],[38,22],[38,14],[38,9],[49,9],[49,22],[38,22],[27,22],[16,22]],
 ];
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const names = ["Town square","Apple chase","River relay"];
 const limits = [20,35,45];
 
@@ -34,7 +35,7 @@ export function mountCircuit(root,world,walk,tell) {
   const key=()=>"id.vale.time.v1."+world+"."+index;
   const stamp=ms=>(ms/1000).toFixed(1)+"s";
   function best(){
-    try {return Math.max(0,Number(localStorage.getItem(key())))||0;} catch{return 0;}
+    try {return Math.max(0,Number(saveStorage().getItem(key())))||0;} catch{return 0;}
   }
   function paintBest(){
     const score=best();
@@ -61,7 +62,7 @@ export function mountCircuit(root,world,walk,tell) {
         const record=!best()||r.elapsed<best();
         message=names[index]+" · "+count+" lights in "+stamp(r.elapsed)+".";
         if(record)try{
-          localStorage.setItem(key(),String(r.elapsed));
+          saveStorage().setItem(key(),String(r.elapsed));
           message+=" New personal best!";
         }catch{}
       }

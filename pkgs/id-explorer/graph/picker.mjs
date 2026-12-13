@@ -112,14 +112,15 @@ export function mountPicker(button,options) {
   const catalog=skinCatalog({...options,shelf:()=>shelfRows??=(options.shelf??readShelf)()});
   const adapt=(sprite,source)=>options.adaptDevice && (source==='device'||source==='pack')
     ? options.adaptDevice(sprite) : null;
+  const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
   const storageKey='id.skins.v1.'+key;
   function stored() {
-    try { return JSON.parse(localStorage.getItem(storageKey)); } catch { return null; }
+    try { return JSON.parse(saveStorage().getItem(storageKey)); } catch { return null; }
   }
   function remember(choice) {
     try {
-      if (choice) localStorage.setItem(storageKey,JSON.stringify(choice));
-      else localStorage.removeItem(storageKey);
+      if (choice) saveStorage().setItem(storageKey,JSON.stringify(choice));
+      else saveStorage().removeItem(storageKey);
       return true;
     } catch { return false; }
   }
@@ -212,13 +213,14 @@ export function mountPicker(button,options) {
       if (!items.length) {
         status.textContent=search.value.trim()?'No matches. Try a shorter search.':
           source==='pack'?'Pin a pack in Sprite Studio to see it here.':
+          source==='device' && options.adaptDevice && globalThis.idSaveStorage?'Save a sprite in Studio under this ID.':
           source==='device' && options.adaptDevice?'Save a sprite in Studio in this app or browser.':
           source==='device'?'Save a compatible drawing in Sprite Studio first.':'No compatible artwork here yet.';
         return;
       }
       const caption=pages.length || next!=null ? 'Page '+(pages.length+1) :
         items.length+(items.length===1?' choice':' choices');
-      status.textContent=source==='device' ? caption+' · Only on this device' : caption;
+      status.textContent=source==='device' && !globalThis.idSaveStorage ? caption+' · Only on this device' : caption;
       const rows=items.map(item=>{
         const canvas=element('canvas','');
         canvas.setAttribute('aria-hidden','true');
