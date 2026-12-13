@@ -5,6 +5,19 @@ Grid := {}.{
     Direction := [North, East, South, West].{}
     Edges := [Stop, Wrap].{}
 
+    ## Number of dense cells only when a nonempty board fits a caller's
+    ## allocation budget. Dividing first avoids overflowing the U64 product.
+    cell_count : Board, U64 -> Try(U64, [Empty, OverCellBudget])
+    cell_count = |board, max_cells| {
+        if board.columns == 0 or board.rows == 0 {
+            Err(Empty)
+        } else if board.rows > max_cells / board.columns {
+            Err(OverCellBudget)
+        } else {
+            Ok(board.columns * board.rows)
+        }
+    }
+
     contains : Board, Cell -> Bool
     contains = |board, cell| cell.x < board.columns and cell.y < board.rows
 
