@@ -73,7 +73,10 @@ fn lookup(
             let descendants = format!("{base} AND {CLAIM_PATH}>?2 AND {CLAIM_PATH}<?3");
             if after.is_none() {
                 args.push(p.to_owned());
-                format!("{base} AND {CLAIM_PATH}=?4 UNION ALL {descendants}")
+                // Equal lower/upper bounds preserve the index order in
+                // SQLite's UNION ALL merge. Equality alone can trigger a
+                // temporary sort of every revision of the exact prefix.
+                format!("{base} AND {CLAIM_PATH}>=?4 AND {CLAIM_PATH}<=?4 UNION ALL {descendants}")
             } else {
                 descendants
             }

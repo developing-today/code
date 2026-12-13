@@ -37,7 +37,7 @@ def selects(real):
     ordered = " ORDER BY claimed_path"
     return {
         "exact": f"{base} AND {path}=?2",
-        "prefix": f"{base} AND {path}=?4 UNION ALL {span}{ordered}",
+        "prefix": f"{base} AND {path}>=?4 AND {path}<=?4 UNION ALL {span}{ordered}",
         "resume": span + ordered + " LIMIT 32",
         "owner": f"{base} AND {path}>?2{ordered} LIMIT 32",
     }
