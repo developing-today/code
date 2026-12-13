@@ -81,17 +81,17 @@ impl<'a> Scanner<'a> {
         }
     }
 
-    fn fail(&mut self) -> Result<(), ()> {
+    fn fail(&mut self) {
         self.findings.push(Finding {
             offset: self.pos,
             problem: Problem::MalformedJson(self.pos),
         });
-        Err(())
     }
 
     fn value(&mut self, depth: usize) -> Result<(), ()> {
         if depth > MAX_DEPTH {
-            return self.fail();
+            self.fail();
+            return Err(());
         }
         self.skip_ws();
         match self.peek() {
@@ -102,7 +102,10 @@ impl<'a> Scanner<'a> {
             Some(b'f') => self.keyword("false"),
             Some(b'n') => self.keyword("null"),
             Some(b'-' | b'0'..=b'9') => self.number(),
-            _ => self.fail(),
+            _ => {
+                self.fail();
+                Err(())
+            }
         }
     }
 
@@ -111,7 +114,8 @@ impl<'a> Scanner<'a> {
             self.pos += word.len();
             Ok(())
         } else {
-            self.fail()
+            self.fail();
+            Err(())
         }
     }
 
@@ -126,7 +130,7 @@ impl<'a> Scanner<'a> {
         loop {
             self.skip_ws();
             if self.peek() != Some(b'"') {
-                return self.fail();
+                { self.fail(); return Err(()); };
             }
             let key_offset = self.pos;
             let key = self.string()?;
@@ -140,7 +144,7 @@ impl<'a> Scanner<'a> {
             }
             self.skip_ws();
             if self.peek() != Some(b':') {
-                return self.fail();
+                { self.fail(); return Err(()); };
             }
             self.pos += 1;
             self.value(depth + 1)?;
@@ -151,7 +155,7 @@ impl<'a> Scanner<'a> {
                     self.pos += 1;
                     return Ok(());
                 }
-                _ => return self.fail(),
+                _ => { self.fail(); return Err(()); },
             }
         }
     }
@@ -172,7 +176,7 @@ impl<'a> Scanner<'a> {
                     self.pos += 1;
                     return Ok(());
                 }
-                _ => return self.fail(),
+                _ => { self.fail(); return Err(()); },
             }
         }
     }
@@ -187,7 +191,7 @@ impl<'a> Scanner<'a> {
         loop {
             let byte = match self.peek() {
                 Some(b) => b,
-                None => return self.fail(),
+                None => { self.fail(); return Err(()); },
             };
             match byte {
                 b'"' => {
@@ -199,7 +203,7 @@ impl<'a> Scanner<'a> {
                     self.pos += 1;
                     let esc = match self.peek() {
                         Some(b) => b,
-                        None => return self.fail(),
+                        None => { self.fail(); return Err(()); },
                     };
                     self.pos += 1;
                     match esc {
@@ -259,10 +263,10 @@ impl<'a> Scanner<'a> {
                                 );
                             }
                         }
-                        _ => return self.fail(),
+                        _ => { self.fail(); return Err(()); },
                     }
                 }
-                0x00..=0x1F => return self.fail(),
+                0x00..=0x1F => { self.fail(); return Err(()); },
                 _ => {
                     // Copy one UTF-8 encoded char verbatim.
                     let start = self.pos;
@@ -270,7 +274,7 @@ impl<'a> Scanner<'a> {
                     let end = (start + width).min(self.bytes.len());
                     match std::str::from_utf8(&self.bytes[start..end]) {
                         Ok(s) => out.push_str(s),
-                        Err(_) => return self.fail(),
+                        Err(_) => { self.fail(); return Err(()); },
                     }
                     self.pos = end;
                 }
@@ -292,7 +296,7 @@ impl<'a> Scanner<'a> {
                 Some(b @ b'0'..=b'9') => (b - b'0') as u16,
                 Some(b @ b'a'..=b'f') => (b - b'a' + 10) as u16,
                 Some(b @ b'A'..=b'F') => (b - b'A' + 10) as u16,
-                _ => return self.fail(),
+                _ => { self.fail(); return Err(()); },
             };
             value = value * 16 + digit;
             self.pos += 1;
@@ -327,7 +331,7 @@ impl<'a> Scanner<'a> {
             }
         }
         if self.pos == start || (self.pos == start + 1 && self.bytes[start] == b'-') {
-            return self.fail();
+            { self.fail(); return Err(()); };
         }
         if is_integer {
             let literal = std::str::from_utf8(&self.bytes[start..self.pos])
