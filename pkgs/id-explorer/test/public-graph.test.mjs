@@ -19,6 +19,10 @@ async function worker(t) {
     write: false, external: ["cloudflare:*", "node:*"],
   });
   const everyday = readFileSync(new URL("../starter/index.html", import.meta.url), "utf8");
+  const layouts = ["reach","crew","signal","haven","realms","tables"];
+  const pages = new Map(layouts.map(app=>["/try/"+app+"/",
+    readFileSync(new URL("../"+app+"/index.html",import.meta.url),"utf8")]));
+  pages.set("/try/",everyday);
   const options = {
     cf: {},
     workers: [{
@@ -27,7 +31,7 @@ async function worker(t) {
       compatibilityDate: "2026-10-01",
       compatibilityFlags: ["nodejs_compat"],
       durableObjects: { STORE: { className: "PublicLaunchpad", useSQLite: true } },
-      serviceBindings: { STARTER: req => new Response(new URL(req.url).pathname === "/try/" ? everyday : '<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
+      serviceBindings: { STARTER: req => new Response(pages.get(new URL(req.url).pathname) ?? '<html><body><div id="notice"></div><a href="/try/player/?app=irc">Chat</a></body></html>',
         {headers:{"content-type":"text/html"}}) },
       d1Databases: { GRAPH: "graph-test" },
       r2Buckets: ["PACKAGES", "GRAPH_BLOBS"],
@@ -84,6 +88,19 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
     assert.match(tag,/rel="noopener noreferrer"/);
   }
   assert.match(await page("/try/store/"), /graph-links/);
+  // Oracle: a dedicated layout links only its stable public app identity.
+  // Even if the original page carries an invitation, it cannot propagate.
+  for (const app of ["reach","crew","signal","haven","realms","tables"]) {
+    const address = "/try/"+app+"/";
+    const html = await page(address+"?invite=private-value");
+    const match = html.match(/href="([^"]+)">Discuss this app/);
+    assert.ok(match,app);
+    const href = new URL(match[1].replaceAll("&amp;","&"), origin);
+    assert.equal(href.pathname,"/try/player/");
+    assert.deepEqual([...href.searchParams],[["app","irc"],["room","links"],["target","id:app/"+app]]);
+    assert.doesNotMatch(html,/community\/panel\.mjs/);
+    assert.doesNotMatch(await page(address+"?peer=local"),/Discuss this app/);
+  }
   assert.match(await page("/try/player/?app=irc"), /community\/panel.mjs/);
   assert.match(await page("/try/graph/"), /data-graph-room="connections"/);
   assert.match(await page("/try/platforms/?dns=here"), /dns=here/);
