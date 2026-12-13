@@ -9,6 +9,7 @@ import type { FlowAnalytics } from "./flow-analytics.ts";
 import { flowChartsHtml } from "./flow-charts.ts";
 import type { DashAction } from "./actions.ts";
 import { cardState } from "./card-state.ts";
+import { isEpicChildDone } from "./epics.ts";
 import { serviceHomeLinks } from "./service-links.ts";
 import {
   type GhItem,
@@ -658,7 +659,7 @@ function epicGraphOneHtml(
   const poolByRef = new Map(items.map((p) => [p.ref, p]));
   const unresolvedOf = (ref: RefKey): boolean => {
     const held = poolByRef.get(ref);
-    return held === undefined || held.state === "open";
+    return held === undefined || (held.state === "open" && !isEpicChildDone(held));
   };
   const summary = `<p class="muted"><strong>${g.memberCount} item${g.memberCount === 1 ? "" : "s"} in this epic</strong> · ${g.blockedCount} blocked on an unresolved blocker · ${g.externalCount} one-hop reference${g.externalCount === 1 ? "" : "s"} outside this pool (unresolved — status unknown, never counted as resolved).</p>`;
   const cycleGroupsHtml = g.cycleGroups.length
