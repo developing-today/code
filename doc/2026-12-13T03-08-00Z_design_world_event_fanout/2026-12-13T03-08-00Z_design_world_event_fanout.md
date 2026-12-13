@@ -10,7 +10,8 @@ The payload can be much larger than its sequence and principal.
 Keep the existing owned subscription for callers that need it. Give the
 session driver a second bounded broadcast of shared committed events. Both
 paths preserve order, lag reporting, closure, and the snapshot recovery path.
-Only clone an event across channels when both have subscribers.
+Allocate each ring only on its first subscription. Only clone an event
+across channels when both have subscribers.
 
 Every live delivery still asks the actor for this viewer's current join
 authority and effective scopes. That command needs only the credential.
@@ -26,6 +27,8 @@ the ring. Larger valid frames take the ordinary owned path. All deliveries
 still charge the session and world byte meters, honor the send deadline
 and run transport-specific backpressure. The default transport adapter
 copies into the existing text send. Iroh can write a borrowed string.
+Cancelling a pending write releases both queue tickets as refused sends.
+Semantic changes allocate JSON only for a matching agent subscription.
 
 ## Verification
 

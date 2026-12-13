@@ -12,6 +12,7 @@ struct Probe {
     expected: Arc<str>,
     address: Option<usize>,
     owned: usize,
+    stall: bool,
     queue: Arc<SessionQueueMetrics>,
 }
 
@@ -21,6 +22,7 @@ impl Probe {
             expected,
             address: None,
             owned: 0,
+            stall: false,
             queue: Arc::default(),
         }
     }
@@ -38,6 +40,9 @@ impl SessionIo for Probe {
 
     async fn send_shared(&mut self, frame: &str) -> bool {
         self.address = Some(frame.as_ptr() as usize);
+        if self.stall {
+            return std::future::pending().await;
+        }
         frame == self.expected.as_ref()
     }
 
@@ -198,4 +203,78 @@ async fn oversized_images_are_not_retained_and_refusals_are_metered() {
     assert!(!send_live(&meter, &mut probe, &small).await);
     assert_eq!(meter.outbound_metrics().snapshot().refused_frames, 1);
     assert_eq!(probe.queue.snapshot().refused_frames, 1);
+}
+
+#[tokio::test]
+async fn dropping_a_pending_write_releases_session_and_world_bytes_once() {
+    let meter = WorldMetrics::default();
+    let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+    let (_, guest) = world.issue("reader", WorldScopes::GUEST).await.unwrap();
+    let mut feed = world.subscribe_live();
+    let event = world.chat(guest.clone(), "frame").await.unwrap();
+    let shown = world
+        .project_live(guest, feed.recv().await.unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut probe = Probe::new(wire(&event));
+    let bytes = probe.expected.len() as u64;
+    probe.stall = true;
+    let queues = [meter.outbound_metrics(), Arc::clone(&probe.queue)];
+    {
+        let send = send_live(&meter, &mut probe, &shown);
+        let mut send = std::pin::pin!(send);
+        assert!(futures_lite::future::poll_once(&mut send).await.is_none());
+        for queue in &queues {
+            let stats = queue.snapshot();
+            assert_eq!(stats.queued_frames, 1);
+            assert_eq!(stats.queued_bytes, bytes);
+            assert_eq!(stats.refused_frames, 0);
+        }
+    }
+    for queue in &queues {
+        let stats = queue.snapshot();
+        assert_eq!(stats.queued_frames, 0);
+        assert_eq!(stats.queued_bytes, 0);
+        assert_eq!(stats.refused_frames, 1);
+        assert_eq!(stats.delivered_frames, 0);
+    }
+    probe.stall = false;
+    assert!(send_live(&meter, &mut probe, &shown).await);
+    for queue in &queues {
+        let stats = queue.snapshot();
+        assert_eq!(stats.refused_frames, 1);
+        assert_eq!(stats.delivered_frames, 1);
+        assert_eq!(stats.delivered_bytes, bytes);
+    }
+}
+
+#[test]
+fn agent_change_reflects_only_the_requested_projected_fields() {
+    let mut view = ViewRevisionState::default();
+    let event = WorldEvent {
+        sequence: 20,
+        participant_id: 8,
+        kind: WorldEventKind::EntityInput {
+            entity_ref: "room".to_owned(),
+            input: vec![4, 5, 6],
+        },
+    };
+    view.subscription = Some(ScreenSubscriptionState {
+        region: None,
+        event_classes: Some(vec!["object_changed".to_owned()]),
+    });
+    assert!(semantic_event_change(&view, &event).is_none());
+    view.agent_profile = true;
+    let expected = serde_json::json!({
+        "kind": "object_changed",
+        "participant_id": 8,
+        "entity_ref": "room",
+    });
+    assert_eq!(semantic_event_change(&view, &event), Some(expected));
+    let chat = WorldEvent {
+        kind: WorldEventKind::Chat("another class".to_owned()),
+        ..event
+    };
+    assert!(semantic_event_change(&view, &chat).is_none());
 }

@@ -22,40 +22,49 @@ impl LiveEvent {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct EventFanout {
-    owned: broadcast::Sender<WorldEvent>,
-    live: broadcast::Sender<Arc<LiveEvent>>,
+/// Many worlds have no viewers, and most use only one API. Allocate
+/// each ring on first subscription, shared across all handle clones.
+#[derive(Default, Debug)]
+struct Feeds {
+    owned: OnceLock<broadcast::Sender<WorldEvent>>,
+    live: OnceLock<broadcast::Sender<Arc<LiveEvent>>>,
 }
 
+#[derive(Clone, Default, Debug)]
+pub(super) struct EventFanout(Arc<Feeds>);
+
 impl EventFanout {
+    const CAPACITY: usize = 256;
+
     pub(super) fn new() -> Self {
-        Self {
-            owned: broadcast::channel(256).0,
-            live: broadcast::channel(256).0,
-        }
+        Self::default()
     }
 
     pub(super) fn subscribe(&self) -> broadcast::Receiver<WorldEvent> {
-        self.owned.subscribe()
+        self.0
+            .owned
+            .get_or_init(|| broadcast::channel(Self::CAPACITY).0)
+            .subscribe()
     }
 
     pub(super) fn subscribe_live(&self) -> broadcast::Receiver<Arc<LiveEvent>> {
-        self.live.subscribe()
+        self.0
+            .live
+            .get_or_init(|| broadcast::channel(Self::CAPACITY).0)
+            .subscribe()
     }
 
     /// Send from the single world actor. A session subscribes before
     /// asking that same actor for its snapshot, closing the join race.
     pub(super) fn send(&self, event: WorldEvent) -> usize {
-        if self.live.receiver_count() == 0 {
-            return self.owned.send(event).unwrap_or(0);
-        }
-        let owned = if self.owned.receiver_count() > 0 {
-            self.owned.send(event.clone()).unwrap_or(0)
-        } else {
-            0
+        let owned = self.0.owned.get();
+        let Some(live) = self.0.live.get().filter(|tx| tx.receiver_count() > 0) else {
+            return owned.map_or(0, |tx| tx.send(event).unwrap_or(0));
         };
-        owned + self.live.send(Arc::new(LiveEvent::new(event))).unwrap_or(0)
+        let recipients = owned
+            .filter(|tx| tx.receiver_count() > 0)
+            .map_or(0, |tx| tx.send(event.clone()).unwrap_or(0));
+        recipients + live.send(Arc::new(LiveEvent::new(event))).unwrap_or(0)
     }
 }
 
@@ -65,6 +74,24 @@ mod tests {
 
     use super::*;
     use crate::world::WorldEventKind;
+
+    #[test]
+    fn idle_world_allocates_no_ring_and_live_only_skips_the_owned_ring() {
+        let actor = EventFanout::new();
+        let handle = actor.clone();
+        let event = WorldEvent {
+            sequence: 1,
+            participant_id: 1,
+            kind: WorldEventKind::Chat("hello".to_owned()),
+        };
+        assert_eq!(actor.send(event.clone()), 0);
+        assert!(actor.0.owned.get().is_none());
+        assert!(actor.0.live.get().is_none());
+        let mut live = handle.subscribe_live();
+        assert_eq!(actor.send(event.clone()), 1);
+        assert!(actor.0.owned.get().is_none());
+        assert_eq!(live.try_recv().ok().map(|v| v.event.clone()), Some(event));
+    }
 
     proptest! {
         // The existing owned receiver is the oracle for the new feed.

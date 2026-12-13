@@ -1,6 +1,35 @@
 //! Transport-level send helpers shared by the world session driver.
 
 use super::*;
+use crate::world::{SendTicket, SessionQueueMetrics};
+
+/// A cancelled session can drop a pending write before the transport
+/// returns a status. Release its in-flight bytes on every exit path.
+struct PendingSend {
+    queue: std::sync::Arc<SessionQueueMetrics>,
+    ticket: Option<SendTicket>,
+}
+
+impl PendingSend {
+    fn enqueue(queue: std::sync::Arc<SessionQueueMetrics>, bytes: u64) -> Self {
+        let ticket = Some(queue.enqueue(bytes));
+        Self { queue, ticket }
+    }
+
+    fn delivered(mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            self.queue.deliver(ticket);
+        }
+    }
+}
+
+impl Drop for PendingSend {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            self.queue.refuse(ticket);
+        }
+    }
+}
 
 /// A single accounting and deadline path for owned, borrowed and binary frames.
 pub(super) enum Outbound<'a> {
@@ -28,21 +57,16 @@ impl Outbound<'_> {
             return false;
         }
         let bytes = len as u64;
-        let session_queue = io.outbound_metrics();
-        let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
-        let world_queue = meter.outbound_metrics();
-        let world_ticket = world_queue.enqueue(bytes);
+        let session = io
+            .outbound_metrics()
+            .map(|queue| PendingSend::enqueue(queue, bytes));
+        let world = PendingSend::enqueue(meter.outbound_metrics(), bytes);
         let sent = self.write(io).await;
         if sent {
             meter.add_frame_bytes(bytes);
-            world_queue.deliver(world_ticket);
-            if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                metrics.deliver(ticket);
-            }
-        } else {
-            world_queue.refuse(world_ticket);
-            if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                metrics.refuse(ticket);
+            world.delivered();
+            if let Some(session) = session {
+                session.delivered();
             }
         }
         sent
