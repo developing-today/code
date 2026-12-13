@@ -27,7 +27,7 @@
 //! apps with #18744's scan and runs this checker over the three real
 //! sides.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cap_agreement::{
     PreflightRefusal, SessionAgreementError, SessionCapabilityAgreement, remediate_shortfall,
@@ -1035,8 +1035,6 @@ mod tests {
 
     #[test]
     fn per_user_fs_http_notice_elevates_with_granted_hosts_only() {
-        use std::collections::BTreeMap;
-
         use crate::cap_expr::{CapExpr, CapOfferSet, ParamVal};
         use crate::world_caps::{CATALOG_ENTRIES, ProviderManifest, ProviderRegistry};
 
