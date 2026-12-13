@@ -419,10 +419,12 @@ type supervisor struct {
 	// that copier's writes into the same child pipe.
 	stdinPumping bool
 	stdinDirty   bool
-	// lastRequestID is the highest complete client request frame delivered
-	// to this child. It seeds the next attachment's Client so replayed replies
-	// from an earlier attachment cannot match a fresh request.
+	// lastRequestID is the highest complete numeric request ID delivered to
+	// or observed from this child. It seeds the next attachment's Client so
+	// replies from an earlier attachment cannot match a fresh request.
 	lastRequestID int64
+	stdoutPending []byte
+	stdoutDiscard bool
 	// generation increments on every supervisor-side child restart
 	// (#9963): the per-child watcher goroutines capture their
 	// generation and a stale generation's finishWhenDone returns
@@ -720,6 +722,7 @@ func (s *supervisor) pumpStdout(outR *os.File, pumpDone chan struct{}) {
 			// holding s.mu across it does not restore the #2390
 			// hazard.
 			s.mu.Lock()
+			s.trackChildRequestIDsLocked(data)
 			w := s.attached
 			if w == nil {
 				s.buf.Write(data)
@@ -777,6 +780,49 @@ func (s *supervisor) pumpStdout(outR *os.File, pumpDone chan struct{}) {
 		if err != nil {
 			return
 		}
+	}
+}
+
+// trackChildRequestIDsLocked remembers numeric IDs from complete JSON-RPC
+// requests sent by the child. A server request can still be awaiting an
+// answer when its attachment disconnects; seeding the next client's IDs above
+// it prevents a late server-request response from colliding with a new client
+// call. Child output is still forwarded byte-for-byte; this only tracks IDs.
+// The caller holds s.mu.
+func (s *supervisor) trackChildRequestIDsLocked(data []byte) {
+	for len(data) > 0 {
+		i := bytes.IndexByte(data, '\n')
+		if i < 0 {
+			if s.stdoutDiscard {
+				return
+			}
+			if len(s.stdoutPending)+len(data) <= int(defaults.StdioMaxLine) {
+				s.stdoutPending = append(s.stdoutPending, data...)
+			} else {
+				s.stdoutPending = nil
+				s.stdoutDiscard = true
+			}
+			return
+		}
+		if s.stdoutDiscard {
+			s.stdoutDiscard = false
+			data = data[i+1:]
+			continue
+		}
+		line := append(s.stdoutPending, data[:i]...)
+		s.stdoutPending = nil
+		if len(line) <= int(defaults.StdioMaxLine) {
+			var request struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+			}
+			var id int64
+			if json.Unmarshal(line, &request) == nil && request.Method != "" &&
+				json.Unmarshal(request.ID, &id) == nil && id > s.lastRequestID {
+				s.lastRequestID = id
+			}
+		}
+		data = data[i+1:]
 	}
 }
 
@@ -1001,10 +1047,9 @@ func (s *supervisor) pumpStdin(w *connWriter, r io.Reader, stdin *os.File, timeo
 	s.detach(w)
 }
 
-// Complete stdin frames are attachment-local, but this is not yet a full
-// JSON-RPC generation boundary (#24503): stdout replay can still carry old
-// responses or server request IDs across attachments. Clean stream reuse still
-// needs response/request generation isolation before that acceptance is met.
+// Complete stdin frames are attachment-local. Client IDs advance above every
+// complete numeric request ID observed in either direction, keeping replayed
+// responses from earlier attachments outside the successor's pending range.
 
 // handleTerminate answers a terminate handshake (#9963): it refuses
 // while a daemon is attached (that supervisor is in use, not an
@@ -1138,6 +1183,8 @@ func (s *supervisor) restartChild() error {
 	s.mu.Lock()
 	s.stdinDirty = false // Only a new child supplies a fresh stdin stream.
 	s.lastRequestID = 0  // Request IDs are scoped to the new child process.
+	s.stdoutPending = nil
+	s.stdoutDiscard = false
 	s.mu.Unlock()
 
 	// Re-check s.closing before spawning so an owner exit observed while

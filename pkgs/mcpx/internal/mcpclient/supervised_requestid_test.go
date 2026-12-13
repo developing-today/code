@@ -87,6 +87,21 @@ func TestRequestIDTrackingWriterTracksOnlyClientRequests(t *testing.T) {
 	}
 }
 
+func TestSupervisorTracksChildRequestIDsAcrossOutputChunks(t *testing.T) {
+	// Oracle: a successor client is seeded above complete numeric requests
+	// emitted by the child, including a frame split across stdout reads; a
+	// response ID and a notification do not advance the base.
+	s := &supervisor{}
+	s.trackChildRequestIDsLocked([]byte(`{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"`))
+	if s.lastRequestID != 0 {
+		t.Fatalf("partial child request advanced base to %d", s.lastRequestID)
+	}
+	s.trackChildRequestIDsLocked([]byte("\n" + `{"jsonrpc":"2.0","id":12000,"result":{}}` + "\n" + `{"jsonrpc":"2.0","method":"notifications/message"}` + "\n"))
+	if s.lastRequestID != 9001 {
+		t.Fatalf("child request ID base = %d, want 9001", s.lastRequestID)
+	}
+}
+
 func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 	// Oracle: after one complete request reaches a persistent child, a new
 	// attachment receives that ID as its seed before it can send another.
