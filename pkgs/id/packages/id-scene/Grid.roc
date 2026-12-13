@@ -89,6 +89,40 @@ Grid := {}.{
         }
     }
 
+    ## Move one cardinal cell toward a target on an unobstructed board.
+    ## Prefer the horizontal axis, and on equal wrapped arcs use the
+    ## direction that would be chosen without wrapping.
+    step_toward : Board, Cell, Cell, Edges -> Try(Cell, [Outside])
+    step_toward = |board, origin, target, edges| {
+        if !contains(board, origin) or !contains(board, target) {
+            Err(Outside)
+        } else if same_cell(origin, target) {
+            Ok(origin)
+        } else {
+            direction = if origin.x != target.x {
+                if toward_positive(origin.x, target.x, board.columns, edges) { Direction.East }
+                else { Direction.West }
+            } else {
+                if toward_positive(origin.y, target.y, board.rows, edges) { Direction.South }
+                else { Direction.North }
+            }
+            match step(board, origin, direction, edges) {
+                Ok(next) => Ok(next)
+                Err(_) => Err(Outside)
+            }
+        }
+    }
+
+    toward_positive : U64, U64, U64, Edges -> Bool
+    toward_positive = |origin, target, period, edges| {
+        positive = origin < target
+        gap = if positive { target - origin } else { origin - target }
+        match edges {
+            Edges.Stop => positive
+            Edges.Wrap => if period - gap < gap { !positive } else { positive }
+        }
+    }
+
     step : Board, Cell, Direction, Edges -> Try(Cell, [Outside, Boundary])
     step = |board, cell, direction, edges| {
         if !contains(board, cell) {
