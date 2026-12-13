@@ -681,11 +681,13 @@ export async function mountGarden(host) {
     const queue=pending.length;
     status.classList.toggle("bc-warning",Boolean(problem));
     status.textContent=problem || (queue ? "Saving "+queue+(queue===1?" move…":" moves…") :
-      snapshot ? (visits?"Saved · "+count(visits)+(visits===1?" move":" moves")+" this visit":"Shared plot · Ready to plant") : "Joining the garden…");
+      snapshot ? (visits?"Saved · "+count(visits)+(visits===1?" move":" moves")+" this visit":"Shared plot · Up to date") : "Joining the garden…");
     failures.hidden=!problem;
     retry.disabled=sending;
     discard.hidden=!queue || sending;
     showTrail();
+    if(!activeMap && quest.dataset.state==="complete")
+      instructions.textContent="Choose Next trail to keep exploring, or return to Free play.";
     readCursor();
   }
   function project() {
