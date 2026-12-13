@@ -136,6 +136,9 @@ export default {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
+      if (url.pathname === "/try/graph/api" && request.method === "POST" && request.headers.has("x-id-viewer")) {
+        headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+      }
       if ((url.pathname === "/try/realms/api" || url.pathname === "/try/haven/api") && request.method === "GET") {
         const tag = request.headers.get("if-none-match");
         if (tag && tag.length <= 128) headers.set("if-none-match", tag);

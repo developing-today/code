@@ -667,7 +667,8 @@ timer_from_json = |doc| {
                 every: if pomo { settings.every } else { 0 },
                 length: length,
                 state: state,
-                ends_at: if state == "running" { json_u64_or(doc, "ends_at", 0) } else { 0 },
+                # A completed timer retains its deadline for a lossless snapshot.
+                ends_at: if state == "paused" { 0 } else { json_u64_or(doc, "ends_at", 0) },
                 remaining: if state == "paused" { min_u64(json_u64_or(doc, "remaining", 0), length) } else { 0 },
             },
         ]
@@ -965,6 +966,7 @@ expect {
     and m4.last_msg == "RING tea 4:00 at 12:04:00"
     and List.map(m4.timers, |t| t.state) == ["done"]
     and m4.fired == 1
+    and snapshot(restore(snapshot(m4))) == snapshot(m4)
     and List.is_empty(m4.scheduled)
     and snapshot(update(m4, 0, fire("timer-1"))) == snapshot(m4)
 }

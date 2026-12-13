@@ -66,7 +66,11 @@ async function exercise() {
   // independent manual checkpoints. checkpoint-browser covers auto-resume.
   await page.addInitScript(()=>{
     const id = new URL(location.href).searchParams.get("app");
-    if (id) localStorage.removeItem("id-activity/v1/"+id);
+    if (id) {
+      const seed = new URL(location.href).searchParams.get("seed");
+      const suffix = seed===null ? "" : "/local.deal-"+seed;
+      localStorage.removeItem("id-activity/v1/"+id+suffix);
+    }
   });
   async function open(id) {
     requests.length = 0;
