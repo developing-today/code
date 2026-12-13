@@ -35,10 +35,10 @@ Model : { history : History.State, message : Str, ok : Bool }
 
 title = "Draft Pad"
 app_id = "draft-pad"
-help = "Type set followed by a line of text (120 UTF-8 bytes max). Commands: undo, redo, example, reset."
+help = "Save one line at a time (120 UTF-8 bytes max). Undo and redo work until you close the app. In a terminal, type set followed by your text, or use undo, redo, example or reset."
 
 init : U64 -> Model
-init = |_seed| { history: History.start("", 20), message: "Try set Pick up bread or enter help for commands.", ok: Bool.True }
+init = |_seed| { history: History.start("", 20), message: "Write a line or try the example. In a terminal, enter set Pick up bread.", ok: Bool.True }
 
 wants : Model -> Str
 wants = |_model| "{}"
