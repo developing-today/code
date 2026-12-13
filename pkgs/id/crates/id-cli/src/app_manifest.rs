@@ -41,6 +41,7 @@
 //! | `curator` | Carried only (#18845): an optional table of `namespace`, `kinds` and `quota`, unknown fields rejected. Its values are checked against the curator's kinds by `id_platform_gemini::curator::CuratorDeclaration`, not here. |
 //! | `bridge` | Carried only (#18845): an optional table of `namespace`, `kinds`, `quota`, `channels` and `capture_ttl_seconds`, unknown fields rejected. Its values are checked against the bridge's kinds and the IRC channel-name rules by `id_bridge_irc::bridge::BridgeDeclaration`, not here. |
 //! | `assets` | Gated (parse, #21983): full BLAKE3 default-pack reference, unique named slots, closed kind/visibility, positive byte ceilings, MIME tokens, ordered positive dimensions, paired positive grid axes, and optional image alpha-coverage minimum. Missing visibility is local-only. Declarations only: no media admission, fetching, or visibility enforcement. Unsupported constraint fields are rejected. |
+//! | `performance` and `assets.slots.performance` | Optional static ceilings for blob bytes, entities, audio sources and complexity tier. An absent section means no additional performance cutoff; absent individual fields are unbounded. Schema only: shells do not yet select fallbacks from these declarations. |
 //! | Unknown fields, any level | Gated (parse): `deny_unknown_fields` on every struct; missing required fields fail the TOML parse. |
 //! | Root read (discovery) | Gated: a root that cannot be canonicalized or read, missing included, is one named error entry naming the root, and zero apps; a readable empty root is zero apps and zero errors, so the three states stay distinguishable. |
 //! | Entry filtering (discovery) | Immediate children only, no recursion. Non-directories and folders without `app.toml` are skipped silently, deliberately: not every folder is an app. An entry that errors while iterating is a named error, not a silent skip. |
@@ -142,6 +143,9 @@ pub struct AppManifest {
     /// carries it.
     #[serde(default)]
     pub bridge: Option<Bridge>,
+    /// Optional app-wide static performance budget. Absence means no additional cutoff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<PerformanceBudget>,
     /// Optional asset slot declarations; validated syntax, not admitted media.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assets: Option<Assets>,
@@ -153,6 +157,57 @@ pub struct AppManifest {
 pub struct Assets {
     pub default_pack: String,
     pub slots: Vec<AssetSlot>,
+}
+
+/// Optional static performance limits for an app or asset slot.
+///
+/// Missing limits are unbounded. An absent budget section therefore means
+/// the host applies no additional performance cutoff based on this schema.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PerformanceBudget {
+    /// Maximum encoded asset blob size in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_blob_bytes: Option<u64>,
+    /// Maximum number of entities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_entity_count: Option<u32>,
+    /// Maximum number of simultaneous audio sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_audio_sources: Option<u32>,
+    /// Maximum shader/draw complexity supported by this declaration.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub complexity_tier: Option<ComplexityTier>,
+}
+
+impl PerformanceBudget {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.max_blob_bytes != Some(0),
+            "performance.max_blob_bytes must be positive when specified"
+        );
+        ensure!(
+            self.max_entity_count != Some(0),
+            "performance.max_entity_count must be positive when specified"
+        );
+        ensure!(
+            self.max_audio_sources != Some(0),
+            "performance.max_audio_sources must be positive when specified"
+        );
+        Ok(())
+    }
+}
+
+/// Coarse shader/draw complexity classification for static budgets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComplexityTier {
+    /// Minimal shader and draw complexity.
+    Low,
+    /// Moderate shader and draw complexity.
+    Medium,
+    /// High shader and draw complexity.
+    High,
 }
 
 /// Closed media vocabulary from the Track F declaration contract.
@@ -215,6 +270,9 @@ pub struct AssetSlot {
     /// Minimum fraction of image pixels with nonzero alpha, in basis points.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_alpha_coverage_bps: Option<u16>,
+    /// Optional static performance limits for this slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<PerformanceBudget>,
 }
 
 const FULL_ALPHA_COVERAGE_BPS: u16 = 10_000;
@@ -771,6 +829,14 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
     let manifest: AppManifest = toml::from_str(source).context("parse app.toml")?;
     if let Some(assets) = &manifest.assets {
         assets.validate()?;
+        for slot in &assets.slots {
+            if let Some(performance) = &slot.performance {
+                performance.validate()?;
+            }
+        }
+    }
+    if let Some(performance) = &manifest.performance {
+        performance.validate()?;
     }
     ensure!(
         is_kebab_id(&manifest.app.id),
@@ -1532,6 +1598,52 @@ route = "/tic-tac-toe"
             parse_app_manifest(&roundtrip, "tic-tac-toe").unwrap(),
             parsed
         );
+    }
+
+    #[test]
+    fn performance_budgets_are_optional_on_apps_and_asset_slots() {
+        // Oracle: TOML's parsed representation preserves each declared limit;
+        // absent declarations stay absent, so hosts add no performance cutoff.
+        let absent = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+        assert_eq!(absent.performance, None);
+        assert_eq!(absent.assets.unwrap().slots[0].performance, None);
+
+        let source = format!(
+            "{}\n[performance]\nmax_blob_bytes = 1000\nmax_entity_count = 80\nmax_audio_sources = 4\ncomplexity_tier = \"medium\"\n\n[assets.slots.performance]\nmax_blob_bytes = 500\nmax_entity_count = 20\nmax_audio_sources = 2\ncomplexity_tier = \"low\"\n",
+            asset_manifest()
+        );
+        let parsed = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        assert_eq!(
+            parsed.performance,
+            Some(PerformanceBudget {
+                max_blob_bytes: Some(1000),
+                max_entity_count: Some(80),
+                max_audio_sources: Some(4),
+                complexity_tier: Some(ComplexityTier::Medium),
+            })
+        );
+        assert_eq!(
+            parsed.assets.unwrap().slots[0].performance,
+            Some(PerformanceBudget {
+                max_blob_bytes: Some(500),
+                max_entity_count: Some(20),
+                max_audio_sources: Some(2),
+                complexity_tier: Some(ComplexityTier::Low),
+            })
+        );
+    }
+
+    #[test]
+    fn performance_budget_numeric_limits_must_be_positive() {
+        // Oracle: zero is not a usable resource ceiling and must fail parsing.
+        for declaration in [
+            "max_blob_bytes = 0",
+            "max_entity_count = 0",
+            "max_audio_sources = 0",
+        ] {
+            let source = format!("{}\n[performance]\n{declaration}\n", asset_manifest());
+            assert!(parse_app_manifest(&source, "tic-tac-toe").is_err());
+        }
     }
 
     #[test]
