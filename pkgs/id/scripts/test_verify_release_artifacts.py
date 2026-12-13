@@ -65,6 +65,57 @@ class VerifyReleaseArtifactsTest(unittest.TestCase):
         self.assertNotEqual(json.loads(rebuilt.stdout)["manifest_sha256"],
                             receipt["manifest_sha256"])
 
+    def test_symlinked_artifact_is_refused(self):
+        # Regression (code#24697): an artifact path that is (or is swapped
+        # to) a symlink must not be followed, even when the symlink target
+        # holds exactly the declared bytes.
+        target = self.directory / "elsewhere-helper"
+        target.write_bytes(b"helper")
+        self.dependency.unlink()
+        self.dependency.symlink_to(target)
+        result = self.call("--receipt")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+
+    def test_symlinked_manifest_is_refused(self):
+        target = self.directory / "elsewhere-manifest.json"
+        target.write_bytes(self.raw)
+        self.manifest.unlink()
+        self.manifest.symlink_to(target)
+        result = self.call("--receipt")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+
+    def test_swap_after_check_cannot_redirect_open(self):
+        # Deterministic form of the code#24697 race: if anything performs
+        # a name-based check on the victim path, the check itself swaps
+        # the path for a symlink to different bytes. Reading must still
+        # return the checked object's bytes, never the symlink target's.
+        import importlib.util
+        import unittest.mock
+        spec = importlib.util.spec_from_file_location("verify_release_artifacts", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        victim = self.directory / "swap-artifact"
+        victim.write_bytes(b"checked")
+        target = self.directory / "swap-target"
+        target.write_bytes(b"swapped")
+        original_lstat = pathlib.Path.lstat
+        swapped = []
+
+        def swapping_lstat(self_path, *args, **kwargs):
+            result = original_lstat(self_path, *args, **kwargs)
+            if self_path == victim and not swapped:
+                swapped.append(True)
+                victim.unlink()
+                victim.symlink_to(target)
+            return result
+
+        with unittest.mock.patch.object(pathlib.Path, "lstat", swapping_lstat):
+            with module.open_regular(victim) as stream:
+                data = stream.read()
+        self.assertEqual(data, b"checked")
+
     def test_refused_artifact_has_no_receipt(self):
         self.dependency.write_bytes(b"changed")
         result = self.call("--receipt")
