@@ -1018,6 +1018,36 @@ describe("actions HTTP round-trip (fixture consumer)", () => {
     expect(after.actions.filter((a) => a.objectRef === "orch:bulk-ok").length).toBe(1);
   });
 
+  test("POST /api/actions/batch applies saved-view preferences and returns a terminal action", async () => {
+    const res = await post("/api/actions/batch", {
+      actions: [
+        {
+          clientToken: "ct-batch-save-view-1",
+          kind: "preference",
+          verb: "save-view",
+          objectRef: "dash:views",
+          author: drew,
+          payload: { viewName: "Batch saved view", viewFilters: { repo: "developing-today/code" } },
+        },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      results: { ok: boolean; action?: DashAction; error?: string }[];
+      recorded: number;
+      failed: number;
+    };
+    expect(body.recorded).toBe(1);
+    expect(body.failed).toBe(0);
+    expect(body.results[0].ok).toBe(true);
+    expect(body.results[0].action?.state).toBe("applied");
+    expect(body.results[0].action?.appliedByRun).toBe("aggregator-views");
+    const views = (await (await fetch(`http://127.0.0.1:${port}/api/views.json?owner=drew:drew`)).json()) as {
+      views: { name: string }[];
+    };
+    expect(views.views.some((view) => view.name === "Batch saved view")).toBe(true);
+  });
+
   test("POST /api/actions/batch rejects malformed envelopes with 400", async () => {
     expect((await post("/api/actions/batch", {})).status).toBe(400);
     expect((await post("/api/actions/batch", { actions: [] })).status).toBe(400);
