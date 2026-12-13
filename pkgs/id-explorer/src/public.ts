@@ -156,6 +156,9 @@ export default {
         const value = request.headers.get(key);
         if (value) headers.set(key, value);
       }
+      if (url.pathname === "/try/graph/api" && request.method === "POST" && request.headers.has("x-id-viewer")) {
+        headers.set("x-id-viewer", request.headers.get("x-id-viewer")!);
+      }
       if (url.pathname === "/try/haven/api") {
         const view = request.headers.get("x-haven-view");
         if (view && view.length <= 96) headers.set("x-haven-view", view);
@@ -183,7 +186,7 @@ export default {
       // The Everyday asset is also used by the private Explorer. Its full
       // workspace routes have no backing service on public Launchpad.
       const everyday = url.pathname === "/try/";
-      const demos = new Map([
+      const shortcuts = new Map([
         ["/files", "/try/player/?app=file-explorer"],
         ["/obsidian/editor", "/try/player/?app=obsidian"],
         ["/apps/graph", "/try/graph/"],
@@ -192,7 +195,7 @@ export default {
         element(el) {
           const href = el.getAttribute("href");
           if (!href || href.startsWith("#")) return;
-          const target = everyday ? (demos.get(href) ?? href) : href;
+          const target = everyday ? (shortcuts.get(href) ?? href) : href;
           const dest = new URL(target, url);
           if (dest.origin !== url.origin) return;
           if (dest.pathname === "/" && url.pathname !== "/try/store/") {
@@ -215,7 +218,7 @@ export default {
       if (everyday)
         rewrite.on("noscript", {
           element(el) {
-            el.setInnerContent("Enable JavaScript to use these browser demos.");
+            el.setInnerContent("Enable JavaScript to use these apps.");
           },
         });
       const path = url.pathname.slice(5).split("/").filter(Boolean);
@@ -226,7 +229,7 @@ export default {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
                 '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
-                '<a href="/try/player/?app=phpbb">Forum</a>' +
+                '<a href="/try/player/?app=phpbb">Forums</a>' +
                 '<a href="/try/graph/">Connections</a>' +
                 '<a href="/try/player/?app=irc&amp;room=links">Link discussions</a></nav>',
               { html: true },
@@ -261,7 +264,9 @@ export default {
         ["sprites", "header"], ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
         ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
       ]).get(room);
-      if ((discussionHost || room === "store") && !hasOverride(url.searchParams))
+      // Table Workshop has a separate connect-src 'none' policy. Keep its
+      // discussion link in a new tab so it never opens a network composer.
+      if (room !== "tables" && (discussionHost || room === "store") && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
             el.setAttribute("data-graph-room",room);

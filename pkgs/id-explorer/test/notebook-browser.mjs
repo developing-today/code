@@ -68,6 +68,11 @@ try {
   await click("+ Text");
   const notes = "Trip budget\n東京 · <button> Test";
   await a.locator(".nb-cell textarea").last().fill(notes);
+  const unfinished = await open(context,"notebook",errors);
+  assert.equal(await unfinished.locator(".nb-cell textarea").last().inputValue(),notes);
+  await unfinished.getByText(/Recovered draft/).waitFor();
+  assert.equal(await unfinished.locator(".nb-cell output").count(),0);
+  await unfinished.close();
   await click("Save here");
   await message(a,"Progress saved");
   const saved = await records(a);

@@ -47,7 +47,7 @@ absolute path of a downloaded HTML file for offline checks.
 
 ## Mobile demo controls
 
-Select **All apps** to filter by category or find a demo by name or activity. Chat and Forum
+Select **All apps** to filter by category or find an app by name or activity. Chat and Forums
 open the public room first. The local demo below is a separate scratch
 session. A local form submission only calls the bundled WebAssembly guest.
 It never signs in, posts to the room or changes a private workspace.
@@ -76,8 +76,9 @@ ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
 Choose **Topics** for original forum posts and **All posts** for recent activity.
 **View replies** opens a post with its direct children. Follow a reply to open
 a nested conversation. **Post link** opens a shareable room and post URL.
-Drafts stay in memory in the current tab, separated by reply target. Closing
-or reloading the page discards them. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
+Unsent text stays on the device under the author, room and reply target.
+Reopening a draft never posts it. If a response was lost, retry the unchanged
+post to reuse the same request ID. The [Games directory](https://id-launchpad.developing-today.workers.dev/try/store/?category=games)
 also accepts a search term such as `&q=cloud`.
 
 The player uses the app ID by default and the platform examples use their
@@ -172,7 +173,7 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 [Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
 in the browser you use for Launchpad. Android opens the same site for
-signed actions. The public store, graph, Forum, Chat and Realms resolve the
+signed actions. The public store, graph, Forums, Chat and Realms resolve the
 same active publisher. The Access-protected Explorer has its own accounts.
 
 Choose **Linked IDs**, then **Link another ID**. Prove the original ID,
@@ -217,23 +218,37 @@ alias changes. **Updates** flags a change of version or package digest since
 the last save. **Mark reviewed** records the current release without running
 or downloading it. **My releases** includes group listings you can update.
 
-Open Chat or Forum in the public store, enter a room name and choose **Join
-room**. **Copy room link** shares the store listing and room together. Room
-names are public. Returning from a directory launch restores the old search,
-category and scroll position. On supported games and apps, Save and Restore
-use local browser storage. Those checkpoints are shared by users of the
-browser profile and are never uploaded to the library or the public graph.
-Use **Forget save** to remove a local checkpoint. Apps that support portable files
-show **Save & move** instead. Both types appear in **Saved in this browser**
-in the directory. The directory also recognizes Midway slot keys without
-reading the contents of the saves.
+Open [Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=chat)
+or [Forums](https://id-launchpad.developing-today.workers.dev/try/player/?app=forums).
+Read without signing in. Choose **Change room** to open another public room.
+A private group has a separate membership and composer. **On this device**
+opens the local workspace. Local entries are never posted automatically.
+
+### Where your work goes
+
+- The player reopens your latest device session by app and Launchpad ID.
+  Guests use this browser profile’s shared guest session.
+  **Library → On this device** finds local work by storage key. Clearing site
+  data or leaving a private browsing session can remove it.
+- An ordinary edit saves immediately. Timed games checkpoint periodically
+  and on page hide. Real-time games reopen paused. Timers check overdue
+  alarms on return. A live peer game stays separate from the solo save.
+  Named deals and explicit destinations have separate automatic slots.
+- **Session files & recovery** downloads or reopens an unencrypted session.
+  Finish any drafts first. A version mismatch or invalid snapshot protects
+  the old copy. Download the original before starting over. If another tab
+  changed the save, download your open work before reloading.
+- **Start over** removes automatic recovery, device history and local editor
+  drafts for this app after confirmation. Separate checkpoints, public posts,
+  private account backups and Midway slots stay intact.
 
 ### Returning to an app or game
 
-Open **Autosave** in the player and choose **Continue** to reopen your last
-position. A new launch or a link to a deal still starts fresh. Once you
-make a change, **Earlier session** can recover the previous session.
-**Clear on device** removes both autosaves without touching manual slots.
+Your last session opens automatically. Open **History & backup** and choose
+**Open checkpoint** to return to your last committed changes. **Earlier
+session** can recover the previous session. **Clear on device** removes
+automatic recovery and history without touching manual slots or separate
+drafts. Fixed deals and explicit destinations have device recovery only.
 Timed games resume paused. Save drafts in the app first. The player records
 committed changes, including applied notebook cells, local seats and deals.
 Host alarms, live peer sessions, public discussions and empty snapshots are
@@ -249,7 +264,7 @@ Turning off backup stops uploads. **Delete backups** removes the three
 retained versions and turns backup off. Opening a manual save also turns
 off automatic upload so another browser user’s data stays on the device.
 
-Autosaves use IndexedDB. Guest, signed-in and unverified sessions have
+Device sessions use browser storage with IndexedDB for large bodies. History uses IndexedDB. Guest, signed-in and unverified sessions have
 separate keys. Local data is accessible to anyone with browser storage
 access. Private backups use a per-account Durable Object and the native
 graph pack format. Reads verify the app, owner and version, follow the
@@ -269,12 +284,13 @@ checkboxes. The preview skips duplicate titles and keeps existing tasks
 unchanged. Imports commit together after validation. Export the filtered
 list to share task titles and completion marks without IDs or author names.
 
-In [Obsidian Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=obsidian),
+In [Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=vault),
 save a note containing `[[Trip]]` and tap **Trip** to start a linked note.
 Save the new note to follow its backlink. The Markdown download holds
-one note. Use **Save & move** for the saved notes and links in the
-whole vault. Finish editing before exporting or leaving the player.
-Drafts stay in the open tab.
+one note. Use **Manual checkpoint & app files** for the saved notes and links in the
+whole vault. Vault also opens Markdown and text files as drafts. Save a
+draft to include it in a backup. Checklist and Vault keep unfinished edits
+on this device separately from the saved contents.
 
 ### Playing on a shared screen
 
@@ -353,13 +369,13 @@ starts with one gap. Stitch, then walk east three times. Use **Next sky**
 to explore both lanes. The forecast shows when lightning will hit.
 Collect every sunstone and stay within par for three stars in each of
 twelve skies. **Undo** rewinds a move and **Retry** resets the current
-sky. Use **Save & move** to keep the campaign between sessions.
+sky. The campaign reopens at your last move.
 
 [Basalt Borough](https://id-launchpad.developing-today.workers.dev/try/player/?app=basalt-borough)
 starts with two stair projects. Queue each flight, use **Step** to build it,
 then tap the gold gate. Later districts require mining and lighting beacons.
 Each district awards one star plus a second if completed at or below par.
-Retry resets only this district. Use **Save & move** before leaving to
+Retry resets only this district. Use **Manual checkpoint & app files** to
 keep a copy locally or transfer it as a file.
 
 [Midway](https://id-launchpad.developing-today.workers.dev/try/player/?app=midway)
@@ -378,7 +394,7 @@ and other actions still take one press per order.
 
 On public card, dice and casino games, **Insert starting deal** adds
 a replay link to your discussion draft. Only **Post publicly** publishes
-it. A standalone deal URL on its own line in Chat or Forum also shows a
+it. A standalone deal URL on its own line in Chat or Forums also shows a
 play link. The URL identifies the game and initial seed. Moves, private
 copies and peer settings stay out of it. Each player gets a separate
 local game. A shared seed makes draws reproducible and predictable.
@@ -440,7 +456,7 @@ removes public scores and follow relationships across games while
 leaving local saves intact. The offline edition keeps scores locally.
 
 Use the discussion below a game for public conversation, or open Chat
-and Forum for room messages and threaded replies. Sending a challenge
+and Forums for room messages and threaded replies. Sending a challenge
 does not start a shared live game.
 
 The release build reads every packaged ID app manifest. It fails if a
@@ -590,7 +606,7 @@ node test/everyday-hosts.mjs
 node test/everyday-boundaries.mjs
 ```
 
-Calculator inputs start in memory. **Save here** keeps one copy per app
+Calculator inputs and pinned comparisons reopen in this browser. **Save here** keeps one copy per app
 in this browser profile. **Forget saved** removes the saved version, leaving
 the open form alone. **Download file** saves editable inputs as plain JSON.
 Use **Open file** on another device to calculate again. Opening valid inputs
@@ -599,7 +615,7 @@ Clearing browser storage can remove saved inputs. Keep a downloaded copy
 for anything important. The tools never upload your inputs or backups.
 
 In [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/),
-open **Checklist**, add a task and choose **Save & move**. Save one copy here,
+open **Checklist**, add a task and choose **Manual checkpoint & app files**. Save one copy here,
 download a file, or send a file through the device share sheet where supported.
 Choose **All apps → Saved in this browser** to find local app and calculator
 copies. The directory checks storage keys only. The **Library** tab holds

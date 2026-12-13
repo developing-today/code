@@ -127,7 +127,7 @@ async function exercise(browser, server, mf) {
   const guest = await phone.textContent("#records");
   assert.equal((await records(phone)).items, 1);
   await open(phone, null);
-  assert.equal((await records(phone)).items, 0);
+  assert.equal(await phone.textContent("#records"), guest);
   await restore(phone, "#auto-resume", guest);
   assert.match(await phone.textContent("#surface"), /GuestOnly/);
   await phone.click("#task-transfer > summary");
@@ -147,7 +147,7 @@ async function exercise(browser, server, mf) {
   await status(phone, /Saved on device\s*$/i);
   const move = await phone.textContent("#records");
   await open(phone, null);
-  assert.equal((await records(phone)).turns, 0);
+  assert.equal(await phone.textContent("#records"), move);
   await restore(phone, "#auto-resume", move);
   assert.deepEqual(requests, [], "Guest play must stay local");
 
@@ -207,6 +207,10 @@ async function exercise(browser, server, mf) {
   assert.equal(await phone.isChecked("#auto-cloud"),false);
   assert.equal(copies.length,0);
   await signIn(phone, "bob");
+  await phone.evaluate(()=>window.dispatchEvent(new Event("focus")));
+  await phone.waitForSelector('body[data-state="locked"]');
+  assert.equal(await phone.isVisible("#surface"),false);
+  await phone.getByRole("button",{name:"Reopen app"}).waitFor();
   await open(phone, null);
   await freshAccount(phone);
   await phone.context().clearCookies();
@@ -215,6 +219,7 @@ async function exercise(browser, server, mf) {
   assert.match(await phone.textContent("#surface"), /GuestOnly/);
   // A delayed editor must not overwrite the first tab's committed copy.
   const delayed = await phone.context().newPage();
+  delayed.on("dialog", dialog => dialog.accept());
   await open(delayed);
   await restore(delayed, "#auto-resume", batch);
   await command(phone, "add three Call library");
@@ -229,12 +234,13 @@ async function exercise(browser, server, mf) {
   await open(phone, null);
   await status(phone, /On this device/);
   assert.equal(await phone.isDisabled("#auto-resume"),true);
+  assert.equal((await records(phone)).items,0);
   assert.deepEqual(errors, []);
 }
 
-for (const engine of [chromium, firefox, webkit]) {
+for (const engine of process.env.ID_TEST_BROWSER==="chromium" ? [chromium] : [chromium, firefox, webkit]) {
   const server = createServer();
-  const browser = await engine.launch();
+  const browser = await engine.launch(engine===chromium && process.env.CHROME_BIN ? {executablePath:process.env.CHROME_BIN} : {});
   const mf = await worker();
   try {
     server.listen(0, "127.0.0.1");

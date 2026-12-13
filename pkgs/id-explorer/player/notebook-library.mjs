@@ -146,6 +146,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
       e?.name==="QuotaExceededError" ? "Storage full. Your open work is unchanged. Export a file." :
       "Device storage unavailable. Work here and export a file instead.";
   }
+  let catalogError;
   function reset(name="") {
     generation++;
     clearTimeout(timer);
@@ -154,7 +155,8 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
     title.value=name;
     search.value="";
     list.open=false;
-    message.textContent="Name your notebook to keep versions on this device.";
+    if (catalogError) fail(catalogError);
+    else message.textContent="Name your notebook to keep versions on this device.";
     status();
   }
   async function persist(automatic=false,fork=false) {
@@ -264,10 +266,16 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
     try {
       const items=await catalog();
       if (token!==request) return;
+      catalogError=null;
       rows=items;
       summary.textContent="Notebooks · "+rows.length;
       if (list.open) render();
-    } catch(e) { if (token===request) fail(e); }
+    } catch(e) {
+      if (token===request) {
+        catalogError=e;
+        fail(e);
+      }
+    }
   }
   search.oninput=render;
   list.ontoggle=()=>{ if (list.open) refresh(); };

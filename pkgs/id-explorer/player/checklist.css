@@ -112,7 +112,7 @@ main:has(.task-shell) { max-width: 46rem; }
 .task-row [aria-checked=true] ~ .task-name span { color: #9aaec5; text-decoration: line-through; }
 .task-row [data-op=edit] { background: transparent; color: var(--accent); }
 .task-row .task-edit, .task-tools, .task-source { grid-column: 1/-1; }
-.task-tools { display: flex; gap: .5rem; }
+.task-tools { display: flex; flex-wrap: wrap; gap: .5rem; }
 .task-tools button { min-width: 44px; }
 .task-tools [data-op=delete] { margin-left: auto; }
 .task-empty { padding: .75rem; text-align: center; }

@@ -47,6 +47,9 @@ export async function checkFiles(browser,open,errors) {
     assert.ok(await fits(c));
     if (process.env.STORE_SCREENSHOTS)
       await c.screenshot({path:process.env.STORE_SCREENSHOTS+"/"+browser.browserType().name()+"-versions.png",fullPage:true});
+    // Reopening an automatic draft should never let history silently replace it.
+    await c.getByText(/Recovered draft/).waitFor();
+    c.once("dialog",dialog=>dialog.accept());
     await historical.click();
     await state(c,"Earlier version");
     assert.equal(await base(c).inputValue(),"base = 23");
