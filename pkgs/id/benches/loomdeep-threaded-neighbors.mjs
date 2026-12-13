@@ -69,6 +69,7 @@ async function runBoundary(days) {
     assert.equal(replay.writes, recoveryWrites);
 
     const orders = 16;
+    const parallel = [];
     for (let i = 1; i <= orders; i++) {
       const id = i === orders ? owners : i;
       const order = { command: "go " + (i + 50) + " 100", version: versions[id - 1] };
@@ -81,6 +82,19 @@ async function runBoundary(days) {
       const stale = await together({ op: "play", seat: id, order });
       assert.equal(stale.status, 409);
       assert.equal(stale.writes, recoveryWrites + i);
+      parallel.push({ seat: id, order: { command: "go " + (i + 60) + " 101", version: accepted.frame.version } });
+    }
+    // Queue both copies of every command before awaiting any reply. Replies
+    // may interleave, but each hall must consume its version exactly once.
+    const replies = await Promise.all(parallel.map(async request => {
+      const activeOrder = { op: "play", ...request };
+      return Promise.all([together(activeOrder), together(activeOrder)]);
+    }));
+    for (const [i, pair] of replies.entries()) {
+      assert.deepEqual(pair.map(item => item.status).sort(), [200, 409]);
+      const ok = pair.find(item => item.status === 200);
+      assert.equal(ok.frame.me, parallel[i].seat);
+      assert.equal(ok.frame.version, parallel[i].order.version + ok.frame.capacity);
     }
     const snapshots = await Promise.all(rooms.map(room => room.call({ op: "snapshot" })));
     for (let i = 0; i < quiet.length; i++) {
@@ -88,10 +102,11 @@ async function runBoundary(days) {
       assert.equal(snapshots[i + 1].digest, quietBaseline[i].digest);
     }
     const activeWrites = first.writes - baseline[0].writes + snapshots[0].writes;
-    assert.equal(activeWrites, 1 + recoveryWrites + orders);
-    assert.equal(idleReads, 150);
+    assert.equal(activeWrites, 1 + recoveryWrites + 2 * orders);
+    assert.equal(idleReads, 150 + quiet.length * 2 * orders);
     console.log("THREADED_REALM_ISOLATION_OK", JSON.stringify({
-      threads: rooms.length, ownersPerWorld: owners, acceptedOrders: orders,
+      threads: rooms.length, ownersPerWorld: owners, acceptedOrders: 2 * orders,
+      concurrentRequests: 2 * orders, duplicateOrdersRefused: orders,
       days, quietReads: idleReads, quietWritesAfterSetup: 0, activeWritesAfterSetup: activeWrites,
       activeWorkerReplaced: true, lastSeatAccepted: owners,
     }));
