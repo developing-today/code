@@ -176,6 +176,40 @@ pub enum GtfsParseError {
     },
 }
 
+/// Minimal stop identity and display name from a local GTFS stop directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GtfsStop {
+    /// Identifier used in stop times and saved favorites.
+    pub id: String,
+    /// Original spelling from the feed.
+    pub name: String,
+}
+
+/// Parse the separately bounded `stops.txt` directory without loading a schedule.
+pub fn parse_gtfs_stops(data: &[u8], limits: GtfsFeedLimits) -> Result<Vec<GtfsStop>, GtfsParseError> {
+    const TABLE: &str = "stops.txt";
+    if data.len() > limits.max_total_bytes {
+        return Err(GtfsParseError::TooManyBytes { max_bytes: limits.max_total_bytes });
+    }
+    let rows = parse_csv_table(data, TABLE, limits.max_rows_per_table)?;
+    let header = header_columns(&rows, TABLE, &["stop_id", "stop_name"])?;
+    let mut seen = std::collections::BTreeSet::new();
+    rows.iter().enumerate().skip(1).map(|(idx, row)| {
+        let pos = idx + 1;
+        check_row_width(row, header.width, TABLE, pos)?;
+        let id = required_field(row, header.indices["stop_id"], TABLE, pos, "stop_id")?;
+        let name = required_field(row, header.indices["stop_name"], TABLE, pos, "stop_name")?;
+        if id.trim().is_empty() || id.chars().any(char::is_control) {
+            return Err(invalid_field(TABLE, pos, "stop_id", id));
+        }
+        if name.trim().is_empty() || name.chars().any(char::is_control) {
+            return Err(invalid_field(TABLE, pos, "stop_name", name));
+        }
+        ensure_unique(&mut seen, TABLE, "stop_id", id)?;
+        Ok(GtfsStop { id: id.to_owned(), name: name.to_owned() })
+    }).collect()
+}
+
 /// Parse the bounded GTFS core tables into a schedule-query model.
 ///
 /// Inputs are already-resident byte slices; the combined byte bound is checked
