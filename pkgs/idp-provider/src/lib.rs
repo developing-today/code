@@ -81,6 +81,7 @@ pub mod factors;
 pub mod flow;
 pub mod heap_queue;
 pub mod identities;
+pub mod ijson_lint;
 pub mod jwks_verify;
 pub mod jws_b64;
 pub mod merge;
