@@ -1,13 +1,14 @@
 //! Read-only board for a trusted local four-table GTFS subset. No live data.
 //! cargo run -p id-core --example gtfs_stop_board -- [--html] DIR IANA_TZ YYYY-MM-DD STOP_ID
 //! Or pass [--html] --favorite FILE DIR YYYY-MM-DD to reopen a saved stop.
+//! Insert --output FILE after --html (if present) to write a new board without replacing a file.
 //! The JSON file is {"format":"id.gtfs-stop-favorite.v1","stop_id":"S1","agency_timezone":"America/Chicago"}.
 
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs::File;
-use std::io::{self, Read};
-use std::path::PathBuf;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use chrono_tz::Tz;
@@ -127,13 +128,36 @@ fn html_board(
     Ok(out)
 }
 
+fn emit_board(board: &str, destination: Option<&Path>) -> io::Result<()> {
+    let Some(path) = destination else {
+        return writeln!(io::stdout().lock(), "{board}");
+    };
+    if path.file_name().is_none() {
+        return Err(invalid("output must name a new board file"));
+    }
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    writeln!(staged, "{board}")?;
+    staged.as_file().sync_all()?;
+    // A complete file is published in the same directory without replacing
+    // a prior board, symlink, or concurrent writer. No directory durability claim.
+    staged.persist_noclobber(path).map_err(|err| err.error)?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let html = args.peek().is_some_and(|arg| arg.as_os_str() == "--html");
     if html {
         args.next();
     }
-    const USAGE: &str = "usage: gtfs_stop_board [--html] DIR IANA_TZ YYYY-MM-DD STOP_ID, or [--html] --favorite FILE DIR YYYY-MM-DD";
+    const USAGE: &str = "usage: gtfs_stop_board [--html] [--output NEW_FILE] DIR IANA_TZ YYYY-MM-DD STOP_ID, or [--html] [--output NEW_FILE] --favorite FILE DIR YYYY-MM-DD";
+    let output = if args.peek().is_some_and(|arg| arg.as_os_str() == "--output") {
+        args.next();
+        Some(PathBuf::from(args.next().ok_or_else(|| invalid(USAGE))?))
+    } else {
+        None
+    };
     let (directory, zone, day, stop) = if args.peek().is_some_and(|arg| arg.as_os_str() == "--favorite") {
         args.next();
         let [favorite, directory, day]: [std::ffi::OsString; 3] = args.take(4).collect::<Vec<_>>()
@@ -169,7 +193,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let within = matches!((start, end), (Some(a), Some(b)) if (a..=b).contains(&day));
     let rows = if within { schedule.next_departures(&stop, day, 3)? } else { Vec::new() };
     if html {
-        println!("{}", html_board(&stop, day, zone, start.zip(end), within, &rows)?);
+        emit_board(&html_board(&stop, day, zone, start.zip(end), within, &rows)?, output.as_deref())?;
         return Ok(());
     }
     let departures: Vec<_> = rows.into_iter().map(|row| json!({
@@ -179,7 +203,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "scheduled_time": row.scheduled_time,
         "departure_utc": row.departure_utc.to_rfc3339(),
     })).collect();
-    println!("{}", json!({
+    let board = json!({
         "kind": "scheduled",
         "feed_coverage": if within { "within_feed_dates" } else { "outside_or_unknown" },
         "feed_date_start": start.map(|date| date.to_string()),
@@ -188,13 +212,24 @@ fn main() -> Result<(), Box<dyn Error>> {
         "agency_timezone": zone.to_string(),
         "stop_id": stop,
         "departures": departures,
-    }));
+    });
+    emit_board(&board.to_string(), output.as_deref())?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_publication_never_replaces_existing_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("board.html");
+        emit_board("first complete board", Some(&path)).unwrap();
+        assert_eq!(emit_board("different board", Some(&path)).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "first complete board\n");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 
     #[test]
     fn favorite_accepts_only_a_bounded_stop_and_explicit_zone() {

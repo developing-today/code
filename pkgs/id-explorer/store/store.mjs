@@ -574,6 +574,7 @@ function browse(prefer = app.snapshot()) {
   }));
   revealCovers();
   for (const b of document.querySelectorAll("[data-tab]")) b.setAttribute("aria-pressed",String(tab === b.dataset.tab));
+  $("#step-listing").hidden = visible.length < 2;
   $("#prev").disabled = $("#next").disabled = visible.length < 2;
   show();
   const cards = $("#cards"), current = cards.querySelector("[aria-current=true]");
@@ -651,7 +652,7 @@ function launchGuide(x) {
     ? " · computer opponent available" : "")]);
   if (board) rows.push(["First move",boardHints[x.id]]);
   if (builtIn && x.id==="obsidian") rows.push(["Notes","Follow [[links]], search text or export a note as Markdown."]);
-  if (builtIn && x.id==="notebook") rows.push(["Cells","Edit text and calculations, run them locally and move .ipynb files between devices."]);
+  if (builtIn && x.id==="notebook") rows.push(["Cells","Try price = 12 in one cell and price * 3 in another. Run all gives 36."]);
   if (builtIn && x.id==="checklist") rows.push(["Tasks","Switch lists, edit, reorder and track what’s left."]);
   if (builtIn && x.id==="cloud-cobbler") rows.push(["Campaign","12 skies · 36 stars · undo and retry"]);
   if (pad?.keys.length) rows.push(["Controls","Touch buttons or keyboard"]);

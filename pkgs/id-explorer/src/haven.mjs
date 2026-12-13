@@ -26,7 +26,10 @@ export function validOrder(o) {
   if (!o || typeof o.op!=="string" || !Object.hasOwn(specs,o.op) ||
       !Number.isSafeInteger(o.version) || o.version<0) return false;
   const spec = specs[o.op];
-  return Object.keys(o).length===Object.keys(spec).length+2 &&
+  const independent=Object.hasOwn(o,"seatRevision");
+  if (independent && (o.op!=="gather" || typeof o.seatRevision!=="string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(o.seatRevision))) return false;
+  return Object.keys(o).length===Object.keys(spec).length+(independent?3:2) &&
     Object.entries(spec).every(([k,check])=>check(o[k]));
 }
 
@@ -71,11 +74,20 @@ const needed = s => 2+Math.min(4,Math.floor(s.lit/3));
 
 function vacate(s,member) {
   s.members=s.members.filter(p=>p!==member);
-  for (const p of s.members) if (p.book) p.book=p.book.filter(entry=>entry.id!==member.id);
+  for (const p of s.members) if (p.book?.some(entry=>entry.id===member.id)) {
+    p.book=p.book.filter(entry=>entry.id!==member.id);
+    delete p.seatRevision;
+  }
 }
 function apply(s,owner,o,now) {
-  requireAction(o.version===s.version,"The dock changed. Check the latest offers and try again.");
   let me=s.members.find(p=>p.owner===owner);
+  // Only gathering relies solely on the owner's energy, escrow and stock.
+  // A revision identifies a specific membership, never an account to act as.
+  if (o.op==="gather" && Object.hasOwn(o,"seatRevision")) {
+    requireAction(me,"Join this dock first.",403);
+    requireAction(o.seatRevision===me.seatRevision && o.version>=me.seatChangedAt && o.version<=s.version,
+      "Your cabin changed. Check your supplies and try again.");
+  } else requireAction(o.version===s.version,"The dock changed. Check the latest offers and try again.");
   const tell = text=>{
     s.events.unshift({at:now,text:callSign(me.id)+" "+text});
     s.events.length=Math.min(16,s.events.length);
@@ -235,6 +247,16 @@ export function dockFrame(storage,owner,order,now,validator=null) {
           requireAction(owner && validOrder(order),"Invalid action.",400);
           apply(s,owner,order,now);
           s.version++;
+          // Rotate the acting seat and any other seat changed by this order.
+          // Missing revisions include pre-upgrade residents and guestbooks
+          // pruned by vacate(). Reads never rewrite a legacy save.
+          for (const p of s.members) {
+            if (!p.seatRevision || p.owner===owner ||
+                (p.id===order.to && ["gift","trade","stamp"].includes(order.op))) {
+              p.seatRevision=crypto.randomUUID();
+              p.seatChangedAt=s.version;
+            }
+          }
           sql.exec("INSERT OR REPLACE INTO haven VALUES (1,?)",JSON.stringify(s));
         }
         return s;
@@ -258,7 +280,8 @@ export function dockFrame(storage,owner,order,now,validator=null) {
     const copy={...member};
     recharge(copy,now);
     const {id,pet,decor,stock,stars,energy,offer}=copy;
-    me={id,pet,decor,stock,stars,energy,offer,refill:energy<reserve ? Math.ceil((copy.at+interval-now)/1000) : 0};
+    me={id,pet,decor,stock,stars,energy,offer,seatRevision:member.seatRevision,
+      refill:energy<reserve ? Math.ceil((copy.at+interval-now)/1000) : 0};
   }
   const seat=me ? [me.id,me.energy,me.refill].join("-") : owner ? "visitor" : "guest";
   const etag='W/"haven-'+nonce+'-'+seat+'"';
