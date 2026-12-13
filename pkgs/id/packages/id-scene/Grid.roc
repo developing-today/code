@@ -43,6 +43,26 @@ Grid := {}.{
         }
     }
 
+    ## Distinct non-self neighbors in North, East, South, West order.
+    ## On wrapped narrow boards, the first direction to a cell wins.
+    neighbors : Board, Cell, Edges -> Try(List(Cell), [Outside])
+    neighbors = |board, center, edges| {
+        if !contains(board, center) {
+            Err(Outside)
+        } else {
+            directions = [Direction.North, Direction.East, Direction.South, Direction.West]
+            Ok(List.fold(directions, [], |found, direction| match step(board, center, direction, edges) {
+                Err(_) => found
+                Ok(next) =>
+                    if same_cell(next, center) or List.any(found, |prior| same_cell(prior, next)) {
+                        found
+                    } else {
+                        List.append(found, next)
+                    }
+            }))
+        }
+    }
+
     step : Board, Cell, Direction, Edges -> Try(Cell, [Outside, Boundary])
     step = |board, cell, direction, edges| {
         if !contains(board, cell) {
@@ -73,3 +93,6 @@ Grid := {}.{
         }
     }
 }
+
+same_cell : Grid.Cell, Grid.Cell -> Bool
+same_cell = |left, right| left.x == right.x and left.y == right.y
