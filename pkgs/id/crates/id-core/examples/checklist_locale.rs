@@ -1,4 +1,5 @@
 //! Read-only preview of the packaged Checklist localization catalog.
+//! Pass LOCALE --coverage-json to inspect IDs and fallback without text.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -47,7 +48,16 @@ fn html_escape(input: &str) -> String {
 }
 
 fn preview(locale: &str, use_demo: bool, html: bool) -> Result<String, Box<dyn Error>> {
+    render(locale, use_demo, html, false)
+}
+
+fn render(locale: &str, use_demo: bool, html: bool, coverage: bool) -> Result<String, Box<dyn Error>> {
     let meta: Catalogue = serde_json::from_str(META)?;
+    let translatable_ids = meta.translatable_ids.clone();
+    let protected_ids = meta.protected_ids.clone();
+    let app_id = meta.app_id.clone();
+    let release = meta.app_release.clone();
+    let base_locale = meta.base_locale.clone();
     let catalog = MessageCatalog::new(
         meta.app_id,
         meta.app_release.clone(),
@@ -83,13 +93,28 @@ fn preview(locale: &str, use_demo: bool, html: bool) -> Result<String, Box<dyn E
             "<p>Read-only example. This page cannot open or change your checklist.</p><dl>\n",
         ));
     }
-    for id in [
+    let mut rows = Vec::new();
+    let ids: Vec<&str> = if coverage {
+        translatable_ids.union(&protected_ids).map(String::as_str).collect()
+    } else {
+        vec![
         "checklist-title",
         "checklist-item-count",
         "checklist-empty-state",
         "checklist-command-hint",
-    ] {
+        ]
+    };
+    for id in ids {
         let message = catalog.resolve(locale, overlay.as_ref(), id, &args)?;
+        if coverage {
+            rows.push(serde_json::json!({
+                "id": id,
+                "protected": protected_ids.contains(id),
+                "resolved_locale": message.resolved_locale,
+                "status": message.status,
+            }));
+            continue;
+        }
         let (language, source) = match message.provenance {
             MessageProvenance::Packaged { app_id, app_release, locale, .. } => {
                 let source = format!("packaged {app_id} {app_release}, {locale}");
@@ -113,6 +138,18 @@ fn preview(locale: &str, use_demo: bool, html: bool) -> Result<String, Box<dyn E
     if html {
         output.push_str("</dl></main></body></html>\n");
     }
+    if coverage {
+        let report = serde_json::json!({
+            "format": "id.checklist-locale-coverage.v1",
+            "app_id": app_id,
+            "app_release": release,
+            "requested_locale": locale,
+            "base_locale": base_locale,
+            "demo_overlay_selected": use_demo,
+            "messages": rows,
+        });
+        return Ok(serde_json::to_string_pretty(&report)? + "\n");
+    }
     Ok(output)
 }
 
@@ -121,20 +158,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     let locale = args.next().unwrap_or_else(|| "en-US".to_owned());
     let mut use_demo = false;
     let mut html = false;
+    let mut coverage = false;
     for flag in args {
         match flag.as_str() {
             "--demo-overlay" if !use_demo => use_demo = true,
-            "--html" if !html => html = true,
-            _ => return Err("Usage: checklist_locale [LOCALE] [--demo-overlay] [--html]".into()),
+            "--html" if !html && !coverage => html = true,
+            "--coverage-json" if !coverage && !html => coverage = true,
+            _ => return Err("Usage: checklist_locale [LOCALE] [--demo-overlay] [--html|--coverage-json]".into()),
         }
     }
-    print!("{}", preview(&locale, use_demo, html)?);
+    let output = if coverage {
+        render(&locale, use_demo, false, true)?
+    } else {
+        preview(&locale, use_demo, html)?
+    };
+    print!("{output}");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{html_escape, preview};
+    use super::{html_escape, preview, render};
 
     #[test]
     fn demo_locale_requires_selection_and_preserves_packaged_fallbacks() -> Result<(), Box<dyn std::error::Error>> {
@@ -153,6 +197,27 @@ mod tests {
         let unsupported = preview("fr-CA", true, false)?;
         assert!(unsupported.contains("UnsupportedLocaleFallback"));
         assert!(!unsupported.contains("عنصران"));
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_lists_translated_missing_and_protected_ids_without_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let raw = render("ar", true, false, true)?;
+        let report: serde_json::Value = serde_json::from_str(&raw)?;
+        let rows = report["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        let find = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(find("checklist-title")["status"], "community_overlay");
+        assert_eq!(find("checklist-item-count")["resolved_locale"], "ar");
+        assert_eq!(find("checklist-empty-state")["status"], "missing_message_fallback");
+        assert_eq!(find("checklist-command-hint")["protected"], true);
+        assert_eq!(find("checklist-command-hint")["resolved_locale"], "en-US");
+        assert!(rows.iter().all(|row| row.get("text").is_none()));
+        assert!(!raw.contains("Example list") && !raw.contains("Commands:"));
+        let unselected: serde_json::Value = serde_json::from_str(&render("ar", false, false, true)?)?;
+        assert!(unselected["messages"].as_array().unwrap().iter()
+            .all(|row| row["resolved_locale"] == "en-US"));
         Ok(())
     }
 

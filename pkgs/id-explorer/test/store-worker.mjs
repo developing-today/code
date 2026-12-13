@@ -51,6 +51,19 @@ try {
   assert.equal(await (await call({op:"download",id:result.id})).text(),"abc");
   const row = (await (await call()).json()).listings.find(item=>item.id === result.id);
   assert.deepEqual([row.namespace,row.users,row.active,row.downloads,row.shardPeak],[id,1,1,1,1]);
+  // Stale commands from a superseded tab must preserve the current lease.
+  const started = Date.now();
+  const visit = async (offset, revision, op = "ping") => (await call({
+    op, owner:id, id:result.id, shard:1, lease:{session:"tab-test-"+offset, started:started+offset, revision},
+  })).json();
+  assert.equal((await visit(0,1)).applied,true);
+  assert.equal((await visit(1,1)).applied,true);
+  assert.equal((await visit(0,2,"leave")).applied,false);
+  assert.equal((await visit(1,2)).applied,true);
+  assert.equal((await visit(1,4,"leave")).applied,true);
+  assert.equal((await visit(1,3)).applied,false);
+  const closed = (await (await call()).json()).listings.find(item=>item.id === result.id);
+  assert.deepEqual([closed.users,closed.active,closed.peak],[1,0,1]);
   // Oracle: Worker and R2 accept the exact SHA-256 file, reject a changed
   // payload and preserve the previous release after a failed replacement.
   const bytes = Buffer.alloc(2 * 1048576 + 37, 89);
@@ -72,5 +85,5 @@ try {
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),bytes);
   const updated = (await (await call()).json()).listings.find(item=>item.id === result.id);
   assert.deepEqual([updated.sha256,updated.size,updated.version,updated.downloads],[sha256,bytes.length,"2",2]);
-  console.log("Verified catalog, inline attachments and R2 uploads in workerd");
+  console.log("Verified catalog, ordered leases, inline attachments and R2 uploads in workerd");
 } finally { await mf.dispose(); }

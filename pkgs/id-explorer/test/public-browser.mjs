@@ -126,8 +126,8 @@ async function exercise(page, mf) {
     assert.equal(workshop.status,200);
     const html = await workshop.text();
     assert.match(html,/Table Workshop/);
-    assert.doesNotMatch(html,/community\/(?:panel|dock)|data-graph-room/);
-    assert.match(html,/target=id%3Aapp%2Ftables/);
+    assert.doesNotMatch(html,/community\/(?:panel|dock)|data-graph-room|data-public-activity/);
+    assert.match(html,/data-discuss-app[^>]+target=id%3Aapp%2Ftables/);
     assert.match(html,/connect-src 'none'/);
     // Device-only guest bookmarks stay out of the new account.
     await page.click("#bookmark");
@@ -170,6 +170,33 @@ async function exercise(page, mf) {
     await page.click("#register");
     await signedIn(true);
     const {actor, namespaces, maxPackageBytes} = await catalog();
+    // Separate browser stores. The app can redeem only the code approved
+    // in the existing, authenticated browser and receives its own cookie.
+    const androidContext=await page.context().browser().newContext({
+      ignoreHTTPSErrors:true, userAgent:"Mozilla/5.0 Android IDLaunchpadAndroid/1.0",
+    });
+    try {
+      const app=await androidContext.newPage();
+      await app.goto(home+"?account=1");
+      await app.click("#android-begin");
+      const code=await app.textContent("#android-code");
+      const href=await app.getAttribute("#android-open","href");
+      assert.match(href,/^\/try\/store\/\?android=[0-9a-f]{64}$/);
+      assert.equal(await app.locator("#google").count(),0);
+      const tab=await page.context().newPage();
+      await tab.goto(new URL(href,origin).href);
+      await tab.fill("#android-pin",code);
+      await tab.click("#android-approve");
+      await tab.getByText("Android connected").waitFor();
+      await tab.close();
+      await app.click("#android-finish");
+      await app.waitForFunction(async id=>(await (await fetch("/try/store/api")).json()).actor.id===id,actor.id);
+      const appCookie=(await androidContext.cookies(origin)).find(c=>c.name==="__Host-launchpad");
+      const browserCookie=(await page.context().cookies(origin)).find(c=>c.name==="__Host-launchpad");
+      assert.ok(appCookie.httpOnly && appCookie.secure && appCookie.value!==browserCookie.value);
+      console.log("Verified Android sign-in with browser approval and independent app session");
+    } finally { await androidContext.close(); }
+
     assert.match(actor.id, /^u-[a-f0-9]{64}$/);
     assert.equal(actor.admin, false);
     assert.deepEqual(namespaces, [actor.id]);

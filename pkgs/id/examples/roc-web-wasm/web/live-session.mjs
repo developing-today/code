@@ -39,8 +39,106 @@ export class Stepper {
   }
 }
 
+// Record only accepted guest calls, after the host has sampled the controls.
+// No socket messages, account data or executable code enter the replay.
+// A digest catches damaged files. Anyone can generate a new digest. It
+// neither authenticates the pilots nor proves the clock, votes or ordering.
+export const replayBytes = 512 * 1024;
+const replayLimit = 4096, stride = 64, maxCheck = 2048;
+const hashPattern = /^[0-9a-f]{64}$/;
+const utf8 = new TextEncoder();
+export async function replayDigest(data) {
+  const bytes = typeof data === "string" ? utf8.encode(data) : data;
+  const hash = await crypto.subtle.digest("SHA-256",bytes);
+  return Array.from(new Uint8Array(hash),v=>v.toString(16).padStart(2,"0")).join("");
+}
+const checkpoint = (index,command) => index % stride === 0 || command === "restart";
+const validSnapshot = s => typeof s === "string" && s.length > 0 && s.length <= maxCheck;
+
+class Recording {
+  constructor(app,build,hz) {
+    if (typeof build !== "string" || !hashPattern.test(build)) throw new Error("Missing replay build");
+    this.data = {format:"id.live.v1",build,hz,actions:[],checks:[]};
+    this.size = 0;
+    this.check(app);
+  }
+  get full() { return !this.data; }
+  check(app) {
+    // Losing a recording must never stop a run.
+    try {
+      const value = app.snapshot();
+      if (!validSnapshot(value)) { this.data = null; return; }
+      this.size += utf8.encode(JSON.stringify(value)).length + 1;
+      if (this.size > replayBytes / 2) { this.data = null; return; }
+      this.data.checks.push(value);
+    } catch { this.data = null; }
+  }
+  push(app,command) {
+    if (this.full) return;
+    const {actions} = this.data;
+    if (actions.length >= replayLimit) { this.data = null; return; }
+    actions.push(command);
+    if (checkpoint(actions.length,command)) this.check(app);
+  }
+  async export(app) {
+    if (!this.data?.actions.length) throw new Error("No complete recording");
+    const end = app.snapshot();
+    if (!validSnapshot(end)) throw new Error("Missing final checkpoint");
+    // Freeze the exact cut before yielding to another simulation tick.
+    const content = JSON.stringify({...this.data,end});
+    const sha256 = await replayDigest(content);
+    const text = '{"sha256":"' + sha256 + '","run":' + content + '}';
+    if (utf8.encode(text).length > replayBytes) throw new Error("Replay too large");
+    return text;
+  }
+}
+
+// The caller supplies the pinned guest factory and its actual Wasm digest.
+// Never restore the file's snapshots. Compare them against a new simulation.
+export async function verifyLiveReplay(text,build,createGuest,hz=25) {
+  const invalid = () => { throw new Error("Invalid or incomplete replay"); };
+  if (typeof text !== "string" || text.length > replayBytes || utf8.encode(text).length > replayBytes) invalid();
+  let file;
+  try { file = JSON.parse(text); } catch { invalid(); }
+  const run = file?.run;
+  if (run?.format !== "id.live.v1" || typeof file.sha256 !== "string" || !hashPattern.test(file.sha256) ||
+      typeof run.build !== "string" || !hashPattern.test(run.build) || !uint(run.hz,1000) || !run.hz ||
+      !Array.isArray(run.actions) || !run.actions.length || run.actions.length > replayLimit ||
+      !Array.isArray(run.checks) || run.checks.length > 2*run.actions.length+1 ||
+      !run.checks.every(validSnapshot) || !validSnapshot(run.end)) invalid();
+  if (run.build !== build || run.hz !== hz) throw new Error("This replay needs its original game build and clock");
+  let count = 1;
+  for (const [i,command] of run.actions.entries()) {
+    if (typeof command !== "string" || !/^(?:restart|frame (?:[0-9]|[12][0-9]|3[0-2]) (?:[0-9]|[12][0-9]|3[0-2]) [1-5])$/.test(command) ||
+        command.startsWith("frame 32 32 ")) invalid();
+    if (checkpoint(i+1,command)) count++;
+    if (command==="restart") count++;
+  }
+  // Refuse extra fields, duplicate keys and ambiguous encodings as well as
+  // a missing or reordered command. Only serialize the validated shape.
+  const {format,actions,checks,end} = run;
+  const data = {format,build,hz,actions,checks,end};
+  if (checks.length !== count || JSON.stringify({sha256:file.sha256,run:data}) !== text ||
+      await replayDigest(JSON.stringify(data)) !== file.sha256) invalid();
+  const app = await createGuest();
+  let c = 0, rounds = 1;
+  function compare(expected,index) {
+    if (app.snapshot() !== expected) throw new Error("State diverged at update " + index);
+  }
+  compare(checks[c++],0);
+  for (const [i,command] of actions.entries()) {
+    if ((command === "restart") !== finished(app.records())) invalid();
+    if (command === "restart") { compare(checks[c++],i); rounds++; }
+    app.update(0,command);
+    if (checkpoint(i+1,command)) compare(checks[c++],i+1);
+    if ((i+1) % stride === 0) await new Promise(resolve=>setTimeout(resolve,0));
+  }
+  compare(end,actions.length);
+  return {updates:actions.length,rounds,state:app.records()};
+}
+
 export class LiveSession {
-  constructor(app, {waitFor = 1, hz = 25, timeout = 400} = {}) {
+  constructor(app, {waitFor = 1, hz = 25, timeout = 400, recordBuild} = {}) {
     if (![1,2].includes(waitFor) || !uint(timeout,10000) || !timeout) throw new RangeError("Invalid session options");
     this.app = app;
     this.clock = new Stepper(hz);
@@ -52,6 +150,16 @@ export class LiveSession {
     this.elapsed = 0;
     this.state = app.records();
     this.started = false;
+    if (recordBuild) this.recording = new Recording(app,recordBuild,hz);
+  }
+  apply(command) {
+    if (command==="restart" && this.recording?.data) this.recording.check(this.app);
+    this.app.update(0,command);
+    this.recording?.push(this.app,command);
+  }
+  async replay() {
+    if (!this.recording) throw new Error("No recording for this session");
+    return this.recording.export(this.app);
   }
   join(seat, now) {
     if ((seat !== 1 && seat !== 2) || this.players.has(seat)) return false;
@@ -77,7 +185,7 @@ export class LiveSession {
     if (!this.started || !this.players.size) return false;
     if (finished(this.state)) {
       if (![...this.players.values()].every(p => p.again)) return false;
-      this.app.update(0,"restart");
+      this.apply("restart");
       for (const p of this.players.values()) { p.mask = p.tap = 0; p.again = false; }
       this.clock.reset(now);
       this.elapsed = 0;
@@ -94,10 +202,10 @@ export class LiveSession {
         return [down,p.mask];
       });
       // Consume a between-tick tap only on the first tick of a late batch.
-      const step = (i,n) => this.app.update(0,"frame "+samples[0][i]+" "+samples[1][i]+" "+n);
+      const step = (i,n) => this.apply("frame "+samples[0][i]+" "+samples[1][i]+" "+n);
       if (ticks > 1 && samples.some(([a,b]) => a !== b)) {
         step(0,1);
-        step(1,ticks-1);
+        if (!finished(this.app.records())) step(1,ticks-1);
       } else step(0,ticks);
       this.elapsed += ticks;
     }

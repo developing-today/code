@@ -17,6 +17,14 @@ not a static site — Pages cannot host it.
 
 ## Live Roc sessions
 
+Read the [session and replay guide](live/README.md) to compare local
+simulation, guest and host roles, Cloudflare rooms and decentralized crews.
+The [Launchpad session filter](https://id-launchpad.developing-today.workers.dev/try/store/?apps=1&mode=replay)
+lists reviewed modes. For a larger shared ocean, open
+[Free Sail](https://id-launchpad.developing-today.workers.dev/try/reach/#free)
+and choose **Beacon Sprint**. Download your route in **Crew & ship** to
+check it on another device and race its ghost.
+
 [Driftline](https://id-launchpad.developing-today.workers.dev/try/live/) uses
 the same Roc simulation for every host. Steer with a drag, the arrow keys,
 WASD or a gamepad. Dash through rocks with Space, the on-screen button or A.
@@ -175,8 +183,9 @@ the shared refresh queue, retry timing, draft safety and visit lifecycle.
 ### Identity and sharing
 
 [Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
-in the browser you use for Launchpad. Android opens the same site for
-signed actions. The public store, graph, Forums, Chat and Realms resolve the
+in the browser you use for Launchpad. Android opens hosted apps inside Launchpad. Google and passkey
+sign-in use a browser tab for verification. A one-time, six-digit code
+approves an independent app session for the same ID. The public store, graph, Forums, Chat and Realms resolve the
 same active publisher. The Access-protected Explorer has its own accounts.
 
 Choose **Linked IDs**, then **Link another ID**. Prove the original ID,

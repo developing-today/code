@@ -5,3 +5,5 @@ A solo, turn-based digging chase on an 11 by 9 grid. Move with WASD. Collect the
 Press X to spend one ring. The shade freezes for that turn and your next four moves. It still catches you on contact. Start with two rings and earn one per chime. V cycles the shade's pace before play. It moves one turn in three on Easy, every other turn on Normal, and two turns in three on Hard.
 
 Score 100 per chime and 40 for each optional ore (+). Returning home adds 100, one point per turn left and five per unused ring. Ore locations vary with the seed. Reset replays the same seed at Normal. Each accepted turn occupies one byte in a replay capped at 52 turns.
+
+After your first move, the shade keeps hunting. Standing still costs time, including while the shade is frozen. Use Pause to stop the clock or Step to advance a beat. In the terminal, enter `tick` for one idle beat.

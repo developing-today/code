@@ -69,7 +69,21 @@ function proof(step,owner,approval) {
   google.id = "google";
   const mount = document.createElement("div");
   const error = $("#form-error"), choices = $(".actions");
-  auth({op:"methods"}).then(methods=>{
+  if (/IDLaunchpadAndroid\//.test(navigator.userAgent)) {
+    choices.replaceChildren();
+    if (!step) {
+      $("h2").textContent = "Sign in to Launchpad";
+      $("p").textContent = "Use your browser to verify your ID, then come back to the app.";
+      const begin = document.createElement("button");
+      begin.textContent = "Google, passkey or browser ID";
+      begin.id = "android-begin";
+      begin.className = "primary";
+      begin.onclick = run(async ()=>pair(await auth({op:"android-start"})));
+      choices.append(begin);
+    } else {
+      $("p").textContent += " Use Browser in the toolbar to link a Google ID or passkey.";
+    }
+  } else auth({op:"methods"}).then(methods=>{
     if (!methods.google || !choices.isConnected) return;
     choices.append(google);
     choices.after(mount);
@@ -160,4 +174,59 @@ export async function manageIDs(owner) {
       });
     }
   } catch(e) { error.textContent=e.message; }
+}
+
+
+// Keep the verifier in the originating WebView closure. Neither browser
+// credentials nor publisher cookies cross an intent or a JavaScript bridge.
+function pair({ticket,verifier,code}) {
+  const {add,button,error}=panel("Connect this Android app");
+  add("p","Remember this code. Enter it only in the Launchpad tab you open below. It expires in three minutes.");
+  const pin=add("h2",code);
+  pin.id="android-code";
+  const link=add("a","Continue in browser");
+  link.href="/try/store/?android="+ticket;
+  link.className="primary";
+  link.id="android-open";
+  add("p","After approving, close the tab to return here.");
+  const modal=document.querySelector("#modal");
+  let busy=false;
+  async function check(manual) {
+    if (busy || !pin.isConnected || !modal.open) return;
+    busy=true;
+    try {
+      const result=await auth({op:"android-finish",response:{verifier}});
+      if (result.id) location.reload();
+      else if (manual) error.textContent="Waiting for approval in your browser.";
+    } catch (e) { error.textContent=e.message; }
+    finally { busy=false; }
+  }
+  const resume=()=>{ if (!document.hidden) check(false); };
+  document.addEventListener("visibilitychange",resume);
+  window.addEventListener("focus",resume);
+  modal.addEventListener("close",()=>{
+    document.removeEventListener("visibilitychange",resume);
+    window.removeEventListener("focus",resume);
+  },{once:true});
+  button("android-finish","I approved this app",()=>check(true));
+}
+
+export function approveAndroid(ticket,owner) {
+  const {add,button,error}=panel("Sign in on Android");
+  add("p","Approve only the ID Launchpad app on your own phone. It will have full access to this ID, its linked IDs, publishing and private library.");
+  add("code",owner);
+  add("p","Enter the six digits shown in your app. Never use a code someone sends you.");
+  const field=add("input","");
+  field.setAttribute("aria-label","Android code");
+  field.id="android-pin";
+  field.inputMode="numeric";
+  field.maxLength=6;
+  field.autocomplete="off";
+  button("android-approve","Approve sign-in",async()=>{
+    if (!/^[0-9]{6}$/.test(field.value)) { error.textContent="Enter all six digits.";return; }
+    await auth({op:"android-approve",ticket,owner,response:{code:field.value}});
+    history.replaceState(null,"",location.pathname);
+    panel("Android connected").add("p","Close this tab and return to ID Launchpad.");
+  });
+  button("android-decline","Cancel",()=>location.replace(location.pathname));
 }

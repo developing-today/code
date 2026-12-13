@@ -168,6 +168,25 @@ async function exercise(browser, width) {
     assert.match(await page.innerText("#detail .desc"),/Mix notes and calculations/);
     assert.doesNotMatch(await page.innerText("#detail"),/exec\.python/);
     if (navigation) {
+      await page.fill("#search","");
+      await page.selectOption("#platform","@mesh");
+      assert.deepEqual(await cardIds(),["aurora-reach"]);
+      const guide=page.locator("#detail .session-modes[open]");
+      assert.match(await guide.locator(".matched-mode").innerText(),/Iroh/);
+      assert.match(await guide.innerText(),/240 Hz/);
+      await page.selectOption("#platform","@replay");
+      assert.ok((await cardIds()).includes("driftline"));
+      assert.ok(!(await cardIds()).includes("garden"));
+      await page.goto(home+"?apps=1&mode=mesh");
+      const mesh=page.locator('#directory-list button[data-id="aurora-reach"]');
+      await mesh.waitFor();
+      assert.equal(await page.inputValue("#directory-mode"),"@mesh");
+      assert.equal(await page.locator("#directory-list button").count(),1);
+      assert.ok(await page.locator("#directory").evaluate(el=>el.scrollWidth<=el.clientWidth));
+      await page.locator("#directory-list .directory-preview").click();
+      assert.equal(await page.inputValue("#platform"),"@mesh");
+      assert.match(await guide.locator(".matched-mode").innerText(),/Iroh/);
+      console.log("Verified session filters, authority detail and mesh link at",width);
       assert.deepEqual(errors,[]);
       console.log("Verified store navigation, availability and platform filters at",width);
       return;

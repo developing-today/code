@@ -41,6 +41,13 @@ p strong{color:var(--ink)}
 .legend span:nth-child(3) b{color:var(--sea)}
 .modes button{padding:9px 5px;font-size:.9rem;flex:1}
 #status{font-size:.88rem;margin:12px 0;overflow-wrap:anywhere}
+#audit{font-size:.88rem;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#audit summary{color:var(--sea);padding:12px 0;cursor:pointer;font-weight:700}
+#audit p{margin:0 0 12px}
+#audit label,#verdict{display:block;margin:10px 0}
+#audit input{display:block;width:100%;margin-top:5px}
+#audit input::file-selector-button{min-height:44px;margin-right:6px;cursor:pointer}
+#verdict,#audit-limit{color:var(--gold)}
 #help{border-top:1px solid var(--line);font-size:.9rem;padding-top:6px}
 #best{color:var(--gold);font-weight:690;margin-bottom:0}
 #join:not([hidden])+#start{margin-top:9px;background:#233958;color:var(--ink)}

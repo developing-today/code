@@ -116,18 +116,28 @@ async function parse(request, actor) {
   return {op:c.op, listing:manifest(c.listing),filename,bytes,sha256:await digest(bytes)};
 }
 
+// Schema setup and seed indexing belong to the Durable Object lifetime.
+// The authenticated actor and request bindings remain request-local.
+const catalogs = new WeakMap();
+
 export async function storeResponse(request, storage, actor, assets, bucket) {
   const headers = {"cache-control":"private, no-store","x-content-type-options":"nosniff",
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
     check(actor?.id,"Sign in to open the store",403);
-    const catalog = new Catalog(storage.sql,seeds);
+    let catalog = catalogs.get(storage);
+    if (!catalog) {
+      catalog = new Catalog(storage.sql, seeds);
+      catalogs.set(storage, catalog);
+    }
     if (request.method === "PUT") {
       return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});
     }
     if (request.method === "GET") {
       const maxPackageBytes = bucket ? MAX_PACKAGE : 1048576;
-      return Response.json({...catalog.read(actor),maxPackageBytes}, {headers});
+      return new Response(catalog.responseBody(actor, maxPackageBytes), {
+        headers:{...headers, "content-type":"application/json"},
+      });
     }
     const command = await parse(request, actor);
     if (command.op === "prepare") {
