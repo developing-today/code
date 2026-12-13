@@ -147,7 +147,7 @@ public final class LaunchpadActivity extends Activity {
         LinearLayout nav = row();
         nav.addView(button("Graph", () -> graph(null), false), flex());
         nav.addView(button("Chat", () -> app("irc"), false), flex());
-        nav.addView(button("Forum", () -> app("phpbb"), false), flex());
+        nav.addView(button("Forums", () -> app("phpbb"), false), flex());
         nav.addView(button("Store", () -> web(Catalog.STORE), false), flex());
         root.addView(nav, margin(8));
         query.addTextChangedListener(new TextWatcher() {
@@ -340,7 +340,7 @@ public final class LaunchpadActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         body.addView(title, margin(6));
         String publisher = x.optString("namespace");
-        body.addView(label(publisher + " / " + x.optString("name"), 14, BLUE), margin(4));
+        body.addView(label("id".equals(publisher) ? "Published by ID" : publisher + " / " + x.optString("name"), 14, BLUE), margin(4));
         body.addView(label(x.optString("description"), 16, INK), margin(14));
         if (room != null) body.addView(label("Public room  ·  " + room, 16, MINT), margin(12));
 
@@ -366,7 +366,7 @@ public final class LaunchpadActivity extends Activity {
             String key = room == null ? discussion : room;
             LinearLayout talk = row();
             talk.addView(button("Chat", () -> web(Catalog.ORIGIN + "/try/player/?app=irc&room=" + key), false), flex());
-            talk.addView(button("Forum", () -> web(Catalog.ORIGIN + "/try/player/?app=phpbb&room=" + key), false), flex());
+            talk.addView(button("Forums", () -> web(Catalog.ORIGIN + "/try/player/?app=phpbb&room=" + key), false), flex());
             talk.addView(button("Share room", () -> share(new Catalog.Target("phpbb", key).url()), false), flex());
             body.addView(talk, margin(6));
         }

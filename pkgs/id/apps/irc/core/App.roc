@@ -3,7 +3,7 @@ import lib.RocJson
 import lib.Ui
 import layout.Layout
 
-## Multi-channel IRC / ID Chat.
+## Multi-channel Chat.
 ##
 ## Features:
 ## - Multi-channel rooms with topics, presence rosters, and unread counters.
@@ -69,7 +69,7 @@ App := {}.{
 init : U64 -> Model
 init = |_seed| {
     channels: [
-        { name: "#lobby", topic: "Welcome to ID IRC", unread: 0, members: ["guest"] },
+        { name: "#lobby", topic: "Welcome to Chat", unread: 0, members: ["guest"] },
         { name: "#general", topic: "General discussion", unread: 0, members: [] },
     ],
     active_channel: "#lobby",
@@ -79,7 +79,7 @@ init = |_seed| {
     last_participant: 0,
     last_payload: "",
     outcome: "init",
-    stdio_reply: "READY irc channel=#lobby nick=guest",
+    stdio_reply: "READY Chat channel=#lobby nick=guest",
 }
 
 stdio_init : U64 -> Model
@@ -362,16 +362,16 @@ layout = |model, width, _height| {
     ])
 
     body = match bp {
-        SM => Ui.section("IRC Compact", [chat_panel, sidebar_node])
+        SM => Ui.section("Chat", [chat_panel, sidebar_node])
         _ => Ui.split("h", [25, 75], [sidebar_node, chat_panel])
     }
     status = Ui.status_bar_text(
-        "irc",
+        "Chat",
         "nick=${model.nick} channel=${model.active_channel} msgs=${U64.to_str(List.len(model.messages))} panes=${U64.to_str(List.len(slots))} bp=${bp_str}",
     )
     doc = Ui.doc(
-        "IRC Chat",
-        Ui.document([Ui.page("IRC Chat", [body, status])]),
+        "Chat",
+        Ui.document([Ui.page("Chat", [body, status])]),
         [Ui.action("send", "send_chat", "Send"), Ui.action("list", "list_channels", "Channels")],
     )
     Ui.render_json(doc)
@@ -438,7 +438,7 @@ restore = |text| match RocJson.decode(text) {
                 last_participant: u64_field(doc, "lp"),
                 last_payload: str_field(doc, "pl"),
                 outcome: str_field(doc, "outcome"),
-                stdio_reply: "READY irc",
+                stdio_reply: "READY Chat",
             }
         }
 }

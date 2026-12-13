@@ -52,8 +52,8 @@ function nextId(cells) {
   return "cell_" + n;
 }
 
-export function readNotebook(text) {
-  if (bytes(text) > limit) throw Error("Choose a file up to 256 KB.");
+export function readNotebook(text, max=limit) {
+  if (bytes(text) > max) throw Error("Choose a file up to 256 KB.");
   let data;
   try { data = JSON.parse(text); } catch {}
   if (data?.nbformat !== 4 || !Array.isArray(data.cells) || data.cells.length > 128)
@@ -122,7 +122,7 @@ function button(label, click, name) {
   return el;
 }
 
-export function notebookEditor(surface, {current, instantiate, replace, showDraft, onOpen}) {
+export function notebookEditor(surface, {current, instantiate, replace, showDraft, changed, onOpen}) {
   let draft, result, pending = false, busy = false, revision = 0;
   const root = node("fieldset", undefined, "nb-editor");
   const tools = node("div", undefined, "row nb-tools");
@@ -168,6 +168,7 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
     library.dirty();
     root.classList.add("nb-pending");
     notice.textContent = "Draft · Run all to update results.";
+    changed?.();
   }
   function draw(focus) {
     mode.value = draft.mode;
@@ -233,6 +234,7 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
       replace(candidate);
       revision++;
       refresh(true);
+      changed?.();
       return true;
     } catch (error) {
       notice.textContent = "Unable to run. " + error.message;
@@ -351,6 +353,17 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
   refresh();
   return {
     refresh, canReplace,
+    source:()=>pending ? writeNotebook(draft,true) : undefined,
+    reopen(source) {
+      draft=source;
+      result={steps:result.steps,cells:[]};
+      markUnsaved();
+      showDraft?.();
+      pending=true;
+      root.classList.add("nb-pending");
+      notice.textContent="Recovered draft · Review cells before running.";
+      draw();
+    },
     pending:()=>pending,
     discard() { library.reset(); markSaved(); },
     revision:()=>revision,

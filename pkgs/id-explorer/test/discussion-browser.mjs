@@ -18,7 +18,7 @@ const origin = "https://id.test";
 async function assets(req) {
   const path = new URL(req.url).pathname;
   if (path === "/try/graph/pack.mjs") return new Response(packModule,{headers:{"content-type":"text/javascript"}});
-  if (path === "/try/tables/") return new Response("<!doctype html><body><header>Tables</header></body>",
+  if (path === "/try/signal/") return new Response("<!doctype html><body><header>Signal</header></body>",
     {headers:{"content-type":"text/html"}});
   if (path === "/try/player/") return new Response('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><div id="status"></div><aside data-public-room></aside></main></body></html>',
     {headers:{"content-type":"text/html"}});
@@ -167,11 +167,20 @@ async function exercise(page) {
     },target);
     const slot=page.locator("#app-slot");
     await slot.getByText("Maps from chat",{exact:true}).waitFor();
-    await page.locator("id-discussion").getByText("No posts yet.",{exact:true}).waitFor();
+    const other=page.locator("id-discussion");
+    // Both embeds share the signed-in session but have different targets.
+    await other.getByText(/^No posts yet\./).waitFor();
+    const otherDraft=other.locator(".public-composer textarea");
+    await otherDraft.fill("Unsent in the other discussion");
+    assert.equal(await slot.locator(".public-composer textarea").inputValue(),"");
     await slot.locator(".public-composer textarea").fill("Synced from inside the app");
     await slot.locator(".public-composer [type=submit]").click();
     await slot.getByText("Posted publicly.",{exact:true}).waitFor();
+    assert.equal(publicWrites.length,4);
     assert.equal(publicWrites[3].target,target);
+    assert.equal(publicWrites[3].text,"Synced from inside the app");
+    assert.equal(await otherDraft.inputValue(),"Unsent in the other discussion");
+    assert.equal(await other.locator("li").count(),0);
     assert.equal(page.url(),address);
     await page.evaluate(()=>{ window.stopPanel(); document.querySelector("id-discussion").remove(); });
     assert.equal(await slot.locator("aside").count(),0);
@@ -203,9 +212,9 @@ async function exercise(page) {
     await saved.locator(".follow-card").waitFor({state:"detached"});
     await page.context().setOffline(false);
     console.log("Verified automatic catch-up across reload, offline reads and removal");
-    await page.goto(origin+"/try/tables/?invite=not-for-posts");
+    await page.goto(origin+"/try/signal/?invite=not-for-posts");
     await page.locator("a[data-discuss-app]").click();
-    await page.locator("dialog .linked-object").getByText("id:app/tables",{exact:true}).waitFor();
+    await page.locator("dialog .linked-object").getByText("id:app/signal",{exact:true}).waitFor();
     await page.getByText("Back to app",{exact:true}).click();
     await page.locator("dialog.id-discussion-dock").waitFor({state:"detached"});
     assert.deepEqual(errors,[]);
