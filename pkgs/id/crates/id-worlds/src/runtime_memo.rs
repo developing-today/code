@@ -1,6 +1,6 @@
 //! Pure identity and verification for one deterministic runtime memo.
 //! A caller must supply a trusted visibility scope and trustworthy execution
-//! receipts. This module does not run code, store data, or authorize reuse.
+//! receipts. This module does not run code, persist results, or authorize reuse.
 
 const CALL_DOMAIN: &[u8] = b"id.runtime-memo.private-call.v1\0";
 const RESULT_DOMAIN: &[u8] = b"id.runtime-memo.result.v1\0";
@@ -106,6 +106,88 @@ impl RuntimeMemoRecord {
     }
 }
 
+/// Refusal from the caller-owned, in-memory memo slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeMemoSlotError {
+    /// The call is outside the scope supplied when opening the slot.
+    WrongScope,
+    /// The result would exceed the configured payload limit.
+    ResultTooLarge,
+    /// The entrypoint or the stored execution record was refused.
+    Memo(RuntimeMemoError),
+}
+
+/// Optional volatile storage for one trusted result. The host chooses the
+/// scope and supplies execution metadata; the slot does not grant authority.
+pub struct RuntimeMemoSlot {
+    scope: [u8; 32],
+    max_result_bytes: usize,
+    entry: Option<(RuntimeMemoRecord, Box<[u8]>)>,
+}
+
+impl RuntimeMemoSlot {
+    /// Open an empty slot scoped to a single caller-selected domain.
+    #[must_use]
+    pub const fn new(scope: [u8; 32], max_result_bytes: usize) -> Self {
+        Self { scope, max_result_bytes, entry: None }
+    }
+
+    fn key(
+        &self,
+        input: RuntimeMemoInput,
+        entrypoint: &str,
+    ) -> Result<RuntimeMemoKey, RuntimeMemoSlotError> {
+        if input.visibility_scope != self.scope {
+            return Err(RuntimeMemoSlotError::WrongScope);
+        }
+        RuntimeMemoKey::derive(input, entrypoint).map_err(RuntimeMemoSlotError::Memo)
+    }
+
+    /// Store a trusted result and replace the old entry only on success.
+    ///
+    /// # Errors
+    /// Refuses a different scope, invalid entrypoint, or excessive payload.
+    pub fn store_execution(
+        &mut self,
+        input: RuntimeMemoInput,
+        entrypoint: &str,
+        fuel_spent: u64,
+        bytes: &[u8],
+    ) -> Result<(), RuntimeMemoSlotError> {
+        let key = self.key(input, entrypoint)?;
+        if bytes.len() > self.max_result_bytes {
+            return Err(RuntimeMemoSlotError::ResultTooLarge);
+        }
+        self.entry = Some((RuntimeMemoRecord::from_execution(key, fuel_spent, bytes), bytes.into()));
+        Ok(())
+    }
+
+    /// Borrow the exact recorded result. A different call within this scope
+    /// is a cache miss, not eligibility to read the current entry.
+    ///
+    /// # Errors
+    /// Refuses a different scope or invalid entrypoint, incompatible fuel
+    /// ceilings, and bytes that fail record verification.
+    pub fn lookup(
+        &self,
+        input: RuntimeMemoInput,
+        entrypoint: &str,
+        fuel_ceiling: u64,
+    ) -> Result<Option<&[u8]>, RuntimeMemoSlotError> {
+        let key = self.key(input, entrypoint)?;
+        let Some((record, bytes)) = self.entry.as_ref().filter(|(record, _)| record.call == key) else {
+            return Ok(None);
+        };
+        record.verify(key, fuel_ceiling, bytes).map_err(RuntimeMemoSlotError::Memo)?;
+        Ok(Some(bytes.as_ref()))
+    }
+
+    /// Forget the remembered result without changing the slot's scope.
+    pub fn clear(&mut self) {
+        self.entry = None;
+    }
+}
+
 fn result_hash(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(RESULT_DOMAIN);
@@ -162,5 +244,32 @@ mod tests {
             RuntimeMemoInput { visibility_scope: [8; 32], ..INPUT }, "view",
         ).unwrap();
         assert_eq!(memo.verify(other, 150, b"result"), Err(RuntimeMemoError::WrongCall));
+    }
+
+    #[test]
+    fn private_slot_checks_scope_exact_call_and_fuel() {
+        let mut slot = RuntimeMemoSlot::new(INPUT.visibility_scope, 16);
+        assert_eq!(slot.lookup(INPUT, "view", 10), Ok(None));
+        slot.store_execution(INPUT, "view", 10, b"original").unwrap();
+        assert_eq!(slot.lookup(INPUT, "view", 10), Ok(Some(&b"original"[..])));
+        assert_eq!(slot.lookup(INPUT, "step", 10), Ok(None));
+        assert_eq!(slot.lookup(INPUT, "view", 9), Err(RuntimeMemoSlotError::Memo(RuntimeMemoError::FuelCeiling)));
+        let other = RuntimeMemoInput { visibility_scope: [8; 32], ..INPUT };
+        assert_eq!(slot.lookup(other, "view", 10), Err(RuntimeMemoSlotError::WrongScope));
+        assert_eq!(slot.store_execution(other, "view", 10, b"other"), Err(RuntimeMemoSlotError::WrongScope));
+        assert_eq!(slot.lookup(INPUT, "view", 10), Ok(Some(&b"original"[..])));
+    }
+
+    #[test]
+    fn private_slot_preserves_old_result_on_oversize_then_replaces_and_clears() {
+        let mut slot = RuntimeMemoSlot::new(INPUT.visibility_scope, 4);
+        slot.store_execution(INPUT, "view", 1, b"1234").unwrap();
+        assert_eq!(slot.store_execution(INPUT, "view", 1, b"12345"), Err(RuntimeMemoSlotError::ResultTooLarge));
+        assert_eq!(slot.lookup(INPUT, "view", 1), Ok(Some(&b"1234"[..])));
+        slot.store_execution(INPUT, "step", 1, b"next").unwrap();
+        assert_eq!(slot.lookup(INPUT, "view", 1), Ok(None));
+        assert_eq!(slot.lookup(INPUT, "step", 1), Ok(Some(&b"next"[..])));
+        slot.clear();
+        assert_eq!(slot.lookup(INPUT, "step", 1), Ok(None));
     }
 }
