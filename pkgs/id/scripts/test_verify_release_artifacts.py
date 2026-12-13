@@ -65,6 +65,20 @@ class VerifyReleaseArtifactsTest(unittest.TestCase):
         self.assertNotEqual(json.loads(rebuilt.stdout)["manifest_sha256"],
                             receipt["manifest_sha256"])
 
+    def test_symlink_swap_is_not_followed(self):
+        # Swap the mapped artifact path for a symlink to a byte-identical
+        # target: the declared digest would match the target's bytes, so
+        # only refusing to follow the symlink keeps this from passing.
+        target = self.directory / "swap-target"
+        target.write_bytes(b"helper")
+        self.dependency.unlink()
+        self.dependency.symlink_to(target)
+        result = self.call("--receipt")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("inputs must be explicitly mapped regular local files",
+                      result.stderr)
+
     def test_refused_artifact_has_no_receipt(self):
         self.dependency.write_bytes(b"changed")
         result = self.call("--receipt")
