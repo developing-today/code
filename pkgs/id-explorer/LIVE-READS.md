@@ -99,3 +99,11 @@ dependencies, Playwright and matching browser engines installed, run
 `firefox` or `webkit`. The browser fixture serves the real modules on an
 isolated origin and controls graph replies. The separate discussion, store
 and Haven integration suites exercise persistence, staged assets and writes.
+
+Run `node test/store-worker.mjs --load` to drive 2,048 synthetic accounts
+through one local SQLite Durable Object. The test uses the same presence
+client as Launchpad. Up to 64 requests run concurrently. It checks distinct
+saved libraries, 2,048 simultaneously live leases, renewals, departures and
+the final peak. Reported percentiles include local routing and JSON parsing.
+The harness supplies authenticated publisher IDs directly to the store and
+omits sign-in, WAN latency and the public edge. Keep this test isolated.
