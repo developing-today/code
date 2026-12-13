@@ -136,16 +136,17 @@ fn html_board(
         out.push_str("<p>No departures in this feed for this stop and day.</p>");
     } else {
         out.push_str(concat!(
-            "<table><caption>First scheduled departures (service-day time and UTC)</caption>",
+            "<table><caption>First scheduled departures (service-day time, agency local time and UTC)</caption>",
             "<thead><tr><th scope=\"col\">Route</th><th scope=\"col\">Trip</th>",
             "<th scope=\"col\">Destination</th><th scope=\"col\">Service-day time</th>",
-            "<th scope=\"col\">Departure (UTC)</th></tr></thead><tbody>",
+            "<th scope=\"col\">Departure (agency local)</th><th scope=\"col\">Departure (UTC)</th></tr></thead><tbody>",
         ));
         for row in departures {
             let utc = row.departure_utc.to_rfc3339();
+            let local = row.departure_utc.with_timezone(&zone).to_rfc3339();
             write!(
                 out,
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><time datetime=\"{utc}\">{utc}</time></td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><time datetime=\"{local}\">{local}</time></td><td><time datetime=\"{utc}\">{utc}</time></td></tr>",
                 escape_html(&row.route_id),
                 escape_html(&row.trip_id),
                 escape_html(row.headsign.as_deref().unwrap_or("")),
@@ -303,6 +304,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "headsign": row.headsign,
         "scheduled_time": row.scheduled_time,
         "departure_utc": row.departure_utc.to_rfc3339(),
+        "departure_local": row.departure_utc.with_timezone(&zone).to_rfc3339(),
     })).collect();
     let board = json!({
         "kind": "scheduled",
