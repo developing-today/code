@@ -196,8 +196,19 @@ test("oracle: unchanged reads omit both bodies, changes invalidate tags and UTC 
       assert.equal(res.headers.get("cache-control"), "no-store");
       assert.equal(res.body, null);
     }
-    assert.equal((await get(path)).status, 200);
     assert.equal(requests.length, path === plot ? 1 : 16);
+    if (path === plot) {
+      const [marker] = cache.values();
+      assert.equal(marker.headers.get("x-garden-marker"), "1");
+      assert.equal(marker.body, null);
+      assert.equal(requests[0][1].headers.get("x-garden-known"), tag);
+    }
+    const full = await get(path);
+    assert.equal(full.status, 200);
+    assert.equal(full.headers.has("x-garden-marker"), false);
+    if (path === plot) assert.equal((await full.json()).cells, blank);
+    assert.equal(requests.length, path === plot ? 2 : 16);
+    assert.equal(cache.size, 1);
   }
   await post({ plot: 35, day: today(), moves: [[7, 3], [7, 5], [7, 6]] });
   cache.clear(); // Simulate expiry of both edge entries.
@@ -209,6 +220,33 @@ test("oracle: unchanged reads omit both bodies, changes invalidate tags and UTC 
   assert.equal(after.revision, before.revision);
   assert.equal(after.harvested[7], "0");
   assert.equal((await read("")).nectar, 1);
+});
+
+test("oracle: an unchanged SQL plot sends zero body bytes to the edge and stale clients recover", async t => {
+  const { get, post, requests, shards } = setup(t);
+  const path = "?plot=35";
+  await post({ plot: 35, moves: [[7, 3]] });
+  const tag = (await get(path)).headers.get("etag");
+  const condition = { "if-none-match": tag.replace(/^W\//, ""), "x-garden-known": "spoof", cookie: "private" };
+  const quiet = await get(path, condition);
+  assert.equal(quiet.status, 304);
+  const [name, request] = requests.at(-1);
+  assert.equal(request.headers.get("x-garden-known"), tag);
+  assert.equal(request.headers.has("cookie"), false);
+  const internal = await gardenShard(request, shards.get(name), {});
+  assert.equal(internal.status, 304);
+  assert.equal(internal.body, null);
+  for (const other of [tag.replace("-35-", "-36-"), tag.replace('-1"', '-01"'), '"other"']) {
+    const full = await get(path, { "if-none-match": other, "x-garden-known": tag });
+    assert.equal(requests.at(-1)[1].headers.has("x-garden-known"), false);
+    assert.equal((await full.json()).cells[7], "3");
+  }
+  await post({ plot: 35, day: today(), moves: [[7, 5], [7, 6]] });
+  const changed = await get(path, condition);
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get("etag"), tag);
+  const row = await changed.json();
+  assert.deepEqual([row.cells[7], row.harvested[7], row.revision], ["7", "1", 3]);
 });
 
 test("oracle: equal world totals with different plot activity require different map validators", async t => {

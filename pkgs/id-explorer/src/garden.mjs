@@ -11,6 +11,12 @@ const validIndex = (value, size) => Number.isInteger(value) && value >= 0 && val
 const headers = { "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const json = (data, status = 200, extra) => Response.json(data, { status, headers: { ...headers, ...extra } });
 const error = (message, status = 400, extra) => json({ error: message }, status, extra);
+const plotTag = (plot, day, revision) => `W/"plot-v1-${plot}-${day}-${revision}"`;
+const unchanged = etag => new Response(null, { status: 304, headers: { ...headers, etag } });
+function knownRevision(value, plot, day) {
+  const match = value && /^(?:W\/)?"plot-v1-(\d{1,4})-(\d{4}-\d{2}-\d{2})-(0|[1-9]\d{0,14})"$/.exec(value);
+  return match && match[1] === String(plot) && match[2] === day ? Number(match[3]) : -1;
+}
 
 function validBatch(data) {
   if (!data || !validIndex(data.plot, PLOTS) || !Array.isArray(data.moves) ||
@@ -62,7 +68,9 @@ function referenceTile(cell, picked, tool) {
 // rolls over lazily at midnight UTC. The cumulative nectar total survives.
 export function tendPlot(row, moves, module) {
   const table = compiledTable(module);
-  const cells = row.cells.split(""), harvested = row.harvested.split("");
+  // A crowded flower can receive thousands of identical actions. Copy
+  // each plane only when the first actual change to that plane occurs.
+  let cells = row.cells, harvested = row.harvested;
   let { planted, bloomed, nectar } = row;
   for (const [i, kind] of moves) {
     const cell = Number(cells[i]), picked = Number(harvested[i]);
@@ -70,14 +78,22 @@ export function tendPlot(row, moves, module) {
     const next = table ? table[tile * 6 + kind - 1] : referenceTile(cell, picked, kind);
     if (next === tile) continue;
     const flower = next % 9, collected = Math.floor(next / 9);
-    cells[i] = String(flower);
-    harvested[i] = String(collected);
+    if (flower !== cell) {
+      if (typeof cells === "string") cells = cells.split("");
+      cells[i] = String(flower);
+    }
+    if (collected !== picked) {
+      if (typeof harvested === "string") harvested = harvested.split("");
+      harvested[i] = String(collected);
+    }
     planted += Number(flower > 0) - Number(cell > 0);
     bloomed += Number(flower >= 5) - Number(cell >= 5);
     nectar += collected - picked;
   }
   const revision = planted + bloomed + nectar;
-  return { plot: row.plot, day: row.day, revision, cells: cells.join(""), harvested: harvested.join(""),
+  return { plot: row.plot, day: row.day, revision,
+    cells: typeof cells === "string" ? cells : cells.join(""),
+    harvested: typeof harvested === "string" ? harvested : harvested.join(""),
     planted, bloomed, nectar, changed: revision - row.revision, collected: nectar - row.nectar };
 }
 
@@ -97,19 +113,27 @@ function admit(storage, key) {
   return true;
 }
 
-function readOrApply(storage, plot, batch, module) {
+function readOrApply(storage, plot, batch, module, known) {
   // There are no awaits between the current row and the upsert. Even if
   // several browsers choose one plot, their edits start from the last committed cells.
   const sql = storage.sql;
   const day = today();
-  const row = sql.exec("SELECT * FROM garden_plots WHERE plot=?", plot).toArray()[0] ||
+  // A conditional read still costs one SQL query when another gardener
+  // has moved. On a match SQLite need not return either 1,024-byte string.
+  const prior = knownRevision(known, plot, day);
+  const rows = prior < 0 ? sql.exec("SELECT * FROM garden_plots WHERE plot=?", plot) :
+    sql.exec(`SELECT plot, planted, bloomed, nectar, day,
+        CASE WHEN planted+bloomed+nectar != ? THEN cells END AS cells,
+        CASE WHEN planted+bloomed+nectar != ? THEN harvested END AS harvested
+      FROM garden_plots WHERE plot=?`, prior, prior, plot);
+  const row = rows.toArray()[0] ||
     { plot, cells: EMPTY, planted: 0, bloomed: 0, nectar: 0 };
   if (row.day !== day) {
     row.day = day;
     row.harvested = EMPTY;
   }
   row.revision = row.planted + row.bloomed + row.nectar;
-  if (!batch) return row;
+  if (!batch) return row.revision === prior ? null : row;
   if (batch.moves.some(([, kind]) => kind === 6) && batch.day !== day) return null;
   const next = tendPlot(row, batch.moves, module);
   if (next.changed) {
@@ -134,9 +158,10 @@ export async function gardenShard(request, storage, accounts, module) {
     return json(storage.sql.exec("SELECT plot,planted,bloomed,nectar FROM garden_plots").toArray());
   }
   if (request.method === "GET") {
-    const row = readOrApply(storage, Number(q.get("plot")));
-    // The writer advances revision on every change except the daily reset.
-    return json(row, 200, { etag: `W/"plot-v1-${row.plot}-${row.day}-${row.revision}"` });
+    const plot = Number(q.get("plot"));
+    const known = request.headers.get("x-garden-known");
+    const row = readOrApply(storage, plot, null, null, known);
+    return row ? json(row, 200, { etag: plotTag(plot, row.day, row.revision) }) : unchanged(known);
   }
   const batch = await request.json();
   if (!admit(storage, request.headers.get("x-garden-rate"))) {
@@ -182,27 +207,42 @@ async function readGarden(request, url, send, cache) {
   const suffix = map ? "" : "?plot=" + raw;
   const day = today();
   const canonical = new Request(url.origin + endpoint + suffix + (map ? "?" : "&") + "day=" + day);
+  const condition = request.headers.get("if-none-match");
+  const matches = tag => tag && condition && (condition === "*" ||
+    condition.split(",").some(value => value.trim().replace(/^W\//, "") === tag.replace(/^W\//, "")));
   let result;
   if (cache) {
     try { result = await cache.match(canonical); } catch {}
   }
+  // A shard 304 fills the same two-second edge slot with just a marker.
+  // A matching crowd shares one revision check. An unconditional or
+  // mismatching reader must materialize the entire representation.
+  if (result?.headers.has("x-garden-marker")) {
+    const tag = result.headers.get("etag");
+    if (matches(tag)) return unchanged(tag);
+    result = null;
+  }
   if (!result) {
-    result = map ? await mapSummary(send, day) : await send(shard(Number(raw)), suffix);
-    if (cache && result.ok) {
+    // Only a single canonical validator may become an internal hint.
+    // Never forward arbitrary request headers or make tags cache keys.
+    const revision = map ? -1 : knownRevision(condition, raw, day);
+    const hint = revision >= 0
+      ? { headers: { "x-garden-known": plotTag(raw, day, revision) } } : undefined;
+    result = map ? await mapSummary(send, day) : await send(shard(Number(raw)), suffix, hint);
+    if (cache && (result.ok || result.status === 304)) {
       try {
-        const copy = new Response(result.clone().body, result);
+        const copy = result.status === 304
+          ? new Response(null, { headers: { etag: result.headers.get("etag"), "x-garden-marker": "1" } })
+          : new Response(result.clone().body, result);
         copy.headers.set("cache-control", "public, max-age=" + (map ? 30 : 2));
         await cache.put(canonical, copy);
       } catch {}
     }
   }
-  // Compare only after the shared cache contains a full response. GET uses
-  // weak comparison, including when an intermediary changes compression.
-  const etag = result.headers.get("etag"), condition = request.headers.get("if-none-match");
-  if (result.ok && etag && condition && (condition === "*" ||
-      condition.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag.replace(/^W\//, "")))) {
+  const etag = result.headers.get("etag");
+  if (result.status === 304 || (result.ok && matches(etag))) {
     result.body?.cancel().catch(() => {});
-    return new Response(null, { status: 304, headers: { ...headers, etag } });
+    return unchanged(etag);
   }
   const out = new Response(result.body, result);
   out.headers.set("cache-control", "no-store");
