@@ -232,7 +232,8 @@ fn offline_reconnect_requires_a_new_grant_and_matching_readback() {
     assert_eq!(disconnected.items[0].status, Status::OfflineUnverified);
     assert_eq!((disconnected.ready_objects, disconnected.ready_bytes), (0, 0));
 
-    let denied = inspect(SelectedStatus::Denied, &BTreeMap::new(), &old);
+    let denied_records = BTreeMap::new();
+    let denied = inspect(SelectedStatus::Denied, &denied_records, &old);
     let denied_plan = plan(&request, &denied, false).unwrap();
     assert_eq!(denied_plan.items[0].status, Status::Denied);
     assert_eq!((denied_plan.ready_objects, denied_plan.ready_bytes), (0, 0));
