@@ -384,15 +384,14 @@ impl BoardGraph {
     }
 
     /// Every object for `board` that an active supersede record has
-    /// superseded. A supersede record can itself be superseded, so the
-    /// active records are a frontier, resolved to a fixed point: a
-    /// record stays active while no active record names it as its
-    /// previous version. (Supersede cycles cannot exist — insertion
-    /// rejects an edge that would close one — so this terminates
-    /// with the true frontier.) Only active records contribute their
-    /// edges to the superseded set. Shared by [`Self::compose_view`]
-    /// and [`Self::resolve_rules`] so every projection follows the
-    /// same active-records rule (#4114).
+    /// superseded. A supersede record can itself be superseded, so resolve
+    /// the frontier from newest records toward their predecessors. Records
+    /// become ready after every record that names them has been considered;
+    /// only active records propagate their edge. This lets a predecessor
+    /// reactivate when its suppressor is itself superseded. Supersede cycles
+    /// cannot exist because insertion rejects an edge that would close one.
+    /// Shared by [`Self::compose_view`] and [`Self::resolve_rules`] so every
+    /// projection follows the same active-records rule (#4114).
     fn superseded_objects(&self, board: &ArtifactHash) -> BTreeSet<ArtifactHash> {
         let supersede_records: Vec<(ArtifactHash, ArtifactHash)> = self
             .objects
@@ -404,22 +403,40 @@ impl BoardGraph {
                 _ => None,
             })
             .collect();
-        let mut active_records: BTreeSet<ArtifactHash> = supersede_records
+        let mut remaining_suppressors: BTreeMap<ArtifactHash, usize> = supersede_records
             .iter()
-            .map(|(hash, _)| hash.clone())
+            .map(|(hash, _)| (hash.clone(), 0))
             .collect();
-        loop {
-            let named: BTreeSet<ArtifactHash> = supersede_records
-                .iter()
-                .filter(|(hash, _)| active_records.contains(hash))
-                .map(|(_, previous)| previous.clone())
-                .collect();
-            let next: BTreeSet<ArtifactHash> = active_records.difference(&named).cloned().collect();
-            if next == active_records {
-                break;
+        for (_, previous) in &supersede_records {
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining += 1;
             }
-            active_records = next;
         }
+        let mut ready_records: BTreeSet<ArtifactHash> = remaining_suppressors
+            .iter()
+            .filter_map(|(hash, remaining)| (*remaining == 0).then_some(hash.clone()))
+            .collect();
+        let previous_by_record: BTreeMap<ArtifactHash, ArtifactHash> =
+            supersede_records.iter().cloned().collect();
+        let mut active_records = BTreeSet::new();
+        let mut superseded = BTreeSet::new();
+
+        while let Some(hash) = ready_records.pop_first() {
+            let Some(previous) = previous_by_record.get(&hash) else {
+                continue;
+            };
+            if !superseded.contains(&hash) {
+                active_records.insert(hash);
+                superseded.insert(previous.clone());
+            }
+            if let Some(remaining) = remaining_suppressors.get_mut(previous) {
+                *remaining -= 1;
+                if *remaining == 0 {
+                    ready_records.insert(previous.clone());
+                }
+            }
+        }
+
         supersede_records
             .iter()
             .filter(|(hash, _)| active_records.contains(hash))
