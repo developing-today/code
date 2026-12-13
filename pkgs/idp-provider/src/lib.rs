@@ -67,6 +67,7 @@
 
 pub mod account;
 pub mod audit;
+pub mod deprecation;
 pub mod doors;
 pub mod factors;
 pub mod flow;
@@ -78,6 +79,7 @@ pub mod registry;
 pub mod saml;
 pub mod session;
 pub mod signing;
+pub mod stepup;
 pub mod upstream;
 pub mod verify;
 
