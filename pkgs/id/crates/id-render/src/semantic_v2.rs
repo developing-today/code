@@ -14,6 +14,7 @@
 //!   reader without graphics can inspect every value.
 //! - `tree` with nested `tree-item` children (`label`, optional
 //!   `expanded`).
+//! - `audio-cue`: a native text fallback using only the authored `caption`.
 //!
 //! Every lowerer that has no native form for a kind gets the output of
 //! [`degrade`], which rewrites each `semantic/2` element into `semantic/1`
@@ -30,7 +31,7 @@ use crate::lower_semantic::SemanticDocNode;
 
 /// Element kinds added by `semantic/2` in this slice.
 pub const SEMANTIC_V2_KINDS: &[&str] =
-    &["meter", "badge", "toast", "sparkline", "tree", "tree-item"];
+    &["meter", "badge", "toast", "sparkline", "tree", "tree-item", "audio-cue"];
 
 /// Accepted values of the `tone` attribute on `badge` and `toast`.
 pub const TONES: &[&str] = &["info", "success", "warning", "error"];
@@ -98,6 +99,7 @@ pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
             "badge" => text_element("strong", badge_line(attrs, text.as_deref(), children)),
             "toast" => text_element("alert", badge_line(attrs, text.as_deref(), children)),
             "sparkline" => degrade_sparkline(attrs, charset),
+            "audio-cue" => degrade_audio_cue(attrs),
             "tree" => element(
                 "list",
                 title_attrs(attrs.get("label").or_else(|| attrs.get("title"))),
@@ -390,6 +392,23 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
     )
 }
 
+// Native text lowerers retain the authored description without carrying a
+// media reference, playback metadata, or a terminal bell into the output.
+fn degrade_audio_cue(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
+    let caption = attrs
+        .get("caption")
+        .map(|value| {
+            value
+                .split(|ch: char| ch.is_whitespace() || ch.is_control())
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| "Sound cue".to_owned());
+    text_element("text", format!("[{caption}]"))
+}
+
 fn tree_items(children: &[SemanticDocNode], charset: Charset) -> Vec<SemanticDocNode> {
     children
         .iter()
@@ -646,6 +665,33 @@ mod tests {
             SemanticDocNode::Text(_) => None,
         };
         assert_eq!(title.as_deref(), Some("Files"));
+    }
+
+    #[test]
+    fn audio_cue_retains_only_its_authored_caption_in_both_charsets() {
+        let cue = el(
+            "audio-cue",
+            &[
+                ("caption", "  Station\nbell \u{0007} rings  "),
+                ("src", "media-location"),
+                ("autoplay", "true"),
+            ],
+            Some("other text"),
+            vec![],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade_cow(&cue, charset);
+            assert_eq!(lowered.as_ref(), &text_element("text", "[Station bell rings]".to_owned()));
+            assert!(!contains_v2(lowered.as_ref()));
+        }
+    }
+
+    #[test]
+    fn audio_cue_without_an_authored_caption_uses_a_neutral_label() {
+        for attrs in [&[][..], &[("caption", "\n \u{0007}")][..]] {
+            let cue = el("audio-cue", attrs, None, vec![]);
+            assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[Sound cue]");
+        }
     }
 
     #[test]
