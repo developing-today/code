@@ -35,6 +35,8 @@ on:
       - "pkgs/id/apps/**"
       - "pkgs/id/packages/id-portions/**"
       - "pkgs/id/packages/id-app-kit/**"
+      - "pkgs/id/packages/id-live/**"
+      - "pkgs/id/scripts/roc_kit_build.py"
       - "pkgs/id/packages/id-foundation/**"
       - "pkgs/id/peer-explorer/**"
       - "pkgs/id/examples/flock-view/**"
@@ -141,6 +143,7 @@ jobs:
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
+          LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
           for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
             vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css; do
             cmp "realms/$file" "built/try/realms/$file"
