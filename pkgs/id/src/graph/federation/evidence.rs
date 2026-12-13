@@ -120,16 +120,23 @@ fn check_links(request: &Value, rows: &[Value], objects: &Objects) -> Result<()>
     Ok(())
 }
 
-pub(super) fn import(
+/// Structurally checked descriptor evidence. The bytes are still unhydrated;
+/// this check does not prove source authorization, a causal cut, or ranking.
+struct InspectedPack {
+    descriptors: Objects,
+    bytes: Vec<u8>,
+    full: bool,
+}
+
+fn inspect_pack(
     request: &Value,
-    store: &mut GraphStore,
     rows: &[Value],
     content: bool,
     evidence: &Value,
-) -> Result<usize> {
+) -> Result<Option<InspectedPack>> {
     if rows.is_empty() {
         ensure!(evidence.is_null(), "unexpected pack for empty results");
-        return Ok(0);
+        return Ok(None);
     }
     let text = evidence.as_str().context("missing result pack")?;
     ensure!(text.len() <= MAX_ENCODED, "oversized encoded result pack");
@@ -155,7 +162,20 @@ pub(super) fn import(
         "result pack includes unrequested descriptors"
     );
     check_links(request, rows, &selected)?;
-    let pin = pack::pin(&selected)?;
+    Ok(Some(InspectedPack { descriptors: selected, bytes, full }))
+}
+
+pub(super) fn import(
+    request: &Value,
+    store: &mut GraphStore,
+    rows: &[Value],
+    content: bool,
+    evidence: &Value,
+) -> Result<usize> {
+    let Some(InspectedPack { descriptors, bytes, full }) = inspect_pack(request, rows, content, evidence)? else {
+        return Ok(0);
+    };
+    let pin = pack::pin(&descriptors)?;
     let mut file = NamedTempFile::new()?;
     file.write_all(&bytes)?;
     file.flush()?;
@@ -248,6 +268,34 @@ mod tests {
             .err()
             .context("unexpected full pack")?;
         assert!(err.to_string().contains("2 MiB"));
+        Ok(())
+    }
+
+    #[test]
+    fn offline_citation_inspection_needs_no_source_store_or_payload() -> Result<()> {
+        let (request, rows, evidence, first, second, edge, neighbor) = {
+            let source_dir = tempfile::tempdir()?;
+            let mut source = GraphStore::open(&source_dir.path().join("source"), 0)?;
+            let first = source.insert(file(&cid(b"first"), 5, "first", &[], "text")?)?;
+            let second = source.insert(file(&cid(b"second"), 6, "second", &[], "text")?)?;
+            let neighbor = source.insert(file(&cid(b"near"), 4, "not selected", &[], "text")?)?;
+            let edge = source.insert(link(&first, "related", &second, "", false)?)?;
+            let request = crate::graph::syntax::parse("MATCH (a)-[edge:related]->(b) RETURN a,b,edge")?;
+            let rows = [json!({"a":first,"b":second,"edge":edge})];
+            let evidence = export(&source, &rows, false)?;
+            (request, rows, evidence, first, second, edge, neighbor)
+        };
+        let pack = inspect_pack(&request, &rows, false, &evidence)?.context("missing citation")?;
+        assert!(!pack.full);
+        assert_eq!(pack.descriptors.len(), 3);
+        assert!(pack.descriptors.contains_key(&first));
+        assert!(pack.descriptors.contains_key(&second));
+        assert!(!pack.descriptors.contains_key(&neighbor));
+        let citation = pack.descriptors.get(&edge).context("missing cited relation")?;
+        assert_eq!(citation["relation"], "related");
+        assert_eq!(citation["from"].as_str(), Some(first.as_str()));
+        assert_eq!(citation["to"].as_str(), Some(second.as_str()));
+        assert!(inspect_pack(&request, &[], false, &Value::Null)?.is_none());
         Ok(())
     }
 }
