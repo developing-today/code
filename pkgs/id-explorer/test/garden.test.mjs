@@ -24,9 +24,9 @@ function setup(t, cache = null) {
   };
   const get = (suffix = "", headers = {}) =>
     gardenResponse(new Request(url + suffix, { headers }), store, cache);
-  const post = (data, extra = {}) => {
+  const post = (data, extra = {}, suffix = "") => {
     const body = JSON.stringify(data);
-    return gardenResponse(new Request(url, {
+    return gardenResponse(new Request(url + suffix, {
       method: "POST", body,
       headers: { origin, "content-type": "application/json", "content-length": String(Buffer.byteLength(body)), ...extra },
     }), store, cache);
@@ -92,6 +92,14 @@ test("oracle: invalid commands never reach storage, including mixed batches and 
     assert.equal((await get(suffix)).status, 400);
   }
   const valid = { plot: 0, moves: [[0, 1]] };
+  for (const suffix of ["?zone", "?zone=0", "?zone=01", "?zone=-1", "?zone=1.0", "?zone=16",
+    "?zone=1&zone=2", "?zone=8&actor=1", "?zone=2&summary=1", "?zone=15&extra=1", "?region=9"]) {
+    assert.equal((await get(suffix)).status, 400, suffix);
+    assert.equal((await post(valid, {}, suffix)).status, 400, suffix);
+  }
+  assert.equal((await get("?plot=1&zone=1&plot=2")).status, 400);
+  assert.equal((await post(valid, {}, "?plot=1&zone=2")).status, 400);
+  assert.equal((await post({ ...valid, zone: 1 })).status, 400);
   for (const body of [null, { ...valid, plot: 0.5 }, { ...valid, plot: 1024 }, { ...valid, player: "alice" },
     ...[[], [[0, 0]], [[0, 6]], [[55, 7]], [[1, 1], [1024, 3]], [[0, 5], [0, 4]], [[1, "4"]],
       [[4, 3, 2]], Array(25).fill([1, 1])].map(moves => ({ plot: 0, moves }))]) {
@@ -107,12 +115,17 @@ test("oracle: one signed account shares a quota across devices and public reads 
   const { get, post, requests } = setup(t);
   let time = Date.now();
   t.mock.method(Date, "now", () => time);
-  const sign = n => post({ plot: 0, moves: [[n, 1]] },
-    { cookie: "__Host-launchpad=signed", "cf-connecting-ip": "192.0.2." + n });
+  const sign = (n, suffix = "") => post({ plot: 0, moves: [[n, 1]] },
+    { cookie: "__Host-launchpad=signed", "cf-connecting-ip": "192.0.2." + n }, suffix);
   for (let n = 0; n < 90; ++n) assert.equal((await (await sign(n)).json()).guest, false);
   const limit = await sign(90);
   assert.equal(limit.status, 429);
   assert.ok(Number(limit.headers.get("retry-after")) > 0);
+  const limitedKey = requests.at(-1)[1].headers.get("x-garden-rate");
+  const otherRegion = await (await sign(90, "?zone=15")).json();
+  assert.deepEqual([otherRegion.zone, otherRegion.guest, otherRegion.planted], [15, false, 1]);
+  assert.notEqual(requests.at(-1)[1].headers.get("x-garden-rate"), limitedKey);
+  assert.equal((await sign(90)).status, 429);
   const guest = await post({ plot: 0, moves: [[99, 3]] },
     { "x-garden-guest": "0", "x-garden-rate": "arbitrary" });
   assert.equal((await guest.json()).guest, true);
@@ -124,7 +137,54 @@ test("oracle: one signed account shares a quota across devices and public reads 
   assert.equal(Object.hasOwn(plot, "guest"), false);
 });
 
-test("oracle: a complete million-cell world uses 16 shard reads and has bounded public cache keys", async t => {
+test("oracle: identical coordinates have separate owners, keys and validators in all 16 regions", async t => {
+  const cache = new Map();
+  const { get, post, requests } = setup(t, {
+    match: req => cache.get(req.url)?.clone(),
+    put: (req, res) => cache.set(req.url, res),
+  });
+  const tags = new Set(), owners = new Set();
+  for (let zone = 0; zone < 16; zone++) {
+    const suffix = zone ? "?zone=" + zone : "";
+    const path = "?plot=1023" + (zone ? "&zone=" + zone : "");
+    const kind = 1 + zone % 4;
+    const batch = { plot: 1023, moves: [[1023, kind]] };
+    const written = await (await post(batch, { "x-garden-zone": "99" }, suffix)).json();
+    const [owner] = requests.at(-1);
+    owners.add(owner);
+    assert.equal(written.changed, 1);
+    assert.equal(written.zone, zone || undefined);
+    const response = await get(path, { "if-none-match": [...tags].at(-1) || '"other"' });
+    assert.equal(response.status, 200);
+    const tag = response.headers.get("etag");
+    tags.add(tag);
+    const row = await response.json();
+    assert.equal(requests.at(-1)[0], owner);
+    assert.equal(requests.at(-1)[1].headers.has("x-garden-known"), false);
+    assert.deepEqual([row.zone, row.cells[1023], row.revision], [zone || undefined, String(kind), 1]);
+    if (!zone) {
+      assert.equal(owner, "garden-v1-15");
+      assert.equal(tag, 'W/"plot-v1-1023-' + row.day + '-1"');
+      assert.ok(cache.has(url + "?plot=1023&day=" + row.day));
+    }
+    const before = requests.length;
+    const reordered = zone ? suffix + "&plot=1023" : path;
+    assert.equal((await get(reordered, { "if-none-match": tag })).status, 304);
+    assert.equal(requests.length, before);
+  }
+  assert.equal(owners.size, 16);
+  assert.equal(tags.size, 16);
+  assert.equal(cache.size, 16);
+  cache.clear();
+  for (const [zone, tag] of [...tags].entries()) {
+    const path = "?plot=1023" + (zone ? "&zone=" + zone : "");
+    assert.equal((await get(path, { "if-none-match": tag })).status, 304);
+    assert.equal(requests.at(-1)[1].headers.get("x-garden-known"), tag);
+    assert.equal((await (await get(path)).json()).cells[1023], String(1 + zone % 4));
+  }
+});
+
+test("oracle: a complete 16,777,216-cell world uses 16 shard reads per regional map", async t => {
   const cache = new Map();
   const { get, shards, requests } = setup(t, {
     match: async req => cache.get(req.url)?.clone(),
@@ -134,27 +194,45 @@ test("oracle: a complete million-cell world uses 16 shard reads and has bounded 
       cache.set(req.url, res);
     },
   });
-  // Populate through SQL so the test covers the actual map aggregation
-  // without turning the remote load check into 44,000 HTTP requests.
-  for (let i = 0; i < 16; i++) await get("?plot=" + i);
-  assert.equal(shards.size, 16);
-  for (const [n, db] of [...shards.values()].entries()) {
-    for (let plot = n; plot < 1024; plot += 16) {
-      db.sql.exec("INSERT INTO garden_plots VALUES(?,?,?,?,?,?,?)", plot, "5".repeat(1024),
-        1024, 1024, 1024, today(), "1".repeat(1024));
+  // Populate one region at a time through SQL. Keep all edge keys and
+  // check every owner name for collisions, without holding 256 open DBs.
+  const owners = new Set(), tags = new Set();
+  let total = 0;
+  for (let zone = 0; zone < 16; zone++) {
+    const path = zone ? "?zone=" + zone : "";
+    const suffix = zone ? "&zone=" + zone : "";
+    for (let i = 0; i < 16; i++) await get("?plot=" + i + suffix);
+    assert.equal(shards.size, 16);
+    for (const [n, [name, db]] of [...shards].entries()) {
+      assert.ok(!owners.has(name));
+      owners.add(name);
+      for (let plot = n; plot < 1024; plot += 16) {
+        db.sql.exec("INSERT INTO garden_plots VALUES(?,?,?,?,?,?,?)", plot, "5".repeat(1024),
+          1024, 1024, 1024, today(), "1".repeat(1024));
+      }
     }
+    requests.length = 0;
+    const response = await get(path);
+    tags.add(response.headers.get("etag"));
+    const map = await response.json();
+    assert.equal(map.zone, zone || undefined);
+    assert.deepEqual([map.planted, map.bloomed, map.nectar], [1048576, 1048576, 1048576]);
+    assert.equal(map.plots.length, 1024);
+    assert.ok(map.plots.every(row => row.every(n => n === 1024)));
+    assert.equal(requests.length, 16);
+    assert.ok(requests.every(([name]) => shards.has(name)));
+    assert.ok(JSON.stringify(map).length < 24576);
+    assert.deepEqual(await (await get(path, { cookie: "__Host-launchpad=signed" })).json(), map);
+    assert.equal(requests.length, 16);
+    assert.equal(cache.size, zone * 18 + 17);
+    assert.equal((await (await get("?plot=1023" + suffix)).json()).cells, "5".repeat(1024));
+    total += map.planted;
+    for (const db of shards.values()) db.close();
+    shards.clear();
   }
-  requests.length = 0;
-  const map = await (await get()).json();
-  assert.deepEqual([map.planted, map.bloomed, map.nectar], [1048576, 1048576, 1048576]);
-  assert.equal(map.plots.length, 1024);
-  assert.ok(map.plots.every(row => row.every(n => n === 1024)));
-  assert.equal(requests.length, 16);
-  assert.ok(JSON.stringify(map).length < 24576);
-  assert.deepEqual(await (await get("", { cookie: "__Host-launchpad=signed" })).json(), map);
-  assert.equal(requests.length, 16);
-  assert.equal(cache.size, 17);
-  assert.equal((await (await get("?plot=1023")).json()).cells, "5".repeat(1024));
+  assert.equal(total, 16777216);
+  assert.equal(owners.size, 256);
+  assert.equal(tags.size, 16);
 });
 
 test("oracle: unchanged reads omit both bodies, changes invalidate tags and UTC resets the harvest mask", async t => {

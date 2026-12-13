@@ -58,7 +58,7 @@ try {
   const map = await call("");
   assert.deepEqual([map.planted, map.bloomed, map.nectar], [24576, 1, 1]);
   assert.deepEqual(map.plots[1023], [24, 1, 1]);
-  console.log("Bloom Commons concurrent watering, daily nectar and global summary OK");
+  console.log("Bloom Commons concurrent watering, daily nectar and starting region summary OK");
   // Oracle: a quiet player can poll the last accepted plot and map
   // without downloading either JSON document again. Count response
   // bodies only. This is a local workerd exercise, excluding headers.
@@ -142,4 +142,45 @@ try {
   const settled = await (await mf.dispatchFetch(fresh + "?plot=" + hotspot)).json();
   assert.deepEqual([settled.cells[26], settled.harvested[26], settled.revision], [winner, "1", 33]);
   console.log("Bloom Commons 2,048 distributed harvests, one contested winner, zero replay gains");
+
+  // Touch every owner with the same 16 local plot numbers in every region.
+  // Only the starting region should retain the earlier crowd's activity.
+  const regions = Array.from({ length: 16 }, (_, zone) => zone);
+  const regionStart = performance.now();
+  await Promise.all(regions.flatMap(zone => regions.map(async index => {
+    const plot = 1008 + index, kind = 1 + zone % 4;
+    const result = await call(zone ? "?zone=" + zone : "", { plot, moves: [[1023, kind], [1023, 5]] });
+    assert.deepEqual([result.zone, result.plot, result.changed, result.cells[1023]],
+      [zone || undefined, plot, 2, String(kind + 4)]);
+  })));
+  const writeMs = Math.round(performance.now() - regionStart);
+  const plotTags = new Set(), mapTags = new Set();
+  for (const zone of regions) {
+    const path = "?plot=1023" + (zone ? "&zone=" + zone : "");
+    const edge = "https://world.test/try/garden/api";
+    const plotResponse = await mf.dispatchFetch(edge + path, {
+      headers: { "if-none-match": [...plotTags].at(-1) || '"other"' },
+    });
+    assert.equal(plotResponse.status, 200);
+    const tag = plotResponse.headers.get("etag");
+    plotTags.add(tag);
+    const plot = await plotResponse.json();
+    assert.deepEqual([plot.zone, plot.cells[1023], plot.revision],
+      [zone || undefined, String(5 + zone % 4), zone ? 2 : 34]);
+    // A cold edge must validate against the right owner, including zone 0.
+    const quiet = await mf.dispatchFetch("https://cold.test/try/garden/api" + path,
+      { headers: { "if-none-match": tag } });
+    assert.equal(quiet.status, 304);
+    assert.equal((await quiet.arrayBuffer()).byteLength, 0);
+    const mapResponse = await mf.dispatchFetch(edge + (zone ? "?zone=" + zone : ""));
+    mapTags.add(mapResponse.headers.get("etag"));
+    const region = await mapResponse.json();
+    assert.equal(region.zone, zone || undefined);
+    assert.deepEqual([region.planted, region.bloomed, region.nectar], zone ? [16, 16, 0] : [26641, 2066, 2050]);
+    assert.deepEqual(region.plots[1023], zone ? [1, 1, 0] : [27, 4, 3]);
+  }
+  assert.equal(plotTags.size, 16);
+  assert.equal(mapTags.size, 16);
+  console.log("Bloom Commons workerd 16 regions, 256 concurrent writes, independent maps and validators",
+    { writeMs });
 } finally { await mf.dispose(); }

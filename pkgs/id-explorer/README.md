@@ -280,11 +280,17 @@ Some games offer shared controls, others use separate seats. See
 [the invitation protocol](player/club/peers.md) for the relay limits.
 
 [Bloom Commons](https://id-launchpad.developing-today.workers.dev/try/player/?app=garden)
-is a shared online garden. Choose a plot with space, plant flowers, water
+is a shared online garden of 16,777,216 tiles. **Travel** takes you to the
+same plot number in one of 16 regions. Each has a separate map, meetup
+and daily gates. Existing links open Mill Meadow. **World** shows the
+1,024 plots in your current region. A checkmark shows regions visited
+in this tab. Wait for pending moves to finish before travelling.
+
+Choose a plot with space, plant flowers, water
 the buds and collect nectar. Flowers stay where you plant them. Each one
 can be harvested once a day by the whole community.
 
-Choose **Daily meetup** to join the same public plot as other visitors or
+Choose **Daily meetup** to join other visitors in your region or
 **Start here** to follow a Bee Trail on your current plot. Each plot has
 16 patterns. Plant on the gold marks, water the buds and gather nectar.
 **Guide me** selects a tool and moves the cursor. Tap the tile or press

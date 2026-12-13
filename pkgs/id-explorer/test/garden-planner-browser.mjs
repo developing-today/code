@@ -1,5 +1,5 @@
 // node test/garden-planner-browser.mjs from pkgs/id-explorer.
-// Only the in-memory plot below can be read or changed by this test.
+// Only the in-memory plots below can be read or changed by this test.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium, firefox, webkit } from "playwright-core";
@@ -93,6 +93,8 @@ async function play(browser) {
     assert.equal(await phone.textContent("#garden-trail-count"),"1 move");
     assert.equal(await phone.getAttribute("#garden-trail","data-state"),"active");
     assert.ok(await phone.isDisabled("#garden-swap"));
+    assert.ok(await phone.isDisabled("#garden-region"));
+    assert.ok(await phone.isDisabled("#garden-travel"));
   } finally { release(); }
   await wait(phone,0);
   assert.deepEqual(writes[1],["phone",{plot,moves:[[start,6]],day:row.day}]);
@@ -111,6 +113,78 @@ async function play(browser) {
   assert.equal(await desktop.getAttribute("#garden-trail","data-state"),"active");
   assert.equal(writes.length,2);
   assert.deepEqual(errors,[]);
+  await phone.close();
+  await desktop.close();
+}
+
+async function travel(browser) {
+  const page=await browser.newPage({viewport:{width:320,height:810},hasTouch:true,serviceWorkers:"block"});
+  const errors=[], reads=[], writes=[];
+  page.setDefaultTimeout(10000);
+  page.on("pageerror",error=>errors.push(error.message));
+  const empty="0".repeat(1024), plot=711;
+  const home={plot,day:"2026-12-12",cells:empty,harvested:empty,revision:0,planted:0,bloomed:0,nectar:0};
+  let away=tendPlot(home,[[0,2],[0,5]]);
+  await page.route("**/*",async route=>{
+    const req=route.request(), url=new URL(req.url());
+    if(url.origin!==origin) return route.abort();
+    if(assets.has(url.pathname)) return route.fulfill(assets.get(url.pathname));
+    if(url.pathname!=="/try/garden/api") return route.fulfill({status:404});
+    const zone=url.searchParams.get("zone");
+    if(req.method()==="POST") {
+      writes.push([url.search,req.postDataJSON()]);
+      away=tendPlot(away,req.postDataJSON().moves);
+      return route.fulfill({json:{...away,zone:15,guest:true}});
+    }
+    reads.push(url.search);
+    // Simulate an older server returning the home plot to a different region.
+    const row=zone==="15"?{...away,zone:15}:home;
+    if(url.searchParams.has("plot")) return route.fulfill({json:row});
+    const plots=Array(1024).fill([0,0,0]);
+    plots[plot]=[row.planted,row.bloomed,row.nectar];
+    return route.fulfill({json:{plots,bloomed:row.bloomed,nectar:row.nectar,zone:row.zone}});
+  });
+  const base=origin+path+"?app=garden&plot="+plot;
+  const revision=n=>page.waitForSelector('#garden-board[data-revision="'+n+'"]');
+  const visit=async (id,expected)=>{
+    await page.selectOption("#garden-region",String(id));
+    await Promise.all([page.waitForURL(expected),page.tap("#garden-travel")]);
+  };
+  await page.goto(base);
+  await revision(0);
+  assert.equal(await page.locator("#garden-region option").count(),16);
+  await page.waitForFunction(()=>document.querySelector(".bc-summary").textContent.includes("0 of"));
+  await visit(15,base+"&zone=15");
+  await revision(2);
+  await page.waitForFunction(()=>document.querySelector(".bc-goal progress").value===1);
+  assert.equal(await page.textContent(".bc-travel span"),"2 / 16 visited");
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.press("#garden-board","6");
+  await page.press("#garden-board","Space");
+  await revision(3);
+  await page.tap("#garden-run");
+  await page.tap("#garden-link");
+  const link=await page.evaluate(()=>window.copied);
+  assert.equal(link,base+"&zone=15&run=we");
+  await visit(0,base+"&run=we");
+  await revision(0);
+  assert.deepEqual(writes,[["?zone=15",{plot,moves:[[0,6]],day:home.day}]]);
+  assert.deepEqual(new Set(reads),new Set(["","?plot=711","?zone=15","?plot=711&zone=15"]));
+  await page.goto(link);
+  await revision(3);
+  assert.equal(await page.inputValue("#garden-region"),"15");
+  await page.goto(base+"&zone=7");
+  await page.waitForSelector(".bc-warning");
+  await page.waitForFunction(()=>document.querySelector(".bc-summary").textContent.includes("unavailable"));
+  assert.equal(await page.getAttribute("#garden-board","data-revision"),null);
+  const last=reads.length;
+  for(const invalid of ["16","01","1&zone=2","4&peer="]) {
+    await page.goto(base+"&zone="+invalid);
+    await page.waitForSelector('body[data-state="unavailable"]');
+  }
+  assert.equal(reads.length,last);
+  assert.deepEqual(errors,[]);
+  await page.close();
 }
 
 for(const engine of [chromium,firefox,webkit]) {
@@ -118,5 +192,7 @@ for(const engine of [chromium,firefox,webkit]) {
   try {
     await play(browser);
     console.log(engine.name(),"Nectar run shared gates, link, touch, keyboard, pending save and UTC rollover OK");
+    await travel(browser);
+    console.log(engine.name(),"Garden region travel, isolated map, saving, links and stale responses OK");
   } finally { await browser.close(); }
 }
