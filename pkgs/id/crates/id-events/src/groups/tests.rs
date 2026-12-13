@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use p2panda_core::Hash;
 use proptest::prelude::*;
 
-use super::fold::{causal_past, removal_entangled_with_candidates};
+use super::fold::{Engine, causal_past};
 use super::policy::{
     Delegation, Join, OnMemberRemoved, Policy, Removal, RemoveModeKind, RemovePolicy, RoleRules,
     SuccessorKind, Template,
@@ -1386,7 +1386,9 @@ fn test_removal_entanglement_walks_only_relevant_removal_candidates() {
     let mut parent = None;
     for index in 0..10_000 {
         let name = format!("unrelated-{index:05}");
-        let after = parent.as_ref().map_or_else(Vec::new, |name: &String| vec![name.as_str()]);
+        let after = parent
+            .as_ref()
+            .map_or_else(Vec::new, |name: &String| vec![name.as_str()]);
         events.push(policy(&name, 3, group, Policy::default(), &after));
         parent = Some(name);
     }
@@ -1398,7 +1400,7 @@ fn test_removal_entanglement_walks_only_relevant_removal_candidates() {
 
     let by_id: BTreeMap<_, _> = events.iter().map(|event| (event.id, event)).collect();
     let mut ancestry_checks = 0;
-    let entangled = removal_entangled_with_candidates(
+    let entangled = Engine::removal_entangled_with_candidates(
         &by_id,
         group,
         &target,
