@@ -15,3 +15,11 @@ Local named saves and automatic recovery retain the positions, velocities, route
 Pacifism and other continuously steered games need independent pointer state for steering and actions. A gamepad should sample direction while a finger is down, allow turns without lifting, and release cleanly on interruption. Only enable it on games whose command model supports motion. Preserve the keyboard, discrete action keys, long press suppression and separate taps for turn-based games.
 
 **Verified when** mobile browser checks see continuous steering and changing direction without a new tap, simultaneous controls remain independent, and cancellation leaves no motion key stuck. Check the actual served games, not just synthetic button events.
+
+## Related Android reports during verification
+
+Keep the existing hosted app paths so current Android installations can reach the fixes. The packaged player and the hosted page have separate origins. Live Pacifism gets a multi-pointer stick, continuous movement and an explicit My sprites button. Include the pilot conversion only on opted-in hosts. The Studio shelf stores originals and the game saves a derived indexed copy. Keep local names out of URLs and avoid graph writes while browsing or equipping saved images.
+
+Restore the image catalog and provider key fetches on the pinned Worker runtime by refusing redirect responses before processing any bytes. Validate upstream hashes and dimensions, and keep provider signature and challenge checks. Add a device key option alongside the browser pairing flow. For a hosted chat on Android, an actual room read can resolve an inaccurate browser offline hint. Preserve isolation for explicit offline, private and remote targets, and require deliberate submission for every message.
+
+Exercise both successes and failure recovery using real Workers with isolated stores, synthetic credentials, staged browser tests and Android unit tests. Public checks must avoid writing content or attempting to sign into a person's account.
