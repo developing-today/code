@@ -20,9 +20,9 @@ function check(text) {
 
 export function populate(game, count) {
   if (!sizes.includes(count)) throw new Error("Choose a supported hall count.");
-  for (let id = 1; id <= count; id++) {
-    game.update(id, "join");
-    if (id <= 4) continue; // Reserved for the host and three friends.
+  // Link targets must already exist. Reserve halls 1–4 for the party.
+  for (let id = 1; id <= count; id++) game.update(id, "join");
+  for (let id = 5; id <= count; id++) {
     game.update(id, plans[id % plans.length]);
     game.update(id, "guild " + (1 + Math.floor((id - 5) / 4) % 8));
     game.update(id, "crest " + (id * 13 % 64));
@@ -38,8 +38,9 @@ function advance(game, days) {
   const crews = state.sites.length - 4;
   for (let t = state.day; t < state.day + days; t++) {
     for (let i = 0; i < Math.min(8, crews); i++) {
-      const id = 5 + ((t * 8 + i) % crews);
-      const leg = Math.floor(t * 8 / crews);
+      const offset = t * 8 + i;
+      const id = 5 + offset % crews;
+      const leg = Math.floor(offset / crews);
       const caravan = Math.floor((id - 5) / 4);
       const x = (state.world * 173 + caravan * 619 + leg * 317 + id % 2 * 80) % 4096;
       const y = (state.world * 263 + caravan * 337 + leg * 173 + (id % 4 < 2 ? 0 : 80)) % 4096;
@@ -66,13 +67,20 @@ function apply(game, seat, action) {
   else throw new Error("Invalid party action.");
 }
 
-export function hostWorld(game, changed) {
+export function hostWorld(game, changed, presence = () => {}) {
   let seq = 0;
   const links = new Map();
   let snapshot = game.snapshot();
   const send = (link, data) => {
     if (!link.send(data)) link.close();
   };
+  // Presence is ephemeral. It must never advance the simulation, invalidate
+  // an order or change a saved checkpoint.
+  function roster() {
+    const online = [1, ...links.keys()].sort();
+    for (const link of links.values()) send(link, {kind:"roster", online});
+    presence(online);
+  }
   function publish(seat, action) {
     apply(game, seat, action);
     const next = game.snapshot();
@@ -92,6 +100,7 @@ export function hostWorld(game, changed) {
       send(link, {kind:"begin", seat, seq, length:snapshot.length, check:check(snapshot)});
       for (let start = 0; start < snapshot.length; start += slice)
         send(link, {kind:"part", start, text:snapshot.slice(start,start+slice)});
+      roster();
       let last = 0, windowStart = performance.now(), count = 0;
       return {
         receive(msg) {
@@ -108,13 +117,17 @@ export function hostWorld(game, changed) {
           if (msg.seq !== seq) return send(link, {kind:"stale"});
           if (!publish(seat, msg.action)) send(link, {kind:"unchanged"});
         },
-        detach() { if (links.get(seat) === link) links.delete(seat); },
+        detach() {
+          if (links.get(seat) !== link) return;
+          links.delete(seat);
+          roster();
+        },
       };
     },
   };
 }
 
-export function joinWorld(game, world, link, changed, refused) {
+export function joinWorld(game, world, link, changed, refused, presence = () => {}) {
   let seat, seq, pending, header, number = 0, text = "";
   function accept(msg) {
     if (seq == null) {
@@ -134,6 +147,13 @@ export function joinWorld(game, world, link, changed, refused) {
       seat = header.seat;
       seq = header.seq;
       changed(seat, seq);
+      return true;
+    }
+    if (msg?.kind === "roster") {
+      const online = msg.online;
+      if (!Array.isArray(online) || online.length > 4 || online[0] !== 1 || !online.includes(seat) ||
+          !online.slice(1).every(validSeat) || new Set(online).size !== online.length) return false;
+      presence(online);
       return true;
     }
     if (msg?.kind === "unchanged" || msg?.kind === "stale") {

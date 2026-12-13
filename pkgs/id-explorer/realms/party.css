@@ -34,3 +34,21 @@
   #partyPeers { margin: 0; flex-basis: 100% }
   #partyRole { flex-basis: 100% }
 }
+#partyRoster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr));
+  gap: 7px;
+  margin-top: 12px;
+}
+#partyRoster button {
+  text-align: left;
+  padding: 9px;
+  min-width: 0;
+  background: #101c2a;
+  border-color: #304459;
+}
+#partyRoster strong, #partyRoster span, #partyRoster small { display: block; font-size: 13px; overflow-wrap: anywhere }
+#partyRoster small { color: var(--muted); margin: 4px 0 }
+#partyRoster [data-online=true] { background: #102e34; border-color: #337663 }
+#partyRoster [data-online=true] small { color: var(--mint) }
+#partyRoster button:hover { border-color: var(--gold) }

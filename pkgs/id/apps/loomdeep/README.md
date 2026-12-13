@@ -43,14 +43,14 @@ With the starter toolchain on Fleet, run `roc test apps/loomdeep/trail/main.roc`
 
 [Play with friends](https://id-launchpad.developing-today.workers.dev/try/realms/?world=17&party=1) opens a private lobby on the same map terrain as a public world. The two games have independent histories. Up to four players can play together without a Launchpad account.
 
-1. Pick 4, 16, 64, 256 or 512 halls and start a new expedition. The first four halls are reserved for people. Other crews run Roc programs, travel in small groups, signal and pledge supplies.
+1. Pick 4, 16, 64, 256 or 512 halls and start a new expedition. The first four halls are reserved for people. Other crews run Roc programs, travel in small groups, signal and pledge supplies. Tap a party card to inspect or follow a friend and see their latest signal.
 2. For a friend on another device, select an empty hall, choose **Iroh · Internet** and tap **Invite friend**. Send the link privately. The first player to join takes that hall. A local tab invitation works only in another tab of the same browser profile.
 3. Use **Next day**, **+12 days** or **Run**. Time pauses when the host hides the tab. Guests can change only their own orders. They receive a bounded LR2 checkpoint at join and replay the host's sequence of accepted moves, checking state after every event. A changed or missing event ends that connection. To reconnect, reserve the same seat again and share a fresh link.
 4. The host keeps one browser save per map. Starting over asks before replacing it. Guests do not get an automatic local save. If the host leaves, resume on the same device and re-invite friends. The browser version uses Iroh's relay transport. It never silently switches to the public server or a local channel.
 
 Both modes have rotating landmarks on the map. **Scout** starts near hall 1. Preview the route, confirm Set course, then raise **Rally here** within 64 steps. **Exchange** needs two crews with complementary supply signals. **Council** needs two guildmates and a shared plan signal. Progress reflects the current crews and signals. Landmarks move every 96 days.
 
-Run `node test/party-engine.mjs` and `node --test test/journeys.test.mjs` in `pkgs/id-explorer` on Fleet after staging the realm. For the four-tab session, run `node --experimental-transform-types test/party-browser.mjs` with Playwright Chromium. Run the same command with `--iroh` for two independent browser profiles using actual relays. A failed relay is a failed Internet test.
+Run `node test/party-engine.mjs` and `node --test test/journeys.test.mjs` in `pkgs/id-explorer` on Fleet after staging the realm. For the four-tab session, run `node --experimental-transform-types test/party-browser.mjs` with Playwright Chromium. Run the same command with `--iroh` for two independent browser profiles using actual relays. Set `PARTY_FULL=1` to connect all four profiles. `PARTY_BROWSER=firefox` or `PARTY_BROWSER=webkit` selects another browser. A failed relay is a failed Internet test.
 
 ### Public worlds
 

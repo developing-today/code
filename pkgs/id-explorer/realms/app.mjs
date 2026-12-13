@@ -7,6 +7,34 @@ const world = Number(new URL(location.href).searchParams.get("world"));
 const realm = Number.isInteger(world) && world >= 1 && world <= 64 ? world : 1;
 const privateMode = new URL(location.href).searchParams.get("party") === "1";
 let party;
+let connected = [];
+function partyRoster(online = connected) {
+  connected = online;
+  if (!privateMode || !mine) return;
+  const root = $("#partyRoster");
+  root.hidden = false;
+  for (const s of data.sites.slice(0,4)) {
+    let button = root.children[s.id-1];
+    if (!button) {
+      button = element("button", "");
+      button.dataset.seat = s.id;
+      button.append(element("strong", ""), element("small", ""), element("span", ""));
+      button.onclick = () => {
+        watching = s.id;
+        inspect();
+        follow(s.id);
+        reveal("#inspector", "#site");
+      };
+      root.append(button);
+    }
+    const here = online.includes(s.id);
+    button.dataset.online = here;
+    button.children[0].textContent = "#" + s.id + (s === mine ? " · You" : s.id === 1 ? " · Host" : " · Friend");
+    button.children[1].textContent = here ? "Online" : "Away";
+    button.children[2].textContent = s.signal ? signals[s.signal] :
+      s === mine ? s.x + ", " + s.y : distance(mine,s) + " steps";
+  }
+}
 const api = `./api?world=${realm}`;
 const size = 4096;
 const presets = {
@@ -70,7 +98,7 @@ const updateJourneys = mountJourneys($("#journeys"), {preview(pos) {
 }});
 let zoom = 1, cursor = { x: 2048, y: 2048 }, center = cursor;
 function draw() {
-  mapArt.draw({ data, mine, watching, zoom, center, cursor, landmarks:journeySites(data) });
+  mapArt.draw({ data, mine, watching, zoom, center, cursor, landmarks:data ? journeySites(data) : [] });
   $("#coords").textContent = `${cursor.x}, ${cursor.y} · ${terrain[biome(cursor.x, cursor.y)]}`;
   $("#scale").textContent = `${size / zoom}²`;
   $("#in").disabled = zoom === 16;
@@ -677,6 +705,7 @@ function render(next, command) {
   const option = s => new Option(`Hall #${s.id}${s === mine ? " · You" : ""}`, s.id);
   if (rebuild) $("#site").replaceChildren(...data.sites.map(option));
   updateJourneys(data, mine);
+  partyRoster();
   social(changed);
   inspect();
   if (mine) {
@@ -857,7 +886,7 @@ if (privateMode) {
   $("#publicRealm").hidden = false;
   try {
     const {setupParty} = await import("./party.mjs");
-    party = setupParty({world:realm, notify, show(next, command) {
+    party = setupParty({world:realm, notify, presence:partyRoster, show(next, command) {
       render(next, command);
       controls();
     }, lock(value) {

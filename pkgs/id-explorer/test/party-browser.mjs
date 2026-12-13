@@ -1,12 +1,13 @@
 // Usage after staging: node --experimental-transform-types test/party-browser.mjs [--iroh]
 // Oracle: the staged Roc guest and host agree on visible hall state after
 // orders, time, eviction and cold resume. Never touch a public world.
-// Default: four tabs, no external network. --iroh: two independent profiles,
+// Default: four tabs, no external network. PARTY_BROWSER selects chromium,
+// firefox or webkit. --iroh: two independent profiles (four if PARTY_FULL=1),
 // real staged Iroh workers and relays. No simulated transport or fallback.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { chromium } from "playwright-core";
+import { chromium, firefox, webkit } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 import { relayHosts } from "../player/club/iroh-relays.mjs";
 
@@ -87,7 +88,7 @@ async function inspect(page, seat) {
 }
 
 const previous = new Set();
-async function join(host, guests, seat, count) {
+async function join(host, guests, seat, count, previousPage) {
   await host.selectOption("#guestSeat", String(seat));
   await host.selectOption("#channel", channel);
   await host.click("#inviteFriend");
@@ -102,14 +103,17 @@ async function join(host, guests, seat, count) {
     url.searchParams.has("party") && url.hash.includes(internet ? "i1." : "l1."),
     "Expected private invitation with the selected transport in the fragment");
   await fits(host);
-  const guest = await guests.newPage();
+  const guest = previousPage ?? await guests.newPage();
+  const before = workers.filter(page => page === guest).length;
   await guest.goto(link);
   await guest.locator("#enterParty").waitFor();
   assert.equal(await guest.isVisible("#orders"), false);
-  assert.ok(!workers.includes(guest), "Opening a link must not join or contact Iroh");
+  assert.equal(workers.filter(page => page === guest).length, before, "Opening a link must not join or contact Iroh");
   await guest.click("#enterParty");
   await ready(guest, seat);
   await hasText(host,"#partyPeers",count + "/3 connected");
+  await guest.waitForFunction(n =>
+    document.querySelectorAll('#partyRoster [data-online="true"]').length === n, count + 1);
   if (internet) assert.ok(workers.includes(host) && workers.includes(guest),
     "Both isolated contexts must run an Iroh worker");
   return guest;
@@ -154,7 +158,9 @@ let phase = "lobby";
 try {
   await new Promise((resolve,reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   origin = "http://127.0.0.1:" + server.address().port;
-  browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
+  const name = process.env.PARTY_BROWSER || "chromium";
+  const engine = {chromium,firefox,webkit}[name];
+  browser = await engine.launch({executablePath: name === "chromium" ? process.env.CHROME_BIN : undefined});
   const hosts = await profile();
   const guests = internet ? await profile() : hosts;
   const host = await hosts.newPage();
@@ -170,18 +176,30 @@ try {
   const far = await inspect(host,512);
   phase = "invite and sync";
   const players = [await join(host,guests,2,1)];
-  if (!internet) {
-    players.push(await join(host,guests,3,2));
-    players.push(await join(host,guests,4,3));
+  const full = !internet || process.env.PARTY_FULL === "1";
+  if (full) {
+    players.push(await join(host,internet ? await profile() : guests,3,2));
+    players.push(await join(host,internet ? await profile() : guests,4,3));
   }
+  const caughtUp = async () => {
+    const seq = await host.getAttribute("body", "data-event");
+    await Promise.all(players.map(p => p.waitForFunction(s => document.body.dataset.event === s, seq)));
+  };
+  await players[0].click('#partyRoster [data-seat="1"]');
+  assert.equal(await players[0].inputValue("#site"), "1");
+  assert.equal(await players[0].getAttribute("#follow","aria-pressed"), "true");
   for (const player of players) assert.deepEqual(await inspect(player,512),far);
   phase = "guest orders";
   await setStyle(players[0],"Keep");
   await host.selectOption("#site","2");
   await hasText(host,"#code","FMMGPJMF?FBJ");
   assert.equal(await host.inputValue("#plan"), "FMFMBJMGFMPJ", "Guest replaced the host's orders");
-  if (!internet) {
+  if (full) {
+    await caughtUp();
     await setStyle(players[1],"Works");
+    await host.selectOption("#site","3");
+    await hasText(host,"#code","FMVMBJMGFMPJ");
+    await caughtUp();
     await players[2].selectOption("#link","1");
     await players[2].click("#setLink");
     for (const page of [host,...players]) {
@@ -204,7 +222,7 @@ try {
   await host.click("#nextSeason");
   await Promise.all([host,...players].map(page => day(page,13)));
   assert.equal(await left.textContent("#day"), "Day 1");
-  await left.close();
+  await hasText(host,'#partyRoster [data-seat="2"]', "Away");
   const after = await inspect(host,2);
   for (const page of players) assert.deepEqual(await inspect(page,2),after);
   const lastHall = await inspect(host,512);
@@ -216,7 +234,7 @@ try {
   assert.deepEqual(await inspect(host,2), after);
   assert.deepEqual(await inspect(host,512), lastHall);
   phase = "fresh invitation";
-  const restored = await join(host,guests,2,1);
+  const restored = await join(host,guests,2,1,left);
   assert.deepEqual(await inspect(restored,2), after);
   const style = await restored.inputValue("#plan") === "FMVMBJMGFMPJ" ? "Keep" : "Works";
   await setStyle(restored,style);
@@ -229,11 +247,11 @@ try {
   await fits(restored);
   await fits(host);
   const modules = assets.filter(path => path.endsWith("/iroh-web.wasm")).length;
-  if (internet) assert.ok(modules >= 4, "Two Iroh endpoints must start for each invitation");
+  if (internet) assert.ok(modules >= previous.size * 2, "Two Iroh endpoints must start for each invitation");
   else assert.equal(workers.length + modules, 0, "A local game should not start Iroh");
   assert.ok(assets.includes("/try/realms/realm.wasm"), "Realms guest did not load");
   assert.deepEqual(problems, []);
-  console.log("PARTY verified", {channel, profiles:internet ? 2 : 1, humanSeats:internet ? 2 : 4,
+  console.log("PARTY verified", {channel, browser:name, profiles:internet ? (full ? 4 : 2) : 1, humanSeats:full ? 4 : 2,
     halls:512, day:14, privateInvites:previous.size, irohModules:modules, cloudCalls:0});
 } catch (error) {
   // Playwright diagnostics can include invite URLs. Do not publish invite codes.

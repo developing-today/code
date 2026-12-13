@@ -16,12 +16,21 @@ for (const size of [4,16,64,256]) {
   populate(sample, size);
   restore(sample, world, sample.snapshot());
   assert.equal(sample.records().sites.length, size);
+  if (size === 16) {
+    const clock = hostWorld(sample, () => {});
+    clock.next(1);
+    assert.equal(sample.records().sites[4].signal, 1);
+    clock.next(1);
+    assert.equal(sample.records().sites[4].signal, 2, "wrapped convoy must start its next leg");
+  }
 }
 assert.throws(() => populate(game, 513));
 const start = performance.now();
 populate(game, 512);
 const ready = performance.now();
 const initial = game.snapshot();
+for (const {id, link} of game.records().sites.slice(4))
+  assert.equal(link, id % 2 ? id + 1 : id - 1, "starting link for hall " + id);
 let current = 0, largest = 0;
 const host = hostWorld(game, (text, seq) => {
   assert.equal(seq, ++current);
@@ -29,7 +38,7 @@ const host = hostWorld(game, (text, seq) => {
 });
 async function invite(seat) {
   const copy = await create(), fromHost = [], toHost = [], refused = [];
-  let closed = 0, seen;
+  let closed = 0, seen, online;
   const session = host.attach(seat, {
     send(message) {
       assert.ok(JSON.stringify(message).length <= 16384);
@@ -41,25 +50,26 @@ async function invite(seat) {
   });
   const peer = joinWorld(copy, world, {
     send(message) { toHost.push(message); return true; }, close() { closed++; },
-  }, (me, seq) => { assert.equal(me, seat); seen = seq; }, reason => refused.push(reason));
+  }, (me, seq) => { assert.equal(me, seat); seen = seq; }, reason => refused.push(reason), ids => { online = ids; });
   function sync() {
     fromHost.splice(0).forEach(peer.receive);
     assert.equal(closed, 0);
     assert.equal(seen, current);
     assert.ok(copy.snapshot() === game.snapshot(), "divergence at " + current);
   }
-  return {peer, session, fromHost, toHost, refused, sync, closed:() => closed};
+  return {peer, session, fromHost, toHost, refused, sync, closed:() => closed, online:() => online};
 }
 const peers = await Promise.all([2,3,4].map(invite));
 const [a,b,c] = peers;
 const sync = () => peers.forEach(p => p.sync());
 assert.ok(a.fromHost.length > 3);
-const opening = a.fromHost.slice();
+const opening = a.fromHost.filter(msg => msg.kind !== "roster");
 assert.equal(a.peer.play("pledge"), false);
 assert.throws(() => host.attach(2, {}));
 assert.throws(() => host.next(13));
 assert.throws(() => host.play("day"));
 sync();
+for (const p of peers) assert.deepEqual(p.online(), [1,2,3,4]);
 assert.equal(a.peer.play("day"), false);
 assert.equal(a.peer.play("go 4000 1200"), true);
 assert.equal(a.peer.play("guild 3"), false);
@@ -104,10 +114,12 @@ for (const p of peers) { assert.equal(p.closed(),1); p.session.detach(); }
 assert.ok(game.snapshot() === saved);
 const returning = await invite(2);
 returning.sync();
+assert.deepEqual(returning.online(), [1,2]);
 assert.throws(() => restore(game, 12, initial));
 assert.throws(() => restore(game, world, initial + "\n"));
 for (const parts of [
   [opening[0],opening[2]],
+  [...opening,{kind:"roster",online:[1,2,5]}],
   [{...opening[0], check:opening[0].check ^ 1}, ...opening.slice(1)],
   [{...opening[0], length:163841}],
   [...opening,{kind:"event",seq:2,seat:0,action:1,check:0}],

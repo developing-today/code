@@ -6,7 +6,7 @@ const $ = selector => document.querySelector(selector);
 const gameName = "loomdeep-lr2";
 const interval = 5000;
 
-export function setupParty({world, show, lock, notify}) {
+export function setupParty({world, show, lock, notify, presence}) {
   const key = "id.loomdeep.private.v1." + world;
   const url = new URL(location.href);
   const supplied = new URLSearchParams(url.hash.slice(1)).get("invite");
@@ -86,8 +86,9 @@ export function setupParty({world, show, lock, notify}) {
       host = hostWorld(game, (snapshot, seq, seat, action) => {
         persist(snapshot);
         paint(1, seq, seat, action);
-      });
+      }, presence);
       paint(1, 0);
+      presence([1]);
       if (!resume) persist(game.snapshot());
       $("#partySetup").hidden = true;
       $("#partyHost").hidden = false;
@@ -168,6 +169,7 @@ export function setupParty({world, show, lock, notify}) {
     guest = guestLink = null;
     submitted = feedback = null;
     lock(true);
+    presence([]);
     $("#leaveParty").hidden = true;
     document.body.dataset.state = "disconnected";
     $("#clock").textContent = "Disconnected";
@@ -200,7 +202,7 @@ export function setupParty({world, show, lock, notify}) {
           submitted = feedback = null;
           lock(false);
           notify(kind === "stale" ? "The map changed. Check it and send again." : "No change. Check range and supplies.", true);
-        });
+        }, presence);
       },
       onMessage(msg) { guest?.receive(msg); },
       onClose:closed,
@@ -247,6 +249,18 @@ export function setupParty({world, show, lock, notify}) {
       pause();
       status("Paused while the host was away. Select Run to resume.");
     }
+  });
+  // A second invitation for the same map can be a fragment-only
+  // navigation. Never reuse an earlier guest connection for that seat.
+  window.addEventListener("hashchange", () => {
+    const next = new URLSearchParams(location.hash.slice(1)).get("invite");
+    if (next === supplied) return;
+    if (host) {
+      history.replaceState(null, "", url.href);
+      status("This tab hosts a world. Open invitations in a different tab.");
+      return;
+    }
+    location.reload();
   });
   window.addEventListener("pagehide", () => {
     pause();
