@@ -90,12 +90,15 @@ async function bookmark(x, keep) {
     else pins.delete(x.id);
     data.library = [...pins.values()].sort((a,b)=>a.id<b.id?-1:1);
   }
-  // Never upload old browser-only saves or a guest's choices implicitly.
+  // A guest uses their private device backup. Signed-in bookmarks follow their active account.
   if (data.actor.guest && keep) localSaves.add(x.id);
   else localSaves.delete(x.id);
   generation++;
   saved = new Set([...pins.keys(),...localSaves]);
-  try { localStorage.setItem(key(),JSON.stringify([...localSaves])); }
+  try {
+    localStorage.setItem(key(),JSON.stringify([...localSaves]));
+    if (data.actor.guest) globalThis.idSaveChanged?.("app",key());
+  }
   catch {
     memoryOnly = true;
     if (data.actor.guest || localOnly) report(new Error("Device storage unavailable. This change lasts for this tab."));
@@ -316,8 +319,8 @@ for (const id of ["connect-four","tic-tac-toe","mancala","go","reversi","farkle"
 }
 for (const id of ["checklist","obsidian","notebook"]) {
   review(id,"0.1.0","/try/player/?app="+id,[
-    ["Device copy","local","Work stays on this device until you choose to transfer it. A saved copy captures state without a complete edit log."],
-    ["Optional backup","central hybrid effects","Private graph links and hashes check the saved bytes. You rely on Cloudflare to retain the available revisions. Restoring one cannot establish authorship."],
+    ["Device copy","local","Launchpad keeps a local copy while you work. A checkpoint captures the current state without a complete edit log."],
+    ["Private backup","central hybrid effects","Launchpad saves locally and backs up to Cloudflare by default. Private graph links and hashes check the saved bytes. Restoring a revision cannot establish authorship."],
   ]);
 }
 for (const id of ["phpbb","irc"]) {
@@ -326,7 +329,7 @@ for (const id of ["phpbb","irc"]) {
   ]);
 }
 review("sprite-studio","0.1.0","/try/sprites/",[
-  ["Drawing and publishing","local hybrid effects","Draw on this device. Publishing writes a shared object. Identical bytes can be checked separately from who posted them or whether they remain available."],
+  ["Drawing and publishing","local hybrid effects","Draw on this device. Cloudflare keeps private backups by default. Publishing separately creates a shared object."],
 ]);
 function sessionRows(x) {
   const known = sessions.get(x.id);
@@ -634,11 +637,11 @@ function browse(prefer = app.snapshot()) {
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
   $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved in this browser, even after you sign out." :
-    !signedIn ? "Guest bookmarks stay in this browser." :
+    !signedIn ? (document.body.hasAttribute("data-private-saves") ? "Bookmarks use your device ID while signed out." : "Guest bookmarks stay in this browser.") :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
     shelf === "updates" ? "Saved releases whose version or package changed." :
-    "Bookmarks sync to this ID. Local progress stays in this browser.";
+    "Bookmarks sync to this ID. Switch IDs to see another library.";
   const banner = $("#publisher");
   banner.hidden = !publisher;
   banner.replaceChildren();
@@ -893,7 +896,7 @@ function show() {
     const keep = !saved.has(x.id);
     const save = button(keep ? "+ Library" : "✓ Saved",()=>bookmark(x,keep),"bookmark");
     save.setAttribute("aria-pressed",String(!keep));
-    save.title = keep ? (data.actor.guest ? "Save on this device" : "Save to your ID") : "Remove from your library";
+    save.title = keep ? (data.actor.guest ? "Save to your device library" : "Save to your ID") : "Remove from your library";
     actions.append(save);
     if (!data.actor.guest && !keep && !pins.has(x.id))
       actions.append(button("Sync this save",()=>bookmark(x,true),"sync-save"));
@@ -1200,6 +1203,11 @@ async function start() {
   const params = new URLSearchParams(location.search);
   [app,data] = await Promise.all([WebWasmApp.load("./launchpad.wasm"),api()]);
   libraryState();
+  window.addEventListener("id-saves-restored",({detail})=>{
+    if (detail?.kind!=="app" || !data.actor.guest || !detail.names?.includes(key())) return;
+    libraryState();
+    browse();
+  });
   for (const button of $("#shelf").querySelectorAll("button")) {
     button.onclick = ()=>{
       shelf = button.dataset.shelf;
@@ -1240,7 +1248,17 @@ async function start() {
     $("#account").onclick = ()=>data.actor.guest ? accountDialog() : signOut().catch(report);
     if (data.actor.guest) {
       $("#copy").hidden = true;
-      $("#identity").textContent = "Guest · Sign in to sync or publish";
+      $("#identity").textContent = "Guest · Sign in to post or publish";
+      if (!hasOverride(params)) {
+        import("./device-id.mjs").then(provider=>provider.ensureDeviceID()).then(id=>{
+          $("#identity").textContent = "Device ID · "+id.slice(-8);
+          $("#copy").hidden = false;
+          $("#copy").onclick = async ()=>{
+            try { await navigator.clipboard.writeText("u-"+id); $("#copy").textContent = "Copied"; }
+            catch { $("#identity").textContent = "u-"+id; }
+          };
+        }).catch(()=>{ $("#identity").textContent = "Device ID unavailable · Sign in for your account"; });
+      }
     }
   }
   if (data.actor.admin && hasCommunity) {
