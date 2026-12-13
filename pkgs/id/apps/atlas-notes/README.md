@@ -182,6 +182,36 @@ Open `/atlas-notes`, follow **Search using basic HTML**, choose a local reader a
 
 The Playwright case in `e2e/atlas-notes/basic-html.spec.ts` disables JavaScript for the entire browser context. With a running loopback app, published sample notes, and Lynx installed, `ATLAS_NOTES_BASE_URL=http://127.0.0.1:18690 python3 pkgs/id/e2e/atlas-notes/lynx.py` exercises the same search and open operation with the Lynx client.
 
+### Bounded Web Annotation exchange adapter
+
+`web_annotation.export_collection(snapshot, collection_id, records, documents,
+namespace=notebook_id)` exports one collection as a single Web Annotation page.
+`web_annotation.import_collection(text, records, documents, namespace=notebook_id)`
+returns a **new in-memory reference-only shelf snapshot and separate copied citation
+records**. Re-export the returned pair to preserve collection/citation IDs, names,
+tags and selectors. Use the same stable notebook namespace on both calls.
+
+This is a Python library adapter, not a browser/terminal import command or a
+cross-host synchronization service. It accepts only the canonical subset emitted
+by this exporter, not arbitrary JSON-LD. Input/output are bounded to 1 MiB UTF-8,
+100 annotations and 1,000 tag-body assignments. Unknown properties, duplicate JSON
+keys/identities/tags, foreign namespaces, noncanonical IDs, mismatched targets or
+selectors, and incomplete or excessive pages are refused as a whole.
+
+The export omits the original citation digest, so the importer requires the
+**original citation records separately**; it never fabricates a digest from the
+current text. Both calls require documents freshly filtered by the caller's
+current session permissions and invoke the existing citation resolver. Neither
+call authenticates that caller-provided authority snapshot, writes to the shelf,
+imports grants, or fetches remote contexts. Persist only the returned reference
+snapshot after the eventual application-level authorization/merge step; citation
+records and exchange JSON contain quotation text. Revocation makes new reads and
+exports fail when fresh permitted documents exclude the source, but cannot recall
+already exported copies. No cross-host or end-to-end authority claim is made here.
+
+Run `python3 pkgs/id/apps/atlas-notes/verify_web_annotation.py` from the repo root
+for the synthetic round-trip, boundary, malformed-input and current-access oracles.
+
 ### Find a private shelf collection
 
 Run `python3 shelf.py PATH --collections` from this directory to see local

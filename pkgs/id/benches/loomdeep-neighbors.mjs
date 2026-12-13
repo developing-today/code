@@ -32,51 +32,79 @@ function open(world) {
   };
 }
 
-const rooms = [17,18,19,20].map(open);
-const [active, ...quiet] = rooms;
-const owner = actor(256);
-const idle = [];
-const deliveries = [];
-let rounds = 0;
-function revalidate() {
-  for (const room of quiet) {
-    const start = performance.now();
-    const response = room.play(owner, null, now, room.tag);
-    idle.push(performance.now() - start);
-    assert.equal(response.status, 304);
-    assert.equal(response.body, null);
+// Run both populations on the same four worlds with fresh databases.
+// The number of occupied seats determines the tick budget. The world
+// capacity determines the version stride, including in a half-full world.
+for (const owners of [256, 512]) {
+  const rooms = [17, 18, 19, 20].map(open);
+  try {
+    await exercise(rooms, owners);
+  } finally {
+    for (const room of rooms) room.close();
   }
 }
 
-try {
-  // Realm 17 spent 35 days asleep. The others have just reached 256.
-  // All use the same synthetic owners and share the compiled module.
+async function exercise(rooms, owners) {
+  const [active, ...quiet] = rooms;
+  const owner = actor(owners);
+  const idle = [];
+  const deliveries = [];
+  const versions = [];
+  let capacity;
+  let period;
+  let rounds = 0;
+
+  function revalidate() {
+    for (const room of quiet) {
+      const start = performance.now();
+      const response = room.play(owner, null, now, room.tag);
+      idle.push(performance.now() - start);
+      assert.equal(response.status, 304);
+      assert.equal(response.body, null);
+    }
+  }
+
+  // Only realm 17 spent 35 days asleep. Each room uses the same
+  // synthetic owners and compiled module, with independent storage.
   for (const room of rooms) {
     const t = room === active ? now - absence : now;
-    for (let i = 1; i <= 256; i++) {
+    for (let i = 1; i <= owners; i++) {
       const joined = room.play(actor(i), {command:"join",version:0}, t);
       assert.equal(joined.status, 200);
       const state = await joined.json();
+      capacity ??= state.capacity;
+      period ??= state.period;
+      assert.equal(state.capacity, capacity);
+      assert.equal(state.period, period);
       assert.equal(state.world, room.world);
       assert.equal(state.me, i);
-      assert.equal(state.version, i);
+      assert.ok(Number.isSafeInteger(state.version) && state.version > capacity);
+      if (room === active) versions[i] = state.version;
+      assert.equal(state.version, versions[1] + i - 1);
       room.tag = joined.headers.get("etag");
     }
-    assert.equal(room.writes(), 256);
+    assert.equal(room.writes(), owners);
     room.original = room.raw();
+    assert.ok(JSON.parse(room.original).checkpoint.startsWith("LR2|" + room.world + "|"));
   }
-  assert.equal(new Set(rooms.map(room => room.tag)).size, 4);
+  assert.equal(capacity, 512);
+  assert.equal(period, 300_000);
+  assert.equal(new Set(rooms.map(room => room.tag)).size, rooms.length);
   assert.equal(quiet[0].play(owner, null, now, active.tag).status, 200);
-  assert.equal(quiet[0].play(actor(255), null, now, quiet[0].tag).status, 200);
+  assert.equal(quiet[0].play(actor(owners - 1), null, now, quiet[0].tag).status, 200);
 
-  // An early order must not sneak through, although this request can
-  // advance the shared clock. A client can retry after recovery.
-  const early = {command:"go 1 1", version:256};
-  assert.equal(active.play(owner, early, now).status, 409);
+  // Even a correctly versioned order must wait for clock recovery.
+  const early = {command:"go 1 1", version:versions[owners]};
+  const refused = active.play(owner, early, now);
+  assert.equal(refused.status, 409);
+  assert.match((await refused.json()).error, /Catching up/);
+  const days = absence / period;
+  const chunk = Math.floor(16384 / owners);
+  const passes = Math.ceil(days / chunk);
   let frame;
   let token;
   let bodies = 0;
-  let day = 64;
+  let day = chunk; // The rejected order still advanced the first pass.
   do {
     rounds++;
     if (rounds % 16 === 0) for (const room of rooms) room.restart();
@@ -85,37 +113,45 @@ try {
     const text = await response.text();
     bodies += Buffer.byteLength(text);
     const next = JSON.parse(text);
-    day = Math.min(day + 64, 10080);
-    assert.equal(next.behind, 10080 - day);
-    if (response.status === 202) {
-      assert.ok(next.nextTag && next.behind > 0);
-      if (rounds !== 10) token = next.nextTag;
-    } else {
-      assert.equal(response.status, 200);
+    day = Math.min(day + chunk, days);
+    assert.equal(next.behind, days - day);
+    if (rounds === 1 || rounds === 11 || day === days) {
+      assert.equal(response.status, 200, "first, lost-reply and final reads need full maps");
       assert.equal(next.day, day);
-      assert.equal(next.me, 256);
-      assert.equal(next.version, 256);
-      assert.equal(next.world, 17);
+      assert.equal(next.me, owners);
+      assert.equal(next.version, versions[owners]);
+      assert.equal(next.world, active.world);
       token = response.headers.get("etag");
+      assert.ok(token);
       frame = next;
+    } else {
+      assert.equal(response.status, 202, "an uninterrupted intermediate read needs progress only");
+      assert.ok(next.nextTag && next.behind > 0);
+      if (rounds !== 10) token = next.nextTag; // Drop exactly one progress reply.
     }
-    if (rounds === 11) assert.equal(response.status, 200, "lost progress reply needs a new map");
-    assert.ok(rounds <= 157);
-  } while (day < 10080);
-  assert.equal(frame.day, 10080);
-  assert.equal(frame.nextAt, now + frame.period);
-  assert.equal(active.writes(), 256 + 158);
+    assert.ok(rounds < passes);
+  } while (day < days);
+  assert.equal(rounds, passes - 1);
+  assert.equal(frame.day, days);
+  assert.equal(frame.nextAt, now + period);
+  assert.equal(active.writes(), owners + passes);
+  // An LR1 seat number is never a current LR2 order version.
+  assert.equal(active.play(owner, {...early, version:owners}, now).status, 409);
+  if (owners === capacity) {
+    assert.equal(active.play(actor(owners + 1), {command:"join",version:0}, now).status, 409);
+  }
 
   // Four passes over all owners. Drop each acknowledgement, retry the
   // old version, then verify exactly one committed change after restart.
   for (let round = 0; round < 4; round++) {
-    for (let id = 1; id <= 256; id++) {
+    for (let id = 1; id <= owners; id++) {
       const seat = actor(id);
-      const order = { command:"go " + (id + round) + " " + (100 + round), version:id + round * 256 };
+      const order = { command:"go " + (id + round) + " " + (100 + round), version:versions[id] };
       const before = performance.now();
       const response = active.play(seat, order, now);
       deliveries.push(performance.now() - before);
       assert.equal(response.status, 200);
+      versions[id] += capacity;
       if (id % 64 === 0) active.restart();
       assert.equal(active.play(seat, order, now).status, 409);
       revalidate();
@@ -123,15 +159,17 @@ try {
   }
   active.restart();
   const end = await active.play(owner, null, now).json();
-  assert.equal(end.version, 1280);
-  assert.equal(end.day, 10080);
-  assert.equal(active.writes(), 256 + 158 + 1024);
+  assert.equal(end.version, versions[owners]);
+  assert.equal(end.day, days);
+  assert.equal(end.sites.length, owners);
+  assert.equal(active.writes(), owners + passes + 4 * owners);
+  assert.deepEqual(JSON.parse(active.raw()).members.map(m => m.version), versions.slice(1));
   for (const site of end.sites) {
     assert.equal(site.tx, site.id + 3);
     assert.equal(site.ty, 103);
   }
   for (const room of quiet) {
-    assert.equal(room.writes(), 256);
+    assert.equal(room.writes(), owners);
     assert.equal(room.raw(), room.original);
   }
   const distribution = samples => {
@@ -139,10 +177,8 @@ try {
     return { count:samples.length, p95ms:samples[Math.ceil(.95*samples.length)-1], maxMs:samples.at(-1) };
   };
   console.log("ROOM ISOLATION", JSON.stringify({
-    rooms: rooms.length, owners:256, halls:1024, days:day, recoveryReads:rounds, recoveryBytes:bodies,
-    accepted:distribution(deliveries), refusedRetries:deliveries.length, quietReads:distribution(idle),
-    quietWritesAfterSetup:0,
+    rooms: rooms.length, owners, capacity, halls:rooms.length * owners, days:day, daysPerPass:chunk,
+    recoveryReads:rounds, recoveryBytes:bodies, accepted:distribution(deliveries),
+    refusedRetries:deliveries.length, quietReads:distribution(idle), quietWritesAfterSetup:0,
   }));
-} finally {
-  for (const room of rooms) room.close();
 }
