@@ -55,6 +55,13 @@ use relative paths to this tree. The
 shows how to consume an exported bundle on another platform. Modules
 marked `source only` in the catalog stay in the repository.
 
+The generated HTML runs offline on its own. When adding a connected host,
+use the [browser read and presence APIs](../../../id-explorer/LIVE-READS.md)
+for polling, cancellation and ordered presence updates within one JavaScript
+realm. Keep portable replication decisions in
+[id-sync](../../packages/id-sync/README.md) so the same logic can run on
+other hosts.
+
 ## Run a live app
 
 Use the Driftline template for a simulation that keeps moving between

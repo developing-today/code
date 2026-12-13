@@ -1,6 +1,6 @@
 """Build from a kit project with the pinned compiler, using the existing ID hosts."""
 import base64
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -95,10 +95,25 @@ def output_path(app, target, args, hosts):
     return dest
 
 
-def publish(staged, replace):
+@contextmanager
+def publication_lock(directory):
+    """Keep concurrent kit builds from interleaving replacements or rollbacks."""
+    if os.name != "posix":
+        yield
+        return
+    import fcntl
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def publish(directory, staged, replace):
     # Never swap the whole directory. Keep the old inodes until the last
     # destination succeeds, even if another process creates a file mid-build.
-    with ExitStack() as rollback:
+    with publication_lock(directory), ExitStack() as rollback:
         for artifact, dest in staged:
             if replace and os.path.lexists(dest):
                 if dest.is_symlink() or not dest.is_file():
@@ -155,6 +170,6 @@ def build(root, args, hosts):
                 artifact = artifact.with_suffix(".html")
                 artifact.write_text(html, encoding="utf-8")
             staged.append((artifact, dest))
-        publish(staged, args.replace)
+        publish(directory, staged, args.replace)
     for target, dest in outputs.items():
         print(f"Built {target} at {dest.absolute()}")

@@ -1,4 +1,6 @@
 """Exercise the command line and consume generated artifacts with the pinned compiler."""
+import base64
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -6,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,6 +77,7 @@ class Kit(unittest.TestCase):
         tag = (ROOT / "nix/roc-version").read_text().strip()
         tool = self.root / "roc"
         tool.write_text(f"""#!{sys.executable}
+import os
 from pathlib import Path
 import sys
 root = Path(__file__).parent
@@ -85,7 +89,12 @@ elif sys.argv[1] == "test":
 elif sys.argv[1] == "build":
     host = Path.cwd().name
     output = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--output="))
-    Path(output).write_text(host)
+    if (root / "parallel").exists():
+        Path(output).write_text(str(os.getppid()))
+        if host == "program":
+            (root / ("ready-" + str(os.getppid()))).touch()
+    else:
+        Path(output).write_text(host)
     if (root / ("fail-" + host)).exists():
         sys.exit(23)
     if host == "program" and (root / "race").exists():
@@ -141,6 +150,47 @@ elif sys.argv[1] == "build":
         self.assertIn("pad.wasm", self.build("--target", "all", "--output", "out"))
         self.assertEqual(list(folder.iterdir()), [folder / "pad.wasm"])
         self.assertEqual((folder / "pad.wasm").read_text(), "concurrent")
+
+    @unittest.skipUnless(os.name == "posix", "directory locks require POSIX")
+    def test_parallel_rebuilds(self):
+        # Oracle: both compilers finish while publication is locked, then
+        # all three files belong to exactly one of the competing builders.
+        import fcntl
+        self.cli("new", "pad")
+        self.fake_toolchain()
+        (self.root / "parallel").touch()
+        folder = self.root / "pad/dist"
+        folder.mkdir()
+        names = {"pad", "pad.html", "pad.wasm"}
+        for name in names:
+            (folder / name).write_text("previous")
+        env = dict(os.environ, PATH=str(self.root), ROC="roc", ZIG="zig")
+        cmd = [sys.executable, str(TOOL), "build", "pad", "--target", "all", "--replace"]
+        with ExitStack() as processes:
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                jobs = [processes.enter_context(subprocess.Popen(
+                    cmd, cwd=self.root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+                )) for _ in range(2)]
+                deadline = time.monotonic() + 15
+                while not all((self.root / f"ready-{job.pid}").exists() for job in jobs):
+                    self.assertLess(time.monotonic(), deadline, "compilation was blocked by publication")
+                    self.assertTrue(all(job.poll() is None for job in jobs))
+                    time.sleep(0.02)
+                for name in names:
+                    self.assertEqual((folder / name).read_text(), "previous")
+            finally:
+                os.close(fd)
+            for job in jobs:
+                _, error = job.communicate(timeout=15)
+                self.assertEqual(job.returncode, 0, error)
+        self.assertEqual({p.name for p in folder.iterdir()}, names)
+        winner = (folder / "pad").read_text()
+        self.assertIn(winner, {str(job.pid) for job in jobs})
+        self.assertEqual((folder / "pad.wasm").read_text(), winner)
+        encoded = base64.b64encode(winner.encode()).decode()
+        self.assertIn(f'atob("{encoded}")', (folder / "pad.html").read_text())
 
     def test_failed_rebuild_preserves_output(self):
         # Oracle: a partial compiler write never replaces an existing executable.
