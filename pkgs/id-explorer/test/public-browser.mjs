@@ -170,7 +170,7 @@ async function exercise(page, mf) {
     assert.match(html,/Table Workshop/);
     assert.doesNotMatch(html,/community\/(?:panel|dock)|data-graph-room|data-public-activity/);
     assert.match(html,/data-discuss-app[^>]+target=id%3Aapp%2Ftables/);
-    assert.match(html,/connect-src 'none'/);
+    assert.match(html,/connect-src 'self'/);
     // Device-only guest bookmarks stay out of the new account.
     await page.click("#bookmark");
     assert.deepEqual((await catalog()).library,[]);
@@ -247,14 +247,14 @@ async function exercise(page, mf) {
     await signedIn(true);
     assert.equal((await catalog()).actor.id, actor.id);
 
-    // The same signed-in browser opts in after a local edit. Observe the
+    // The same signed-in browser automatically backs up a local edit. Observe the
     // actual Worker responses so IndexedDB alone cannot satisfy this test.
     await page.goto(origin+"/try/player/?app=sheets");
     await page.waitForSelector('body[data-state="ready"]');
     const autosave = page.locator("#autosave");
     if (!await autosave.evaluate(el=>el.open)) await autosave.locator("summary").click();
     await page.waitForSelector("#auto-cloud:enabled");
-    assert.equal(await page.isChecked("#auto-cloud"),false);
+    assert.equal(await page.isChecked("#auto-cloud"),true);
     const sheet = async ()=>JSON.parse(await page.textContent("#records")).values.A2;
     const editSheet = async value=>{
       await page.fill("#command","set A2 "+value);
@@ -273,9 +273,8 @@ async function exercise(page, mf) {
       assert.match(await res.headerValue("cache-control"),/no-store/);
       return res.json();
     };
-    await editSheet(86);
+    const first = await progress("write",()=>editSheet(86));
     await page.waitForSelector("#auto-resume:enabled");
-    const first = await progress("write",()=>page.check("#auto-cloud"));
     assert.deepEqual(first.history.map(item=>item.id),[first.head]);
     await page.waitForSelector("#auto-history button:enabled");
     // The second automatic write may wait for the ten-second upload window.
@@ -297,7 +296,13 @@ async function exercise(page, mf) {
     assert.equal(await page.isChecked("#auto-cloud"),false);
     assert.equal(await page.locator("#auto-history button").count(),0);
     assert.equal(await sheet(),86);
-    console.log("Verified private Sheets backups, version recovery and cloud deletion without losing local work");
+    await page.reload();
+    await page.waitForSelector('body[data-state="ready"]');
+    if (!await autosave.evaluate(el=>el.open)) await autosave.locator("summary").click();
+    await page.waitForSelector("#auto-cloud:enabled");
+    assert.equal(await page.isChecked("#auto-cloud"),false,"Deleting backups opts out across reloads");
+    assert.equal(await sheet(),86);
+    console.log("Verified automatic private Sheets backups, version recovery, opt-out and cloud deletion without losing local work");
 
     // Oracle: the account used for publication follows the player across
     // game types. The local alias survives navigation without joining a peer.

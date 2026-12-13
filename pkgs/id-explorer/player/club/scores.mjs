@@ -1,11 +1,12 @@
 // The local scorebook is a personal-best table. Reloading a save or
-// drawing a frame twice cannot duplicate a win. Only the explicit league
-// buttons below can send data out of this browser.
+// drawing a frame twice cannot duplicate a win. Private backup never
+// submits a league result. Only the league buttons can publish a score.
 import { portrait } from "./playhouse.mjs";
 
 const avatars = ["fox","owl","cat","frog"];
 const tiles = ["dusk","mint","ember"];
 const levels = ["","Easy","Normal","Hard"];
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const slot = "id-midway/players/v1";
 const levelOf = records => [1,2,3].includes(records.difficulty) ? records.difficulty : 2;
 const validScore = score => Number.isSafeInteger(score) && score >= 0 && score <= 1e9;
@@ -140,7 +141,7 @@ function ranking(rows,action) {
 
 export function mountScorebook({id,game,host,redraw,online}) {
   let raw;
-  try { raw=localStorage.getItem(slot); } catch {}
+  try { raw=saveStorage().getItem(slot); } catch {}
   const book=readBook(raw);
   let level=2, finished=false, lastSeat, lastLevel, lastHumans, lastCPU;
   const summary=node("summary","Players & high scores");
@@ -155,18 +156,20 @@ export function mountScorebook({id,game,host,redraw,online}) {
   turn.className="score-turn";
   turn.hidden=true;
   document.getElementById("status").after(turn);
-  const help=node("p","Local profiles and personal bests are shared by everyone using this browser. Assign a player to a different seat before playing.");
+  const help=node("p",globalThis.idSaveStorage
+    ? "Profiles and personal bests save under this ID. League scores are public only when you choose to submit them."
+    : "Local profiles and personal bests are shared by everyone using this browser. Assign a player to a different seat before playing.");
   host.append(summary,help,playerList,appearance,notice,local,publicPanel);
   host.hidden=false;
 
   function save() {
     try {
-      const copy=readBook(localStorage.getItem(slot));
+      const copy=readBook(saveStorage().getItem(slot));
       for (const [key,values] of Object.entries(copy.best)) {
         const ours=book.best[key] ??= [null,null,null,null];
         values.forEach((s,i)=>{ if (validScore(s) && (ours[i]===null || ours[i]<s)) ours[i]=s; });
       }
-      localStorage.setItem(slot,JSON.stringify(book));
+      saveStorage().setItem(slot,JSON.stringify(book));
       notice.textContent="Saved on this device.";
     } catch {
       notice.textContent="Browser storage is unavailable. Changes last until you leave.";

@@ -6,6 +6,10 @@ import { csv } from "./tables/table.mjs";
 import { comparisonTable, maxOptions, summary, workspaceText, readWorkspace, workspaceFormat, maxWorkspaceBytes } from "./compare.mjs";
 
 const byId = id => document.getElementById(id);
+if (globalThis.idSaveStorage) {
+  document.querySelector("main .intro").textContent =
+    "Your inputs and pins save locally. Launchpad backs them up privately by default. Anyone using this profile can open local copies.";
+}
 function element(tag,text,cls) {
   const el = document.createElement(tag);
   if (text) el.textContent = text;
@@ -70,6 +74,7 @@ const result = byId("result");
 const copy = byId("copy");
 let current = bill;
 let revision = 0;
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const key = () => "id.everyday.v1." + current.id;
 
 function addItem(amount = "", label = "") {
@@ -173,7 +178,7 @@ async function run() {
 function refreshSaved() {
   let saved = false;
   try {
-    saved = localStorage.getItem(key()) !== null;
+    saved = saveStorage().getItem(key()) !== null;
   } catch { /* Downloads remain available if storage is disabled. */ }
   byId("load").disabled = byId("forget").disabled = !saved;
   byId("save").textContent = saved ? "Replace saved" : "Save here";
@@ -207,7 +212,7 @@ function unavailable() {
 }
 function checkChange() {
   try {
-    if (localStorage.getItem(autosaveKey(current.id)) !== state().previous) {
+    if (saveStorage().getItem(autosaveKey(current.id)) !== state().previous) {
       state().conflict = true;
       describeStorage();
       return false;
@@ -223,7 +228,7 @@ function remember() {
   if (s.conflict || s.damaged || !checkChange()) return;
   try {
     const text = serialize();
-    if (s.previous !== text) localStorage.setItem(autosaveKey(current.id), text);
+    if (s.previous !== text) saveStorage().setItem(autosaveKey(current.id), text);
     s.previous = text;
     s.error = "";
     describeStorage();
@@ -242,7 +247,7 @@ function restoreWorkspace() {
   const app = current.id;
   const session = {previous:null};
   sessions.set(app,session);
-  try { session.previous = localStorage.getItem(autosaveKey(app)); }
+  try { session.previous = saveStorage().getItem(autosaveKey(app)); }
   catch { unavailable(); return; }
   if (session.previous===null) {
     fillForm(defaults.get(app));
@@ -348,14 +353,14 @@ function action(id, fn) {
 }
 action("save", () => {
   const text = JSON.stringify(inputData());
-  if (localStorage.getItem(key()) !== null && !confirm("Replace this app’s saved version?")) return;
-  localStorage.setItem(key(), text);
+  if (saveStorage().getItem(key()) !== null && !confirm("Replace this app’s saved version?")) return;
+  saveStorage().setItem(key(), text);
   notice.textContent = "Saved in this browser.";
 });
-action("load", () => openInputs(parseFile(localStorage.getItem(key())), "Opened the saved version."));
+action("load", () => openInputs(parseFile(saveStorage().getItem(key())), "Opened the saved version."));
 action("forget", () => {
   if (!confirm("Forget the saved version? Your open inputs will stay here.")) return;
-  localStorage.removeItem(key());
+  saveStorage().removeItem(key());
   notice.textContent = "Saved version removed.";
 });
 function download(text,type,name) {
@@ -376,7 +381,7 @@ action("latest",()=>{
 });
 action("replace-workspace",()=>{
   const s = state();
-  const latest = localStorage.getItem(autosaveKey(current.id));
+  const latest = saveStorage().getItem(autosaveKey(current.id));
   if (!confirm("Replace the other tab’s saved inputs and pins with this tab’s work?")) return;
   s.previous = latest;
   s.conflict = s.damaged = false;
@@ -386,7 +391,7 @@ action("reset-workspace",()=>{
   const s = state();
   if (s.conflict || !confirm("Reset inputs and remove all pins for this calculator? Your separate saved version will stay here.")) return;
   if (checkChange()) {
-    localStorage.removeItem(autosaveKey(current.id));
+    saveStorage().removeItem(autosaveKey(current.id));
     restoreWorkspace();
   } else if (s.error && !s.conflict) {
     fillForm(defaults.get(current.id));
@@ -480,6 +485,7 @@ window.addEventListener("hashchange", () => {
 });
 window.addEventListener("storage", event=>{
   refreshSaved();
-  if (event.key===null || event.key===autosaveKey(current.id)) checkChange();
+  const name = autosaveKey(current.id);
+  if (event.key===null || event.key===(globalThis.idSaveStorage?.keyFor(name) ?? name)) checkChange();
 });
 select(location.hash.slice(1));

@@ -116,6 +116,74 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
   assert.ok((await actor(phone)).guest);
   assert.equal((await actor(ac)).id,a.owner);
 
+  // Oracle: an Android link grants no access until the browser proves
+  // its own ID again and the original device signs the link challenge.
+  // Neither proof can also create a new authenticated session.
+  const beginLink=(cookie=ac,owner=a.owner)=>post({op:"android-link-start",owner,peer:a.owner},cookie);
+  const reviewLink=(r,code=r.code,cookie=bc,owner=b.owner)=>post({
+    op:"android-link-review",ticket:r.ticket,owner,response:{code},
+  },cookie);
+  const approveLink=(r,approval,cookie=bc)=>post({
+    op:"android-link-approve",ticket:r.ticket,owner:b.owner,approval,
+  },cookie);
+  const checkLink=(r,cookie=ac,owner=a.owner)=>post({
+    op:"android-link-poll",owner,response:{verifier:r.verifier},
+  },cookie);
+  const finishLink=async(r,challenge,k=a,cookie=ac,owner=a.owner)=>post({
+    op:"android-link-connect",owner,peer:b.owner,
+    response:{id:a.id,verifier:r.verifier,signature:await k.sign(challenge)},
+  },cookie);
+  const wrong=await beginLink();
+  assert.equal((await reviewLink(wrong,wrong.code==="111111"?"222222":"111111")).status,401);
+  assert.equal((await reviewLink(wrong)).status,401);
+  const old=await beginLink();
+  storage.sql.exec("UPDATE android_id_links SET expires=0 WHERE ticket=?",old.ticket);
+  assert.equal((await reviewLink(old)).status,401);
+  const authorizeLink=async(r,cookie=bc)=>{
+    assert.equal((await reviewLink(r,r.code,cookie)).device,a.owner);
+    assert.equal((await reviewLink(r,r.code,cookie)).status,401);
+    assert.equal((await approveLink(r,undefined,cookie)).status,409);
+    const verify=await prove(b,cookie,{step:"verify",owner:b.owner});
+    assert.equal((await approveLink(r,verify.approval,(await prove(b)).cookie)).status,409);
+    assert.equal((await approveLink(r,verify.approval,cookie)).approved,true);
+  };
+  const loggedOut=await beginLink();
+  const shortSession=(await prove(b)).cookie;
+  await authorizeLink(loggedOut,shortSession);
+  const staleChallenge=await checkLink(loggedOut);
+  await post({op:"logout"},shortSession);
+  assert.equal((await finishLink(loggedOut,staleChallenge.challenge)).status,409);
+  const ask=await beginLink();
+  assert.equal((await post({op:"android-purpose",ticket:ask.ticket,owner:b.owner},bc)).link,true);
+  assert.equal((await checkLink(ask)).pending,true);
+  assert.equal((await finish(ask)).status,401);
+  assert.equal((await allow(ask)).status,401);
+  await authorizeLink(ask);
+  assert.equal((await checkLink(ask,(await prove(a)).cookie)).status,401);
+  const granted=await checkLink(ask);
+  assert.equal(granted.peer,b.owner);
+  assert.ok(granted.challenge.startsWith("Link this ID for mutual access with "+b.owner+"\n"+origin+"\n"));
+  assert.equal((await finishLink(ask,granted.challenge,c)).status,401);
+  assert.equal((await finishLink(ask,staleChallenge.challenge)).status,401);
+  assert.deepEqual((await post({op:"ids",owner:a.owner},ac)).peers,[]);
+  const results=await Promise.all([finishLink(ask,granted.challenge),finishLink(ask,granted.challenge)]);
+  assert.equal(results.filter(r=>r.status===200).length,1);
+  assert.ok(results.every(r=>!r.cookie));
+  assert.equal((await actor(ac)).id,a.owner);
+  assert.equal((await actor(bc)).id,b.owner);
+  assert.deepEqual((await post({op:"ids",owner:b.owner},bc)).peers,[a.owner]);
+  assert.equal((await post({op:"unlink",owner:a.owner,peer:b.owner},ac)).status,200);
+  // Also support a WebView signed into a browser account already.
+  const appSession=(await prove(b)).cookie;
+  const signedInApp=await beginLink(appSession,b.owner);
+  const cc=(await prove(c)).cookie;
+  assert.equal((await reviewLink(signedInApp,signedInApp.code,cc,c.owner)).status,409);
+  await authorizeLink(signedInApp);
+  const check=await checkLink(signedInApp,appSession,b.owner);
+  assert.equal((await finishLink(signedInApp,check.challenge,a,appSession,b.owner)).status,200);
+  assert.equal((await actor(appSession)).id,b.owner);
+  assert.equal((await post({op:"unlink",owner:b.owner,peer:a.owner},bc)).status,200);
+
   await link(a,b,ac);
   await link(b,c,bc);
   assert.deepEqual((await post({op:"ids",owner:a.owner},ac)).peers,[b.owner]);

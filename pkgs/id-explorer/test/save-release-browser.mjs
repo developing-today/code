@@ -10,6 +10,8 @@ import {starterResponse} from "../src/starter.ts";
 const previous = process.env.ID_PREVIOUS_PLAYER_DIR;
 if (!previous || process.argv.length !== 2)
   throw new Error("usage: ID_PREVIOUS_PLAYER_DIR=.../built/try/player node test/save-release-browser.mjs");
+// Previous players can predate the backup button or already contain it.
+const previousBackup = (await readFile(join(previous,"index.html"),"utf8")).includes('id="copy-backup"');
 const base = "https://id.test/try/player/";
 const web = "../id/examples/roc-web-wasm/web/";
 const shared = ["runtime.mjs","midway.mjs","renderer.mjs","styles.css"];
@@ -23,8 +25,10 @@ async function open(context, build) {
   page.on("pageerror",err=>errors.push(err.message));
   const assets = {
     async fetch(req) {
-      if (build!=="previous" && req.url===new URL("../community/target.mjs",base).href)
-        return new Response(await readFile("community/target.mjs"),{headers:{"Content-Type":"text/javascript"}});
+      if (req.url===new URL("../community/target.mjs",base).href) {
+        const target=build==="previous" ? join(previous,"../community/target.mjs") : "community/target.mjs";
+        return new Response(await readFile(target),{headers:{"Content-Type":"text/javascript"}});
+      }
       assert.ok(req.url.startsWith(base),req.url);
       const path = req.url.slice(base.length) || "index.html";
       const root = build==="previous" || path.startsWith("apps/") ? previous :
@@ -50,7 +54,7 @@ async function open(context, build) {
   await page.goto(base+"?app=checklist");
   await page.waitForSelector('body[data-state="ready"]');
   await page.tap("#copies summary");
-  assert.equal(await page.locator("#copy-backup").count(),build==="previous" ? 0 : 1);
+  assert.equal(await page.locator("#copy-backup").count(),build==="previous" && !previousBackup ? 0 : 1);
   page.on("request",req=>errors.push("unexpected request "+req.url()));
   return page;
 }

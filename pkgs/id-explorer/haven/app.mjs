@@ -3,7 +3,11 @@ import { drawScene } from "./scene.mjs";
 
 
 const $=id=>document.getElementById(id);
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const key="id.sky-courier.v1";
+if (globalThis.idSaveStorage) {
+  $("save-help").textContent = "Your solo voyage saves locally with private cloud backup on by default. Dock supplies stay separate.";
+}
 const ports=["Fern","Ember","Halo"];
 const names=["Food","Ore","Prism"];
 const pets=["Pip","Mica","Nova"];
@@ -88,9 +92,9 @@ function serialized() {return JSON.stringify({format,snapshot:guest.snapshot()})
 function save() {
   const message=$("storage");
   try {
-    if (broken || localStorage.getItem(key)!==lastSave) throw new Error();
+    if (broken || saveStorage().getItem(key)!==lastSave) throw new Error();
     lastSave=serialized();
-    localStorage.setItem(key,lastSave);
+    saveStorage().setItem(key,lastSave);
     message.textContent="Saved in this browser.";
   } catch {
     message.textContent="Local save unavailable or changed in another tab. Save a file to keep this voyage.";
@@ -153,7 +157,7 @@ async function boot() {
     }
     guest=await WebWasmApp.instantiate(bytes);
     try {
-      lastSave=localStorage.getItem(key);
+      lastSave=saveStorage().getItem(key);
       if (lastSave!==null) guest=await decode(lastSave);
     } catch {
       broken=true;

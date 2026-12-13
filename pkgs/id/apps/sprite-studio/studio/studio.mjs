@@ -91,7 +91,7 @@ let indexPromise, page=0, browsing=0, typing, picking=false;
 const pageSize=24, picks=new Map(), labels=new WeakMap();
 const pinnedKey='id.sprite-studio.packs.v1';
 let pinned=new Set();
-try{pinned=new Set(JSON.parse(localStorage.getItem(pinnedKey)||'[]'));}catch{}
+try{pinned=new Set(JSON.parse((globalThis.idSaveStorage??localStorage).getItem(pinnedKey)||'[]'));}catch{}
 function expandBank(){ $('bank').classList.add('expanded'); }
 function closeBank(){
   $('bank').classList.remove('expanded');
@@ -336,7 +336,7 @@ function browse(){
 on('pinPack',()=>{
   const slug=$('packFilter').value,next=new Set(pinned);
   if(next.has(slug))next.delete(slug);else next.add(slug);
-  try{localStorage.setItem(pinnedKey,JSON.stringify([...next]));}
+  try{(globalThis.idSaveStorage??localStorage).setItem(pinnedKey,JSON.stringify([...next]));}
   catch{$('caption').textContent='Unable to save pack shortcuts on this device.';return;}
   pinned=next;
   $('pinPack').ariaPressed=String(pinned.has(slug));
@@ -629,7 +629,7 @@ on('atlasPng',()=>atlas(true));
 on('atlasMap',()=>atlas(false));
 on('pack',()=>download('id-originals.json',JSON.stringify(art)));
 on('save',async()=>{
-  const label=prompt('Save a local copy as',freshName(sprite.name));
+  const label=prompt(globalThis.idSaveStorage?'Save a private copy as':'Save a local copy as',freshName(sprite.name));
   if(!label)return;
   const s=validate({...sprite,name:label.trim()});
   if(lib.entries.has(s.name))throw Error('Choose a fresh name');
@@ -1004,13 +1004,13 @@ on('more',()=>gallery([...earlier,cursor]));
 on('backPage',()=>gallery(earlier.slice(0,-1)));
 on('removeLocal',async()=>{
   const item=base;
-  if(saved.get(item.name)!==item || !confirm('Delete '+item.name+' from this device?'))return;
+  if(saved.get(item.name)!==item || !confirm('Delete '+item.name+(globalThis.idSaveStorage?' and its private backup?':' from this device?')))return;
   await deleteDrawing(item.name);
   saved.delete(item.name);ancestry.delete(item.name);
   lib.entries.delete(item.name);lib.pins.delete(await hashOf(item));
   localPilot(null);
   $('removeLocal').hidden=true;browse();refresh();
-  say('Device copy deleted. The open drawing is still editable.');
+  say('Saved copy deleted. The open drawing is still editable.');
 });
 async function restoreLink(){
   let draft;
@@ -1065,5 +1065,27 @@ async function start(){
   refresh();
   if(online)await restoreLink();
   if(issues.length)say(issues.join(' '),true);
+}
+if (globalThis.idSaveStorage) {
+  $('removeLocal').textContent='Delete saved sprite';
+  $('fileHint').textContent='Open one file to edit, or save several to My sprites. Private backups follow your save settings.';
+  window.addEventListener('id-saves-restored',guard(async event=>{
+    const {kind,names}=event.detail;
+    if (kind==='app' && names.includes(pinnedKey)) {
+      pinned=new Set(JSON.parse(globalThis.idSaveStorage.getItem(pinnedKey)||'[]'));
+      browse();
+    }
+    if (kind!=='sprite')return;
+    const rows=new Map((await readShelf()).map(row=>[row.name,row]));
+    for(const name of names) {
+      const old=saved.get(name);
+      if(old && lib.entries.get(name)===old)lib.entries.delete(name);
+      saved.delete(name);ancestry.delete(name);
+      const row=rows.get(name);
+      if(row){saved.set(name,await lib.add(row.artwork));ancestry.set(name,row.parent);}
+    }
+    // A running edit is independent of the backing shelf.
+    browse();
+  }));
 }
 guard(start)();

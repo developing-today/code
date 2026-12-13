@@ -39,10 +39,11 @@ const rescued={
 const names={fox:"Pip",rabbit:"Rue",bear:"Bo"};
 const $=id=>document.getElementById(id);
 const text=(id,s)=>{ $(id).textContent=s; };
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const storage="aurora.lastRescue.v1";
 function readSave() {
   try {
-    const raw=localStorage.getItem(storage);
+    const raw=saveStorage().getItem(storage);
     if(raw && raw.length<8500) return JSON.parse(raw)??{};
   } catch {}
   return {};
@@ -86,7 +87,7 @@ export function mountRescue(game) {
       log.splice(8);
     }
     try {
-      localStorage.setItem(storage,JSON.stringify({save:snapshot,sound,paintId,rival:rival?.snapshot,wins:log.map(v=>v.save)}));
+      saveStorage().setItem(storage,JSON.stringify({save:snapshot,sound,paintId,rival:rival?.snapshot,wins:log.map(v=>v.save)}));
     } catch { storageError=true; }
   }
   function say(s,warn=false) {
