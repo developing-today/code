@@ -1,5 +1,6 @@
 """Build from a kit project with the pinned compiler, using the existing ID hosts."""
 import base64
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -64,22 +65,22 @@ def standalone(root, wasm):
     return html
 
 
-def build(root, args, hosts):
-    app = args.project.resolve(strict=True)
-    room = args.target == "room"
-    target = "web" if room else args.target
-    core, entry = app / "core/main.roc", app / target / "main.roc"
-    if room and not (entry.parent / "live.mjs").is_file():
+def output_path(app, target, args, hosts):
+    adapter = "web" if target == "room" else target
+    core, entry = app / "core/main.roc", app / adapter / "main.roc"
+    if target == "room" and not (entry.parent / "live.mjs").is_file():
         raise ValueError("room requires a live web adapter. Create an app with new NAME --template live.")
     if not core.is_file() or not entry.is_file():
         available = [name for name in hosts if (app / name / "main.roc").is_file()]
         options = ", ".join(available) or "none"
-        raise ValueError(f"expected core/main.roc and {target}/main.roc in {app}. Available hosts: {options}")
-    suffix = {"web": ".html", "program": ".wasm", "stdio": "", "room": "-room.zip"}[args.target]
-    dest = args.output or app / "dist" / (app.name + suffix)
+        raise ValueError(f"expected core/main.roc and {adapter}/main.roc in {app}. Available hosts: {options}")
+    suffix = {"web": ".html", "program": ".wasm", "stdio": "", "room": "-room.zip"}[target]
+    if args.target == "all" or not args.output:
+        dest = (args.output or app / "dist") / (app.name + suffix)
+    else:
+        dest = args.output
     if not args.output and dest.parent.is_symlink():
         raise ValueError("the default output directory is a link. Choose an explicit --output.")
-    # Never replace an existing file until the new build has passed its checks.
     if os.path.lexists(dest):
         if dest.is_symlink() or not dest.is_file():
             raise ValueError(f"output must be a regular file: {dest}")
@@ -88,9 +89,52 @@ def build(root, args, hosts):
     if args.output and not dest.parent.is_dir():
         raise ValueError(f"output directory does not exist: {dest.parent}")
     if dest.suffix == ".roc" or dest.resolve() in (entry.resolve(), core.resolve()) or (
-            target == "web" and dest.resolve().parent == entry.parent.resolve() and
+            adapter == "web" and dest.resolve().parent == entry.parent.resolve() and
             dest.suffix in (".mjs", ".css", ".html")):
         raise ValueError("choose an output outside the Roc source files")
+    return dest
+
+
+@contextmanager
+def publication_lock(directory):
+    """Keep concurrent kit builds from interleaving replacements or rollbacks."""
+    if os.name != "posix":
+        yield
+        return
+    import fcntl
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def publish(directory, staged, replace):
+    # Never swap the whole directory. Keep the old inodes until the last
+    # destination succeeds, even if another process creates a file mid-build.
+    with publication_lock(directory), ExitStack() as rollback:
+        for artifact, dest in staged:
+            if replace and os.path.lexists(dest):
+                if dest.is_symlink() or not dest.is_file():
+                    raise ValueError(f"output must be a regular file: {dest}")
+                if len(staged) > 1:
+                    backup = artifact.with_name(artifact.name + ".previous")
+                    os.link(dest, backup)
+                    rollback.callback(backup.replace, dest)
+                artifact.replace(dest)
+            else:
+                os.link(artifact, dest)
+                rollback.callback(dest.unlink)
+        rollback.pop_all()
+
+
+def build(root, args, hosts):
+    app = args.project.resolve(strict=True)
+    targets = list(hosts) if args.target == "all" else [args.target]
+    if args.target == "all" and args.output and (args.output.is_symlink() or not args.output.is_dir()):
+        raise ValueError("--target all requires an existing output directory, not a link or file")
+    outputs = {target: output_path(app, target, args, hosts) for target in targets}
     roc = shutil.which(os.environ.get("ROC", "roc"))
     tag = (root / "nix/roc-version").read_text().strip()
     if not roc:
@@ -103,25 +147,29 @@ def build(root, args, hosts):
     if not zig:
         raise ValueError("Zig is missing. Use the ID toolchain or set ZIG.")
     subprocess.run([roc, "test", "core/main.roc"], cwd=app, check=True)
-    subprocess.run(["bash", "build-host.sh"], cwd=root / "examples" / hosts[target],
-                   env=dict(os.environ, ZIG=str(Path(zig).absolute())), check=True)
+    directory = outputs[targets[0]].parent
     if not args.output:
-        dest.parent.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
-        artifact = Path(tmp).absolute() / ("native" if target == "stdio" else "app.wasm")
-        flags = ["--target=x64musl"] if target == "stdio" else ["--target=wasm32", "--wasm-memory=8454144"]
-        subprocess.run([roc, "build", "main.roc", *flags, f"--output={artifact}"],
-                       cwd=entry.parent, check=True)
-        if room:
-            from roc_kit_room import room_archive
-            artifact = room_archive(root, entry.parent, artifact, live_page(root, entry.parent, artifact))
-        elif target == "web":
-            html = (live_page(root, entry.parent, artifact) if (entry.parent / "live.mjs").is_file()
-                    else standalone(root, artifact))
-            artifact = artifact.with_suffix(".html")
-            artifact.write_text(html, encoding="utf-8")
-        if args.replace:
-            artifact.replace(dest)
-        else:
-            os.link(artifact, dest)
-    print(f"Built {args.target} at {dest.absolute()}")
+        directory.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        staged = []
+        for target, dest in outputs.items():
+            adapter = "web" if target == "room" else target
+            source = app / adapter
+            subprocess.run(["bash", "build-host.sh"], cwd=root / "examples" / hosts[adapter],
+                           env=dict(os.environ, ZIG=str(Path(zig).absolute())), check=True)
+            artifact = Path(tmp).absolute() / ("native" if adapter == "stdio" else f"{adapter}.wasm")
+            flags = ["--target=x64musl"] if adapter == "stdio" else ["--target=wasm32", "--wasm-memory=8454144"]
+            subprocess.run([roc, "build", "main.roc", *flags, f"--output={artifact}"],
+                           cwd=source, check=True)
+            if target == "room":
+                from roc_kit_room import room_archive
+                artifact = room_archive(root, source, artifact, live_page(root, source, artifact))
+            elif target == "web":
+                html = (live_page(root, source, artifact) if (source / "live.mjs").is_file()
+                        else standalone(root, artifact))
+                artifact = artifact.with_suffix(".html")
+                artifact.write_text(html, encoding="utf-8")
+            staged.append((artifact, dest))
+        publish(directory, staged, args.replace)
+    for target, dest in outputs.items():
+        print(f"Built {target} at {dest.absolute()}")
