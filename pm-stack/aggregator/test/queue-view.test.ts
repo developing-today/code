@@ -184,6 +184,7 @@ describe("buildQueueView (#1160)", () => {
     const resolvedOnly = "developing-today/code#105";
     const merged = "developing-today/code#106";
     const openWithUnknown = "developing-today/code#107";
+    const orchestrationWithUnknown = "developing-today/code#109";
     const view = buildQueueView({
       board: [],
       pool: [
@@ -194,14 +195,27 @@ describe("buildQueueView (#1160)", () => {
         poolItem({ ref: openWithUnknown, title: "Unknown blocker remains", status: "Blocked", blockedBy: [closed, unknown] }),
       ],
       items: new Map(),
-      orchestration: null,
+      orchestration: section([
+        task("Only resolved dependency", "blocked", "today", {
+          ref: "developing-today/code#110",
+          blockedBy: [{ task: "Closed prerequisite", ref: closed, status: "in-progress" }],
+        }),
+        task("Unknown dependency remains", "blocked", "today", {
+          ref: orchestrationWithUnknown,
+          blockedBy: [
+            { task: "Closed prerequisite", ref: closed, status: "in-progress" },
+            { task: "Unobserved prerequisite", ref: unknown, status: "in-progress" },
+          ],
+        }),
+      ]),
       now: NOW,
     });
 
     expect(view.inProgress.map((item) => item.ref)).not.toContain(closed);
     expect(view.nextUp.map((item) => item.ref)).not.toContain(merged);
-    expect(view.blocked.map((item) => item.ref)).toEqual([openWithUnknown]);
+    expect(view.blocked.map((item) => item.ref)).toEqual([openWithUnknown, orchestrationWithUnknown]);
     expect(view.blocked[0].blockedBy).toEqual([unknown]);
+    expect(view.blocked[1].blockedBy).toEqual(["Unobserved prerequisite (in-progress)"]);
   });
 
   test("includes blockers from Project edges and orchestration with holder and age", () => {
