@@ -73,8 +73,8 @@ use tokio::{
 };
 
 use crate::abuse::{
-    AbuseEvaluator, AbusePolicy, BudgetPolicy, BudgetUsage, ConnectionId, Counters, Direction,
-    EndpointId as AbuseEndpointId, NodeId, RefusalReason,
+    ABUSE_COUNTER_RETENTION_MS, AbuseEvaluator, AbusePolicy, BudgetPolicy, BudgetUsage,
+    ConnectionId, Counters, Direction, EndpointId as AbuseEndpointId, NodeId, RefusalReason,
 };
 use crate::event_store::BlockList;
 use crate::frames::{read_frame_body, read_frame_len};
@@ -102,8 +102,6 @@ pub struct WorldModuleInfo {
 
 /// Concurrent sessions allowed on one connection.
 const MAX_SESSIONS_PER_CONNECTION: usize = 16;
-/// Keep operator-visible transport counters for the most recent day.
-const ABUSE_COUNTER_RETENTION_MS: u64 = 24 * 60 * 60 * 1_000;
 
 use crate::world_session::encode_hex;
 
