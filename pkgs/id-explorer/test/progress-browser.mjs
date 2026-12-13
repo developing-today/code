@@ -67,7 +67,7 @@ async function exercise(browser, server, mf) {
     const file = root + (path === player ? path + "index.html" : path);
     const body = await readFile(file);
     res.writeHead(200, {"content-type":mime[file.split(".").pop()]});
-    const marker = new URL(req.url,origin).searchParams.has("private") ? " data-private-saves" : "";
+    const marker = new URL(req.url,origin).searchParams.has("fixtureSaves") ? " data-private-saves" : "";
     res.end(path === player ? body.toString().replace("<body", "<body data-launchpad"+marker) : body);
   }
   server.on("request", (req, res) => serve(req, res).catch(error => {
@@ -95,7 +95,7 @@ async function exercise(browser, server, mf) {
   const records = async page => JSON.parse(await page.textContent("#records"));
   const status = (page, text) => page.locator("#auto-note").filter({hasText:text}).waitFor();
   async function open(page, app = "checklist", automatic=false) {
-    if (app) await page.goto(base+"?app="+app+(automatic?"&private=1":""));
+    if (app) await page.goto(base+"?app="+app+(automatic?"&fixtureSaves=1":""));
     else await page.reload();
     await page.waitForSelector('body[data-state="ready"]');
     const panel = page.locator("#autosave");
@@ -294,6 +294,22 @@ async function exercise(browser, server, mf) {
   assert.equal(requests.filter(c=>c.op==="write").length,count);
   await write(other,()=>preference(true));
   assert.notEqual(copies[0].id,firstDeviceCopy);
+
+  // A browser can refuse the backup cookie even though the device key
+  // is valid. Retry a rejected request once, then keep editing locally.
+  const blocked=await device(390);
+  await signIn(blocked);
+  let refused=0;
+  await blocked.route(base+"progress",route=>{
+    refused++;
+    return route.fulfill({status:401,body:"{}"});
+  });
+  await autoOpen(blocked);
+  await status(blocked,/retry/i);
+  assert.equal(refused,2);
+  await command(blocked,"add pending Still local");
+  await blocked.waitForSelector("#auto-resume:enabled");
+  assert.equal((await records(blocked)).items,1);
   assert.deepEqual(errors, []);
 }
 
