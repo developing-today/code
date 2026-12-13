@@ -1886,6 +1886,255 @@ mod tests {
         })
     }
 
+    const TEST_CALLER_CONTEXT_SECRET: &[u8; 32] = b"0123456789abcdef0123456789abcdef";
+    const TEST_CALLER_CONTEXT_ISSUER: &str = "https://hosted.example";
+    const TEST_CALLER_CONTEXT_AUDIENCE: &str = "world-service";
+
+    fn test_caller_context(jurisdiction: &str) -> String {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use sha2::Digest as _;
+
+        fn hmac_sha256(secret: &[u8], message: &[u8]) -> [u8; 32] {
+            let mut key = [0_u8; 64];
+            key[..secret.len()].copy_from_slice(secret);
+            let mut inner_pad = [0x36_u8; 64];
+            let mut outer_pad = [0x5c_u8; 64];
+            for index in 0..64 {
+                inner_pad[index] ^= key[index];
+                outer_pad[index] ^= key[index];
+            }
+            let mut inner = sha2::Sha256::new();
+            inner.update(inner_pad);
+            inner.update(message);
+            let inner = inner.finalize();
+            let mut outer = sha2::Sha256::new();
+            outer.update(outer_pad);
+            outer.update(inner);
+            outer.finalize().into()
+        }
+
+        let issued_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let header = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&serde_json::json!({
+                "alg": "HS256",
+                "typ": id_worlds::world_caller_context::WORLD_CALLER_CONTEXT_TYPE,
+            }))
+            .unwrap(),
+        );
+        let claims = URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&serde_json::json!({
+                "iss": TEST_CALLER_CONTEXT_ISSUER,
+                "aud": TEST_CALLER_CONTEXT_AUDIENCE,
+                "sub": "0123456789abcdef0123456789abcdef",
+                "jurisdiction": jurisdiction,
+                "iat": issued_at,
+                "exp": issued_at + id_worlds::world_caller_context::WORLD_CALLER_CONTEXT_LIFETIME_SECONDS,
+            }))
+            .unwrap(),
+        );
+        let signing_input = format!("{header}.{claims}");
+        let signature = hmac_sha256(TEST_CALLER_CONTEXT_SECRET, signing_input.as_bytes());
+        format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(signature))
+    }
+
+    fn caller_context_sessions() -> HeldHttpsSessions {
+        HeldHttpsSessions {
+            inner: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            caller_context_config: Some(Arc::new(CallerContextConfig {
+                secret: Arc::from(TEST_CALLER_CONTEXT_SECRET.as_slice()),
+                issuer: Arc::from(TEST_CALLER_CONTEXT_ISSUER),
+                audience: Arc::from(TEST_CALLER_CONTEXT_AUDIENCE),
+            })),
+            current_caller: None,
+        }
+    }
+
+    async fn partitioned_test_hub() -> WorldHub {
+        use id_worlds::world_hub::{HubLimits, OpenFuture, WorldOpener};
+
+        struct PartitionedOpener(Arc<id_worlds::world_hub::testing::MemoryOpener>);
+
+        impl WorldOpener for PartitionedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                self.0.open(name, create)
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.0.exists(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.0.list()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                Some("us")
+            }
+
+            fn durable(&self) -> bool {
+                self.0.durable()
+            }
+        }
+
+        let hub = WorldHub::new(
+            Arc::new(PartitionedOpener(
+                id_worlds::world_hub::testing::MemoryOpener::new(false),
+            )),
+            Some("admin".to_owned()),
+            "present",
+            HubLimits::default(),
+        );
+        drop(hub.lease(Some("present"), Some("admin")).await.unwrap());
+        hub
+    }
+
+    fn caller_context_app(hub: WorldHub) -> axum::Router {
+        world_routes().with_state(WorldWebState {
+            hub: Some(hub),
+            cookie_secure: false,
+            https_sessions: caller_context_sessions(),
+        })
+    }
+
+    async fn connect_with_caller_context(
+        addr: std::net::SocketAddr,
+        join: serde_json::Value,
+        caller_context: Option<&str>,
+    ) -> Client {
+        let mut request = format!("ws://{addr}/ws/world")
+            .into_client_request()
+            .unwrap();
+        if let Some(caller_context) = caller_context {
+            request.headers_mut().insert(
+                "x-id-world-caller-context",
+                axum::http::HeaderValue::from_str(caller_context).unwrap(),
+            );
+        }
+        let (mut client, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        client
+            .send(ClientMessage::Text(join.to_string().into()))
+            .await
+            .unwrap();
+        client
+    }
+
+    async fn post_session_with_caller_context(
+        router: &axum::Router,
+        session_id: &str,
+        join: serde_json::Value,
+        caller_context: Option<&str>,
+    ) -> serde_json::Value {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(format!("/id/session/{session_id}"))
+            .header("content-type", "application/json");
+        if let Some(caller_context) = caller_context {
+            request = request.header("x-id-world-caller-context", caller_context);
+        }
+        let response = router
+            .clone()
+            .oneshot(request.body(Body::from(join.to_string())).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn first_https_session_frame(response: &serde_json::Value) -> serde_json::Value {
+        serde_json::from_str(response["frames"][0].as_str().unwrap()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn hosted_caller_context_gates_websocket_sessions_before_world_lookup() {
+        let addr = serve(caller_context_app(partitioned_test_hub().await)).await;
+        let join = |world: &str| {
+            serde_json::json!({
+                "type": "join",
+                "world": world,
+                "capability": "invalid",
+            })
+        };
+
+        let mut anonymous = connect_with_caller_context(addr, join("absent"), None).await;
+        let anonymous = next_frame(&mut anonymous).await.unwrap();
+        let mut forged = connect_with_caller_context(addr, join("absent"), Some("forged")).await;
+        let forged = next_frame(&mut forged).await.unwrap();
+        let mut foreign =
+            connect_with_caller_context(addr, join("absent"), Some(&test_caller_context("eu")))
+                .await;
+        let foreign = next_frame(&mut foreign).await.unwrap();
+        let mut unknown_world =
+            connect_with_caller_context(addr, join("absent"), Some(&test_caller_context("us")))
+                .await;
+        let unknown_world = next_frame(&mut unknown_world).await.unwrap();
+
+        assert_eq!(anonymous["message"], "unknown world");
+        assert_eq!(forged, anonymous);
+        assert_eq!(foreign, anonymous);
+        assert_eq!(unknown_world, anonymous);
+
+        let mut matching =
+            connect_with_caller_context(addr, join("present"), Some(&test_caller_context("us")))
+                .await;
+        let matching = next_frame(&mut matching).await.unwrap();
+        assert_eq!(matching["message"], "join denied");
+    }
+
+    #[tokio::test]
+    async fn hosted_caller_context_gates_https_fallback_sessions_before_world_lookup() {
+        let router = caller_context_app(partitioned_test_hub().await);
+        let join = |world: &str| {
+            serde_json::json!({
+                "type": "join",
+                "world": world,
+                "capability": "invalid",
+            })
+        };
+
+        let anonymous =
+            post_session_with_caller_context(&router, "anonymous", join("absent"), None).await;
+        let forged =
+            post_session_with_caller_context(&router, "forged", join("absent"), Some("forged"))
+                .await;
+        let foreign = post_session_with_caller_context(
+            &router,
+            "foreign",
+            join("absent"),
+            Some(&test_caller_context("eu")),
+        )
+        .await;
+        let unknown_world = post_session_with_caller_context(
+            &router,
+            "unknown",
+            join("absent"),
+            Some(&test_caller_context("us")),
+        )
+        .await;
+        let anonymous_frame = first_https_session_frame(&anonymous);
+        assert_eq!(anonymous_frame["message"], "unknown world");
+        assert_eq!(first_https_session_frame(&forged), anonymous_frame);
+        assert_eq!(first_https_session_frame(&foreign), anonymous_frame);
+        assert_eq!(first_https_session_frame(&unknown_world), anonymous_frame);
+
+        let matching = post_session_with_caller_context(
+            &router,
+            "matching",
+            join("present"),
+            Some(&test_caller_context("us")),
+        )
+        .await;
+        assert_eq!(
+            first_https_session_frame(&matching)["message"],
+            "join denied"
+        );
+    }
+
     fn invite_request(auth: Option<&str>) -> Request<Body> {
         invite_body(auth, r#"{"display_name":"guest"}"#)
     }
