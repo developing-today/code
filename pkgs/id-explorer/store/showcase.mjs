@@ -2,7 +2,31 @@
 // not instantiate a guest, join a game, or touch browser saves to browse.
 // Dynamic imports let a minimal store package keep its normal launch UI.
 let collection, garden;
+let postcards;
 function sample(id) {
+  if (id === "signal-loom") return import("../signal/preview.mjs").then(({preview})=>({
+    count:3, mode:"Solo · Challenge links", label:"Puzzle",
+    hint:"Tap a tile to rotate it. Connect the stars, then share the board number with a friend.", draw:preview,
+  }));
+  if (id === "sky-courier") {
+    postcards ??= Promise.all([0,1,2].map(async port=>{
+      const img=new Image();
+      img.src="../haven/port-"+port+".svg";
+      await img.decode();
+      return img;
+    }));
+    return postcards.then(images=>({
+      count:3,mode:"Solo · Shared docks",label:"Spaceport",
+      hint:"Buy food on Fern, fly to Ember and sell your cargo. Visit the shared dock to help light its beacon.",
+      draw(index,width){
+        const canvas=document.createElement("canvas");
+        canvas.width=width;
+        canvas.height=Math.round(width*0.48);
+        canvas.getContext("2d").drawImage(images[index],0,0,width,canvas.height);
+        return canvas;
+      },
+    }));
+  }
   if (id === "garden") {
     garden ??= import("../player/club/garden.mjs");
     return garden.then(({ gardenPreview }) => ({

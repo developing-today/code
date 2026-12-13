@@ -79,6 +79,7 @@ const localCaps = new Set(["players","time.tick","layout.self","time.now","sched
 const examples = {
   "calc-basic":"0.1 + 0.2", "calc-graph":"plot x^2 - 2", "calc-prog":"set 0xff",
   "calc-units-fx":"1 mi to km", "calc-sci-rpn":"0.1 0.2 +", "bill-split":"split 42.50 3 18",
+  "sky-courier":"buy 0",
   "floor-pack":"floor 15 12 20 36.50 10",
   "drive-time":"drive 22:15 180 60 30",
   "power-cost":"power 1500 4 30 16.5",
@@ -99,6 +100,7 @@ const examples = {
   "notes-wall":"add Pick up a library book", "sheets":"set A2 40", "irc":"/join #general", "launchpad":"next", "light-trails":"players 3",
 };
 const hints = {
+  "sky-courier":"Buy food with buy 0, fly to Ember with fly 1 and sell with sell 0. Try Drift Haven in the store for illustrated routes and shared docks.",
   "obsidian":"Use [[double brackets]] to link notes. Save & move keeps the whole vault together.",
   "bridge":"Start with bid 1C, then switch seats with as e and enter bid pass.",
   "codenames":"Choose as red-spymaster and give a clue such as clue river 2. Switch to as red-agent and enter guess 1.",

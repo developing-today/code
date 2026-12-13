@@ -15,6 +15,10 @@ not a static site — Pages cannot host it.
   a browser UI — never a copy of, or a window into, any operator's
   node data.
 
+## Drift Haven
+
+[Play Sky Courier](https://id-launchpad.developing-today.workers.dev/try/haven/) to learn the three trading routes. [Join a shared dock](https://id-launchpad.developing-today.workers.dev/try/haven/?dock=1) to visit cabins, barter, send gifts and build a beacon. [Signal Loom](https://id-launchpad.developing-today.workers.dev/try/signal/) lets friends compare their solutions on the same board. [Crew Calls](https://id-launchpad.developing-today.workers.dev/try/crew/) schedules game nights across time zones. See the [play guide and storage limits](haven/README.md).
+
 ## Mobile demo controls
 
 Select **All apps** to filter by category or find a demo by name or activity. Chat and Forum

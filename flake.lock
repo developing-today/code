@@ -1726,11 +1726,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797004244,
-        "narHash": "sha256-rXQnr9u+eHrlV4jGhyGhXC1JtAs1pseKKgfbTC4Srqk=",
+        "lastModified": 1797086947,
+        "narHash": "sha256-6U64BTdfd2NLCssRCMFjouwFkZZJB9KlGzgrufjBhIA=",
         "owner": "developing-today-forks",
         "repo": "openchamber",
-        "rev": "b1c2f08875bf4957cbaf8353965e5869512dce15",
+        "rev": "26d8826ac5936d8c88d6f57c7ed818691747ab62",
         "type": "github"
       },
       "original": {

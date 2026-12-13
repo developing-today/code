@@ -12,10 +12,10 @@ export const bundled = [
       ...x, namespace:"id", name:x.id, kind:"app", featured:false,
       description:game?.description ?? x.description,
       asset, filename:asset?.split("/").pop() ?? null,
-      launch:x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
+      launch:x.id==="sky-courier" ? "/try/haven/" : x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
       topology:"local", shards:1, capacity:null, audience:"", image:"", video:"",
-      required:x.service ? [] : ["WebAssembly"], optional:x.permissions, pages:[],
-      degraded:x.service ? "Local browser edition. No private service connection." :
+      required:x.service ? [] : ["WebAssembly"], optional:x.id==="sky-courier" ? ["Network","Local storage"] : x.permissions, pages:[],
+      degraded:x.id==="sky-courier" ? "Fly solo without signing in. Visit Drift Haven on Launchpad to trade with neighbors." : x.service ? "Local browser edition. No private service connection." :
         ["phpbb","irc"].includes(x.id) ? "The public room and local demo have separate forms. Local changes stay on this device unless you share a save." :
         x.permissions.length ? "Local session. Network, execution and private workspace capabilities are unavailable." : "",
     };
