@@ -316,6 +316,26 @@
       "notes": "Manual dispatch with Chromium and locked Playwright. The job builds the Study Cards WASM module before serving it."
     },
     {
+      "id": "id.roc.bridge",
+      "paths": [
+        "pkgs/id/apps/bridge/core/App.roc",
+        "pkgs/id/apps/bridge/program/main.roc",
+        "pkgs/id/apps/bridge/README.md"
+      ],
+      "invocation": "nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge/program/main.roc",
+      "venue": {
+        "workflow": ".github/workflows/id-roc-game.yml",
+        "job_step": "board-games / Bridge tests",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [
+        21455
+      ],
+      "notes": "The in-source Roc expect suite verifies Bridge secrecy before the last play, deal-commitment revelation after the 52nd card, and rejection of a mismatched reveal."
+    },
+    {
       "id": "id.roc.codenames",
       "paths": ["pkgs/id/apps/codenames/program/main.roc"],
       "invocation": "roc test pkgs/id/apps/codenames/program/main.roc",
@@ -481,7 +501,8 @@
         "state": "active",
         "dispatchable": true
       },
-      "status": "mapped"
+      "status": "mapped",
+      "notes": "pasted_invitation_normal_cli_receipt in id-cli world.rs is explicitly ignored: it requires the built normal id executable and UDP loopback. Run via Fleet dispatch: cd pkgs/id && cargo build -p id --bin id && ID_CLI_BIN=\"${CARGO_TARGET_DIR:-$PWD/target}/debug/id\" cargo test -p id-cli --lib pasted_invitation_normal_cli_receipt -- --ignored --nocapture. This is an on-demand witness, not coverage supplied by the generic unit workflow. Optional ID_CLI_RECEIPT_PATH retains its CLI-created private bearer-free receipt for artifact publication."
     },
     {
       "id": "id.rust.integration",
@@ -2500,6 +2521,20 @@
       "status": "mapped",
       "related_issues": [6217],
       "notes": "Current workflow YAML has workflow_dispatch plus push/pull_request path filters for external-comms; the registry records configuration, not an automatic coverage claim."
+    },
+    {
+      "id": "pm-stack.external-comms.force-rls",
+      "paths": ["pm-stack/external-comms/test-force-rls.sh"],
+      "invocation": "bash pm-stack/external-comms/test-force-rls.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test external-comms FORCE RLS migration",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24669, 24834],
+      "notes": "Disposable PostgreSQL 16 oracle verifies unsafe-owner refusal, FORCE catalog state, owner and BYPASSRLS service writes, and data-preserving rollback; the Turso table remains outside PostgreSQL RLS."
     },
     {
       "id": "pm-stack.scheduled-history.collect",

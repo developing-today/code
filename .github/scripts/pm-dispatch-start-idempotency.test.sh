@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Contract test for #21835. Oracle: every transient retry of one POST carries
+# the same caller-supplied idempotency key, so the server can replay one receipt.
+set -euo pipefail
+
+SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../actions/pm-dispatch-start" && pwd)/post-session.sh"
+ACTION_YML="$(dirname "$SCRIPT")/action.yml"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$TMP/bin"
+
+cat >"$TMP/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+n=$(($(cat "$FAKE_CURL_STATE" 2>/dev/null || echo 0) + 1))
+echo "$n" >"$FAKE_CURL_STATE"
+key=""
+while (($#)); do
+  if [[ "$1" == "-H" && "${2:-}" == Idempotency-Key:* ]]; then key="${2#Idempotency-Key: }"; fi
+  shift
+done
+printf '%s\n' "$key" >>"$FAKE_CURL_KEYS"
+line="$(sed -n "${n}p" "$FAKE_CURL_SEQ")"
+[[ -n "$line" ]] || line="500|sequence exhausted"
+printf '%s\n%s' "${line#*|}" "${line%%|*}"
+EOF
+cat >"$TMP/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$TMP/bin/curl" "$TMP/bin/sleep"
+
+printf '%s\n' '502|gateway retry' '201|{"task_id":7,"issue_number":9}' >"$TMP/seq"
+response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
+  FAKE_CURL_KEYS="$TMP/keys" OIDC_TOKEN=test-token PAYLOAD='{"repo":"developing-today/code"}' \
+  IDEMPOTENCY_KEY=run-123-job-review bash "$SCRIPT")"
+[[ "$response" == $'{"task_id":7,"issue_number":9}\n201' ]] || {
+  echo "unexpected response: $response" >&2
+  exit 1
+}
+[[ "$(cat "$TMP/state")" == 2 ]] || {
+  echo "expected exactly two attempts" >&2
+  exit 1
+}
+[[ "$(cat "$TMP/keys")" == $'run-123-job-review\nrun-123-job-review' ]] || {
+  echo "retry did not reuse one idempotency key" >&2
+  cat "$TMP/keys" >&2
+  exit 1
+}
+echo "pass: transient retry reuses the same idempotency key"
+
+rm -f "$TMP/state"
+if PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
+  FAKE_CURL_KEYS="$TMP/keys" OIDC_TOKEN=test-token PAYLOAD='{}' IDEMPOTENCY_KEY=$'bad\nkey' \
+  bash "$SCRIPT" >"$TMP/out" 2>"$TMP/err"; then
+  echo "unsafe header key unexpectedly accepted" >&2
+  exit 1
+fi
+[[ ! -e "$TMP/state" ]] || {
+  echo "unsafe key reached curl" >&2
+  exit 1
+}
+echo "pass: unsafe idempotency key is rejected before network access"
+
+if bash "$SCRIPT" extra >"$TMP/out" 2>"$TMP/err"; then
+  echo "unexpected argument accepted" >&2
+  exit 1
+fi
+[[ "$(cat "$TMP/err")" == "usage: post-session.sh (no arguments)" ]] || {
+  echo "unexpected usage response" >&2
+  cat "$TMP/err" >&2
+  exit 1
+}
+echo "pass: helper rejects unaccounted command-line arguments"
+
+grep -Fq 'INPUT_IDEMPOTENCY_KEY: ${{ inputs['\''idempotency-key'\''] }}' "$ACTION_YML" || {
+  echo "action does not wire the idempotency-key input" >&2
+  exit 1
+}
+grep -Fq 'idempotency_key="$(python3 -c '\''import uuid; print(uuid.uuid4())'\'')"' "$ACTION_YML" || {
+  echo "action does not generate a key when none is supplied" >&2
+  exit 1
+}
+grep -Fq 'IDEMPOTENCY_KEY="$idempotency_key"' "$ACTION_YML" || {
+  echo "action does not pass its stable key to the retry helper" >&2
+  exit 1
+}
+echo "pass: action accepts or creates one key before calling the retry helper"
