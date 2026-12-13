@@ -32,6 +32,7 @@ use id_directory::directory_auth::{Caller, Signed};
 use id_directory::directory_view::DirectoryAction;
 use id_sync::wire_frame::{FrameError, FrameKind, FrameV1};
 use id_worlds::world::JoinCapability;
+use id_worlds::world_caller_context::{VerifiedWorldCaller, WorldCallerContextVerifier};
 use id_worlds::world_hub::{ResolveError, WorldHub};
 use id_worlds::world_session::{Inbound, InviteError, MAX_FRAME_BYTES, SessionIo, run_session};
 
@@ -116,7 +117,13 @@ impl Default for WorldWsAdapterRegistry {
             Arc::new(|state, socket| {
                 async move {
                     if let Some(hub) = state.hub {
-                        run_ws_session(&hub, socket, WS_PING_INTERVAL).await;
+                        run_ws_session_with_caller(
+                            &hub,
+                            socket,
+                            WS_PING_INTERVAL,
+                            state.https_sessions.current_caller.clone(),
+                        )
+                        .await;
                     }
                 }
                 .boxed()
@@ -127,11 +134,12 @@ impl Default for WorldWsAdapterRegistry {
             Arc::new(|state, socket| {
                 async move {
                     if let Some(hub) = state.hub {
-                        run_ws_session_with_format(
+                        run_ws_session_with_format_and_caller(
                             &hub,
                             socket,
                             WS_PING_INTERVAL,
                             WsInboundFormat::PostcardV1,
+                            state.https_sessions.current_caller.clone(),
                         )
                         .await;
                     }
@@ -213,8 +221,8 @@ pub fn world_routes_at_with_adapters(
     world_http_routes().route(
         socket,
         axum::routing::get(
-            move |State(state): State<WorldWebState>, ws: WebSocketUpgrade| {
-                handler_with_adapters(state, ws, adapters.clone())
+            move |State(state): State<WorldWebState>, headers: HeaderMap, ws: WebSocketUpgrade| {
+                handler_with_adapters(state, headers, ws, adapters.clone())
             },
         ),
     )
@@ -967,10 +975,13 @@ async fn invite_handler(
 }
 
 async fn handler_with_adapters(
-    state: WorldWebState,
+    mut state: WorldWebState,
+    headers: HeaderMap,
     ws: WebSocketUpgrade,
     adapters: WorldWsAdapterRegistry,
 ) -> Response {
+    let caller = state.https_sessions.verify_caller(&headers);
+    state.https_sessions = state.https_sessions.scoped_to_caller(caller);
     if state.hub.is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -1005,11 +1016,21 @@ async fn handler_with_adapters(
 const WS_PING_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 async fn run_ws_session(hub: &WorldHub, socket: WebSocket, ping_interval: std::time::Duration) {
-    run_ws_session_with_format(
+    run_ws_session_with_caller(hub, socket, ping_interval, None).await;
+}
+
+async fn run_ws_session_with_caller(
+    hub: &WorldHub,
+    socket: WebSocket,
+    ping_interval: std::time::Duration,
+    caller: Option<VerifiedWorldCaller>,
+) {
+    run_ws_session_with_format_and_caller(
         hub,
         socket,
         ping_interval,
         WsInboundFormat::LengthPrefixedJson,
+        caller,
     )
     .await;
 }
@@ -1027,11 +1048,12 @@ enum WsInboundFormat {
 /// One logical stream is carried by each `id.postcard.v1` WebSocket.
 const POSTCARD_STREAM_ID: u64 = 1;
 
-async fn run_ws_session_with_format(
+async fn run_ws_session_with_format_and_caller(
     hub: &WorldHub,
     socket: WebSocket,
     ping_interval: std::time::Duration,
     inbound_format: WsInboundFormat,
+    caller: Option<VerifiedWorldCaller>,
 ) {
     // The HTTP server has no configured durable Iroh endpoint identity.
     // Give this postcard connection an ephemeral Ed25519 endpoint ID for
@@ -1049,6 +1071,7 @@ async fn run_ws_session_with_format(
         pending: std::collections::VecDeque::new(),
         inbound_format,
         postcard_sender,
+        caller,
         postcard_recipient: None,
         next_postcard_sequence: 0,
         ping: tokio::time::interval_at(tokio::time::Instant::now() + ping_interval, ping_interval),
@@ -1105,6 +1128,7 @@ const HELD_SESSION_INBOUND_CAPACITY: usize = 256;
 /// capacity-64 drain channel held cannot stall the session.
 struct HeldSession {
     inbound: Mutex<Option<tokio::sync::mpsc::Sender<Inbound>>>,
+    caller: Option<VerifiedWorldCaller>,
     log: Mutex<HeldFrameLog>,
     notify: tokio::sync::Notify,
 }
@@ -1123,9 +1147,13 @@ impl std::fmt::Debug for HeldSession {
 }
 
 impl HeldSession {
-    fn new(inbound: tokio::sync::mpsc::Sender<Inbound>) -> Self {
+    fn new(
+        inbound: tokio::sync::mpsc::Sender<Inbound>,
+        caller: Option<VerifiedWorldCaller>,
+    ) -> Self {
         Self {
             inbound: Mutex::new(Some(inbound)),
+            caller,
             log: Mutex::new(HeldFrameLog {
                 frames: std::collections::VecDeque::new(),
                 next_seq: 1,
@@ -1240,12 +1268,69 @@ impl SessionIo for HeldSessionIo {
     }
 }
 
+#[derive(Clone)]
+struct CallerContextConfig {
+    secret: Arc<[u8]>,
+    issuer: Arc<str>,
+    audience: Arc<str>,
+}
+
+impl CallerContextConfig {
+    fn from_environment() -> Option<Self> {
+        let secret = std::env::var("WORLD_CALLER_CONTEXT_SECRET")
+            .ok()?
+            .into_bytes();
+        let issuer = std::env::var("WORLD_CALLER_CONTEXT_ISSUER").ok()?;
+        let audience = std::env::var("WORLD_CALLER_CONTEXT_AUDIENCE").ok()?;
+        if secret.len() < 32 || issuer.trim().is_empty() || audience.trim().is_empty() {
+            return None;
+        }
+        Some(Self {
+            secret: Arc::from(secret),
+            issuer: Arc::from(issuer),
+            audience: Arc::from(audience),
+        })
+    }
+}
+
+impl std::fmt::Debug for CallerContextConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallerContextConfig")
+            .field("secret_bytes", &self.secret.len())
+            .field("issuer", &self.issuer)
+            .field("audience", &self.audience)
+            .finish()
+    }
+}
+
 /// Registry of held HTTPS sessions, keyed by the client-chosen session
 /// ID in `/id/session/{id}`. One registry per served bridge state, so
-/// two apps served side by side never share sessions.
-#[derive(Clone, Default)]
+/// two apps served side by side never share sessions. The same state owns
+/// the hosted caller-context verifier used by both HTTP and WebSocket entry.
 pub struct HeldHttpsSessions {
     inner: Arc<Mutex<std::collections::HashMap<String, Arc<HeldSession>>>>,
+    caller_context_config: Option<Arc<CallerContextConfig>>,
+    current_caller: Option<VerifiedWorldCaller>,
+}
+
+impl Clone for HeldHttpsSessions {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+            caller_context_config: self.caller_context_config.clone(),
+            current_caller: self.current_caller.clone(),
+        }
+    }
+}
+
+impl Default for HeldHttpsSessions {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            caller_context_config: CallerContextConfig::from_environment().map(Arc::new),
+            current_caller: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for HeldHttpsSessions {
@@ -1255,6 +1340,25 @@ impl std::fmt::Debug for HeldHttpsSessions {
 }
 
 impl HeldHttpsSessions {
+    fn verify_caller(&self, headers: &HeaderMap) -> Option<VerifiedWorldCaller> {
+        let config = self.caller_context_config.as_ref()?;
+        let token = headers.get("x-id-world-caller-context")?.to_str().ok()?;
+        let verifier =
+            WorldCallerContextVerifier::new(&config.secret, &config.issuer, &config.audience)
+                .ok()?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs();
+        verifier.verify(token, now).ok()
+    }
+
+    fn scoped_to_caller(&self, caller: Option<VerifiedWorldCaller>) -> Self {
+        let mut scoped = self.clone();
+        scoped.current_caller = caller;
+        scoped
+    }
+
     fn get(&self, session_id: &str) -> Option<Arc<HeldSession>> {
         let inner = self
             .inner
@@ -1267,14 +1371,19 @@ impl HeldHttpsSessions {
     /// first use. A session whose driver has ended is replaced, so a
     /// POST after the previous session ended starts a fresh session
     /// under the same ID (the client re-joins, as after any drop).
-    fn get_or_spawn(&self, session_id: &str, hub: &WorldHub) -> Arc<HeldSession> {
+    fn get_or_spawn(
+        &self,
+        session_id: &str,
+        hub: &WorldHub,
+        caller: Option<VerifiedWorldCaller>,
+    ) -> Option<Arc<HeldSession>> {
         if let Some(session) = self.get(session_id) {
             if !session.is_ended() {
-                return session;
+                return (session.caller == caller).then_some(session);
             }
         }
         let (inbound_tx, inbound_rx) = tokio::sync::mpsc::channel(HELD_SESSION_INBOUND_CAPACITY);
-        let session = Arc::new(HeldSession::new(inbound_tx));
+        let session = Arc::new(HeldSession::new(inbound_tx, caller));
         {
             let mut inner = self
                 .inner
@@ -1306,15 +1415,22 @@ impl HeldHttpsSessions {
                 inner.remove(&session_id);
             }
         });
-        session
+        Some(session)
     }
 
-    fn remove(&self, session_id: &str) -> Option<Arc<HeldSession>> {
+    fn remove_for_caller(
+        &self,
+        session_id: &str,
+        caller: &Option<VerifiedWorldCaller>,
+    ) -> Option<Arc<HeldSession>> {
         let mut inner = self
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        inner.remove(session_id)
+        let matches = inner
+            .get(session_id)
+            .is_some_and(|session| session.caller.as_ref() == caller.as_ref());
+        matches.then(|| inner.remove(session_id)).flatten()
     }
 }
 
@@ -1386,7 +1502,19 @@ async fn https_session_post_handler(
         )
             .into_response();
     };
-    let session = state.https_sessions.get_or_spawn(&session_id, &hub);
+    let caller = state.https_sessions.verify_caller(&headers);
+    let session = state.https_sessions.get_or_spawn(&session_id, &hub, caller);
+    let Some(session) = session else {
+        return (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "frames": [serde_json::json!({"type": "error", "message": "unknown world"}).to_string()],
+                "session": session_id,
+                "ended": true,
+            })),
+        )
+            .into_response();
+    };
     let before = session.head_seq();
     {
         let inbound = session
@@ -1439,11 +1567,13 @@ async fn https_session_post_handler(
 async fn https_session_delete_handler(
     State(state): State<WorldWebState>,
     Path(session_id): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
     if state.hub.is_none() {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match state.https_sessions.remove(&session_id) {
+    let caller = state.https_sessions.verify_caller(&headers);
+    match state.https_sessions.remove_for_caller(&session_id, &caller) {
         Some(session) => {
             session.leave();
             StatusCode::NO_CONTENT.into_response()
@@ -1470,6 +1600,10 @@ async fn https_session_sse_handler(
     let Some(session) = state.https_sessions.get(&session_id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let caller = state.https_sessions.verify_caller(&headers);
+    if session.caller != caller {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let after = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
@@ -1527,6 +1661,7 @@ struct WsIo {
     /// Ephemeral Ed25519 endpoint ID used only by the versioned postcard
     /// response envelope; `None` preserves the existing JSON carrier.
     postcard_sender: Option<[u8; 32]>,
+    caller: Option<VerifiedWorldCaller>,
     /// Most recent direct-message sender, used as the reply recipient.
     postcard_recipient: Option<[u8; 32]>,
     /// Sequence within this WebSocket's sole postcard response stream.
@@ -1679,6 +1814,12 @@ impl SessionIo for WsIo {
                 .await
                 .is_ok()
         }
+    }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.caller
+            .as_ref()
+            .map(|caller| caller.jurisdiction.as_str())
     }
 }
 

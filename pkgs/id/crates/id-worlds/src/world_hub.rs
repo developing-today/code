@@ -594,6 +594,25 @@ impl WorldHub {
         self.pin.as_deref().unwrap_or(&self.inner.default_world)
     }
 
+    /// The server-configured storage partition, if this hub is partitioned.
+    /// This value comes from opener configuration, never a world name, journal
+    /// or caller-supplied hint.
+    #[must_use]
+    pub fn partition(&self) -> Option<&str> {
+        self.inner
+            .opener
+            .as_ref()
+            .and_then(|opener| opener.partition())
+    }
+
+    /// Whether the authenticated caller belongs to this hub's partition.
+    /// Unpartitioned hubs retain the existing capability-only behavior.
+    #[must_use]
+    pub fn admits_caller_jurisdiction(&self, caller_jurisdiction: Option<&str>) -> bool {
+        self.partition()
+            .is_none_or(|partition| caller_jurisdiction == Some(partition))
+    }
+
     /// Whether `token` is the process-wide admin token.
     #[must_use]
     pub fn admin_ok(&self, token: &str) -> bool {

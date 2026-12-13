@@ -100,6 +100,14 @@ pub trait SessionIo: Send {
         None
     }
 
+    /// Authenticated caller home jurisdiction, resolved by the trusted
+    /// server-side transport. This is a partition boundary only and never
+    /// grants world authority; client frames, query parameters and headers
+    /// must not supply it. Capability-only transports leave it unset.
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        None
+    }
+
     /// Identity-free outbound send counters for this connection, when the
     /// session runner provides them.
     fn outbound_metrics(&self) -> Option<std::sync::Arc<crate::world::SessionQueueMetrics>> {
