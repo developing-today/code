@@ -244,9 +244,15 @@ class MainTests(unittest.TestCase):
 
 class ClassificationReceiptTests(unittest.TestCase):
     def test_receipt_classifies_every_measured_table_without_claiming_cause(self):
-        receipt = (SCRIPT.parents[2] / "doc/evidence/2026-12-13_fleet-queue-d1-turso-classification.md").read_text()
+        receipt = (
+            SCRIPT.parents[2]
+            / "doc/evidence/2026-12-13_fleet-queue-d1-turso-classification.md"
+        ).read_text()
         measured = __import__("json").loads(
-            (SCRIPT.parents[2] / "doc/evidence/2026-12-13_fleet-queue-d1-turso-counts.json").read_text()
+            (
+                SCRIPT.parents[2]
+                / "doc/evidence/2026-12-13_fleet-queue-d1-turso-counts.json"
+            ).read_text()
         )
         rows = [line for line in receipt.splitlines() if line.startswith("| `")]
         classified = {line.split("|", 2)[1].strip(" `") for line in rows}

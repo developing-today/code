@@ -12,7 +12,7 @@ mkdir -p "$tmp/manifests"
 git -C "$tmp" init -q -b main
 
 valid() {
-cat > "$tmp/manifests/rc.yaml" <<'YAML'
+  cat >"$tmp/manifests/rc.yaml" <<'YAML'
 apiVersion: node.k8s.io/v1
 kind: RuntimeClass
 metadata:
@@ -30,7 +30,7 @@ YAML
 
 # Valid sandboxed class passes; a non-sandboxed class is out of scope.
 valid
-cat >> "$tmp/manifests/rc.yaml" <<'YAML'
+cat >>"$tmp/manifests/rc.yaml" <<'YAML'
 ---
 apiVersion: node.k8s.io/v1
 kind: RuntimeClass
@@ -44,18 +44,20 @@ YAML
 valid
 sed -i '/nodeSelector:/,+1d' "$tmp/manifests/rc.yaml"
 if (cd "$tmp" && bash "$source_script" >/dev/null 2>&1); then
-  echo "unexpected success: RuntimeClass without nodeSelector" >&2; exit 1
+  echo "unexpected success: RuntimeClass without nodeSelector" >&2
+  exit 1
 fi
 
 # Missing podFixed memory must fail.
 valid
 sed -i '/memory:/d' "$tmp/manifests/rc.yaml"
 if (cd "$tmp" && bash "$source_script" >/dev/null 2>&1); then
-  echo "unexpected success: RuntimeClass without podFixed.memory" >&2; exit 1
+  echo "unexpected success: RuntimeClass without podFixed.memory" >&2
+  exit 1
 fi
 
 # Kata handler without any overhead must fail.
-cat > "$tmp/manifests/rc.yaml" <<'YAML'
+cat >"$tmp/manifests/rc.yaml" <<'YAML'
 apiVersion: node.k8s.io/v1
 kind: RuntimeClass
 metadata:
@@ -66,11 +68,13 @@ scheduling:
     sandbox: kata
 YAML
 if (cd "$tmp" && bash "$source_script" >/dev/null 2>&1); then
-  echo "unexpected success: kata RuntimeClass without overhead" >&2; exit 1
+  echo "unexpected success: kata RuntimeClass without overhead" >&2
+  exit 1
 fi
 
 # Extra argument is a usage error (exit 2).
 if bash "$source_script" extra >/dev/null 2>&1; then
-  echo "unexpected success: extra argument" >&2; exit 1
+  echo "unexpected success: extra argument" >&2
+  exit 1
 fi
 echo "PASS: check-runtimeclass-admission contract test"

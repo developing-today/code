@@ -4,17 +4,28 @@ import type { TieredEntry } from "../src/model.ts";
 
 export function session(sessionId: string, parentId?: string): TieredEntry {
   return {
-    sessionId, parentId, title: sessionId,
+    sessionId,
+    parentId,
+    title: sessionId,
     lastActivityAt: "2026-12-12T12:00:00Z",
-    state: "stopped-for-question", order: 0, evidence: "Awaiting an answer",
-    tier: "needs-drew", drewReason: "A user answer is needed",
+    state: "stopped-for-question",
+    order: 0,
+    evidence: "Awaiting an answer",
+    tier: "needs-drew",
+    drewReason: "A user answer is needed",
   };
 }
 
 export function attentionView(all: TieredEntry[], drew = [all[0]!]): AttentionView {
   return {
-    all, drew, orchestrator: [], drewExtra: [], orchestratorExtra: [], watchdog: [],
-    expiredCount: 0, tierSource: { present: true, state: "live" },
+    all,
+    drew,
+    orchestrator: [],
+    drewExtra: [],
+    orchestratorExtra: [],
+    watchdog: [],
+    expiredCount: 0,
+    tierSource: { present: true, state: "live" },
   };
 }
 

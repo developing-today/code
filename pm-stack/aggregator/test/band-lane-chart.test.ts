@@ -53,7 +53,13 @@ type BandPoint = {
   time?: number | null;
 };
 type Band = { label: string; ariaLabel?: string; members: BandPoint[]; choices: BandPoint[]; leader?: BandPoint };
-type BandLaneChart = (title: string, metric: string, axisLabel: string, bands: Band[], preserveEmptyLanes?: boolean) => string;
+type BandLaneChart = (
+  title: string,
+  metric: string,
+  axisLabel: string,
+  bands: Band[],
+  preserveEmptyLanes?: boolean,
+) => string;
 
 function loadBandLaneChart(): BandLaneChart {
   const script = explorerScript();
@@ -138,26 +144,32 @@ describe("bandLaneChart behavioural (#8600)", () => {
   test("Group 6 keeps speed and tier identity when lanes are empty", () => {
     const fullFastLabel = "Fastest available (100th percentile) · Tier 1 · ≥ $0.01 · ≤ $0.10";
     const fullMidLabel = "At least 75th percentile · Tier 2 · > $0.10 · ≤ $1.00";
-    const svg = bandLaneChart("Lowest price", "cost", "USD / task", [
-      {
-        label: "Fastest (100th) · Tier 1",
-        ariaLabel: fullFastLabel,
-        members: [pt("fast-tier-1", 0.05)],
-        choices: [pt("fast-tier-1", 0.05)],
-      },
-      {
-        label: "Fastest (100th) · Tier 2",
-        ariaLabel: "Fastest available (100th percentile) · Tier 2 · > $0.10 · ≤ $1.00",
-        members: [],
-        choices: [],
-      },
-      {
-        label: "≥ 75th percentile · Tier 2",
-        ariaLabel: fullMidLabel,
-        members: [pt("mid-tier-2", 0.5)],
-        choices: [pt("mid-tier-2", 0.5)],
-      },
-    ], true);
+    const svg = bandLaneChart(
+      "Lowest price",
+      "cost",
+      "USD / task",
+      [
+        {
+          label: "Fastest (100th) · Tier 1",
+          ariaLabel: fullFastLabel,
+          members: [pt("fast-tier-1", 0.05)],
+          choices: [pt("fast-tier-1", 0.05)],
+        },
+        {
+          label: "Fastest (100th) · Tier 2",
+          ariaLabel: "Fastest available (100th percentile) · Tier 2 · > $0.10 · ≤ $1.00",
+          members: [],
+          choices: [],
+        },
+        {
+          label: "≥ 75th percentile · Tier 2",
+          ariaLabel: fullMidLabel,
+          members: [pt("mid-tier-2", 0.5)],
+          choices: [pt("mid-tier-2", 0.5)],
+        },
+      ],
+      true,
+    );
 
     expect(svg.match(/class="xpl-band-lane-label"/g)).toHaveLength(3);
     expect(svg).toContain("Fastest (100th) · Tier 1");
@@ -174,7 +186,7 @@ describe("bandLaneChart behavioural (#8600)", () => {
     expect(script).toContain('laneLabel: q === 100 ? "Fastest (100th)" : "≥ " + q + "th percentile"');
     expect(script).toContain('label: target.laneLabel + " · Tier " + (ci + 1)');
     expect(script).toContain('ariaLabel: target.label + " · " + cell.label');
-    expect(script).toContain('g6Lanes, true');
+    expect(script).toContain("g6Lanes, true");
   });
 
   test("lane card surface keeps its labels and white leader ring readable in both themes", () => {

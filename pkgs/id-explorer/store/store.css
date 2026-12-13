@@ -452,7 +452,8 @@ dialog::backdrop {
   margin-block: 1rem;
   overflow-wrap: anywhere;
 }
-#google > div, #google iframe {
+#google > div,
+#google iframe {
   max-width: 100%;
 }
 #google > [role="status"],
@@ -549,14 +550,14 @@ dialog::backdrop {
     gap: 7px;
     padding: 6px;
   }
-  #cards button:is([data-id="irc"],[data-id="phpbb"],[data-id="obsidian"]) {
+  #cards button:is([data-id="irc"], [data-id="phpbb"], [data-id="obsidian"]) {
     flex-basis: calc((100% - 16px) / 3);
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     text-align: center;
     gap: 3px;
   }
-  #cards button:is([data-id="irc"],[data-id="phpbb"],[data-id="obsidian"]) small,
+  #cards button:is([data-id="irc"], [data-id="phpbb"], [data-id="obsidian"]) small,
   #cards .star {
     display: none;
   }
@@ -665,11 +666,19 @@ dialog::backdrop {
   display: flex;
   gap: 4px;
 }
-#prev::before { content: "↑"; }
-#next::before { content: "↓"; }
+#prev::before {
+  content: "↑";
+}
+#next::before {
+  content: "↓";
+}
 @media (max-width: 740px) {
-  #prev::before { content: "←"; }
-  #next::before { content: "→"; }
+  #prev::before {
+    content: "←";
+  }
+  #next::before {
+    content: "→";
+  }
 }
 #all-apps {
   background: #173431;
@@ -872,15 +881,26 @@ dialog::backdrop {
   border-radius: 4px;
   box-shadow: 0 7px 0 -5px var(--accent);
 }
-.run-options { display: grid; gap: 7px; }
+.run-options {
+  display: grid;
+  gap: 7px;
+}
 .run-options div {
   display: grid;
-  grid-template-columns: 5rem minmax(0,1fr);
+  grid-template-columns: 5rem minmax(0, 1fr);
   gap: 6px;
 }
-.run-options dt { font-weight: 600; color: var(--muted); }
-.launch-guide summary { min-height: 44px; line-height: 44px; }
-.launch-guide details { border-top: 1px solid var(--border); }
+.run-options dt {
+  font-weight: 600;
+  color: var(--muted);
+}
+.launch-guide summary {
+  min-height: 44px;
+  line-height: 44px;
+}
+.launch-guide details {
+  border-top: 1px solid var(--border);
+}
 .game-bindings {
   display: flex;
   flex-wrap: wrap;
@@ -888,7 +908,11 @@ dialog::backdrop {
   padding: 0;
   margin: 10px 0 0;
 }
-.game-bindings li { display: flex; align-items: center; gap: 5px; }
+.game-bindings li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
 .game-bindings kbd {
   padding: 1px 6px;
   border: 1px solid #47617e;
@@ -896,12 +920,14 @@ dialog::backdrop {
   border-radius: 5px;
   background: #192f45;
 }
-.runtimes span:first-letter { text-transform: none; }
+.runtimes span:first-letter {
+  text-transform: none;
+}
 
 /* Midway: the same stage color, mint selection and gold type as the
    player. A complete board always fits, even for tall game views. */
 .art.game-cover {
-  background: radial-gradient(#203653,#0b1423);
+  background: radial-gradient(#203653, #0b1423);
 }
 .art.game-cover::before,
 .art.game-cover::after {
@@ -915,7 +941,7 @@ dialog::backdrop {
 }
 #directory-list li.game-entry {
   display: grid;
-  grid-template-columns: minmax(0,1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   background: #101a29;
   border: 1px solid var(--border);
@@ -952,8 +978,8 @@ dialog::backdrop {
 .game-stage canvas {
   display: block;
   width: 100%;
-  max-height: clamp(178px,38vh,410px);
-  max-height: clamp(178px,38dvh,410px);
+  max-height: clamp(178px, 38vh, 410px);
+  max-height: clamp(178px, 38dvh, 410px);
   object-fit: contain;
   min-width: 0;
 }
@@ -973,7 +999,9 @@ dialog::backdrop {
   padding: 4px 8px;
 }
 .scene-current {
-  font: 700 13px ui-monospace, monospace;
+  font:
+    700 13px ui-monospace,
+    monospace;
   color: #ffdc8a;
   text-align: center;
   min-width: 15ch;
@@ -1042,7 +1070,7 @@ dialog::backdrop {
 }
 .social {
   display: grid;
-  grid-template-columns: minmax(0,1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
 .social:empty {
@@ -1108,7 +1136,8 @@ dialog::backdrop {
   font-weight: 650;
   color: var(--accent);
 }
-.session-modes section, .session-modes .mode-key {
+.session-modes section,
+.session-modes .mode-key {
   padding: 12px;
   border-top: 1px solid var(--border);
   overflow-wrap: anywhere;
@@ -1119,15 +1148,28 @@ dialog::backdrop {
   color: var(--accent);
   font-size: 13px;
 }
-.session-modes .matched-mode { background: #16322e; }
-.session-modes .mode-key { color: var(--muted); }
-#directory-mode { flex: 1; min-height: 44px; font-size: 16px; }
+.session-modes .matched-mode {
+  background: #16322e;
+}
+.session-modes .mode-key {
+  color: var(--muted);
+}
+#directory-mode {
+  flex: 1;
+  min-height: 44px;
+  font-size: 16px;
+}
 @media (max-width: 590px) {
   .directory-filters {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 6px;
   }
-  .directory-filters select { width: 100%; padding-inline: 5px; }
-  #directory-reset { justify-self: end; }
+  .directory-filters select {
+    width: 100%;
+    padding-inline: 5px;
+  }
+  #directory-reset {
+    justify-self: end;
+  }
 }

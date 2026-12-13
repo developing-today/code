@@ -96,13 +96,13 @@ describe("epic rollups", () => {
     expect(bucketStart).toBeGreaterThanOrEqual(0);
     const bucket = html.slice(bucketStart, html.indexOf("</section>", bucketStart));
     expect(bucket).toContain("No epic (2)");
-    expect(bucket).toContain('/issues/5');
-    expect(bucket).toContain('/issues/8');
+    expect(bucket).toContain("/issues/5");
+    expect(bucket).toContain("/issues/8");
     expect(bucket).toContain("issue closed");
     expect(bucket).toContain("Todo");
-    expect(bucket).not.toContain('/issues/1');
-    expect(bucket).not.toContain('/issues/2');
-    expect(bucket).not.toContain('/issues/7');
+    expect(bucket).not.toContain("/issues/1");
+    expect(bucket).not.toContain("/issues/2");
+    expect(bucket).not.toContain("/issues/7");
   });
 
   test("renders rollups on project cards, the program epic list, and at the top of epic item pages", () => {

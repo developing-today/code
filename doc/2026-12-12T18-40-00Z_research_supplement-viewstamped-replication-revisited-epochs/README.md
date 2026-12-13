@@ -16,11 +16,11 @@ introduces epoch-driven cluster reconfiguration.
 
 ## 2. Normal Operation & View Changes (`A97`)
 
-| Protocol Phase | Key Messages | Quorum / Selection Rule |
-| --- | --- | --- |
-| **Normal Operation** | `REQUEST` -> `PREPARE` -> `PREPAREOK` -> `COMMIT` (or piggybacked) | Primary assigns `op-number`, logs `(v, n)`, waits for `f` `PREPAREOK` replies (giving `f + 1` replicas including primary) before executing and replying |
-| **View Change** | `STARTVIEWCHANGE` -> `DOVIEWCHANGE` -> `STARTVIEW` | Deterministic **round-robin** primary selection (`view-number mod N`); new primary collects `f + 1` `DOVIEWCHANGE` messages (including itself), picks the log with the highest `(last-normal-view, op-number)`, and broadcasts `STARTVIEW` |
-| **Recovery** | `RECOVERY(i, x)` -> `RECOVERYRESPONSE(v, x, ...)` | Recovering node sends fresh nonce `x`, waits for `f + 1` responses including one from the current primary (carrying log/commit state), avoiding stale replays without local disk persistence |
+| Protocol Phase       | Key Messages                                                       | Quorum / Selection Rule                                                                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Normal Operation** | `REQUEST` -> `PREPARE` -> `PREPAREOK` -> `COMMIT` (or piggybacked) | Primary assigns `op-number`, logs `(v, n)`, waits for `f` `PREPAREOK` replies (giving `f + 1` replicas including primary) before executing and replying                                                                                    |
+| **View Change**      | `STARTVIEWCHANGE` -> `DOVIEWCHANGE` -> `STARTVIEW`                 | Deterministic **round-robin** primary selection (`view-number mod N`); new primary collects `f + 1` `DOVIEWCHANGE` messages (including itself), picks the log with the highest `(last-normal-view, op-number)`, and broadcasts `STARTVIEW` |
+| **Recovery**         | `RECOVERY(i, x)` -> `RECOVERYRESPONSE(v, x, ...)`                  | Recovering node sends fresh nonce `x`, waits for `f + 1` responses including one from the current primary (carrying log/commit state), avoiding stale replays without local disk persistence                                               |
 
 - **Viewstamp Identity**: Every operation is uniquely identified by its
   `viewstamp = (view-number, op-number)`, providing a total order across view
@@ -45,7 +45,7 @@ introduces epoch-driven cluster reconfiguration.
      requests once they learn of the new epoch.
 - **Witness Replicas (Harp Optimization)**: To cut storage/execution cost, a
   deployment can run `f + 1` full active replicas plus `f` lightweight
-  *witness* replicas that do not execute requests during normal operation but
+  _witness_ replicas that do not execute requests during normal operation but
   participate in view changes and recovery to maintain `2f + 1` fault tolerance.
 
 ## 4. Operational Trade-Offs & Comparison (`A99`)

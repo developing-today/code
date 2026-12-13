@@ -7,16 +7,16 @@ signature, inspect another user's store or publish a graph.
 
 ## Boundaries
 
-* ID Core owns canonical descriptors, BLAKE3 identity, graph matching, dependency
+- ID Core owns canonical descriptors, BLAKE3 identity, graph matching, dependency
   selection, and pure evaluation on an explicit snapshot. Replaying the same
   operation list against the same snapshot must yield the same IDs. Neither
   storage nor system time is an input to that function.
-* The native host owns SQLite, file handles, verification of source bytes, local
+- The native host owns SQLite, file handles, verification of source bytes, local
   cache placement and user-directed pack transfers. Apps may return structured
   operations, never arbitrary SQL, filesystem destinations or executables.
   A host authorizes the caller and chooses a dedicated collection before
   applying a plan. Pure evaluation and read-only queries need no write grant.
-* Cross-device selection follows referenced endpoints and assertion subjects.
+- Cross-device selection follows referenced endpoints and assertion subjects.
   Additional aliases and properties require explicit selection. Scoped repair
   binds a request and its response to the reviewed reference inventory. Payload
   length, hash, canonical encoding and dependency closure are checked before

@@ -217,9 +217,11 @@ mod tests {
         assert!(attributes.contains(&"HttpOnly"));
         assert!(attributes.contains(&"SameSite=Lax"));
         assert!(attributes.contains(&"Max-Age=600"));
-        assert!(!attributes
-            .iter()
-            .any(|attribute| attribute.starts_with("Domain=")));
+        assert!(
+            !attributes
+                .iter()
+                .any(|attribute| attribute.starts_with("Domain="))
+        );
     }
 
     #[test]
