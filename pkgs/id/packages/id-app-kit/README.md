@@ -3,7 +3,7 @@
 Use a single update loop and results model with the terminal, semantic UI and
 records consumers. The kit composes `id-foundation` and the pure `Line`, `Ui`
 and `RocJson` modules. There are no host imports. For a complete editable core,
-see [Draft Pad](../../examples/roc-kit-starter/core/App.roc) in the ID source tree.
+see [Draft Pad](https://github.com/developing-today/code/blob/main/pkgs/id/examples/roc-kit-starter/core/App.roc) in the ID source tree.
 
 ```roc
 import kit.Commands

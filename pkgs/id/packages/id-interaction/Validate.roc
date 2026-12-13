@@ -5,10 +5,14 @@ Validate := {}.{
     required = |raw, byte_limit| {
         if Str.count_utf8_bytes(raw) > byte_limit {
             Err(TooLong)
-        } else if List.all(Str.to_utf8(raw), |byte| byte == 32 or byte == 9 or byte == 13 or byte == 10) {
-            Err(Blank)
         } else {
-            Ok(raw)
+            bytes = Str.to_utf8(raw)
+            if List.all(bytes, |byte| byte == 32 or byte == 9 or byte == 13 or byte == 10) {
+                Err(Blank)
+            } else {
+                # As in Line, do not reuse raw after conversion on wasm32.
+                Ok(Str.from_utf8_lossy(bytes))
+            }
         }
     }
 
