@@ -53,6 +53,7 @@ pub mod protocol;
 pub mod publications;
 pub mod publications_runtime;
 pub mod repl;
+pub mod schema_roc;
 pub mod server_config;
 
 #[cfg(test)]
