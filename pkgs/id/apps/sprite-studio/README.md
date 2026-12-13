@@ -74,7 +74,7 @@ The browser companion under `studio/` shares the artwork and IDSP1 model. On Lau
 - To replace a sprite, choose a compatible entry under **Live preview** and use **Copy swap into edit**. The selected base stays pinned. A patch captures the difference between the source and the swapped frames.
 - To make a tile set, select a terrain or path sprite. **Export → Texture atlas for a game** creates a PNG and matching region map, with NESW neighbor masks and per-frame timing.
 - Use **Import** for raster files, JSON, graph proposals or ZIPs. **Open a Kenney ZIP or asset folder** accepts a local pack without executing its contents. For a plain sheet, import the image first, then reopen Import to slice the current sheet into frames. Pick the slot before slicing.
-- Select **Kenney packs** for the searchable index. The shipping sample is **Tiny Town**. The full game-asset catalog is available on demand, subject to website availability. Legacy entries may need a saved copy.
+- Select **Kenney packs** for the searchable index. The shipping sample is **Tiny Town**. On Launchpad, **All catalog artwork** also searches 48,192 individual PNG entries in 155 Kenney collections. **Kenney images** limits results to that index. The pack directory includes more formats. For a missing or newer pack, import its ZIP or folder.
 
 Use **Export → Sprite JSON** for standalone data and **Original base** when sharing a patch whose underlying sprite is not installed elsewhere. Keep a downloaded copy when using a temporary browser profile. Direct URL loads require HTTPS and CORS. Reading an ID graph through the browser needs the same-origin ID web API. Use graph proposal import/export for offline exchange.
 
@@ -82,26 +82,43 @@ Use **Export → Sprite JSON** for standalone data and **Original base** when sh
 
 Open **Sprite Studio** in Launchpad or visit `/try/sprites/`. The public gallery works without an account. You can search by exact name, slot, SHA-256 or graph object ID. **Save** keeps a named copy in this browser's IndexedDB. Deleting that copy leaves public versions available.
 
-**Share** previews the actual pixels. Apply any preview effects that should become part of the artwork first. Choose **Publish to public gallery** to put up to 1 MiB of canonical frames on the public ID graph. If prompted, sign in with a Launchpad ID and confirm publication. Send the returned URL to anyone. Opening a link, importing a file and playing a game are read-only actions. No account is needed to download, draw, export, or keep a device copy. A remix keeps its public parent even after saving and reopening the device copy.
+**Share** previews the actual pixels. Apply any preview effects that should become part of the artwork first. Choose **Publish to public gallery** to put up to 1 MiB of canonical frames on the public ID graph. If prompted, sign in with a Launchpad ID and confirm publication. Send the returned URL to anyone. Selecting included artwork or using its public name in a host can cache the stock pixels in the graph. Only a signed publication shares your own pixels. No account is needed to download, draw, export, or keep a device copy. A remix keeps its public parent even after saving and reopening the device copy.
 
-Choose **Play in Pacifism** for an eight-frame 24 × 24 hero. To keep a hero private, use **Save** in the editor, then choose **My pilots** in Pacifism on this browser. Pacifism maps custom colors to Grove and imports the smallest compatible skin patch. Very dense edits may exceed its 24 KiB checkpoint budget. The original public image remains unchanged and the game keeps its existing pilot if loading fails.
+Choose **Play in Pacifism** for an eight-frame 24 × 24 hero. To keep a hero private, use **Save** in the editor, then open **Customize pilot → My drawings** in Pacifism on this browser. Switch between **Included**, **My drawings** and **Community** to preview compatible pilots. Choose **Use pilot** to remember one for this game or **Use default** to clear the preference. Pacifism maps custom colors to Grove and imports the smallest compatible skin patch. Very dense edits may exceed its 24 KiB checkpoint budget. The original public image remains unchanged and the game keeps its existing pilot if loading fails.
+
+### Referencing catalog artwork
+
+Search names, tags and collections, or paste an exact name, SHA-256 or graph ID and press Enter. Selecting a catalog entry requests an ID without a sign-in. **Copy ID** gives another app a stable key. The first reference stores verified frames and a descriptor in the public graph. Later requests for the same catalog version and name reuse it. Browsing thumbnail pages alone does not publish or cache full sprites in the graph. The first load of a mirrored entry needs network access. The graph scales large Kenney images to fit 512 pixels per side and 84,000 pixels in total. Import a downloaded source when original resolution is important.
+
+A personal drawing stays on this device unless you publish it. Local names and hashes resolve here first. To search only on the device, choose **My sprites**. A graph ID pins a specific public descriptor. SHA-256 pins the canonical sprite bytes, so the same bytes under two descriptors still resolve. Ambiguous public names require an ID or hash.
 
 ### Reuse from a Launchpad host
 
-Bundle the graph reader from `pkgs/id-explorer/graph/sprites.mjs` into another same-origin host. Pass only validated graphics into the Roc model. For example, from the graph directory:
+Import the served module from an app on the same origin. Give each customizable slot a distinct preference key. The picker loads its own styles.
 
 ```js
-import { publicSprites, listSprites } from './sprites.mjs'
-import { Library, compatible } from '../../id/packages/id-sprites/web/assets.mjs'
+import { createCatalog, frameIndex, paint } from '/try/sprites/sdk.mjs'
 
-const library = new Library({graph: publicSprites()})
-const {items} = await listSprites(null, fetch, {slot: 'hero'})
-for (const {id} of items) {
-  const candidate = await library.resolve({source: 'graph', key: id})
-  if (compatible(library.get('hero/pilot'), candidate)) {
-    // Present this choice. Keep its graph ID in the player's settings.
-  }
+const catalog = createCatalog()
+const { items, total, next } = await catalog.search({ q: 'forest', limit: 24 })
+const id = await catalog.reference('hero/scout')
+let { sprite } = await catalog.resolve(id)
+const picker = catalog.customize(document.querySelector('#outfit'), {
+  key: 'meadow/runner', base: 'hero/scout', label: 'runner',
+  apply(art) { sprite = art },
+  notify(message) { document.querySelector('#status').textContent = message }
+})
+await picker.restore()
+const canvas = document.querySelector('canvas')
+function render(time) {
+  paint(canvas, sprite, frameIndex(sprite, time))
+  requestAnimationFrame(render)
 }
+requestAnimationFrame(render)
 ```
 
-Use a descriptor ID for permanent references. The same reader accepts a unique exact name or a `sha256:` digest. Names are discovery labels, so a non-unique match fails. The graph stores a public file descriptor with a content-addressed blob, SHA-256 and dimensions, frame count, slot and a `remix-of` edge when applicable. It never stores local file paths, undo stacks or account credentials in a sprite.
+For another page, pass the same search options and `cursor: next` while `next` is non-null. The default catalog combines the included and mirrored lists. Use `source: 'included'`, `'kenney'` or `'community'` to narrow it. Filter by `slot`, `width`, `height` and `frames`. Community pages have a server cursor and no total. Search never changes the active sprite.
+
+Use `prepare` for asynchronous conversion, and return `false` from the synchronous `apply` callback if the game cannot accept a result. Use `onOpen` and `onClose` to pause and resume play. Call `picker.destroy()` on unmount. Use [Roc requests and bindings](../../packages/id-sprites/ROC.md) to send validated, indexed frames into the Roc model. Keep simulation, hit boxes and authority independent of appearance.
+
+Public descriptors carry a content-addressed blob, dimensions, frame count, slot, SHA-256 and a remix edge when applicable. Publishing excludes device paths, account credentials and editing history.

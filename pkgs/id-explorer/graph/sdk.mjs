@@ -66,14 +66,15 @@ export function createCatalog({send=fetch,inventory=kenneyCatalog}={}){
     const pin=key.match(sha)?.[1];
     const {items,next}=await listSprites(null,send,pin?{sha256:pin}:{name:key,origin:'user'});
     if(!items.length)throw Error('No public sprite matches that key');
-    if(next||items.length!==1)throw Error('Multiple matches. Select a graph ID.');
-    const {id}=items[0];
-    const sprite=await loadSprite(id,send,items[0]);
+    if(!pin && (next||items.length!==1))throw Error('Multiple matches. Select a graph ID.');
+    const selected=items.find(row=>row.actor==='id:catalog')??items[0];
+    const {id}=selected;
+    const sprite=await loadSprite(id,send,selected);
     if(pin?await hashOf(sprite)!==pin:sprite.name!==key)throw Error('Wrong sprite revision');
     return {id,sprite};
   }
   const reference=async key=>isCatalog(key)?referenceSprite(key,send):(await resolve(key)).id;
   const bind=request=>bindSprite({resolve},request);
-  const customize=(button,options)=>mountPicker(button,{send,reference:referenceSprite,...options});
+  const customize=(button,options)=>mountPicker(button,{send,reference:options.stock?undefined:referenceSprite,...options});
   return {search,resolve,reference,bind,customize};
 }

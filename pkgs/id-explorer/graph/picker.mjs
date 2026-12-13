@@ -29,10 +29,13 @@ export function skinCatalog({base,policy={},stock=art,shelf=readShelf,send=fetch
     const q=query.trim().toLowerCase();
     if (source==='public') {
       const {slot,width,height,frames}=original;
-      const filter={origin:'user',slot,width,height,frames:frames.length};
+      const filter={slot,width,height,frames:frames.length};
       if (graphId.test(q)) filter.sprite=q;
       else if (/^(?:sha256:)?[a-f0-9]{64}$/.test(q)) filter.sha256=q.replace(/^sha256:/,'');
-      else if (q) filter.q=q;
+      else {
+        filter.origin='user';
+        if (q) filter.q=q;
+      }
       const result=await listSprites(cursor,request(signal),filter);
       aborted(signal);
       const items=result.items.map(item=>({

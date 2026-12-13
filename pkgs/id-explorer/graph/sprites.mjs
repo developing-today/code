@@ -87,8 +87,9 @@ export function publicSprites(send=fetch) {
     requireValue(typeof key==='string' && key.length>0,'Missing public sprite key');
     const {items,next}=await listSprites(null,send,pin?{sha256:pin}:{name:key});
     requireValue(items.length>0,'Public sprite not found');
-    requireValue(items.length===1&&!next,'Multiple matches. Choose a public revision or hash.');
-    const artwork=await loadSprite(items[0].id,send,items[0]);
+    requireValue(pin || items.length===1&&!next,'Multiple matches. Choose a public revision or hash.');
+    const selected=items.find(row=>row.actor==='id:catalog')??items[0];
+    const artwork=await loadSprite(selected.id,send,selected);
     const bytes=encode(artwork);
     if(pin){
       const sha=await crypto.subtle.digest('SHA-256',bytes);

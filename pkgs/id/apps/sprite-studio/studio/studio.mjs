@@ -531,11 +531,18 @@ $('search').oninput=()=>{
 $('search').onkeydown=guard(async e=>{
   if(e.key!=='Enter')return;
   const value=$('search').value.trim();
-  if(online&&!lib.entries.has(value)){
-    const previous=selection;
-    const {sprite:entry,id}=await createCatalog().resolve(value);
-    if(selection===previous)select(entry,entry,undefined,id,true);
-  }else select(await lib.resolve(/^[\da-f]{64}$/.test(value)?'sha256:'+value:value));
+  if(!value)return;
+  const previous=selection;
+  const pin=/^(?:sha256:)?([a-f0-9]{64})$/i.exec(value)?.[1]?.toLowerCase();
+  if(pin || lib.entries.has(value) || !online || $('group').value==='saved'){
+    const entry=await lib.resolve(pin?'sha256:'+pin:value).catch(error=>{
+      if(!pin || !online || $('group').value==='saved')throw error;
+    });
+    if(selection!==previous)return;
+    if(entry){select(entry);return;}
+  }
+  const {sprite:entry,id}=await createCatalog().resolve(pin?'sha256:'+pin:value);
+  if(selection===previous)select(entry,entry,undefined,id,true);
 });
 // Publication is explicit. A linked drawing stays separate from local names,
 // so opening an untrusted link cannot shadow a built-in or a device save.

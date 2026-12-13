@@ -39,6 +39,7 @@ export class PublicLaunchpad {
   admitGraph(actor: string) {
     const sql = this.state.storage.sql;
     sql.exec("CREATE TABLE IF NOT EXISTS graph_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER)");
+    sql.exec("CREATE INDEX IF NOT EXISTS graph_limits_window ON graph_limits(window_start)");
     const minute = Math.floor(Date.now() / 60000);
     sql.exec("DELETE FROM graph_limits WHERE window_start < ?", minute);
     return (

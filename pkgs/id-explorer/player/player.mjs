@@ -39,6 +39,7 @@ const id = edition ? (midway.has(selected) || classics.has(selected) ? selected 
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && midway.has(id)) url.searchParams.delete("seed");
   return url.href;
@@ -67,6 +68,17 @@ const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$
 let app, catalog, meta, scorebook, cpuTimer, table;
 let player = 1;
 let pilotChoice = 0, skinPicker;
+function clearSharedPilot() {
+  const url=new URL(location.href);
+  if (!url.searchParams.has("sprite")) return;
+  url.searchParams.delete("sprite");
+  try { history.replaceState(history.state,"",url); } catch {}
+}
+function cyclePilot() {
+  pilotChoice++;
+  skinPicker?.forget();
+  clearSharedPilot();
+}
 let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
@@ -177,7 +189,7 @@ function controls(kind) {
     for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
       const b=document.createElement("button");
       b.textContent=title;
-      b.onclick=()=>{if(key==="c"){pilotChoice++;skinPicker?.forget();}update(()=>app.update(player,key));};
+      b.onclick=()=>update(()=>{if(key==="c")cyclePilot();app.update(player,key);});
       $("keys").append(b);
     }
     const file=document.createElement("input");
@@ -191,17 +203,20 @@ function controls(kind) {
       const selected=file.files[0];
       file.value="";
       if (!selected) return;
+      const generation=++pilotChoice;
       try {
-        pilotChoice++;
-        skinPicker?.forget();
         if (selected.size>24576) throw Error();
         const raw=await selected.text();
+        if (generation!==pilotChoice || !file.isConnected || restoring) return;
         const patch=JSON.parse(raw);
         if (patch.v!=="IDSP1" || Object.hasOwn(patch,"cap")) throw Error();
         update(()=>app.update(player,raw));
         if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
+        skinPicker?.forget();
+        clearSharedPilot();
         $("hint").textContent="Custom pilot loaded. Choose Pilot to return to built-in artwork.";
       } catch {
+        if (generation!==pilotChoice || !file.isConnected) return;
         $("hint").textContent="Choose a Sprite Studio hero diff with eight frames and stock inks, up to 24 KiB.";
       }
     };
@@ -222,10 +237,12 @@ function controls(kind) {
       const generation=++pilotChoice;
       let pausedBefore=false;
       const notify=text=>{ $("hint").textContent=text; };
-      const apply=raw=>{
+      const apply=(raw,choice)=>{
         if (restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
         update(()=>app.update(player,raw));
-        return JSON.parse(app.snapshot()).skin_patch===raw;
+        const accepted=JSON.parse(app.snapshot()).skin_patch===raw;
+        if (accepted && choice) clearSharedPilot();
+        return accepted;
       };
       choose.disabled=true;
       (async()=>{
@@ -235,7 +252,7 @@ function controls(kind) {
         skinPicker=mountPicker(choose,{
           base:"hero/pilot",key:"pacifism/pilot",label:"pilot",prepare:pilotPatch,
           apply,reference:referenceSprite,notify,
-          onOpen(){ pilotChoice++;pausedBefore=paused;paused=true;syncClocks(); },
+          onOpen(){ pilotChoice++;cancelHold();pausedBefore=paused;paused=true;syncClocks(); },
           onClose(){ paused=pausedBefore;syncClocks(); },
         });
         choose.disabled=false;
@@ -296,6 +313,7 @@ function update(fn) {
 function input(text) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
+    if (id==="pacifism" && text.toLowerCase()==="c") cyclePilot();
     join();
     if (game) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)

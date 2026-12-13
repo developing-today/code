@@ -9,6 +9,10 @@ A shared Roc graphics package and portable sprite editor. The original collectio
 3. Load once with `Sprites.lookup("hero/scout")`. Select a compatible skin with `Sprites.skin(scout, "hero/ranger")`, then draw `Sprites.pose(actor, elapsed_ms)`. Use the [Roc guide](ROC.md) for a complete selection, timeline and layer example. [Pacifism](../../apps/pacifism/) is a working integration target.
 4. Open [Sprite Studio](../../apps/sprite-studio/) to edit a base. Native users can type `open hero/pilot`, `dot 0 0 17`, `dupe`, `delay 160` and `export`. Web users can paint directly, preview a swap, and export a patch, full sprite, PNG or graph proposal. The editor does not publish on export.
 
+### Launchpad apps
+
+Use the [shared catalog and player picker](../../apps/sprite-studio/README.md#reuse-from-a-launchpad-host) at `/try/sprites/sdk.mjs`. The browser host handles paged discovery, graph IDs, device preferences and compatible choices. Use `Sprites.request`, `catalog.bind(request)` and `Sprites.bind` across the host boundary. The [Roc guide](ROC.md) includes examples and the reply schema.
+
 ### Host-side use
 
 ```js
