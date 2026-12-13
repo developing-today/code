@@ -173,8 +173,14 @@ pub fn parse_number(raw: Option<&String>) -> Option<f64> {
 /// numbers, at least one and at most [`MAX_SPARKLINE_POINTS`].
 #[must_use]
 pub fn parse_points(raw: &str) -> Option<Vec<f64>> {
-    let points: Option<Vec<f64>> = raw
-        .split(',')
+    parse_point_fields(raw.split(','))
+}
+
+fn parse_point_fields<'a>(fields: impl Iterator<Item = &'a str>) -> Option<Vec<f64>> {
+    // One surplus field distinguishes an exact-limit series from overflow.
+    // Do not parse or allocate entries for the rest of an over-limit series.
+    let points: Option<Vec<f64>> = fields
+        .take(MAX_SPARKLINE_POINTS + 1)
         .map(|p| p.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
         .collect();
     points.filter(|p| !p.is_empty() && p.len() <= MAX_SPARKLINE_POINTS)
@@ -565,6 +571,18 @@ mod tests {
         let a = text_of(&degrade(&s, Charset::Ascii));
         assert!(a.is_ascii(), "{a}");
         assert!(a.contains("_-.#"), "{a}");
+    }
+
+    #[test]
+    fn sparkline_point_budget_is_exact_and_stops_reading_after_overflow() {
+        let exact = vec!["1.25"; MAX_SPARKLINE_POINTS].join(",");
+        assert_eq!(parse_points(&exact), Some(vec![1.25; MAX_SPARKLINE_POINTS]));
+        assert_eq!(parse_points(&format!("{exact},2")), None);
+
+        let mut seen = 0;
+        let many = std::iter::repeat_n("1.25", MAX_SPARKLINE_POINTS * 10).inspect(|_| seen += 1);
+        assert_eq!(parse_point_fields(many), None);
+        assert_eq!(seen, MAX_SPARKLINE_POINTS + 1);
     }
 
     #[test]
