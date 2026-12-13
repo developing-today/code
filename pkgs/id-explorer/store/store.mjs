@@ -1,3 +1,4 @@
+import { presenceClient } from "../community/presence.mjs";
 import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { midway } from "../player/midway.mjs";
@@ -1035,6 +1036,8 @@ async function download(x) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   await refresh();
 }
+const beginVisit = presenceClient(api);
+let playerActive = false;
 async function launch(x,shard) {
   if (!Number.isSafeInteger(shard) || shard < 1 || shard > x.shards) throw new Error("Choose a valid shard.");
   send("launch");
@@ -1054,11 +1057,14 @@ async function launch(x,shard) {
       external.append(el("br"),destination);
     }
   }
-  session = data.actor.guest ? null : {id:x.id,shard,owner:data.actor.id};
+  session = data.actor.guest ? null : beginVisit({id:x.id,shard,owner:data.actor.id});
+  playerActive = true;
   $("#player").showModal();
   if (session) await ping(session);
 }
-function leave() {
+function leave(hidden = false) {
+  if (!playerActive) return;
+  playerActive = false;
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
   const previous = directoryState;
@@ -1073,10 +1079,12 @@ function leave() {
   }
   const s = session;
   session = null;
-  const done = s ? api({op:"leave",...s}) : Promise.resolve();
-  done.catch(report).then(()=>refresh()).catch(report);
+  const done = s?.leave() ?? Promise.resolve();
+  done.then(()=>{
+    if (!hidden && !document.hidden && !playerActive) return refresh();
+  }).catch(error=>{ if (!hidden && !playerActive) report(error); });
 }
-$("#player").onclose = leave;
+$("#player").onclose = ()=>{ if (!$("#player").open) leave(); };
 function canEndSession() {
   return !$("#session").contentDocument?.querySelector("#surface[data-unsaved]") ||
     confirm("End this session and discard unsaved edits?");
@@ -1084,18 +1092,14 @@ function canEndSession() {
 $("#player").oncancel = event=>{ if (!canEndSession()) event.preventDefault(); };
 $("#stop").onclick = ()=>{ if (canEndSession()) $("#player").close(); };
 $("#close").onclick = ()=>$("#modal").close();
-window.addEventListener("pagehide",()=>{ if (session) { $("#player").close(); leave(); } });
-// Lease renewal is a command. Do not queue it in the automatic read pool.
-// A late error from an old session must never sign out its replacement.
-let renewing;
+window.addEventListener("pagehide",()=>{
+  if (session) { $("#player").close(); leave(true); }
+});
+// Lease renewals are explicit commands, independent of read scheduling.
 async function ping(target) {
-  if (renewing === target) return;
-  renewing = target;
-  try { await api({op:"ping",...target}); }
+  try { await target.ping(); }
   catch (error) {
-    if (target === session) { session = null; report(error); }
-  } finally {
-    if (renewing === target) renewing = undefined;
+    if (target === session) report(error);
   }
 }
 setInterval(()=>{ if (session) ping(session); },30000);

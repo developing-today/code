@@ -169,6 +169,9 @@ for private tenants, replication, recovery and Turso tradeoffs.
 
 ## Launchpad
 
+For app developers, [automatic reads and presence](LIVE-READS.md) covers
+the shared refresh queue, retry timing, draft safety and visit lifecycle.
+
 ### Identity and sharing
 
 [Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
