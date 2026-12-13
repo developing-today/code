@@ -28,6 +28,7 @@
 - [Gallery, match-audit and walk](reference/cli-gallery-walk.md)
 - [Groups, documents, claims and keys](reference/cli-groups-identity.md)
 - [Host mode and graph navigation: `id host` and `id nav`](reference/cli-host-nav.md)
+- [The graph family: portable graph collections](reference/cli-graph.md)
 - [The interactive REPL](reference/repl.md)
 - [id-native-shell](reference/native-shell.md)
 - [The web UI: pages and HTTP API](reference/web-ui.md)

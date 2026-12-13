@@ -6,7 +6,7 @@ use std::{env, fs::File, io::{self, Read, Write}, path::Path};
 use anyhow::{Context, Result, bail, ensure};
 use id_caps::{
     cap_expr::parse_requirements_toml,
-    roc_cap_req::{generate_cap_req, generate_cap_result},
+    roc_cap_req::{compose_capability_declarations, generate_cap_req},
     world_caps::PurityLevel,
 };
 
@@ -17,12 +17,13 @@ fn emit(source: &str, raw_purity: &str, pair: bool) -> Result<String> {
     ensure!(source.len() <= LIMIT, "requirements must not exceed {LIMIT} bytes");
     let purity = PurityLevel::from_wire_name(raw_purity).context("unknown purity level")?;
     let doc = parse_requirements_toml(source).context("invalid capability requirements")?;
-    let mut declarations = generate_cap_req(&doc, purity)?;
     if pair {
-        declarations.push('\n');
-        declarations.push_str(&generate_cap_result(&doc, purity)?);
+        let Some(declarations) = compose_capability_declarations(&doc, purity)? else {
+            return Ok(String::new());
+        };
+        return Ok(format!("{}\n{}", declarations.cap_req, declarations.cap_result));
     }
-    Ok(declarations)
+    generate_cap_req(&doc, purity)
 }
 
 fn main() -> Result<()> {
@@ -67,5 +68,12 @@ mod tests {
         assert!(emit(http, "pure", false).is_err());
         assert!(emit(http, "unknown", false).is_err());
         assert!(emit(&" ".repeat(LIMIT + 1), "unscoped_impure", false).is_err());
+    }
+
+    #[test]
+    fn pure_profile_emits_no_capability_declarations() {
+        // Oracle: the existing platform-pure contract exposes neither RocCap nor wants.
+        let empty = "schema_version = 1\nrequired = { op = 'all_of', items = [] }";
+        assert_eq!(emit(empty, "pure", true).unwrap(), "");
     }
 }

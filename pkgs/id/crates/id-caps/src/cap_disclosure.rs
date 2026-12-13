@@ -194,7 +194,7 @@ mod tests {
     }
 
     fn scan(names: BTreeSet<String>, certified: bool, partial: bool) -> UsedCaps {
-        UsedCaps::new(
+        UsedCaps::new_analyzer(
             names,
             certified,
             set(&["Main.main"]),

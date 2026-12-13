@@ -25,6 +25,8 @@ up10="$migrations/20261129_0007_agg_feed.up.sql"
 down10="$migrations/20261129_0007_agg_feed.down.sql"
 up11="$migrations/20261129_0008_agg_identity_registry.up.sql"
 down11="$migrations/20261129_0008_agg_identity_registry.down.sql"
+up12="$migrations/20261213_0001_force_rls.up.sql"
+down12="$migrations/20261213_0001_force_rls.down.sql"
 container="pm-action-schema-test-$$"
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -103,6 +105,24 @@ psql_test <"$up10"
 # table; it applies after the coverage tables (and after the feed
 # snapshots once 20261129_0007 lands).
 psql_test <"$up11"
+
+# The force-RLS migration must refuse to change owner access when a target
+# table is owned by a role without BYPASSRLS, and must force every shared
+# schema table that already has RLS enabled.
+psql_test -c 'CREATE ROLE rls_owner_nobypass LOGIN;'
+psql_test -c 'ALTER TABLE public.agg_actions OWNER TO rls_owner_nobypass;'
+if psql_test <"$up12" >/dev/null 2>&1; then
+  echo "force-RLS migration should refuse a non-bypass table owner" >&2
+  exit 1
+fi
+psql_test -c 'ALTER TABLE public.agg_actions OWNER TO postgres; DROP ROLE rls_owner_nobypass;'
+psql_test <"$up12"
+rls_force_state="$(psql_test -Atc "SELECT count(*) FILTER (WHERE NOT c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
+if [[ $rls_force_state != "0:23" ]]; then
+  echo "expected all 23 RLS-enabled shared-schema tables forced: $rls_force_state" >&2
+  exit 1
+fi
+echo "ok - all 23 shared-schema RLS tables are forced and unsafe owners are refused"
 
 # A pre-token action is valid, as are modern actions and the source's JSON
 # object payload/author contracts.
@@ -839,6 +859,14 @@ if [[ $id_remaining != true ]]; then
   exit 1
 fi
 echo "ok - agg_identity_sessions created and removed by the paired migrations"
+
+psql_test <"$down12"
+rls_force_rollback="$(psql_test -Atc "SELECT count(*) FILTER (WHERE c.relforcerowsecurity)::text || ':' || count(*)::text FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relrowsecurity")"
+if [[ $rls_force_rollback != "0:23" ]]; then
+  echo "force-RLS down migration did not restore owner bypass: $rls_force_rollback" >&2
+  exit 1
+fi
+echo "ok - force-RLS rollback preserves enabled RLS and restores owner bypass"
 
 psql_test -c 'DELETE FROM public.shared_events; DELETE FROM public.agg_actions;'
 psql_test <"$down"

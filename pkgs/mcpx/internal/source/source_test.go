@@ -356,7 +356,11 @@ func TestFilteredDirectoryIgnoresInaccessibleExcludedSymlink(t *testing.T) {
 	if err := os.Chmod(private, 0); err != nil {
 		t.Skipf("cannot make symlink target inaccessible: %v", err)
 	}
-	defer os.Chmod(private, 0o700)
+	defer func() {
+		if err := os.Chmod(private, 0o700); err != nil {
+			t.Errorf("restore directory permissions: %v", err)
+		}
+	}()
 
 	matching := filepath.Join(root, "matching.ts")
 	link := filepath.Join(root, "ignored.txt")

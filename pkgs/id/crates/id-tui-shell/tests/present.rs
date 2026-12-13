@@ -245,3 +245,19 @@ fn a_diverged_reconnect_holds_no_document_until_the_fresh_snapshot() {
     assert_eq!(panels.document, lines(&[DIVERGED]));
     assert_eq!(panels.chat, lines(&[NO_MESSAGES]));
 }
+
+#[test]
+fn terminal_panels_preserve_rtl_words_without_directional_formatting() {
+    let mut session = Session::new();
+    session.apply(&snapshot(0)).unwrap();
+    session
+        .apply(&event(1, 1, json!({"kind": "chat", "data": "\u{2067}أهلاً بكم\u{2069}"})))
+        .unwrap();
+    session
+        .apply(&json!({"type": "view", "sequence": 1, "data": "Notes: \u{2067}مرحباً\u{2069}", "view_revision": 1}))
+        .unwrap();
+    let panels = present::project(&session);
+    assert_eq!(panels.chat, lines(&["[1] ann: أهلاً بكم"]));
+    assert_eq!(panels.document, lines(&["Notes: مرحباً"]));
+    assert_eq!(present::escape_free("Cafe\u{0301}"), "Cafe\u{0301}");
+}

@@ -49,6 +49,8 @@ use id_core::graph::query::{
 };
 use id_core::signed_envelope::LogicalGraphId;
 
+use crate::query_policy::ClassifiedQueryContext;
+
 /// An attenuable reference naming one graph read: one logical graph,
 /// one declared query by digest, one pinned snapshot frontier, and an
 /// expiry instant (unix seconds).
@@ -502,6 +504,38 @@ pub fn serve(
     Ok(run(query, snapshot, &cap.policy(), profile)?)
 }
 
+/// Serve a query cap under server-resolved graph classifications.
+///
+/// The cap remains the graph authority; `context` can only narrow that
+/// authority by applying its classification, clearance, and origin rules.
+/// The ordinary cap checks run before the evaluator, as in [`serve`].
+///
+/// # Errors
+///
+/// [`ServeError`] for an expired cap, a digest or frontier mismatch,
+/// or the engine's own refusal of the read.
+pub fn serve_classified(
+    cap: &QueryCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    context: &ClassifiedQueryContext<'_>,
+) -> Result<QueryPage, ServeError> {
+    if cap.is_expired(now) {
+        return Err(ServeError::Expired);
+    }
+    if query.digest() != cap.query_digest {
+        return Err(ServeError::DigestMismatch);
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(ServeError::FrontierMismatch);
+    }
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
+}
+
 /// Serve a read under a path cap: check the cap against the
 /// presented query, snapshot, and instant, then run the engine
 /// under the cap's read policy.
@@ -537,13 +571,50 @@ pub fn serve_path(
     Ok(run(query, snapshot, &cap.policy(), profile)?)
 }
 
+/// Serve a read under a path cap and server-resolved graph classifications.
+///
+/// The cap remains the graph authority; `context` can only narrow that
+/// authority by applying its classification, clearance, and origin rules.
+/// Expiry, membership, and frontier checks run before the evaluator, as in
+/// [`serve_path`].
+///
+/// # Errors
+///
+/// [`ServeError`] for an expired cap, a digest outside the set, a frontier
+/// mismatch, or the engine's own refusal of the read.
+pub fn serve_path_classified(
+    cap: &QueryPathCap,
+    query: &Query,
+    snapshot: &Snapshot,
+    profile: &Profile,
+    now: u64,
+    context: &ClassifiedQueryContext<'_>,
+) -> Result<QueryPage, ServeError> {
+    if cap.is_expired(now) {
+        return Err(ServeError::Expired);
+    }
+    if !cap.names(query) {
+        return Err(ServeError::DigestNotInSet);
+    }
+    if snapshot.graph_frontier(&cap.graph) != cap.frontier_pin {
+        return Err(ServeError::FrontierMismatch);
+    }
+    let authority = cap.policy();
+    let policy = context.policy(&authority);
+    Ok(run(query, snapshot, &policy, profile)?)
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
+    use std::collections::HashMap;
+
     use id_core::graph::query::{StoredAssertion, TermPattern, TriplePattern, Variable};
     use id_core::graph::term::{Term, Triple};
     use id_core::id_shape::{ContentId, HashProfile};
     use id_core::signed_envelope::EnvelopeId;
+
+    use crate::query_policy::{QueryOrigin, QuerySensitivity};
 
     use super::*;
 
@@ -606,6 +677,107 @@ mod tests {
         // policy never visits it, so exactly one row comes back.
         assert_eq!(page.rows.len(), 1);
         assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_serve_composes_clearance_with_cap_authority() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let cap = cap_for(&snapshot, &query, 1_000);
+        let classifications = HashMap::from([
+            (graph(7), QuerySensitivity::S1),
+            (graph(8), QuerySensitivity::S0),
+        ]);
+        let allowed =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S1, QueryOrigin::Local);
+
+        let page =
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &allowed).unwrap();
+        // The cap grants graph 7 only; public graph 8 remains outside its
+        // authority even though it is classified below the caller's clearance.
+        assert_eq!(page.rows.len(), 1);
+        assert!(page.complete);
+
+        let unclassified = HashMap::new();
+        let denied =
+            ClassifiedQueryContext::new(&unclassified, QuerySensitivity::S1, QueryOrigin::Local);
+        let page =
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &denied).unwrap();
+        // Missing classifications default to S2, so the cap's graph is hidden
+        // from an S1 caller under low disclosure.
+        assert!(page.rows.is_empty());
+        assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_path_serve_applies_the_same_clearance() {
+        let snapshot = snapshot();
+        let query = query_named(7, "s");
+        let cap = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        let classifications = HashMap::from([(graph(7), QuerySensitivity::S2)]);
+        let denied =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S1, QueryOrigin::Local);
+
+        let page = serve_path_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &denied)
+            .unwrap();
+        assert!(page.rows.is_empty());
+        assert!(page.complete);
+    }
+
+    #[test]
+    fn classified_serving_keeps_cap_refusal_precedence() {
+        let snapshot = snapshot();
+        let query = query_for(7);
+        let mut cap = cap_for(&snapshot, &query, 1_000);
+        let classifications = HashMap::new();
+        let context =
+            ClassifiedQueryContext::new(&classifications, QuerySensitivity::S3, QueryOrigin::Local);
+
+        assert_eq!(
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 1_000, &context)
+                .unwrap_err(),
+            ServeError::Expired
+        );
+        assert_eq!(
+            serve_classified(
+                &cap,
+                &query_for(8),
+                &snapshot,
+                &Profile::INITIAL,
+                500,
+                &context,
+            )
+            .unwrap_err(),
+            ServeError::DigestMismatch
+        );
+
+        cap.frontier_pin = Frontier([9; 32]);
+        assert_eq!(
+            serve_classified(&cap, &query, &snapshot, &Profile::INITIAL, 500, &context)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
+        );
+
+        let mut path = path_cap_for(&snapshot, std::slice::from_ref(&query), 1_000);
+        path.frontier_pin = Frontier([9; 32]);
+        // Membership refusal precedes a wrong frontier, just as in `serve_path`.
+        assert_eq!(
+            serve_path_classified(
+                &path,
+                &query_for(8),
+                &snapshot,
+                &Profile::INITIAL,
+                500,
+                &context,
+            )
+            .unwrap_err(),
+            ServeError::DigestNotInSet
+        );
+        assert_eq!(
+            serve_path_classified(&path, &query, &snapshot, &Profile::INITIAL, 500, &context,)
+                .unwrap_err(),
+            ServeError::FrontierMismatch
+        );
     }
 
     #[test]

@@ -666,8 +666,49 @@ impl ProgramBundle {
             release_proof_signature: self.seal.release_proof_signature.clone(),
             module_signature: Some(self.seal.module_signature.clone()),
             publisher_trust: None,
+            capability_audit: None,
             policy: crate::world::InstallPolicy::Pinned,
         }
+    }
+
+    /// Build the world-local install record with capability evidence from a
+    /// scan of this exact bundle. The resulting audit is persisted with the
+    /// install event; it does not itself authorize admission or grants.
+    ///
+    /// # Errors
+    /// Refuses bundles without a requested-capability declaration, invalid
+    /// derived usage, or serialization failure.
+    pub fn provenance_with_capability_scan(
+        &self,
+        used: &id_caps::used_caps::UsedCaps,
+        analyzer: [u8; 32],
+    ) -> Result<crate::world::BundleProvenance, BundleError> {
+        use id_caps::cap_disclosure::{
+            BoundCapabilityScan, ReleaseAuditTarget, ReleaseCapabilityDisclosure,
+        };
+
+        let declaration = self.manifest.capability_release.as_ref().ok_or_else(|| {
+            BundleError::Manifest(
+                "capability scan requires a signed requested-capability declaration".to_owned(),
+            )
+        })?;
+        let target = ReleaseAuditTarget {
+            release: *blake3::hash(&self.manifest_bytes).as_bytes(),
+            program: *blake3::hash(&self.payload).as_bytes(),
+        };
+        let scan = BoundCapabilityScan {
+            target,
+            analyzer,
+            used,
+        };
+        let requested = declaration.requested.iter().cloned().collect();
+        let audit = ReleaseCapabilityDisclosure::from_bound_scan(target, requested, Some(scan))
+            .map_err(|error| BundleError::Manifest(format!("capability audit: {error:?}")))?;
+        let capability_audit = serde_json::to_value(audit)
+            .map_err(|error| BundleError::Manifest(error.to_string()))?;
+        let mut provenance = self.provenance();
+        provenance.capability_audit = Some(capability_audit);
+        Ok(provenance)
     }
 
     /// The F12.17 signature to present when installing the payload into a
@@ -1343,7 +1384,9 @@ mod tests {
     }
 
     fn scan(names: &[&str], certified: bool) -> id_caps::used_caps::UsedCaps {
-        id_caps::used_caps::UsedCaps::new(
+        // #25003: certified records are analyzer-sealed; tests simulate a
+        // genuine scan result through id-caps' test-support feature.
+        id_caps::used_caps::UsedCaps::new_for_test(
             names.iter().map(|name| (*name).to_owned()).collect(),
             certified,
             std::collections::BTreeSet::from(["main.program".to_owned()]),
@@ -1611,6 +1654,40 @@ mod tests {
             "content_hash",
             "the signed proof cannot be replayed against different module bytes"
         );
+    }
+
+    #[test]
+    fn capability_audit_is_bound_to_and_persisted_with_bundle_provenance() {
+        let inputs = CapabilityReleaseInputs {
+            requested: BTreeSet::from(["chat.say".to_owned()]),
+            optional: BTreeSet::new(),
+        };
+        let bundle =
+            export_with_capability_release(PAYLOAD.to_vec(), spec("chess", 3), inputs, &alice())
+                .unwrap();
+        let used = id_caps::used_caps::UsedCaps::new_for_test(
+            BTreeSet::from(["chat.say".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let provenance = bundle
+            .provenance_with_capability_scan(&used, [3; 32])
+            .unwrap();
+        let audit = provenance.capability_audit.as_ref().unwrap();
+        assert_eq!(audit["format"], "id.release-capability-audit.v1");
+        assert_eq!(
+            audit["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"certified","caps":["chat.say"]}),
+        );
+        assert_eq!(audit["analyzer_blake3"], "03".repeat(32));
+
+        let event = crate::world::ModuleProvenance::Bundle(provenance.clone());
+        let restored: crate::world::ModuleProvenance =
+            serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap();
+        assert_eq!(restored, crate::world::ModuleProvenance::Bundle(provenance));
     }
 
     #[test]

@@ -20,9 +20,92 @@ Transcript := {}.{
     export : Trace -> Try(Str, Failure)
     export = |trace| match validate(trace) {
         Err(problem) => Err(problem)
-        Ok(_) => {
-            dead = if List.is_empty(trace.dead) { "-" } else { Str.join_with(trace.dead, ",") }
-            Ok(Str.join_with(["go9-v1", trace.komi_half.to_str(), Str.join_with(trace.moves, ","), dead], "|"))
+        Ok(_) => Ok(wire_trace(trace))
+    }
+
+    TypedTrace := { komi_half : U64, moves : List(Go9.Action), dead : List(Go9.Position) }.{}
+    TypedFailure := [TooManyMoves, Illegal(Go9.Rejection), Score(Go9.ScoreFailure), Coordinate(GoText.Failure)].{}
+
+    ## Preserve the same canonical wire form from typed host history. Check
+    ## declared players and scoring before encoding tokens that omit players.
+    export_typed : TypedTrace -> Try(Str, TypedFailure)
+    export_typed = |trace| {
+        if List.len(trace.moves) > 512 { Err(TypedFailure.TooManyMoves) }
+        else match Go9.replay(trace.moves) {
+            Err(problem) => Err(TypedFailure.Illegal(problem))
+            Ok(state) => match Go9.score(state, trace.dead, trace.komi_half) {
+                Err(problem) => Err(TypedFailure.Score(problem))
+                Ok(_) => match action_words(trace.moves) {
+                    Err(problem) => Err(TypedFailure.Coordinate(problem))
+                    Ok(moves) => match anchor_words(trace.dead) {
+                        Err(problem) => Err(TypedFailure.Coordinate(problem))
+                        Ok(dead) => Ok(wire_trace({ komi_half: trace.komi_half, moves, dead }))
+                    }
+                }
+            }
+        }
+    }
+
+    TypedDecoded := { trace : TypedTrace, state : Go9.State, score : Str }.{}
+
+    ## Reconstruct typed turns from a verified wire record. The format
+    ## carries no player strings, so accepted turns alternate from Black.
+    decode_typed : Str -> Try(TypedDecoded, Failure)
+    decode_typed = |wire| match decode(wire) {
+        Err(problem) => Err(problem)
+        Ok(decoded) => match recover_actions(decoded.trace.moves, 0, Go9.Player.Black, []) {
+            Err(problem) => Err(problem)
+            Ok(moves) => match recover_anchors(decoded.trace.dead, 0, []) {
+                Err(problem) => Err(problem)
+                Ok(dead) => Ok({
+                    trace: { komi_half: decoded.trace.komi_half, moves, dead },
+                    state: decoded.state,
+                    score: decoded.score,
+                })
+            }
+        }
+    }
+
+    Playback := {
+        state : Go9.State,
+        next : Try(Go9.Action, [AtEnd]),
+        score : Try(Str, [NotAtEnd]),
+    }.{}
+    PlaybackFailure := [InvalidRecord(Failure), OutOfRange, Refused(Go9.Rejection)].{}
+
+    ## Inspect the board just after the named count of completed turns.
+    ## The full record is validated first. The final score is visible only
+    ## at the end, so inspecting an earlier board does not imply a result.
+    inspect_at : Str, U64 -> Try(Playback, PlaybackFailure)
+    inspect_at = |wire, ply| match decode_typed(wire) {
+        Err(problem) => Err(PlaybackFailure.InvalidRecord(problem))
+        Ok(decoded) => {
+            total = List.len(decoded.trace.moves)
+            if ply > total {
+                Err(PlaybackFailure.OutOfRange)
+            } else if ply == total {
+                Ok({ state: decoded.state, next: Err(AtEnd), score: Ok(decoded.score) })
+            } else match replay_prefix(decoded.trace.moves, ply, 0, Go9.start) {
+                Err(problem) => Err(problem)
+                Ok(state) => match List.get(decoded.trace.moves, ply) {
+                    Err(_) => Err(PlaybackFailure.OutOfRange)
+                    Ok(next) => Ok({ state, next: Ok(next), score: Err(NotAtEnd) })
+                }
+            }
+        }
+    }
+
+    CheckpointFailure := [Playback(PlaybackFailure), TooManyCheckpoints, NonIncreasing].{}
+
+    ## Return up to 32 strictly increasing replay positions. Decode and
+    ## validate the record once, then walk forward between checkpoints.
+    ## Earlier boards never include the final score.
+    inspect_ordered : Str, List(U64) -> Try(List(Playback), CheckpointFailure)
+    inspect_ordered = |wire, positions| {
+        if List.len(positions) > 32 { Err(CheckpointFailure.TooManyCheckpoints) }
+        else match decode_typed(wire) {
+            Err(problem) => Err(CheckpointFailure.Playback(PlaybackFailure.InvalidRecord(problem)))
+            Ok(decoded) => checkpoint_walk(decoded, positions, 0, 0, Go9.start, [])
         }
     }
 
@@ -45,6 +128,104 @@ Transcript := {}.{
         }
     }
 }
+
+checkpoint_walk : Transcript.TypedDecoded, List(U64), U64, U64, Go9.State, List(Transcript.Playback) -> Try(List(Transcript.Playback), Transcript.CheckpointFailure)
+checkpoint_walk = |checked, positions, request_index, previous_ply, previous_state, snapshots| match List.get(positions, request_index) {
+    Err(_) => Ok(snapshots)
+    Ok(wanted_ply) => {
+        total_moves = List.len(checked.trace.moves)
+        if request_index > 0 and wanted_ply <= previous_ply {
+            Err(Transcript.CheckpointFailure.NonIncreasing)
+        } else if wanted_ply > total_moves {
+            Err(Transcript.CheckpointFailure.Playback(Transcript.PlaybackFailure.OutOfRange))
+        } else if wanted_ply == total_moves {
+            complete = { state: checked.state, next: Err(AtEnd), score: Ok(checked.score) }
+            checkpoint_walk(checked, positions, request_index + 1, wanted_ply, checked.state, List.append(snapshots, complete))
+        } else match replay_prefix(checked.trace.moves, wanted_ply, previous_ply, previous_state) {
+            Err(problem) => Err(Transcript.CheckpointFailure.Playback(problem))
+            Ok(board_at_ply) => match List.get(checked.trace.moves, wanted_ply) {
+                Err(_) => Err(Transcript.CheckpointFailure.Playback(Transcript.PlaybackFailure.OutOfRange))
+                Ok(upcoming) => {
+                    frame = { state: board_at_ply, next: Ok(upcoming), score: Err(NotAtEnd) }
+                    checkpoint_walk(checked, positions, request_index + 1, wanted_ply, board_at_ply, List.append(snapshots, frame))
+                }
+            }
+        }
+    }
+}
+
+replay_prefix : List(Go9.Action), U64, U64, Go9.State -> Try(Go9.State, Transcript.PlaybackFailure)
+replay_prefix = |moves, wanted, index, state| {
+    if index == wanted {
+        Ok(state)
+    } else match List.get(moves, index) {
+        Err(_) => Err(Transcript.PlaybackFailure.OutOfRange)
+        Ok(turn) => match Go9.apply(state, turn) {
+            Err(reason) => Err(Transcript.PlaybackFailure.Refused({ ordinal: index + 1, reason }))
+            Ok(entry) => replay_prefix(moves, wanted, index + 1, entry.state)
+        }
+    }
+}
+
+typed_action : Str, Go9.Player -> Try(Go9.Action, GoText.Failure)
+typed_action = |word, player| {
+    if word == "pass" { Ok(Go9.Action.Pass(player)) }
+    else match GoText.coordinate(word) {
+        Err(problem) => Err(problem)
+        Ok(at) => Ok(Go9.Action.Place({ player, at }))
+    }
+}
+
+recover_actions : List(Str), U64, Go9.Player, List(Go9.Action) -> Try(List(Go9.Action), Transcript.Failure)
+recover_actions = |words, index, player, found| match List.get(words, index) {
+    Err(_) => Ok(found)
+    Ok(word) => match typed_action(word, player) {
+        Err(problem) => Err(Transcript.Failure.Turn({ ordinal: index + 1, reason: Transcript.TurnIssue.Refused(problem) }))
+        Ok(action) => {
+            next = match player {
+                Go9.Player.Black => Go9.Player.White
+                Go9.Player.White => Go9.Player.Black
+            }
+            recover_actions(words, index + 1, next, List.append(found, action))
+        }
+    }
+}
+
+recover_anchors : List(Str), U64, List(Go9.Position) -> Try(List(Go9.Position), Transcript.Failure)
+recover_anchors = |words, index, found| match List.get(words, index) {
+    Err(_) => Ok(found)
+    Ok(word) => match GoText.coordinate(word) {
+        Err(_) => Err(Transcript.Failure.NonCanonicalAnchor(index + 1))
+        Ok(at) => recover_anchors(words, index + 1, List.append(found, at))
+    }
+}
+
+wire_trace : Transcript.Trace -> Str
+wire_trace = |trace| {
+    dead = if List.is_empty(trace.dead) { "-" } else { Str.join_with(trace.dead, ",") }
+    Str.join_with(["go9-v1", trace.komi_half.to_str(), Str.join_with(trace.moves, ","), dead], "|")
+}
+
+action_words : List(Go9.Action) -> Try(List(Str), GoText.Failure)
+action_words = |moves| List.fold(moves, Ok([]), |previous, action| match previous {
+    Err(problem) => Err(problem)
+    Ok(words) => match action {
+        Go9.Action.Pass(_) => Ok(List.append(words, "pass"))
+        Go9.Action.Place(stone) => match GoText.format_coordinate(stone.at) {
+            Err(problem) => Err(problem)
+            Ok(word) => Ok(List.append(words, word))
+        }
+    }
+})
+
+anchor_words : List(Go9.Position) -> Try(List(Str), GoText.Failure)
+anchor_words = |dead| List.fold(dead, Ok([]), |previous, at| match previous {
+    Err(problem) => Err(problem)
+    Ok(words) => match GoText.format_coordinate(at) {
+        Err(problem) => Err(problem)
+        Ok(word) => Ok(List.append(words, word))
+    }
+})
 
 field : List(Str), U64 -> Str
 field = |parts, index| List.get(parts, index) ?? ""
@@ -174,4 +355,137 @@ expect match Transcript.decode("go9-v1|15|pass,pass|-|White wins") {
 expect match Transcript.export({ komi_half: 15, moves: List.repeat("pass", 513), dead: [] }) {
     Err(Transcript.Failure.TooManyMoves) => Bool.True
     _ => Bool.False
+}
+
+typed_moves = [
+    Go9.Action.Place({ player: Go9.Player.Black, at: { x: 0, y: 0 } }),
+    Go9.Action.Place({ player: Go9.Player.White, at: { x: 8, y: 8 } }),
+    Go9.Action.Pass(Go9.Player.Black),
+    Go9.Action.Pass(Go9.Player.White),
+]
+
+expect match Transcript.export_typed({ komi_half: 15, moves: typed_moves, dead: [{ x: 8, y: 8 }] }) {
+    Ok(wire) => wire == "go9-v1|15|A9,J1,pass,pass|J1" and scored(wire)
+    Err(_) => Bool.False
+}
+
+expect match Transcript.export_typed({ komi_half: 15, moves: [Go9.Action.Pass(Go9.Player.White)], dead: [] }) {
+    Err(Transcript.TypedFailure.Illegal(problem)) => match problem.reason {
+        Go9.Failure.WrongPlayer => problem.ordinal == 1
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect match Transcript.export_typed({ komi_half: 15, moves: typed_moves, dead: [{ x: 8, y: 9 }] }) {
+    Err(Transcript.TypedFailure.Score(Go9.ScoreFailure.AnchorOutOfBounds)) => Bool.True
+    _ => Bool.False
+}
+
+expect match Transcript.decode_typed("go9-v1|15|A9,J1,pass,pass|J1") {
+    Err(_) => Bool.False
+    Ok(decoded) => match (List.get(decoded.trace.moves, 1), List.get(decoded.trace.moves, 3), List.first(decoded.trace.dead)) {
+        (Ok(Go9.Action.Place(stone)), Ok(Go9.Action.Pass(Go9.Player.White)), Ok(anchor)) =>
+            match (stone.player, Transcript.export_typed(decoded.trace)) {
+                (Go9.Player.White, Ok(wire)) =>
+                    stone.at.x == 8 and stone.at.y == 8 and anchor.x == 8 and anchor.y == 8 and
+                    wire == "go9-v1|15|A9,J1,pass,pass|J1" and List.len(decoded.trace.moves) == 4 and decoded.state.ply == 4
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+}
+
+expect match Transcript.decode_typed("go9-v1|15|pass,pass|-") {
+    Ok(decoded) => match List.first(decoded.trace.moves) {
+        Ok(Go9.Action.Pass(Go9.Player.Black)) => List.is_empty(decoded.trace.dead) and decoded.state.ply == 2
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Transcript.decode_typed("go9-v1|15|A9,A9,pass,pass|-") {
+    Err(Transcript.Failure.Turn(problem)) => problem.ordinal == 2
+    _ => Bool.False
+}
+
+expect match Transcript.inspect_at("go9-v1|15|A9,J1,pass,pass|J1", 1) {
+    Ok(playback) => match (playback.next, playback.score, Go9.tile(playback.state, { x: 0, y: 0 }), Go9.tile(playback.state, { x: 8, y: 8 })) {
+        (Ok(Go9.Action.Place(stone)), Err(NotAtEnd), Ok(Go9.Tile.BlackStone), Ok(Go9.Tile.Empty)) =>
+            match stone.player {
+                Go9.Player.White => stone.at.x == 8 and stone.at.y == 8 and playback.state.ply == 1
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Transcript.inspect_at("go9-v1|15|pass,pass|-", 0) {
+    Ok(playback) => match (playback.next, playback.score) {
+        (Ok(Go9.Action.Pass(Go9.Player.Black)), Err(NotAtEnd)) => playback.state.ply == 0
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect match Transcript.inspect_at("go9-v1|15|pass,pass|-", 2) {
+    Ok(playback) => match (playback.next, playback.score) {
+        (Err(AtEnd), Ok(score)) => score != "" and playback.state.ply == 2
+        _ => Bool.False
+    }
+    Err(_) => Bool.False
+}
+
+expect {
+    beyond = match Transcript.inspect_at("go9-v1|15|pass,pass|-", 3) {
+        Err(Transcript.PlaybackFailure.OutOfRange) => Bool.True
+        _ => Bool.False
+    }
+    invalid = match Transcript.inspect_at("go9-v1|15|A9,A9,pass,pass|-", 0) {
+        Err(Transcript.PlaybackFailure.InvalidRecord(Transcript.Failure.Turn(problem))) => problem.ordinal == 2
+        _ => Bool.False
+    }
+    beyond and invalid
+}
+
+expect match Transcript.inspect_ordered("go9-v1|15|A9,J1,pass,pass|J1", [0, 1, 2, 4]) {
+    Ok([initial, first, second, final]) => match (initial.score, first.score, second.score, final.score, final.next) {
+        (Err(NotAtEnd), Err(NotAtEnd), Err(NotAtEnd), Ok(points), Err(AtEnd)) =>
+            initial.state.ply == 0 and first.state.ply == 1 and second.state.ply == 2 and final.state.ply == 4 and
+            points != "" and
+            match (Go9.tile(first.state, { x: 8, y: 8 }), Go9.tile(second.state, { x: 8, y: 8 })) {
+                (Ok(Go9.Tile.Empty), Ok(Go9.Tile.WhiteStone)) => Bool.True
+                _ => Bool.False
+            }
+        _ => Bool.False
+    }
+    _ => Bool.False
+}
+
+expect {
+    repeated = match Transcript.inspect_ordered("go9-v1|15|pass,pass|-", [0, 0]) {
+        Err(Transcript.CheckpointFailure.NonIncreasing) => Bool.True
+        _ => Bool.False
+    }
+    after_end = match Transcript.inspect_ordered("go9-v1|15|pass,pass|-", [2, 3]) {
+        Err(Transcript.CheckpointFailure.Playback(Transcript.PlaybackFailure.OutOfRange)) => Bool.True
+        _ => Bool.False
+    }
+    repeated and after_end
+}
+
+expect {
+    empty_but_invalid = match Transcript.inspect_ordered("go9-v1|15|A9,A9,pass,pass|-", []) {
+        Err(Transcript.CheckpointFailure.Playback(Transcript.PlaybackFailure.InvalidRecord(Transcript.Failure.Turn(problem)))) => problem.ordinal == 2
+        _ => Bool.False
+    }
+    too_many = match Transcript.inspect_ordered("go9-v1|15|pass,pass|-", [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+        17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+    ]) {
+        Err(Transcript.CheckpointFailure.TooManyCheckpoints) => Bool.True
+        _ => Bool.False
+    }
+    empty_but_invalid and too_many
 }
