@@ -46,15 +46,18 @@ pub type MessageArguments = BTreeMap<String, MessageArgument>;
 #[derive(Clone, Debug)]
 pub struct MessageCatalog {
     app_id: String,
-    app_release: String,
-    format_version: String,
     base_locale: LanguageIdentifier,
     base_source: String,
+    overlay_policy: Arc<OverlayPolicy>,
+}
+
+#[derive(Clone, Debug)]
+struct OverlayPolicy {
+    app_release: String,
+    format_version: String,
     translatable_ids: BTreeSet<String>,
     protected_ids: BTreeSet<String>,
     variables_by_id: BTreeMap<String, BTreeSet<String>>,
-    // Identity of this immutable validation policy and its exact clones.
-    overlay_scope: Arc<()>,
 }
 
 /// Untrusted, user-selected overlay data. It is not used until
@@ -84,7 +87,7 @@ pub struct ValidatedOverlay {
     overlay: CommunityOverlay,
     locale: LanguageIdentifier,
     message_ids: BTreeSet<String>,
-    overlay_scope: Arc<()>,
+    overlay_policy: Arc<OverlayPolicy>,
 }
 
 /// Whether a result came from the package, an overlay, or a named fallback.
@@ -241,14 +244,11 @@ impl MessageCatalog {
         }
         Ok(Self {
             app_id,
-            app_release,
-            format_version,
             base_locale,
             base_source,
-            translatable_ids,
-            protected_ids,
-            variables_by_id,
-            overlay_scope: Arc::new(()),
+            overlay_policy: Arc::new(OverlayPolicy {
+                app_release, format_version, translatable_ids, protected_ids, variables_by_id,
+            }),
         })
     }
 
@@ -262,30 +262,30 @@ impl MessageCatalog {
                 "overlay ID and publisher ID are required".to_owned(),
             ));
         }
-        if overlay.app_release != self.app_release {
+        if overlay.app_release != self.overlay_policy.app_release {
             return Err(LocalizationError::InvalidOverlay(format!(
                 "overlay release {:?} does not match app release {:?}",
-                overlay.app_release, self.app_release
+                overlay.app_release, self.overlay_policy.app_release
             )));
         }
-        if overlay.format_version != self.format_version {
+        if overlay.format_version != self.overlay_policy.format_version {
             return Err(LocalizationError::InvalidOverlay(format!(
                 "overlay format {:?} does not match catalog format {:?}",
-                overlay.format_version, self.format_version
+                overlay.format_version, self.overlay_policy.format_version
             )));
         }
         let locale = parse_locale(&overlay.locale)?;
         let message_variables = resource_message_variables(&overlay.source)?;
         for (message_id, variables) in &message_variables {
-            if self.protected_ids.contains(message_id) {
+            if self.overlay_policy.protected_ids.contains(message_id) {
                 return Err(LocalizationError::ProtectedMessage(message_id.clone()));
             }
-            if !self.translatable_ids.contains(message_id) {
+            if !self.overlay_policy.translatable_ids.contains(message_id) {
                 return Err(LocalizationError::NonTranslatableMessage(
                     message_id.clone(),
                 ));
             }
-            let allowed = self
+            let allowed = self.overlay_policy
                 .variables_by_id
                 .get(message_id)
                 .ok_or_else(|| LocalizationError::UnknownMessage(message_id.clone()))?;
@@ -301,7 +301,7 @@ impl MessageCatalog {
             overlay,
             locale,
             message_ids: message_variables.keys().cloned().collect(),
-            overlay_scope: Arc::clone(&self.overlay_scope),
+            overlay_policy: Arc::clone(&self.overlay_policy),
         })
     }
 
@@ -314,7 +314,7 @@ impl MessageCatalog {
         message_id: &str,
         arguments: &MessageArguments,
     ) -> Result<ResolvedMessage, LocalizationError> {
-        if !self.variables_by_id.contains_key(message_id) {
+        if !self.overlay_policy.variables_by_id.contains_key(message_id) {
             return Err(LocalizationError::UnknownMessage(message_id.to_owned()));
         }
         // A catalog's immutable clones share its validation scope. An
@@ -385,7 +385,7 @@ impl MessageCatalog {
                 "selected overlay belongs to a different application".to_owned(),
             ));
         }
-        if Arc::ptr_eq(&self.overlay_scope, &overlay.overlay_scope) {
+        if Arc::ptr_eq(&self.overlay_policy, &overlay.overlay_policy) {
             Ok(Cow::Borrowed(overlay))
         } else {
             self.validate_overlay(overlay.overlay.clone()).map(Cow::Owned)
@@ -395,8 +395,8 @@ impl MessageCatalog {
     fn packaged_provenance(&self) -> MessageProvenance {
         MessageProvenance::Packaged {
             app_id: self.app_id.clone(),
-            app_release: self.app_release.clone(),
-            format_version: self.format_version.clone(),
+            app_release: self.overlay_policy.app_release.clone(),
+            format_version: self.overlay_policy.format_version.clone(),
             locale: self.base_locale.to_string(),
         }
     }
@@ -569,6 +569,7 @@ mod tests {
 
     use std::borrow::Cow;
     use std::collections::BTreeSet;
+    use std::sync::Arc;
 
     use super::{
         CommunityOverlay, FLUENT_FORMAT_VERSION, LocalizationError, MessageArgument,
@@ -815,20 +816,21 @@ long-label = عنوان عربي طويل { $value }
             MessageArgument::Text("Nadia".to_owned()),
         )]);
         let mut protected = original.clone();
-        protected.translatable_ids.remove("checklist-title");
-        protected.protected_ids.insert("checklist-title".to_owned());
+        let policy = Arc::make_mut(&mut protected.overlay_policy);
+        policy.translatable_ids.remove("checklist-title");
+        policy.protected_ids.insert("checklist-title".to_owned());
         assert!(matches!(
             protected.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::ProtectedMessage(_))
         ));
         let mut next_release = original.clone();
-        next_release.app_release = "0.2.0".to_owned();
+        Arc::make_mut(&mut next_release.overlay_policy).app_release = "0.2.0".to_owned();
         assert!(matches!(
             next_release.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::InvalidOverlay(_))
         ));
         let mut fewer_variables = original.clone();
-        fewer_variables
+        Arc::make_mut(&mut fewer_variables.overlay_policy)
             .variables_by_id
             .insert("checklist-title".to_owned(), BTreeSet::new());
         assert!(matches!(
