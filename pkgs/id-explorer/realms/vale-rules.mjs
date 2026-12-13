@@ -92,8 +92,10 @@ export function validateVale(s,world,capacity=512) {
   try {
     return !!(s && s.format===1 && s.world===world && validId(world,64) && int(s.rev,1e12) &&
       keys(districts).every(k=>int(s.levels[k],3)) && keys(goods).every(k=>int(s.stock[k],40)) &&
-      !Array.isArray(s.players) && keys(s.players).every(id=>String(+id)===id && validId(+id,capacity) && heroOK(s.players[id])) &&
+      s.players!==null && typeof s.players==="object" && !Array.isArray(s.players) &&
+      keys(s.players).every(id=>String(+id)===id && validId(+id,capacity) && heroOK(s.players[id])) &&
       Array.isArray(s.lots) && s.lots.length<=24 && new Set(s.lots.map(l=>l.seller)).size===s.lots.length &&
+      new Set(s.lots.map(l=>l.id)).size===s.lots.length &&
       s.lots.every(l=>validId(l.id,s.rev)&&validId(l.seller,capacity)&&s.players[l.seller]&&own(goods,l.item)&&validId(l.price,99)) &&
       Array.isArray(s.news) && s.news.length<=10 && s.news.every(note=>typeof note==="string" && note.length<=180));
   } catch {return false;}
@@ -319,6 +321,7 @@ export function actVale(state,me,cmd) {
         require(l.seller!==me,"Cancel your own listing instead.");
         pay({coin:l.price});
         const seller=s.players[l.seller]=structuredClone(s.players[l.seller]);seller.coin+=l.price;
+        require(int(seller.coin,1e9),"The seller's purse is full.");
         news("paid #"+l.seller+" "+l.price+" crowns for "+itemName(l.item)+".");
       }else require(l.seller===me,"Only the seller can cancel.");
       gain(l.item);message=(op==="take"?"Purchased ":"Recovered ")+itemName(l.item)+".";break;

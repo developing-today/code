@@ -13,10 +13,10 @@ function district(zone, needs, places) {
 district("Hearthcross", null, [
   ["fire", "Campfire", 17,21], ["mira", "Mira", 15,21],
   ["pip", "Pip", 19,23], ["orin", "Orin", 17,18],
-  ["market", "Market", 12,18], ["workshop", "Workshop", 20,18],
-  ["garden", "Garden", 20,25], ["inn", "Inn", 13,25],
-  ["tower", "Watchtower", 18,14], ["shrine", "Shrine", 22,27],
-  ["bridge", "Lantern Bridge", 27,21],
+  ["market", "Bazaar", 12,18], ["workshop", "Workshop", 20,18],
+  ["garden", "Herb garden", 20,25], ["inn", "Wayfarers’ inn", 13,25],
+  ["tower", "Star beacon", 18,14], ["shrine", "Moon shrine", 22,27],
+  ["bridge", "Glasswater bridge", 27,21],
   ["wood1", "Timber yard", 11,21], ["stone1", "Stone cart", 18,24],
   ["stone2", "Riverside quarry", 25,16], ["herb1", "Mint patch", 13,20],
   ["slime", "Dew slime", 24,25],
@@ -178,7 +178,8 @@ export function land(view) {
     if (kind === "fish") ground[y][x] = "water";
     objects.push({
       id, kind, x, y, label:name, level:levels[id], seed:hash(x,y,world),
-      asleep:!!(player.spent?.includes(id) || player.found?.includes(id)),
+      asleep:player.battle?.id !== id && !!(player.spent?.includes(id) ||
+        (id === "warden" ? !player.found?.includes(id) : player.found?.includes(id))),
       tamed:!!player.tamed?.includes(id),
     });
     occupied.add(key(x,y));

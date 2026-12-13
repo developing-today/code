@@ -108,3 +108,16 @@ test("Repeated visits retain their scenery and do not mutate the player record",
   assert.deepEqual(first.ground,other.ground);
   assert.deepEqual(first.spawn,other.spawn);
 });
+
+test("The warden wakes at the seal and a live encounter keeps creatures alert", () => {
+  const state = view(1,7);
+  const sleeping = id => land(state).objects.find(o=>o.id===id).asleep;
+  assert.ok(sleeping("warden"));
+  state.player.found = ["warden"];
+  assert.ok(!sleeping("warden"));
+  state.player.spent = ["warden","slime"];
+  state.player.battle = {id:"warden"};
+  assert.ok(!sleeping("warden") && sleeping("slime"));
+  state.player.battle = null;
+  assert.ok(sleeping("warden"));
+});

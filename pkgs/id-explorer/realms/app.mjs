@@ -6,7 +6,36 @@ const $ = selector => document.querySelector(selector);
 const world = Number(new URL(location.href).searchParams.get("world"));
 const realm = Number.isInteger(world) && world >= 1 && world <= 64 ? world : 1;
 const privateMode = new URL(location.href).searchParams.get("party") === "1";
+const soloVale = !privateMode && new URL(location.href).searchParams.get("vale") === "1";
+let valeActive = false;
 let party;
+async function openAdventure(mode) {
+  if (valeActive) return;
+  valeActive = true;
+  clearTimeout(timer);
+  function exit() {
+    valeActive = false;
+    if (soloVale) location.assign("./?world=" + realm);
+    else {
+      $("#enterVale").focus();
+      if (!privateMode) sync();
+    }
+  }
+  try {
+    const {enterVale} = await import("./vale-game.mjs");
+    enterVale({root:$("#valeGame"), world:realm, mode, party, exit});
+  } catch {
+    delete document.body.dataset.vale;
+    $("#valeGame").hidden = true;
+    valeActive = false;
+    notify("Could not load Lantern Vale. Reload to try again.", true);
+  }
+}
+$("#enterVale").onclick = () => openAdventure(privateMode ? "party" : "cloud");
+$("#enterVale").textContent = privateMode ? "Enter party town" : "Enter shared town";
+$("#playVale").href = "./?world=" + realm + "&vale=1";
+$("#playVale").hidden = privateMode;
+$("#valeGate").hidden = privateMode;
 let connected = [];
 function partyRoster(online = connected) {
   connected = online;
@@ -677,6 +706,8 @@ function render(next, command) {
   const rebuild = changed || data.sites.length !== next.sites.length;
   data = { ...next, world: realm };
   mine = hall(data.me);
+  $("#valeGate").hidden = privateMode && !mine;
+  $("#enterVale").hidden = !mine;
   if (changed || !hall(watching)) watching = mine?.id || data.sites[0]?.id;
   const invited = first && hall(linkedHall);
   if (invited) watching = invited.id;
@@ -750,6 +781,7 @@ function poll() {
 }
 
 async function sync(command, success) {
+  if (soloVale || valeActive) return;
   if (privateMode) {
     if (command && !stale && !busy) party?.play(command, success);
     return;
@@ -903,6 +935,8 @@ if (privateMode) {
     document.body.dataset.state = "error";
     notify("Could not load private play. Reload or choose Public realms.", true);
   }
+} else if (soloVale) {
+  await openAdventure("solo");
 } else {
   $("#privateWorld").href = "./?world=" + realm + "&party=1";
   setInterval(() => { if (!document.hidden) clock(); }, 1000);
