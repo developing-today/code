@@ -90,6 +90,16 @@ async function exercise() {
   assert.deepEqual(errors,[]);
   assert.equal(await page.locator(".shelf-card canvas").count(),midway.size);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await page.fill(".shelf-search","slipstream sleds");
+  assert.equal(await page.locator('.shelf-card:visible[data-game="slipstream-sleds"]').count(),1);
+  await page.tap('.shelf-card[data-game="slipstream-sleds"]');
+  await page.waitForSelector('body[data-state="ready"][data-midway="slipstream-sleds"]');
+  assert.deepEqual(requests,[base+"apps/slipstream-sleds-web.wasm"]);
+  await page.tap('#keys [data-key="a"]');
+  await page.tap("#save");
+  await page.tap('#keys [data-key="k"]');
+  await page.tap("#resume");
+  assert.equal((await records()).round,0);
   await page.tap('.shelf-tabs [data-family="boards"]');
   await page.tap(".shelf-duo");
   assert.ok(await page.locator(".shelf-card:visible").count()>=4);
