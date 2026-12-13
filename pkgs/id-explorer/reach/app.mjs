@@ -1,4 +1,4 @@
-import {sprint,hz,ghost,countLights,nextGate,steerTo} from "./sprint.mjs";
+import {sprint,hz,sprintTarget,ghost,countLights,nextGate,steerTo} from "./sprint.mjs";
 import {mountSurf} from "./surf.mjs";
 import {mountRescue} from "./rescue.mjs";
 import {WebWasmApp} from "../runtime.mjs";
@@ -63,7 +63,7 @@ function replayControls() {
     try {
       if(file.size>180000) throw Error();
       showRun(JSON.parse(await file.text()));
-    } catch { text("raceCheck","Invalid replay. Choose an unmodified Beacon Sprint file."); }
+    } catch { rival=null; text("raceCheck","Invalid replay. The next sprint will have no ghost."); }
   };
 }
 function startSprint() {
@@ -199,7 +199,7 @@ function hold(key) {
 function steer(p) {
   if(!p) return;
   halt();
-  destination=race ? {x:Math.max(r.x&~63,Math.min((r.x&~63)+63,p.x)),y:Math.max(r.y&~63,Math.min((r.y&~63)+63,p.y))} : p;
+  destination=race ? sprintTarget(race.lane.state,p.x,p.y) : p;
   courseAt=0;
 }
 function adjustCourse(time) {

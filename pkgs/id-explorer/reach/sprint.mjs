@@ -1,5 +1,5 @@
 import {defineLane} from "../live/lanes.mjs";
-import {cell,maskOf,sector} from "./protocol.mjs";
+import {cell,delta,maskOf,sector} from "./protocol.mjs";
 
 export const hz=240;
 const unit=256, edge=63*unit;
@@ -7,6 +7,12 @@ const clamp=(x,lo,hi)=>x<lo?lo:x>hi?hi:x;
 const approach=(v,target,amount)=>v+clamp(target-v,-amount,amount);
 const speed=(d,v)=>d===0 ? 0 : approach(v,clamp(d,-16,16),Math.sign(d)===Math.sign(v)?1:2);
 export const steerTo=(x,y)=>5+(x&63)+64*(y&63);
+
+// A tap just west of x=0 is represented by x=4095 on the wrapped chart.
+// Measure relative to the sector before clamping to its boundary.
+export function sprintTarget(p,x,y) {
+  return {x:p.x0+clamp(delta(x,p.x0),0,63),y:p.y0+clamp(delta(y,p.y0),0,63)};
+}
 
 export function pilot(x,y,h=1) {
   if(!cell(x) || !cell(y) || !Number.isInteger(h) || h<0 || h>3) throw new RangeError("Invalid start");
@@ -51,7 +57,7 @@ export const sprint=defineLane({
     return p.ticks-before;
   },
   done:p=>p.mask===65535,
-  read:p=>[p.u,p.v,p.dx,p.dy,p.h,p.mask,p.ticks],
+  read:p=>[p.u,p.v,p.dx,p.dy,p.h,p.mask,p.ticks,p.x0,p.y0],
 });
 export const countLights=mask=>mask.toString(2).replaceAll("0","").length;
 export function nextGate(p,crew) {
