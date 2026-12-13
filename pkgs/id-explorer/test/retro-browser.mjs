@@ -124,6 +124,7 @@ export async function checkRetro(page,base) {
   try {
     await page.setViewportSize({width:760,height:296});
     await page.waitForFunction(()=>innerHeight===296);
+    await page.evaluate(()=>window.scrollTo(0,0));
     for (const el of [art, ...await page.locator("#keys button").all()]) {
       const rect=await el.boundingBox();
       assert.ok(rect && rect.height>=44 && rect.x>=0 && rect.y>=0 &&
