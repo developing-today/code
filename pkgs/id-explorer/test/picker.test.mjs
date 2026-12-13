@@ -80,3 +80,44 @@ test('bundled selections tolerate a graph outage and cancelled references never 
   const cancel=skinCatalog({base,reference:async()=>controller.abort()});
   await assert.rejects(cancel.selection(item,sprite,controller.signal),{name:'AbortError'});
 });
+
+import { fitPilot,localPilot } from '../graph/pilot.mjs';
+import { applyDiff } from '../../id/packages/id-sprites/web/assets.mjs';
+
+test('Pacifism fits local stills, unmodified Studio animations and dense sprites to the actual guest budget',async()=>{
+  const still={name:'user/farm/chimney',slot:'custom',width:32,height:16,
+    frames:[{ms:120,pixels:Array(512).fill('#ffc94c')}]};
+  const rows=[still,scout].map(artwork=>({artwork,name:artwork.name}));
+  let requests=0;
+  const catalog=skinCatalog({base,shelf:async()=>rows,adaptDevice:localPilot,send:()=>requests++});
+  const [item]=(await catalog.page('device','farm')).items;
+  const source=await item.read();
+  const choice=await catalog.selection(item,source,signal());
+  const {sprite,value}=await localPilot(await catalog.restore(choice,signal()));
+  assert.equal(sprite.slot,'hero');
+  assert.equal(sprite.frames.length,8);
+  assert.ok(sprite.frames.every(frame=>frame.pixels.length===576 && frame.pixels.some(Boolean)));
+  assert.equal(still.frames.length,1);
+  assert.equal(still.width,32);
+  assert.equal(requests,0);
+  const patch=JSON.parse(value);
+  const restored=await applyDiff(art.find(row=>row.name===patch.base),patch);
+  assert.deepEqual(restored.frames,sprite.frames);
+  assert.ok(value.length<=24576);
+  const dense={...still,height:32,frames:[{ms:100,pixels:Array(1024).fill('#ff001d')}]};
+  const fitted=await localPilot(dense);
+  assert.ok(fitted.value.length<=24576);
+  assert.ok(fitted.sprite.frames[0].pixels.some(Boolean));
+  assert.deepEqual(fitPilot(scout).frames,scout.frames);
+  still.frames[0].pixels[0]='#121212';
+  await assert.rejects(catalog.restore(choice,signal()),/changed or is missing/);
+});
+
+test('a single visible pixel survives a reduction, and a transparent custom image cannot hide the player',()=>{
+  const input={name:'user/speck',slot:'custom',width:256,height:256,
+    frames:[{ms:120,pixels:Array(65536).fill('')}]};
+  assert.throws(()=>fitPilot(input),/transparent/);
+  input.frames[0].pixels[0]='#d8d8d8';
+  input.frames[0].pixels[65535]='#d8d8d8';
+  assert.equal(fitPilot(input).frames[0].pixels.filter(Boolean).length,2);
+});

@@ -2,6 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { starterResponse, linkStarter } from "../src/starter.ts";
 
+test("flight simulation, historical recorder and offline download keep separate policies",async()=>{
+  const get=path=>starterResponse(new Request("https://example.org/try/"+path),{fetch:()=>new Response("ok")});
+  const policy=res=>res.headers.get("content-security-policy");
+  assert.match(policy(await get("flight/")),/worker-src 'self'/);
+  assert.match(policy(await get("flight/recordings/")),/frame-ancestors 'self'/);
+  assert.equal((await get("flight/thread.mjs")).headers.get("content-type"),"text/javascript");
+  const offline=await get("flight.download");
+  assert.equal(offline.headers.get("content-disposition"),'attachment; filename="ID-Flight.html"');
+  assert.equal(offline.headers.get("content-type"),"application/octet-stream");
+});
+
 // Oracle: the Worker-to-assets contract, including no credential forwarding.
 test("only a read of the bare asset path reaches the asset binding", async () => {
   const calls = [];

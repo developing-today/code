@@ -250,8 +250,14 @@ function controls(kind) {
       studio.textContent="Draw a pilot";
       const choose=document.createElement("button");
       choose.textContent="Customize pilot";
+      const saved=document.createElement("button");
+      saved.textContent="My sprites";
+      saved.id="mySprites";
+      saved.disabled=true;
+      saved.onclick=()=>skinPicker?.open("device");
+      saved.setAttribute("aria-haspopup","dialog");
       choose.className="primary";
-      $("keys").prepend(choose);
+      $("keys").prepend(saved,choose);
       $("keys").append(studio);
       const revision=new URL(location.href).searchParams.get("sprite");
       skinPicker?.destroy();
@@ -270,16 +276,28 @@ function controls(kind) {
       choose.disabled=true;
       (async()=>{
         const url=new URL("/try/sprites/pilot.mjs",location.href);
-        const {referenceSprite,mountPicker,pilotPatch,sharedPilot}=await import(url.href);
+        const {referenceSprite,mountPicker,pilotPatch,sharedPilot,localPilot,pilotPacks}=await import(url.href);
         if (!choose.isConnected) return;
         skinPicker=mountPicker(choose,{
           base:"hero/pilot",key:"pacifism/pilot",label:"pilot",prepare:pilotPatch,
+          adaptDevice:localPilot,packs:pilotPacks,
           apply,reference:referenceSprite,notify,
           onOpen(){ pilotChoice++;cancelHold();pausedBefore=paused;paused=true;syncClocks(); },
           onClose(){ paused=pausedBefore;syncClocks(); },
         });
-        choose.disabled=false;
+        choose.disabled=saved.disabled=false;
         if (!first || generation!==pilotChoice || restoring) return;
+        if (!revision && (location.hash==="#localSprite" || location.hash==="#pack")) {
+          const source=location.hash==="#pack"?"pack":"device";
+          let query="";
+          try {
+            query=sessionStorage.getItem("id.studio.pilot.v1")||"";
+            sessionStorage.removeItem("id.studio.pilot.v1");
+            history.replaceState(history.state,"",location.pathname+location.search);
+          } catch {}
+          skinPicker.open(source,query);
+          return;
+        }
         if (!revision) {
           if (!JSON.parse(app.snapshot()).skin_patch) await skinPicker.restore();
           return;
@@ -292,7 +310,7 @@ function controls(kind) {
         } catch {
           if (pilotChoice===generation) notify("Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero.");
         }
-      })().catch(()=>{choose.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
+      })().catch(()=>{choose.hidden=saved.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
     }
   }
   const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :

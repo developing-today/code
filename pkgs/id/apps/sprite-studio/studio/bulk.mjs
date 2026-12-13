@@ -34,18 +34,7 @@ async function entries(source,{library,slot,pin,signal,send=fetch}){
     for(const row of source.catalog)jobs.push({
       name:row?.name,
       load:async()=>{
-        const name=row?.name;
-        if(!isKenney(name))throw Error('Select an image from the Kenney catalog.');
-        // Reconstruct the fixed host path from the validated catalog key.
-        // The Worker checks the source's git hash and exact dimensions.
-        const response=await send('/try/sprites/kenney.png?name='+encodeURIComponent(name),{
-          mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal,
-        });
-        if(!response.ok)throw Error('Kenney image unavailable. Try this image again.');
-        const bytes=new Uint8Array(await response.arrayBuffer());
-        const info=pngInfo(bytes);
-        const {width,height,pixels}=await decodePNG(bytes,fit(info.width,info.height));
-        return {sprite:{name,slot:classify(name),width,height,frames:[{ms:110,pixels:fromPixels(pixels)}]}};
+        return {sprite:await catalogDrawing(row,signal,send)};
       },
     });
   }else if(Array.isArray(source?.assets)){
@@ -125,4 +114,20 @@ export async function bulkImport(source,options){
     onProgress?.({done:++done,total,name,failed});
   }
   return {done,total,saved:done-failed,failed,canceled:!!signal?.aborted,errors};
+}
+
+// Preview and import use the same verified image bytes and size limits.
+export async function catalogDrawing(row,signal,send=fetch){
+  const name=row?.name;
+  if(!isKenney(name))throw Error('Select an image from the Kenney catalog.');
+  // Reconstruct the fixed host path from the validated catalog key.
+  // The Worker checks the source's git hash and exact dimensions.
+  const response=await send('/try/sprites/kenney.png?name='+encodeURIComponent(name),{
+    mode:'same-origin',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal,
+  });
+  if(!response.ok)throw Error('Kenney image unavailable. Try this image again.');
+  const bytes=new Uint8Array(await response.arrayBuffer());
+  const info=pngInfo(bytes);
+  const {width,height,pixels}=await decodePNG(bytes,fit(info.width,info.height));
+  return {name,slot:classify(name),width,height,frames:[{ms:110,pixels:fromPixels(pixels)}]};
 }
