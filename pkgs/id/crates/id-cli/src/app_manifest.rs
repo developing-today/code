@@ -103,6 +103,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -273,6 +274,57 @@ pub enum ObservedAssetRefusal {
     AlphaCoverage,
 }
 
+/// Refusal to create a slot-bound asset handle from host-measured media.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AssetAdmissionRefusal {
+    /// At least one host-measured property violates the slot declaration.
+    Observed(ObservedAssetRefusal),
+}
+
+/// Read-only bytes admitted against one declared asset slot.
+///
+/// The fields stay private so callers cannot construct this handle without
+/// passing the slot's measured-media checks.
+pub struct AdmittedAsset<'a> {
+    slot_id: &'a str,
+    bytes: &'a [u8],
+    mime: &'a str,
+    decoded_bytes: u64,
+}
+
+impl fmt::Debug for AdmittedAsset<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AdmittedAsset")
+            .field("slot_id", &self.slot_id)
+            .field("encoded_bytes", &self.bytes.len())
+            .field("mime", &self.mime)
+            .field("decoded_bytes", &self.decoded_bytes)
+            .finish()
+    }
+}
+
+impl AdmittedAsset<'_> {
+    /// The declared slot that admitted these bytes.
+    pub fn slot_id(&self) -> &str {
+        self.slot_id
+    }
+
+    /// The immutable encoded media bytes.
+    pub fn bytes(&self) -> &[u8] {
+        self.bytes
+    }
+
+    /// The MIME type measured by the host.
+    pub fn mime(&self) -> &str {
+        self.mime
+    }
+
+    /// The decoded size measured by the host.
+    pub fn decoded_bytes(&self) -> u64 {
+        self.decoded_bytes
+    }
+}
+
 /// Observed outer borders and inter-cell spacing in source image pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ObservedImageGridSpacing {
@@ -295,6 +347,35 @@ pub enum TightImageGridRefusal {
 }
 
 impl AssetSlot {
+    /// Admit bytes for this slot after the trusted host has measured the
+    /// media. The encoded size is derived from `bytes`, so a stale or forged
+    /// size in `observed` cannot bypass the declared encoded-byte ceiling.
+    /// The host must enforce decoder allocation limits before measuring and
+    /// calling this method.
+    pub fn admit_host_measured_media<'a>(
+        &'a self,
+        bytes: &'a [u8],
+        observed: ObservedAssetMedia<'a>,
+    ) -> Result<AdmittedAsset<'a>, AssetAdmissionRefusal> {
+        let encoded_bytes = u64::try_from(bytes.len()).map_err(|_| {
+            AssetAdmissionRefusal::Observed(ObservedAssetRefusal::Media(
+                AssetMediaRefusal::EncodedBytes,
+            ))
+        })?;
+        let measured = ObservedAssetMedia {
+            encoded_bytes,
+            ..observed
+        };
+        self.check_observed_media(measured)
+            .map_err(AssetAdmissionRefusal::Observed)?;
+        Ok(AdmittedAsset {
+            slot_id: &self.id,
+            bytes,
+            mime: observed.mime,
+            decoded_bytes: observed.decoded_bytes,
+        })
+    }
+
     /// Compare all measured slot facts in one call: type and byte limits,
     /// then geometry and alpha coverage. Measure only after enforcing decode/allocation limits
     /// at the host; this comparison is not an admission or visibility check.
@@ -1580,6 +1661,34 @@ route = "/tic-tac-toe"
     }
 
     #[test]
+    fn admitted_asset_is_slot_bound_and_uses_the_actual_encoded_length() {
+        let manifest = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+        let assets = manifest.assets.unwrap();
+        let slot = &assets.slots[0];
+        let bytes = [0x89, b'P', b'N', b'G'];
+        let admitted = slot.admit_host_measured_media(
+            &bytes,
+            ObservedAssetMedia {
+                mime: "image/png",
+                encoded_bytes: 0,
+                decoded_bytes: 4096,
+                geometry: ObservedAssetGeometry {
+                    tile_width: Some(16),
+                    tile_height: Some(32),
+                    grid_cols: Some(6),
+                    grid_rows: Some(2),
+                    ..ObservedAssetGeometry::default()
+                },
+                alpha_coverage: None,
+            },
+        ).unwrap();
+        assert_eq!(admitted.slot_id(), "board_tileset");
+        assert_eq!(admitted.bytes(), &bytes);
+        assert_eq!(admitted.mime(), "image/png");
+        assert_eq!(admitted.decoded_bytes(), 4096);
+    }
+
+    #[test]
     fn tight_grid_matches_every_pixel_and_never_wraps_dimensions() {
         let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
             .unwrap().assets.unwrap().slots.remove(0);
@@ -1746,6 +1855,33 @@ route = "/tic-tac-toe"
             let (_, slot) = source.split_once("[[assets.slots]]").unwrap();
             let duplicated = format!("{source}\n[[assets.slots]]{slot}");
             prop_assert!(parse_app_manifest(&duplicated, "tic-tac-toe").is_err());
+        }
+
+        #[test]
+        fn admitted_media_obeys_actual_byte_length_oracle(encoded_len in 0usize..=160, ceiling in 1u64..=128) {
+            // Oracle: admission respects the actual byte slice length even when the
+            // host's encoded_bytes measurement is stale or forged.
+            let manifest = parse_app_manifest(&asset_manifest(), "tic-tac-toe").unwrap();
+            let mut slot = manifest.assets.unwrap().slots.remove(0);
+            slot.max_encoded_bytes = ceiling;
+            let bytes = vec![0; encoded_len];
+            let observed = ObservedAssetMedia {
+                mime: "image/png",
+                encoded_bytes: 0,
+                decoded_bytes: 4096,
+                geometry: ObservedAssetGeometry {
+                    tile_width: Some(16),
+                    tile_height: Some(32),
+                    grid_cols: Some(6),
+                    grid_rows: Some(2),
+                    ..ObservedAssetGeometry::default()
+                },
+                alpha_coverage: None,
+            };
+            prop_assert_eq!(
+                slot.admit_host_measured_media(&bytes, observed).is_ok(),
+                encoded_len as u64 <= ceiling,
+            );
         }
     }
 
