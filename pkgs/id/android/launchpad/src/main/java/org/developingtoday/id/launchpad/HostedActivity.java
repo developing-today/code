@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -36,6 +37,7 @@ import android.window.OnBackInvokedDispatcher;
 import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.util.Collections;
+import java.util.List;
 
 /** Online first-party pages share WebView cookies and DOM storage. Browser credentials stay in the browser. */
 public final class HostedActivity extends Activity {
@@ -44,7 +46,7 @@ public final class HostedActivity extends Activity {
     private WebView web;
     private ProgressBar loading;
     private ValueCallback<Uri[]> pending;
-    private boolean picking;
+    private boolean picking, multiple;
     private String current;
 
     public static boolean open(Context context, String url) {
@@ -122,7 +124,7 @@ public final class HostedActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1");
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new LocalPages());
         web.setWebChromeClient(new Chrome());
@@ -231,14 +233,17 @@ public final class HostedActivity extends Activity {
         }
 
         @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
-            if (picking || !HostedLinks.page(view.getUrl()) || params.getMode() != FileChooserParams.MODE_OPEN) {
+            boolean many = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+            if (picking || !HostedLinks.page(view.getUrl()) || (!many && params.getMode() != FileChooserParams.MODE_OPEN)) {
                 callback.onReceiveValue(null);
                 return true;
             }
             pending = callback;
+            multiple = many;
             picking = true;
             Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                    .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, many);
             try {
                 startActivityForResult(pick, PICK);
             } catch (ActivityNotFoundException | SecurityException missing) {
@@ -251,14 +256,46 @@ public final class HostedActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
-        if (code != PICK) return;
-        picking = false;
-        Uri uri = data != null && result == RESULT_OK ? data.getData() : null;
-        boolean allowed = uri != null && "content".equals(uri.getScheme()) && uri.getAuthority() != null
+        if (code != PICK || !picking) return;
+        if (pending == null || result != RESULT_OK || data == null) {
+            picking = false;
+            completePick(null);
+            return;
+        }
+        final ValueCallback<Uri[]> request = pending;
+        final boolean many = multiple;
+        // Checking a large selection may call the document provider hundreds
+        // of times. Keep the toolbar responsive. A navigation cancels pending.
+        new Thread(() -> {
+            Uri[] docs = chosenDocuments(data, many);
+            runOnUiThread(() -> {
+                picking = false;
+                if (pending != request) return;
+                if (docs == null) {
+                    Toast.makeText(this, many ? "Choose up to 500 readable files." : "Choose a readable file.",
+                            Toast.LENGTH_SHORT).show();
+                }
+                completePick(docs);
+            });
+        }, "Launchpad-document-grants").start();
+    }
+
+    private Uri[] chosenDocuments(Intent data, boolean many) {
+        try {
+            ClipData clip = data.getClipData();
+            List<Uri> documents = DocumentSelection.collect(many, clip == null ? 1 : clip.getItemCount(),
+                    i -> clip == null ? data.getData() : clip.getItemAt(i).getUri(), this::readable);
+            return documents.isEmpty() ? null : documents.toArray(new Uri[0]);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    private boolean readable(Uri uri) {
+        return "content".equals(uri.getScheme()) && uri.getAuthority() != null
                 && !uri.getAuthority().equals(getPackageName()) && DocumentsContract.isDocumentUri(this, uri)
                 && checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     == PackageManager.PERMISSION_GRANTED;
-        completePick(allowed ? new Uri[]{uri} : null);
     }
 
     private void completePick(Uri[] values) {
