@@ -296,9 +296,9 @@ async function exercise(page, mf) {
       assert.match(await page.textContent("#records"),/Local only/);
       assert.ok(!publicPosts.some(post=>post.text.includes("Local only")));
       const body = room==="forum" ? "Long message ".repeat(400) : "Public hello";
-      if (room==="forum") await panel.locator("input").fill("Weekend project");
+      if (room==="forum") await panel.locator('input[aria-label="Topic title"]').fill("Weekend project");
       await panel.locator("textarea").fill(body);
-      await panel.locator("button[type=submit]").click();
+      await panel.locator(".public-composer button[type=submit]").click();
       await panel.getByText("Posted publicly.").waitFor();
       if (room==="forum") {
         await panel.getByText("Read full message").click();
@@ -316,7 +316,7 @@ async function exercise(page, mf) {
       assert.equal(await panel.locator("textarea").inputValue(),"Unfinished room draft");
       await panel.getByText("Reply",{exact:true}).click();
       assert.equal(await panel.locator("textarea").inputValue(),"Unfinished reply");
-      assert.equal(await panel.locator("input").isVisible(),false);
+      assert.equal(await panel.locator('input[aria-label="Topic title"]').isVisible(),false);
       await panel.locator("textarea").fill("See you there");
       // Oracle: the same draft must keep one delivery identity through
       // both kinds of interruption. Refresh must never submit the draft.
@@ -383,7 +383,7 @@ async function exercise(page, mf) {
     await page.click('#keys [data-key="x"]');
     const roll = await page.textContent("#records");
     const discussion = page.locator("[data-public-room]");
-    await discussion.locator("summary").click();
+    await discussion.locator("summary").first().click();
     await discussion.locator("textarea").fill("Try this roll");
     const insert = discussion.getByRole("button",{name:"Insert starting deal"});
     await insert.click();
@@ -391,7 +391,7 @@ async function exercise(page, mf) {
     await page.waitForFunction(expected =>
       document.querySelector("[data-public-room]").shadowRoot.querySelector("textarea").value===expected,text);
     assert.equal(publicPosts.length,6);
-    await discussion.locator("button[type=submit]").click();
+    await discussion.locator(".public-composer button[type=submit]").click();
     await discussion.getByText("Posted publicly.").waitFor();
     assert.equal(publicPosts.at(-1).room,"weekly");
     assert.equal(publicPosts.at(-1).text,text);
@@ -414,7 +414,7 @@ async function exercise(page, mf) {
     try {
       await draftTab.goto(social+"phpbb");
       const room = draftTab.locator("[data-public-room][data-primary]");
-      await room.locator("input").fill("Private draft title");
+      await room.locator('input[aria-label="Topic title"]').fill("Private draft title");
       await room.locator("textarea").fill("Unfinished topic");
       await room.getByText("Reply", {exact:true}).click();
       await room.locator("textarea").fill("Unfinished reply");
@@ -427,15 +427,15 @@ async function exercise(page, mf) {
       await room.getByText("Sign in at Launchpad to post").waitFor();
       await room.getByText("Account changed. Unsent drafts were cleared.").waitFor();
       assert.equal(await room.locator("textarea").inputValue(), "");
-      assert.equal(await room.locator("input").inputValue(), "");
+      assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
       await page.bringToFront();
       await page.click("#account");
       await page.click("#login");
       await signedIn(true);
       await room.getByText("Refresh", {exact:true}).click();
-      await room.locator("input:visible").waitFor();
+      await room.locator('input[aria-label="Topic title"]:visible').waitFor();
       assert.equal(await room.locator("textarea").inputValue(), "");
-      assert.equal(await room.locator("input").inputValue(), "");
+      assert.equal(await room.locator('input[aria-label="Topic title"]').inputValue(), "");
       await room.getByText("Reply", {exact:true}).click();
       assert.equal(await room.locator("textarea").inputValue(), "");
       const records = await graphPage(mf, {room:"forum"});
