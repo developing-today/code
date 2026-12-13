@@ -6,13 +6,14 @@ import { hasOverride } from "./target.mjs";
 
 const api = "/try/graph/api";
 const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+const rooms = new Map([["irc","chat"],["chat","chat"],["phpbb","forum"],["forums","forum"]]);
 
 export function defaultRoom(url, fallback, online = true) {
   if (!online || !["http:", "https:"].includes(url.protocol) || hasOverride(url.searchParams)) return null;
   const app = url.searchParams.get("app") ??
     (fallback === "platforms" ? url.searchParams.get("id") : null);
-  const name = url.searchParams.get("room") ?? (app === "irc" ? "chat" :
-    app === "phpbb" ? "forum" : app ?? fallback ?? "general");
+  if (app === "obsidian" || app === "vault") return null;
+  const name = url.searchParams.get("room") ?? rooms.get(app) ?? app ?? fallback ?? "general";
   // Invalid explicit destinations must never silently redirect to the lobby.
   return validRoom.test(name) ? name : null;
 }
@@ -76,7 +77,7 @@ async function request(room, filters, post, viewer) {
 // The public room is the primary interface for Chat and Forums. Keep
 // local Roc inputs separate even if the guest finishes loading first.
 export function primaryRoom(url) {
-  return ["irc","phpbb"].includes(url.searchParams.get("app")) && defaultRoom(url) !== null;
+  return rooms.has(url.searchParams.get("app")) && defaultRoom(url) !== null;
 }
 
 export async function readMessage(item, send = fetch) {
@@ -142,7 +143,7 @@ function mount(room) {
     (primary ? "Public · #" : "Public discussion · #")+room);
   const status = element("p", "", {role:"status"});
   const list = element("ol", null, {"aria-label":"Newest posts first"});
-  const forum = room === "forum" || (room !== "connections" && new URL(location.href).searchParams.get("app") === "phpbb");
+  const forum = room === "forum" || (room !== "connections" && rooms.get(new URL(location.href).searchParams.get("app")) === "forum");
   panel.classList.add(forum ? "forum" : "chat");
   const initial = new URL(location.href).searchParams.get("thread");
   let thread = room !== "connections" && primary ? initial : null;

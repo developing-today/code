@@ -249,6 +249,10 @@ export async function graphResponse(request,env,actor=null,admit=null) {
     if (write) {
       check(request.headers.get("origin")===url.origin,"Same-origin publishing required",403);
       check(viewer && admit,"Sign in at Launchpad to publish",401);
+      // A cookie can change in another tab after a composer is opened.
+      // The optional viewer is a precondition, never an identity credential.
+      const expected=request.headers.get("X-ID-Viewer");
+      check(expected===null || expected===viewer,"Account changed. Refresh before posting.",409);
       check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
     }
     check(env.GRAPH && env.GRAPH_BLOBS,"Public graph unavailable",503);

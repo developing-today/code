@@ -99,11 +99,16 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
   const message = { room: "chat", text: "Hello 🌿", nonce: crypto.randomUUID() };
 
   // Oracle: only the signed-in account at the correct origin can publish.
-  const guest = await post(message, { cookie: "", "x-explorer-curator": actor });
+  const guest = await post(message, { cookie: "", "x-explorer-curator": actor, "x-id-viewer": actor });
   assert.ok([401, 403].includes(guest.status));
   assert.equal((await post(message, { origin: "https://other.test" })).status, 403);
+  // A stale composer cannot publish using a different tab's new account.
+  const stale = await post(message, { "x-id-viewer": actor+"-previous" });
+  assert.equal(stale.status,409);
+  assert.match((await stale.json()).error,/Account changed/);
   assert.deepEqual((await get({ room: "chat" })).items, []);
-  const parent = await publish(message);
+  const parent = await (await ok(post(message, { "x-id-viewer": actor }))).json();
+  // Clients without the extra precondition retain their existing contract.
   assert.equal((await publish(message)).id, parent.id);
   const text = "long reply 🌿 ".repeat(400);
   const reply = await publish({ room: "chat", text, replyTo: parent.id, nonce: crypto.randomUUID() });
