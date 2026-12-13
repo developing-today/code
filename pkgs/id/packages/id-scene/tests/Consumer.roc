@@ -198,3 +198,27 @@ expect {
         _ => Bool.False
     }
 }
+
+expect Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 2) ==
+    Ok({ frame: 0, finished: Bool.False }) and
+    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 3) ==
+    Ok({ frame: 1, finished: Bool.False }) and
+    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 8) ==
+    Ok({ frame: 2, finished: Bool.False }) and
+    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 10) ==
+    Ok({ frame: 2, finished: Bool.True })
+
+expect Animation.sample_timed([3, 5, 2], Animation.TimedMode.Loop, 18) ==
+    Ok({ frame: 2, finished: Bool.False }) and
+    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Loop, 20) ==
+    Ok({ frame: 0, finished: Bool.False })
+
+expect Animation.sample_timed([], Animation.TimedMode.Once, 0) == Err(EmptyClip) and
+    Animation.sample_timed([3, 0], Animation.TimedMode.Loop, 0) == Err(ZeroDuration) and
+    Animation.sample_timed([18446744073709551615, 1], Animation.TimedMode.Loop, 0) ==
+    Err(DurationOverflow)
+
+expect Animation.sample_timed([18446744073709551615], Animation.TimedMode.Once, 18446744073709551615) ==
+    Ok({ frame: 0, finished: Bool.True }) and
+    Animation.sample_timed([18446744073709551615], Animation.TimedMode.Loop, 18446744073709551615) ==
+    Ok({ frame: 0, finished: Bool.False })
