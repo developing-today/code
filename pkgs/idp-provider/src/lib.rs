@@ -109,6 +109,7 @@ pub mod rfc9207;
 pub mod rfc9221;
 pub mod sack_scoreboard;
 pub mod saml;
+pub mod security_txt_lint;
 pub mod session;
 pub mod signing;
 pub mod stepup;
