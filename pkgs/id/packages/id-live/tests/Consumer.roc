@@ -13,7 +13,7 @@ expect Controls.axis(10).x == 1 and Controls.axis(10).y == 1
 expect Controls.axis(255).x == 0 and Controls.axis(255).y == 0
 expect Controls.axis(7).x == 0 and Controls.axis(7).y == -1
 expect !Controls.valid(256) and Controls.valid(255)
-expect !Controls.has(255, 0) and !Controls.has(255, 3) and !Controls.has(256, 1)
+expect !Controls.is_down(255, 0) and !Controls.is_down(255, 3) and !Controls.is_down(256, 1)
 
 # Oracle: a press and release between ticks both survive until exactly one simulation step.
 expect {

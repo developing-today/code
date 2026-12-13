@@ -103,7 +103,7 @@ move = |p, mask| {
         { ..p, mask, vx: 0, vy: 0, dash: 0, cool: dec(p.cool), hit: dec(p.hit) }
     } else {
         axis = Controls.axis(mask)
-        pressed = Controls.has(mask, 16) and !Controls.has(p.mask, 16)
+        pressed = Controls.is_down(mask, 16) and !Controls.is_down(p.mask, 16)
         fire = pressed and p.cool <= 1
         dash = if fire { 10 } else { dec(p.dash) }
         vx = accelerate(p.vx, axis.x, 11)

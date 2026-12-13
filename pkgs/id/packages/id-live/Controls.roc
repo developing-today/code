@@ -27,8 +27,8 @@ Controls := {}.{
     valid = |mask| mask < 256
 
     ## Query one button. Unknown or combined button identifiers never match.
-    has : U64, U64 -> Bool
-    has = |mask, bit| {
+    is_down : U64, U64 -> Bool
+    is_down = |mask, bit| {
         if valid(mask) and is_button(bit) { present(mask, bit) }
         else { Bool.False }
     }
@@ -36,8 +36,8 @@ Controls := {}.{
     ## Screen coordinates. Opposing directions cancel on each axis independently.
     axis : U64 -> Axis
     axis = |mask| {
-        x: direction(has(mask, left), has(mask, right)),
-        y: direction(has(mask, up), has(mask, down)),
+        x: direction(is_down(mask, left), is_down(mask, right)),
+        y: direction(is_down(mask, up), is_down(mask, down)),
     }
 
     ## A complete new mask replaces held. An invalid sample leaves all input unchanged.
@@ -58,7 +58,7 @@ Controls := {}.{
 
     release : State, U64 -> State
     release = |state, bit| {
-        if !has(state.held, bit) { state }
+        if !is_down(state.held, bit) { state }
         else { sample(state, state.held - bit) }
     }
 

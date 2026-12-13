@@ -50,7 +50,7 @@ carry outside 0–999 and a reversed timestamp in `plan` return explicit errors.
 `Controls.axis(mask)` returns signed x and y components in −1, 0, 1.
 Opposite directions cancel. Normalize diagonal movement in the app if a
 constant radial speed is required. `Controls.valid` accepts 0 through 255.
-An invalid mask leaves the previous state intact. `has`, `press` and
+An invalid mask leaves the previous state intact. `is_down`, `press` and
 `release` take a single bit at a time. Repeated key events produce one
 press edge until released. Multiple taps of one button in a tick coalesce.
 Use a separate ordered event queue when each tap must be preserved.
@@ -61,7 +61,7 @@ import live.Controls
 held = Controls.press(Controls.initial, Controls.right)
 tapped = Controls.press(held, Controls.primary)
 moving = Controls.release(tapped, Controls.primary)
-expect Controls.has(moving.pressed, Controls.primary)
+expect Controls.is_down(moving.pressed, Controls.primary)
 expect Controls.axis(moving.held).x == 1
 expect Controls.consume(moving).pressed == 0
 ```
