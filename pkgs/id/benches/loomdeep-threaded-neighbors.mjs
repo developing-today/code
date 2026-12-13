@@ -17,13 +17,19 @@ const actor = id => "u-" + id.toString(16).padStart(64, "0");
 
 if (isMainThread) {
   if (process.argv.length !== 2) throw new Error("usage: node benches/loomdeep-threaded-neighbors.mjs");
+  for (const days of [63, 64, 65]) await runBoundary(days);
+} else {
+  runWorker();
+}
+
+async function runBoundary(days) {
   const directory = mkdtempSync(join(tmpdir(), "lr2-threaded-"));
   const activePath = join(directory, "world-17.sqlite");
   let active = openWorker(17, activePath);
   const quiet = [18, 19, 20].map(world => openWorker(world));
   const rooms = [active, ...quiet];
   try {
-    const baseline = await Promise.all(rooms.map(room => room.call({ op: "seed" })));
+    const baseline = await Promise.all(rooms.map((room, i) => room.call({ op: "seed", days: i === 0 ? days : 0 })));
     const quietBaseline = baseline.slice(1);
     assert.equal(new Set(baseline.map(item => item.tag)).size, rooms.length);
     const versions = baseline[0].versions;
@@ -41,7 +47,10 @@ if (isMainThread) {
       return result;
     };
 
-    const first = await together({ op: "play", seat: owners, drop: true });
+    const first = await together({
+      op: "play", seat: owners, drop: true,
+      expectedDay: Math.min(days, 64), expectedBehind: Math.max(days - 64, 0),
+    });
     assert.equal(first.status, 200);
     assert.equal(first.writes, owners + 1);
     assert.equal(first.frame, undefined); // Suppress the committed reply body.
@@ -54,9 +63,10 @@ if (isMainThread) {
     const replay = await together({ op: "play", seat: owners - 1, tag: baseline[0].tag, progress: true });
     assert.equal(replay.status, 200);
     assert.equal(replay.frame.me, owners - 1);
-    assert.equal(replay.frame.day, 65);
+    assert.equal(replay.frame.day, days);
     assert.equal(replay.frame.behind, 0);
-    assert.equal(replay.writes, 1);
+    const recoveryWrites = days > 64 ? 1 : 0;
+    assert.equal(replay.writes, recoveryWrites);
 
     const orders = 16;
     for (let i = 1; i <= orders; i++) {
@@ -70,18 +80,19 @@ if (isMainThread) {
       assert.equal(accepted.frame.version, order.version + accepted.frame.capacity);
       const stale = await together({ op: "play", seat: id, order });
       assert.equal(stale.status, 409);
-      assert.equal(stale.writes, 1 + i);
+      assert.equal(stale.writes, recoveryWrites + i);
     }
     const snapshots = await Promise.all(rooms.map(room => room.call({ op: "snapshot" })));
     for (let i = 0; i < quiet.length; i++) {
       assert.equal(snapshots[i + 1].writes, owners);
       assert.equal(snapshots[i + 1].digest, quietBaseline[i].digest);
     }
-    assert.equal(first.writes - baseline[0].writes + snapshots[0].writes, 2 + orders);
+    const activeWrites = first.writes - baseline[0].writes + snapshots[0].writes;
+    assert.equal(activeWrites, 1 + recoveryWrites + orders);
     assert.equal(idleReads, 150);
     console.log("THREADED_REALM_ISOLATION_OK", JSON.stringify({
       threads: rooms.length, ownersPerWorld: owners, acceptedOrders: orders,
-      quietReads: idleReads, quietWritesAfterSetup: 0, activeWritesAfterSetup: 2 + orders,
+      days, quietReads: idleReads, quietWritesAfterSetup: 0, activeWritesAfterSetup: activeWrites,
       activeWorkerReplaced: true, lastSeatAccepted: owners,
     }));
   } finally {
@@ -91,7 +102,9 @@ if (isMainThread) {
       rmSync(directory, { recursive: true, force: true });
     }
   }
-} else {
+}
+
+function runWorker() {
   const { world, database } = workerData;
   const mod = new WebAssembly.Module(readFileSync(new URL("../apps/loomdeep/realm/realm.wasm", import.meta.url)));
   const db = new DatabaseSync(database ?? ":memory:");
@@ -113,7 +126,7 @@ if (isMainThread) {
       switch (request.op) {
         case "seed": {
           const versions = [];
-          const start = world === 17 ? now - 65 * period : now;
+          const start = now - request.days * period;
           let tag;
           for (let id = 1; id <= owners; id++) {
             const response = host.play(actor(id), { command: "join", version: 0 }, start);
@@ -138,7 +151,13 @@ if (isMainThread) {
           const response = host.play(actor(request.seat), request.order ?? null, now, request.tag, request.progress);
           const body = await response.text();
           result = { status: response.status, writes, bytes: Buffer.byteLength(body) };
-          if (body && !request.drop) result.frame = JSON.parse(body);
+          if (request.drop) {
+            const frame = JSON.parse(body);
+            assert.equal(frame.day, request.expectedDay);
+            assert.equal(frame.behind, request.expectedBehind);
+          } else if (body) {
+            result.frame = JSON.parse(body);
+          }
           break;
         }
         default:
