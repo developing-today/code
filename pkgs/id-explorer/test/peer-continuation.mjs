@@ -1,17 +1,21 @@
 // Usage: node --experimental-transform-types test/peer-continuation.mjs [--iroh]
+// Set MIDWAY_PEER_BROWSER=firefox or webkit to run with another Playwright engine.
 // Requires a staged player. The only optional flag enables real relay traffic.
 // Oracle: each fresh guest sees exactly the host's accepted moves and both
 // personal games survive disconnect, a transport change and a fresh restart.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { chromium } from "playwright-core";
+import { chromium, firefox, webkit } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
 
 const relay = process.argv[2] === "--iroh";
 if (process.argv.length !== (relay ? 3 : 2))
   throw new Error("usage: node --experimental-transform-types test/peer-continuation.mjs [--iroh]");
 
+const browserName = process.env.MIDWAY_PEER_BROWSER ?? "chromium";
+const engines = { chromium, firefox, webkit };
+if (!Object.hasOwn(engines,browserName)) throw new Error("Unknown MIDWAY_PEER_BROWSER");
 const files = [];
 const mime = {html:"text/html",mjs:"text/javascript",css:"text/css",wasm:"application/wasm",json:"application/json"};
 const server = createServer(async (req,res) => {
@@ -37,7 +41,7 @@ let browser;
 try {
   await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
   const base = "http://127.0.0.1:"+server.address().port+"/try/player/?app=lantern-boxes";
-  browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
+  browser = await engines[browserName].launch(browserName==="chromium" ? {executablePath:process.env.CHROME_BIN} : {});
   const options = {hasTouch:true,viewport:{width:360,height:820}};
   const local = await browser.newContext(options);
   const host = await local.newPage();
@@ -126,13 +130,47 @@ try {
   // A host restart must cut the previous command history.
   await invite("resume-local",tab,"l1",true);
   assert.equal(await agree(tab,0),reset);
+  if (!relay) {
+    // Exercise the frame limit on local tabs only. Use actual input events
+    // with a turn change as the final marker for the guest's receive queue.
+    for (const page of [host,tab]) page.setDefaultTimeout(45000);
+    await host.evaluate(()=>{
+      const next = document.querySelector('#keys [data-key="d"]');
+      for (let i=0; i<1023; i++) next.click();
+    });
+    await mark(host);
+    const full = await agree(tab,1);
+    await tab.tap("#pair-leave");
+    await host.tap("#pair-resume-local");
+    await host.waitForSelector("#pair-url:visible");
+
+    // A fresh-game hello must not authorize replay of the saved commands.
+    const link = await host.inputValue("#pair-url");
+    await tab.goto(link.replace("&resume=1",""));
+    await tab.tap("#pair-join");
+    await host.waitForSelector("#pair-resume-local");
+    await tab.waitForSelector("#pair-dismiss");
+    await tab.tap("#pair-dismiss");
+    assert.equal(await records(host),parked);
+    assert.equal(await records(tab),firstSolo);
+
+    await invite("resume-local",tab,"l1",true);
+    assert.equal(await agree(tab,1),full);
+    await mark(tab);
+    await agree(tab,2);
+    assert.match(await host.textContent("#pair-note"),/too long to resume/);
+    await host.tap("#restart");
+    await agree(tab,0);
+    assert.doesNotMatch(await host.textContent("#pair-note"),/too long to resume/);
+    console.log("Replay limits OK · 1,024 restored, fresh join rejected, 1,025 playable, restart recovers");
+  }
   await tab.tap("#pair-leave");
   await host.tap("#pair-forget");
   assert.equal(await host.isVisible("#pair-resume-local"),false);
   assert.equal(await records(host),parked);
   assert.deepEqual(errors,[]);
   assert.equal(files.filter(path=>path.endsWith("/iroh-web.wasm")).length,relay ? 2 : 0);
-  console.log("Round continuation OK",relay ? "tabs → real Iroh relay → tabs" : "tabs only",
+  console.log("Round continuation OK",browserName,relay ? "tabs → real Iroh relay → tabs" : "tabs only",
     "two moves, fresh invite, next turn, reset, forget, both solo games restored");
 } finally {
   await browser?.close();
