@@ -1,9 +1,23 @@
 // Static catalog art comes exclusively from the build's sample views. Do
 // not instantiate a guest, join a game, or touch browser saves to browse.
 // Dynamic imports let a minimal store package keep its normal launch UI.
-let collection, garden;
+let collection, garden, reach;
 let postcards;
 function sample(id) {
+  if (id === "aurora-reach") {
+    reach ??= import("../reach/sea.mjs");
+    return reach.then(({reachPreview,voyageScenes})=>({
+      count:voyageScenes.length, mode:"Solo or shared ocean", label:"Voyage",
+      descriptions:voyageScenes,
+      hint:"Tap the sea or chart to steer. Sail four steps east to light your first beacon. Take the shortest route to each destination to keep your bonus going. Open Crew & ship to join the public ocean or invite friends on a private voyage.",
+      draw(index,width) {
+        const canvas=document.createElement("canvas");
+        canvas.width=width;
+        canvas.height=Math.round(width*.6);
+        return reachPreview(canvas,index);
+      },
+    }));
+  }
   if (id === "signal-loom") return import("../signal/preview.mjs").then(({preview})=>({
     count:3, mode:"Solo · Challenge links", label:"Puzzle",
     hint:"Tap a tile to rotate it. Connect the stars, then share the board number with a friend.", draw:preview,
@@ -131,7 +145,8 @@ export async function showScreens(item,poster,tags,guide) {
         const canvas = set.draw(index,960);
         if (!canvas) return false;
         canvas.setAttribute("role","img");
-        canvas.setAttribute("aria-label",item.title+" · "+(index ? "In play" : "Opening position")+
+        const description=set.descriptions?.[index] ?? (index ? "In play" : "Opening position");
+        canvas.setAttribute("aria-label",item.title+" · "+description+
           " · "+(index+1)+" of "+set.count);
         sheets.set(index,canvas);
       }

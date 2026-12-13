@@ -175,6 +175,7 @@ async function exercise(browser, width) {
         assert.ok(games.includes(x.id),"Missing from Games: "+x.id);
     }
     assert.ok(games.includes("garden"));
+    assert.ok(games.includes("aurora-reach"));
     assert.equal(await page.locator(".directory-preview").count(),games.length);
     await checkView("games");
     // Oracle: Preview opens the listing and its sample, never a live
@@ -198,8 +199,13 @@ async function exercise(browser, width) {
     for (const id of games) {
       const entry = catalog.find(x=>x.id===id);
       assert.ok(entry.title && entry.description.length >= 20,id+" store copy");
-      const routes = {"sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
+      const routes = {"aurora-reach":"/try/reach/", "sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
       assert.equal(entry.launch,routes[id] ?? "/try/player/?app="+id);
+      if (id==="aurora-reach") {
+        assert.equal(entry.topology,"global");
+        assert.equal(entry.shards,1);
+        assert.equal(entry.filename,"aurora-reach-web.wasm");
+      }
       await page.locator('#cards button[data-id="'+id+'"]').click();
       const reel = page.locator('.game-reel[data-game="'+id+'"]');
       await reel.waitFor();
@@ -250,10 +256,18 @@ async function exercise(browser, width) {
       ["focus-blocks","#focus-blocks .primary"],
       ["reading-pace","#reading-pace .primary"],
       ["print-fit","#print-fit .primary"],
+      ["aurora-reach","#sea"],
     ]) {
       await page.locator("#directory[open]").waitFor();
       await command("ping",'#directory-list button[data-id="'+id+'"]');
-      await page.frameLocator("#session").locator(selector).waitFor();
+      const frame = page.frameLocator("#session");
+      await frame.locator(selector).waitFor();
+      if (id==="aurora-reach") {
+        // The dedicated shell must finish loading its guest inside the
+        // store's iframe without joining either multiplayer transport.
+        await frame.locator("#position").filter({hasText:/[0-9]/}).waitFor();
+        assert.equal(await frame.locator("#mode").innerText(),"Offline");
+      }
       await command("leave","#stop");
     }
 
@@ -264,6 +278,7 @@ async function exercise(browser, width) {
       ["roc-ssh","Browser example"],
       ["checklist","Save & move"],
       ["garden","Online only"],
+      ["aurora-reach","Cloudflare ocean"],
       ["chess","Tap the board"],
       ["cloud-cobbler","12 skies"],
       ["shutter-nine","Three local save slots"],
@@ -271,6 +286,11 @@ async function exercise(browser, width) {
       await page.goto(home+"?id="+id);
       await guide.waitFor();
       assert.ok((await guide.innerText()).includes(copy),id);
+      if (id==="aurora-reach") {
+        assert.match(await guide.innerText(),/Iroh/);
+        assert.equal(await page.locator("#detail .offline-file").count(),0);
+        assert.match(await page.locator("#download").innerText(),/WASM module/);
+      }
       if (id==="garden") {
         assert.doesNotMatch(await guide.innerText(),/Save here|Offline/);
         assert.equal(await page.locator("#detail .offline-file").count(),0);
