@@ -5,6 +5,7 @@ import { drawLoom, loomGuide } from "./loomdeep.mjs";
 import { midway, gameKey, watchControllers, highlightBoard } from "./midway.mjs";
 import { formInput, toolbarForm } from "./forms.mjs";
 import { renderChecklist } from "./checklist.mjs";
+import { notebookEditor } from "./notebook.mjs";
 import { renderVault } from "./vault.mjs";
 import { renderCloud } from "./cloud.mjs";
 import { boardGames, boardHints, createTable } from "./boards.mjs";
@@ -48,7 +49,7 @@ const classic = classics.get(id);
 const playable = game || classic;
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
-let pair, profile;
+let pair, profile, notebook;
 let browsing = false;
 function sendKeys(keys) {
   if (!keys || pair?.input([...keys])) return;
@@ -169,8 +170,8 @@ function controls(kind) {
     };
     return b;
   }));
-  if (id==="obsidian") $("line").hidden=true;
-  const note = table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
+  if (id==="obsidian" || notebook) $("line").hidden=true;
+  const note = notebook ? "Ctrl or ⌘ + Enter runs all cells. Save here keeps a copy on this device." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
   if (id !== "chip8") $("hint").textContent = pad?.hint || (table ? note : classic?.hint) || note;
@@ -427,6 +428,12 @@ function socialControls() {
 }
 function paint(preserve = false) {
   settle();
+  if (notebook) {
+    if (!preserve) notebook.refresh();
+    surface.dataset.kind="semantic";
+    $("records").textContent=app.recordsRaw();
+    return "semantic";
+  }
   if ((id==="checklist" && renderChecklist(surface,app,input,preserve)) ||
       (id==="obsidian" && renderVault(surface,app,input,preserve))) {
     surface.dataset.kind="semantic";
@@ -666,8 +673,18 @@ function localProgress(instantiate) {
   const slot = "id-progress/v1/"+id+"/"+meta.version;
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
-  let stored = null;
-  try { stored = localStorage.getItem(slot); } catch {}
+  let stored = null, transient = false;
+  try { stored = localStorage.getItem(slot); } catch { transient = true; }
+  // Serialize cooperating tabs. Re-read inside the lock after async guest validation.
+  const exclusive = fn => navigator.locks ? navigator.locks.request(slot, fn) : fn();
+  function unchanged() {
+    if (transient) return true;
+    const latest = localStorage.getItem(slot);
+    if (stored === latest) return true;
+    stored = latest;
+    notice.textContent = "Another tab changed this save. Your session is unchanged. Restore the latest copy or try again to replace it.";
+    return false;
+  }
   const busy = value => {
     save.disabled = value;
     load.disabled = forget.disabled = value || stored === null;
@@ -680,6 +697,11 @@ function localProgress(instantiate) {
   async function checkpoint(writing) {
     busy(true);
     try {
+      if (notebook && (notebook.busy() || (writing ? !await notebook.prepare() : !notebook.canReplace()))) {
+        notice.textContent = "The open notebook has not been saved or replaced.";
+        return;
+      }
+      if (!unchanged()) return;
       const value = writing ? {id,version:meta.version,player,seats:[...seated],opponent:table?.mode(),state:app.snapshot()} : JSON.parse(stored);
       if (value?.id !== id || value.version !== meta.version ||
           !validSeat(value.player) || !Array.isArray(value.seats) ||
@@ -687,7 +709,7 @@ function localProgress(instantiate) {
           typeof value.state !== "string" || !value.state || value.state === "{}") {
         throw new Error("No usable snapshot.");
       }
-      if (value.state.length > 512 * 1024) {
+      if (value.state.length > 512 * 1024 || new TextEncoder().encode(value.state).length > 512 * 1024) {
         notice.textContent = "This session is too large to save or restore here.";
         return;
       }
@@ -697,14 +719,20 @@ function localProgress(instantiate) {
       candidate.restore(value.state);
       if (candidate.snapshot() !== value.state || !candidate.view()) throw new Error("Invalid snapshot.");
       if (writing) {
-        stored = JSON.stringify(value);
-        try {
-          localStorage.setItem(slot,stored);
-          notice.textContent = "Progress saved in this browser.";
-        } catch {
-          notice.textContent = "Saved for this session only. Browser storage is unavailable.";
-        }
+        await exclusive(()=>{
+          if (!unchanged()) return;
+          const next = JSON.stringify(value);
+          if (stored && notebook && !confirm("Replace the saved notebook in this browser?")) return;
+          if (!unchanged()) return;
+          if (!transient) {
+            localStorage.setItem(slot,next);
+            notebook?.saved();
+          }
+          stored = next;
+          notice.textContent = transient ? "Saved for this session only. Browser storage is unavailable." : "Progress saved in this browser.";
+        });
       } else {
+        if (!unchanged()) return;
         const previous = {app,player,paused,awaitingStart,seats:[...seated],opponent:table?.mode()};
         try {
           table?.restoreMode(value.opponent);
@@ -716,6 +744,7 @@ function localProgress(instantiate) {
           paused = parseTickIntervals(app.wants()).length > 0;
           controls(paint());
           $("seat").value = String(player);
+          notebook?.saved();
           notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
         } catch (error) {
           table?.restoreMode(previous.opponent);
@@ -726,8 +755,9 @@ function localProgress(instantiate) {
           throw error;
         }
       }
-    } catch {
-      notice.textContent = writing ? "This app cannot save its current state." :
+    } catch (error) {
+      notice.textContent = error.name === "QuotaExceededError" || error.name === "SecurityError" ?
+        "Browser storage is unavailable. The saved copy has not been replaced." : writing ? "This app cannot save its current state." :
         "This save could not be restored. Your session is unchanged.";
     } finally {
       busy(false);
@@ -735,15 +765,19 @@ function localProgress(instantiate) {
   }
   save.onclick = ()=>checkpoint(true);
   load.onclick = ()=>checkpoint(false);
-  forget.onclick = ()=>{
+  forget.onclick = async ()=>{
+    busy(true);
     try {
-      localStorage.removeItem(slot);
-      notice.textContent = "Save removed. The current session is still open.";
+      await exclusive(()=>{
+        if (!unchanged() || (notebook && !confirm("Remove the browser save? The open notebook stays here."))) return;
+        if (!unchanged()) return;
+        if (!transient) localStorage.removeItem(slot);
+        stored = null;
+        notice.textContent = "Save removed. The current session is still open.";
+      });
     } catch {
-      notice.textContent = "Cleared this session’s copy. Browser storage is unavailable.";
-    }
-    stored = null;
-    busy(false);
+      notice.textContent = "The saved copy could not be removed.";
+    } finally { busy(false); }
   };
 }
 
@@ -792,6 +826,15 @@ async function start() {
   }
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
+  if (id==="notebook") {
+    notebook = notebookEditor(surface,{
+      current:()=>app, instantiate,
+      replace(candidate) {
+        $("records").textContent=candidate.recordsRaw();
+        app=candidate;
+      },
+    });
+  }
   if (boardGames.has(id)) {
     document.body.dataset.table=id;
     $("board-style").onclick=()=>{
@@ -829,7 +872,7 @@ async function start() {
   }
   $("restart").disabled = false;
   $("restart").onclick = ()=>{
-    if(pair?.restart())return;
+    if(pair?.restart() || (notebook && !notebook.canReplace()))return;
     if (id==="basalt-borough" || id==="cloud-cobbler") {
       if (!confirm("Restart the campaign from the beginning? Your saved copy will stay available.")) return;
     }
@@ -911,7 +954,7 @@ async function start() {
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
-    : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
+    : notebook ? "Local notebook · Roclet expressions only. No Python kernel." : ["Roc",kind,"Local session",notes].filter(Boolean).join(" · ");
   document.body.dataset.state = "ready";
   if (playable && !edition) {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,
@@ -950,7 +993,7 @@ $("step").onclick = () => intervals.forEach(tick);
 surface.onkeydown = e=>{
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
   // The vault interprets unstructured key input as a replacement note.
-  if (id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
+  if (notebook || id==="obsidian" || e.key==="Shift" || game && !gameKey(e.key)) return;
   const text = pad ? e.key : encode(e.key);
   if (text === null) return;
   e.preventDefault();
