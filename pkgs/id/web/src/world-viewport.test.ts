@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { GraphZoomModel, MAX_GRAPH_SCALE, MIN_GRAPH_SCALE, viewportCellsForPane, type PaneMetrics, type ZoomInput } from "./world-viewport";
+import {
+  GraphZoomModel,
+  MAX_GRAPH_SCALE,
+  MIN_GRAPH_SCALE,
+  viewportCellsForPane,
+  type PaneMetrics,
+  type ZoomInput,
+} from "./world-viewport";
 
 // Oracle: the cell-grid geometry itself — the reported viewport is the
 // pane's content box divided by the cell size (0.6em by 1em), floored and

@@ -214,10 +214,16 @@ describe("offline working-set storage (#21852)", () => {
 
   it.each([
     ["missing", null],
-    ["unchanged", JSON.stringify({
-      version: 1, ids: ["small"], maxObjects: 1, maxBytes: 20,
-      savedRecords: { small: "previous" },
-    })],
+    [
+      "unchanged",
+      JSON.stringify({
+        version: 1,
+        ids: ["small"],
+        maxObjects: 1,
+        maxBytes: 20,
+        savedRecords: { small: "previous" },
+      }),
+    ],
   ] as const)("refuses a working-set save with %s readback", (_case, retained) => {
     const request = { ids: ["small"], maxObjects: 1, maxBytes: 20 };
     const key = offlineWorkingSetStoreKey("example.test", "arena");
@@ -230,9 +236,14 @@ describe("offline working-set storage (#21852)", () => {
     const storage = { getItem, setItem } as unknown as Storage;
 
     expect(saveOfflineWorkingSet(storage, "example.test", "arena", request, plan, { small: "new" })).toBe(false);
-    expect(setItem).toHaveBeenCalledExactlyOnceWith(key, JSON.stringify({
-      version: 1, ...request, savedRecords: { small: "new" },
-    }));
+    expect(setItem).toHaveBeenCalledExactlyOnceWith(
+      key,
+      JSON.stringify({
+        version: 1,
+        ...request,
+        savedRecords: { small: "new" },
+      }),
+    );
     expect(getItem).toHaveBeenCalledExactlyOnceWith(key);
   });
 
@@ -687,23 +698,35 @@ describe("world page offline read model (#10927)", () => {
     const status = q<HTMLOutputElement>("[data-world-working-set-status]");
     const contents = "fixture-content-not-listed";
     const key = offlineWorkingSetStoreKey(window.location.host, null);
-    localStorage.setItem(key, JSON.stringify({
-      version: 1, ids: ["small"], maxObjects: 1, maxBytes: 64, savedRecords: { small: contents },
-    }));
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        version: 1,
+        ids: ["small"],
+        maxObjects: 1,
+        maxBytes: 64,
+        savedRecords: { small: contents },
+      }),
+    );
 
     const join = async (sequence: number) => {
       input.value = "guest-capability";
       await clickWorldJoin(root);
       const joined = FakeSocket.all.at(-1)!;
       joined.open();
-      joined.deliver({ type: "snapshot", snapshot: { world_id: "lobby", current_sequence: sequence,
-        participants: [{ id: 1, display_name: "ada" }] } });
+      joined.deliver({
+        type: "snapshot",
+        snapshot: { world_id: "lobby", current_sequence: sequence, participants: [{ id: 1, display_name: "ada" }] },
+      });
       joined.deliver({ type: "records", records: {}, next_after: null });
       return joined;
     };
     const granted = (requestId: unknown, sequence: number) => ({
-      type: "selected_records", requestId, sequence,
-      selection: [{ id: "small", status: "granted" }], records: { small: contents },
+      type: "selected_records",
+      requestId,
+      sequence,
+      selection: [{ id: "small", status: "granted" }],
+      records: { small: contents },
     });
     const first = await join(1);
     const allowed = first.sent("selected_records").at(-1)!;
@@ -716,8 +739,12 @@ describe("world page offline read model (#10927)", () => {
     plan.click();
     const current = first.sent("selected_records").at(-1)!;
     expect(current.requestId).not.toBe(allowed.requestId);
-    first.deliver({ type: "selected_records", requestId: current.requestId,
-      selection: [{ id: "small", status: "denied" }], records: {} });
+    first.deliver({
+      type: "selected_records",
+      requestId: current.requestId,
+      selection: [{ id: "small", status: "denied" }],
+      records: {},
+    });
     expect(results.textContent).toBe("small: denied");
     expect(status.textContent).toContain("0 ready");
     first.deliver(granted(allowed.requestId, 1));
@@ -764,13 +791,22 @@ describe("world page offline read model (#10927)", () => {
 
     q<HTMLInputElement>("[data-world-working-set-ids]").value = "small";
     q<HTMLButtonElement>("[data-world-working-set-plan]").click();
-    expect(socket.sent("selected_records")).toEqual([{
-      type: "selected_records", capability: "guest-capability", requestId: 1,
-      ids: ["small"], maxObjects: 20, maxBytes: 786432,
-    }]);
+    expect(socket.sent("selected_records")).toEqual([
+      {
+        type: "selected_records",
+        capability: "guest-capability",
+        requestId: 1,
+        ids: ["small"],
+        maxObjects: 20,
+        maxBytes: 786432,
+      },
+    ]);
     socket.deliver({
-      type: "selected_records", requestId: 1, sequence: 1,
-      selection: [{ id: "small", status: "granted" }], records: { small: "ok" },
+      type: "selected_records",
+      requestId: 1,
+      sequence: 1,
+      selection: [{ id: "small", status: "granted" }],
+      records: { small: "ok" },
     });
     expect(loadOfflineWorkingSet(localStorage, window.location.host, null)?.savedRecords).toEqual({ small: "ok" });
     expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("1 ready");
@@ -790,20 +826,32 @@ describe("world page offline read model (#10927)", () => {
     const key = offlineWorkingSetStoreKey(host, null);
     const otherKey = offlineWorkingSetStoreKey(host, "other");
     const snapshotKey = worldSnapshotStoreKey(host, null);
-    const cached = JSON.stringify({ version: 1, ids: ["small"], maxObjects: 1,
-      maxBytes: 20, savedRecords: { small: "ok" } });
+    const cached = JSON.stringify({
+      version: 1,
+      ids: ["small"],
+      maxObjects: 1,
+      maxBytes: 20,
+      savedRecords: { small: "ok" },
+    });
     localStorage.setItem(key, cached);
     localStorage.setItem(otherKey, cached);
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
     await clickWorldJoin(root);
     const socket = FakeSocket.all.at(-1) as FakeSocket;
     socket.open();
-    socket.deliver({ type: "snapshot", snapshot: { world_id: "lobby", current_sequence: 1,
-      participants: [{ id: 1, display_name: "ada" }] } });
+    socket.deliver({
+      type: "snapshot",
+      snapshot: { world_id: "lobby", current_sequence: 1, participants: [{ id: 1, display_name: "ada" }] },
+    });
     socket.deliver({ type: "records", records: { small: "ok" }, next_after: null });
     const initial = socket.sent("selected_records").at(-1)!;
-    socket.deliver({ type: "selected_records", requestId: initial.requestId, sequence: 1,
-      selection: [{ id: "small", status: "granted" }], records: { small: "ok" } });
+    socket.deliver({
+      type: "selected_records",
+      requestId: initial.requestId,
+      sequence: 1,
+      selection: [{ id: "small", status: "granted" }],
+      records: { small: "ok" },
+    });
 
     q<HTMLInputElement>("[data-world-working-set-ids]").value = "small";
     q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
@@ -814,8 +862,13 @@ describe("world page offline read model (#10927)", () => {
     localStorage.setItem(snapshotKey, "separate snapshot bytes");
     q<HTMLButtonElement>("[data-world-working-set-forget]").click();
     expect(socket.sent("selected_records").at(-1)?.requestId).toBe(save.requestId);
-    socket.deliver({ type: "selected_records", requestId: save.requestId, sequence: 1,
-      selection: [{ id: "small", status: "granted" }], records: { small: "ok" } });
+    socket.deliver({
+      type: "selected_records",
+      requestId: save.requestId,
+      sequence: 1,
+      selection: [{ id: "small", status: "granted" }],
+      records: { small: "ok" },
+    });
 
     expect(localStorage.getItem(key)).toBeNull();
     expect(localStorage.getItem(otherKey)).toBe(cached);
@@ -827,10 +880,16 @@ describe("world page offline read model (#10927)", () => {
     await vi.waitFor(() => {
       expect(q<HTMLOutputElement>("[data-world-working-set-status]").textContent).toContain("No saved working set");
     });
-    expect(forgetOfflineWorkingSet({
-      removeItem: () => {},
-      getItem: () => cached,
-    } as unknown as Storage, host, null)).toBe(false);
+    expect(
+      forgetOfflineWorkingSet(
+        {
+          removeItem: () => {},
+          getItem: () => cached,
+        } as unknown as Storage,
+        host,
+        null,
+      ),
+    ).toBe(false);
   });
 
   it("keeps input effects gated through reconnects and allows an explicit joined action", async () => {

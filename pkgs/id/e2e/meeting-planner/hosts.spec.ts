@@ -61,8 +61,9 @@ test("refuse the spring gap, require an explicit fall occurrence, and show a dat
   }
 });
 
-
-test("a typed date previews the same local draft in browser and CLI, then cancels without touching its source", async ({ page }, info) => {
+test("a typed date previews the same local draft in browser and CLI, then cancels without touching its source", async ({
+  page,
+}, info) => {
   const template = new URL("../../contract/examples/calendar-date-selection.v1.json", import.meta.url);
   const selection = JSON.parse(await readFile(template, "utf8"));
   const current = { ...selection, expires_at: new Date(Date.now() + 86400000).toISOString() };
@@ -70,8 +71,8 @@ test("a typed date previews the same local draft in browser and CLI, then cancel
   const original = JSON.stringify(current);
   await writeFile(source, original);
   const origin = "America/Chicago";
-  const cli = (path: string) => spawnSync("python3",
-    [app, "draft", "--selection-file", path, "--from-zone", origin], { encoding: "utf8" });
+  const cli = (path: string) =>
+    spawnSync("python3", [app, "draft", "--selection-file", path, "--from-zone", origin], { encoding: "utf8" });
   const typedDate = current.selection.date;
   const terminal = cli(source);
   expect(terminal.status).toBe(0);

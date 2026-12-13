@@ -180,11 +180,7 @@ export function loadOfflineWorkingSet(
  * Remove exactly this world's saved selection and verify the storage readback.
  * A failed removal cannot produce a successful UI claim.
  */
-export function forgetOfflineWorkingSet(
-  storage: Storage,
-  host: string,
-  world: string | null,
-): boolean {
+export function forgetOfflineWorkingSet(storage: Storage, host: string, world: string | null): boolean {
   const key = offlineWorkingSetStoreKey(host, world);
   try {
     storage.removeItem(key);

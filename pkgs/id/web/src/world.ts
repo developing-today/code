@@ -33,7 +33,13 @@ import {
   type OfflineWorkingSetRequest,
 } from "./offline-working-set";
 import { applyScreenPatchAndRender, renderWorldSurface, type ScreenPatch, type ScreenSurface } from "./world-surface";
-import { GraphZoomModel, MAX_GRAPH_SCALE, MIN_GRAPH_SCALE, viewportCellsForPane, type ZoomSnapshot } from "./world-viewport";
+import {
+  GraphZoomModel,
+  MAX_GRAPH_SCALE,
+  MIN_GRAPH_SCALE,
+  viewportCellsForPane,
+  type ZoomSnapshot,
+} from "./world-viewport";
 
 type WorldFrame = {
   type:
@@ -310,49 +316,67 @@ function initWorld(): void {
   };
   const touchPointers = new Set<number>();
   let suppressPinchClick = false;
-  view.addEventListener("pointerdown", (event) => {
-    if (event.pointerType !== "touch" || !view.querySelector(".id-world-screen")) return;
-    const point = graphPoint(event);
-    touchPointers.add(event.pointerId);
-    renderGraphZoom(graphZoom.handle({ type: "down", id: event.pointerId, ...point }));
-    if (graphZoomSnapshot.gesture.kind !== "pinch") return;
-    suppressPinchClick = true;
-    event.preventDefault();
-    for (const pointerId of graphZoomSnapshot.gesture.pointerIds) {
-      try {
-        view.setPointerCapture(pointerId);
-      } catch {
-        // A disconnected pane or synthetic pointer can reject capture; the
-        // local gesture still works while subsequent events target the pane.
+  view.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (event.pointerType !== "touch" || !view.querySelector(".id-world-screen")) return;
+      const point = graphPoint(event);
+      touchPointers.add(event.pointerId);
+      renderGraphZoom(graphZoom.handle({ type: "down", id: event.pointerId, ...point }));
+      if (graphZoomSnapshot.gesture.kind !== "pinch") return;
+      suppressPinchClick = true;
+      event.preventDefault();
+      for (const pointerId of graphZoomSnapshot.gesture.pointerIds) {
+        try {
+          view.setPointerCapture(pointerId);
+        } catch {
+          // A disconnected pane or synthetic pointer can reject capture; the
+          // local gesture still works while subsequent events target the pane.
+        }
       }
-    }
-  }, { passive: false });
-  view.addEventListener("pointermove", (event) => {
-    if (event.pointerType !== "touch" || !touchPointers.has(event.pointerId)) return;
-    if (graphZoomSnapshot.gesture.kind === "pinch") event.preventDefault();
-    renderGraphZoom(graphZoom.handle({ type: "move", id: event.pointerId, ...graphPoint(event) }));
-  }, { passive: false });
-  view.addEventListener("pointerup", (event) => {
-    if (event.pointerType !== "touch" || !touchPointers.delete(event.pointerId)) return;
-    const pinching = graphZoomSnapshot.gesture.kind === "pinch";
-    if (pinching) event.preventDefault();
-    renderGraphZoom(graphZoom.handle({ type: "up", id: event.pointerId }));
-    if (suppressPinchClick && touchPointers.size === 0) {
-      window.setTimeout(() => { suppressPinchClick = false; }, 0);
-    }
-  }, { passive: false });
+    },
+    { passive: false },
+  );
+  view.addEventListener(
+    "pointermove",
+    (event) => {
+      if (event.pointerType !== "touch" || !touchPointers.has(event.pointerId)) return;
+      if (graphZoomSnapshot.gesture.kind === "pinch") event.preventDefault();
+      renderGraphZoom(graphZoom.handle({ type: "move", id: event.pointerId, ...graphPoint(event) }));
+    },
+    { passive: false },
+  );
+  view.addEventListener(
+    "pointerup",
+    (event) => {
+      if (event.pointerType !== "touch" || !touchPointers.delete(event.pointerId)) return;
+      const pinching = graphZoomSnapshot.gesture.kind === "pinch";
+      if (pinching) event.preventDefault();
+      renderGraphZoom(graphZoom.handle({ type: "up", id: event.pointerId }));
+      if (suppressPinchClick && touchPointers.size === 0) {
+        window.setTimeout(() => {
+          suppressPinchClick = false;
+        }, 0);
+      }
+    },
+    { passive: false },
+  );
   view.addEventListener("pointercancel", (event) => {
     if (event.pointerType !== "touch" || !touchPointers.delete(event.pointerId)) return;
     touchPointers.clear();
     suppressPinchClick = false;
     renderGraphZoom(graphZoom.handle({ type: "cancel" }));
   });
-  view.addEventListener("click", (event) => {
-    if (!suppressPinchClick || event.detail === 0) return;
-    suppressPinchClick = false;
-    event.preventDefault();
-    event.stopPropagation();
-  }, { capture: true });
+  view.addEventListener(
+    "click",
+    (event) => {
+      if (!suppressPinchClick || event.detail === 0) return;
+      suppressPinchClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    { capture: true },
+  );
   zoomOutButton.addEventListener("click", () => {
     renderGraphZoom(graphZoom.zoomBy(1 / 1.2, graphViewportCenter()));
   });
