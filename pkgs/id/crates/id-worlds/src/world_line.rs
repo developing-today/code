@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn glued_and_bare_verbs_do_not_parse_as_commands() {
+    fn test_glued_and_bare_verbs_do_not_parse_as_commands() {
         // #1507: every verb needs its boundary — exact, or the verb, a space,
         // and its argument. A glued argument is not the command.
         assert_eq!(
