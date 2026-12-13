@@ -1,8 +1,6 @@
-# The Roc compiler at the nightly this project pins. The tests and the roc-world
-# platform were generated with this tag (tests/cli_integration.rs,
-# src/world_compile.rs). The tarballs and hashes are the ones roc-overlay records
-# in its sources.json for the same tag, so this is the same compiler, fetched here
-# so that pkgs/id does not depend on the root flake's roc input.
+# The released Roc compiler pinned for ID's tests and guest platform. The
+# release archives are fetched directly so pkgs/id does not depend on the root
+# flake's Roc input.
 {
   lib,
   stdenv,
@@ -13,18 +11,16 @@
 
 let
   # Shared with the example build scripts so the executable guard and Nix
-  # package cannot silently pin different Roc nightlies.
+  # package cannot silently pin different Roc versions.
   tag = lib.removeSuffix "\n" (builtins.readFile ./roc-version);
-  tagSuffix = lib.removePrefix "nightly-" tag;
-
   sources = {
     x86_64-linux = {
-      asset = "roc_nightly-linux_x86_64-${tagSuffix}.tar.gz";
-      hash = "sha256-iTyG0toKTDkMvb1CWM5F1obl7BW0Lu64Ef0axEU3cU8=";
+      asset = "roc-linux_x86_64-${tag}.tar.gz";
+      hash = "sha256-QPPkP3YtvxhZcgFzmm9kW63NBe2/nqNTgFxUU6kzbP0=";
     };
     aarch64-linux = {
-      asset = "roc_nightly-linux_arm64-${tagSuffix}.tar.gz";
-      hash = "sha256-9FMtKQyDkg0j8ZHaRlCxmqgwJ0PtNcq06a3IO+rwwds=";
+      asset = "roc-linux_arm64-${tag}.tar.gz";
+      hash = "sha256-Y1w4oBKP3HfP5PIl7NLiE+JPBP5l48y6/qXKIOBB0B8=";
     };
   };
 
@@ -52,7 +48,9 @@ stdenv.mkDerivation {
     runHook preInstall
 
     install -Dm755 roc "$out/bin/roc"
-    install -Dm644 LICENSE "$out/share/licenses/roc/LICENSE"
+    if test -f LICENSE; then
+      install -Dm644 LICENSE "$out/share/licenses/roc/LICENSE"
+    fi
     install -Dm644 legal_details "$out/share/doc/roc/legal_details"
 
     runHook postInstall
@@ -71,9 +69,9 @@ stdenv.mkDerivation {
   passthru = { inherit tag; };
 
   meta = {
-    description = "Official Roc new-compiler nightly ${tag}";
-    homepage = "https://github.com/roc-lang/nightlies";
-    changelog = "https://github.com/roc-lang/nightlies/releases/tag/${tag}";
+    description = "Official Roc compiler release ${tag}";
+    homepage = "https://github.com/roc-lang/roc";
+    changelog = "https://github.com/roc-lang/roc/releases/tag/${tag}";
     license = lib.licenses.upl;
     mainProgram = "roc";
     platforms = builtins.attrNames sources;
