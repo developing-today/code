@@ -319,23 +319,29 @@ fn ramp_char(v: f64, lo: f64, hi: f64, charset: Charset) -> char {
     ramp[level]
 }
 
-/// Render `points` as one character per point on the [`Charset`]'s ramp.
-#[must_use]
-pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
-    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+fn glyphs_for_range(points: &[f64], lo: f64, hi: f64, charset: Charset) -> String {
     points
         .iter()
         .map(|&v| ramp_char(v, lo, hi, charset))
         .collect()
 }
 
+/// Render `points` as one character per point on the [`Charset`]'s ramp.
+#[must_use]
+pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
+    sparkline_summary(points).map_or_else(String::new, |(lo, hi, _)| {
+        glyphs_for_range(points, lo, hi, charset)
+    })
+}
+
 /// `min`, `max` and `last` of a non-empty series.
 #[must_use]
 pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
     let last = *points.last()?;
-    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = points.iter().fold(
+        (f64::INFINITY, f64::NEG_INFINITY),
+        |(lo, hi), &value| (lo.min(value), hi.max(value)),
+    );
     Some((lo, hi, last))
 }
 
@@ -373,7 +379,7 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
                 "text",
                 format!(
                     "{title}: {} (min {}, max {}, last {}{unit})",
-                    sparkline_glyphs(&points, charset),
+                    glyphs_for_range(&points, lo, hi, charset),
                     format_number(lo),
                     format_number(hi),
                     format_number(last),
@@ -571,6 +577,24 @@ mod tests {
         let a = text_of(&degrade(&s, Charset::Ascii));
         assert!(a.is_ascii(), "{a}");
         assert!(a.contains("_-.#"), "{a}");
+    }
+
+    #[test]
+    fn sparkline_fallback_keeps_each_glyph_at_the_point_limit() {
+        let encoded = vec!["-2,6"; MAX_SPARKLINE_POINTS / 2].join(",");
+        let s = el(
+            "sparkline",
+            &[("title", "Load"), ("points", &encoded), ("unit", "ms")],
+            None,
+            vec![],
+        );
+        for (charset, pair) in [(Charset::Ascii, "_#"), (Charset::Unicode, "▁█")] {
+            let expected = format!(
+                "Load: {} (min -2, max 6, last 6 ms)",
+                pair.repeat(MAX_SPARKLINE_POINTS / 2)
+            );
+            assert!(text_of(&degrade(&s, charset)).starts_with(&expected));
+        }
     }
 
     #[test]
