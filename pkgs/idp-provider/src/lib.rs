@@ -101,6 +101,7 @@ pub mod pg_migration_lint;
 pub mod pushgateway;
 pub mod quic_v2;
 pub mod quota_limitrange;
+pub mod rack_tlp;
 pub mod ratelimit;
 pub mod registry;
 pub mod revocation_policy;
