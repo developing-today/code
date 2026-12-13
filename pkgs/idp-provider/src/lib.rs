@@ -67,6 +67,7 @@
 
 pub mod account;
 pub mod audit;
+pub mod cargo_manifest_lint;
 pub mod conditional;
 pub mod cronjob_lint;
 pub mod doors;
