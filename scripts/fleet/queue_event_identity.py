@@ -6,7 +6,7 @@ Exact CLI contract: no options or positionals; reject unexpected arguments
 before Fleet secret lookup, network access, or filesystem writes. It resolves
 only the existing named D1 and Turso Fleet secrets, pages `SELECT id,
 created_at` at or below each store's captured max event ID, and emits aggregate
-identity/cutover-window counts only. Event IDs, event details, and credentials
+identity/cutover/retention-eligibility counts only. Event IDs, event details, and credentials
 are never written to the report.
 """
 
@@ -17,7 +17,7 @@ import json
 import re
 import sys
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 _PARITY_PATH = Path(__file__).with_name("queue_state_parity.py")
@@ -31,6 +31,7 @@ _PARITY_SPEC.loader.exec_module(parity)
 
 D1_ROUTE_STARTED_AT = datetime.fromisoformat("2026-11-26T13:23:00+00:00")
 CUTOVER_MERGED_AT = datetime.fromisoformat("2026-11-26T13:29:38+00:00")
+EVENT_RETENTION_DAYS = 30
 PAGE_SIZE = 10_000
 MAX_PAGES = 1_000
 INTEGER_TEXT = re.compile(r"^[0-9]+$")
@@ -107,10 +108,39 @@ def _period_counts(
     return counts
 
 
+def _retention_bucket(timestamp: tuple[datetime | None, str], cutoff: datetime) -> str:
+    instant, _raw = timestamp
+    if instant is None:
+        return "timezone_unknown"
+    if instant < cutoff:
+        return "older_than_nominal_retention"
+    return "within_nominal_retention"
+
+
+def _retention_counts(
+    events: dict[int, tuple[datetime | None, str]],
+    selected_ids: set[int],
+    cutoff: datetime,
+) -> dict[str, int]:
+    counts = {
+        "older_than_nominal_retention": 0,
+        "within_nominal_retention": 0,
+        "timezone_unknown": 0,
+    }
+    for event_id in selected_ids:
+        counts[_retention_bucket(events[event_id], cutoff)] += 1
+    return counts
+
+
 def summarize_event_rows(
-    d1_rows: Iterable[dict[str, object]], turso_rows: Iterable[dict[str, object]]
+    d1_rows: Iterable[dict[str, object]],
+    turso_rows: Iterable[dict[str, object]],
+    retention_cutoff_at: datetime,
 ) -> dict[str, object]:
-    """Compare exact event-ID sets and partition one-sided rows by cutover time."""
+    """Compare event-ID sets and partition one-sided rows by cutover and age."""
+    if retention_cutoff_at.tzinfo is None or retention_cutoff_at.utcoffset() is None:
+        raise EventIdentityError("retention cutoff must be timezone-aware")
+    retention_cutoff_at = retention_cutoff_at.astimezone(UTC)
     d1_events = _event_map(d1_rows, "D1")
     turso_events = _event_map(turso_rows, "Turso")
     d1_ids, turso_ids = set(d1_events), set(turso_events)
@@ -130,6 +160,12 @@ def summarize_event_rows(
         "turso_only_ids": len(turso_only_ids),
         "d1_only_by_created_at": _period_counts(d1_events, d1_only_ids),
         "turso_only_by_created_at": _period_counts(turso_events, turso_only_ids),
+        "d1_only_by_retention_age": _retention_counts(
+            d1_events, d1_only_ids, retention_cutoff_at
+        ),
+        "turso_only_by_retention_age": _retention_counts(
+            turso_events, turso_only_ids, retention_cutoff_at
+        ),
         "common_created_at_comparable": len(comparable_common_ids),
         "common_created_at_timezone_unknown": len(common_ids - comparable_common_ids),
         "common_created_at_mismatches": sum(
@@ -286,12 +322,20 @@ def build_report(
     secret_get: Callable[[str], str] = parity._fetch_secret,
     post: Callable = parity._post_json,
     checked_at: str | None = None,
+    snapshot_started_at: str | None = None,
     page_size: int = PAGE_SIZE,
 ) -> dict[str, object]:
-    """Capture max-ID-bounded event snapshots from D1 and retained Turso."""
+    """Capture bounded event identity snapshots and nominal retention buckets."""
     if type(page_size) is not int or not 1 <= page_size <= PAGE_SIZE:
         raise EventIdentityError("page size is outside the safe bound")
-    snapshot_started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    snapshot_started = datetime.now(UTC)
+    if snapshot_started_at is not None:
+        parsed_snapshot, _raw = _parse_timestamp(snapshot_started_at)
+        if parsed_snapshot is None:
+            raise EventIdentityError("snapshot start must be timezone-aware")
+        snapshot_started = parsed_snapshot
+    snapshot_started_at = snapshot_started.isoformat().replace("+00:00", "Z")
+    retention_cutoff_at = snapshot_started - timedelta(days=EVENT_RETENTION_DAYS)
     d1_token = secret_get(parity.D1_TOKEN_SECRET)
     turso_token = secret_get(parity.TURSO_TOKEN_SECRET)
     d1_watermark_rows, d1_max_id = _watermark_d1(d1_token, post)
@@ -304,7 +348,9 @@ def build_report(
     turso_rows, turso_pages = _turso_event_rows(
         turso_watermark_rows, turso_max_id, turso_token, post, page_size
     )
-    report = summarize_event_rows(d1_rows, turso_rows)
+    report = summarize_event_rows(
+        d1_rows, turso_rows, retention_cutoff_at=retention_cutoff_at
+    )
     return {
         "checked_at": checked_at
         or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
@@ -313,6 +359,11 @@ def build_report(
         "selected_columns": ["id", "created_at"],
         "snapshot_bound": "per-store count and max ID captured together before paging; fail on row-count drift",
         "snapshot_started_at": snapshot_started_at,
+        "event_retention_default_days": EVENT_RETENTION_DAYS,
+        "nominal_retention_cutoff_at": retention_cutoff_at.isoformat().replace(
+            "+00:00", "Z"
+        ),
+        "retention_interpretation": "nominal age eligibility only; not evidence of an actual prune invocation",
         "d1_watermark_captured_at": d1_watermark_captured_at,
         "d1_watermark_rows": d1_watermark_rows,
         "turso_watermark_captured_at": turso_watermark_captured_at,
