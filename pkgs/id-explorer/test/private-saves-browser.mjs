@@ -71,6 +71,25 @@ try {
   await second.goto(studio); await synced(second);
   assert.notEqual(await proof(second),device);
   assert.equal(await present(second,name),false);
+  // A user may close a disconnected game. Launchpad must send its
+  // last committed checkpoint without requiring another visit to it.
+  const checklist=path("player/?app=checklist");
+  await first.goto(checklist);
+  await first.waitForSelector('body[data-state="ready"]');
+  await first.click("#autosave summary");
+  await first.locator("#auto-note").filter({hasText:"Private backup on"}).waitFor();
+  await first.context().setOffline(true);
+  await first.fill("#command","add one Lantern walk");
+  await first.press("#command","Enter");
+  await first.locator("#auto-resume:enabled").waitFor();
+  await first.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).items===1);
+  await first.goto("about:blank");
+  await first.context().setOffline(false);
+  const replay=first.waitForResponse(res=>res.url()===path("player/progress") &&
+    res.request().postDataJSON().op==="write");
+  await first.goto(home);
+  assert.equal((await replay).status(),200);
+  await synced(first);
   await first.goto(home+"?account=1");
   await first.locator("#device-id:enabled").tap();
   await first.locator("#account").filter({hasText:"Sign out"}).waitFor();
@@ -81,6 +100,12 @@ try {
   await restore(second,name);
   assert.ok(await present(second,offline));
   assert.equal(await second.evaluate(()=>globalThis.idSaveSuffix),"/"+device);
+  await second.goto(checklist);
+  await second.waitForSelector('body[data-state="ready"]');
+  await second.click("#autosave summary");
+  await second.locator("#auto-resume:enabled").filter({hasText:"Open latest backup"}).click();
+  await second.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).items===1);
+  console.log("Verified a closed offline app is backed up on reopening Launchpad");
   console.log("Verified a clean device recovers both drawings and sees its pilot in Pacifism");
   await first.goto(path("flight/"));await synced(first);
   await first.locator("#quickSave:enabled").tap();

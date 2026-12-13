@@ -256,9 +256,11 @@ export default {
         }
         result.headers.set("Cache-Control","private, no-store");
         rewrite.on("body",{element(el) {el.setAttribute("data-private-saves",scope);}});
-        rewrite.on("head",{element(el) {
-          el.append('<link rel="stylesheet" href="/try/community/private-saves.css">',{html:true});
-          el.prepend('<script type="module" src="/try/community/private-saves.mjs"></script>',{html:true});
+        // Some valid documents omit the head tags, including Driftline.
+        // Every staged host declares a charset before its app module.
+        rewrite.on("meta[charset]",{element(el) {
+          el.after('<link rel="stylesheet" href="/try/community/private-saves.css">'+
+            '<script type="module" src="/try/community/private-saves.mjs"></script>',{html:true});
         }});
       }
       // A tool with local-only collaboration capabilities cannot fetch
@@ -269,7 +271,7 @@ export default {
         if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy" &&
             /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")) {
           localOnly=true;
-          if (saves && ["/try/crew/","/try/tables/"].includes(url.pathname))
+          if (saves && /^\/try\/(?:crew|tables)\/(?:index\.html)?$/.test(url.pathname))
             el.setAttribute("content",el.getAttribute("content")!.replace(/connect-src\s+'none'/i,"connect-src 'self'"));
         }
       } });

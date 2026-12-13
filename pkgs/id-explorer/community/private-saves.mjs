@@ -193,7 +193,7 @@ async function transfer(owner,kind,useAll,requests,resolve) {
   if (restored.length) window.dispatchEvent(new CustomEvent("id-saves-restored",{detail:{kind,names:restored}}));
   if (failure) throw failure;
 }
-let full=true;
+let full=true, reviewGames=new Set();
 async function sync(resolve) {
   if (!active || switched || !backupsEnabled()) return;
   if (running) {again=true;return;}
@@ -211,11 +211,15 @@ async function sync(resolve) {
         if (everything || batch.has(kind))
           await transfer(owner,kind,everything,batch.get(kind),resolve);
       }
+      if (everything && onStore && !switched && backupsEnabled()) {
+        const {resumeBackups}=await import("../player/progress.mjs");
+        reviewGames=await resumeBackups(owner,deviceScope,()=>!switched && backupsEnabled());
+      }
     };
     if (navigator.locks?.request) await navigator.locks.request("id:saves:"+owner,work);
     else await work();
     delay=3000;
-    describe(conflicts.size ? "Review changes" : pending.size ? "Sync pending" : "Synced");
+    describe(conflicts.size || reviewGames.size ? "Review changes" : pending.size ? "Sync pending" : "Synced");
   } catch (error) {
     full=true;
     describe(switched ? "ID changed · Reload" : [413,507].includes(error.status) ? error.message : "On device · Retry");
@@ -254,6 +258,13 @@ function describe(status) {
   message.textContent=msg;
   controls.replaceChildren();
   if (!enabled || switched) return;
+  for (const app of reviewGames) {
+    const line=el("section");
+    const link=el("a","Open "+app);
+    link.href="/try/player/?app="+encodeURIComponent(app);
+    line.append(link,el("p","Check History & backup in this app to review its local and online checkpoints."));
+    controls.append(line);
+  }
   for (const row of [...conflicts.values()].slice(0,10)) {
     const line=el("section");
     line.append(el("strong",row.name),el("p","Both copies changed. Choose which version to keep."));

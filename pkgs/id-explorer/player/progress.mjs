@@ -6,15 +6,71 @@ const $ = id => document.getElementById("auto-"+id);
 const conflict = "Another tab changed this autosave. Reload before saving again.";
 const switched = "Launchpad ID changed. Reload to use the new account.";
 
+// A player can be closed while offline or before the checkpoint POST
+// finishes. Revisit the active ID's outbox from Launchpad, including its
+// legacy guest games. Never load a different ID's payload into memory.
+function database() {
+  return new Promise((resolve,reject)=>{
+    const request=indexedDB.open("id-player-progress",1);
+    request.onupgradeneeded=()=>request.result.createObjectStore("working");
+    request.onsuccess=()=>resolve(request.result);
+    request.onerror=request.onblocked=()=>reject(Error("Storage unavailable"));
+  });
+}
+
+function automaticBackup(row) {
+  return row.enabled || (row.preference===undefined && !row.base &&
+    !row.earlier && (!row.copy || row.unsent));
+}
+
+export async function resumeBackups(owner,device,allowed) {
+  const db=await database();
+  const review=new Set();
+  try {
+    const keys=await new Promise((resolve,reject)=>{
+      const tx=db.transaction("working","readonly");
+      const request=tx.objectStore("working").getAllKeys();
+      tx.oncomplete=()=>resolve(request.result);
+      tx.onabort=()=>reject(tx.error);
+    });
+    const seen=new Set();
+    for (const key of keys) {
+      if (!allowed()) break;
+      if (!Array.isArray(key) || key.length!==3) continue;
+      const [id,app,version]=key;
+      if (id!==owner && !(device && id==="guest")) continue;
+      if (!/^[a-z0-9-]+$/.test(app) || typeof version!=="string" || app==="launchpad") continue;
+      const name=app+"/"+version;
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const slot=await openSlot([owner,app,version],device,db);
+      const row=await slot();
+      if (!row?.unsent || row.revision===undefined || !row.copy || row.earlier || !automaticBackup(row) || !allowed()) continue;
+      const {payload}=row.copy;
+      if (!validProgress(app,payload)) { review.add(app);continue; }
+      const res=await fetch("/try/player/progress",{
+        method:"POST",mode:"same-origin",redirect:"error",referrerPolicy:"origin",cache:"no-store",
+        headers:{"content-type":"application/json"},signal:AbortSignal.timeout(12000),
+        body:JSON.stringify({owner,app,version,op:"write",base:row.base??null,payload}),
+      });
+      if ([400,409,413].includes(res.status)) { review.add(app);continue; }
+      if (!res.ok) throw Error("Checkpoint pending");
+      const {head,history}=await res.json();
+      if (!head || history?.[0]?.id!==head) throw Error("Missing acknowledgement");
+      // A concurrent player edit always wins. Keep the local edit revision
+      // unchanged for this metadata-only acknowledgement, so open tabs can
+      // continue to save. The server checks their base again on upload.
+      try { await slot(row.revision,{...row,base:head,enabled:true,unsent:false}); }
+      catch (error) { if (error.message!==conflict) throw error; }
+    }
+    return review;
+  } finally {db.close();}
+}
+
 // Compare and put in a single IndexedDB transaction. Nothing large passes
 // through synchronous Web Storage, even when many apps share the origin.
-async function openSlot(key, migrateGuest=false) {
-  const db = await new Promise((resolve,reject)=>{
-    const request = indexedDB.open("id-player-progress",1);
-    request.onupgradeneeded = ()=>request.result.createObjectStore("working");
-    request.onsuccess = ()=>resolve(request.result);
-    request.onerror = request.onblocked = ()=>reject(Error("Storage unavailable"));
-  });
+async function openSlot(key, migrateGuest=false, shared) {
+  const db=shared ?? await database();
   db.onversionchange = ()=>db.close();
   if (migrateGuest) {
     // Before private device IDs, only the guest could use this slot. Adopt
@@ -29,7 +85,7 @@ async function openSlot(key, migrateGuest=false) {
         const read=store.get(old);
         read.onsuccess=()=>{
           const guest=read.result;
-          if (!guest?.copy || guest.claimed || guest.base) return;
+          if (!guest?.copy || guest.claimed || guest.base || guest.preference===false) return;
           store.add({...guest,enabled:true,unsent:true,base:null},key);
           // Preserve a readable local fallback. Changing its revision also
           // fences an older tab that still thinks it owns this row.
@@ -383,8 +439,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     // Legacy sessions had no explicit preference marker. A disabled
     // account with prior backup history must stay disabled. A new or
     // never-backed-up working copy now follows the host default.
-    if (automatic && owner && row.preference===undefined && !row.enabled &&
-        !row.base && !row.earlier && (!row.copy || row.unsent)) row={...row,enabled:true};
+    if (automatic && owner && automaticBackup(row)) row={...row,enabled:true};
     if (manualOpened && row.enabled) persist({enabled:false,preference:false});
     ready = true;
     $("description").textContent =
