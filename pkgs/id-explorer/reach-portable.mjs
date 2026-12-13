@@ -49,5 +49,5 @@ const html=(await read("reach/index.html"))
   .replace("</body>",()=>"<template id=licenses>"+notices.replaceAll("&","&amp;").replaceAll("<","&lt;")+"</template></body>");
 if(html.includes('src="./') || html.includes('href="./') || /<\/script/i.test(app)) throw new Error("Unbundled asset");
 await mkdir("../../fleet-output",{recursive:true});
-await writeFile("../../fleet-output/ID-Last-Rescue.html",html);
+await writeFile("../../fleet-output/ID-Wake-Rush.html",html);
 console.log("Aurora Reach file edition",Buffer.byteLength(html),"bytes");

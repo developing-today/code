@@ -137,6 +137,7 @@ const symbols = {
   "tic-tac-toe":"M19 9v30m10-30v30M9 19h30M9 29h30 M11 11l5 5m-5 0 5-5 M31 34a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
   "calc-graph":"M9 24h30M24 9v30 M9 35q4 0 9-14t12 5 10-14",
   "file-explorer":"M8 13h12l4 5h16v18H8zM9 23h30",
+  "sprite-studio":"M8 8h32v32H8z M16 8v32M24 8v32M32 8v32M8 16h32M8 24h32M8 32h32",
   sketch:"M11 37l2-8 19-19 6 6-19 19z M28 14l6 6M24 37h14",
 };
 
@@ -209,7 +210,7 @@ function artwork(item, small = false) {
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
   ["Games", "sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
-  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
+  ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sprite-studio sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
 function category(x) {
@@ -219,6 +220,7 @@ function category(x) {
 }
 const isGame = x => !x.hidden && category(x)==="Games";
 const keywords = new Map([
+  ["sprite-studio","pixel sprites palette animation kenney paint frame editor skins tiles"],
   ["sale-price","discount tax checkout savings price shopping"],
   ["trip-cost","drive road trip travel car gas gasoline miles fuel cost petrol mileage"],
   ["shift-hours","time clock work shifts night overtime timesheet break"],
@@ -250,7 +252,7 @@ const keywords = new Map([
   ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
   ["compass-flip","disc capture"], ["citadel-race","pawn race"],
   ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
-  ["aurora-reach","animal rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
+  ["aurora-reach","wake rush live arcade rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
   ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
   ["light-trails","arcade multiplayer local 2 3 4 players"],
   ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
@@ -641,9 +643,9 @@ function launchGuide(x) {
   if (presenter && x.degraded) panel.append(el("p",x.degraded));
   const rows = [];
   if (x.id==="aurora-reach") rows.push(
-    ["Play","Rescue castaways solo or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
-    ["Controls","Tap an animal to steer. Jump over danger. Use WASD or the arrow keys."],
-    ["First voyage","Pick up two animals and return to the lighthouse. Each animal gives you a different perk."],
+    ["Play","Play Wake Rush in real time, try turn-based Last Rescue, or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
+    ["Controls","Drag the stick or hold a point on the sea. Use WASD or the arrows and Space to dash."],
+    ["First voyage","Tow the castaways home before time runs out. Dash through krakens, grab pearls and pick upgrades."],
   );
   if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)

@@ -1,0 +1,165 @@
+// Usage: node test/surf-browser.mjs after the pilot and portable build.
+// One run uses Chromium's actual wall clock and multi-touch API. Another
+// drives the same RAF callback with the pilot's exact input durations.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { resolve } from "node:path";
+import { chromium } from "playwright-core";
+if(process.argv.length!==2)throw new Error("Usage: node test/surf-browser.mjs");
+const dir=resolve("../../fleet-output");
+const url=pathToFileURL(resolve(dir,"ID-Wake-Rush.html")).href;
+if(process.env.ID_BROWSER_FONTS)process.env.FONTCONFIG_FILE=process.env.ID_BROWSER_FONTS;
+const browser=await chromium.launch({executablePath:process.env.CHROME_BIN});
+const errors=[];
+let page,phase;
+const state=()=>page.locator("#surf").evaluate(n=>({...n.dataset}));
+async function shot(name) {
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  await page.screenshot({path:resolve(dir,"surf-"+name+".png"),fullPage:true});
+}
+async function open(width,height,manual=false) {
+  const context=await browser.newContext({viewport:{width,height},hasTouch:true,offline:true});
+  page=await context.newPage();
+  page.setDefaultTimeout(11000);
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("websocket",()=>errors.push("solo socket"));
+  page.on("request",r=>{if(!/^(?:file|data|blob):/.test(r.url()))errors.push("external request");});
+  if(manual)await page.addInitScript(()=>{
+    let now=100,frames=[];
+    window.requestAnimationFrame=callback=>frames.push(callback);
+    window.advance=n=>{
+      now+=n*1000/60;
+      const callbacks=frames;frames=[];
+      for(const fn of callbacks)fn(now);
+    };
+  });
+  await page.goto(url);
+  await page.waitForSelector('#surf[data-mode="ready"]');
+  if(manual)await page.evaluate(()=>window.advance(0));
+}
+async function phone() {
+  phase="real touch launch";
+  await open(360,800);
+  await shot("phone");
+  await page.tap("#surfSound");
+  await page.tap("#surfHelp");
+  await page.tap("#surfResume");
+  await page.tap("#surfRecords");
+  await page.tap('[aria-label="Mint"]');
+  await page.tap("#surfResume");
+  await page.tap('[data-surf-level="2"]');
+  assert.equal((await state()).hull,"2");
+  await page.tap('[data-surf-level="0"]');
+  const cdp=await page.context().newCDPSession(page);
+  const touches=(type,...touchPoints)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints});
+  const stick=await page.locator("#stick").boundingBox(),dash=await page.locator("#surfDash").boundingBox();
+  const left={id:1,x:stick.x+stick.width*.18,y:stick.y+stick.height/2};
+  const boost={id:2,x:dash.x+dash.width/2,y:dash.y+dash.height/2};
+  await touches("touchStart",left);
+  await touches("touchStart",left,boost);
+  await page.waitForSelector("#surfDash.cool");
+  await page.waitForSelector('#surf[data-tow="1"]');
+  await touches("touchEnd");
+  phase="autonomous motion";
+  const before=await state();
+  assert.ok(+before.x<=320);
+  const seconds=Number(await page.innerText("#surfTime"));
+  await page.waitForFunction(n=>Number(document.querySelector("#surfTime").textContent)<n-.75,seconds);
+  assert.ok(+(await state()).frame>+before.frame+34);
+  await shot("tow");
+  phase="pause and restore";
+  await page.tap("#surfPause");
+  const paused=await state();
+  await page.waitForTimeout(220);
+  assert.deepEqual(await state(),paused);
+  await page.reload();
+  await page.waitForSelector('#surf[data-mode="paused"]');
+  assert.deepEqual(await state(),paused);
+  await page.tap("#surfResume");
+  const box=await page.locator("#surfBoard").boundingBox();
+  await touches("touchStart",{x:box.x+box.width/2,y:box.y+box.height*7.5/9,id:3});
+  await page.waitForSelector('#surf[data-safe="1"]');
+  await touches("touchEnd");
+  assert.ok(+(await state()).score>=100);
+  await page.evaluate(()=>window.dispatchEvent(new Event("blur")));
+  assert.equal((await state()).mode,"paused");
+  await page.tap("#surfNew");
+  await page.setViewportSize({width:800,height:390});
+  await shot("wide");
+  await page.context().close();
+  console.log("Surf touch passed simultaneous stick and dash, idle time, blur, reload, direct steering and deposit");
+}
+async function voyage() {
+  phase="desktop launch";
+  const run=JSON.parse(await readFile(resolve(dir,"surf-route.json"),"utf8"));
+  await open(1280,840,true);
+  await shot("desktop");
+  const click=selector=>page.evaluate(selector=>document.querySelector(selector).click(),selector);
+  phase="gamepad controls";
+  const pad=await page.evaluate(()=>{
+    const controller={axes:[-1,0],buttons:Array.from({length:16},()=>({pressed:false}))};
+    Object.defineProperty(navigator,"getGamepads",{value:()=>[controller],configurable:true});
+    controller.buttons[0].pressed=true;
+    window.advance(0);
+    window.advance(6);
+    controller.buttons[0].pressed=false;
+    controller.buttons[9].pressed=true;
+    window.advance(1);
+    const result={...document.getElementById("surf").dataset};
+    delete navigator.getGamepads;
+    return result;
+  });
+  assert.equal(pad.mode,"paused");
+  assert.ok(+pad.x<500);
+  await click("#surfNew");
+  console.log("Surf gamepad axes, dash and pause passed with simulated gamepad input");
+  await click('[data-surf-level="2"]');
+  await click("#surfStart");
+  phase="timeout without input";
+  await page.evaluate(()=>{window.advance(0);for(let i=0;i<155;i++)window.advance(10);});
+  assert.equal((await state()).mode,"result");
+  await click("#surfRetry");
+  assert.equal((await state()).frame,"0");
+  await click("#surfPause");
+  await click("#surfNew");
+  await click('[data-surf-level="'+run.level+'"]');
+  await click("#surfStart");
+  for(const [i,commands] of run.stages.entries()) {
+    phase="drive bay "+(i+1);
+    const drive=async(part,init)=>page.evaluate(([commands,init])=>{
+      if(init)window.advance(0);
+      for(const [x,y,dash,ticks] of commands) {
+        const code=x<0?"KeyA":x>0?"KeyD":y<0?"KeyW":y>0?"KeyS":"";
+        if(code)window.dispatchEvent(new KeyboardEvent("keydown",{code}));
+        if(dash)window.dispatchEvent(new KeyboardEvent("keydown",{code:"Space"}));
+        for(let t=ticks;t>0;t-=6)window.advance(Math.min(t,6));
+        if(code)window.dispatchEvent(new KeyboardEvent("keyup",{code}));
+      }
+    },[part,init]);
+    const half=Math.floor(commands.length/2);
+    await drive(commands.slice(0,half),true);
+    await shot("bay"+(i+1));
+    await drive(commands.slice(half),false);
+    const end=await state();
+    assert.equal(end.mode,"result",JSON.stringify(end));
+    assert.equal(+end.total,(i+1)*3);
+    if(i<2)await click('[data-gear="'+run.upgrades[i]+'"]');
+  }
+  assert.equal(+(await state()).score,run.score);
+  await shot("win");
+  await click('[data-gear="again"]');
+  const lap=await state();
+  assert.deepEqual([lap.lap,lap.mode,lap.stage,+lap.score],["1","playing","1",run.score]);
+  await page.context().close();
+  console.log("Surf desktop passed countdown defeat, retry, all nine rescues, upgrades, score",run.score,"and overtime");
+}
+try {
+  await phone();
+  await voyage();
+  assert.deepEqual(errors,[]);
+} catch(err) {
+  console.error("Surf browser failure",phase,errors,await state().catch(()=>null));
+  await page?.screenshot({path:resolve(dir,"surf-failure.png"),fullPage:true}).catch(()=>{});
+  throw err;
+} finally {await browser.close();}

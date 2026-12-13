@@ -40,6 +40,25 @@
       </header>
       <div id="player-card"></div>
       <p id="status" role="status">Loading the app…</p>
+      <details id="autosave" hidden>
+        <summary>Autosave · <span id="auto-note" role="status">Opening…</span></summary>
+        <div class="row">
+          <button id="auto-resume" class="primary" disabled>Continue</button>
+          <button id="auto-previous" hidden>Earlier session</button>
+          <button id="auto-forget" disabled>Clear on device</button>
+        </div>
+        <p id="auto-description">Changes save on this device. Continue opens your last autosave.</p>
+        <div id="auto-private" hidden>
+          <label><input id="auto-cloud" type="checkbox" disabled> Back up this app to Cloudflare</label>
+          <p>Keep the last three versions for your Launchpad ID. A backup can include deleted items. Turn off to stop new uploads.</p>
+          <div id="auto-history" class="row"></div>
+          <div class="row">
+            <button id="auto-keep" hidden>Keep this device’s copy</button>
+            <button id="auto-refresh">Check backups</button>
+            <button id="auto-clear" hidden>Delete backups</button>
+          </div>
+        </div>
+      </details>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
         <div class="row" id="keys"></div>
