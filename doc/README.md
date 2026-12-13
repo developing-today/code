@@ -20,6 +20,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [PooledHubV1 turn hibernation primitive (#22004)](2026-12-13T09-03-24Z_feature_pooled_hub_hibernation/2026-12-13T09-03-24Z_feature_pooled_hub_hibernation.md) — explicit snapshot/slot-release/wake API; automatic host lifecycle and density targets remain open; lane oc-code-05.
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
 - [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.
@@ -30,7 +31,6 @@ This page says where each kind of document lives in this repository and how it c
 - [Residency inventory declaration consistency (#22075)](2026-12-11T16-00-00Z_design_residency_inventory_consistency/2026-12-11T16-00-00Z_design_residency_inventory_consistency.md) — reject recorded-and-absent resource class conflicts before scoped admission; lane any-n.
 - [`id share` (#22017)](2026-12-11T15-38-00Z_feature_id-share-ticket/2026-12-11T15-38-00Z_feature_id-share-ticket.md) — strict adapter to signed-release invitation issuance; lane code-g.
 - [Opt-in pooled hub profile (#22004)](2026-12-11T15-36-00Z_feature_pooled_hub_profile/2026-12-11T15-36-00Z_feature_pooled_hub_profile.md) — bounded shared engine and profile-separated compilation caches; lane oc-code-07.
-- [PooledHubV1 turn hibernation primitive (#22004)](2026-12-13T09-03-24Z_feature_pooled_hub_hibernation/2026-12-13T09-03-24Z_feature_pooled_hub_hibernation.md) — explicit snapshot/slot-release/wake API; automatic host lifecycle and density targets remain open; lane oc-code-05.
 - [Typed Roc request generator (#21984), first slice](2026-12-11T15-30-00Z_feature_typed_roc_requests/2026-12-11T15-30-00Z_feature_typed_roc_requests.md) — registry-derived closed request declarations with fail-closed expression and purity checks; lane any-n.
 - [Asset slot declaration parsing (#21983)](2026-12-11T15-30-00Z_feature_asset_slot_declarations/2026-12-11T15-30-00Z_feature_asset_slot_declarations.md) — strict optional TOML contracts; no runtime media admission or visibility enforcement; lane oc-code-04.
 - [`id join <ticket>` (#22017)](2026-12-11T13-52-48Z_feature_id-join-ticket/2026-12-11T13-52-48Z_feature_id-join-ticket.md) — initial scope and fail-closed CLI boundary; lane code-g.

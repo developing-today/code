@@ -2391,6 +2391,7 @@ mod tests {
         live.update(1, &[7]).unwrap();
         let expected_view = live.view().unwrap();
         let hibernated = live.try_hibernate().unwrap();
+        assert_eq!(hibernated.snapshot_bytes(), 4);
 
         // Oracle: the one resident Wasmtime slot is available while this
         // guest is asleep, and wake cannot lose the snapshot if the slot is
@@ -2408,9 +2409,16 @@ mod tests {
         assert_eq!(resumed.metrics().get(GuestCall::Restore).calls, 1);
         assert!(std::sync::Arc::ptr_eq(resumed.burn_budget(), &burn_budget));
         assert_eq!(resumed.charge_key, "world-hibernate");
-        assert_eq!(resumed.charge_config.account.as_deref(), Some("owner-account"));
         assert_eq!(
-            resumed.account_registry.as_deref().unwrap().account_for("world-hibernate"),
+            resumed.charge_config.account.as_deref(),
+            Some("owner-account")
+        );
+        assert_eq!(
+            resumed
+                .account_registry
+                .as_deref()
+                .unwrap()
+                .account_for("world-hibernate"),
             Some("registry-account")
         );
         assert_eq!(resumed.creator_account.as_deref(), Some("creator-account"));
@@ -2444,7 +2452,10 @@ mod tests {
         };
         let mut pooled = runner.instantiate(9).unwrap();
         let refusal = pooled.try_hibernate().unwrap_err();
-        assert_eq!(refusal.reason(), &HibernationRefusalReason::NoSnapshotRestore);
+        assert_eq!(
+            refusal.reason(),
+            &HibernationRefusalReason::NoSnapshotRestore
+        );
         pooled = refusal.into_world();
         assert_eq!(pooled.view().unwrap(), b"hello");
         assert!(runner.instantiate(11).is_err());
