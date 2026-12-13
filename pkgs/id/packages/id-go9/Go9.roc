@@ -102,6 +102,28 @@ Go9 := {}.{
     legal_placements : State -> List(Position)
     legal_placements = |state| List.map(placement_previews(state), |preview| preview.at)
 
+    ## Deterministic one-move hint, not a strategic player. Prefer immediate
+    ## captures, then closeness to the center, then row-major order.
+    ## Never previews a pass or a move the rules reject.
+    suggest_placement : State -> Try(PlacementPreview, [NoPlacement])
+    suggest_placement = |state| List.fold(placement_previews(state), Err(NoPlacement), |best, option|
+        match best {
+            Err(NoPlacement) => Ok(option)
+            Ok(chosen) =>
+                if option.captured > chosen.captured or
+                    (option.captured == chosen.captured and center_gap(option.at) < center_gap(chosen.at)) {
+                    Ok(option)
+                } else { best }
+        }
+    )
+
+    center_gap : Position -> U64
+    center_gap = |point| {
+        dx = if point.x < 4 { 4 - point.x } else { point.x - 4 }
+        dy = if point.y < 4 { 4 - point.y } else { point.y - 4 }
+        dx + dy
+    }
+
     replay : List(Action) -> Try(State, Rejection)
     replay = |actions| replay_from(start, actions, 0)
 }
@@ -530,4 +552,24 @@ expect match Go9.apply(ko_position, place(Go9.Player.Black, 1, 2)) {
 expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
     Err(_) => Bool.False
     Ok(tactical_finished) => List.is_empty(Go9.placement_previews(tactical_finished))
+}
+
+
+hint_is = |result, x, y, captures| match result {
+    Ok(hint) => hint.at.x == x and hint.at.y == y and hint.captured == captures
+    Err(NoPlacement) => Bool.False
+}
+
+expect hint_is(Go9.suggest_placement(Go9.start), 4, 4, 0)
+
+expect hint_is(Go9.suggest_placement(fixture([40], [])), 4, 3, 0)
+
+expect hint_is(Go9.suggest_placement(fixture([3, 9, 11], [0, 2])), 1, 0, 2)
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(hint_finished) => match Go9.suggest_placement(hint_finished) {
+        Err(NoPlacement) => Bool.True
+        Ok(_) => Bool.False
+    }
 }
