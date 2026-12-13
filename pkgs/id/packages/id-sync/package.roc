@@ -1,1 +1,1 @@
-package [LogicalClock, Register, Cursor, Outbox, Reconcile] {}
+package [LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog] {}

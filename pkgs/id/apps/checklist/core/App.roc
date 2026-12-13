@@ -1,5 +1,6 @@
 import lib.Ui
 import lib.Line
+import sync.OrderedLog
 import lib.RocJson
 import cal.Icalendar
 import cal.Recurrence
@@ -437,7 +438,7 @@ handle_sync = |model, args| {
 
 sync_all : Model -> Model
 sync_all = |model| {
-    everything = List.fold(model.replicas, [], |acc, r| merge_ops(acc, r.ops))
+    everything = OrderedLog.merge_all(List.map(model.replicas, |r| r.ops), op_id, op_lt)
     {
         ..model,
         replicas: List.map(model.replicas, |r| { ..r, ops: everything }),
@@ -524,17 +525,16 @@ op_lt = |a, b| {
 ## Insert into a sorted log; an operation already present is a no-op.
 insert_op : List(Op), Op -> List(Op)
 insert_op = |ops, op| {
-    id = op_id(op)
-    if List.any(ops, |o| op_id(o) == id) {
+    if List.any(ops, |o| o.writer == op.writer and o.seq == op.seq) {
         ops
     } else {
-        before = List.keep_if(ops, |o| op_lt(o, op))
-        List.concat(List.append(before, op), List.drop_first(ops, List.len(before)))
+        # A local write has a larger Lamport clock than every observed op.
+        List.append(ops, op)
     }
 }
 
 merge_ops : List(Op), List(Op) -> List(Op)
-merge_ops = |into, from| List.fold(from, into, insert_op)
+merge_ops = |into, from| OrderedLog.merge(into, from, op_id, op_lt)
 
 has_replica : Model, Str -> Bool
 has_replica = |model, name| List.any(model.replicas, |r| r.name == name)
@@ -562,7 +562,10 @@ current_ops = |model| find_replica(model, model.current).ops
 author : Model, Op -> Model
 author = |model, fields| {
     replica = find_replica(model, model.current)
-    clock = List.fold(replica.ops, 0, |acc, o| max_u64(acc, o.lamport)) + 1
+    clock = match List.last(replica.ops) {
+        Ok(last) => last.lamport + 1
+        Err(_) => 1
+    }
     op = { ..fields, writer: replica.name, seq: replica.seq, lamport: clock }
     put_replica(model, { ..replica, ops: insert_op(replica.ops, op), seq: replica.seq + 1 })
 }
@@ -962,10 +965,7 @@ restore_replica = |item| {
         Ok(s) => s
         Err(_) => ""
     })
-    ops = List.fold(lines, [], |acc, line| match parse_op_line(line) {
-        Ok(op) => insert_op(acc, op)
-        Err(_) => acc
-    })
+    ops = OrderedLog.normalize(List.keep_oks(lines, parse_op_line), op_id, op_lt)
     own = List.fold(ops, 0, |acc, o| if o.writer == name { max_u64(acc, o.seq) } else { acc })
     { name: name, ops: ops, seq: max_u64(json_u64_or(item, "seq", 1), own + 1) }
 }

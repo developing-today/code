@@ -57,3 +57,36 @@ Use **Reconcile** for drafts where diverging values need human resolution.
 See [consumer tests](tests/Consumer.roc) for imports, boundary cases and
 exhaustive combinations over small sets. Run `roc test packages/id-sync/tests/package.roc`
 from the ID root on a Fleet runner with the pinned compiler.
+
+## Merging replica histories
+
+Use `OrderedLog` for immutable operations where identity and display order
+differ. Start with an operation ID such as writer plus sequence and a strict
+total order such as logical clock, writer, sequence. Include tie breakers.
+
+```roc
+import sync.OrderedLog
+
+key = |event| event.id
+earlier = |a, b| if a.tick == b.tick { a.seq < b.seq } else { a.tick < b.tick }
+local = OrderedLog.normalize(decoded, key, earlier)
+updated = OrderedLog.merge(local, incoming, key, earlier)
+all = OrderedLog.merge_all([decoded, peer_a, peer_b], key, earlier)
+```
+
+- `normalize` takes one decoded history in any order. `merge_all` accepts
+  multiple unsorted histories, examines each operation once for identity
+  and sorts the unique entries only if needed.
+- `merge` expects two normalized histories. It indexes local IDs, filters
+  known entries from the incoming stream, then weaves the two sorted lists.
+  This takes linear expected work with ordinary hash distribution and linear
+  temporary storage.
+- The earliest input copy wins, including when malformed operations reuse
+  an ID with a different payload. Verify the source and reject such conflicts
+  upstream when required. Convergence under exchange assumes immutable IDs.
+  Apply byte and operation limits before decoding untrusted histories.
+
+See [Checklist](../../apps/checklist/core/App.roc) and
+[Shared Calendar](../../apps/cal-shared/core/App.roc) for examples that
+keep their snapshot and command formats. Discover the API with
+`python3 scripts/roc-kit.py list sync.OrderedLog` from `pkgs/id`.
