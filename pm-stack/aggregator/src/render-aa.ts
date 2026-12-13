@@ -1283,8 +1283,8 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     });
     return bestKey;
   }
-  function bandLaneChart(title, metric, axisLabel, bands) {
-    var lanes = bands.filter(function (b) { return b.choices && b.choices.length; });
+  function bandLaneChart(title, metric, axisLabel, bands, preserveEmptyLanes) {
+    var lanes = preserveEmptyLanes ? bands : bands.filter(function (b) { return b.choices && b.choices.length; });
     var values = [];
     lanes.forEach(function (b) {
       b.members.forEach(function (p) {
@@ -1323,7 +1323,8 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
     lanes.forEach(function (band, bi) {
       var cy = top + bi * row + row / 2;
       var label = band.label.length > 38 ? band.label.slice(0, 35) + "…" : band.label;
-      svg += '<text x="8" y="' + (cy + 3) + '" font-size="9" fill="#c9d1d9">' + esc(label) + "</text>";
+      var fullLabel = band.ariaLabel || band.label;
+      svg += '<text class="xpl-band-lane-label" x="8" y="' + (cy + 3) + '" font-size="9" fill="#c9d1d9" role="img" aria-label="' + esc(fullLabel) + '">' + esc(label) + '<title>' + esc(fullLabel) + "</title></text>";
       svg += '<line x1="' + left + '" y1="' + cy + '" x2="' + (width - right) + '" y2="' + cy + '" stroke="#30363d"/>';
       band.choices.forEach(function (p, pi) {
         var v = p[metric];
@@ -1332,13 +1333,13 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
         var isLeader = leader && leader.key === p.key;
         var py = cy + ((pi % 5) - 2) * 2.5;
         var color = famColor[p.family] || "#8b949e";
-        var desc = shortLabel(p) + " — " + axisLabel + " " + valueLabel(v);
+        var desc = fullLabel + " — " + shortLabel(p) + " — " + axisLabel + " " + valueLabel(v);
         const pointX = x(v).toFixed(1);
         const pointY = py.toFixed(1);
         svg += '<g class="xpt-control" data-pick="' + esc(p.key) + '" tabindex="0" role="button" aria-label="' + esc("Select " + desc) + '"><circle class="xpt-hit" cx="' + pointX + '" cy="' + pointY + '" r="40"/><circle class="xpt" cx="' + pointX + '" cy="' + pointY + '" r="' + (isLeader ? 5 : 3.8) + '" fill="' + color + '" fill-opacity="' + (isLeader ? 0.95 : 0.65) + '" stroke="' + (isLeader ? "#fff" : color) + '" stroke-width="' + (isLeader ? 1.5 : 0.8) + '"/><title>' + esc(desc + (isLeader ? " — band leader" : " — near-leader")) + "</title></g>";
       });
     });
-    return '<div class="xpl-band-lane-wrap">' + svg + "</svg></div>";
+    return '<div class="xpl-band-lane-wrap chart">' + svg + "</svg></div>";
   }
   function bandGroup(title, blurb, bands, laneMetric, axisLabel) {
     var rowsHtml = bands.map(function (b) {
@@ -1433,7 +1434,12 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
           var near = qual.filter(function (p) { return p.cost <= cheapest.cost * (1 + priceWin); }).sort(function (a, b) { return cmpAsc(a.cost, b.cost); });
           return { label: "Tier " + (ci + 1) + " · " + costLabel(ci), members: qual, choices: near, leader: cheapest };
         });
-        return { label: q === 100 ? "Fastest available (100th percentile)" : "At least " + q + "th percentile", threshold: thr, cells: cells };
+        return {
+          label: q === 100 ? "Fastest available (100th percentile)" : "At least " + q + "th percentile",
+          laneLabel: q === 100 ? "Fastest (100th)" : "≥ " + q + "th percentile",
+          threshold: thr,
+          cells: cells,
+        };
       });
       var targetRows = g6.map(function (target) {
         return "<tr><th scope=\\\"row\\\"><strong>" + target.label + '</strong><br><span class="muted">time ≤ ' + fmtT(target.threshold) + "</span></th>" + target.cells.map(function (cell) {
@@ -1442,13 +1448,19 @@ import { BAND_OVERRIDE_KEYS, applyChartLimit, applyDominanceFilters, applyInequa
       }).join("");
       var g6Lanes = [];
       g6.forEach(function (target) {
-        target.cells.forEach(function (cell) {
-          g6Lanes.push({ label: target.label + " · " + cell.label, members: cell.members, choices: cell.choices, leader: cell.leader });
+        target.cells.forEach(function (cell, ci) {
+          g6Lanes.push({
+            label: target.laneLabel + " · Tier " + (ci + 1),
+            ariaLabel: target.label + " · " + cell.label,
+            members: cell.members,
+            choices: cell.choices,
+            leader: cell.leader,
+          });
         });
       });
       var h6 = '<h3>Lowest price within each speed target</h3><p class="muted">Each speed target is split into the selected number of log-spaced task-cost bands; nearby options within ' + Math.round(priceWin * 100) + "% of the tier's cheapest.</p>" +
         '<div class="tblwrap"><table class="xpl-table"><caption>Lowest price within each speed target</caption><thead><tr><th scope="col">Speed target</th>' + tiers.map(function (ci) { return "<th scope=\\\"col\\\">Tier " + (ci + 1) + " · " + esc(costLabel(ci)) + "</th>"; }).join("") + "</tr></thead><tbody>" + targetRows + "</tbody></table></div>";
-      h6 += bandLaneChart("Lowest price within each speed target", "cost", "USD / task (lower is cheaper)", g6Lanes);
+      h6 += bandLaneChart("Lowest price within each speed target", "cost", "USD / task (lower is cheaper)", g6Lanes, true);
     }
     html = (typeof h1 !== "undefined" ? h1 : "") + (typeof h2 !== "undefined" ? h2 : "") + (typeof h3 !== "undefined" ? h3 : "") + (typeof h4 !== "undefined" ? h4 : "") + (typeof h5 !== "undefined" ? h5 : "") + (typeof h6 !== "undefined" ? h6 : "");
     wrap.innerHTML = html || '<p class="muted">No banded comparisons can be built — the visible configurations lack the measures they need.</p>';
