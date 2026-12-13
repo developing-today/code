@@ -40,7 +40,7 @@ function layer(ctx) {
   return canvas.getContext("2d");
 }
 
-function seaFloor(c,p) {
+function seaFloor(c,p,grid) {
   const water=c.createLinearGradient(0,0,48,height);
   p.sky.forEach((col,i)=>water.addColorStop(i/2,col));
   c.fillStyle=water;
@@ -75,6 +75,7 @@ function seaFloor(c,p) {
     c.fillRect(x,y,w,1);
     if(i%5===0) c.fillRect(x+w-1,y-1,3,1);
   }
+  if(!grid) return;
   c.fillStyle="#c6faf929";
   for(let x=cell;x<width;x+=cell) c.fillRect(x,0,1,height);
   for(let y=cell;y<height;y+=cell) c.fillRect(0,y,width,1);
@@ -226,9 +227,9 @@ function grove(c,index,stage,p) {
   else tuft(5,5);
 }
 
-function makeChart(ctx,rocks,stage,key) {
+function makeChart(ctx,rocks,stage,key,grid) {
   const seabed=layer(ctx), islands=layer(ctx), p=colors[stage-1];
-  seaFloor(seabed,p);
+  seaFloor(seabed,p,grid);
   const spray=shore(islands,rocks,p);
   for(const index of rocks) grove(islands,index,stage,p);
   return {key,p,seabed:seabed.canvas,islands:islands.canvas,spray};
@@ -256,11 +257,11 @@ function wildlife(c,t) {
   }
 }
 
-export function drawWaters(ctx,rocks,stage,unit,t) {
-  const key=stage+":"+rocks.join(",");
+export function drawWaters(ctx,rocks,stage,unit,t,grid=true) {
+  const key=stage+":"+grid+":"+rocks.join(",");
   let map=charts.get(ctx.canvas);
   if(map?.key!==key) {
-    map=makeChart(ctx,rocks,stage,key);
+    map=makeChart(ctx,rocks,stage,key,grid);
     charts.set(ctx.canvas,map);
   }
   const {p,seabed,islands,spray}=map;

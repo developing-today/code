@@ -310,7 +310,7 @@ async function exercise(browser, width) {
       ["focus-blocks","#focus-blocks .primary"],
       ["reading-pace","#reading-pace .primary"],
       ["print-fit","#print-fit .primary"],
-      ["aurora-reach","#rescueBoard"],
+      ["aurora-reach","#surfBoard"],
     ]) {
       await page.locator("#directory[open]").waitFor();
       await command("ping",'#directory-list button[data-id="'+id+'"]');
@@ -319,8 +319,8 @@ async function exercise(browser, width) {
       if (id==="aurora-reach") {
         // The dedicated shell must finish loading its guest inside the
         // store's iframe without joining either multiplayer transport.
-        await frame.locator('#rescue[data-status="playing"]').waitFor();
-        assert.equal(await frame.locator("#legName").innerText(),"Sunbreak Bay");
+        await frame.locator('#surf[data-mode="ready"]').waitFor();
+        assert.equal(await frame.locator("#surfName").innerText(),"Sunbreak Bay");
       }
       await command("leave","#stop");
     }

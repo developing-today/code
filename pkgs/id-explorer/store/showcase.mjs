@@ -22,23 +22,24 @@ function sample(id) {
     },
   }));
   if (id === "aurora-reach") {
-    reach ??= import("../reach/rescue-chart.mjs");
-    return reach.then(({renderChart})=>({
-      count:3,mode:"Last Rescue · Free Sail",label:"Rescue",
-      descriptions:["Pip calls for help in Sunbreak Bay","Two krakens cross Coral Strait","The final run through the Midnight Teeth"],
-      hint:"Bring two castaways home before you run out of fuel. Tap a portrait to steer. Jump over a red square to dodge a strike. Take the longer route to rescue everyone or collect a pearl.",
+    reach ??= Promise.all([import("../reach/surf-world.mjs"),import("../reach/surf-scene.mjs")]);
+    return reach.then(([{surfLayout},{drawSurf}])=>({
+      count:3,mode:"Wake Rush · Last Rescue · Free Sail",label:"Live rescue",
+      descriptions:["Pip needs a tow in Sunbreak Bay","Dodge a charge in Coral Strait","Race home with two in tow"],
+      hint:"Steer to a castaway and tow them into the lighthouse ring. Dash through a charging kraken to stun it. Pearls buy time. Bring several passengers home together for a bigger score.",
       draw(index,width) {
-        const scenes=[
-          {stage:1,home:82,pos:82,h:0,saved:0,fox:79,rabbit:23,bear:42,pearl:9,can:73,
-            enemies:[39],next:[39],rocks:[3,4,18,19,26,36,37,52,56,57,61,63,70,96,97]},
-          {stage:2,home:93,pos:83,h:1,saved:0,fox:78,rabbit:41,bear:14,pearl:6,can:55,
-            enemies:[38,63],next:[38,62],rocks:[1,9,15,22,26,28,30,31,35,39,46,47,60,61,64,68,70,71,79,85,86]},
-          {stage:3,home:92,pos:69,h:2,saved:0,fox:75,rabbit:23,bear:8,pearl:3,can:49,
-            enemies:[40,57],next:[40,68],rocks:[5,6,12,13,17,20,26,30,31,35,37,46,51,54,59,60,62,66,67,73,74,80,81,82,96]},
-        ];
+        const s=surfLayout(index+1);
+        const b=s.boat;
+        b.x=[440,424,540][index];b.y=[750,533,690][index];
+        b.angle=[Math.PI,-.75,2.0][index];
+        b.vx=260*Math.cos(b.angle);b.vy=260*Math.sin(b.angle);
+        s.remaining=35;
+        for(let i=0;i<80;i++)s.trail.push({x:b.x-i*b.vx/60,y:b.y-i*b.vy/60+8*Math.sin(i*.06)});
+        if(index===1)Object.assign(s.enemies[1],{mode:"aim",target:{x:195,y:455},timer:.43,duration:1});
+        for(let i=0;i<index;i++)Object.assign(s.friends[i],s.trail[18*(i+1)],{state:"tow"});
         const canvas=document.createElement("canvas");
         canvas.width=width;canvas.height=Math.round(width*9/11);
-        renderChart(canvas,scenes[index],{time:850*index});
+        drawSurf(canvas,s,{time:650+500*index});
         return canvas;
       },
     }));

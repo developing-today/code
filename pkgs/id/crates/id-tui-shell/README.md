@@ -67,7 +67,24 @@ cargo test -p id-tui-shell   # capability-statement tests
   refused unless `--module-hash` pins the module.
   `tests/release_preflight.rs` checks this against a live host.
 
-Run it against a world host:
+## Join a shared world
+
+Copy just the `id://ticket/…` URI printed by `id share` into a private
+file. The ticket grants access to its holder. Avoid putting the URI
+in shell history or process listings.
+
+```sh
+id-tui-shell --ticket-file ./world.ticket
+```
+
+You can also pass the URI directly using `--ticket <uri>`. Both paths
+accept legacy `idworld:invite:v1:` invitations. Use `--addr` to replace
+a ticket's direct address hints, or `--no-relay` to disable relays.
+The shell verifies the signed release and publisher for the named world
+before joining and on every reconnect. Manual identity and release
+flags cannot be mixed with a ticket.
+
+## Join with a node ID and capability
 
 ```sh
 cargo run -p id-tui-shell -- --node <node-id> --capability <cap> [--world <name>] \
