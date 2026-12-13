@@ -2296,11 +2296,8 @@ mod placement_coord_tests {
         assert_eq!(confirmed_state(&t, "gh-waiter-younger"), "queued");
     }
 
-    /// Test 4: saturation queues, and the sweep grants FIFO as
-    /// slots free; a grant made on one seat resolves from another,
-    /// and stale holds expire with their slots freed. developing-today
-    /// fills to its cap of 20, two waiters queue, a release opens
-    /// one slot, and the sweep grants exactly the older waiter.
+    /// The fixed-clock oracle pins every inclusive lower bucket edge,
+    /// malformed timestamp handling, and zero-filled state/age cells.
     #[test]
     fn coordinator_claim_state_age_counts() {
         let t = fake_backend();
@@ -2331,6 +2328,11 @@ mod placement_coord_tests {
         assert_eq!(counts["bucket_boundaries_seconds"]["30m_to_2h"][0], 1800);
     }
 
+    /// Test 4: saturation queues, and the sweep grants FIFO as
+    /// slots free; a grant made on one seat resolves from another,
+    /// and stale holds expire with their slots freed. developing-today
+    /// fills to its cap of 20, two waiters queue, a release opens
+    /// one slot, and the sweep grants exactly the older waiter.
     #[test]
     fn sweep_grants_fifo_and_expires_stale_holds() {
         let t = fake_backend();
