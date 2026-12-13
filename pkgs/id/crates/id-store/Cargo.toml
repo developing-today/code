@@ -67,7 +67,7 @@ unicode-normalization = "0.1"
 # (id-events) lands it lives in the facade package, so the tests dev-depend
 # on it; production code in this crate never names the facade.
 dcbor = "=0.25.2"
-id = { path = "../..", default-features = false }
+id = { path = "../.." }
 iroh-gossip = { version = "0.101", features = ["net"] }
 # Property tests for the chat-anchor fold (#5872): permutation invariance and
 # duplicate-delivery idempotence over generated event logs.
