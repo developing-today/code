@@ -567,6 +567,7 @@ fn format_message(
 mod tests {
     #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+    use std::borrow::Cow;
     use std::collections::BTreeSet;
 
     use super::{
