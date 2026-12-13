@@ -1,6 +1,7 @@
 // Usage: LIVE_ORIGIN=http://127.0.0.1:8787 node test/live-browser.mjs
 // Run against Wrangler dev serving Launchpad. Optional LIVE_PORTABLE points to
 // an offline HTML file and LIVE_SCREENSHOTS to a directory for solo captures.
+// LIVE_IROH=1 also exercises the opt-in Iroh relay between isolated profiles.
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -30,13 +31,17 @@ const browser = await chromium.launch({
 // Observe the unmodified browser and real sockets. Keep room ids and invites
 // out of logs, screenshots and assertion messages.
 const observations = new WeakMap();
-async function open(context, url) {
+async function open(context, url, allowPeer = false) {
   const page = await context.newPage();
-  page.setDefaultTimeout(12000);
-  const log = { errors: [], sockets: 0, frames: new Map() };
+  page.setDefaultTimeout(allowPeer ? 60000 : 12000);
+  const log = { errors: [], sockets: 0, workers: 0, frames: new Map() };
   observations.set(page, log);
   page.on("pageerror", error => log.errors.push(error.name + ": " + error.message.slice(0, 150)));
-  page.on("worker", () => log.errors.push("Unexpected peer worker startup"));
+  page.on("worker", worker => {
+    if (!allowPeer || !worker.url().endsWith("/player/club/iroh-worker.mjs"))
+      log.errors.push("Unexpected peer worker startup");
+    log.workers++;
+  });
   page.on("request", req => {
     const target = new URL(req.url());
     if (/^https?:$/.test(target.protocol) && (url.startsWith("file:") || target.origin !== base.origin))
@@ -44,6 +49,7 @@ async function open(context, url) {
   });
   page.on("websocket", socket => {
     const target = new URL(socket.url());
+    if (allowPeer && target.protocol === "wss:" && target.host !== base.host) return;
     if (target.host !== base.host || target.pathname !== "/try/live/ws") {
       log.errors.push("Unexpected socket " + target.pathname);
       return;
@@ -150,20 +156,23 @@ async function solo(url, device, label, offline = false) {
 
 async function pair(mode) {
   const cloud = mode === "cloud";
+  const peer = mode === "iroh";
   const hostContext = await browser.newContext(desktop);
-  const guestContext = cloud ? await browser.newContext(desktop) : hostContext;
+  const guestContext = cloud || peer ? await browser.newContext(desktop) : hostContext;
   try {
-    const host = await open(hostContext, live);
+    const host = await open(hostContext, live, peer);
     await host.locator("#" + mode).click();
     await host.waitForFunction(() => document.querySelector("#link")?.value);
     const invite = new URL(await host.locator("#link").inputValue());
     assert.ok(invite.origin === base.origin && invite.pathname === "/try/live/" && !invite.search);
-    assert.ok(cloud ? /^#room=[a-f0-9]{32}$/.test(invite.hash) : /^#peer=l1\./.test(invite.hash));
-    const guest = await open(guestContext, invite.href);
+    const pattern = cloud ? /^#room=[a-f0-9]{32}$/ : peer ? /^#peer=i1\./ : /^#peer=l1\./;
+    assert.ok(pattern.test(invite.hash));
+    const guest = await open(guestContext, invite.href, peer);
     // Oracle: opening an invite does not join. The host cannot lose time
     // until both seats are present, and the second player explicitly joins.
     await stopped(host, "waiting");
     assert.equal(observations.get(guest).sockets, 0);
+    assert.equal(observations.get(guest).workers, 0);
     await guest.locator("#join").click();
     await Promise.all([host, guest].map((page, i) =>
       page.locator(`#course[data-phase="running"][data-seat="${i + 1}"][data-count="2"]`).waitFor()));
@@ -179,6 +188,7 @@ async function pair(mode) {
     const a = observations.get(host), b = observations.get(guest);
     assert.equal(a.sockets, cloud ? 1 : 0);
     assert.equal(b.sockets, cloud ? 1 : 0);
+    if (peer) assert.ok(a.workers > 0 && b.workers > 0);
     if (cloud) {
       // Compare the authoritative state at matching ticks. Wall-clock
       // screenshots can differ by a frame under normal packet jitter.
@@ -211,4 +221,5 @@ try {
   }
   await pair("local");
   await pair("cloud");
+  if (process.env.LIVE_IROH === "1") await pair("iroh");
 } finally { await browser.close(); }
