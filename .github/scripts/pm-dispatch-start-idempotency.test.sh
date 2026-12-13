@@ -33,7 +33,7 @@ printf '%s\n' '502|gateway retry' '201|{"task_id":7,"issue_number":9}' >"$TMP/se
 response="$(PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
   FAKE_CURL_KEYS="$TMP/keys" OIDC_TOKEN=test-token PAYLOAD='{"repo":"developing-today/code"}' \
   IDEMPOTENCY_KEY=run-123-job-review bash "$SCRIPT")"
-[[ "$response" == $'{"task_id":7,"issue_number":9}\n201' ]] || {
+[[ $response == $'{"task_id":7,"issue_number":9}\n201' ]] || {
   echo "unexpected response: $response" >&2
   exit 1
 }

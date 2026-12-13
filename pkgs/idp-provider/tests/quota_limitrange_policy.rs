@@ -6,7 +6,7 @@
 //! supply them automatically; a quota'd namespace without one
 //! is a policy violation.
 
-use idp_provider::quota_limitrange::{evaluate, Violation};
+use idp_provider::quota_limitrange::{Violation, evaluate};
 use serde_json::json;
 
 fn quota(namespace: &str, name: &str, hard: serde_json::Value) -> serde_json::Value {
@@ -49,9 +49,11 @@ fn quota_with_complete_limitrange_passes() {
 
 #[test]
 fn quota_without_any_limitrange_is_a_violation() {
-    let render = json!([
-        quota("apps", "compute", json!({"limits.cpu": "20", "limits.memory": "64Gi"})),
-    ]);
+    let render = json!([quota(
+        "apps",
+        "compute",
+        json!({"limits.cpu": "20", "limits.memory": "64Gi"})
+    ),]);
     assert_eq!(
         evaluate(&render),
         vec![Violation {

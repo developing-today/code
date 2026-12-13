@@ -163,7 +163,9 @@ pub fn evaluate(doc: &Value) -> Vec<Violation> {
     let mut coverage: BTreeMap<String, ([bool; 4], bool)> = BTreeMap::new();
     for d in &docs {
         if kind_of(d) == Some("LimitRange") {
-            let entry = coverage.entry(namespace_of(d)).or_insert(([false; 4], false));
+            let entry = coverage
+                .entry(namespace_of(d))
+                .or_insert(([false; 4], false));
             entry.1 = true;
             let pieces = limitrange_pieces(d);
             for i in 0..4 {

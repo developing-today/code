@@ -59,24 +59,42 @@ fn no_preconditions_proceeds() {
         evaluate("GET", &Preconditions::default(), Some(&cur()), Some(LM)),
         Proceed
     );
-    assert_eq!(evaluate("PUT", &Preconditions::default(), None, None), Proceed);
+    assert_eq!(
+        evaluate("PUT", &Preconditions::default(), None, None),
+        Proceed
+    );
 }
 
 #[test]
 fn if_match_strong_semantics() {
     // Exact strong match passes.
     assert_eq!(
-        evaluate("PUT", &pre(Some("\"v1\""), None, None, None), Some(&cur()), Some(LM)),
+        evaluate(
+            "PUT",
+            &pre(Some("\"v1\""), None, None, None),
+            Some(&cur()),
+            Some(LM)
+        ),
         Proceed
     );
     // A weak tag in If-Match can never strong-match -> 412.
     assert_eq!(
-        evaluate("PUT", &pre(Some("W/\"v1\""), None, None, None), Some(&cur()), Some(LM)),
+        evaluate(
+            "PUT",
+            &pre(Some("W/\"v1\""), None, None, None),
+            Some(&cur()),
+            Some(LM)
+        ),
         PreconditionFailed
     );
     // `*` matches any current representation, and only a current one.
     assert_eq!(
-        evaluate("PUT", &pre(Some("*"), None, None, None), Some(&cur()), Some(LM)),
+        evaluate(
+            "PUT",
+            &pre(Some("*"), None, None, None),
+            Some(&cur()),
+            Some(LM)
+        ),
         Proceed
     );
     assert_eq!(
@@ -101,7 +119,10 @@ fn if_match_failure_beats_everything_else() {
     // If-None-Match would also match (which alone would be 304
     // on GET) and even when If-Modified-Since would pass.
     let p = pre(Some("\"other\""), None, Some("\"v1\""), Some(LM + 60));
-    assert_eq!(evaluate("GET", &p, Some(&cur()), Some(LM)), PreconditionFailed);
+    assert_eq!(
+        evaluate("GET", &p, Some(&cur()), Some(LM)),
+        PreconditionFailed
+    );
 }
 
 #[test]
@@ -116,11 +137,21 @@ fn if_match_success_suppresses_if_unmodified_since() {
 fn if_unmodified_since_alone() {
     // Modified after the date -> 412; not modified -> proceed.
     assert_eq!(
-        evaluate("PUT", &pre(None, Some(LM - 1), None, None), Some(&cur()), Some(LM)),
+        evaluate(
+            "PUT",
+            &pre(None, Some(LM - 1), None, None),
+            Some(&cur()),
+            Some(LM)
+        ),
         PreconditionFailed
     );
     assert_eq!(
-        evaluate("PUT", &pre(None, Some(LM), None, None), Some(&cur()), Some(LM)),
+        evaluate(
+            "PUT",
+            &pre(None, Some(LM), None, None),
+            Some(&cur()),
+            Some(LM)
+        ),
         Proceed
     );
 }
@@ -130,8 +161,14 @@ fn if_none_match_selects_304_for_get_head_412_for_unsafe() {
     let p = pre(None, None, Some("\"v1\""), None);
     assert_eq!(evaluate("GET", &p, Some(&cur()), Some(LM)), NotModified);
     assert_eq!(evaluate("HEAD", &p, Some(&cur()), Some(LM)), NotModified);
-    assert_eq!(evaluate("PUT", &p, Some(&cur()), Some(LM)), PreconditionFailed);
-    assert_eq!(evaluate("DELETE", &p, Some(&cur()), Some(LM)), PreconditionFailed);
+    assert_eq!(
+        evaluate("PUT", &p, Some(&cur()), Some(LM)),
+        PreconditionFailed
+    );
+    assert_eq!(
+        evaluate("DELETE", &p, Some(&cur()), Some(LM)),
+        PreconditionFailed
+    );
     // Weak comparison: a weak tag in If-None-Match still matches.
     let pw = pre(None, None, Some("W/\"v1\""), None);
     assert_eq!(evaluate("GET", &pw, Some(&cur()), Some(LM)), NotModified);
@@ -167,7 +204,10 @@ fn precedence_ius_failure_beats_if_none_match() {
     // Step 2 (If-Unmodified-Since) is evaluated before step 3:
     // its failure is 412 even on a GET whose If-None-Match matches.
     let p = pre(None, Some(LM - 1), Some("\"v1\""), None);
-    assert_eq!(evaluate("GET", &p, Some(&cur()), Some(LM)), PreconditionFailed);
+    assert_eq!(
+        evaluate("GET", &p, Some(&cur()), Some(LM)),
+        PreconditionFailed
+    );
 }
 
 #[test]
@@ -190,7 +230,12 @@ fn if_range_requires_strong_match_or_exact_date() {
     ));
     // Date form: exact equality only.
     assert!(if_range_matches(None, Some(LM), Some(&cur()), Some(LM)));
-    assert!(!if_range_matches(None, Some(LM - 1), Some(&cur()), Some(LM)));
+    assert!(!if_range_matches(
+        None,
+        Some(LM - 1),
+        Some(&cur()),
+        Some(LM)
+    ));
     // Absent If-Range: Range is processed normally.
     assert!(if_range_matches(None, None, Some(&cur()), Some(LM)));
 }

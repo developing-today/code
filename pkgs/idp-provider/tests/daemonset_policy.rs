@@ -6,7 +6,7 @@
 //! `minReadySeconds`. Each rule gets a violating and a
 //! compliant fixture.
 
-use idp_provider::daemonset_lint::{evaluate, Finding, Problem};
+use idp_provider::daemonset_lint::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn daemonset(name: &str, spec: serde_json::Value) -> serde_json::Value {
@@ -86,7 +86,8 @@ fn percent_and_string_budgets_count() {
 fn surge_on_host_port_pod_is_flagged() {
     let mut spec = compliant_spec();
     spec["updateStrategy"]["rollingUpdate"] = json!({"maxUnavailable": 0, "maxSurge": 1});
-    spec["template"]["spec"]["containers"][0]["ports"] = json!([{"containerPort": 80, "hostPort": 80}]);
+    spec["template"]["spec"]["containers"][0]["ports"] =
+        json!([{"containerPort": 80, "hostPort": 80}]);
     let render = json!([daemonset("web", spec.clone())]);
     assert_eq!(
         evaluate(&render)[0].problems,

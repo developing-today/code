@@ -7,7 +7,7 @@
 //! workload's service account needs read-only DeviceClass
 //! access, carried in the lint's documented RBAC output.
 
-use idp_provider::dra_claims::{evaluate, Finding, Problem, REQUIRED_DEVICECLASS_RBAC};
+use idp_provider::dra_claims::{Finding, Problem, REQUIRED_DEVICECLASS_RBAC, evaluate};
 use serde_json::json;
 
 fn template(name: &str) -> serde_json::Value {

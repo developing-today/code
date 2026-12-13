@@ -46,9 +46,7 @@ fn challenge_round_trips_through_parse() {
     assert_eq!(parsed, req());
     // A non-step-up Bearer challenge is not a step-up requirement.
     assert!(StepUpRequirement::parse_challenge("Bearer realm=\"idp\"").is_none());
-    assert!(
-        StepUpRequirement::parse_challenge("Bearer error=\"invalid_token\"").is_none()
-    );
+    assert!(StepUpRequirement::parse_challenge("Bearer error=\"invalid_token\"").is_none());
 }
 
 #[test]

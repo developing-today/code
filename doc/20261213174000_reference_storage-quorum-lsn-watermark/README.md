@@ -14,11 +14,11 @@ refs #21513, #18437, #20785).
 
 ## 1. Quorum sizes and intersection arithmetic
 
-| Parameter | Value | Meaning |
-|---|---|---|
-| N  | 6 | replicas of each segment |
-| Vw | 4 | write quorum — a log record is durable only once stored on 4 of 6 replicas |
-| Vr | 3 | read quorum — recovery / segment reads consult 3 of 6 replicas |
+| Parameter | Value | Meaning                                                                    |
+| --------- | ----- | -------------------------------------------------------------------------- |
+| N         | 6     | replicas of each segment                                                   |
+| Vw        | 4     | write quorum — a log record is durable only once stored on 4 of 6 replicas |
+| Vr        | 3     | read quorum — recovery / segment reads consult 3 of 6 replicas             |
 
 Quorums only work if any two quorums that must agree actually intersect.
 Check the sums against N before anything else in a review:
@@ -31,27 +31,27 @@ Check the sums against N before anything else in a review:
   Two write quorums share at least 8 − 6 = **2 replicas**, so two disjoint
   sets can never both declare different writes durable at the same LSN —
   no split-brain durability.
-- **Why not Vw = 3?** 2·3 = 6 is *not* > 6: two disjoint 3-node sets could
+- **Why not Vw = 3?** 2·3 = 6 is _not_ > 6: two disjoint 3-node sets could
   each form a "write quorum" and diverge. A bare majority of nodes is not
-  enough here because the quorum that matters is over *replicas of one
-  segment*, and write/write intersection is the binding constraint.
+  enough here because the quorum that matters is over _replicas of one
+  segment_, and write/write intersection is the binding constraint.
 - **Why not Vw = 5?** Write tolerance falls to N − Vw = 1 replica, and the
   loss of a single AZ (2 replicas, §2) would block all writes. Vw = 4 is
   the largest write quorum that still survives a full AZ loss.
 
 ## 2. Failure-domain arithmetic (the AZ is the unit, not the node)
 
-Quorum counts must be evaluated against *failure domains*, because replicas
+Quorum counts must be evaluated against _failure domains_, because replicas
 fail correlated by AZ (and by host/rack inside an AZ). With 2 replicas per
 AZ over 3 AZs:
 
-| Failure | Replicas left | Writes (need 4) | Quorum reads (need 3) |
-|---|---|---|---|
-| 1 replica | 5 | ✅ available | ✅ available |
-| 2 replicas (incl. one full AZ) | 4 | ✅ available, zero further tolerance | ✅ available |
-| 3 replicas | 3 | ❌ blocked | ✅ available (recovery reads still possible) |
-| One AZ + 1 replica elsewhere | 3 | ❌ blocked | ✅ available |
-| 2 full AZs | 2 | ❌ blocked | ❌ blocked — data durable on disk but unavailable until an AZ returns |
+| Failure                        | Replicas left | Writes (need 4)                      | Quorum reads (need 3)                                                 |
+| ------------------------------ | ------------- | ------------------------------------ | --------------------------------------------------------------------- |
+| 1 replica                      | 5             | ✅ available                         | ✅ available                                                          |
+| 2 replicas (incl. one full AZ) | 4             | ✅ available, zero further tolerance | ✅ available                                                          |
+| 3 replicas                     | 3             | ❌ blocked                           | ✅ available (recovery reads still possible)                          |
+| One AZ + 1 replica elsewhere   | 3             | ❌ blocked                           | ✅ available                                                          |
+| 2 full AZs                     | 2             | ❌ blocked                           | ❌ blocked — data durable on disk but unavailable until an AZ returns |
 
 Placement rules that make this table true — verify them in review, do not
 assume them:
@@ -73,16 +73,16 @@ within the volume. Three points matter:
 - **Segment durable point** — the highest LSN such that every log record
   up to it is stored on a full write quorum (Vw = 4) of that segment's
   replicas.
-- **Volume durable LSN (VDL)** — the *minimum* of the segment durable
+- **Volume durable LSN (VDL)** — the _minimum_ of the segment durable
   points across all segments of the volume. The minimum is the whole
   point: a transaction's effects can span segments, so the volume may
-  only expose a prefix that is durable *everywhere*.
+  only expose a prefix that is durable _everywhere_.
 - **Commit / visibility point** — a transaction may be reported committed
   only at or below the VDL.
 
 Worked example: three segments report durable points 1050, 1020, 1080.
 VDL = min(1050, 1020, 1080) = **1020**. Records 1021–1080 on the third
-segment exist on a quorum but are *not yet volume-durable visibility*,
+segment exist on a quorum but are _not yet volume-durable visibility_,
 because segment 2 cannot yet show a consistent state past 1020.
 
 ## 4. Single-replica read assumptions
@@ -96,15 +96,15 @@ cannot point to where each is enforced is not done:
    beyond the VDL (it may have acked writes that later failed to reach a
    write quorum). Those records can be truncated or overwritten by
    recovery. Serving them exposes uncommitted — possibly aborted — data.
-   The replica's local high-water mark is *not* a read bound; the VDL is.
+   The replica's local high-water mark is _not_ a read bound; the VDL is.
 2. **Prefix consistency across segments.** Because the VDL is a minimum
    over segments, stitching single-replica reads from different segments
    at ≤ VDL still yields one consistent prefix of the log. Reading each
-   segment up to *its own* durable point breaks this and can show a
+   segment up to _its own_ durable point breaks this and can show a
    transaction's later-segment effects without its earlier-segment ones.
 3. **Monotone, authoritative watermark.** The VDL only moves forward and
-   is issued by the writer/head (or recomputed as in rule 4). A *stale*
-   watermark is safe — it only delays visibility. An *ahead* watermark
+   is issued by the writer/head (or recomputed as in rule 4). A _stale_
+   watermark is safe — it only delays visibility. An _ahead_ watermark
    (bug, forged gossip, clock mix-up) is a correctness violation: treat
    watermark provenance as part of the trusted computing base.
 4. **Recompute before resuming after failover.** After a crash or
@@ -129,8 +129,8 @@ cannot point to where each is enforced is not done:
 
 ## References
 
-- Verbitski et al., *Amazon Aurora: Design Considerations for High
-  Throughput Cloud-Native Relational Databases*, SIGMOD 2017 — the
+- Verbitski et al., _Amazon Aurora: Design Considerations for High
+  Throughput Cloud-Native Relational Databases_, SIGMOD 2017 — the
   Vw = 4/6, Vr = 3/6 quorum model and segment/protection-group design.
 - developing-today/code#25122 (this reference's tracking issue),
   #21513 (source batch), #18437, #20785.

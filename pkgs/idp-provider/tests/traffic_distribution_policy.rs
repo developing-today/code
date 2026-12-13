@@ -6,7 +6,7 @@
 //! and `service.kubernetes.io/topology-mode` is the legacy
 //! annotation the field superseded.
 
-use idp_provider::traffic_distribution::{evaluate, Finding, Problem};
+use idp_provider::traffic_distribution::{Finding, Problem, evaluate};
 use serde_json::json;
 
 fn service(name: &str, spec: serde_json::Value) -> serde_json::Value {
@@ -38,10 +38,7 @@ fn compliant_service_passes() {
 #[test]
 fn every_defined_value_passes_when_explicit() {
     for value in ["PreferSameZone", "PreferSameNode"] {
-        let render = json!([service(
-            "svc",
-            json!({"trafficDistribution": value}),
-        )]);
+        let render = json!([service("svc", json!({"trafficDistribution": value}),)]);
         assert_eq!(
             evaluate(&render),
             Vec::<Finding>::new(),
@@ -77,10 +74,7 @@ fn prefer_close_is_reported_as_deprecated() {
 
 #[test]
 fn unknown_distribution_is_reported_with_its_value() {
-    let render = json!([service(
-        "odd",
-        json!({"trafficDistribution": "PreferFar"}),
-    )]);
+    let render = json!([service("odd", json!({"trafficDistribution": "PreferFar"}),)]);
     assert_eq!(
         evaluate(&render)[0].problems,
         vec![Problem::UnknownTrafficDistribution(
@@ -137,10 +131,7 @@ fn non_service_documents_are_ignored() {
 
 #[test]
 fn findings_are_sorted_by_namespace_then_name() {
-    let render = json!([
-        service("zeta", json!({})),
-        service("alpha", json!({})),
-    ]);
+    let render = json!([service("zeta", json!({})), service("alpha", json!({})),]);
     let names: Vec<String> = evaluate(&render).into_iter().map(|f| f.name).collect();
     assert_eq!(names, vec!["alpha".to_string(), "zeta".to_string()]);
 }

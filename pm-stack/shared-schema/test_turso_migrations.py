@@ -81,17 +81,15 @@ class TranslationTests(unittest.TestCase):
 
     def test_force_rls_migration_checks_table_owner_bypass(self):
         migration = (
-            HERE / "migrations" / "20261213_0001_force_rls.up.sql"
-        ).read_text().lower()
+            (HERE / "migrations" / "20261213_0001_force_rls.up.sql").read_text().lower()
+        )
 
         self.assertIn("pg_roles owner", migration)
         self.assertIn("owner.rolsuper or owner.rolbypassrls", migration)
         self.assertIn("would block table-owner access", migration)
 
     def test_force_rls_migration_is_postgres_only_for_turso(self):
-        migration = (
-            HERE / "migrations" / "20261213_0001_force_rls.up.sql"
-        ).read_text()
+        migration = (HERE / "migrations" / "20261213_0001_force_rls.up.sql").read_text()
         self.assertEqual([], tm.translate(migration))
 
     def test_golden_translations(self):

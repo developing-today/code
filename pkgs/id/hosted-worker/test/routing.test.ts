@@ -8,6 +8,7 @@ import {
   tenantWorkerStub,
   userStub,
 } from "../src/routing.ts";
+import { worldBlobsBindingFor } from "../src/world-blob-plane.ts";
 import { tenantWorkerBindings, tenantWorkerScriptName } from "../src/tenant-worker-binding.ts";
 import {
   createHostedAccountRecord,
@@ -345,5 +346,44 @@ test("blobsBindingFor fails closed on a missing binding with no fallback", () =>
   assert.throws(
     () => blobsBindingFor({}, "us"),
     (e: unknown) => e instanceof FailClosed && (e as FailClosed).code === "blobs_unavailable",
+  );
+});
+
+test("world blob binding follows the immutable world jurisdiction", () => {
+  const us = fakeBucket();
+  const eu = fakeBucket();
+  const fedramp = fakeBucket();
+  const env = { WORLD_BLOBS_US: us, WORLD_BLOBS_EU: eu, WORLD_BLOBS_FEDRAMP: fedramp };
+
+  assert.equal(worldBlobsBindingFor(env, { jurisdiction: "us" }), us);
+  assert.equal(worldBlobsBindingFor(env, { jurisdiction: "eu" }), eu);
+  assert.equal(worldBlobsBindingFor(env, { jurisdiction: "fedramp" }), fedramp);
+});
+
+test("world blob binding fails closed on an unverified jurisdiction before bucket access", () => {
+  const calls: string[] = [];
+  const bucket = {
+    head: async () => { calls.push("head"); return null; },
+    get: async () => { calls.push("get"); return null; },
+    put: async () => { calls.push("put"); },
+    delete: async () => { calls.push("delete"); },
+  };
+  const env = { WORLD_BLOBS_US: bucket, WORLD_BLOBS_EU: bucket, WORLD_BLOBS_FEDRAMP: bucket };
+
+  for (const jurisdiction of [null, "", "apac"]) {
+    assert.throws(
+      () => worldBlobsBindingFor(env, { jurisdiction }),
+      (e: unknown) => e instanceof FailClosed,
+      `unverified jurisdiction ${String(jurisdiction)} refuses`,
+    );
+  }
+  assert.deepEqual(calls, [], "binding selection does not touch an R2 bucket");
+});
+
+test("world blob binding has no cross-jurisdiction fallback", () => {
+  const us = fakeBucket();
+  assert.throws(
+    () => worldBlobsBindingFor({ WORLD_BLOBS_US: us }, { jurisdiction: "eu" }),
+    (e: unknown) => e instanceof FailClosed && (e as FailClosed).code === "world_blobs_unavailable",
   );
 });

@@ -118,8 +118,11 @@ impl StepUpRequirement {
                     saw_error = true;
                 }
                 "acr_values" => {
-                    req.acr_values =
-                        value.split(' ').filter(|s| !s.is_empty()).map(str::to_owned).collect();
+                    req.acr_values = value
+                        .split(' ')
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .collect();
                 }
                 "max_age" => {
                     req.max_age = value.parse().ok();
@@ -127,11 +130,7 @@ impl StepUpRequirement {
                 _ => {}
             }
         }
-        if saw_error {
-            Some(req)
-        } else {
-            None
-        }
+        if saw_error { Some(req) } else { None }
     }
 }
 

@@ -3,7 +3,9 @@
 // Cloudflare scheduling, or production identity and no throughput claim.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { Realm } from "../../id-explorer/src/realms.mjs";
@@ -15,10 +17,19 @@ const actor = id => "u-" + id.toString(16).padStart(64, "0");
 
 if (isMainThread) {
   if (process.argv.length !== 2) throw new Error("usage: node benches/loomdeep-threaded-neighbors.mjs");
-  const rooms = [17, 18, 19, 20].map(openWorker);
-  const [active, ...quiet] = rooms;
+  for (const days of [63, 64, 65]) await runBoundary(days);
+} else {
+  runWorker();
+}
+
+async function runBoundary(days) {
+  const directory = mkdtempSync(join(tmpdir(), "lr2-threaded-"));
+  const activePath = join(directory, "world-17.sqlite");
+  let active = openWorker(17, activePath);
+  const quiet = [18, 19, 20].map(world => openWorker(world));
+  const rooms = [active, ...quiet];
   try {
-    const baseline = await Promise.all(rooms.map(room => room.call({ op: "seed" })));
+    const baseline = await Promise.all(rooms.map((room, i) => room.call({ op: "seed", days: i === 0 ? days : 0 })));
     const quietBaseline = baseline.slice(1);
     assert.equal(new Set(baseline.map(item => item.tag)).size, rooms.length);
     const versions = baseline[0].versions;
@@ -36,22 +47,33 @@ if (isMainThread) {
       return result;
     };
 
-    const first = await together({ op: "play", seat: owners, drop: true });
+    const first = await together({
+      op: "play", seat: owners, drop: true,
+      expectedDay: Math.min(days, 64), expectedBehind: Math.max(days - 64, 0),
+    });
     assert.equal(first.status, 200);
     assert.equal(first.writes, owners + 1);
     assert.equal(first.frame, undefined); // Suppress the committed reply body.
-    await Promise.all(rooms.map(room => room.call({ op: "restart" })));
+    const committed = await active.call({ op: "snapshot" });
+    await active.close();
+    active = rooms[0] = openWorker(17, activePath);
+    const reopened = await active.call({ op: "snapshot" });
+    assert.equal(reopened.digest, committed.digest);
+    assert.equal(reopened.writes, 0);
     const replay = await together({ op: "play", seat: owners - 1, tag: baseline[0].tag, progress: true });
     assert.equal(replay.status, 200);
     assert.equal(replay.frame.me, owners - 1);
-    assert.equal(replay.frame.day, 65);
+    assert.equal(replay.frame.day, days);
     assert.equal(replay.frame.behind, 0);
-    assert.equal(replay.writes, owners + 2);
+    const recoveryWrites = days > 64 ? 1 : 0;
+    assert.equal(replay.writes, recoveryWrites);
 
     const orders = 16;
-    for (let id = 1; id <= orders; id++) {
-      const order = { command: "go " + (id + 50) + " 100", version: versions[id - 1] };
-      const wrongSeat = await together({ op: "play", seat: id + 1, order });
+    const parallel = [];
+    for (let i = 1; i <= orders; i++) {
+      const id = i === orders ? owners : i;
+      const order = { command: "go " + (i + 50) + " 100", version: versions[id - 1] };
+      const wrongSeat = await together({ op: "play", seat: id === owners ? owners - 1 : id + 1, order });
       assert.equal(wrongSeat.status, 409);
       const accepted = await together({ op: "play", seat: id, order });
       assert.equal(accepted.status, 200);
@@ -59,33 +81,55 @@ if (isMainThread) {
       assert.equal(accepted.frame.version, order.version + accepted.frame.capacity);
       const stale = await together({ op: "play", seat: id, order });
       assert.equal(stale.status, 409);
-      assert.equal(stale.writes, owners + 2 + id);
+      assert.equal(stale.writes, recoveryWrites + i);
+      parallel.push({ seat: id, order: { command: "go " + (i + 60) + " 101", version: accepted.frame.version } });
+    }
+    // Queue both copies of every command before awaiting any reply. Replies
+    // may interleave, but each hall must consume its version exactly once.
+    const replies = await Promise.all(parallel.map(async request => {
+      const activeOrder = { op: "play", ...request };
+      return Promise.all([together(activeOrder), together(activeOrder)]);
+    }));
+    for (const [i, pair] of replies.entries()) {
+      assert.deepEqual(pair.map(item => item.status).sort(), [200, 409]);
+      const ok = pair.find(item => item.status === 200);
+      assert.equal(ok.frame.me, parallel[i].seat);
+      assert.equal(ok.frame.version, parallel[i].order.version + ok.frame.capacity);
     }
     const snapshots = await Promise.all(rooms.map(room => room.call({ op: "snapshot" })));
     for (let i = 0; i < quiet.length; i++) {
       assert.equal(snapshots[i + 1].writes, owners);
       assert.equal(snapshots[i + 1].digest, quietBaseline[i].digest);
     }
-    assert.equal(snapshots[0].writes, owners + 2 + orders);
-    assert.equal(idleReads, 150);
+    const activeWrites = first.writes - baseline[0].writes + snapshots[0].writes;
+    assert.equal(activeWrites, 1 + recoveryWrites + 2 * orders);
+    assert.equal(idleReads, 150 + quiet.length * 2 * orders);
     console.log("THREADED_REALM_ISOLATION_OK", JSON.stringify({
-      threads: rooms.length, ownersPerWorld: owners, acceptedOrders: orders,
-      quietReads: idleReads, quietWritesAfterSetup: 0, activeWritesAfterSetup: 2 + orders,
+      threads: rooms.length, ownersPerWorld: owners, acceptedOrders: 2 * orders,
+      concurrentRequests: 2 * orders, duplicateOrdersRefused: orders,
+      days, quietReads: idleReads, quietWritesAfterSetup: 0, activeWritesAfterSetup: activeWrites,
+      activeWorkerReplaced: true, lastSeatAccepted: owners,
     }));
   } finally {
-    await Promise.all(rooms.map(room => room.close()));
+    try {
+      await Promise.all(rooms.map(room => room.close()));
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   }
-} else {
-  const { world } = workerData;
+}
+
+function runWorker() {
+  const { world, database } = workerData;
   const mod = new WebAssembly.Module(readFileSync(new URL("../apps/loomdeep/realm/realm.wasm", import.meta.url)));
-  const db = new DatabaseSync(":memory:");
+  const db = new DatabaseSync(database ?? ":memory:");
   let writes = 0;
   const sql = { exec(query, ...args) {
     const rows = db.prepare(query).all(...args);
     if (query.startsWith("INSERT")) writes++;
     return { toArray: () => rows };
   }};
-  let host = new Realm(sql, mod, world);
+  const host = new Realm(sql, mod, world);
   function snapshot() {
     const row = db.prepare("SELECT data FROM realm").get();
     return { writes, digest: createHash("sha256").update(row.data).digest("hex") };
@@ -97,7 +141,7 @@ if (isMainThread) {
       switch (request.op) {
         case "seed": {
           const versions = [];
-          const start = world === 17 ? now - 65 * period : now;
+          const start = now - request.days * period;
           let tag;
           for (let id = 1; id <= owners; id++) {
             const response = host.play(actor(id), { command: "join", version: 0 }, start);
@@ -115,10 +159,6 @@ if (isMainThread) {
           result = { ...snapshot(), versions, tag };
           break;
         }
-        case "restart":
-          host = new Realm(sql, mod, world);
-          result = { writes };
-          break;
         case "snapshot":
           result = snapshot();
           break;
@@ -126,7 +166,13 @@ if (isMainThread) {
           const response = host.play(actor(request.seat), request.order ?? null, now, request.tag, request.progress);
           const body = await response.text();
           result = { status: response.status, writes, bytes: Buffer.byteLength(body) };
-          if (body && !request.drop) result.frame = JSON.parse(body);
+          if (request.drop) {
+            const frame = JSON.parse(body);
+            assert.equal(frame.day, request.expectedDay);
+            assert.equal(frame.behind, request.expectedBehind);
+          } else if (body) {
+            result.frame = JSON.parse(body);
+          }
           break;
         }
         default:
@@ -139,8 +185,8 @@ if (isMainThread) {
   });
 }
 
-function openWorker(world) {
-  const worker = new Worker(new URL(import.meta.url), { workerData: { world } });
+function openWorker(world, database) {
+  const worker = new Worker(new URL(import.meta.url), { workerData: { world, database } });
   const pending = new Map();
   let next = 0;
   let unavailable;

@@ -59,13 +59,26 @@ def iter_relabel_rules(node, path=""):
             yield from iter_relabel_rules(item, f"{path}[{i}]")
 
 
-
 DURATION_RE = re.compile(r"^(\d+)(ms|s|m|h|d|w|y)$")
-DURATION_SCALE = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0,
-                  "d": 86400.0, "w": 604800.0, "y": 31536000.0}
+DURATION_SCALE = {
+    "ms": 0.001,
+    "s": 1.0,
+    "m": 60.0,
+    "h": 3600.0,
+    "d": 86400.0,
+    "w": 604800.0,
+    "y": 31536000.0,
+}
 SIZE_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB|kB|KiB|MiB|GiB)?$", re.I)
-SIZE_SCALE = {"b": 1.0, "kb": 1000.0, "kib": 1024.0, "mb": 1000.0 ** 2,
-              "mib": 1024.0 ** 2, "gb": 1000.0 ** 3, "gib": 1024.0 ** 3}
+SIZE_SCALE = {
+    "b": 1.0,
+    "kb": 1000.0,
+    "kib": 1024.0,
+    "mb": 1000.0**2,
+    "mib": 1024.0**2,
+    "gb": 1000.0**3,
+    "gib": 1024.0**3,
+}
 DEFAULT_SCRAPE_INTERVAL = 60.0
 DEFAULT_SCRAPE_TIMEOUT = 10.0
 
