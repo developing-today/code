@@ -2714,6 +2714,9 @@ mod tests {
         })
         .await
         .expect("the chat event should be committed before revocation");
+        // Let the joined event loop enter the throttled send; the 1 frame/s
+        // policy leaves ample time for revocation to win the pending retry.
+        tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(host.world.revoke(participant).await.unwrap());
 
         let inbound = tokio::time::timeout(Duration::from_secs(2), client.recv_json())
