@@ -78,6 +78,7 @@ pub mod endpoint_routing;
 pub mod factors;
 pub mod flow;
 pub mod heap_queue;
+pub mod hpack_policy;
 pub mod identities;
 pub mod jwks_verify;
 pub mod jws_b64;
