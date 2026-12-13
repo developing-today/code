@@ -123,6 +123,56 @@ Grid := {}.{
         }
     }
 
+    ## Shortest cardinal distance around obstacles on a small board.
+    ## Limit the board and obstacle list to 256 entries each. Cells are
+    ## visited once, in the order returned by neighbors. Duplicate obstacles
+    ## have no effect; invalid coordinates are refused rather than ignored.
+    obstacle_distance : Board, Cell, Cell, Edges, List(Cell), U64 -> Try(U64, [Outside, OverCellBudget, Blocked, NoPath])
+    obstacle_distance = |area, origin, target, edges, obstacles, max_cells| {
+        budget = if max_cells < 256 { max_cells } else { 256 }
+        if !contains(area, origin) or !contains(area, target) {
+            Err(Outside)
+        } else {
+            match cell_count(area, budget) {
+                Err(Empty) => Err(Outside)
+                Err(OverCellBudget) => Err(OverCellBudget)
+                Ok(_) =>
+                    if List.len(obstacles) > 256 {
+                        Err(OverCellBudget)
+                    } else if List.any(obstacles, |obstacle| !contains(area, obstacle)) {
+                        Err(Outside)
+                    } else if List.any(obstacles, |obstacle| same_cell(obstacle, origin) or same_cell(obstacle, target)) {
+                        Err(Blocked)
+                    } else {
+                        match obstacle_layer(area, target, edges, [origin], List.append(obstacles, origin), 0) {
+                            Ok(distance) => Ok(distance)
+                            Err(NoPath) => Err(NoPath)
+                        }
+                    }
+            }
+        }
+    }
+
+    obstacle_layer : Board, Cell, Edges, List(Cell), List(Cell), U64 -> Try(U64, [NoPath])
+    obstacle_layer = |area, target, edges, frontier, excluded, distance| {
+        if List.len(frontier) == 0 {
+            Err(NoPath)
+        } else if List.any(frontier, |cell| same_cell(cell, target)) {
+            Ok(distance)
+        } else {
+            next_layer = List.fold(frontier, { next: [], seen: excluded }, |layer, cell| match neighbors(area, cell, edges) {
+                Err(Outside) => layer
+                Ok(adjacent) => List.fold(adjacent, layer, |wave, candidate|
+                    if List.any(wave.seen, |prior| same_cell(prior, candidate)) {
+                        wave
+                    } else {
+                        { next: List.append(wave.next, candidate), seen: List.append(wave.seen, candidate) }
+                    })
+            })
+            obstacle_layer(area, target, edges, next_layer.next, next_layer.seen, distance + 1)
+        }
+    }
+
     ## Move a fixed number of cardinal cells in constant time. Stop
     ## rejects overshoot without moving; Wrap reduces a stride modulo
     ## the selected axis. This does not inspect obstacles on the path.
