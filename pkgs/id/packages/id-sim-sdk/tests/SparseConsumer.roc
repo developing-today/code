@@ -1,0 +1,71 @@
+import sim.SparseSet
+
+SparseConsumer := {}.{}
+
+empty_bad = |result| match result {
+    Err(InvalidLimits) => Bool.True
+    _ => Bool.False
+}
+
+expect empty_bad(SparseSet.empty(0, 0)) and empty_bad(SparseSet.empty(4, 5)) and
+    empty_bad(SparseSet.empty(65537, 1))
+
+expect match SparseSet.empty(65536, 1) {
+    Err(_) => Bool.False
+    Ok(store) => match SparseSet.put(store, 65535, "edge") {
+        Err(_) => Bool.False
+        Ok(filled) => SparseSet.get(filled, 65535) == Ok("edge") and
+            SparseSet.get(filled, 65536) == Err(Outside) and SparseSet.get(filled, 0) == Err(Missing)
+    }
+}
+
+expect match SparseSet.empty(2, 0) {
+    Err(_) => Bool.False
+    Ok(store) => match SparseSet.put(store, 0, Bool.True) {
+        Err(Full) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match SparseSet.empty(9, 1) {
+    Err(_) => Bool.False
+    Ok(store) => match SparseSet.put(store, 8, "old") {
+        Err(_) => Bool.False
+        Ok(full) => match (SparseSet.put(full, 8, "new"), SparseSet.put(full, 0, "no")) {
+            (Ok(updated), Err(Full)) => SparseSet.len(updated) == 1 and SparseSet.dense_keys(updated) == [8] and
+                SparseSet.get(updated, 8) == Ok("new") and SparseSet.get(full, 8) == Ok("old")
+            _ => Bool.False
+        }
+    }
+}
+
+sample_sparse = || {
+    start_sparse = SparseSet.empty(9, 3) ?? crash "valid capacity"
+    first_sparse = SparseSet.put(start_sparse, 7, "a") ?? crash "valid key"
+    second_sparse = SparseSet.put(first_sparse, 2, "b") ?? crash "valid key"
+    SparseSet.put(second_sparse, 4, "c") ?? crash "valid key"
+}
+
+expect match SparseSet.remove(sample_sparse(), 7) {
+    Err(_) => Bool.False
+    Ok(changed) => changed.value == "a" and SparseSet.dense_keys(changed.store) == [4, 2] and
+        SparseSet.dense_items(changed.store) == ["c", "b"] and SparseSet.get(changed.store, 4) == Ok("c") and
+        SparseSet.get(changed.store, 2) == Ok("b") and SparseSet.get(changed.store, 7) == Err(Missing)
+}
+
+expect {
+    original_sparse = sample_sparse()
+    match SparseSet.remove(original_sparse, 4) {
+        Err(_) => Bool.False
+        Ok(changed) => match SparseSet.put(changed.store, 4, "replacement") {
+            Err(_) => Bool.False
+            Ok(reused) => changed.value == "c" and SparseSet.dense_keys(changed.store) == [7, 2] and
+                SparseSet.get(reused, 4) == Ok("replacement") and SparseSet.get(original_sparse, 4) == Ok("c")
+        }
+    }
+}
+
+expect match (SparseSet.remove(sample_sparse(), 0), SparseSet.remove(sample_sparse(), 9)) {
+    (Err(Missing), Err(Outside)) => Bool.True
+    _ => Bool.False
+}
