@@ -36,3 +36,33 @@ checked-out fixture and JavaScript host, Python, and Node.
 This proves transfer and replay of this synthetic Wasm across two Fleet jobs.
 It does not prove an air-gapped build, offline toolchain provisioning, or
 recovery of a running ID service.
+
+## Replay with sockets disabled on Linux
+
+For the network-disabled check, first stage the verified Wasm and the pinned
+tools as above. From the repository root, run the following in a fresh Linux
+Fleet job that downloads the staging artifact. Set `EXPECTED_SHA256` to the
+independently recorded digest, not a file supplied alongside the Wasm.
+
+```bash
+pinned=$(jq -er '(.nodes.root.inputs.nixpkgs) as $n | .nodes[$n].locked.rev' pkgs/id/flake.lock)
+libdir=$(nix build --no-link --print-out-paths "github:NixOS/nixpkgs/$pinned#libseccomp^lib")
+export ID_LIBSECCOMP="$libdir/lib/libseccomp.so.2"
+nix shell "github:NixOS/nixpkgs/$pinned#nodejs" "github:NixOS/nixpkgs/$pinned#python3" \
+  -c bash pkgs/id/preservation/verify-calc-network-off.sh \
+  "$FLEET_PREVIOUS_OUTPUT_DIR/verified-calc.wasm" "$EXPECTED_SHA256"
+```
+
+Require both `CALC_REPLAY_KERNEL_SOCKET_DENIAL_OK` and
+`ARCHIVED_CALC_STAGED_REPLAY_OK`. The [launcher](verify-calc-network-off.sh)
+checks the saved digest, runs the replay without root, and verifies the kernel
+rejects socket creation in the process that launches the guest host. Linux
+[passes those filters to child processes](https://kernel.org/doc/html/latest/userspace-api/seccomp_filter.html).
+This does not create a network namespace or isolate the filesystem.
+
+The [network-denied replay](https://github.com/dezren39/fleet/actions/runs/49118242186/job/151093402719)
+used the same staged artifact on source revision
+`d795f028f26d2fdfcc5578956d320f2afb308571`. It verified the independent
+digest, reopened the saved tape, and checked the next result. Downloading
+the Wasm and obtaining the tools happened before socket denial. Offline
+tool provisioning and recovery of a live service remain unverified.

@@ -28,7 +28,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::lower_semantic::SemanticDocNode;
+use crate::lower_semantic::{SemanticDocNode, is_directional_formatting};
 
 /// Element kinds added by `semantic/2` in this slice.
 pub const SEMANTIC_V2_KINDS: &[&str] =
@@ -395,11 +395,22 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
 }
 
 fn one_line_text(raw: &str) -> Option<String> {
-    let normalized = raw
-        .split(|ch: char| ch.is_whitespace() || ch.is_control())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut normalized = String::new();
+    let mut space = false;
+    for ch in raw.chars() {
+        if is_directional_formatting(ch) {
+            continue;
+        }
+        if ch.is_whitespace() || ch.is_control() {
+            space = !normalized.is_empty();
+            continue;
+        }
+        if space {
+            normalized.push(' ');
+            space = false;
+        }
+        normalized.push(ch);
+    }
     (!normalized.is_empty()).then_some(normalized)
 }
 
@@ -449,9 +460,8 @@ fn degrade_tree_item(
 ) -> SemanticDocNode {
     let label = attrs
         .get("label")
-        .map(|l| l.trim().to_owned())
-        .filter(|l| !l.is_empty())
-        .or_else(|| text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()))
+        .and_then(|label| one_line_text(label))
+        .or_else(|| text.and_then(one_line_text))
         .unwrap_or_else(|| "(item)".to_owned());
     let nested = tree_items(children, charset);
     let kids = if nested.is_empty() {
@@ -682,6 +692,33 @@ mod tests {
     }
 
     #[test]
+    fn native_tree_item_uses_a_single_readable_label_in_both_charsets() {
+        let item = el(
+            "tree-item",
+            &[("label", "  \u{2067}دليل\u{2069}\n\t  الملفات  ")],
+            Some("suppressed body"),
+            vec![el("tree-item", &[], Some(" child \t node "), vec![])],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade(&item, charset);
+            assert_eq!(text_of(&lowered), "دليل الملفاتchild node");
+            let mut observed = Vec::new();
+            kinds(&lowered, &mut observed);
+            assert_eq!(observed, ["item", "list", "item"]);
+        }
+    }
+
+    #[test]
+    fn native_tree_item_falls_back_from_a_non_rendering_label() {
+        let with_text = el("tree-item", &[("label", " \u{2067}\u{2069}\t")], Some(" Folder\nname "), vec![]);
+        let without_text = el("tree-item", &[("label", "\u{2067}\u{2069}")], Some("  \n "), vec![]);
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            assert_eq!(text_of(&degrade(&with_text, charset)), "Folder name");
+            assert_eq!(text_of(&degrade(&without_text, charset)), "(item)");
+        }
+    }
+
+    #[test]
     fn audio_cue_retains_only_its_authored_caption_in_both_charsets() {
         let cue = el(
             "audio-cue",
@@ -729,6 +766,19 @@ mod tests {
         assert_eq!(text_of(&degrade(&unlabeled, Charset::Unicode)), "All aboard.");
         let missing = el("speech-utterance", &[("speaker", "Guide")], Some("\n "), vec![]);
         assert_eq!(text_of(&degrade(&missing, Charset::Unicode)), "[Speech]");
+    }
+
+    #[test]
+    fn native_media_text_keeps_rtl_words_without_directional_formatting_controls() {
+        let cue = el("audio-cue", &[("caption", "\u{2067}جرس\u{2069} المحطة")], None, vec![]);
+        let speech = el(
+            "speech-utterance",
+            &[("speaker", "\u{2067}المرشد\u{2069}")],
+            Some("\u{2067}أهلاً\u{2069} بكم"),
+            vec![],
+        );
+        assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[جرس المحطة]");
+        assert_eq!(text_of(&degrade(&speech, Charset::Unicode)), "المرشد: أهلاً بكم");
     }
 
     #[test]
