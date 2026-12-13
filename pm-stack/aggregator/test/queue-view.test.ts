@@ -148,7 +148,8 @@ describe("buildQueueView (#1160)", () => {
 
   test("reconciles inferred orchestration refs with board rows and keeps its horizon rationale", () => {
     const ref = "developing-today/code#102";
-    const title = "Blocked work https://github.com/developing-today/code/issues/102";
+    const title =
+      "Blocked work https://github.com/developing-today/code/issues/102 needs https://github.com/developing-today/code/issues/111";
     const blocked = buildQueueView({
       board: [boardItem({ title: "Blocked board card", status: "blocked", links: [{ ref, relation: "tracks" }] })],
       pool: [],
