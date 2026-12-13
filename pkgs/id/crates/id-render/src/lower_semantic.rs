@@ -143,6 +143,13 @@ pub struct GeminiLowerOutput {
     pub input_prompts: Vec<(String, String, bool)>,
 }
 
+// UAX #9 embedding, override and isolate controls are format characters,
+// not is_control(). Strip these from authored display text without
+// removing ordinary characters in right-to-left scripts.
+pub(crate) const fn is_directional_formatting(ch: char) -> bool {
+    matches!(ch, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
 fn escape_html(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for ch in raw.chars() {
@@ -152,13 +159,7 @@ fn escape_html(raw: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
-            // UAX #9 / Trojan-Source: strip BiDi embedding, override and
-            // isolate controls (LRE/RLE/PDF/LRO/RLO, LRI/RLI/FSI/PDI).
-            // They are format characters, not `char::is_control()`, so the
-            // control arm below does not catch them; left in emitted text
-            // or attribute values they can visually reorder surrounding
-            // content and disguise spoofed labels, links and code.
-            '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => {}
+            c if is_directional_formatting(c) => {}
             c if c.is_control() && c != '\n' && c != '\t' => {}
             c => out.push(c),
         }

@@ -28,7 +28,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::lower_semantic::SemanticDocNode;
+use crate::lower_semantic::{SemanticDocNode, is_directional_formatting};
 
 /// Element kinds added by `semantic/2` in this slice.
 pub const SEMANTIC_V2_KINDS: &[&str] =
@@ -395,11 +395,22 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
 }
 
 fn one_line_text(raw: &str) -> Option<String> {
-    let normalized = raw
-        .split(|ch: char| ch.is_whitespace() || ch.is_control())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut normalized = String::new();
+    let mut space = false;
+    for ch in raw.chars() {
+        if is_directional_formatting(ch) {
+            continue;
+        }
+        if ch.is_whitespace() || ch.is_control() {
+            space = !normalized.is_empty();
+            continue;
+        }
+        if space {
+            normalized.push(' ');
+            space = false;
+        }
+        normalized.push(ch);
+    }
     (!normalized.is_empty()).then_some(normalized)
 }
 
@@ -729,6 +740,19 @@ mod tests {
         assert_eq!(text_of(&degrade(&unlabeled, Charset::Unicode)), "All aboard.");
         let missing = el("speech-utterance", &[("speaker", "Guide")], Some("\n "), vec![]);
         assert_eq!(text_of(&degrade(&missing, Charset::Unicode)), "[Speech]");
+    }
+
+    #[test]
+    fn native_media_text_keeps_rtl_words_without_directional_formatting_controls() {
+        let cue = el("audio-cue", &[("caption", "\u{2067}جرس\u{2069} المحطة")], None, vec![]);
+        let speech = el(
+            "speech-utterance",
+            &[("speaker", "\u{2067}المرشد\u{2069}")],
+            Some("\u{2067}أهلاً\u{2069} بكم"),
+            vec![],
+        );
+        assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[جرس المحطة]");
+        assert_eq!(text_of(&degrade(&speech, Charset::Unicode)), "المرشد: أهلاً بكم");
     }
 
     #[test]
