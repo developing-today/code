@@ -152,7 +152,10 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     s.undo?.();
     // Invites are single-use. A failed attempt can still be retried or dismissed.
     if (s.guest && s.undo) clearInvite();
-    idle(reason);
+    // A link opened while playing changes only the hash for this title.
+    // Offer it after leaving, without automatically joining a new game.
+    if (new URLSearchParams(location.hash.slice(1)).get("peer") !== incoming) readInvite();
+    else idle(reason);
     if (s.undo) paint();
   }
   function send(s,message) {

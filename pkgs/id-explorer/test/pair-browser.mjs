@@ -152,7 +152,17 @@ export async function checkPair(page,base) {
         await host.tap("#pair-leave");
         await guest.tap("#pair-local");
         await guest.waitForSelector("#pair-url:visible");
+        // A new link for the same game can arrive during a pending table.
+        // It should be offered only after that table has closed.
+        await host.tap("#pair-local");
+        await host.waitForSelector("#pair-url:visible");
+        await guest.goto(await host.inputValue("#pair-url"));
+        assert.equal(await guest.isVisible("#pair-join"),false);
         await guest.tap("#pair-leave");
+        await guest.waitForSelector("#pair-join:visible");
+        assert.equal(await guest.getAttribute("body","data-paired"),null);
+        await guest.tap("#pair-dismiss");
+        await host.tap("#pair-leave");
       }
       assert.deepEqual(errors,[]);
       console.log("Two-tab game OK",id);

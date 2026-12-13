@@ -5,13 +5,14 @@ import { beeTrails, freshPlot, gardenMove, gardenPreview, meetupPlot,
 import { tendPlot } from "../src/garden.mjs";
 
 test("oracle: a full rotation visits every plot and every patch has a distinct, reachable pattern", () => {
-  const seen=new Set();
+  const seen=new Set(), openings=new Set();
   for(let day=0;day<1024;day++) {
     const utc=new Date(Date.UTC(2026,11,12+day)).toISOString().slice(0,10);
     const plot=meetupPlot(utc);
     assert.ok(Number.isInteger(plot) && plot>=0 && plot<1024);
     seen.add(plot);
     const patches=beeTrails(plot,utc);
+    if(day<16) openings.add(patches[0].name);
     assert.equal(new Set(patches.map(p=>p.name)).size,16);
     const masks=new Set();
     for(const [index,p] of patches.entries()) {
@@ -27,6 +28,7 @@ test("oracle: a full rotation visits every plot and every patch has a distinct, 
     assert.equal(masks.size,16);
   }
   assert.equal(seen.size,1024);
+  assert.equal(openings.size,16);
 });
 
 test("oracle: guided strokes finish from soil, mixed and full plots with one shared harvest per target", () => {

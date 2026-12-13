@@ -369,7 +369,9 @@ export function meetupPlot(day) {
   return (dayNumber(day)*397+71)&1023;
 }
 export function beeTrails(plot,day) {
-  const rotation=(dayNumber(day)+plot*7)&15;
+  // The meetup advances by an odd stride. An even plot coefficient
+  // keeps its first pattern cycling through all sixteen shapes, too.
+  const rotation=(dayNumber(day)+plot*6)&15;
   return trails.map((_,index)=>{
     const [name,rows]=trails[(index+rotation)&15];
     const left=index%4*8, top=(index>>2)*8;
@@ -919,6 +921,10 @@ export async function mountGarden(host) {
     try {
       const data=await request(plot,moves,snapshot.day);
       pending.splice(0,moves.length);
+      // A seed-only batch may succeed on the next UTC day. Discard
+      // harvests queued behind it before adopting the new day, just
+      // as we would if the sent batch itself contained a stale harvest.
+      if(data.day!==snapshot.day) pending=pending.filter(([,kind])=>kind!==6);
       if(freshPlot(data,snapshot)) snapshot=data;
       visits+=natural(data.changed)?data.changed:0;
       backoff=1000;
