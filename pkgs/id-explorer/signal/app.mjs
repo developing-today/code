@@ -5,10 +5,11 @@ const { board, dock } = address(location.search);
 const offline = typeof OFFLINE_SITE === "string";
 const site = offline ? OFFLINE_SITE : location.origin;
 const invited = !offline && new URLSearchParams(location.search).get("relay") === "1";
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const bestKey = "id.signal-loom.best.v1";
 const readScores = () => {
   try {
-    const values = JSON.parse(localStorage.getItem(bestKey));
+    const values = JSON.parse(saveStorage().getItem(bestKey));
     return new Map(values.slice(-96).filter(([n, turns]) =>
       Number.isInteger(n) && n >= 1 && n <= lastBoard && Number.isSafeInteger(turns) && turns > 0));
   } catch { return new Map(); }
@@ -79,7 +80,7 @@ function render(changed = -1, motion = "") {
     scores.set(game.board, improved ? game.turns : best);
     if (scores.size > 96) scores.delete(scores.keys().next().value);
     let saved = true;
-    try { localStorage.setItem(bestKey, JSON.stringify([...scores])); } catch { saved = false; }
+    try { saveStorage().setItem(bestKey, JSON.stringify([...scores])); } catch { saved = false; }
     $("heading").textContent = "All relays online!";
     $("guide").textContent = game.turns + (game.turns === 1 ? " turn." : " turns.") +
       (improved ? " A new personal best." : " Try a shorter route.") +
