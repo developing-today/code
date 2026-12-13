@@ -139,6 +139,8 @@ async function exercise(page) {
     await graph.locator("summary").click();
     await graph.getByText("Load references").click();
     await graph.locator(".object-list").waitFor();
+    const [pack]=await Promise.all([page.waitForEvent("download"),graph.getByText("Download references").click()]);
+    assert.match(pack.suggestedFilename(),/^discussion-.*\.idgraph$/);
     const saved=panel.locator("details.follow-tools");
     await saved.locator("summary").first().click();
     await saved.getByText("Pull once",{exact:true}).click();
@@ -203,6 +205,57 @@ async function exercise(page) {
     console.error(errors, await panel.locator("[role=status]").allTextContents(), await panel.locator("summary").allTextContents());
     throw error;
   }
+}
+
+// Native UI contract only. Rust independently tests real signed histories,
+// Willow areas, portable packs and MATCH results. This fixture detects a
+// browser accidentally posting a message when the user intended a read.
+async function nativeView(page) {
+  const group="ab".repeat(32), cursor="01".repeat(32);
+  const html=(await readFile("../id/crates/id-web/src/routes/linked_discussions.html","utf8"))
+    .replaceAll("__GROUP_HEX__",group);
+  const base="https://native.test", calls=[];
+  await page.route(base+"/**",async route=>{
+    const req=route.request();
+    const path=new URL(req.url()).pathname;
+    if (path==="/test") return route.fulfill({contentType:"text/html",body:html});
+    if (path!=="/api/talk/discussions") return route.abort();
+    if (req.method()==="GET") return route.fulfill({json:{group,posts:[]}});
+    const data=req.postDataJSON();
+    calls.push(data);
+    if (data.format==="pack") return route.fulfill({contentType:"application/octet-stream",body:"reference pack"});
+    return route.fulfill({json:{group,selection:"selected graph",area:"test-area",
+      before:data.before?null:cursor,rows:[{post:data.before?"older":"recent"}]}});
+  });
+  page.setDefaultTimeout(8000);
+  await page.goto(base+"/test");
+  await page.locator("#linked-discussions > summary").click();
+  await page.getByText("No messages found on this node.").waitFor();
+  await page.getByText("Query or download this discussion graph").click();
+  await page.locator("#discussion-filter").fill("id:app/orchard");
+  await page.locator("#discussion-category").fill("fruit");
+  const query="MATCH (m)-[e:quotes]->(q) RETURN m.event AS post";
+  await page.locator("#discussion-match").fill(query);
+  await page.getByText("Read graph",{exact:true}).click();
+  await page.locator("#discussion-result pre").filter({hasText:"recent"}).waitFor();
+  await page.getByText("Older graph page").click();
+  await page.locator("#discussion-result pre").filter({hasText:"older"}).waitFor();
+  await page.locator("#discussion-match").fill("");
+  const [download]=await Promise.all([page.waitForEvent("download"),page.locator("#discussion-pack").click()]);
+  assert.equal(download.suggestedFilename(),"discussion.idgraph");
+  assert.equal(calls.length,3);
+  assert.equal(calls[0].query,query);
+  assert.equal(calls[1].before,cursor);
+  assert.equal(calls[1].area,"test-area");
+  assert.equal(calls[2].format,"pack");
+  for (const call of calls) {
+    assert.equal(call.group,group);
+    assert.equal(call.action,"graph");
+    assert.equal(call.target,"id:app/orchard");
+    assert.equal(call.category,"fruit");
+    assert.ok(!("text" in call));
+  }
+  console.log("Verified native graph filters, query pagination and download UI with a fixture");
 }
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
