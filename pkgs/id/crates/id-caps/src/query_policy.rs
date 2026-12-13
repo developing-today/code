@@ -36,6 +36,47 @@ pub enum QueryOrigin {
     Remote,
 }
 
+/// Server-resolved classification inputs reused by classified query-serving
+/// entry points. The catalogue maps each graph to its maximum effective
+/// sensitivity; a missing entry defaults to S2.
+///
+/// Construct this only from trusted server state. Query inputs must never
+/// choose the classification catalogue, clearance, or execution origin.
+pub struct ClassifiedQueryContext<'a> {
+    classifications: &'a HashMap<LogicalGraphId, QuerySensitivity>,
+    clearance: QuerySensitivity,
+    origin: QueryOrigin,
+}
+
+impl<'a> ClassifiedQueryContext<'a> {
+    /// Capture the trusted classification inputs for one serving context.
+    #[must_use]
+    pub const fn new(
+        classifications: &'a HashMap<LogicalGraphId, QuerySensitivity>,
+        clearance: QuerySensitivity,
+        origin: QueryOrigin,
+    ) -> Self {
+        Self {
+            classifications,
+            clearance,
+            origin,
+        }
+    }
+
+    /// Compose these inputs over an existing graph authority.
+    pub(crate) fn policy<'b>(
+        &'b self,
+        authority: &'b dyn GraphReadPolicy,
+    ) -> ClassifiedGraphPolicy<'b> {
+        ClassifiedGraphPolicy {
+            authority,
+            classifications: self.classifications,
+            clearance: self.clearance,
+            origin: self.origin,
+        }
+    }
+}
+
 /// A deny-wins decorator over graph authority and trusted classifications.
 ///
 /// Classification never grants access by itself. The server supplies the
