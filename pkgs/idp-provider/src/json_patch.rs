@@ -74,13 +74,19 @@ impl std::fmt::Display for PatchError {
                 write!(f, "operation {op_index}: no such location {pointer:?}")
             }
             PatchError::InvalidIndex { op_index, pointer } => {
-                write!(f, "operation {op_index}: invalid array index in {pointer:?}")
+                write!(
+                    f,
+                    "operation {op_index}: invalid array index in {pointer:?}"
+                )
             }
             PatchError::TestFailed { op_index, pointer } => {
                 write!(f, "operation {op_index}: test failed at {pointer:?}")
             }
             PatchError::MoveIntoOwnChild { op_index } => {
-                write!(f, "operation {op_index}: cannot move a location into its own child")
+                write!(
+                    f,
+                    "operation {op_index}: cannot move a location into its own child"
+                )
             }
         }
     }
@@ -173,7 +179,9 @@ fn values_equal(a: &Value, b: &Value) -> bool {
         }
         (Value::Object(xs), Value::Object(ys)) => {
             xs.len() == ys.len()
-                && xs.iter().all(|(k, x)| ys.get(k).is_some_and(|y| values_equal(x, y)))
+                && xs
+                    .iter()
+                    .all(|(k, x)| ys.get(k).is_some_and(|y| values_equal(x, y)))
         }
         _ => a == b,
     }
@@ -306,10 +314,12 @@ fn mutate_at(
 /// left untouched (atomicity, RFC 6902 §5) — there is no partial
 /// application for a caller to observe.
 pub fn apply_json_patch(target: &Value, patch: &Value) -> Result<Value, PatchError> {
-    let ops = patch.as_array().ok_or_else(|| PatchError::InvalidOperation {
-        op_index: 0,
-        reason: "patch document is not an array".to_string(),
-    })?;
+    let ops = patch
+        .as_array()
+        .ok_or_else(|| PatchError::InvalidOperation {
+            op_index: 0,
+            reason: "patch document is not an array".to_string(),
+        })?;
     let mut doc = target.clone();
     for (op_index, op_doc) in ops.iter().enumerate() {
         let invalid = |reason: &str| PatchError::InvalidOperation {
@@ -352,12 +362,13 @@ pub fn apply_json_patch(target: &Value, patch: &Value) -> Result<Value, PatchErr
                     .and_then(Value::as_str)
                     .ok_or_else(|| invalid("operation is missing its `from` member"))?;
                 let from_tokens = pointer_tokens(op_index, from)?;
-                let value = get_at(&doc, &from_tokens)
-                    .cloned()
-                    .ok_or_else(|| PatchError::NotFound {
-                        op_index,
-                        pointer: from.to_string(),
-                    })?;
+                let value =
+                    get_at(&doc, &from_tokens)
+                        .cloned()
+                        .ok_or_else(|| PatchError::NotFound {
+                            op_index,
+                            pointer: from.to_string(),
+                        })?;
                 if op == "move" {
                     if tokens.len() > from_tokens.len()
                         && tokens[..from_tokens.len()] == from_tokens[..]
