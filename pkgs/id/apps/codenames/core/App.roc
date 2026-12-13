@@ -430,6 +430,17 @@ expect {
     m = init(12)
     !Str.contains(records(m), "\"key\"") and !Str.contains(records(m), "\"words\"")
 }
+# Oracle: Codenames clues cannot repeat a board word, regardless of case.
+expect {
+    m = init(12)
+    board_word = List.get(m.words, 0) ?? ""
+    lower_word = match Str.from_utf8(List.map(Str.to_utf8(board_word), |b| if b >= 65 and b <= 90 { b + 32 } else { b })) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+    master = { ..m, viewer: "red-spymaster" }
+    apply(master, "clue", [lower_word, "1"]).last_msg == "ERROR: clue_word_on_board"
+}
 mask32 : U64
 mask32 = 4294967295
 
