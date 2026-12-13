@@ -421,7 +421,7 @@ describe("launch-path request logging (#6992)", () => {
     try {
       const log = new LaunchLog();
       log.leg("enqueue");
-      log.fail(new QueueError('queue broker /enqueue failed (HTTP 404): {"error":"not found"}', 404));
+      log.fail(new QueueError('queue broker /enqueue failed (HTTP 404): {"error":"not found"}', 404, false, 404));
       log.done("POST", "/v1/sessions", 502);
       const line = String(spy.mock.calls[0]?.[0] ?? "");
       expect(line).toContain("status=502");
