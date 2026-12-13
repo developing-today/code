@@ -37,6 +37,16 @@ describe("epic intake conformance", () => {
     ]);
   });
 
+  test("rejects a blank Owner: line followed by a heading", () => {
+    const blankOwner: EpicIssue = {
+      ...templated,
+      body: `Owner:\n\n## Definition of done\n\nShip it`,
+    };
+    expect(epicConformanceFindings(blankOwner, { projectId: "PVT_project_4" })).toEqual([
+      "missing named Owner: line",
+    ]);
+  });
+
   test("does not classify an ordinary feature as an epic from incidental body text", () => {
     expect(isEpicCandidate({ title: "feat(pm-stack): epic templates", labels: ["kind/feature"] })).toBe(false);
   });
