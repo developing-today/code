@@ -1,34 +1,111 @@
+import Rescue
 import lib.Ui
 import lib.Line
 import lib.RocJson
 import shared.Portions
 
 App := {}.{
-    State : Model
+    State : Play
 
     program : {
-        init : U64 -> Model,
-        update : Model, U64, Str -> Model,
-        view : Model -> Str,
-        layout : Model, U64, U64 -> Str,
-        records : Model -> Str,
-        wants : Model -> Str,
-        snapshot : Model -> Str,
-        restore : Str -> Model,
+        init : U64 -> Play,
+        update : Play, U64, Str -> Play,
+        view : Play -> Str,
+        layout : Play, U64, U64 -> Str,
+        records : Play -> Str,
+        wants : Play -> Str,
+        snapshot : Play -> Str,
+        restore : Str -> Play,
     }
-    program = { init, update, view, layout, records, wants, snapshot, restore }
+    program = {
+        init: begin, update: command, view: |m| screen(m, 80, 24),
+        layout: screen, records: details, wants: |_m| "{}",
+        snapshot: checkpoint, restore: reopen,
+    }
 
     stdio_program : {
-        init : U64 -> Model,
-        update : Model, Str -> Model,
-        view : Model -> Str,
+        init : U64 -> Play,
+        update : Play, Str -> Play,
+        view : Play -> Str,
     }
     stdio_program = {
-        init: init,
-        update: |m, line| update(m, 1, line),
-        view: stdio_view,
+        init: begin,
+        update: |m, line| command(m, 1, line),
+        view: |m| match m {
+            Free(v) => stdio_view(v)
+            Mission(v) => Line.format_lines(Rescue.lines(v))
+        },
     }
 }
+
+Play : [Free(Model), Mission(Rescue.State)]
+
+begin : U64 -> Play
+begin = |seed| Free(init(seed))
+
+command : Play, U64, Str -> Play
+command = |m, pid, text| {
+    if text == "rescue" { Mission(Rescue.new(0)) }
+    else if Str.starts_with(text, "rescue ") and Str.count_utf8_bytes(text) == 8 {
+        seed = number(Str.split_on(text, " "), 1)
+        if seed < 6 { Mission(Rescue.new(seed)) } else { m }
+    } else if text == "ocean" { begin(0) }
+    else {
+        match m {
+            Free(v) => Free(update(v, pid, text))
+            Mission(v) => Mission(Rescue.step(v, text))
+        }
+    }
+}
+
+details : Play -> Str
+details = |m| match m {
+    Free(v) => records(v)
+    Mission(v) => Rescue.records(v)
+}
+
+checkpoint : Play -> Str
+checkpoint = |m| match m {
+    Free(v) => snapshot(v)
+    Mission(v) => Rescue.snapshot(v)
+}
+
+reopen : Str -> Play
+reopen = |s| if Str.starts_with(s, "LR1 ") { Mission(Rescue.restore(s)) } else { Free(restore(s)) }
+
+screen : Play, U64, U64 -> Str
+screen = |m, w, h| match m {
+    Free(v) => layout(v, w, h)
+    Mission(v) => {
+        name = "Last Rescue"
+        body = List.map(Rescue.lines(v), |line| Ui.text(line))
+        root = Ui.document([Ui.page(name, body)])
+        Ui.render_json(Ui.doc(name, root, [
+            Ui.action("north", "w", "North"),
+            Ui.action("west", "a", "West"),
+            Ui.action("south", "s", "South"),
+            Ui.action("east", "d", "East"),
+            Ui.action("wait", ".", "Wait"),
+            Ui.action("leap-n", "W", "Jump north"),
+            Ui.action("leap-w", "A", "Jump west"),
+            Ui.action("leap-s", "S", "Jump south"),
+            Ui.action("leap-e", "D", "Jump east"),
+            Ui.action("fuel", "tank", "Upgrade fuel"),
+            Ui.action("repair", "armor", "Upgrade hull"),
+            Ui.action("boost", "jets", "Upgrade jets"),
+            Ui.action("restart", "rescue", "Restart rescue"),
+            Ui.action("free", "ocean", "Free sail"),
+        ]))
+    }
+}
+
+expect {
+    run = command(command(command(begin(0), 1, "rescue 0"), 1, "a"), 1, "A")
+    checkpoint(run) == "LR1 0 a A" and details(reopen(checkpoint(run))) == details(run)
+    and Str.contains(screen(run, 80, 24), "Last Rescue")
+    and checkpoint(command(run, 1, "ocean")) == snapshot(init(0))
+}
+
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -46,6 +123,7 @@ layout = |model, _w, _h| {
         Ui.action("south", "s", "South"),
         Ui.action("east", "d", "East"),
         Ui.action("reset", "reset", "New voyage"),
+        Ui.action("rescue", "rescue", "Last Rescue"),
     ]))
 }
 
@@ -195,7 +273,7 @@ lines = |m| {
         "Score ${m.score.to_str()}   Lights ${m.visits.to_str()}   Bonus in ${(8 - m.visits % 8).to_str()}",
         "Recent ports   ${port_text(m.last)}   ${port_text(m.second)}   ${port_text(m.third)}",
         notice(m),
-        "Move w a s d   Jump sail X Y   Start over reset",
+        "Move w a s d   Jump sail X Y   Reset reset   Last Rescue rescue",
     ]
 }
 

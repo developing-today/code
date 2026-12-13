@@ -35,8 +35,8 @@
   {
     "id": "aurora-reach",
     "title": "Aurora Reach",
-    "version": "0.1.0",
-    "description": "Sail a continuous ocean, chart lighthouse routes and chain perfect crossings with other crews.",
+    "version": "0.2.0",
+    "description": "Dodge krakens, save stranded animals and upgrade your lifeboat in Last Rescue. Race a ghost crew or explore the shared ocean.",
     "service": false,
     "permissions": [],
     "platforms": [
