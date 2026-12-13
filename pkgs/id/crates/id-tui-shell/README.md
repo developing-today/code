@@ -103,3 +103,20 @@ check grows the same builder/fold oracles the native shell's
 statement check carries (#10928). The conformance run is
 wired into the check — the `test-tui-shell` flake check runs
 this crate's test suite.
+
+## Using a small terminal
+
+Below 56 columns or 12 rows, the focused panel fills the space above
+the prompt. Tab and Shift-Tab cycle through Chat, Rooms and Document.
+The prompt keeps the end of the draft visible. Esc quits the session.
+
+- In Chat, Enter sends your draft. Switching panels preserves the draft.
+- In Rooms, use Up and Down to scroll through the current records.
+  Enter or Right requests the next page when available. Ctrl-R reloads
+  the first page from any panel.
+- In Document, arrows and typing go directly to the world program.
+
+The interactive display keeps the latest 385–512 events once full.
+Older events remain on the host subject to its retention policy.
+A replay gap starts a fresh join and clears the previous form, room
+list and participant names before showing the replacement snapshot.
