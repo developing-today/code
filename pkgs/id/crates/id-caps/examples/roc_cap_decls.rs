@@ -68,4 +68,11 @@ mod tests {
         assert!(emit(http, "unknown", false).is_err());
         assert!(emit(&" ".repeat(LIMIT + 1), "unscoped_impure", false).is_err());
     }
+
+    #[test]
+    fn pure_profile_emits_no_capability_declarations() {
+        // Oracle: the existing platform-pure contract exposes neither RocCap nor wants.
+        let empty = "schema_version = 1\nrequired = { op = 'all_of', items = [] }";
+        assert_eq!(emit(empty, "pure", true).unwrap(), "");
+    }
 }
