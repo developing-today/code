@@ -156,3 +156,68 @@ test("oracle: a complete million-cell world uses 16 shard reads and has bounded 
   assert.equal(cache.size, 17);
   assert.equal((await (await get("?plot=1023")).json()).cells, "5".repeat(1024));
 });
+
+test("oracle: unchanged reads omit both bodies, changes invalidate tags and UTC resets the harvest mask", async t => {
+  const midnight = Date.parse("2026-12-13T00:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: midnight - 1000 });
+  const cache = new Map();
+  const { get, post, requests } = setup(t, {
+    match: req => cache.get(req.url)?.clone(),
+    put(req, res) {
+      assert.equal(req.headers.has("if-none-match"), false);
+      assert.equal(res.status, 200);
+      cache.set(req.url, res);
+    },
+  });
+  const plot = "?plot=35", paths = [plot, ""];
+  const tags = new Map();
+  async function read(path) {
+    const previous = tags.get(path);
+    const res = await get(path, previous ? { "if-none-match": previous } : {});
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const tag = res.headers.get("etag");
+    assert.ok(tag && tag !== previous);
+    tags.set(path, tag);
+    return res.json();
+  }
+  for (const path of paths) await read(path);
+  const empty = tags.get(plot);
+  assert.equal((await get("?plot=36", { "if-none-match": empty })).status, 200);
+  assert.equal((await get("?plot=9999", { "if-none-match": "*" })).status, 400);
+  for (const path of paths) {
+    const tag = tags.get(path);
+    cache.clear();
+    requests.length = 0;
+    for (const condition of [tag, '"unrelated", ' + tag.replace(/^W\//, ""), "*"]) {
+      const res = await get(path, { "if-none-match": condition });
+      assert.equal(res.status, 304);
+      assert.equal(res.headers.get("etag"), tag);
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      assert.equal(res.body, null);
+    }
+    assert.equal((await get(path)).status, 200);
+    assert.equal(requests.length, path === plot ? 1 : 16);
+  }
+  await post({ plot: 35, day: today(), moves: [[7, 3], [7, 5], [7, 6]] });
+  cache.clear(); // Simulate expiry of both edge entries.
+  const before = await read(plot);
+  assert.equal(before.harvested[7], "1");
+  assert.equal((await read("")).nectar, 1);
+  t.mock.timers.setTime(midnight);
+  const after = await read(plot);
+  assert.equal(after.revision, before.revision);
+  assert.equal(after.harvested[7], "0");
+  assert.equal((await read("")).nectar, 1);
+});
+
+test("oracle: equal world totals with different plot activity require different map validators", async t => {
+  const first = setup(t), second = setup(t);
+  await first.post({ plot: 0, moves: [[0, 1]] });
+  await second.post({ plot: 1, moves: [[0, 1]] });
+  const tag = (await first.get()).headers.get("etag");
+  const res = await second.get("", { "if-none-match": tag });
+  assert.equal(res.status, 200);
+  assert.notEqual(res.headers.get("etag"), tag);
+  assert.deepEqual((await res.json()).plots[1], [1, 0, 0]);
+});

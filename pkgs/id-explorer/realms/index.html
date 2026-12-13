@@ -6,6 +6,8 @@
     <meta name="referrer" content="same-origin">
     <title>Loomdeep Realms · ID Launchpad</title>
     <link rel="stylesheet" href="./style.css">
+    <link rel="stylesheet" href="./party.css">
+    <link rel="stylesheet" href="./journeys.css">
     <script type="module" src="./app.mjs"></script>
   </head>
   <body data-state="loading">
@@ -21,9 +23,66 @@
       <nav class="row" aria-label="World controls">
         <select id="world" aria-label="Choose realm"></select>
         <button id="share">Copy link</button>
+        <a id="privateWorld" href="./?party=1">Play with friends</a>
+        <a id="publicRealm" href="./" hidden>← Public realms</a>
         <button id="refresh" title="Refresh realm" aria-label="Refresh realm">↻</button>
         <span id="clock" class="push">Opening realm…</span>
       </nav>
+      <section id="partyPanel" class="card" hidden>
+        <div class="partyRow">
+          <svg class="partyMark" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m16 6 10 17H6z"/><path d="M16 6v11m0 0L6 23m10-6 10 6"/>
+            <g fill="#102433"><circle cx="16" cy="6" r="4"/><circle cx="6" cy="24" r="4"/>
+              <circle cx="26" cy="24" r="4"/></g><circle cx="16" cy="17" r="2" fill="#ffce7f"/>
+          </svg>
+          <h2 id="partyTitle">Private expedition</h2>
+          <strong id="partyRole"></strong>
+          <button id="leaveParty" hidden>Leave</button>
+        </div>
+        <div id="partySetup" hidden>
+          <p>Bring up to three friends. Halls 1–4 belong to your party. Other crews travel, work and trade on their own. You control time and save on this device.</p>
+          <div class="partyRow">
+            <label for="partySize">World size</label>
+            <select id="partySize">
+              <option value="4">4 · Just friends</option><option value="16">16 · Outpost</option>
+              <option value="64" selected>64 · Colony</option><option value="256">256 · Frontier</option>
+              <option value="512">512 · Deep world</option>
+            </select>
+            <button id="startParty" class="primary">New expedition</button>
+            <button id="resumeParty" hidden>Resume saved world</button>
+          </div>
+        </div>
+        <div id="partyJoin" hidden>
+          <p>The host saves and runs this world. Everyone in the expedition can see your orders. Only join people you trust.</p>
+          <button id="enterParty" class="primary">Join expedition</button>
+        </div>
+        <div id="partyHost" hidden>
+          <div class="partyRow">
+            <button id="nextDay" class="primary">Next day</button>
+            <button id="nextSeason">+12 days</button>
+            <button id="autoRun" aria-pressed="false">Run · 5s</button>
+            <span id="partyPeers">0/3 connected</span>
+          </div>
+          <div class="partyRow companions">
+            <select id="guestSeat" aria-label="Friend’s hall">
+              <option value="2">Hall #2</option><option value="3">Hall #3</option><option value="4">Hall #4</option>
+            </select>
+            <select id="channel" aria-label="Connection">
+              <option value="iroh">Iroh · Internet</option><option value="local">Local tab</option>
+            </select>
+            <button id="inviteFriend">Invite friend</button><button id="disconnectSeat">Cancel invite</button>
+          </div>
+          <div id="inviteBox" hidden>
+            <div class="partyRow">
+              <input id="inviteURL" aria-label="Private seat link" readonly>
+              <button id="copyInvite">Copy invite</button>
+            </div>
+            <p>One link per hall. Unused links expire in five minutes. Keep this tab open and invite again to reconnect.</p>
+          </div>
+        </div>
+        <div id="partyRoster" role="group" aria-label="Inspect party halls" hidden></div>
+        <div class="partyRow"><span id="partyStatus" role="status"></span><span id="saveStatus"></span></div>
+      </section>
       <noscript>Enable JavaScript to open the realm map.</noscript>
       <p id="notice" role="status"></p>
       <section class="ledger" aria-label="Realm status" hidden>
@@ -49,6 +108,7 @@
           <span>Banner<small id="broadcast"></small></span>
         </button>
       </div>
+      <section id="journeys" hidden></section>
       <div class="layout" hidden>
         <section id="welcome" class="card" hidden>
           <small>Shared world</small>
@@ -281,7 +341,13 @@
         <h2 id="manual-title">Field guide</h2>
         <button class="push">Close</button>
       </form>
-      <h3>Your first year</h3>
+      <h3>Private expeditions</h3>
+      <p>Choose Play with friends for a separate map with up to four players. The host can take one turn, skip 12 days or run one day every five seconds. Automatic play pauses when the host leaves the tab. A friend can reconnect with a fresh invitation to the same hall.</p>
+      <p>Select a party card to follow a friend, plot a visit, send aid or try their program. The green cards show who has received the map and is online.</p>
+      <p>Use Iroh over the internet or Local tab for another tab in this browser profile. Iroh uses a relay. Friends receive the map and replay accepted orders. Only the host’s device saves this expedition. Private play never changes a public hall.</p>
+      <h3>Landmarks</h3>
+      <p>Three numbered landmarks move every 96 days. Preview a route, choose Set course and raise the required signal in Banner once you arrive. Find friends in Directory and coordinate a supply exchange or guild council. A goal stays lit while its crews and signals remain.</p>
+      <h3>Public realms</h3>
       <p>Each of the 64 worlds has room for 512 halls. Each world keeps its own crew and clock. Share your world link so friends can join you.</p>
       <p>Pick a realm, sign in with your Launchpad ID and claim your hall. Your crew starts in Build. Reach depth 3 to recruit a third worker. Tap a play style to change jobs or pick a spot near a spring and choose Set course for extra food.</p>
       <p>Every five minutes each worker executes one instruction. Seasons last 12 days. Each worker eats one food on even days and loses the hall 2 HP per missed meal. Quakes cost 2 HP each season, or 5 at winter’s end. Stock caps at 48 each and health at 20.</p>

@@ -133,7 +133,11 @@ export async function gardenShard(request, storage, accounts, module) {
   if (q.has("summary")) {
     return json(storage.sql.exec("SELECT plot,planted,bloomed,nectar FROM garden_plots").toArray());
   }
-  if (request.method === "GET") return json(readOrApply(storage, Number(q.get("plot"))));
+  if (request.method === "GET") {
+    const row = readOrApply(storage, Number(q.get("plot")));
+    // The writer advances revision on every change except the daily reset.
+    return json(row, 200, { etag: `W/"plot-v1-${row.plot}-${row.day}-${row.revision}"` });
+  }
   const batch = await request.json();
   if (!admit(storage, request.headers.get("x-garden-rate"))) {
     return error("Let the garden rest for a moment.", 429,
@@ -146,7 +150,7 @@ export async function gardenShard(request, storage, accounts, module) {
 
 const shard = n => "garden-v1-" + (n % SHARDS);
 
-async function mapSummary(send) {
+async function mapSummary(send, day) {
   const plots = Array.from({ length: PLOTS }, () => [0, 0, 0]);
   const rows = await Promise.all(Array.from({ length: SHARDS }, async (_, n) =>
     (await send(shard(n), "?summary=1")).json()));
@@ -159,7 +163,13 @@ async function mapSummary(send) {
       nectar += row.nectar;
     }
   }
-  return json({ plots, planted, bloomed, nectar });
+  // Concurrent fan-outs can see different plots advance yet report the
+  // same totals. Hash the ordered rows once on a map cache miss.
+  const body = JSON.stringify({ plots, planted, bloomed, nectar });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(body));
+  const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, "0")).join("");
+  return new Response(body, { headers: { ...headers, "content-type": "application/json",
+    etag: `W/"map-v1-${day}-${hash}"` } });
 }
 
 // Canonical public cache keys deliberately exclude profiles and cookies.
@@ -170,13 +180,14 @@ async function readGarden(request, url, send, cache) {
   if (q.size !== (map ? 0 : 1) || (!map && (!/^(0|[1-9]\d{0,3})$/.test(raw) ||
       !validIndex(Number(raw), PLOTS)))) return error("Choose a plot from 0 to 1023.");
   const suffix = map ? "" : "?plot=" + raw;
-  const canonical = new Request(url.origin + endpoint + suffix + (map ? "?" : "&") + "day=" + today());
+  const day = today();
+  const canonical = new Request(url.origin + endpoint + suffix + (map ? "?" : "&") + "day=" + day);
   let result;
   if (cache) {
     try { result = await cache.match(canonical); } catch {}
   }
   if (!result) {
-    result = map ? await mapSummary(send) : await send(shard(Number(raw)), suffix);
+    result = map ? await mapSummary(send, day) : await send(shard(Number(raw)), suffix);
     if (cache && result.ok) {
       try {
         const copy = new Response(result.clone().body, result);
@@ -184,6 +195,14 @@ async function readGarden(request, url, send, cache) {
         await cache.put(canonical, copy);
       } catch {}
     }
+  }
+  // Compare only after the shared cache contains a full response. GET uses
+  // weak comparison, including when an intermediary changes compression.
+  const etag = result.headers.get("etag"), condition = request.headers.get("if-none-match");
+  if (result.ok && etag && condition && (condition === "*" ||
+      condition.split(",").some(tag => tag.trim().replace(/^W\//, "") === etag.replace(/^W\//, "")))) {
+    result.body?.cancel().catch(() => {});
+    return new Response(null, { status: 304, headers: { ...headers, etag } });
   }
   const out = new Response(result.body, result);
   out.headers.set("cache-control", "no-store");
