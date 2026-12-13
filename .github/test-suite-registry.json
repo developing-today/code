@@ -576,9 +576,18 @@
         "pkgs/id/packages/id-currency-quote/package.roc",
         "pkgs/id/packages/id-currency-quote/tests/Consumer.roc",
         "pkgs/id/packages/id-currency-quote/tests/package.roc",
-        "pkgs/id/packages/id-journal/**"
+        "pkgs/id/packages/id-journal/**",
+        "pkgs/id/packages/id-foundation/**",
+        "pkgs/id/packages/id-interaction/**",
+        "pkgs/id/packages/id-runtime/**",
+        "pkgs/id/packages/id-scene/**",
+        "pkgs/id/packages/id-sync/**",
+        "pkgs/id/packages/id-app-kit/**",
+        "pkgs/id/scripts/roc-kit.py",
+        "pkgs/id/scripts/test_roc_kit.py",
+        "pkgs/id/examples/roc-kit-starter/**"
       ],
-      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc",
+      "invocation": "bash scripts/roc-test.sh (roc-test flake check), including packages/id-currency-quote/tests/package.roc and packages/id-journal/tests/package.roc, portable kit consumers, generated app and utility cores",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",
         "job_step": "full-flake-check / Run full nix flake check (roc-test)",
