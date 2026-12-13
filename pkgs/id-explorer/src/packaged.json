@@ -35,8 +35,8 @@
   {
     "id": "aurora-reach",
     "title": "Aurora Reach",
-    "version": "0.2.0",
-    "description": "Dodge krakens, save stranded animals and upgrade your lifeboat in Last Rescue. Race a ghost crew or explore the shared ocean.",
+    "version": "0.3.0",
+    "description": "Steer a speedboat, dodge krakens and tow castaways against the clock in Wake Rush. Try turn-based Last Rescue or join the shared ocean.",
     "service": false,
     "permissions": [],
     "platforms": [
@@ -2334,6 +2334,23 @@
       "roc-ssh"
     ],
     "surface": "semantic"
+  },
+  {
+    "id": "sprite-studio",
+    "title": "Sprite Studio",
+    "version": "0.1.0",
+    "description": "Draw pixel sprites, edit timed frames and share a compact patch against named artwork.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen"
   },
   {
     "id": "ssh-viewer",

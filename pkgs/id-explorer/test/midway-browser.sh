@@ -23,7 +23,7 @@ cp player/club/{gallery,view,tap,boards,casino,cards,dice,arcade,console,playhou
 cp player/club/{garden,pair}.css "$dest/player/club/"
 cp player/notebook-library.mjs "$dest/player/"
 cp "$web/web/"{renderer.mjs,runtime.mjs,midway.mjs,styles.css} "$dest/player/"
-cp player/{saves,checkpoints,hold,boards,board-bot,checklist,cloud,vault,notebook,activity,backup}.mjs "$dest/player/"
+cp player/{saves,checkpoints,progress,hold,boards,board-bot,checklist,cloud,vault,notebook,activity}.mjs "$dest/player/"
 cp player/{boards,checklist,vault}.css "$dest/player/"
 node --input-type=module - "$dest" <<'JS'
 import { midway } from "../id/examples/roc-web-wasm/web/midway.mjs";

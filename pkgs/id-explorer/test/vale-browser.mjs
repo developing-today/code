@@ -1,6 +1,8 @@
 // Usage after staging: node --experimental-transform-types test/vale-browser.mjs [--iroh]
 // PARTY_BROWSER selects chromium (default), firefox or webkit.
 // VALE_DEEP=1 plays through an encounter and a two-seat bazaar sale on either channel.
+// VALE_STORY=1 also exercises a separate character on map 16, then cooperative
+// building and private chat in the map 17 expedition. These flags can be combined.
 // Oracles: walking changes tiles without changing inventories. The guide's
 // starting route pays for a quest, a companion and the bridge to crystal.
 // Gifts conserve timber across seats. Reloading preserves each separate save.
@@ -14,6 +16,7 @@ import { relayHosts } from "../player/club/iroh-relays.mjs";
 
 const internet = process.argv[2] === "--iroh";
 const deep = process.env.VALE_DEEP === "1";
+const story = process.env.VALE_STORY === "1";
 if (process.argv.length !== (internet ? 3 : 2))
   throw new Error("Usage: node --experimental-transform-types test/vale-browser.mjs [--iroh]");
 const name = process.env.PARTY_BROWSER ?? "chromium";
@@ -119,6 +122,138 @@ async function travel(page) {
   assert.equal(await page.getAttribute("#valeGame", "data-rev"), "0");
 }
 
+const mill = '#valeObject [data-plot="plot1"][data-level="1"][data-type="mill"][data-trim="jade"]';
+async function steer(page) {
+  phase = "drag steering and release";
+  const map = page.locator("#valeMap");
+  await map.scrollIntoViewIfNeeded();
+  const rect = await map.boundingBox();
+  assert.ok(rect && rect.width >= 160);
+  const xy = () => map.evaluate(el => [Number(el.dataset.x),Number(el.dataset.y)]);
+  const [x,y] = await xy();
+  const cx = rect.x + rect.width/2, cy = rect.y + rect.height/2;
+  await page.mouse.move(cx,cy);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(cx+60,cy,{steps:4});
+    await page.waitForFunction(x => Number(document.querySelector("#valeMap").dataset.x)>x,x);
+  } finally { await page.mouse.up(); }
+  // One tile may already be in flight. After that, releasing the stick
+  // must neither keep walking nor dispatch an extra tap-to-walk route.
+  const [released] = await xy();
+  await page.waitForTimeout(350);
+  const [resting, row] = await xy();
+  assert.ok(resting>=released && resting<=released+1 && row===y);
+  await page.waitForTimeout(400);
+  assert.deepEqual(await xy(),[resting,row]);
+  assert.ok(await page.isHidden("#valeObject"));
+  phase = "run toggle";
+  assert.equal(await page.getAttribute("#vRun","aria-pressed"),"false");
+  for (const state of ["true","false"]) {
+    await press(page,"#vRun");
+    assert.equal(await page.getAttribute("#vRun","aria-pressed"),state);
+  }
+  assert.equal(await page.getAttribute("#valeGame","data-rev"),"0");
+}
+
+async function storyRoute(page) {
+  phase = "fresh character";
+  await page.goto(origin + "/try/realms/?world=16&vale=1");
+  await rev(page,0);
+  await steer(page);
+  phase = "coat preview and save";
+  await tab(page,"style");
+  const portrait = () => page.locator("#vPortrait").evaluate(el => el.toDataURL());
+  const plain = await portrait();
+  await press(page,'[data-look="coat"][data-pick="1"]');
+  await page.locator('#vPortrait[data-look-code="216"]').waitFor();
+  const changed = await portrait();
+  assert.ok(plain!==changed,"choosing a coat should redraw the character");
+  assert.equal(await page.getAttribute("#valeGame","data-rev"),"0");
+  await press(page,'#vApplyLook[data-cmd="dress 216"]');
+  let changes = 1;
+  await rev(page,changes);
+  assert.equal(await page.getAttribute("#valeGame","data-look"),"216");
+  await fits(page);
+  for (const [id,cmd] of [
+    ["mira","reply mira 1"], ["wood2","gather wood2"], ["herb2","gather herb2"],
+    ["mira","reply mira 3"], ["mira","errand mira"], ["mira","bring mira herb"],
+    ["stone1","gather stone1"], ["plot1","plan plot1 mill"], ["plot1","supply plot1 wood"],
+    ["plot1","supply plot1 stone"], ["plot1","trim plot1 jade"],
+  ]) {
+    phase = "personal story " + cmd;
+    await visit(page,id,cmd);
+    await rev(page,++changes);
+    await fits(page);
+  }
+  await page.locator(mill).waitFor();
+  phase = "cold character reload";
+  await page.reload();
+  await rev(page,changes);
+  assert.equal(await page.getAttribute("#valeGame","data-look"),"216");
+  await tab(page,"style");
+  await page.locator('[data-look="coat"][data-pick="1"][aria-pressed="true"]').waitFor();
+  await page.locator('#vPortrait[data-look-code="216"]').waitFor();
+  assert.ok(await portrait()===changed,"restored portrait should match the saved preview");
+  assert.ok(await page.isDisabled("#vApplyLook"));
+  phase = "restored friendship";
+  await tab(page,"atlas");
+  await press(page,'#valeAtlas [data-visit="mira"]');
+  await page.locator('#valeObject [aria-label="4 of 5 hearts"]').waitFor();
+  assert.match(await page.innerText("#valeObject"),/mint each dawn/);
+  assert.equal(await page.locator('#valeObject [data-cmd="bring mira herb"]').count(),0);
+  phase = "restored mill";
+  await tab(page,"atlas");
+  await press(page,'#valeAtlas [data-visit="plot1"]');
+  await page.locator(mill).waitFor();
+  assert.ok(await page.isDisabled('#valeObject [data-cmd="trim plot1 jade"]'));
+  await fits(page);
+  phase = "daily mill exchange";
+  const logs = await wood(page);
+  await press(page,'#valeObject [data-cmd="tend plot1"]');
+  await rev(page,++changes);
+  assert.equal(await wood(page),logs+2);
+  assert.ok(await page.isDisabled('#valeObject [data-cmd="tend plot1"]'));
+  return changes;
+}
+
+const lines = ['<em data-check="vale">A mill for two</em>', "The river runs clear 🌱"];
+async function partyStory(host,guest,both,savedRevision) {
+  const timber = await wood(host), gift = await wood(guest);
+  for (const [page,id,cmd] of [
+    [host,"wood2","gather wood2"], [host,"stone1","gather stone1"],
+    [host,"plot1","plan plot1 mill"], [guest,"plot1","supply plot1 wood"],
+    [host,"plot1","supply plot1 stone"], [host,"plot1","trim plot1 jade"],
+  ]) {
+    phase = "cooperative " + cmd;
+    await visit(page,id,cmd);
+    await both(++savedRevision);
+  }
+  // Both explorers see the new mill even though only its owner chose the trim.
+  for (const page of [host,guest]) await page.locator(mill).waitFor();
+  assert.equal(await guest.locator('#valeObject [data-cmd^="trim plot1 "]').count(),0);
+  assert.equal(await wood(host),timber+1);
+  assert.equal(await wood(guest),gift-1);
+  phase = "private town chat";
+  const pair = [host,guest];
+  for (const page of pair) await tab(page,"people");
+  for (const [i,line] of lines.entries()) {
+    await pair[i].fill("#vChatInput",line);
+    await press(pair[i],"#vChatSend");
+    for (const page of pair) {
+      await page.locator("#vChatLog").filter({hasText:line}).waitFor();
+      assert.equal(await page.locator('#vChatLog [data-check="vale"]').count(),0);
+    }
+  }
+  phase = "live presence and independent chat";
+  for (const page of pair) {
+    await page.locator('#valeGame[data-live="1"], #valeMap[data-live="1"]').first().waitFor();
+    assert.equal(await page.getAttribute("#valeGame","data-rev"),String(savedRevision));
+    await fits(page);
+  }
+  return savedRevision;
+}
+
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 try {
   await new Promise((resolve,reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
@@ -128,6 +263,7 @@ try {
   const hosts = await profile();
   const host = await hosts.newPage();
   const base = origin + "/try/realms/?world=17";
+  const storyRev = story ? await storyRoute(host) : 0;
   phase = "solo map and movement";
   await host.goto(base + "&vale=1");
   await rev(host,0);
@@ -292,6 +428,7 @@ try {
     await fits(host);
     await fits(guest);
   }
+  if (story) savedRevision = await partyStory(host,guest,both,savedRevision);
   const hostWood = await wood(host);
   const hostCrowns = deep ? await crowns(host) : null;
   phase = "cold town reload";
@@ -307,9 +444,14 @@ try {
   await host.goto(base + "&vale=1");
   await rev(host,soloRev);
   assert.equal(await wood(host),savedWood);
+  if (story) {
+    await tab(host,"people");
+    for (const line of lines) assert.ok(!(await host.textContent("#valeGame")).includes(line));
+    assert.equal(await host.locator("#vChatInput").count(),0);
+  }
   assert.deepEqual(errors,[]);
   console.log("VALE verified", {browser:name, channel, width:360, seats:2, modules,
-    soloRev, transferred:1, savedRevision, deep, cloudCalls:0});
+    soloRev, transferred:1, savedRevision, deep, storyRev, cloudCalls:0});
 } catch (error) {
   // Do not print Playwright call logs, raw invite URLs or peer identifiers.
   const tabs = [];

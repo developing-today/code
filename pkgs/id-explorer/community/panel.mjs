@@ -136,7 +136,7 @@ function mount(room,embed) {
     document.getElementById("status").before(host,local);
     local.append(element("summary","On this device"),
       element("p","This workspace stays in this browser profile. Nothing typed here is posted to the public room."));
-    for (const id of ["status","surface","controls","restart"]) {
+    for (const id of ["autosave","status","surface","controls","restart"]) {
       const node=document.getElementById(id);
       if (node) local.append(node);
     }

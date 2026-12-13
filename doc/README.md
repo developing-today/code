@@ -18,6 +18,7 @@ This page says where each kind of document lives in this repository and how it c
 - [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
 
 ## Recent implementation records
+- [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
 - [Graph-native namespace delegation leases (#21508)](2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease/2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease.md) — signed `id.ns.delegation/v1` record, caller-clock renewal and component-prefix authorization contract; consumer-chain admission remains separate; lane oc-code-07.
 - [ID graph namespace binding leases, first slice (#21508)](2026-12-12T07-44-49Z_feature_id_namespace_binding_lease/2026-12-12T07-44-49Z_feature_id_namespace_binding_lease.md) — initial scope and verification plan for signed `id.ns.binding/v1` records; resolver wiring and other namespace record kinds remain open; lane oc-code-07.

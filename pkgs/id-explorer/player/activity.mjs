@@ -215,5 +215,21 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       get.onclick=()=>downloadActivity(id,damaged);
     }
   }
-  return {save,flush,replace,reset};
+  async function forget() {
+    if (!active() || stopped) return false;
+    try {
+      pending=null;
+      dirty=false;
+      if (writing) await writing;
+      if (!slot.current()) throw conflict();
+      slot.remove();
+      delete el.dataset.recovered;
+      status("Device save cleared");
+      return true;
+    } catch (error) {
+      status(error.message,true);
+      return false;
+    }
+  }
+  return {save,flush,replace,reset,forget};
 }

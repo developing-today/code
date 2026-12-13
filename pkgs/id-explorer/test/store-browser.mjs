@@ -265,7 +265,7 @@ async function exercise(browser, width) {
     for (const id of games) {
       const entry = catalog.find(x=>x.id===id);
       assert.ok(entry.title && entry.description.length >= 20,id+" store copy");
-      const routes = {"aurora-reach":"/try/reach/", "sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
+      const routes = {"sprite-studio":"/try/sprites/", "aurora-reach":"/try/reach/", "sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
       assert.equal(entry.launch,routes[id] ?? "/try/player/?app="+id);
       if (id==="aurora-reach") {
         assert.equal(entry.topology,"global");
@@ -322,7 +322,7 @@ async function exercise(browser, width) {
       ["focus-blocks","#focus-blocks .primary"],
       ["reading-pace","#reading-pace .primary"],
       ["print-fit","#print-fit .primary"],
-      ["aurora-reach","#rescueBoard"],
+      ["aurora-reach","#surfBoard"],
     ]) {
       await page.locator("#directory[open]").waitFor();
       await command("ping",'#directory-list button[data-id="'+id+'"]');
@@ -331,8 +331,8 @@ async function exercise(browser, width) {
       if (id==="aurora-reach") {
         // The dedicated shell must finish loading its guest inside the
         // store's iframe without joining either multiplayer transport.
-        await frame.locator('#rescue[data-status="playing"]').waitFor();
-        assert.equal(await frame.locator("#legName").innerText(),"Sunbreak Bay");
+        await frame.locator('#surf[data-mode="ready"]').waitFor();
+        assert.equal(await frame.locator("#surfName").innerText(),"Sunbreak Bay");
       }
       await command("leave","#stop");
     }

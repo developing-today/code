@@ -21,7 +21,7 @@ not a static site — Pages cannot host it.
 
 ## Mobile demo controls
 
-Select **All apps** to filter by category or find a demo by name or activity. Chat and Forum
+Select **All apps** to filter by category or find an app by name or activity. Chat and Forums
 open the public room first. The local demo below is a separate scratch
 session. A local form submission only calls the bundled WebAssembly guest.
 It never signs in, posts to the room or changes a private workspace.
@@ -200,27 +200,52 @@ opens the local workspace. Local entries are never posted automatically.
 
 ### Where your work goes
 
-- The player reopens your latest device session by app ID. The same data
-  is visible to anyone using the browser profile, even after sign-out.
+- The player reopens your latest device session by app and Launchpad ID.
+  Guests use this browser profile’s shared guest session.
   **Library → On this device** finds local work by storage key. Clearing site
   data or leaving a private browsing session can remove it.
 - An ordinary edit saves immediately. Timed games checkpoint periodically
   and on page hide. Real-time games reopen paused. Timers check overdue
   alarms on return. A live peer game stays separate from the solo save.
   Named deals and explicit destinations have separate automatic slots.
-- **Backups & recovery** downloads or reopens an unencrypted session.
+- **Session files & recovery** downloads or reopens an unencrypted session.
   Finish any drafts first. A version mismatch or invalid snapshot protects
   the old copy. Download the original before starting over. If another tab
   changed the save, download your open work before reloading.
-- To move between devices, sign in to the same Launchpad ID and choose
-  **Check account**, then **Back up** on the first device. Use **Check account**
-  and **Restore backup** on the second. Each app has one private copy per ID
-  up to 768 KiB. Explicit destinations and offline editions skip account
-  backup. This is server-side access control, without end-to-end encryption.
-- **Start over** removes automatic recovery for this app and its local editor
-  drafts after confirmation. Separate checkpoints, public posts, private
-  account backups and Midway slots stay intact. **Remove backup** deletes
-  only the account copy. **Forget save** deletes only the manual checkpoint.
+- **Start over** removes automatic recovery, device history and local editor
+  drafts for this app after confirmation. Separate checkpoints, public posts,
+  private account backups and Midway slots stay intact.
+
+### Returning to an app or game
+
+Your last session opens automatically. Open **History & backup** and choose
+**Open checkpoint** to return to your last committed changes. **Earlier
+session** can recover the previous session. **Clear on device** removes
+automatic recovery and history without touching manual slots or separate
+drafts. Fixed deals and explicit destinations have device recovery only.
+Timed games resume paused. Save drafts in the app first. The player records
+committed changes, including applied notebook cells, local seats and deals.
+Host alarms, live peer sessions, public discussions and empty snapshots are
+outside this save. A snapshot including its metadata must fit in 512 KiB.
+
+On public Launchpad, sign in before opening the app. Select **Back up this
+app to Cloudflare** once per app version, ID and browser. The current
+autosave and future changes then back up automatically. On another device,
+sign in, open the same version and choose **Check backups**. Select a time
+to restore it. If another device changed the head, choose its version or
+**Keep this device’s copy**. A tab that lost a local write race must reload.
+Turning off backup stops uploads. **Delete backups** removes the three
+retained versions and turns backup off. Opening a manual save also turns
+off automatic upload so another browser user’s data stays on the device.
+
+Device sessions use browser storage with IndexedDB for large bodies. History uses IndexedDB. Guest, signed-in and unverified sessions have
+separate keys. Local data is accessible to anyone with browser storage
+access. Private backups use a per-account Durable Object and the native
+graph pack format. Reads verify the app, owner and version, follow the
+checkpoint link, verify the snapshot bytes and require an exact restore
+in a separate Roc instance. No private objects enter the public graph.
+Snapshots can contain earlier edits or deleted items. Keep a downloaded
+copy of important work before clearing browser data or changing versions.
 
 ### Working with lists and linked notes
 
@@ -228,6 +253,10 @@ In [Checklist](https://id-launchpad.developing-today.workers.dev/try/player/?app
 enter a task and tap **Add task**. A blank ID generates a unique one. Tap
 the checkbox to update progress. **Edit** exposes the title, ordering
 and delete controls. Search works inside the selected completion filter.
+Open **Paste a list or export Markdown** to review a plain list or Markdown
+checkboxes. The preview skips duplicate titles and keeps existing tasks
+unchanged. Imports commit together after validation. Export the filtered
+list to share task titles and completion marks without IDs or author names.
 
 In [Vault](https://id-launchpad.developing-today.workers.dev/try/player/?app=vault),
 save a note containing `[[Trip]]` and tap **Trip** to start a linked note.
@@ -269,11 +298,17 @@ Some games offer shared controls, others use separate seats. See
 [the invitation protocol](player/club/peers.md) for the relay limits.
 
 [Bloom Commons](https://id-launchpad.developing-today.workers.dev/try/player/?app=garden)
-is a shared online garden. Choose a plot with space, plant flowers, water
+is a shared online garden of 16,777,216 tiles. **Travel** takes you to the
+same plot number in one of 16 regions. Each has a separate map, meetup
+and daily gates. Existing links open Mill Meadow. **World** shows the
+1,024 plots in your current region. A checkmark shows regions visited
+in this tab. Wait for pending moves to finish before travelling.
+
+Choose a plot with space, plant flowers, water
 the buds and collect nectar. Flowers stay where you plant them. Each one
 can be harvested once a day by the whole community.
 
-Choose **Daily meetup** to join the same public plot as other visitors or
+Choose **Daily meetup** to join other visitors in your region or
 **Start here** to follow a Bee Trail on your current plot. Each plot has
 16 patterns. Plant on the gold marks, water the buds and gather nectar.
 **Guide me** selects a tool and moves the cursor. Tap the tile or press
@@ -282,10 +317,22 @@ Mint check marks show everyone's saved harvests. Each UTC midnight
 refreshes the patterns and nectar. **Free play** restores unrestricted
 gardening on the plot.
 
+**Nectar run** gives the plot two daily crossings. Gather a continuous path
+between the pink gates using side-adjacent flowers. Any route counts.
+Gold marks the route with the fewest moves left, including work by other
+gardeners. Gathered flowers cost zero moves. A bloom takes one, a bud two
+and bare soil three. Start from opposite ends with a friend using **Copy
+link** and the direction button. Press R to switch ends or G for guidance.
+
 The [two-player browser check](test/garden-trails-browser.mjs) runs against
 an isolated garden in Chromium, Firefox and WebKit. The [worker check](test/garden-worker.mjs)
 counts omitted JSON bytes on unchanged plot and map reads, excluding
-headers and compression. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
+headers and compression. It also submits two sets of 2,048 simulated
+clients with retries, distributed over all 1,024 plots and then concentrated
+on one flower. Run `node test/garden-planner-browser.mjs` for shared
+crossings, and `node test/progress-browser.mjs` after staging for recovery,
+private history and Checklist imports in Chromium, Firefox and WebKit.
+See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
 for the design and [browser checks](test/worlds-release.mjs) for the
 read-only release test.
 
@@ -791,7 +838,9 @@ build under the ID programme — it is not built into this deployment.
 
 ## Aurora Reach
 
-Open [Aurora Reach](https://id-launchpad.developing-today.workers.dev/try/reach/) or choose the game in Launchpad. Last Rescue opens on a lifeboat in Sunbreak Bay. Tap a castaway’s portrait to plot a course. Return two to the lighthouse to clear the bay, or try for all three and a moon pearl. A jump can carry you over a reef or through a strike. Take an upgrade into the next bay. The three-bay campaign saves locally. The logbook can race a completed run by replaying the other sailor’s commands.
+Open [Aurora Reach](https://id-launchpad.developing-today.workers.dev/try/reach/) or choose the game in Launchpad. Wake Rush opens in Sunbreak Bay. Drag the stick or steer with WASD or the arrows. Tow three castaways back to the lighthouse before the clock expires. Combine several rescues for extra points. Press Dash or Space to break through a kraken's charge. Clear three bays to earn a faster lap. The run pauses in the background and resumes from a local checkpoint.
+
+Choose **Turn-based rescue** for Last Rescue. Tap a castaway’s portrait to plot a course. Return two to the lighthouse to clear the bay, or try for all three and a moon pearl. A jump can carry you over a reef or through a strike. Take an upgrade into the next bay. The three-bay campaign saves locally. The logbook can race a completed run by replaying the other sailor’s commands.
 
 Choose **Free sail** for the shared ocean. Existing meeting links open this mode directly. Sail east four steps from the training harbor for 125 points. Tap the water or mini chart to set a course. Hold a direction or use WASD for manual steering. The coordinates wrap in both directions. The next lighthouse and distance come from the same Roc guest on all hosts.
 
@@ -813,5 +862,5 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 
 - `node --experimental-transform-types --test test/reach-*.test.mjs` checks the protocol, charts, rendering, reconnects, persistence, real-time bounds and a 4096-node simulated Iroh network.
 - `node test/reach-load.mjs --players 4096 --shared` drives 128 sectors, checks six exact four-sector snapshots per player, then sends staggered movement for 30 seconds and waits for every view to agree. Use `--watchers` instead for the one-socket-per-sector comparison. Both exercises also cover crowd limits and seat recovery.
-- After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Follow with `node reach-portable.mjs` and `node test/rescue-browser.mjs` to play the offline campaign on phone and desktop. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
+- After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Run `node test/surf-pilot.mjs` for the live steering oracle. Follow with `node reach-portable.mjs`, `node test/surf-browser.mjs` and `node test/rescue-browser.mjs` to play both campaigns on phone and desktop in `ID-Wake-Rush.html`. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
 - After `bash build-starter.sh`, run `node --experimental-transform-types test/reach-browser.mjs` for mobile and desktop against the Worker. Add `--relay` to also test crew invitations. Run `node --experimental-transform-types test/reach-relay.mjs --relay` for a three-peer chain and a new member after host loss. The opt-in relay tests contact the configured public Iroh relays.

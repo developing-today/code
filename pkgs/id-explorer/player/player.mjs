@@ -25,8 +25,8 @@ import { installHold } from "./hold.mjs";
 import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
-import { installBackup } from "./backup.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
+import { installProgress, progressOwner } from "./progress.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -43,6 +43,7 @@ const id = edition ? (midway.has(selected) || classics.has(selected) ? selected 
 function appLink(appId) {
   const url = new URL(location.href);
   url.searchParams.set("app", appId);
+  if (appId!==id) url.searchParams.delete("sprite");
   if (url.hash.startsWith("#peer=")) url.hash="";
   if (appId!==id && midway.has(id)) url.searchParams.delete("seed");
   return url.href;
@@ -53,7 +54,7 @@ const classic = classics.get(id);
 const playable = game || classic;
 const motion = playable ? createMotion(id) : null;
 const drawClassic = classic ? atlas(id,input) : null;
-let pair, profile, notebook, notebookSource;
+let pair, profile, notebook, notebookSource, progress, checklistFactory;
 let browsing = false;
 function sendKeys(keys) {
   if (!keys || pair?.input([...keys])) return;
@@ -70,6 +71,18 @@ const pad = game || commandPad(id);
 const knownId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
 let app, catalog, meta, scorebook, cpuTimer, table;
 let player = 1;
+let pilotChoice = 0, skinPicker;
+function clearSharedPilot() {
+  const url=new URL(location.href);
+  if (!url.searchParams.has("sprite")) return;
+  url.searchParams.delete("sprite");
+  try { history.replaceState(history.state,"",url); } catch {}
+}
+function cyclePilot() {
+  pilotChoice++;
+  skinPicker?.forget();
+  clearSharedPilot();
+}
 let paused = false;
 let awaitingStart = false;
 const seatLimit = id==="territory" ? 8 : 4;
@@ -176,6 +189,93 @@ function controls(kind) {
     return b;
   }));
   if (id==="obsidian" || notebook) $("line").hidden=true;
+  if (id==="pacifism") {
+    for (const [key, title] of [["c","Pilot"],["v","Palette"]]) {
+      const b=document.createElement("button");
+      b.textContent=title;
+      b.onclick=()=>update(()=>{if(key==="c")cyclePilot();app.update(player,key);});
+      $("keys").append(b);
+    }
+    const file=document.createElement("input");
+    file.type="file";
+    file.accept=".json";
+    file.hidden=true;
+    const load=document.createElement("button");
+    load.textContent="Load pilot diff";
+    load.onclick=()=>file.click();
+    file.onchange=async()=>{
+      const selected=file.files[0];
+      file.value="";
+      if (!selected) return;
+      const generation=++pilotChoice;
+      try {
+        if (selected.size>24576) throw Error();
+        const raw=await selected.text();
+        if (generation!==pilotChoice || !file.isConnected || restoring) return;
+        const patch=JSON.parse(raw);
+        if (patch.v!=="IDSP1" || Object.hasOwn(patch,"cap")) throw Error();
+        update(()=>app.update(player,raw));
+        if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
+        skinPicker?.forget();
+        clearSharedPilot();
+        $("hint").textContent="Custom pilot loaded. Choose Pilot to return to built-in artwork.";
+      } catch {
+        if (generation!==pilotChoice || !file.isConnected) return;
+        $("hint").textContent="Choose a Sprite Studio hero diff with eight frames and stock inks, up to 24 KiB.";
+      }
+    };
+    $("keys").append(load,file);
+    if (document.body.hasAttribute("data-launchpad")) {
+      const studio=document.createElement("a");
+      studio.href="/try/sprites/";
+      studio.textContent="Draw a pilot";
+      const choose=document.createElement("button");
+      choose.textContent="Customize pilot";
+      choose.className="primary";
+      $("keys").prepend(choose);
+      $("keys").append(studio);
+      const revision=new URL(location.href).searchParams.get("sprite");
+      skinPicker?.destroy();
+      skinPicker=null;
+      const first=!pilotChoice;
+      const generation=++pilotChoice;
+      let pausedBefore=false;
+      const notify=text=>{ $("hint").textContent=text; };
+      const apply=(raw,choice)=>{
+        if (restoring || !choose.isConnected || document.body.dataset.state!=="ready") return false;
+        update(()=>app.update(player,raw));
+        const accepted=JSON.parse(app.snapshot()).skin_patch===raw;
+        if (accepted && choice) clearSharedPilot();
+        return accepted;
+      };
+      choose.disabled=true;
+      (async()=>{
+        const url=new URL("/try/sprites/pilot.mjs",location.href);
+        const {referenceSprite,mountPicker,pilotPatch,sharedPilot}=await import(url.href);
+        if (!choose.isConnected) return;
+        skinPicker=mountPicker(choose,{
+          base:"hero/pilot",key:"pacifism/pilot",label:"pilot",prepare:pilotPatch,
+          apply,reference:referenceSprite,notify,
+          onOpen(){ pilotChoice++;cancelHold();pausedBefore=paused;paused=true;syncClocks(); },
+          onClose(){ paused=pausedBefore;syncClocks(); },
+        });
+        choose.disabled=false;
+        if (!first || generation!==pilotChoice || restoring) return;
+        if (!revision) {
+          if (!JSON.parse(app.snapshot()).skin_patch) await skinPicker.restore();
+          return;
+        }
+        try {
+          const raw=await sharedPilot(revision);
+          if (generation!==pilotChoice || !choose.isConnected) return;
+          if (!apply(raw)) throw Error();
+          notify("Playing with a shared pilot. Customize to choose your own.");
+        } catch {
+          if (pilotChoice===generation) notify("Shared pilot unavailable or incompatible. Choose an eight-frame 24 × 24 hero.");
+        }
+      })().catch(()=>{choose.hidden=true;notify("Pilot gallery unavailable. You can still load a pilot diff.");});
+    }
+  }
   const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
@@ -211,13 +311,14 @@ function fail(error) {
   $("status").textContent = "Unable to run this app. " + error.message;
   $("controls").hidden = $("pause").hidden = $("step").hidden = true;
 }
-function update(fn,timed=false) {
+function update(fn,timer=false) {
   if (restoring || document.body.dataset.state !== "ready") return;
-  try { fn(); paint(); activity?.save(timed); } catch (error) { fail(error); }
+  try { fn(); paint(); activity?.save(timer); if (!pair?.live) progress?.changed(timer); } catch (error) { fail(error); }
 }
 function input(text) {
   if (typeof text !== "string" || pair?.input(text) || table?.busy()) return;
   update(()=>{
+    if (id==="pacifism" && text.toLowerCase()==="c") cyclePilot();
     join();
     if (game) {
       const key = id==="glass-orchard" && /^(?:[1-9]|1[0-2])[xz](?:[0-9]|1[0-9]|2[0-4])$/.test(text)
@@ -448,7 +549,7 @@ function paint(preserve = false) {
     if (!notebook.pending()) $("records").textContent=app.recordsRaw();
     return "semantic";
   }
-  if ((id==="checklist" && renderChecklist(surface,app,input,preserve,scope)) ||
+  if ((id==="checklist" && renderChecklist(surface,app,input,preserve,scope,checklistHost())) ||
       (id==="obsidian" && renderVault(surface,app,input,preserve,scope))) {
     surface.dataset.kind="semantic";
     $("records").textContent=app.recordsRaw();
@@ -661,6 +762,7 @@ function gameShelf(instantiate) {
           }
         }
         activity?.save();
+        progress?.manual();
         status.textContent = "Loaded "+name+"."+(paused ? " Resume when ready." : "");
       }
     } catch {
@@ -767,6 +869,7 @@ function localProgress(instantiate) {
           $("seat").value = String(player);
           activity?.save();
           notebook?.saved();
+          progress?.manual();
           notice.textContent = paused ? "Progress restored. Tap Resume to continue." : "Progress restored.";
         } catch (error) {
           table?.restoreMode(previous.opponent);
@@ -808,7 +911,7 @@ function localProgress(instantiate) {
 const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack",
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
-let activity, lastCalculation="", scope="local";
+let activity, recoveryOwner, lastCalculation="", scope="local";
 function capture() {
   const state=calculators.has(id) ? JSON.stringify([lastCalculation]) : app.snapshot();
   if (!state || state==="{}" || state==="null") throw new Error("No state available");
@@ -823,13 +926,16 @@ async function enableRecovery(instantiate,challenge) {
   if (id==="launchpad") return;
   const params=new URL(location.href).searchParams;
   const directed=hasOverride(params);
+  if (!directed && !edition && document.body.hasAttribute("data-launchpad")) {
+    recoveryOwner=await progressOwner();
+    scope=recoveryOwner===null ? "local" : recoveryOwner || "unverified";
+  }
   if (directed) {
     const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(params.toString()));
     scope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
   }
   if (challenge) scope+=".deal-"+challenge;
   const active=()=>!pair?.live;
-  const available=()=>active() && !notebook?.busy() && !restoring && document.body.dataset.state==="ready";
   const forgetDrafts=()=>id==="obsidian" ? forgetVaultDrafts(scope) :
     id==="checklist" ? forgetTaskDrafts(scope) : true;
   async function install(data,stillCurrent,initial) {
@@ -872,6 +978,7 @@ async function enableRecovery(instantiate,challenge) {
       if (!initial) {
         controls(paint());
         $("command").value="";
+        progress?.manual();
       }
       if (value.seed && $("deal-url").value) {
         const link=new URL($("deal-url").value);
@@ -893,10 +1000,86 @@ async function enableRecovery(instantiate,challenge) {
       if (id==="checklist") confirmTaskSave(source);
     },
   });
-  if (!directed && !edition) {
-    $("account-copy").hidden=false;
-    installBackup({id,available,capture:()=>capture().data,replace:activity.replace});
-  }
+}
+
+// Only the guest model and numeric seat metadata can cross this boundary.
+// The saved deal link comes from the player, never the current page URL.
+function progressHost(instantiate) {
+  const allowed = !edition && !hasOverride(new URL(location.href).searchParams);
+  if (!allowed || calculators.has(id) || scope.includes(".deal-")) return;
+  return installProgress(meta,{
+    ownerAtOpen:recoveryOwner,clearSession:()=>activity?.forget() ?? true,
+    hosted:allowed && document.body.hasAttribute("data-launchpad"),
+    capture() {
+      if (pair?.live) throw Error();
+      return {
+        state:app.snapshot(), player, seats:[...seated], opponent:table?.mode(),
+        seed:game && !$("deal").hidden ? new URL($("deal-url").value).searchParams.get("seed") : undefined,
+        order:scorebook?.seats(),
+      };
+    },
+    async replace(value,unchanged) {
+      if (restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
+      const revision = notebook?.revision();
+      cancelHold();
+      restoring = true;
+      syncClocks();
+      try {
+        const candidate = await stageCopy(value.state,instantiate);
+        if (!unchanged() || pair?.live || notebook?.busy() || notebook?.revision() !== revision) throw Error();
+        const previous = {app,player,paused,awaitingStart,seats:[...seated],
+          opponent:table?.mode(),order:scorebook?.seats()};
+        function adopt(next) {
+          motion?.reset();
+          table?.restoreMode(next.opponent);
+          scorebook?.restoreSeats(next.order);
+          ({app,player,paused,awaitingStart} = next);
+          seated.clear();
+          for (const seat of next.seats) seated.add(seat);
+          if (game) paint();
+          else controls(paint());
+          $("seat").value = String(player);
+        }
+        try {
+          adopt({...value,app:candidate,paused:parseTickIntervals(candidate.wants()).length>0,awaitingStart:false});
+        } catch (error) {
+          adopt(previous);
+          throw error;
+        }
+        if (game && $("deal-url").value) {
+          $("deal").hidden = !value.seed;
+          if (value.seed) {
+            const link = new URL($("deal-url").value);
+            link.searchParams.set("seed",value.seed);
+            $("deal-url").value = link.href;
+            $("deal-copy").textContent = "Copy link";
+          }
+        }
+        $("command").value = "";
+        $("status").textContent = paused ? "Restored. Tap Resume to play." : "Restored from autosave.";
+        notebook?.saved();
+        activity?.save();
+      } finally {
+        restoring = false;
+        syncClocks();
+      }
+    },
+  });
+}
+
+function checklistHost() {
+  const original = app;
+  return {
+    instantiate:checklistFactory,meta,player,
+    commit(candidate) {
+      if (restoring || original !== app) throw Error("The list changed. Review the import again.");
+      app = candidate;
+      try { paint(); }
+      catch (error) { app = original; paint(); throw error; }
+      activity?.save();
+      progress?.changed();
+    },
+  };
 }
 
 async function start() {
@@ -944,14 +1127,18 @@ async function start() {
   }
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
+  if (id==="checklist") checklistFactory = instantiate;
   if (id==="notebook") {
     notebook = notebookEditor(surface,{
       changed:()=>activity?.save(),
+      onOpen:()=>progress?.manual(),
       current:()=>app, instantiate,
       showDraft() { $("records").textContent=JSON.stringify({status:"Draft · Run all for results."}); },
       replace(candidate) {
         $("records").textContent=candidate.recordsRaw();
         app=candidate;
+        activity?.save();
+        progress?.changed();
       },
     });
   }
@@ -981,6 +1168,7 @@ async function start() {
         catch (error) { app = previous; paint(true); throw error; }
         $("command").value = "";
         activity?.save();
+        progress?.manual();
       },
     });
   }
@@ -993,9 +1181,10 @@ async function start() {
   }
   $("restart").textContent = playable ? "Restart" : "Start over";
   $("restart").disabled = false;
-  $("restart").onclick = ()=>{
+  $("restart").onclick = async ()=>{
     if (pair?.restart() || notebook?.busy()) return;
     if (!activity || activity.reset()) {
+      await progress?.forget();
       notebook?.discard();
       location.reload();
     }
@@ -1041,8 +1230,9 @@ async function start() {
           $("deal-copy").textContent="Select link";
         }
       };
-      $("redeal").onclick=()=>{
+      $("redeal").onclick=async()=>{
         if (!challenge && activity && !activity.reset()) return;
+        if (!challenge) await progress?.forget();
         const fresh=new URL(location.href);
         fresh.searchParams.delete("seed");
         location.assign(fresh.href);
@@ -1074,6 +1264,7 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
+  progress=progressHost(instantiate);
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
@@ -1087,6 +1278,8 @@ async function start() {
         activity?.flush();
         $("recovery").hidden=true;
         $("activity").hidden=true;
+        $("autosave").hidden=true;
+        progress?.flush();
         table?.cancel();
         cancelHold();motion.reset();
         const previous={app,player,paused,awaitingStart};
@@ -1099,6 +1292,7 @@ async function start() {
           ({app,player,paused,awaitingStart}=previous);
           $("recovery").hidden=false;
           $("activity").hidden=false;
+          $("autosave").hidden=!progress;
           for (const panel of panels) panel.hidden=false;
         };
       }});

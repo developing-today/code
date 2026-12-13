@@ -2,6 +2,7 @@
 //! cargo run -p id-core --example gtfs_stop_board -- [--html] DIR IANA_TZ YYYY-MM-DD STOP_ID
 //! Or pass [--html] --favorite FILE DIR YYYY-MM-DD to reopen a saved stop.
 //! Search a local stops.txt directory: --find-stop TEXT DIR (JSON to stdout).
+//! Save a favorite: --output NEW_FILE --create-favorite DIR IANA_TZ STOP_ID.
 //! Insert --output FILE after --html (if present) to write a new board without replacing a file.
 //! The JSON file is {"format":"id.gtfs-stop-favorite.v1","stop_id":"S1","agency_timezone":"America/Chicago"}.
 
@@ -179,6 +180,21 @@ fn read_stop_directory(directory: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+fn favorite_for_stop(directory: &[u8], zone: Tz, stop_id: &str) -> Result<String, Box<dyn Error>> {
+    let encoded = json!({
+        "format": FAVORITE_FORMAT,
+        "stop_id": stop_id,
+        "agency_timezone": zone.to_string(),
+    }).to_string();
+    // Use the same validation as a later reader, before creating anything.
+    parse_favorite(encoded.as_bytes())?;
+    let stops = parse_gtfs_stops(directory, LIMITS)?;
+    if !stops.iter().any(|stop| stop.id == stop_id) {
+        return Err(invalid("stop id not found; run --find-stop and choose an exact ID").into());
+    }
+    Ok(encoded)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let html = args.peek().is_some_and(|arg| arg.as_os_str() == "--html");
@@ -202,6 +218,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         let query = query.into_string().map_err(|_| invalid("stop search text must be UTF-8"))?;
         let matches = stop_search(&read_stop_directory(Path::new(&directory))?, &query)?;
         emit_board(&matches.to_string(), None)?;
+        return Ok(());
+    }
+    if args.peek().is_some_and(|arg| arg.as_os_str() == "--create-favorite") {
+        const FAVORITE_USAGE: &str = "usage: gtfs_stop_board --output NEW_FILE --create-favorite DIR IANA_TZ STOP_ID";
+        args.next();
+        let [directory, zone, stop]: [std::ffi::OsString; 3] = args.take(4).collect::<Vec<_>>()
+            .try_into().map_err(|_| invalid(FAVORITE_USAGE))?;
+        let destination = output.as_deref().filter(|_| !html).ok_or_else(|| invalid(FAVORITE_USAGE))?;
+        let zone = argument(zone)?.parse().map_err(|_| invalid("expected an IANA agency timezone"))?;
+        let stop = argument(stop)?;
+        let file = favorite_for_stop(&read_stop_directory(Path::new(&directory))?, zone, &stop)?;
+        emit_board(&file, Some(destination))?;
         return Ok(());
     }
     let (directory, zone, day, stop) = if args.peek().is_some_and(|arg| arg.as_os_str() == "--favorite") {
@@ -309,6 +337,20 @@ mod tests {
         }
         assert!(stop_search(rows.as_bytes(), "one").is_err());
         assert!(stop_search(&vec![b'x'; LIMITS.max_total_bytes + 1], "one").is_err());
+    }
+
+    #[test]
+    fn created_favorite_contains_only_the_validated_exact_stop_and_zone() {
+        let directory = b"stop_id,stop_name\nS1,Depot\ns2,Depot\n";
+        let zone: Tz = "America/Chicago".parse().unwrap();
+        let encoded = favorite_for_stop(directory, zone, "S1").unwrap();
+        assert_eq!(parse_favorite(encoded.as_bytes()).unwrap(), (zone, "S1".to_owned()));
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&encoded).unwrap(), json!({
+            "format": FAVORITE_FORMAT, "stop_id": "S1", "agency_timezone": "America/Chicago",
+        }));
+        assert!(favorite_for_stop(directory, zone, "s1").is_err());
+        assert!(favorite_for_stop(directory, zone, "Depot").is_err());
+        assert!(favorite_for_stop(b"stop_id,stop_name\nS1,One\nS1,Two\n", zone, "S1").is_err());
     }
 
     #[test]

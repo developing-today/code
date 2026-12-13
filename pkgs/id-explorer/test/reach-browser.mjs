@@ -134,6 +134,13 @@ async function exercise() {
   probe.on("websocket",()=>sockets++);
   probe.on("pageerror",e=>errors.push(e.message));
   await probe.goto(home.split("#")[0]);
+  await probe.waitForSelector("#surf[data-mode=ready]");
+  await probe.tap("#surfStart");
+  await probe.waitForFunction(()=>Number(document.querySelector("#surf").dataset.frame)>25);
+  await probe.tap("#surfPause");
+  assert.ok(await probe.locator("#surfDialog").isVisible());
+  await probe.keyboard.press("Escape");
+  await probe.tap('a[href="#rescue"]');
   await probe.waitForSelector("#rescue[data-status=playing]");
   await probe.tap('[data-find="fox"]');
   await read(probe,"rScore",150);

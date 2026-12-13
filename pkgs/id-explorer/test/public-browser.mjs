@@ -182,39 +182,57 @@ async function exercise(page, mf) {
     await signedIn(true);
     assert.equal((await catalog()).actor.id, actor.id);
 
-    // A backup is an explicit, private account copy. Clear the device
-    // state and reopen the app before downloading, then check persistence.
-    const accountApp = origin+"/try/player/?app=sheets";
-    const openSheet = async ()=>{
-      await page.goto(accountApp);
-      await page.waitForSelector('body[data-state="ready"]');
-      await page.click("#recovery > summary");
+    // The same signed-in browser opts in after a local edit. Observe the
+    // actual Worker responses so IndexedDB alone cannot satisfy this test.
+    await page.goto(origin+"/try/player/?app=sheets");
+    await page.waitForSelector('body[data-state="ready"]');
+    const autosave = page.locator("#autosave");
+    if (!await autosave.evaluate(el=>el.open)) await autosave.locator("summary").click();
+    await page.waitForSelector("#auto-cloud:enabled");
+    assert.equal(await page.isChecked("#auto-cloud"),false);
+    const sheet = async ()=>JSON.parse(await page.textContent("#records")).values.A2;
+    const editSheet = async value=>{
+      await page.fill("#command","set A2 "+value);
+      await page.press("#command","Enter");
+      assert.equal(await sheet(),value);
     };
-    const backup = async (action,expect,confirm=false)=>{
-      if (confirm) page.once("dialog",d=>d.accept());
-      await page.click("#backup-"+action);
-      await page.locator("#backup-status").filter({hasText:expect}).waitFor();
+    const progress = async (op,action)=>{
+      const [res] = await Promise.all([
+        page.waitForResponse(r=>r.url()===origin+"/try/player/progress" && r.request().postDataJSON().op===op),
+        action(),
+      ]);
+      const cmd = res.request().postDataJSON();
+      assert.equal(cmd.owner,actor.id);
+      assert.equal(cmd.app,"sheets");
+      assert.equal(res.status(),200,op);
+      assert.match(await res.headerValue("cache-control"),/no-store/);
+      return res.json();
     };
-    await openSheet();
-    await page.fill("#command","set A2 86");
-    await page.press("#command","Enter");
-    const sheet = ()=>page.evaluate(()=>JSON.parse(document.getElementById("records").textContent).values.A2);
+    await editSheet(86);
+    await page.waitForSelector("#auto-resume:enabled");
+    const first = await progress("write",()=>page.check("#auto-cloud"));
+    assert.deepEqual(first.history.map(item=>item.id),[first.head]);
+    await page.waitForSelector("#auto-history button:enabled");
+    // The second automatic write may wait for the ten-second upload window.
+    const second = await progress("write",()=>editSheet(137));
+    assert.notEqual(second.head,first.head);
+    assert.deepEqual(second.history.map(item=>item.id),[second.head,first.head]);
+
+    page.once("dialog",dialog=>dialog.accept());
+    const older = await progress("read",()=>page.locator("#auto-history button").nth(1).click());
+    assert.equal(older.id,first.head);
+    await page.waitForFunction(()=>JSON.parse(document.getElementById("records").textContent).values.A2===86);
+    // Inspecting an older version must leave the newest remote copy intact.
+    const freshList = ()=>progress("list",()=>page.click("#auto-refresh"));
+    assert.deepEqual(await freshList(),second);
+    page.once("dialog",dialog=>dialog.accept());
+    await progress("clear",()=>page.click("#auto-clear"));
+    await page.waitForSelector("#auto-clear",{state:"hidden"});
+    assert.deepEqual(await freshList(),{head:null,history:[]});
+    assert.equal(await page.isChecked("#auto-cloud"),false);
+    assert.equal(await page.locator("#auto-history button").count(),0);
     assert.equal(await sheet(),86);
-    await backup("check","No backup");
-    await backup("put","Backup saved");
-    await page.evaluate(()=>localStorage.removeItem("id-activity/v1/sheets"));
-    await openSheet();
-    assert.notEqual(await sheet(),86);
-    await backup("check","Backup found");
-    await backup("load","Backup loaded",true);
-    assert.equal(await sheet(),86);
-    await openSheet();
-    assert.equal(await sheet(),86);
-    await backup("check","Backup found");
-    await backup("delete","Backup removed",true);
-    await backup("check","No backup");
-    assert.equal(await sheet(),86);
-    console.log("Verified private account copy round trip and local recovery after deletion");
+    console.log("Verified private Sheets backups, version recovery and cloud deletion without losing local work");
 
     // Oracle: the account used for publication follows the player across
     // game types. The local alias survives navigation without joining a peer.

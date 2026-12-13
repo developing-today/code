@@ -1,12 +1,16 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
-// Access to the release bucket, Explorer and arbitrary URLs is intentionally absent.
+// Catalog references resolve only through the host's trusted inventory.
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
 import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs";
 import { decodeRaster, rasterType, MAX_IMAGE } from "./graph-media.mjs";
+import { encode, hex, validName } from "../../id/packages/id-sprites/web/codec.mjs";
+import { catalogSprite, catalogVersion } from "./sprite-catalog.mjs";
 
 const utf8 = new TextEncoder();
 const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
+const MAX_SPRITE = 1 << 20;
+const CATALOG = "id:catalog";
 const common = {"cache-control":"no-store","x-content-type-options":"nosniff"};
 // Allow cross-origin reads of public data without session credentials.
 // Signed-in requests never get a CORS grant.
@@ -63,6 +67,21 @@ async function init(db) {
     "CREATE INDEX IF NOT EXISTS event_actor ON events(actor,seq)",
     "CREATE INDEX IF NOT EXISTS room_replies ON events(room,reply,seq)",
     "CREATE INDEX IF NOT EXISTS event_object ON events(id,seq)",
+    // Only canonical, authenticated publications and verified catalog material
+    // populate this index. Imported packs and chat messages are untrusted.
+    `CREATE TABLE IF NOT EXISTS sprite_index(
+      seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, name TEXT NOT NULL, slot TEXT NOT NULL,
+      sha256 TEXT NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL, frames INTEGER NOT NULL,
+      parent TEXT)`,
+    "CREATE INDEX IF NOT EXISTS sprite_name ON sprite_index(name,seq)",
+    "CREATE INDEX IF NOT EXISTS sprite_slot ON sprite_index(slot,seq)",
+    "CREATE INDEX IF NOT EXISTS sprite_sha256 ON sprite_index(sha256,seq)",
+    "CREATE INDEX IF NOT EXISTS sprite_compat ON sprite_index(slot,width,height,frames,seq)",
+    // Only the trusted resolver writes aliases. A new inventory revision
+    // refreshes the alias without invalidating references to older bytes.
+    `CREATE TABLE IF NOT EXISTS sprite_refs(
+      version TEXT NOT NULL, name TEXT NOT NULL, id TEXT NOT NULL,
+      PRIMARY KEY(version,name)) WITHOUT ROWID`,
     // Optional extension keyed by the authoritative event. Old rows need
     // no rewrite, and importing pack links can never manufacture a post.
     `CREATE TABLE IF NOT EXISTS post_context(
@@ -158,12 +177,125 @@ async function contextFor(db,bucket,msg,channel,reply,add,blobs) {
   return {target,category,quote,image,subject};
 }
 
+async function publishSprite(db,bucket,msg,actor,created) {
+  check(msg && typeof msg==="object" && !Array.isArray(msg) &&
+    Object.keys(msg).every(key=>key==="sprite" || key==="parent"),"Expected a sprite and optional parent");
+  const {sprite,parent=null}=msg;
+  let content;
+  // Rebuild the canonical data. Editor state, import paths and caller-supplied
+  // metadata never enter the graph or determine authorship.
+  try { content=encode(sprite); } catch { throw new Problem("Invalid sprite data",400); }
+  check(content.byteLength<=MAX_SPRITE,"Sprite exceeds 1 MiB",413);
+  // Distinct, server-selected provenance prevents a signed copy from
+  // preempting a catalog ID, even when its name and bytes are identical.
+  const catalog=actor===CATALOG;
+  const sources=catalog?["id:sprite/v1","id:sprite/v1/catalog"]:["id:sprite/v1"];
+  const file={kind:"file",format:"json",hash:digest(content),label:sprite.name,
+    size:content.byteLength,sources};
+  const root=descriptor(file);
+  const lookup=oid=>db.prepare("SELECT parent FROM sprite_index WHERE id=?").bind(oid);
+  if (parent!=null) {
+    check(id(parent)!==root,"A sprite cannot remix itself");
+    check(await lookup(parent).first(),"Original sprite not found",404);
+  }
+  function published(row) {
+    check(parent===null || row.parent===parent,"This sprite already has different provenance",409);
+    return root;
+  }
+  const existing=await lookup(root).first();
+  const alias=()=>db.prepare("INSERT OR IGNORE INTO sprite_refs(version,name,id) VALUES(?,?,?)")
+    .bind(catalogVersion,sprite.name,root);
+  if (existing) {
+    if (catalog) await alias().run();
+    return published(existing);
+  }
+
+  const batch=[];
+  addObject(db,batch,root,file,actor,created);
+  const sha=await crypto.subtle.digest("SHA-256",content);
+  const metadata={
+    sha256:Array.from(new Uint8Array(sha),b=>b.toString(16).padStart(2,"0")).join(""),
+    slot:sprite.slot,width:sprite.width,height:sprite.height,frames:sprite.frames.length,
+  };
+  for (const [key,value] of Object.entries(metadata)) {
+    const prop={kind:"property",subject:root,key,value};
+    addObject(db,batch,descriptor(prop),prop,actor,created);
+  }
+  await saveBlobs(db,bucket,batch,[[file.hash,content]]);
+  // D1 batches are atomic. Concurrent retries, even from another user, can
+  // never replace the first publisher or attach a second parent to this ID.
+  batch.push(db.prepare(`INSERT INTO events(room,id,actor,created)
+    SELECT 'sprites',?,?,? WHERE NOT EXISTS (SELECT 1 FROM sprite_index WHERE id=?)`)
+    .bind(root,actor,created,root));
+  batch.push(db.prepare(`INSERT INTO sprite_index(seq,id,name,slot,sha256,width,height,frames,parent)
+    SELECT seq,id,?,?,?,?,?,?,? FROM events WHERE room='sprites' AND id=? AND actor=?
+    ON CONFLICT(id) DO NOTHING`).bind(sprite.name,metadata.slot,metadata.sha256,metadata.width,
+      metadata.height,metadata.frames,parent,root,actor));
+  if (parent) {
+    const link={kind:"link",from:root,to:parent,relation:"remix-of",note:""};
+    batch.push(db.prepare(`INSERT INTO objects(id,body,src,dst,symmetric,actor,created)
+      SELECT ?,?,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM sprite_index WHERE id=? AND parent=?)
+      ON CONFLICT(id) DO NOTHING`).bind(descriptor(link),JSON.stringify(link),root,parent,actor,created,root,parent));
+  }
+  if (catalog) batch.push(alias());
+  batch.push(lookup(root));
+  const results=await db.batch(batch);
+  return published(results.at(-1).results[0]);
+}
+
+// Global aliases are durable. Limit in-flight work within a single graph
+// isolate as well, sharing only the scalar ID across concurrent requests.
+const pendingRefs=new WeakMap();
+async function resolveCatalog(env,name) {
+  const db=env.GRAPH;
+  const cached=await db.prepare("SELECT id FROM sprite_refs WHERE version=? AND name=?")
+    .bind(catalogVersion,name).first();
+  if (cached) return cached.id;
+  let art;
+  try { art=await catalogSprite(name,env); }
+  catch (error) {
+    if (error?.status===413) throw new Problem("Catalog image is too large. Choose a smaller sprite or tile.",413);
+    if (error?.status===404) throw new Problem("Unknown catalog sprite. Check its exact name.",404);
+    if (error?.status===415 || error?.status===422)
+      throw new Problem("This item cannot be converted to a sprite. Choose a supported raster image.",422);
+    throw new Problem("Catalog source unavailable. Retry in a moment or choose another asset.",503);
+  }
+  check(art,"Unknown catalog sprite. Check its exact name.",404);
+  check(art.name===name,"Catalog name mismatch. Refresh the catalog and try again.",409);
+  return publishSprite(db,env.GRAPH_BLOBS,{sprite:art},CATALOG,Date.now());
+}
+
+async function referenceSprite(request,env) {
+  check(request.headers.get("content-type")?.split(";")[0]==="application/json","Expected a catalog reference as JSON",415);
+  const length=Number(request.headers.get("content-length"));
+  check(length>0 && length<=1024,"Expected a catalog name up to 240 characters",413);
+  const bytes=await request.arrayBuffer();
+  check(bytes.byteLength===length,"Length mismatch");
+  let data;
+  try { data=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
+  catch { throw new Problem("Invalid JSON",400); }
+  check(data && Object.keys(data).length===1 && Object.hasOwn(data,"reference") && validName(data.reference),
+    "Supply only the exact catalog name in reference");
+  const name=data.reference;
+  if (!pendingRefs.has(env.GRAPH)) pendingRefs.set(env.GRAPH,new Map());
+  const inflight=pendingRefs.get(env.GRAPH);
+  if (!inflight.has(name)) {
+    check(inflight.size<24,"Catalog busy. Retry in a moment.",429);
+    inflight.set(name,resolveCatalog(env,name).finally(()=>inflight.delete(name)));
+  }
+  return json({id:await inflight.get(name)});
+}
+
 async function publish(request,db,bucket,actor,url) {
   const type = request.headers.get("content-type")?.split(";")[0];
   const isPack=type==="application/octet-stream";
   check(isPack || type==="application/json","Expected a graph pack or JSON",415);
+  const isSprite=url.searchParams.get("room")==="sprites";
+  check(url.searchParams.getAll("room").length<=1,"Duplicate room");
+  check(!isSprite || !isPack,"Expected a JSON sprite",415);
   const length=Number(request.headers.get("content-length"));
-  check(length>0 && length<=(isPack?MAX_PACK:900000),"Missing or excessive request size",413);
+  const maxLength=isPack?MAX_PACK:isSprite?MAX_SPRITE+4096:900000;
+  check(length>0 && length<=maxLength,"Missing or excessive request size",413);
   const bytes=new Uint8Array(await request.arrayBuffer());
   check(bytes.length===length,"Length mismatch");
   const created=Date.now(), batch=[];
@@ -192,12 +324,14 @@ async function publish(request,db,bucket,actor,url) {
     let msg;
     try { msg=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
     catch { throw new Problem("Invalid JSON",400); }
+    if (isSprite) return json({id:await publishSprite(db,bucket,msg,actor,created)});
     const fields=["room","text","replyTo","nonce","target","category","quote","image","imageData","viewer","verb","refs"];
     check(msg && typeof msg==="object" && !Array.isArray(msg) && Object.keys(msg).every(k=>fields.includes(k)),
       "Expected a public message");
     check(!Object.hasOwn(msg,"viewer") || msg.viewer===actor,"Account changed. Refresh before posting.",409);
     channel=room(msg.room);
     check(channel!=="connections","Use a graph pack for Connections");
+    check(channel!=="sprites","Use Sprite Studio to publish artwork");
     check(typeof msg.nonce==="string" && /^[a-zA-Z0-9_-]{12,80}$/.test(msg.nonce),"Supply a unique message nonce");
     check(typeof msg.text==="string" && msg.text.trim() && !/[\ud800-\udfff]/u.test(msg.text),"Expected non-empty UTF-8 text");
     const content=utf8.encode(msg.text);
@@ -333,6 +467,53 @@ function roomRows(details,filtered) {
     ${details?detailFields:""}
   FROM events e JOIN objects o ON e.id=o.id
   LEFT JOIN blobs b ON o.hash=b.hash${context}${details?quoteJoins:""} WHERE e.room=?`;
+}
+
+async function spritePage(db,p,viewer,limit,before) {
+  // Filter the metadata index before loading any blob. Literal substring
+  // matching leaves '_' in identifiers intact. Exact filters compose with q.
+  let sql=`SELECT e.seq,e.id,e.actor,e.created,o.body,
+    s.parent,s.sha256,s.slot,s.width,s.height,s.frames
+    FROM sprite_index s JOIN events e ON e.seq=s.seq AND e.id=s.id
+    JOIN objects o ON o.id=s.id WHERE e.room='sprites'`;
+  const args=[];
+  for (const key of ["sprite","name","slot","sha256","origin","q","width","height","frames"]) {
+    if (!p.has(key)) continue;
+    check(p.getAll(key).length===1,"Duplicate sprite filter");
+    const value=p.get(key);
+    if (key==="origin") {
+      check(value==="catalog" || value==="user","Expected origin catalog or user");
+      sql+=value==="catalog"?" AND e.actor=?":" AND e.actor<>?";
+      args.push(CATALOG);
+      continue;
+    }
+    if (key==="q") {
+      const term=value.trim().toLowerCase();
+      check(term.length>0 && term.length<=240 && !/[\u0000-\u001f]/u.test(term),"Invalid catalog search");
+      sql+=" AND (instr(lower(s.name),?)>0 OR instr(lower(s.slot),?)>0)";
+      args.push(term,term);
+      continue;
+    }
+    if (key==="width" || key==="height" || key==="frames") {
+      sql+=" AND s."+key+"=?";
+      args.push(number(value,key==="frames"?120:512));
+      continue;
+    }
+    if (key==="sprite") id(value);
+    else check(key==="sha256"?hex.test(value):validName(value),"Invalid sprite filter");
+    sql+=" AND s."+(key==="sprite"?"id":key)+"=?";
+    args.push(value);
+  }
+  const newer=p.has("after");
+  sql+=newer ? " AND s.seq>? ORDER BY s.seq ASC LIMIT ?" : " AND s.seq<? ORDER BY s.seq DESC LIMIT ?";
+  const {results}=await db.prepare(sql).bind(...args,
+    newer?number(p.get("after"),Number.MAX_SAFE_INTEGER):before,limit+1).all();
+  const items=results.slice(0,limit).map(row=>{
+    const {parent,sha256,slot,width,height,frames}=row;
+    const origin=row.actor===CATALOG?"catalog":"user";
+    return {...item(row),sprite:{parent,sha256,slot,width,height,frames,origin}};
+  });
+  return json({items,next:results.length>limit?items[limit-1].seq:null,viewer});
 }
 
 
@@ -631,6 +812,10 @@ async function read(db,bucket,p,viewer) {
   const limit=number(p.get("limit")??"25",50);
   const before=number(p.get("before")??String(Number.MAX_SAFE_INTEGER),Number.MAX_SAFE_INTEGER);
   let statement, parent;
+  if (mode==="room" && query==="sprites") {
+    check(!thread && !filtered && !details,"Expected a sprite gallery query");
+    return spritePage(db,p,viewer,limit,before);
+  }
   if (mode==="room") {
     let sql=roomRows(details,filtered);
     const args=[query];
@@ -676,16 +861,24 @@ export async function graphResponse(request,env,actor=null,admit=null) {
   try {
     const url=new URL(request.url), viewer=actor && !actor.guest?actor.id:null;
     const write=request.method==="POST";
+    const reference=url.searchParams.has("reference");
     check(write || request.method==="GET","Use GET or POST",405);
+    if (reference) {
+      const p=url.searchParams;
+      check(write && p.get("reference")==="1" && p.get("room")==="sprites" && [...p].length===2,
+        "Use POST with room=sprites and reference=1");
+    }
     if (write) {
       check(!url.searchParams.has("feed"),"Use GET to read a feed",405);
       check(request.headers.get("origin")===url.origin,"Same-origin publishing required",403);
-      check(viewer && admit,"Sign in at Launchpad to publish",401);
-      // A cookie can change in another tab after a composer is opened.
-      // The optional viewer is a precondition, never an identity credential.
-      const expected=request.headers.get("X-ID-Viewer");
-      check(expected===null || expected===viewer,"Account changed. Refresh before posting.",409);
-      check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
+      if (reference) {
+        check(admit && admit("catalog"),"Too many catalog requests. Try again in a minute.",429);
+      } else {
+        check(viewer && viewer!==CATALOG && admit,"Sign in at Launchpad to publish",401);
+        const expected=request.headers.get("X-ID-Viewer");
+        check(expected===null || expected===viewer,"Account changed. Refresh before posting.",409);
+        check(admit(viewer),"Public posting temporarily limited. Try again in a minute.",429);
+      }
     }
     check(env.GRAPH,"Public graph unavailable",503);
     if (url.searchParams.has("feed")) {
@@ -694,6 +887,7 @@ export async function graphResponse(request,env,actor=null,admit=null) {
     }
     check(env.GRAPH_BLOBS,"Public graph unavailable",503);
     await init(env.GRAPH);
+    if (reference) return await referenceSprite(request,env);
     if (write) return await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url);
     const result = await read(env.GRAPH,env.GRAPH_BLOBS,url.searchParams,viewer);
     return actor || url.searchParams.has("image") ? result : anonymous(result);

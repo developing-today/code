@@ -11,18 +11,20 @@ export const bundled = [
     // Reach uses the same pure WASM guest in its own sailing client.
     // All sectors belong to one ocean, with no launch-time shard choice.
     const reach = x.id === "aurora-reach";
+    const studio = x.id === "sprite-studio";
     const notebook = x.id === "notebook";
     return {
       ...x, namespace:"id", name:x.id, kind:"app", featured:false,
       description:notebook ? "Mix notes and calculations. Edit cells, run them in order or by dependency, and save a Jupyter notebook file." :
         game?.description ?? x.description,
       asset, filename:asset?.split("/").pop() ?? null,
-      launch:reach ? "/try/reach/" : x.id==="sky-courier" ? "/try/haven/" : x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
+      launch:studio ? "/try/sprites/" : reach ? "/try/reach/" : x.id==="sky-courier" ? "/try/haven/" : x.service ? "/try/services/"+x.id+"/" : "/try/player/?app="+x.id,
       topology:reach ? "global" : "local", shards:1, capacity:null, audience:reach ? "Solo sailors and shared crews" : "", image:"", video:"",
-      required:reach ? ["WebAssembly","Canvas"] : x.service ? [] : ["WebAssembly"],
+      required:studio ? ["Canvas"] : reach ? ["WebAssembly","Canvas"] : x.service ? [] : ["WebAssembly"],
       optional:notebook ? ["Local storage"] :
-        reach || x.id==="sky-courier" ? ["Network","Local storage"] : x.permissions, pages:[],
-      degraded:notebook ? "The browser runs Roclet expressions locally. Python kernels and rich outputs are unavailable." :
+        studio || reach || x.id==="sky-courier" ? ["Network","Local storage"] : x.permissions, pages:[],
+      degraded:studio ? "Draw and save on this device. Sign in to publish a shareable sprite." :
+        notebook ? "The browser runs Roclet expressions locally. Python kernels and rich outputs are unavailable." :
         reach ? "Sail solo without a connection after loading. Cloudflare and Iroh voyages require a network." :
         x.id==="sky-courier" ? "Fly solo without signing in. Visit Drift Haven on Launchpad to trade with neighbors." : x.service ? "Local browser edition. No private service connection." :
         ["phpbb","irc"].includes(x.id) ? "Connect to the public room to read and send posts. Offline changes stay separate from the room." :
