@@ -330,9 +330,7 @@
         "dispatchable": true
       },
       "status": "mapped",
-      "related_issues": [
-        21455
-      ],
+      "related_issues": [21455],
       "notes": "The in-source Roc expect suite verifies Bridge secrecy before the last play, deal-commitment revelation after the 52nd card, and rejection of a mismatched reveal."
     },
     {
@@ -1331,7 +1329,7 @@
         "lib/default.nix",
         ".github/workflows/mcpx-realsoftware-nightly.yml"
       ],
-      "invocation": "go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m",
+      "invocation": "go test -tags 'realsoftware realbrowser' -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m",
       "venue": {
         "workflow": ".github/workflows/mcpx-realsoftware-nightly.yml",
         "job_step": "browser-isolation / Run browser isolation and process cleanup tests",

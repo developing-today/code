@@ -19,6 +19,7 @@ func TestRealSoftwareGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	realFile := regexp.MustCompile(`^real_.*_test\.go$`)
+	playwrightFile := regexp.MustCompile(`^real_playwright.*_test\.go$`)
 	tagged := 0
 	for _, entry := range entries {
 		name := entry.Name()
@@ -34,6 +35,11 @@ func TestRealSoftwareGuard(t *testing.T) {
 			tagged++
 			if !strings.Contains(text, "//go:build realsoftware") {
 				t.Errorf("%s: real_*_test.go without the realsoftware build tag runs in the per-PR path", name)
+			}
+			buildLine := strings.SplitN(text, "\n", 2)[0]
+			if playwrightFile.MatchString(name) &&
+				(!strings.HasPrefix(buildLine, "//go:build ") || !strings.Contains(buildLine, "realsoftware") || !strings.Contains(buildLine, "realbrowser")) {
+				t.Errorf("%s: Playwright real-software tests must also require the realbrowser build tag", name)
 			}
 			if !strings.Contains(text, "testsupport.RealServer(") {
 				t.Errorf("%s: real_*_test.go never calls testsupport.RealServer — a fake test hiding in the tag", name)

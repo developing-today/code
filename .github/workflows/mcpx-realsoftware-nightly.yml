@@ -73,10 +73,11 @@ jobs:
           ls "$servers/bin"
 
       # A compile-time tag is only type-checked when it is built, so vet
-      # the tagged tree explicitly (the issue's approach-C caveat).
+      # the tagged tree explicitly (the issue's approach-C caveat). Include
+      # the separately-tagged browser tests here so both tagged trees type-check.
       - name: Vet the tagged subset
         working-directory: pkgs/mcpx
-        run: go vet -tags realsoftware ./internal/e2e ./internal/testsupport
+        run: go vet -tags 'realsoftware realbrowser' ./internal/e2e ./internal/testsupport
 
       # The default build must NOT contain the subset: the guard test
       # runs untagged and fails if a real_* file loses its tag or a
@@ -120,4 +121,4 @@ jobs:
         working-directory: pkgs/mcpx
         env:
           MCPX_TEST_REQUIRE: realsoftware
-        run: go test -tags realsoftware -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m
+        run: go test -tags 'realsoftware realbrowser' -run '^TestRealPlaywright' ./internal/e2e -count=1 -v -timeout 10m
