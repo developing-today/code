@@ -82,6 +82,7 @@ pub mod ephemeral_rbac_lint;
 pub mod factors;
 pub mod flow;
 pub mod heap_queue;
+pub mod histogram_rule_lint;
 pub mod hpack_policy;
 pub mod identities;
 pub mod ijson_lint;
