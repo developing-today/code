@@ -22,6 +22,7 @@ export type BrowserWorldTicket = Readonly<{
   moduleHash: string;
   releaseIdentity: string;
   publisher: string;
+  /** Opaque, untrusted hints; this parser never dials or interprets them. */
   endpointHints: readonly string[];
 }>;
 
@@ -183,22 +184,11 @@ function normalizedHexId(value: unknown): string | null {
 }
 
 function isEndpointHints(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= 16 && value.every(isSocketAddress);
-}
-
-function isSocketAddress(value: unknown): value is string {
-  if (typeof value !== "string") return false;
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):(\d{1,5})$/.exec(value);
-  if (ipv4) {
-    return ipv4.slice(1, 5).every((octet) => Number(octet) <= 255) && Number(ipv4[5]) <= 65535;
-  }
-  const ipv6 = /^\[([0-9a-fA-F:.]+)\]:(\d{1,5})$/.exec(value);
-  if (!ipv6 || Number(ipv6[2]) > 65535) return false;
-  try {
-    return new URL(`http://[${ipv6[1]}]:${ipv6[2]}`).hostname.length > 0;
-  } catch {
-    return false;
-  }
+  return (
+    Array.isArray(value) &&
+    value.length <= 16 &&
+    value.every((hint) => typeof hint === "string" && hint.length <= 128 && !/\p{Cc}/u.test(hint))
+  );
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
