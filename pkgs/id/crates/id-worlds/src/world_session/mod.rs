@@ -222,6 +222,13 @@ impl<I: SessionIo> SessionIo for SendDeadlineIo<'_, I> {
         }
     }
 
+    fn set_revocation_flag(
+        &mut self,
+        revoked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) {
+        self.inner.set_revocation_flag(revoked);
+    }
+
     fn authenticated_caller_account(&self) -> Option<&str> {
         self.inner.authenticated_caller_account()
     }
@@ -1007,6 +1014,24 @@ async fn joined<I: SessionIo>(
         let _ = send_error(service.frame_meter(), io, "join denied").await;
         return;
     };
+    let revoked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let revocation_notify = std::sync::Arc::new(tokio::sync::Notify::new());
+    io.set_revocation_flag(Some(std::sync::Arc::clone(&revoked)));
+    let watcher_revoked = std::sync::Arc::clone(&revoked);
+    let watcher_notify = std::sync::Arc::clone(&revocation_notify);
+    let revocation_watcher = tokio::spawn(async move {
+        loop {
+            match revocations.recv().await {
+                Ok(id) if id == participant_id => {
+                    watcher_revoked.store(true, std::sync::atomic::Ordering::Release);
+                    watcher_notify.notify_one();
+                    break;
+                }
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
     io.mark_authorized();
     let mut cursor = snapshot.current_sequence;
     let mut viewport = None;
@@ -1316,16 +1341,23 @@ async fn joined<I: SessionIo>(
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                 Err(broadcast::error::RecvError::Closed) => {}
             },
-            revoked = revocations.recv() => match revoked {
-                Ok(revoked_id) if revoked_id == participant_id => {
-                    let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
-                    break;
+            _ = async {
+                if revoked.load(std::sync::atomic::Ordering::Acquire) {
+                    return;
                 }
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
-                Err(broadcast::error::RecvError::Closed) => break,
+                revocation_notify.notified().await;
+            } => {
+                // Keep the existing protocol signal for idle revocations. A
+                // send already pending at the transport boundary is canceled
+                // by the same flag and closes without exposing its payload.
+                io.set_revocation_flag(None);
+                let _ = send_error(service.frame_meter(), io, "world capability revoked").await;
+                break;
             }
         }
     }
+    revocation_watcher.abort();
+    io.set_revocation_flag(None);
     // F13.7 step 3: a session that ends takes its provider offers
     // with it, and any request still bound to it completes as
     // disconnected — never re-routed to another client.

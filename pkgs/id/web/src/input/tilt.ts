@@ -12,6 +12,7 @@ export type BrowserMotionEvent = {
 type PermissionResult = "granted" | "denied";
 type ActivationResult = { status: "active" | "cancelled" | "denied" | "unavailable" };
 type MotionListener = (event: BrowserMotionEvent) => void;
+type SampleListener = (sample: AngularRateSample) => void;
 
 export type BrowserTiltProviderOptions = {
   addMotionListener: (listener: MotionListener) => void;
@@ -64,7 +65,8 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   }
   let lastObservedUs: number | undefined;
   let lastDeliveredUs: number | undefined;
-  const subscribers = new Set<(sample: AngularRateSample) => void>();
+  const subscribers = new Map<SampleListener, symbol>();
+  let deliverySnapshot: Array<[SampleListener, symbol]> = [];
   const discontinuities = new Set<() => void>();
   let active = false;
   let activationTime = 0;
@@ -93,10 +95,11 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
       lastDeliveredUs = time;
     }
     const deliveryEpoch = epoch;
-    for (const subscriber of subscribers) {
-      // A listener may stop the provider while handling this sample.
+    for (const [subscriber, subscription] of deliverySnapshot) {
+      // The snapshot is replaced only on subscription changes. A removed
+      // listener or a newly registered copy does not see this sample.
       if (!active || epoch !== deliveryEpoch) break;
-      subscriber(sample);
+      if (subscribers.get(subscriber) === subscription) subscriber(sample);
     }
   };
 
@@ -122,9 +125,19 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   };
 
   return {
-    subscribe(subscriber: (sample: AngularRateSample) => void) {
-      subscribers.add(subscriber);
-      return () => subscribers.delete(subscriber);
+    subscribe(subscriber: SampleListener) {
+      const existing = subscribers.get(subscriber);
+      const subscription = existing ?? Symbol();
+      if (existing === undefined) {
+        subscribers.set(subscriber, subscription);
+        deliverySnapshot = [...subscribers];
+      }
+      return () => {
+        if (subscribers.get(subscriber) !== subscription) return false;
+        subscribers.delete(subscriber);
+        deliverySnapshot = [...subscribers];
+        return true;
+      };
     },
 
     /** Subscribe to discarded motion samples or the end of an active session. */
