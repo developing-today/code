@@ -12,9 +12,10 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-runtime](id-runtime/README.md) | Reject late results, coalesce edits, schedule work, undo changes | Request, Backoff, Debounce, Agenda, History |
 | [id-scene](id-scene/README.md) | Convert pointer coordinates, cull tiles and sample animations on a fixed clock | Viewport, Camera, Grid, StepClock, Animation |
 | [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile |
+| [id-live](id-live/README.md) | Schedule simulation and snapshot updates, capture short taps, order peer inputs and smooth motion | Frame, Controls, Sequence, Interpolate |
 | [id-app-kit](id-app-kit/README.md) | Reuse the same commands and results across semantic UI, text and JSON | Commands, Panel |
 
-The first five packages have no external imports. The app kit adds the pure
+The first six packages have no external imports. The app kit adds the pure
 [roc-world](../examples/roc-world/package.roc) helpers and foundation. Existing
 specialized packages still cover [layout](id-layout/Layout.roc),
 [recurrence](id-calendar-recurrence/package.roc), [QR](id-qr/README.md),
@@ -23,7 +24,7 @@ specialized packages still cover [layout](id-layout/Layout.roc),
 ## Find a function
 
 From `pkgs/id`, use the Python standard-library tool. Search matches package
-names, module names, summaries and public signatures in the six portable
+names, module names, summaries and public signatures in the seven portable
 packages. Use `--all` to include other ID packages. The CLI marks these
 `source only` and sets `bundled` to false in JSON. Search terms are
 case-insensitive. An empty result returns exit code 1, prints a hint to
@@ -32,6 +33,7 @@ stderr and leaves a valid empty array on stdout in JSON mode.
 ```sh
 python3 scripts/roc-kit.py list
 python3 scripts/roc-kit.py list runtime.History.undo
+python3 scripts/roc-kit.py list live.Frame.plan
 python3 scripts/roc-kit.py list --all Qr.to_svg
 python3 scripts/roc-kit.py list --json U64
 ```
@@ -62,6 +64,24 @@ Generated manifests reference this source tree. Moving the app to a different
 depth requires updating the relative imports. Generation leaves the app
 roster and deployment settings alone.
 
+## Start a live app
+
+```sh
+python3 scripts/roc-kit.py new examples/fast-lane --template live
+python3 scripts/roc-kit.py build examples/fast-lane
+```
+
+Open `examples/fast-lane/dist/fast-lane.html` and choose **Start solo**.
+Drag on the river or hold the arrow keys to steer. Dash through rocks
+with Space or **Dash**. The simulation advances 25 times per second
+even when you release the controls.
+
+The template starts from [Driftline](../examples/roc-kit-live/core/App.roc).
+Edit `core/App.roc` for rules, `web/river.mjs` for drawing and `web/live.mjs`
+for browser behavior. The generated HTML is self-contained for solo play.
+See [live app hosts](../book/development/app-development.md#run-a-live-app)
+for multiplayer, native world timers and terminal replay.
+
 ## Build and iterate
 
 Use a Linux x86-64 Fleet runner with the [pinned compiler](../nix/roc-version),
@@ -81,11 +101,11 @@ python3 scripts/roc-kit.py build apps/recipe-scaler --output recipe-scaler.html
 
 | Target | Output | Host contract |
 | --- | --- | --- |
-| `web` (default) | One offline HTML file | Embedded WebAssembly, semantic renderer and browser runtime |
+| `web` (default) | One offline HTML file | Embedded WebAssembly and browser runtime with a semantic UI or live canvas |
 | `stdio` | Linux x86-64 musl executable | One command per line and plain text results |
 | `program` | WebAssembly module | ID world host and its `plaza_*` exports |
 
-The offline host reads `Panel.editable_records` for a single text input and
+The semantic host reads `Panel.editable_records` for a single text input and
 uses `Panel.records` for command-based apps. The 14 Everyday utilities get
 their labeled forms from [the Explorer field definitions](../../id-explorer/starter/tools.mjs)
 when that sibling package is present. A checkout containing only `pkgs/id`
