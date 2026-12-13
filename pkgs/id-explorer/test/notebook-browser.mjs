@@ -3,7 +3,7 @@
 // Oracle: live Roc results, new-page restore, file round trip and second-tab refusal.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {chromium} from "playwright-core";
+import {chromium,firefox,webkit} from "playwright-core";
 import {starterResponse} from "../src/starter.ts";
 if (process.argv.length !== 2) throw Error("usage: node test/notebook-browser.mjs");
 const selected = JSON.parse(await readFile("src/packaged.json")).filter(row=>row.id==="notebook");
@@ -24,7 +24,9 @@ const assets = {
   },
 };
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
-const browser = await chromium.launch({executablePath:process.env.CHROME_BIN});
+const engine = new Map([["chromium",chromium],["firefox",firefox],["webkit",webkit]]).get(process.env.ID_TEST_BROWSER ?? "chromium");
+if (!engine) throw Error("ID_TEST_BROWSER must be chromium, firefox or webkit");
+const browser = await engine.launch(engine === chromium ? {executablePath:process.env.CHROME_BIN} : {});
 const records = async page=>JSON.parse(await page.textContent("#records"));
 async function open(context,id,errors) {
   const page = await context.newPage();
@@ -78,6 +80,11 @@ try {
   const [file] = await Promise.all([a.waitForEvent("download"),click("Download .ipynb")]);
   const body = await readFile(await file.path());
   assert.equal(JSON.parse(body).cells.at(-1).source,notes);
+  for (const [label,ext,part] of [["HTML","html","<!doctype html>"],["Roc","roc","app [main]"]]) {
+    const [download] = await Promise.all([a.waitForEvent("download"),click(label)]);
+    assert.equal(download.suggestedFilename(),"Notebook."+ext);
+    assert.ok((await readFile(await download.path(),"utf8")).includes(part));
+  }
   await click("New notebook");
   assert.equal(await a.locator(".nb-cell").count(),0);
   await a.setInputFiles(".nb-editor input",{name:"bad.ipynb",mimeType:"application/json",buffer:Buffer.from("[]")});
@@ -92,11 +99,19 @@ try {
   await click("Move c_base up");
   await click("Run all");
   await a.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).cells[1].id==="c_base");
+  await click("+ Code");
+  await a.locator(".nb-cell textarea").last().fill("1 / 0");
+  await click("Run all");
+  await a.locator(".nb-error").filter({hasText:"ZeroDivisionError"}).waitFor();
+  a.once("dialog",d=>d.accept());
+  await a.locator(".nb-cell").last().getByRole("button",{name:/^Remove/}).tap();
+  await click("Run all");
+  await a.locator(".nb-cell output").filter({hasText:/^54$/}).waitFor();
   await a.close();
   const c = await open(context,"notebook",errors);
   await c.tap("#load-local");
   await message(c,"Progress restored");
   assert.deepEqual(await records(c),saved);
   assert.deepEqual(errors,[]);
-  console.log("Verified responsive editing, dependency results, file exchange, two tabs and cold restore.");
+  console.log(engine.name(),"Verified responsive editing, dependency results, file exchange, two tabs and cold restore.");
 } finally { await browser.close(); }

@@ -32,5 +32,6 @@ and the write. Browser storage and file transfer do not imply peer sync.
 From `pkgs/id-explorer`, use the Fleet browser runner with Playwright and
 `starter-tools.nix`. Run `bash ../id/examples/roc-web-wasm/build-apps.sh notebook`,
 then `CHROME_BIN="$(command -v chromium)" node --experimental-transform-types test/notebook-browser.mjs`.
+Set `ID_TEST_BROWSER` to `firefox` or `webkit` for the corresponding Playwright engine.
 The test uses the shipped player, real guest, isolated browser storage and
 the response headers of the Worker.

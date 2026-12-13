@@ -676,7 +676,7 @@ function localProgress(instantiate) {
   let stored = null, transient = false;
   try { stored = localStorage.getItem(slot); } catch { transient = true; }
   // Serialize cooperating tabs. Re-read inside the lock after async guest validation.
-  const exclusive = fn => navigator.locks ? navigator.locks.request(slot, fn) : fn();
+  const exclusive = fn => !transient && navigator.locks ? navigator.locks.request(slot, fn) : fn();
   function unchanged() {
     if (transient) return true;
     const latest = localStorage.getItem(slot);
@@ -702,6 +702,12 @@ function localProgress(instantiate) {
         return;
       }
       if (!unchanged()) return;
+      const revision = notebook?.revision();
+      const unchangedDraft = () => {
+        if (!notebook || (!notebook.busy() && notebook.revision() === revision)) return true;
+        notice.textContent = "The notebook changed while checking the save. Please try again.";
+        return false;
+      };
       const value = writing ? {id,version:meta.version,player,seats:[...seated],opponent:table?.mode(),state:app.snapshot()} : JSON.parse(stored);
       if (value?.id !== id || value.version !== meta.version ||
           !validSeat(value.player) || !Array.isArray(value.seats) ||
@@ -720,7 +726,7 @@ function localProgress(instantiate) {
       if (candidate.snapshot() !== value.state || !candidate.view()) throw new Error("Invalid snapshot.");
       if (writing) {
         await exclusive(()=>{
-          if (!unchanged()) return;
+          if (!unchanged() || !unchangedDraft()) return;
           const next = JSON.stringify(value);
           if (stored && notebook && !confirm("Replace the saved notebook in this browser?")) return;
           if (!unchanged()) return;
@@ -732,7 +738,7 @@ function localProgress(instantiate) {
           notice.textContent = transient ? "Saved for this session only. Browser storage is unavailable." : "Progress saved in this browser.";
         });
       } else {
-        if (!unchanged()) return;
+        if (!unchanged() || !unchangedDraft()) return;
         const previous = {app,player,paused,awaitingStart,seats:[...seated],opponent:table?.mode()};
         try {
           table?.restoreMode(value.opponent);

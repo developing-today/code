@@ -73,7 +73,7 @@ function button(label, click, name) {
 }
 
 export function notebookEditor(surface, {current, instantiate, replace}) {
-  let draft, result, pending = false, busy = false;
+  let draft, result, pending = false, busy = false, revision = 0;
   const root = node("fieldset", undefined, "nb-editor");
   const tools = node("div", undefined, "row nb-tools");
   const mode = node("select");
@@ -91,6 +91,7 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
   file.hidden = true;
 
   function dirty() {
+    revision++;
     surface.dataset.unsaved = "true";
     pending = true;
     root.classList.add("nb-pending");
@@ -157,6 +158,7 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
     try {
       const candidate = await evaluateDraft(draft,result.steps,instantiate);
       replace(candidate);
+      revision++;
       refresh();
       return true;
     } catch (error) {
@@ -236,6 +238,7 @@ export function notebookEditor(surface, {current, instantiate, replace}) {
   refresh();
   return {
     refresh, canReplace,
+    revision:()=>revision,
     busy:()=>busy,
     prepare:async()=>!busy && (!pending || await apply()),
     saved:()=>{ if (!pending) delete surface.dataset.unsaved; },
