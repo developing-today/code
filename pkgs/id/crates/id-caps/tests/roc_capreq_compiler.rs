@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Command;
 
 use id_caps::cap_expr::{CapExpr, CapRequirementsDoc};
-use id_caps::roc_cap_req::generate_cap_req;
+use id_caps::roc_cap_req::{generate_cap_req, generate_cap_result};
 use id_caps::world_caps::PurityLevel;
 
 fn run_roc(compiler: &Path, root: &Path, source: &str) -> (bool, String) {
@@ -157,4 +157,33 @@ fn optional_provider_keeps_its_required_string_field() {
             "{output}"
         );
     }
+}
+
+#[test]
+#[ignore = "requires ID_ROC_PINNED and a fresh ID_ROC_FIXTURE_DIR; run on Fleet"]
+fn typed_result_compiles_and_requires_refusal_branch() {
+    let compiler = std::path::PathBuf::from(env::var_os("ID_ROC_PINNED").unwrap());
+    let root = std::path::PathBuf::from(env::var_os("ID_ROC_FIXTURE_DIR").unwrap());
+    let requirements = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::atom("time.now"),
+        optional: vec![],
+    };
+    let declaration = generate_cap_result(&requirements, PurityLevel::UnscopedImpure).unwrap();
+    let fixture = |refusal: &str| {
+        format!(
+            "Fixture := {{}}.{{}}\n\n{declaration}\n\
+             accepted : CapResult -> Bool\n\
+             accepted = |result| match result {{\n    Got74696D652E6E6F77(_) => Bool.True\n{refusal}}}\n\n\
+             expect accepted(Got74696D652E6E6F77({{ now: 7 }}))\n"
+        )
+    };
+    let (passed, output) = run_roc(
+        &compiler, &root.join("result-exhaustive"), &fixture("    Refused(_) => Bool.False\n"),
+    );
+    println!("Typed result compiler success:\n{output}");
+    assert!(passed && output.contains("All (1) tests passed"), "{output}");
+    let (passed, output) = run_roc(&compiler, &root.join("result-missing-refusal"), &fixture(""));
+    println!("Missing refusal compiler result:\n{output}");
+    assert!(!passed && output.contains("Refused"), "{output}");
 }

@@ -1,3 +1,4 @@
+import { routeHaven, serveHaven } from "./haven.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -52,6 +53,13 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
+    if (path === "/try/haven/api") {
+      const actor = await this.accounts.actor(request);
+      if (request.method === "POST" && !actor.guest && !this.admitGraph("haven:" + actor.id))
+        return Response.json({error:"Take a short break and try again in a minute."}, {status:429});
+      return routeHaven(request, this.env.STORE, actor);
+    }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
@@ -106,9 +114,11 @@ export default {
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request, env);
+    if (url.pathname === "/try/haven/api" && !request.headers.has("cookie"))
+      return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
       return routeRealm(request, env.STORE, null);
-    if (["/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if (["/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -192,14 +202,16 @@ export default {
             el.setAttribute("data-league", "1");
           },
         });
-      if (room !== "store" && room !== "realms" && room !== "tables")
+      if (room === "haven" && !hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-haven-online",""); } });
+      if (!["store","realms","tables","haven","crew","signal"].includes(room))
         rewrite.on("body", {
           element(el) {
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
         });
-      if (["/try/store/", "/try/realms/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
+      if (["/try/store/", "/try/realms/", "/try/haven/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
         // Only public sign-in pages may load Google, after the user opts in.
         const policy = result.headers.get("content-security-policy")!;
         result.headers.set("content-security-policy", policy
