@@ -40,7 +40,10 @@ const CODE_ATTEMPTS: u32 = 5;
 
 /// Context carrying an accurate retry delay for a directory refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryAfterMs(pub u64);
+pub struct RetryAfterMs {
+    /// The remaining cooldown, in milliseconds.
+    pub remaining: u64,
+}
 
 impl std::fmt::Display for RetryAfterMs {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -289,7 +292,9 @@ impl DirectoryAuth {
             return Err(anyhow::Error::new(Refusal::RateLimited(
                 "a code was sent a moment ago; wait a minute before asking again".to_owned(),
             ))
-            .context(RetryAfterMs(retry_after_ms)));
+            .context(RetryAfterMs {
+                remaining: retry_after_ms,
+            }));
         }
         if !self.codes.contains_key(&key) {
             if self.codes.len() >= CODE_PENDING_LIMIT {
@@ -848,7 +853,7 @@ mod tests {
         ));
         assert_eq!(
             error.downcast_ref::<RetryAfterMs>(),
-            Some(&RetryAfterMs(59_999))
+            Some(&RetryAfterMs { remaining: 59_999 })
         );
     }
 

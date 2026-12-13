@@ -892,15 +892,15 @@ pub(super) fn refusal_status(error: &anyhow::Error) -> StatusCode {
 fn refusal_response(error: &anyhow::Error) -> Response {
     if let Some(Refusal::RateLimited(message)) = error.downcast_ref::<Refusal>() {
         let body = match error.downcast_ref::<RetryAfterMs>() {
-            Some(RetryAfterMs(retry_ms)) => {
-                let retry_after = retry_ms.div_ceil(1_000).to_string();
+            Some(RetryAfterMs { remaining }) => {
+                let retry_after = remaining.div_ceil(1_000).to_string();
                 return (
                     StatusCode::TOO_MANY_REQUESTS,
                     [(header::RETRY_AFTER, retry_after)],
                     Json(serde_json::json!({
                         "error": message,
                         "reason": "rate_limited",
-                        "retry_after_ms": retry_ms,
+                        "retry_after_ms": remaining,
                     })),
                 )
                     .into_response();
@@ -1710,7 +1710,7 @@ mod tests {
     #[tokio::test]
     async fn directory_rate_limit_reports_known_cooldown_and_omits_unknown_delay() {
         let known = anyhow::Error::new(Refusal::RateLimited("wait".to_owned()))
-            .context(RetryAfterMs(55_250));
+            .context(RetryAfterMs { remaining: 55_250 });
         let response = refusal_response(&known);
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(response.headers()[header::RETRY_AFTER], "56");
