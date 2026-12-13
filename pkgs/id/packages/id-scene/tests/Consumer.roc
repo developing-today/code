@@ -1,0 +1,128 @@
+import scene.Viewport
+import scene.Camera
+import scene.Grid
+import scene.StepClock
+import scene.Animation
+
+Consumer := {}.{}
+
+# Oracle: integer fit, half-open margins and inverse projection on an odd surface.
+expect match Viewport.fit({ width: 4, height: 3 }, { width: 19, height: 13 }) {
+    Err(_) => Bool.False
+    Ok(view) => {
+        outside = match Viewport.pick(view, { x: 17, y: 0 }) {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+        inverse = match Viewport.project(view, { x: 3, y: 2 }) {
+            Err(_) => Bool.False
+            Ok(pixel) => match Viewport.pick(view, pixel) {
+                Err(_) => Bool.False
+                Ok(cell) => pixel.x == 13 and pixel.y == 8 and cell.x == 3 and cell.y == 2
+            }
+        }
+        view.scale == 4 and outside and inverse
+    }
+}
+
+expect match Viewport.fit({ width: 4, height: 3 }, { width: 3, height: 8 }) {
+    Err(TooSmall) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle: [71, 101) hits tiles 4..6. Clipping an adjacent object yields nothing.
+expect match Camera.tiles(Camera.follow(101, 30, 99), 16) {
+    Ok(span) => span.start == 4 and span.end == 7
+    _ => Bool.False
+}
+
+expect match Camera.clip(Camera.follow(12, 25, 3), { start: 12, end: 14 }) {
+    Err(Invisible) => Bool.True
+    _ => Bool.False
+}
+
+expect match Camera.tiles({ start: 3, end: 3 }, 16) {
+    Ok(span) => span.start == span.end
+    _ => Bool.False
+}
+
+board : Grid.Board
+board = { columns: 17, rows: 9 }
+
+# Oracle: exhaustive round trip for all dense indices on a rectangular board.
+round_trip : U64 -> Bool
+round_trip = |offset| {
+    if offset == 153 {
+        match Grid.at(board, offset) {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+    } else {
+        match Grid.at(board, offset) {
+            Err(_) => Bool.False
+            Ok(cell) => match Grid.index(board, cell) {
+                Err(_) => Bool.False
+                Ok(value) => value == offset and round_trip(offset + 1)
+            }
+        }
+    }
+}
+
+expect round_trip(0)
+
+expect match Grid.step(board, { x: 0, y: 7 }, Grid.Direction.West, Grid.Edges.Wrap) {
+    Ok(cell) => cell.x == 16 and cell.y == 7
+    _ => Bool.False
+}
+
+expect match Grid.step(board, { x: 0, y: 7 }, Grid.Direction.West, Grid.Edges.Stop) {
+    Err(Boundary) => Bool.True
+    _ => Bool.False
+}
+
+expect match Grid.index({ columns: 18446744073709551615, rows: 2 }, { x: 1, y: 1 }) {
+    Err(Overflow) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle: every elapsed unit is either simulated, explicitly dropped, or carried.
+conserved : U64 -> Bool
+conserved = |elapsed| match StepClock.advance(16, 3, 7, elapsed) {
+    Err(_) => Bool.False
+    Ok(batch) => {
+        total = (batch.steps + batch.dropped) * 16 + batch.carry
+        valid = total == elapsed + 7 and batch.steps <= 3 and batch.carry < 16
+        if elapsed == 0 { valid } else { valid and conserved(elapsed - 1) }
+    }
+}
+
+expect conserved(128)
+
+expect match StepClock.advance(16, 3, 7, 101) {
+    Ok(batch) => batch.steps == 3 and batch.dropped == 3 and batch.carry == 12
+    _ => Bool.False
+}
+
+expect match StepClock.advance(16, 3, 16, 1) {
+    Err(InvalidCarry) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle: endpoints occur once per reversal, and a one-shot ends at duration * count.
+ping : U64, U64 -> Bool
+ping = |time, wanted| match Animation.sample(3, 10, Animation.Mode.PingPong, time) {
+    Ok(sample) => sample.frame == wanted and !sample.finished
+    _ => Bool.False
+}
+
+expect ping(0, 0) and ping(10, 1) and ping(20, 2) and ping(30, 1) and ping(40, 0)
+
+expect match Animation.sample(3, 10, Animation.Mode.Once, 30) {
+    Ok(sample) => sample.frame == 2 and sample.finished
+    _ => Bool.False
+}
+
+expect match Animation.sample(3, 10, Animation.Mode.Loop, 31) {
+    Ok(sample) => sample.frame == 0 and !sample.finished
+    _ => Bool.False
+}

@@ -101,7 +101,7 @@ export const classics = new Map([
 
 export const gardenListing = {
   name:"Bloom Commons",
-  description:"Plant four kinds of wildflowers and water your neighbors’ seedlings. Help a shared, million-cell garden bloom, one plot at a time.",
+  description:"Follow a Bee Trail with friends. Plant four kinds of wildflowers, water buds and collect nectar in a shared garden of over a million tiles.",
   mode:"Online together",
   family:"strategy",
 };

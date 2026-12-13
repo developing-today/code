@@ -421,6 +421,45 @@ test('CLI control: dry run exits 3 without writing; --apply exits 0 and writes',
   assert.ok(fs.readFileSync(configPath, 'utf8').includes('acme-2'));
 });
 
+test('--apply --open-pr refuses pre-staged unrelated files before writing or committing', () => {
+  const fixture = controlFixture();
+  const repo = path.dirname(fixture.configPath);
+  const configPath = path.join(repo, '.opencode', 'opencode.jsonc');
+  fs.mkdirSync(path.dirname(configPath));
+  fs.renameSync(fixture.configPath, configPath);
+  const { configText, sourceDir, modelsDev } = fixture;
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${args.join(' ')}: ${result.stderr}`);
+    return result.stdout.trim();
+  };
+  git('init', '-b', 'main');
+  git('config', 'user.name', 'catalog-sync-test');
+  git('config', 'user.email', 'catalog-sync-test@example.invalid');
+  git('add', '.opencode/opencode.jsonc');
+  git('commit', '-m', 'initial catalog');
+  const headBefore = git('rev-parse', 'HEAD');
+  const unrelated = path.join(repo, 'private-staged.txt');
+  fs.writeFileSync(unrelated, 'must not enter catalog PR\n');
+  git('add', 'private-staged.txt');
+  const stagedBefore = git('diff', '--cached', '--name-only');
+
+  const result = runCli([
+    '--config', configPath,
+    '--models-dev', modelsDev,
+    '--source-dir', sourceDir,
+    '--repo', repo,
+    '--apply',
+    '--open-pr',
+  ]);
+
+  assert.notEqual(result.status, 0, `${result.stdout} ${result.stderr}`);
+  assert.equal(fs.readFileSync(configPath, 'utf8'), configText);
+  assert.equal(git('rev-parse', 'HEAD'), headBefore);
+  assert.equal(git('diff', '--cached', '--name-only'), stagedBefore);
+  assert.match(result.stderr, /staged/i);
+});
+
 // ---------------------------------------------------------------------------
 // #4588: config resolution — OPENCODE_CONFIG_PATH names the runtime overlay
 // since #4544 and must never become this tool's target
