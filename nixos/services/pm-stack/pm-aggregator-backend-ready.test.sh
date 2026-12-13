@@ -30,6 +30,22 @@ expect_present "$module" 'pm-aggregator-backend-ready.sh} ${toString cfg.aggrega
   "readiness gate probes the private backend port with a bounded timeout"
 expect_present "$module" 'Requires = [ "pm-aggregator.service" ];' \
   "proxy remains ordered after the backend service"
+expect_present "$module" '"${pkgs.coreutils}/bin/env PM_PROJECTOR_URL=http://127.0.0.1:${toString cfg.projectorPort} "' \
+  "managed aggregator process pins the projector URL and configured port after EnvironmentFile"
+expect_present "$module" '"${aggState}/.env"' \
+  "aggregator still loads its state EnvironmentFile, including legacy installs"
+
+# Named oracle: a legacy EnvironmentFile value of off must lose to the
+# service's env assignment, and the managed URL includes the configured port.
+stale_projector_url=off
+managed_projector_url=http://127.0.0.1:5017
+resolved_projector_url="$(PM_PROJECTOR_URL="$stale_projector_url" env PM_PROJECTOR_URL="$managed_projector_url" sh -c 'printf %s "$PM_PROJECTOR_URL"')"
+if [[ $resolved_projector_url == "$managed_projector_url" ]]; then
+  echo "PASS: stale PM_PROJECTOR_URL=off resolves to the managed projector URL and port"
+else
+  echo "FAIL: stale PM_PROJECTOR_URL=off resolved to $resolved_projector_url" >&2
+  failures=$((failures + 1))
+fi
 
 if [[ -f $helper ]]; then
   if python3 - "$helper" <<'PY'
