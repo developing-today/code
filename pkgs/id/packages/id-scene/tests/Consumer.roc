@@ -140,7 +140,7 @@ expect match Animation.sample(3, 10, Animation.Mode.Loop, 31) {
 }
 
 grid_offsets : Grid.Board, List(Grid.Cell) -> List(U64)
-grid_offsets = |board, cells| List.map(cells, |cell| cell.y * board.columns + cell.x)
+grid_offsets = |grid_shape_for_offsets, cells| List.map(cells, |cell| cell.y * grid_shape_for_offsets.columns + cell.x)
 
 expect {
     corner = { x: 0, y: 0 }
