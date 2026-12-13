@@ -6,11 +6,17 @@ plugins {
 // The web host and Android read the same generated catalog.
 val seedCatalog by tasks.registering(Sync::class) {
     from(rootProject.file("../../id-explorer/src/packaged.json"))
+    // Both the player and its gallery statically import this shared policy.
+    // A Fleet handoff may contain only built/try/player, so take the exact
+    // source file from this checkout, just as build-starter.sh does.
+    from(rootProject.file("../../id-explorer/community/target.mjs")) {
+        into("try/community")
+    }
     // Compile once in the web job and pass the verified tree to the
     // Android job. A catalog-only build remains possible without Roc.
     from(rootProject.file("../../id-explorer/built/try/player")) {
         into("try/player")
-        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "apps/*-web.wasm")
+        include("*.html", "*.json", "*.css", "*.mjs", "club/*.mjs", "club/*.css", "apps/*-web.wasm")
     }
     into(layout.buildDirectory.dir("generated/catalogAssets"))
 }
@@ -33,6 +39,13 @@ android {
 }
 
 tasks.named("preBuild").configure { dependsOn(seedCatalog) }
+
+tasks.withType<Test>().configureEach {
+    dependsOn(seedCatalog)
+    val assets = layout.buildDirectory.dir("generated/catalogAssets")
+    inputs.dir(assets)
+    systemProperty("launchpad.assets", assets.get().asFile.absolutePath)
+}
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
