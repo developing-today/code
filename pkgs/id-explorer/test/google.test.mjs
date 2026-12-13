@@ -21,7 +21,7 @@ test("Google sign-in requires a web client ID and a signed, current nonce for th
   let fetches = 0;
   t.mock.method(globalThis,"fetch",async (url,options)=>{
     assert.equal(url,"https://www.googleapis.com/oauth2/v3/certs");
-    assert.equal(options.redirect,"error");
+    assert.equal(options.redirect,"manual");
     fetches++;
     return Response.json({keys:[key]},{headers:{"Cache-Control":"public, max-age=3600"}});
   });
@@ -67,6 +67,7 @@ test("Google sign-in requires a web client ID and a signed, current nonce for th
   const good = await token();
   assert.equal(await verify(good),"subject-A");
   assert.equal(await verify(await token({iss:"accounts.google.com",azp:clientId,email:"different@example.com"})),"subject-A");
+  assert.equal(await verify(await token({aud:[clientId],azp:clientId})),"subject-A");
   assert.equal(await verify(await token({sub:"subject-B"})),"subject-B");
   await assert.rejects(verifyGoogle(good,clientId,nonce+"x"));
   await assert.rejects(verifyGoogle(good,"",nonce));
@@ -75,7 +76,7 @@ test("Google sign-in requires a web client ID and a signed, current nonce for th
   for (const changes of [
     {iss:"https://example.com"},{exp:now-1},{exp:undefined},{iat:now+300},{iat:undefined},
     {nbf:now+300},{sub:""},{sub:"a".repeat(256)},{sub:12345},{sub:undefined},
-    {aud:"other"},{azp:"other"},{nonce:undefined},{nonce:"different"},
+    {aud:"other"},{aud:[]},{aud:[clientId,"other"]},{aud:[clientId],azp:"other"},{azp:"other"},{nonce:undefined},{nonce:"different"},
   ]) await assert.rejects(verify(await token(changes)));
   for (const header of [{alg:"none"},{alg:"HS256"},{kid:"changed"},{kid:undefined},{crit:["extra"]}])
     await assert.rejects(verify(await token({},header)));

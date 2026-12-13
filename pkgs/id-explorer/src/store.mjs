@@ -4,7 +4,7 @@ import { bundled } from "./bundled.mjs";
 import { MAX_PACKAGE, collectRetired, getPackage, putPackage, reserve, scheduleSweep } from "./r2.mjs";
 
 const seeds = [
-  ["flight", "Flight Recorder", "Follow a bird through a flock. Scrub through a sample or explore your own recording.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], null],
+  ["flight", "Flight Simulator", "Steer live flocks of birds. Drag their starting points, route or orbit centers, and save your flight. Open Flight Recorder for playback.", "/try/flight/", "Simulation enthusiasts", ["Canvas"], "/try/flight.download"],
   ...tools.map(t=>[t.id,t.title,t.description,"/try/#"+t.id,t.audience,["WebAssembly"],"/try/everyday.download"]),
   ["crew-calls", "Crew Calls", "Pick game night times across time zones, invite friends, collect their replies and export a calendar event.", "/try/crew/", "Teams and friends", [], null],
   ["signal-loom", "Signal Loom", "Turn the relay tiles to light a star grid. Challenge friends on the same puzzle or play the daily board.", "/try/signal/", "Puzzle lovers", [], null],
@@ -19,7 +19,7 @@ const seeds = [
   degraded: asset === "/try/everyday.download" ? "Without storage, use JSON files to save your work." : "",
   topology:"local", shards:1, capacity:1, version:"Bundled", featured:i === 0,
   image:"", video:"", pages:[], asset, filename: {
-    "/try/tables.download":"ID-Tables.html", "/try/everyday.download":"ID-Everyday.html", "/try/runtime.mjs":"runtime.mjs",
+    "/try/flight.download":"ID-Flight.html", "/try/tables.download":"ID-Tables.html", "/try/everyday.download":"ID-Everyday.html", "/try/runtime.mjs":"runtime.mjs",
   }[asset] ?? null
 })).concat(bundled);
 

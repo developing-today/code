@@ -1,5 +1,5 @@
 import { LinkedIDs } from "./linked-ids.mjs";
-import { validClientId, verifyGoogle } from "./google.mjs";
+import { GoogleSignInError, validClientId, verifyGoogle } from "./google.mjs";
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse,
@@ -180,7 +180,14 @@ export class PublisherAccounts {
           result.authenticationInfo.newCounter,row.credential,row.counter);
         publisher = updated[0].publisher;
       } else if (flow === "google" && this.clientId) {
-        const sub = await verifyGoogle(response.id,this.clientId,pending.challenge);
+        let sub;
+        try {
+          sub = await verifyGoogle(response.id,this.clientId,pending.challenge);
+        } catch (error) {
+          // Malformed JSON/base64 and WebCrypto errors can contain input data.
+          const failure = error instanceof GoogleSignInError ? error : new GoogleSignInError();
+          return reply({error:failure.message,code:failure.code},failure.status);
+        }
         publisher = this.links.google(await digest("google:"+sub),()=>"u-"+random());
       } else if (flow === "key") {
         if (!/^[a-f0-9]{64}$/.test(response.id) || typeof response.signature !== "string" ||
