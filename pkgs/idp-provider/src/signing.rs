@@ -119,9 +119,23 @@ impl TokenSigner {
     /// Mint a compact JWS (RS256) over the given claims object,
     /// signed with the active key.
     pub fn sign_jwt(&self, claims: &serde_json::Value) -> Result<String, String> {
+        self.sign_jwt_typed(claims, "JWT")
+    }
+
+    /// Mint a compact JWS (RS256) over the given claims object
+    /// with an explicit JOSE `typ` header, signed with the active
+    /// key. Access tokens are minted with `at+jwt` (RFC 9068
+    /// §2.1) so a resource server can separate them from ID
+    /// tokens by header alone, before any claim is read; ID
+    /// tokens keep the generic `JWT` type via [`Self::sign_jwt`].
+    pub fn sign_jwt_typed(
+        &self,
+        claims: &serde_json::Value,
+        typ: &str,
+    ) -> Result<String, String> {
         let header = serde_json::json!({
             "alg": "RS256",
-            "typ": "JWT",
+            "typ": typ,
             "kid": self.active_kid,
         });
         let encode = |v: &serde_json::Value| -> Result<String, String> {
