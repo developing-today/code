@@ -3315,11 +3315,9 @@ mod tests {
         assert_eq!(hub.open_count(), 0, "refused callers never look up a world");
 
         hub.create("present").await.unwrap();
-        let before_matching = hub.open_count();
         let matching = first_response(&hub, Some("us"), "present").await;
-        assert_ne!(matching["message"], "unknown world");
-        assert!(
-            hub.open_count() > before_matching,
+        assert_eq!(
+            matching["message"], "join denied",
             "matching jurisdiction reaches normal capability checks"
         );
     }
