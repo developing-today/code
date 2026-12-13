@@ -191,19 +191,28 @@ describe("buildQueueView (#1160)", () => {
         poolItem({ ref: closed, title: "Closed active", status: "In Progress", state: "closed" }),
         poolItem({ ref: closedBlocked, title: "Closed blocked", status: "Blocked", state: "closed" }),
         poolItem({ ref: merged, title: "Merged queued", status: "Todo", state: "merged" }),
-        poolItem({ ref: resolvedOnly, title: "Resolved blocker only", status: "Blocked", blockedBy: [closed] }),
-        poolItem({ ref: openWithUnknown, title: "Unknown blocker remains", status: "Blocked", blockedBy: [closed, unknown] }),
+        poolItem({ ref: resolvedOnly, title: "Resolved blocker only", status: "Blocked", blockedBy: [closed, merged] }),
+        poolItem({
+          ref: openWithUnknown,
+          title: "Unknown blocker remains",
+          status: "Blocked",
+          blockedBy: [closed, merged, unknown],
+        }),
       ],
       items: new Map(),
       orchestration: section([
         task("Only resolved dependency", "blocked", "today", {
           ref: "developing-today/code#110",
-          blockedBy: [{ task: "Closed prerequisite", ref: closed, status: "in-progress" }],
+          blockedBy: [
+            { task: "Closed prerequisite", ref: closed, status: "in-progress" },
+            { task: "Merged prerequisite", ref: merged, status: "in-progress" },
+          ],
         }),
         task("Unknown dependency remains", "blocked", "today", {
           ref: orchestrationWithUnknown,
           blockedBy: [
             { task: "Closed prerequisite", ref: closed, status: "in-progress" },
+            { task: "Merged prerequisite", ref: merged, status: "in-progress" },
             { task: "Unobserved prerequisite", ref: unknown, status: "in-progress" },
           ],
         }),
