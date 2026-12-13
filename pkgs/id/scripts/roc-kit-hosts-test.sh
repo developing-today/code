@@ -28,11 +28,33 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "./examples/roc-web-wasm/web/runtime.mjs";
 const dir = process.argv[2];
-// Oracles: Wasm validation for the world ABI, exact text, edit history,
-// byte limits, actions and persistence at the browser host boundary.
-assert.ok(WebAssembly.validate(await readFile(dir + "/program.wasm")));
+// Oracle: run identical events through independent browser and world ABIs.
+// Compare visible results, semantic actions and canonical saves after each event.
+const { instance } = await WebAssembly.instantiate(await readFile(dir + "/program.wasm"), {});
+const world = instance.exports;
+let model = world.plaza_init(0n);
 const pad = await WebWasmApp.instantiate(await readFile(dir + "/web.wasm"));
-const send = text => pad.update(1, text);
+const read = ptr => new TextDecoder().decode(
+  new Uint8Array(world.memory.buffer, ptr, world.plaza_out_len())
+);
+function apply(text, transition) {
+  const bytes = new TextEncoder().encode(text);
+  const size = Math.max(bytes.length, 1);
+  const ptr = world.plaza_alloc(size);
+  try {
+    new Uint8Array(world.memory.buffer, ptr, bytes.length).set(bytes);
+    model = transition(ptr, bytes.length);
+  } finally {
+    world.plaza_free(ptr, size);
+  }
+  assert.deepEqual(JSON.parse(read(world.plaza_records(model))), pad.records());
+  assert.deepEqual(JSON.parse(read(world.plaza_view(model))), JSON.parse(pad.view()));
+  assert.equal(read(world.plaza_snapshot(model)), pad.snapshot());
+}
+function send(text) {
+  pad.update(1, text);
+  apply(text, (ptr, n) => world.plaza_update(model, 1, ptr, n));
+}
 assert.equal(pad.records().app_id, "field-notes");
 assert.deepEqual(JSON.parse(pad.view()).actions.map(a => a.action), ["undo", "redo", "example", "reset"]);
 const line = "set " + "é".repeat(60);
@@ -48,10 +70,11 @@ send("redo");
 assert.equal(pad.snapshot(), "set another draft");
 send("reset");
 pad.restore(line);
+apply(line, world.plaza_restore);
 assert.equal(pad.snapshot(), line);
 send("undo");
 assert.equal(pad.records().ok, false);
-console.log("World module validated and browser draft replay passed");
+console.log("World and browser edit, undo, rejection and restore transcripts agree");
 JS
 
 bash examples/roc-stdio/build-host.sh

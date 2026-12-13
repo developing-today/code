@@ -115,4 +115,4 @@ modules, run `node examples/roc-web-wasm/test/roc-kit.mjs` and
 
 For a full adapter check, run `bash scripts/roc-kit-hosts-test.sh` in the same
 Linux toolchain with Node.js and Zig. It builds a new app in a temporary
-directory, executes native and web transcripts, and validates the world module.
+directory, compares browser and world output after each event, and checks the native transcript.
