@@ -451,14 +451,14 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--find", action="store_true", help="list matching declarations as JSON")
     mode.add_argument("--matrix", action="store_true", help="join declarations to historical task receipts")
     mode.add_argument("--coverage", action="store_true", help="count recorded app/surface pairs and list gaps")
-    parser.add_argument("--app", action="append", default=[], help="filter exact app IDs in --find or require them in --coverage (repeatable)")
+    parser.add_argument("--app", action="append", default=[], help="filter exact app IDs in --find or --matrix, or require them in --coverage (repeatable)")
     parser.add_argument("--at-revision", help="count only receipts for this full commit SHA")
     parser.add_argument("--require-complete", action="store_true", help="exit 1 on missing pairs at a specified revision")
     parser.add_argument("--host", action="append", default=[], help="require this supported host (repeatable)")
     parser.add_argument("--interface", action="append", default=[], help="require this interface table (repeatable)")
     args = parser.parse_args(argv)
-    if args.app and not (args.find or args.coverage):
-        parser.error("--app needs --find or --coverage")
+    if args.app and not (args.find or args.matrix or args.coverage):
+        parser.error("--app needs --find, --matrix or --coverage")
     if (args.at_revision is not None or args.require_complete) and not args.coverage:
         parser.error("receipt requirements need --coverage")
     if args.at_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", args.at_revision):
@@ -476,7 +476,7 @@ def main(argv: list[str] | None = None) -> int:
         rows, revision = scan_manifests(tracked_manifest_paths(REPO_ROOT), APPS_ROOT)
         if args.find or args.matrix or args.coverage:
             result = find_apps(rows, revision, args.host, args.interface,
-                               apps=args.app if args.find else None)
+                               apps=args.app if args.find or args.matrix else None)
             if args.coverage:
                 result = coverage(result, load_receipts(RECEIPTS_PATH),
                                   apps=args.app, revision=args.at_revision)
