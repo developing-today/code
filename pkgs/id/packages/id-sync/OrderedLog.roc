@@ -23,7 +23,7 @@ OrderedLog := {}.{
                             Ok(last) => before(last, item)
                         }
                     }
-                    $seen = Set.insert($seen, id)
+                    $seen = Dict.insert($seen, id, Bool.True)
                     $entries = List.append($entries, item)
                 }
             }
