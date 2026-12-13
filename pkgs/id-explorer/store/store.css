@@ -486,9 +486,18 @@ dialog::backdrop {
     justify-content: space-between;
     gap: 0;
   }
-  nav button {
-    font-size: 14px;
-    padding: 9px 6px;
+  .tools nav {
+    flex-wrap: wrap;
+  }
+  .tools nav button {
+    flex: 1 0 auto;
+    font-size: clamp(13px, 3.8vw, 14px);
+    padding: 9px 4px;
+    min-height: 44px;
+    white-space: nowrap;
+  }
+  .rail button {
+    padding-inline: 7px;
   }
   .rail {
     margin-bottom: 7px;
@@ -602,6 +611,16 @@ dialog::backdrop {
 .rail button {
   min-height: 44px;
   min-width: 44px;
+}
+#step-listing:not([hidden]) {
+  display: flex;
+  gap: 4px;
+}
+#prev::before { content: "↑"; }
+#next::before { content: "↓"; }
+@media (max-width: 740px) {
+  #prev::before { content: "←"; }
+  #next::before { content: "→"; }
 }
 #all-apps {
   background: #173431;

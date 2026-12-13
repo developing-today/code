@@ -129,6 +129,35 @@ async function snapshot(page,name) {
 }
 
 async function exercise() {
+  const probe=await browser.newPage({ignoreHTTPSErrors:true,viewport:{width:390,height:790},hasTouch:true});
+  let sockets=0;
+  probe.on("websocket",()=>sockets++);
+  probe.on("pageerror",e=>errors.push(e.message));
+  await probe.goto(home.split("#")[0]);
+  await probe.waitForSelector("#rescue[data-status=playing]");
+  await probe.tap('[data-find="fox"]');
+  await read(probe,"rScore",150);
+  await fits(probe);
+  assert.equal(sockets,0);
+  const scenes=await probe.evaluate(async()=>{
+    const {showScreens}=await import("../store/showcase.mjs");
+    const box=document.createElement("div"), poster=document.createElement("div");
+    box.hidden=true;
+    box.append(poster);
+    document.body.append(box);
+    await showScreens({id:"aurora-reach",title:"Aurora Reach"},poster,
+      document.createElement("div"),document.createElement("details"));
+    const frames=new Set();
+    for(let i=0;i<3;i++) {
+      frames.add(box.querySelector("canvas").toDataURL());
+      box.querySelector('[aria-label="Next screenshot"]').click();
+    }
+    return frames.size;
+  });
+  assert.equal(scenes,3);
+  await probe.close();
+  console.log("Rescue default HTTPS launch, offline pickup and three store screenshots passed");
+
   const {page:phone,zones:a}=await sailor("mobile",360,820);
   // Oracle: the first four eastward moves sail the tutorial leg exactly
   // on par, earning 100 + a 25 point streak bonus. Reload must keep it.
