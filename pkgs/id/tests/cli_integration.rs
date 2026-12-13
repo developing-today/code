@@ -4938,7 +4938,14 @@ mod serve_tests {
         assert!(rows.contains("rank-fixture-c") && rows.contains("rank-fixture-a"));
         assert!(!rows.contains("rank-fixture-b"));
         assert_eq!(
-            search(&["search", "--first", "2", "--count", "rank-fixture", "rank-fixture-a"]),
+            search(&[
+                "search",
+                "--first",
+                "2",
+                "--count",
+                "rank-fixture",
+                "rank-fixture-a"
+            ]),
             "2\n"
         );
         assert_eq!(

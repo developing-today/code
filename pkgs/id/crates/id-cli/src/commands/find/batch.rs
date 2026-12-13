@@ -57,7 +57,12 @@ impl Source {
         match self {
             Self::Local(store) => {
                 collect_local_find_matches(
-                    store.as_store().tags().list().await.map_err(anyhow::Error::from),
+                    store
+                        .as_store()
+                        .tags()
+                        .list()
+                        .await
+                        .map_err(anyhow::Error::from),
                     query,
                     prefer_name,
                     window,
@@ -82,7 +87,10 @@ pub(super) async fn collect_local_find_matches<E: Into<anyhow::Error>>(
     let mut ranked = RankedFind::new(query, prefer_name, window, exclude)?;
     let mut list = list.context("failed to list local tags")?;
     while let Some(item) = list.next().await {
-        ranked.push(item.map_err(Into::into).context("failed to read local tag")?)?;
+        ranked.push(
+            item.map_err(Into::into)
+                .context("failed to read local tag")?,
+        )?;
     }
     Ok(ranked.finish())
 }
@@ -161,7 +169,9 @@ pub(super) async fn unbounded(
     no_relay: bool,
 ) -> Result<Vec<FindMatch>> {
     let mut source = Source::open(node, no_relay).await?;
-    let result = source.find(query, prefer_name, None, &SearchOptions::default()).await;
+    let result = source
+        .find(query, prefer_name, None, &SearchOptions::default())
+        .await;
     let closed = source.close().await;
     let (_, rows) = result?;
     closed?;
@@ -214,7 +224,11 @@ async fn collect(
     let mut total = 0_u64;
     let mut selected = VecDeque::new();
     for query in queries {
-        let available = if trailing { limit } else { limit - selected.len() };
+        let available = if trailing {
+            limit
+        } else {
+            limit - selected.len()
+        };
         let window = if matches!(output, Output::Count) {
             Some(FindWindow::Count)
         } else if available <= MAX_FIND_ROWS as usize {
@@ -269,51 +283,112 @@ mod tests {
         }
     }
 
-    fn row(name:&str)->FindMatch {
-        FindMatch{hash:Hash::from_bytes([7;32]),name:name.into(),kind:MatchKind::Contains,is_hash_match:false}
+    fn row(name: &str) -> FindMatch {
+        FindMatch {
+            hash: Hash::from_bytes([7; 32]),
+            name: name.into(),
+            kind: MatchKind::Contains,
+            is_hash_match: false,
+        }
     }
 
     #[tokio::test]
     async fn old_peer_negotiates_once_and_exclusions_stay_private() {
-        let mut peer=Peer {
-            requests:vec![],
-            replies:VecDeque::from([
-                MetaResponse::Error{message:"malformed request: unknown discriminant".into()},
-                MetaResponse::Find{matches:vec![row("a"),row("b")]},
-                MetaResponse::Find{matches:vec![]},
-                MetaResponse::Find{matches:vec![row("skip"),row("keep")]},
-            ])
+        let mut peer = Peer {
+            requests: vec![],
+            replies: VecDeque::from([
+                MetaResponse::Error {
+                    message: "malformed request: unknown discriminant".into(),
+                },
+                MetaResponse::Find {
+                    matches: vec![row("a"), row("b")],
+                },
+                MetaResponse::Find { matches: vec![] },
+                MetaResponse::Find {
+                    matches: vec![row("skip"), row("keep")],
+                },
+            ]),
         };
-        let opts=SearchOptions::default();
-        let mut legacy=false;
-        let (_,rows)=remote(&mut peer,&mut legacy,"",true,Some(FindWindow::Last(1)),&opts).await.unwrap();
+        let opts = SearchOptions::default();
+        let mut legacy = false;
+        let (_, rows) = remote(
+            &mut peer,
+            &mut legacy,
+            "",
+            true,
+            Some(FindWindow::Last(1)),
+            &opts,
+        )
+        .await
+        .unwrap();
         assert!(legacy);
-        assert_eq!(rows[0].name,"b");
-        remote(&mut peer,&mut legacy,"",true,Some(FindWindow::Count),&opts).await.unwrap();
-        let opts=SearchOptions::new(Some(1),None,false,vec!["SKIP".into()]);
-        legacy=false;
-        let (count,rows)=remote(&mut peer,&mut legacy,"",true,Some(FindWindow::First(1)),&opts).await.unwrap();
-        assert_eq!(count,1);
-        assert_eq!(rows[0].name,"keep");
-        assert!(matches!(peer.requests[0],MetaRequest::FindWindow{..}));
-        assert!(peer.requests[1..].iter().all(|req| matches!(req,MetaRequest::Find{..})));
+        assert_eq!(rows[0].name, "b");
+        remote(
+            &mut peer,
+            &mut legacy,
+            "",
+            true,
+            Some(FindWindow::Count),
+            &opts,
+        )
+        .await
+        .unwrap();
+        let opts = SearchOptions::new(Some(1), None, false, vec!["SKIP".into()]);
+        legacy = false;
+        let (count, rows) = remote(
+            &mut peer,
+            &mut legacy,
+            "",
+            true,
+            Some(FindWindow::First(1)),
+            &opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(rows[0].name, "keep");
+        assert!(matches!(peer.requests[0], MetaRequest::FindWindow { .. }));
+        assert!(
+            peer.requests[1..]
+                .iter()
+                .all(|req| matches!(req, MetaRequest::Find { .. }))
+        );
     }
 
     #[tokio::test]
     async fn bad_lengths_and_store_errors_are_not_downgrades() {
-        let mut peer=Peer {
-            requests:vec![],
-            replies:VecDeque::from([
-                MetaResponse::Error{message:"read failed".into()},
-                MetaResponse::FindWindow{total:1,matches:vec![]},
-                MetaResponse::FindWindow{total:2,matches:vec![row("unexpected")]},
-            ])
+        let mut peer = Peer {
+            requests: vec![],
+            replies: VecDeque::from([
+                MetaResponse::Error {
+                    message: "read failed".into(),
+                },
+                MetaResponse::FindWindow {
+                    total: 1,
+                    matches: vec![],
+                },
+                MetaResponse::FindWindow {
+                    total: 2,
+                    matches: vec![row("unexpected")],
+                },
+            ]),
         };
-        let mut legacy=false;
-        for window in [FindWindow::Count,FindWindow::First(1),FindWindow::Count] {
-            assert!(remote(&mut peer,&mut legacy,"a",true,Some(window),&SearchOptions::default()).await.is_err());
+        let mut legacy = false;
+        for window in [FindWindow::Count, FindWindow::First(1), FindWindow::Count] {
+            assert!(
+                remote(
+                    &mut peer,
+                    &mut legacy,
+                    "a",
+                    true,
+                    Some(window),
+                    &SearchOptions::default()
+                )
+                .await
+                .is_err()
+            );
             assert!(!legacy);
         }
-        assert_eq!(peer.requests.len(),3);
+        assert_eq!(peer.requests.len(), 3);
     }
 }

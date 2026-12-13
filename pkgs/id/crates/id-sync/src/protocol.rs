@@ -980,13 +980,6 @@ pub enum PublicationOutcome {
         /// The live publications.
         items: Vec<WirePublicationStatus>,
     },
-    /// Response to [`MetaRequest::FindWindow`].
-    FindWindow {
-        /// Count before the requested limit.
-        total: u64,
-        /// Requested rows, empty for a count.
-        matches: Vec<FindMatch>,
-    },
 }
 
 /// The serve-side publication control the meta protocol dispatches
@@ -1188,6 +1181,13 @@ pub enum MetaResponse {
     Publications {
         /// The live publications, with live addresses.
         items: Vec<WirePublicationStatus>,
+    },
+    /// Response to [`MetaRequest::FindWindow`].
+    FindWindow {
+        /// Count before the requested limit.
+        total: u64,
+        /// Requested rows, empty for a count.
+        matches: Vec<FindMatch>,
     },
 }
 
@@ -1556,8 +1556,14 @@ impl MetaProtocol {
                 window,
             } => {
                 let result = async {
-                    let mut ranked = ranked::RankedFind::new(&query, prefer_name, Some(window), &[])?;
-                    let mut list = self.store.tags().list().await.context("starting blob tag listing")?;
+                    let mut ranked =
+                        ranked::RankedFind::new(&query, prefer_name, Some(window), &[])?;
+                    let mut list = self
+                        .store
+                        .tags()
+                        .list()
+                        .await
+                        .context("starting blob tag listing")?;
                     while let Some(item) = list.next().await {
                         ranked.push(item.context("reading blob tag listing")?)?;
                     }

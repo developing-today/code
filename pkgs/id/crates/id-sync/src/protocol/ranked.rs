@@ -86,13 +86,16 @@ impl RankedFind {
         let name = String::from_utf8_lossy(item.name.as_ref());
         let lower = name.to_lowercase();
         let name_match = match_kind(&lower, &self.needle);
-        let hash = (name_match.is_none() || !self.exclude.is_empty()).then(|| item.hash.to_string());
+        let hash =
+            (name_match.is_none() || !self.exclude.is_empty()).then(|| item.hash.to_string());
         let Some(kind) = name_match.or_else(|| match_kind(hash.as_deref()?, &self.needle)) else {
             return Ok(());
         };
-        if self.exclude.iter().any(|s| {
-            lower.contains(s) || hash.as_deref().is_some_and(|h| h.contains(s))
-        }) {
+        if self
+            .exclude
+            .iter()
+            .any(|s| lower.contains(s) || hash.as_deref().is_some_and(|h| h.contains(s)))
+        {
             return Ok(());
         }
         self.total += 1;
@@ -107,9 +110,9 @@ impl RankedFind {
                 // Evict only if the new match belongs inside the requested
                 // window. For equal ranks append only for a trailing window.
                 let evicted = match window {
-                    FindWindow::Last(_) => self.ranks[..=rank]
-                        .iter_mut()
-                        .find_map(VecDeque::pop_front),
+                    FindWindow::Last(_) => {
+                        self.ranks[..=rank].iter_mut().find_map(VecDeque::pop_front)
+                    }
                     _ => self.ranks[rank + 1..]
                         .iter_mut()
                         .rev()
@@ -156,7 +159,11 @@ mod tests {
     use proptest::prelude::*;
 
     fn tag(name: &str, hash: u8) -> TagInfo {
-        TagInfo { name:name.into(), format:BlobFormat::Raw, hash:Hash::from_bytes([hash; 32]) }
+        TagInfo {
+            name: name.into(),
+            format: BlobFormat::Raw,
+            hash: Hash::from_bytes([hash; 32]),
+        }
     }
 
     proptest! {
@@ -205,33 +212,34 @@ mod tests {
 
     #[test]
     fn large_listing_retains_only_selected_rows() {
-        let mut count=RankedFind::new("item",false,Some(FindWindow::Count),&[]).unwrap();
-        let mut front=RankedFind::new("item",false,Some(FindWindow::First(8)),&[]).unwrap();
-        let mut back=RankedFind::new("item",false,Some(FindWindow::Last(8)),&[]).unwrap();
+        let mut count = RankedFind::new("item", false, Some(FindWindow::Count), &[]).unwrap();
+        let mut front = RankedFind::new("item", false, Some(FindWindow::First(8)), &[]).unwrap();
+        let mut back = RankedFind::new("item", false, Some(FindWindow::Last(8)), &[]).unwrap();
         for i in 0..100_000_u32 {
-            let name=format!("item-{i}");
-            for collector in [&mut front,&mut back,&mut count] {
-                collector.push(tag(&name,7)).unwrap();
-                assert!(collector.retained<=8);
+            let name = format!("item-{i}");
+            for collector in [&mut front, &mut back, &mut count] {
+                collector.push(tag(&name, 7)).unwrap();
+                assert!(collector.retained <= 8);
             }
-            assert_eq!(count.retained,0);
+            assert_eq!(count.retained, 0);
         }
-        let (total,rows)=count.finish();
-        assert_eq!(total,100_000);
+        let (total, rows) = count.finish();
+        assert_eq!(total, 100_000);
         assert!(rows.is_empty());
-        assert_eq!(front.finish().1[7].name,"item-7");
-        assert_eq!(back.finish().1[0].name,"item-99992");
+        assert_eq!(front.finish().1[7].name, "item-7");
+        assert_eq!(back.finish().1[0].name, "item-99992");
     }
 
     #[test]
     fn bounded_search_rejects_instead_of_truncating() {
-        assert!(RankedFind::new("",true,Some(FindWindow::Last(MAX_FIND_ROWS+1)),&[]).is_err());
-        let mut scan=RankedFind::new("",true,Some(FindWindow::First(MAX_FIND_ROWS)),&[]).unwrap();
-        let name="x".repeat(4096);
+        assert!(RankedFind::new("", true, Some(FindWindow::Last(MAX_FIND_ROWS + 1)), &[]).is_err());
+        let mut scan =
+            RankedFind::new("", true, Some(FindWindow::First(MAX_FIND_ROWS)), &[]).unwrap();
+        let name = "x".repeat(4096);
         for _ in 0..MAX_FIND_ROWS {
-            if let Err(error)=scan.push(tag(&name,0)) {
+            if let Err(error) = scan.push(tag(&name, 0)) {
                 assert!(error.to_string().contains("8 MiB"));
-                assert!(scan.bytes<=WINDOW_BYTES);
+                assert!(scan.bytes <= WINDOW_BYTES);
                 return;
             }
         }

@@ -44,7 +44,7 @@
 //!                               │
 //!                               ▼
 //! ┌────────────────────────────────────────────────────────────────┐
-//! │                     cmd_find_matches                           │
+//! │                     batch::search                              │
 //! │     (core search logic, works locally or via remote node)      │
 //! └────────────────────────────────────────────────────────────────┘
 //!                    │                        │
@@ -78,7 +78,10 @@ use anyhow::{Result, bail};
 use iroh_base::EndpointId;
 
 use self::batch::Output;
-use crate::{FindMatch, TaggedMatch, cmd_get_one, cmd_get_one_remote, helpers::download_output_path, print_match_cli, print_matches_cli};
+use crate::{
+    FindMatch, TaggedMatch, cmd_get_one, cmd_get_one_remote, helpers::download_output_path,
+    print_match_cli, print_matches_cli,
+};
 
 /// Options for filtering and limiting search results.
 #[derive(Debug, Clone, Default)]
@@ -230,8 +233,20 @@ pub async fn cmd_find(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<()> {
-    let output_mode = if options.count { Output::Count } else { Output::Rows };
-    let (count, all_matches) = batch::search(&queries, prefer_name, node.clone(), no_relay, &options, output_mode).await?;
+    let output_mode = if options.count {
+        Output::Count
+    } else {
+        Output::Rows
+    };
+    let (count, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &options,
+        output_mode,
+    )
+    .await?;
     if options.count {
         println!("{count}");
         return Ok(());
@@ -347,8 +362,20 @@ pub async fn cmd_search(
     node: Option<String>,
     no_relay: bool,
 ) -> Result<()> {
-    let output_mode = if options.count { Output::Count } else { Output::Rows };
-    let (count, all_matches) = batch::search(&queries, prefer_name, node.clone(), no_relay, &options, output_mode).await?;
+    let output_mode = if options.count {
+        Output::Count
+    } else {
+        Output::Rows
+    };
+    let (count, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &options,
+        output_mode,
+    )
+    .await?;
     if options.count {
         println!("{count}");
         return Ok(());
@@ -428,7 +455,15 @@ pub async fn cmd_show(
     no_relay: bool,
 ) -> Result<()> {
     let output_mode = if all { Output::Rows } else { Output::Preview };
-    let (_, all_matches) = batch::search(&queries, prefer_name, node.clone(), no_relay, &options, output_mode).await?;
+    let (_, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &options,
+        output_mode,
+    )
+    .await?;
 
     if all_matches.is_empty() {
         bail!("no matches found for: {}", queries.join(", "));
@@ -528,7 +563,15 @@ pub async fn cmd_peek(
     no_relay: bool,
 ) -> Result<()> {
     let output_mode = if all { Output::Rows } else { Output::Preview };
-    let (_, all_matches) = batch::search(&queries, prefer_name, node.clone(), no_relay, &search_opts, output_mode).await?;
+    let (_, all_matches) = batch::search(
+        &queries,
+        prefer_name,
+        node.clone(),
+        no_relay,
+        &search_opts,
+        output_mode,
+    )
+    .await?;
 
     if all_matches.is_empty() {
         bail!("no matches found for: {}", queries.join(", "));
@@ -810,7 +853,7 @@ fn print_peek_words(
 
 /// Get matching entries for a query, either locally or from a remote node.
 ///
-/// This is the core search function used by both `cmd_find` and `cmd_search`.
+/// This compatibility API requests every row. CLI commands use the batch path.
 /// It performs case-insensitive matching against both tag names and blob hashes.
 ///
 /// # Search Algorithm
@@ -856,10 +899,10 @@ pub async fn cmd_find_matches(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
-    use super::*;
     use super::batch::{collect_local_find_matches, find_response};
-    use crate::{MatchKind, match_kind};
+    use super::*;
     use crate::protocol::MetaResponse;
+    use crate::{MatchKind, match_kind};
     use iroh_blobs::{Hash, api::tags::TagInfo};
 
     fn search_tag(name: &str) -> TagInfo {
@@ -923,7 +966,8 @@ mod tests {
         assert!(
             collect_local_find_matches(Ok(list), "report", true, None, &[])
                 .await
-                .unwrap().1
+                .unwrap()
+                .1
                 .is_empty()
         );
     }
