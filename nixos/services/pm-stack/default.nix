@@ -377,9 +377,14 @@ in
             # wrapper is needed because PM_AGG_HOSTS/PM_AGG_PORT also
             # live in the state .env (EnvironmentFile), which must not
             # win over the backend pin.
+            # EnvironmentFile takes precedence over Environment in the unit,
+            # so pin the managed projector URL again in the launched process.
+            # This is the managed service's source of truth; standalone runs
+            # still use PM_PROJECTOR_URL as their config fallback.
             ExecStart =
               "${sigtermWitness}/bin/sigterm-witness --log ${aggState}/sigterm-witness.log "
-              + (lib.optionalString cfg.aggregatorSocketActivation "${pkgs.coreutils}/bin/env PM_AGG_HOSTS=127.0.0.1 PM_AGG_PORT=${toString cfg.aggregatorBackendPort} PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} ")
+              + "${pkgs.coreutils}/bin/env PM_PROJECTOR_URL=http://127.0.0.1:${toString cfg.projectorPort} "
+              + (lib.optionalString cfg.aggregatorSocketActivation "PM_AGG_HOSTS=127.0.0.1 PM_AGG_PORT=${toString cfg.aggregatorBackendPort} PM_AGG_FRESHNESS_PORT=${toString cfg.aggregatorFreshnessBackendPort} ")
               + "${pmAggregator}/bin/pm-aggregator";
             # Type=simple becomes active before pm-aggregator binds its
             # private listener. The public socket stays open across a
