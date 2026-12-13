@@ -253,7 +253,7 @@ async function exercise(browser, width) {
     for (const id of games) {
       const entry = catalog.find(x=>x.id===id);
       assert.ok(entry.title && entry.description.length >= 20,id+" store copy");
-      const routes = {"aurora-reach":"/try/reach/", "sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
+      const routes = {"driftline":"/try/live/", "aurora-reach":"/try/reach/", "sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
       assert.equal(entry.launch,routes[id] ?? "/try/player/?app="+id);
       if (id==="aurora-reach") {
         assert.equal(entry.topology,"global");

@@ -73,9 +73,14 @@ phase = |m| {
     else { "running" }
 }
 
-## Keep a steady 25 Hz subscription even before the first participant arrives.
+## Only native holds need a server timer. Empty worlds and frame-driven
+## browser sessions do no clock work. The final lease keeps aging after
+## the finish so an idle world can accept a new round.
+occupied : Model -> Bool
+occupied = |m| m.a.pid != 0 or m.b.pid != 0
+
 wants : Model -> Str
-wants = |_m| "{\"subscribe\":[\"time.tick:40\"]}"
+wants = |m| if occupied(m) { "{\"subscribe\":[\"time.tick:40\"]}" } else { "{}" }
 
 clamp : I64, I64, I64 -> I64
 clamp = |n, low, high| if n < low { low } else if n > high { high } else { n }
@@ -235,6 +240,23 @@ is_timer = |raw| match RocJson.decode(raw) {
 expire : Seat -> Seat
 expire = |s| if s.ttl <= 1 { empty_seat } else { { ..s, ttl: s.ttl - 1 } }
 
+## A skimmer stays where it was parked. Drop momentum and button edges
+## immediately, but never refill a boost by leaving and reclaiming a seat.
+park : Pilot -> Pilot
+park = |p| { ..p, mask: absent, vx: 0, vy: 0, dash: 0 }
+
+native_tick : Model -> Model
+native_tick = |m| {
+    next = advance(m, m.a.held, m.b.held, 1)
+    a = expire(m.a)
+    b = expire(m.b)
+    {
+        ..next, a, b,
+        first: if a.pid == 0 { park(next.first) } else { next.first },
+        second: if b.pid == 0 { park(next.second) } else { next.second },
+    }
+}
+
 hold : Model, U64, U64 -> Model
 hold = |m, pid, held| {
     seat = { pid, held, ttl: 10 }
@@ -259,10 +281,7 @@ update = |m, pid, raw| {
     else if pid == 0 {
         if raw == "restart" { init(m.seed) }
         else if Str.starts_with(raw, "{") {
-            if is_timer(raw) {
-                next = advance(m, m.a.held, m.b.held, 1)
-                { ..next, a: expire(m.a), b: expire(m.b) }
-            } else { m }
+            if occupied(m) and is_timer(raw) { native_tick(m) } else { m }
         } else {
             match Str.split_on(raw, " ") {
                 ["frame", s1, s2, steps] => {
@@ -280,9 +299,14 @@ update = |m, pid, raw| {
         match Str.split_on(raw, " ") {
             ["hold", mask] => hold(m, pid, number(mask))
             ["leave"] => {
-                if m.a.pid == pid { { ..m, a: empty_seat } }
-                else if m.b.pid == pid { { ..m, b: empty_seat } }
+                if m.a.pid == pid { { ..m, a: empty_seat, first: park(m.first) } }
+                else if m.b.pid == pid { { ..m, b: empty_seat, second: park(m.second) } }
                 else { m }
+            }
+            ["again"] => {
+                if finished(m) and !occupied(m) and m.first.mask == absent and m.second.mask == absent {
+                    init(m.seed)
+                } else { m }
             }
             _ => m
         }
@@ -329,7 +353,8 @@ view = |m| {
         "1 ${location(m.first)}  2 ${location(m.second)}",
         "Catch * motes, dodge R rocks. Reach the finish with ${goal.to_str()} points.",
         Str.join_with(track, " "),
-        "World: hold MASK. Local: frame MASK 32 5. Add left 1, right 2, up 4, down 8, dash 16.",
+        "World: repeat hold MASK within 400 ms. Use leave to park, then again after the finish when both seats are free.",
+        "Local: frame MASK 32 5 or restart. Add left 1, right 2, up 4, down 8, dash 16.",
     ], "\n")
 }
 
@@ -478,12 +503,32 @@ expect {
     left = update(stepped, 17, "leave")
     update(both, 52, "hold 1") == both and update(both, 17, timer) == both and
         stepped.first.x < 245 and stepped.second.x > 395 and stepped.a.ttl == 9 and
-        left.a == empty_seat and left.b.pid == 39 and update(left, 52, "hold 1").a.pid == 52
+        left.a == empty_seat and left.b.pid == 39 and update(left, 52, "hold 1").a.pid == 52 and
+        left.first.mask == absent and left.first.vx == 0 and left.second == stepped.second
 }
 expect {
     held = update(start, 81, "hold 2")
     expired = List.fold(List.repeat(timer, 12), held, |m, event| update(m, 0, event))
-    expired.a == empty_seat and expired.tick == 10
+    claimed = update(update(expired, 82, "hold 0"), 0, timer)
+    expired.a == empty_seat and expired.tick == 10 and expired.first.mask == absent and
+        expired.first.vx == 0 and claimed.first.x == expired.first.x and
+        wants(start) == "{}" and Str.contains(wants(held), "time.tick:40") and wants(expired) == "{}"
+}
+
+## Oracle: a participant can request a rematch only after the native game
+## ends and both leases have cleared. A stray timer never drives a browser game.
+expect {
+    held = update(update(init(8), 33, "hold 18"), 45, "hold 1")
+    near = { ..held, tick: 1874, score: goal }
+    done = update(near, 0, timer)
+    alone = update(done, 45, "leave")
+    open = update(alone, 33, "leave")
+    idle = List.fold(List.repeat(timer, 9), done, |m, event| update(m, 0, event))
+    external = { ..running, tick: limit }
+    update(near, 33, "again") == near and update(alone, 33, "again") == alone and
+        open.first.dash == 0 and open.first.cool == 65 and open.second.mask == absent and
+        update(open, 45, "again") == init(8) and update(idle, 76, "again") == init(8) and
+        wants(idle) == "{}" and update(external, 33, "again") == external and update(running, 0, timer) == running
 }
 
 ## Oracle: canonical host snapshots restore a matching next tick, including

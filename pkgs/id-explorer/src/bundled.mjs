@@ -40,5 +40,14 @@ export const bundled = [
     degraded:"Connect to the public garden to plant flowers and see other players’ changes.",
     asset:null, filename:null,
   },
+  {
+    id:"driftline", namespace:"id", name:"driftline", title:"Driftline",
+    description:"Skim a moonlit river in real time. Chase gold, dodge rocks and dash through three currents solo or with a friend.",
+    launch:"/try/live/", kind:"app", platforms:["Web"], version:"1", featured:false,
+    required:["WebAssembly","Canvas"], optional:["Network","Local storage"], pages:[], image:"", video:"",
+    topology:"local", shards:1, capacity:2, audience:"One or two pilots",
+    degraded:"Solo runs offline. Choose a Cloudflare room on Launchpad, a browser Iroh invite or a second tab for co-op.",
+    asset:"/try/driftline.download", filename:"ID-Driftline.html",
+  },
   ...platforms,
 ];

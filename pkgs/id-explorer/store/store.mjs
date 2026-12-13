@@ -208,7 +208,7 @@ function artwork(item, small = false) {
 // the detail pane must not strand a visitor in an empty tab on a phone.
 const sections = new Map([
   ["Social", "crew-calls irc phpbb instagram twitter lounge contacts poll"],
-  ["Games", "sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
+  ["Games", "driftline sky-courier signal-loom asteroids aurora-reach backgammon basalt-borough battleship bellhop-peak brass-darts bricks bridge burrow burrow-bell cairn cells checkers chess chip8 cistern-keep citadel-race cloud-cobbler codenames colony comet-rally compass-flip connect-four coral-casino crank-castle craps crest-tricks crown-crossing delta-works dockyard-dash domino-docks drift-salvage emberhold euchre-table farkle faultline fleet-five garden gilded-draw glass-orchard glimmer-otter go harbor-auction hearts honey-run ice-crown lantern-boxes lantern-karts lantern-lanes light-trails loomdeep mancala moon-wheel morris-mill night-ferryman orbit orbit-sweep orchard-eights pacifism paddle-ball pairs-parlor paper-comet patience pebble-sow pig-picnic pinwheel-pier prism-quay pyramid-sun quarry-four rain-diver reversi ribbon-rush rune-caverns shutter-nine space-invaders spades summit-bluff summit-dice switchback territory tic-tac-toe tidal-abbey tide-lines tide-merge trio-drop twin-banco vault-dice velvet-twenty-one volt-vault yacht"],
   ["Notes & work", "atlas-notes cal-personal cal-shared checklist decks jira lending meeting-planner mind-map notebook notes-wall notion obsidian sheets sketch sticky-didit study timers"],
   ["Files & graphs", "core-graph file-explorer graph graph-explorer peers"],
 ].flatMap(([label, names])=>names.split(" ").map(id=>[id,label])));
@@ -229,6 +229,7 @@ const keywords = new Map([
   ["reading-pace","book plan library reading days pages finish"],
   ["print-fit","photo image print crop pixels fit dpi paper size"],
   ["paint-plan","home project gallons room walls paint area cans coats coverage"],
+  ["driftline","live realtime real-time cooperative racing slalom boat touch gamepad iroh peers p2p cloudflare multiplayer offline"],
   ["sky-courier","drift haven trading ships companions pet barter market visit rooms lighthouse beacon cargo dock"],
   ["signal-loom","rotate grid tiles light constellation star puzzle daily challenges game night"],
   ["crew-calls","group availability calendar scheduling friends RSVP poll gaming time zones meeting game night"],
@@ -264,7 +265,7 @@ const keywords = new Map([
 function offlineFile(x) {
   if (x.namespace !== "id") return "";
   if (midway.has(x.id) || classics.has(x.id)) return "ID-Midway.html";
-  return ["ID-Everyday.html","ID-Tables.html"].includes(x.filename) ? x.filename : "";
+  return ["ID-Everyday.html","ID-Tables.html","ID-Driftline.html"].includes(x.filename) ? x.filename : "";
 }
 
 // Match the actual launch and download routes. A publisher can advertise
@@ -640,6 +641,11 @@ function launchGuide(x) {
   }
   if (presenter && x.degraded) panel.append(el("p",x.degraded));
   const rows = [];
+  if (x.id==="driftline") rows.push(
+    ["Play","75 seconds, five hearts. Reach 2,600 points and survive all three currents."],
+    ["Controls","Drag to steer or hold arrows, WASD or a gamepad stick. Tap Dash or press Space to dodge."],
+    ["Co-op","Invite a second pilot by Iroh or use a Cloudflare room on Launchpad. The offline file is solo."],
+  );
   if (x.id==="aurora-reach") rows.push(
     ["Play","Rescue castaways solo or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
     ["Controls","Tap an animal to steer. Jump over danger. Use WASD or the arrow keys."],

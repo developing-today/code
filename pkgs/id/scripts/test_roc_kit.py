@@ -144,6 +144,21 @@ elif sys.argv[1] == "build":
             if target == "all":
                 self.roc(dest, "core/main.roc")
 
+    def test_live_starter(self):
+        # Oracle: the app ID, title, local dependencies and browser adapter
+        # all follow a fresh project, including outside the examples tree.
+        self.cli("new", "rapid", "--template", "invalid", status=2)
+        self.assertFalse((self.root / "rapid").exists())
+        self.cli("new", "rapid", "--template", "live")
+        dest = self.root / "rapid"
+        self.assertIn('app_id = "rapid"', (dest / "core/App.roc").read_text())
+        self.assertIn("<title>Rapid</title>", (dest / "web/index.html").read_text())
+        for name in ("live.css", "live.mjs", "river.mjs"):
+            self.assertTrue((dest / "web" / name).is_file())
+        self.roc(dest, "core/main.roc")
+        self.cli("new", "clock", "--target", "core", "--template", "live")
+        self.assertFalse((self.root / "clock/web").exists())
+
     def test_bundle(self):
         # Oracle: an isolated consumer resolves every import after relocation.
         self.cli("bundle", "only", "--package", "sync")

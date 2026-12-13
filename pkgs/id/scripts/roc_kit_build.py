@@ -11,6 +11,35 @@ def data_module(content):
     return "data:text/javascript;base64," + base64.b64encode(content.encode()).decode()
 
 
+def live_page(root, web, wasm):
+    """Inline the renderer, simulation and input adapter for offline solo play."""
+    shared = root / "examples/roc-web-wasm/web"
+    script = (web / "live.mjs").read_text(encoding="utf-8")
+    page = (web / "index.html").read_text(encoding="utf-8")
+    css = (web / "live.css").read_text(encoding="utf-8")
+    for specifier, module in {
+        "../runtime.mjs": shared / "runtime.mjs",
+        "./session.mjs": shared / "live-session.mjs",
+        "./controls.mjs": shared / "live-controls.mjs",
+        "./river.mjs": web / "river.mjs",
+    }.items():
+        source = module.read_text(encoding="utf-8")
+        script = script.replace(f'"{specifier}"', f'"{data_module(source)}"')
+    if 'const embedded = "";' not in script:
+        raise ValueError("live.mjs is missing the embedded Wasm binding")
+    script = script.replace('const embedded = "";',
+                            'const embedded = "' + base64.b64encode(wasm.read_bytes()).decode() + '";')
+    policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'wasm-unsafe-eval'; style-src 'unsafe-inline'">"""
+    for key, value in {
+        '<link rel="stylesheet" href="./live.css">': policy + "<style>" + css + "</style>",
+        '<script type="module" src="./live.mjs"></script>': f'<script type="module" src="{data_module(script)}"></script>',
+    }.items():
+        if page.count(key) != 1:
+            raise ValueError("live HTML is missing a required binding: " + key)
+        page = page.replace(key, value)
+    return page
+
+
 def standalone(root, wasm):
     """Inline closed ES modules so the local page needs no server or network."""
     modules = root / "examples/roc-web-wasm/web"
@@ -79,7 +108,8 @@ def build(root, args, hosts):
         subprocess.run([roc, "build", "main.roc", *flags, f"--output={artifact}"],
                        cwd=entry.parent, check=True)
         if target == "web":
-            html = standalone(root, artifact)
+            html = (live_page(root, entry.parent, artifact) if (entry.parent / "live.mjs").is_file()
+                    else standalone(root, artifact))
             artifact = artifact.with_suffix(".html")
             artifact.write_text(html, encoding="utf-8")
         if args.replace:
