@@ -74,7 +74,9 @@ pub mod factors;
 pub mod flow;
 pub mod identities;
 pub mod merge;
+pub mod openmetrics;
 pub mod passkeys;
+pub mod prepared_xacts;
 pub mod prom_lint;
 pub mod ratelimit;
 pub mod registry;
@@ -84,6 +86,7 @@ pub mod saml;
 pub mod session;
 pub mod signing;
 pub mod upstream;
+pub mod vecdeque_ring;
 pub mod verify;
 
 use audit::AuditLog;
