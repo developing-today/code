@@ -761,6 +761,7 @@ impl AppCatalog {
 
     /// Replace the current snapshot with a fresh scan of the same root.
     pub fn reload(&mut self) -> &AppDiscovery {
+        self.discovery = discover_apps(&self.root);
         &self.discovery
     }
 }
@@ -1421,8 +1422,8 @@ route = "/tic-tac-toe"
     fn app_catalog_reload_replaces_snapshot_deterministically_without_recreating_catalog() {
         // Oracle: design_id2028 §4.1 and acceptance criterion 2 require
         // an explicit reload to discover app changes deterministically while
-        // isolating malformed apps. The same catalog instance represents the
-        // already-running host; recreating it would only test startup discovery.
+        // isolating malformed apps. The same catalog instance models the host's
+        // long-lived catalog; recreating it would only test startup discovery.
         let root = tempfile::tempdir().unwrap();
         write_discoverable_app(
             root.path(),
