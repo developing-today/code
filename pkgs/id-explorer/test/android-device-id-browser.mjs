@@ -94,11 +94,12 @@ try {
   await device.tap();
   await signedIn();
   const first=await actor();
-  assert.equal(first.guest,false);
+  // The public catalog marks guests only. Check the actual issued identity below.
+  assert.match(first.id,/^u-[0-9a-f]{64}$/);
   assert.ok(button.endsWith(first.id.slice(-8)));
   assert.deepEqual(commands.map(c=>c.op),["key","key","finish"]);
   assert.deepEqual(Object.keys(commands[2].response).sort(),["id","signature"]);
-  assert.equal("u-"+commands[2].response.id,first.id);
+  assert.deepEqual(first,{id:"u-"+commands[2].response.id,admin:false});
   assert.match(commands[2].response.signature,/^[a-f0-9]{128}$/);
   assert.equal(await page.evaluate(()=>navigator.onLine),false);
   assert.equal(ctx.pages().length,1);
