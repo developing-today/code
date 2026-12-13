@@ -172,8 +172,9 @@ for private tenants, replication, recovery and Turso tradeoffs.
 ### Identity and sharing
 
 [Open your account](https://id-launchpad.developing-today.workers.dev/try/store/?account=1)
-in the browser you use for Launchpad. Android opens the same site for
-signed actions. The public store, graph, Forums, Chat and Realms resolve the
+in the browser you use for Launchpad. Android opens hosted apps inside Launchpad. Google and passkey
+sign-in use a browser tab for verification. A one-time, six-digit code
+approves an independent app session for the same ID. The public store, graph, Forums, Chat and Realms resolve the
 same active publisher. The Access-protected Explorer has its own accounts.
 
 Choose **Linked IDs**, then **Link another ID**. Prove the original ID,

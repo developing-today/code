@@ -4,18 +4,18 @@ const arrows = [["a","←"],["w","↑"],["s","↓"],["d","→"]];
 const game = (name, hint, keys, caps=[], seats) => ({name, hint, keys, caps, seats});
 const clubGame = (family,mode,name,hint,keys,caps=[]) =>
   ({...game(name,hint,keys,caps),family,mode});
-const playhouse = (family, name, hint, actions) => {
+const playhouse = (family, name, hint, actions, caps=[]) => {
   const solo = ["arcade","console","puzzles"].includes(family);
   const keys = [...actions, ...(solo ? [] : [["u","Players"]]), ["v","Level"]];
-  return { ...clubGame(family,solo ? "Solo" : "1–4 players",name,hint,keys), playhouse:true };
+  return { ...clubGame(family,solo ? "Solo" : "1–4 players",name,hint,keys,caps), playhouse:true };
 };
 export const midway = new Map([
   ["ribbon-rush", playhouse("arcade","Ribbon Rush",
-    "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Shed once to escape a knot.",
-    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Shed"]])],
+    "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Keep steering before the next beat. Walls end the run. X sheds the tail once.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Shed"]], ["time.tick"])],
   ["orbit-sweep", playhouse("arcade","Orbit Sweep",
-    "Catch eight stars before the storm ends. Move a lane or hold still each beat. Pulse to clear debris.",
-    [["a","Left"],["d","Right"],["w","Catch"],["x","Pulse"]])],
+    "Catch eight stars before the storm ends. Stars keep falling once you move. Pulse to clear debris.",
+    [["a","Left"],["d","Right"],["w","Catch"],["x","Pulse"]], ["time.tick"])],
   ["domino-docks", playhouse("boards","Domino Docks",
     "Cover two neighboring squares to load cargo. Match colors for bonuses. When no domino fits, most points wins.",
     [["a","Previous"],["d","Next"],["w","Back 8"],["s","Skip 8"],["x","Play"]])],
@@ -59,14 +59,14 @@ export const midway = new Map([
     "Bid one of your 13 ranks face down for each cargo. High bid wins. Tied highs carry the prize forward. Use every rank once and collect the most cargo.",
     [["a","Left"],["d","Right"],["x","Reveal / Bid"]])],
   ["burrow-bell", playhouse("arcade","Burrow Bell",
-    "Dig to three * chimes and bring them home to H. Ring X to freeze the pursuing shade !. Collect + for bonus ore.",
-    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Ring"]])],
+    "Dig to three * chimes and bring them home to H. The shade keeps hunting. Ring X to freeze it. Collect + for bonus ore.",
+    [["a","Left"],["w","Up"],["s","Down"],["d","Right"],["x","Ring"]], ["time.tick"])],
   ["volt-vault", playhouse("console","Volt Vault",
-    "Jump with W, then keep moving right. Grab * and exit each tower. Pulse X to disable the hovering sentry !.",
-    [["a","Left"],["d","Right"],["w","Jump"],["s","Wait"],["x","Pulse"]])],
+    "W jumps. Stay airborne to coast forward. Grab * and exit each tower. Pulse X to disable the hovering sentry !.",
+    [["a","Left"],["d","Right"],["w","Jump"],["s","Wait"],["x","Pulse"]], ["time.tick"])],
   ["comet-rally", playhouse("arcade","Comet Rally",
-    "Beat two rival pilots. Steer through gates, charge on +, then boost down clear straights. Avoid # debris.",
-    [["a","Left"],["d","Right"],["w","Throttle"],["s","Brake"],["x","Boost"]])],
+    "Keep racing between taps. Steer through gates, charge on +, then boost down clear straights. Avoid # debris.",
+    [["a","Left"],["d","Right"],["w","Throttle"],["s","Brake"],["x","Boost"]], ["time.tick"])],
   ["morris-mill", clubGame("boards","Hotseat","Morris Mill",
     "Take turns placing three stones each. Then select your stone and slide one step along a track. Three in a row wins.",
     [["w","Up"],["a","Left"],["s","Down"],["d","Right"],["x","Play"],["z","Cancel"]])],
@@ -125,8 +125,8 @@ export const midway = new Map([
     "Collect updrafts and dive before the rising water seals the exit. A gust crosses three rows through solid grates. Keep one gust in reserve to land.",
     [["a","Left"],["d","Right"],["s","Dive"],["w","Drift"],["x","Gust"]], ["time.tick"])],
   ["paper-comet", clubGame("console","Solo","Paper Comet",
-    "Each move flies one column. Glide down one, dive down two or fold up one. A thermal lifts you two rows and a perch restores one fold. Reach each flag.",
-    [["w","Fold"],["d","Glide"],["s","Dive"]])],
+    "Each pass starts on your first move, then glides automatically. Glide down one, dive down two or fold up one. A thermal lifts you two rows and a perch restores one fold. Reach each flag.",
+    [["w","Fold"],["d","Glide"],["s","Dive"]], ["time.tick"])],
   ["crank-castle", clubGame("console","Simultaneous","Crank Castle",
     "A and D wind for Amber, J and L for Blue. Queue X or M to catch your color's ring after the floor moves. Catch both to climb, and clear five floors before beat 45 ends.",
     [["a","A Left"],["d","A Right"],["x","A Hook"],["j","B Left"],["l","B Right"],["m","B Hook"]], ["time.tick"])],

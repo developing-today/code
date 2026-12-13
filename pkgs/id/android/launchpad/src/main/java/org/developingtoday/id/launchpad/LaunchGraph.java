@@ -30,6 +30,7 @@ final class LaunchGraph {
     static final class Node {
         final String key, kind, title;
         String detail = "", path = "", request = "", listing = "";
+        JSONObject launchable;
         boolean loaded;
         long cursor;
         final Map<String, Edge> links = new LinkedHashMap<>();
@@ -112,6 +113,10 @@ final class LaunchGraph {
             boolean platform = "platform".equals(item.optString("kind"));
             Node app = node("listing:" + id, platform ? "Platform" : "App", item.optString("title", id));
             app.listing = id;
+            // Reuse the host policy. Publisher links and sharded releases
+            // always go through the full store review and selection flow.
+            if (Catalog.validId(id) && !Catalog.listingUrl(id).equals(Catalog.destination(item, null)))
+                app.launchable = item;
             app.detail = item.optString("description");
             (platform ? platforms : apps).link(item.optString("namespace"), app);
         }

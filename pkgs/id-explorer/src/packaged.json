@@ -213,7 +213,9 @@
     "version": "0.1.0",
     "description": "Dig through a maze to reclaim three chimes while evading a shade.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -571,7 +573,9 @@
     "version": "0.1.0",
     "description": "Race two computer pilots through gates, debris and boost pads.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -1701,7 +1705,9 @@
     "version": "0.1.0",
     "description": "Catch eight stars before the storm ends. Move a lane or hold still each beat. Pulse to clear debris.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -1803,7 +1809,9 @@
     "version": "0.1.0",
     "description": "Guide an origami swallow through three mountain passes on a handful of wing folds.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -2138,7 +2146,9 @@
     "version": "0.1.0",
     "description": "Grow a ribbon by eating six fruits. Dodge your own tail and the patrolling beetle. Shed once to escape a knot.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",
@@ -2728,7 +2738,9 @@
     "version": "0.1.0",
     "description": "Leap over gaps, outwit patrolling sentries and escape the towers.",
     "service": false,
-    "permissions": [],
+    "permissions": [
+      "time.tick"
+    ],
     "platforms": [
       "Web",
       "roc-world",

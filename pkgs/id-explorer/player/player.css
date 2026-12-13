@@ -1007,6 +1007,89 @@ body:has(#game-dialog[open]) {overflow:hidden}
 }
 @media (max-height: 430px) { .nb-tools { position: static; } }
 
+/* Thumbs stay on a stable six-button pad while the arena moves. */
+[data-midway="asteroids"] #surface {
+  padding: 0;
+  overflow: hidden;
+}
+[data-midway="asteroids"] #surface .atlas-art {
+  width: 100%;
+  max-width: 100%;
+  margin: 0 auto;
+  display: block;
+}
+[data-midway="asteroids"] #keys button {
+  touch-action: none;
+  -webkit-touch-callout: none;
+  min-height: clamp(48px, 8dvh, 72px);
+  font-size: clamp(14px, 3.8vw, 18px);
+}
+[data-midway="asteroids"] #keys [data-key="ArrowUp"] {
+  color: #a1fbdc;
+  border-color: #278677;
+  background: #173e3d;
+}
+[data-midway="asteroids"] #keys [data-key=" "] {
+  color: #ffea90;
+  border-color: #966338;
+  background: #472d29;
+}
+[data-midway="asteroids"] #keys button[data-held] {
+  color: #08162c;
+  background: #89f3ce;
+}
+[data-midway="asteroids"] #line { display: none; }
+[data-midway="asteroids"] #keys { grid-row: 1; }
+[data-midway="asteroids"] #controls { margin-top: 8px; }
+
+/* A phone in landscape has less height after the native toolbar. Keep
+   the playable area and both rows of controls together above the fold.
+   The catalog, profile and saves are still reachable by scrolling. */
+@media (min-aspect-ratio: 5/4) and (min-width: 480px) and (max-height: 540px) {
+  [data-midway="asteroids"][data-state="ready"] main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(218px, 35vw, 340px);
+    gap: 6px 10px;
+    padding: 6px;
+    align-items: start;
+  }
+  [data-midway="asteroids"] main > * { grid-column: 1 / -1; }
+  [data-midway="asteroids"] main > header {
+    grid-row: 1;
+    margin: 0;
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  [data-midway="asteroids"] header h1 { font-size: 1rem; }
+  [data-midway="asteroids"] header button { font-size: 13px; padding: 6px; min-height: 40px; }
+  [data-midway="asteroids"] main > #surface {
+    grid-area: 2 / 1;
+    min-width: 0;
+    min-height: 0;
+    max-height: none;
+    align-self: start;
+    margin: 0;
+  }
+  [data-midway="asteroids"] #surface .atlas-art {
+    max-width: calc((100dvh - 70px) * 5 / 3);
+    height: auto;
+  }
+  [data-midway="asteroids"] main > #controls {
+    grid-area: 2 / 2;
+    align-self: start;
+    min-width: 0;
+    margin: 0;
+  }
+  [data-midway="asteroids"] #keys { gap: 5px; }
+  [data-midway="asteroids"] #keys button {
+    padding: 3px 1px;
+    font-size: 13px;
+    min-height: clamp(46px, 19dvh, 72px);
+  }
+  [data-midway="asteroids"] #keys button::before,
+  [data-midway="asteroids"] #hint { display: none; }
+}
+
 /* Document actions stay above the calculation toolbar on narrow screens. */
 .nb-library { margin: 0 0 .7rem; padding: .6rem; background: var(--bg);
   border: 1px solid var(--border); border-radius: 12px; min-width: 0; }

@@ -25,7 +25,8 @@ export class PublisherAccounts {
     this.sql("CREATE TABLE IF NOT EXISTS login_nonce (ticket TEXT PRIMARY KEY, challenge TEXT, flow TEXT, expires INTEGER)");
     this.sql("CREATE TABLE IF NOT EXISTS passkeys (credential TEXT PRIMARY KEY, publisher TEXT UNIQUE, pub BLOB, counter INTEGER)");
     this.sql("CREATE TABLE IF NOT EXISTS web_sessions (hash TEXT PRIMARY KEY, publisher TEXT, expires INTEGER)");
-    for (const table of ["login_nonce","web_sessions"]) {
+    this.sql("CREATE TABLE IF NOT EXISTS android_grants (ticket TEXT PRIMARY KEY, code TEXT, expires INTEGER, owner TEXT, session TEXT)");
+    for (const table of ["login_nonce","web_sessions","android_grants"]) {
       this.sql("CREATE INDEX IF NOT EXISTS "+table+"_expiry ON "+table+"(expires)");
     }
   }
@@ -51,6 +52,7 @@ export class PublisherAccounts {
       const now = Date.now();
       this.sql("DELETE FROM login_nonce WHERE expires<=?",now);
       this.sql("DELETE FROM web_sessions WHERE expires<=?",now);
+      this.sql("DELETE FROM android_grants WHERE expires<=?",now);
       this.links.cleanup();
       const who = this.links.identity(session);
       const changed = ()=>reply({error:"Sign in again with your original ID to continue."},409);
@@ -65,6 +67,45 @@ export class PublisherAccounts {
         return key;
       };
       if (op==="methods") return reply({google:!!this.clientId});
+      // Android obtains a separate session. Only a random request identifier
+      // travels in the browser URL. The device keeps a 256-bit verifier in
+      // memory. The browser requires a direct login and explicit code entry.
+      if (op==="android-start") {
+        if (who) return changed();
+        if (this.sql("SELECT count(*) AS n FROM android_grants")[0].n>=128)
+          return reply({error:"Please try again in a few minutes."},429);
+        const verifier = random();
+        const requestId = await digest(verifier);
+        const code = String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
+        this.sql("INSERT INTO android_grants VALUES(?,?,?,NULL,NULL)",requestId,code,now+180000);
+        return reply({ticket:requestId,verifier,code});
+      }
+      if (op==="android-approve") {
+        if (!original() || typeof ticket!=="string" || !/^[a-f0-9]{64}$/.test(ticket) ||
+            typeof response?.code!=="string" || !/^[0-9]{6}$/.test(response.code)) return changed();
+        // A wrong guess burns this request. Replaying approval cannot
+        // replace the selected account once the device has been approved.
+        const row=this.sql("SELECT code FROM android_grants WHERE ticket=? AND owner IS NULL",ticket)[0];
+        if (!row || row.code!==response.code) {
+          this.sql("DELETE FROM android_grants WHERE ticket=? AND owner IS NULL",ticket);
+          return reply({error:"Code incorrect or expired. Start again in the Android app."},401);
+        }
+        this.sql("UPDATE android_grants SET owner=?, session=?, code=NULL WHERE ticket=?",owner,session,ticket);
+        return reply({approved:true});
+      }
+      if (op==="android-finish") {
+        if (who || typeof response?.verifier!=="string" || !/^[a-f0-9]{64}$/.test(response.verifier)) return changed();
+        const token=random();
+        const [key,hash]=await Promise.all([digest(response.verifier),digest(token)]);
+        const row=this.sql("SELECT * FROM android_grants WHERE ticket=? AND expires>?",key,Date.now())[0];
+        if (!row) return reply({error:"This request expired. Start again in the app."},401);
+        if (!row.owner) return reply({pending:true},202);
+        this.sql("DELETE FROM android_grants WHERE ticket=?",key);
+        const active=this.links.identity(row.session);
+        if (active?.root!==row.owner || active.id!==row.owner) return changed();
+        this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
+        return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
+      }
       if (op==="ids") {
         if (!who || who.id!==owner) return changed();
         return reply({...who,peers:this.links.list(who.root)});

@@ -24,7 +24,7 @@ import java.util.Map;
 
 import javax.net.ssl.HttpsURLConnection;
 
-/** Public metadata only. Browser identity, saves and discussions stay in their existing stores. */
+/** Public metadata only. Identity, saves and discussions stay in their respective players. */
 final class Catalog {
     static final String ORIGIN = "https://id-launchpad.developing-today.workers.dev";
     static final String STORE = ORIGIN + "/try/store/";
@@ -167,6 +167,17 @@ final class Catalog {
             return validRoom(id) ? id : null;
         }
         return validId(id) && validRoom("app-" + id) ? "app-" + id : null;
+    }
+
+    // The installed inventory is the authority on which code can run locally.
+    // A shared public room must never silently open the separate device-only demo.
+    static boolean localPrimary(JSONObject x, String room, boolean installed) {
+        String id = x.optString("id");
+        String path = x.optString("launch");
+        return installed && room == null && "id".equals(x.optString("namespace"))
+                && "app".equals(x.optString("kind")) && id.matches("[a-z0-9-]+")
+                && x.optInt("shards", 1) == 1 && (path.equals("/try/player/?app=" + id)
+                || path.equals("/try/#" + id));
     }
 
     /** Publisher uploads and multi-shard releases must be reviewed in the store. */

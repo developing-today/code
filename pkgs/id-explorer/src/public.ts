@@ -213,8 +213,16 @@ export default {
           }
         },
       });
+      // A local-only page (for example Table Workshop) cannot fetch
+      // discussions. Keep its ordinary link without mounting a broken
+      // network panel or starting subscriptions while editing local data.
+      let localOnly = false;
+      rewrite.on("meta[http-equiv]", { element(el) {
+        if (el.getAttribute("http-equiv")?.toLowerCase() === "content-security-policy" &&
+            /(?:^|;)\s*connect-src\s+'none'\s*(?:;|$)/i.test(el.getAttribute("content") ?? "")) localOnly = true;
+      } });
       if (!hasOverride(url.searchParams))
-        rewrite.on("body", { element(el) { el.setAttribute("data-public-activity", ""); } });
+        rewrite.on("body", { element(el) { if (!localOnly) el.setAttribute("data-public-activity", ""); } });
       if (everyday)
         rewrite.on("noscript", {
           element(el) {
@@ -269,6 +277,7 @@ export default {
       if (room !== "tables" && (discussionHost || room === "store") && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {
+            if (localOnly) return;
             el.setAttribute("data-graph-room",room);
             el.append('<script type="module" src="/try/community/dock.mjs"></script>', { html:true });
           },
@@ -284,6 +293,7 @@ export default {
       if (room !== "store" && room !== "live" && !discussionHost)
         rewrite.on("body", {
           element(el) {
+            if (localOnly) return;
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
