@@ -199,26 +199,34 @@ expect {
     }
 }
 
-expect Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 2) ==
-    Ok({ frame: 0, finished: Bool.False }) and
-    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 3) ==
-    Ok({ frame: 1, finished: Bool.False }) and
-    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 8) ==
-    Ok({ frame: 2, finished: Bool.False }) and
-    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Once, 10) ==
-    Ok({ frame: 2, finished: Bool.True })
+timed_matches = |durations, mode, elapsed, frame, finished| match Animation.sample_timed(durations, mode, elapsed) {
+    Ok(sample) => sample.frame == frame and sample.finished == finished
+    Err(_) => Bool.False
+}
 
-expect Animation.sample_timed([3, 5, 2], Animation.TimedMode.Loop, 18) ==
-    Ok({ frame: 2, finished: Bool.False }) and
-    Animation.sample_timed([3, 5, 2], Animation.TimedMode.Loop, 20) ==
-    Ok({ frame: 0, finished: Bool.False })
+expect timed_matches([3, 5, 2], Animation.TimedMode.Once, 2, 0, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 3, 1, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 8, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 10, 2, Bool.True)
 
-expect Animation.sample_timed([], Animation.TimedMode.Once, 0) == Err(EmptyClip) and
-    Animation.sample_timed([3, 0], Animation.TimedMode.Loop, 0) == Err(ZeroDuration) and
-    Animation.sample_timed([18446744073709551615, 1], Animation.TimedMode.Loop, 0) ==
-    Err(DurationOverflow)
+expect timed_matches([3, 5, 2], Animation.TimedMode.Loop, 18, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Loop, 20, 0, Bool.False)
 
-expect Animation.sample_timed([18446744073709551615], Animation.TimedMode.Once, 18446744073709551615) ==
-    Ok({ frame: 0, finished: Bool.True }) and
-    Animation.sample_timed([18446744073709551615], Animation.TimedMode.Loop, 18446744073709551615) ==
-    Ok({ frame: 0, finished: Bool.False })
+expect {
+    empty = match Animation.sample_timed([], Animation.TimedMode.Once, 0) {
+        Err(EmptyClip) => Bool.True
+        _ => Bool.False
+    }
+    zero = match Animation.sample_timed([3, 0], Animation.TimedMode.Loop, 0) {
+        Err(ZeroDuration) => Bool.True
+        _ => Bool.False
+    }
+    overflow = match Animation.sample_timed([18446744073709551615, 1], Animation.TimedMode.Loop, 0) {
+        Err(DurationOverflow) => Bool.True
+        _ => Bool.False
+    }
+    empty and zero and overflow
+}
+
+expect timed_matches([18446744073709551615], Animation.TimedMode.Once, 18446744073709551615, 0, Bool.True) and
+    timed_matches([18446744073709551615], Animation.TimedMode.Loop, 18446744073709551615, 0, Bool.False)
