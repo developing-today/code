@@ -57,6 +57,29 @@ const RELATION_PAGE: &str = "SELECT id FROM objects
     AND (?2=-1 OR COALESCE(json_extract(CAST(descriptor AS TEXT), '$.undirected'),0)=?2)
     ORDER BY id LIMIT ?3";
 
+// An exact node identity implies one deterministic file ID. Treat malformed
+// names as ordinary predicates rather than changing the query parser.
+fn scan_point(request: &Value, namespace: Option<&str>) -> Option<String> {
+    let predicates = request["where"].as_array()?;
+    let value = |key: &str| {
+        predicates
+            .iter()
+            .find(|p| p["key"] == key)
+            .and_then(|p| p["value"].as_str())
+    };
+    if let Some(id) = value("id") {
+        return Some(id.to_owned());
+    }
+    let (descriptor, _) = super::plan::node(namespace?, value("nodeName")?).ok()?;
+    validate(&descriptor).ok()
+}
+
+const NAMESPACE_PAGE: &str = "SELECT id,descriptor FROM objects
+    WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
+    AND json_extract(CAST(descriptor AS TEXT), '$.sources[0]') GLOB 'id.graph.node.v1/*'
+    AND json_extract(CAST(descriptor AS TEXT), '$.sources[0]')=?1
+    ORDER BY id LIMIT 100001";
+
 /// Push a validated, closed candidate set into the union. Shared objects cost
 /// one slot regardless of the number of collections that contain them.
 fn extend_scope(scope: &mut Objects, remaining: &mut usize, candidates: Objects) -> Result<()> {
@@ -205,6 +228,37 @@ impl GraphStore {
         Self::evaluate(stores, request)
     }
 
+    // The first k distinct IDs across stores must occur in their local first
+    // k. Only verified nodes count: an ordinary file can copy a source label.
+    // Node descriptors are files, so they already form a closed set.
+    fn namespace_page(&self, namespace: &str, limit: usize) -> Result<Objects> {
+        let mut stmt = self.db.prepare_cached(NAMESPACE_PAGE)?;
+        let mut rows = stmt.query([format!("id.graph.node.v1/{namespace}")])?;
+        let mut nodes = Objects::new();
+        let mut remaining = MAX_READ;
+        let mut inspected = 0;
+        while nodes.len() < limit {
+            let Some(row) = rows.next()? else {
+                break;
+            };
+            inspected += 1;
+            ensure!(
+                inspected <= 100_000,
+                "descriptor scan exceeds 100000 objects"
+            );
+            let id: String = row.get(0)?;
+            let bytes = row.get_ref(1)?.as_blob()?;
+            remaining = remaining
+                .checked_sub(bytes.len())
+                .context("selection exceeds 64 MiB")?;
+            let obj = read_object(&id, bytes)?;
+            if super::plan::node_namespace(&obj) == Some(namespace) {
+                nodes.insert(id, obj);
+            }
+        }
+        Ok(nodes)
+    }
+
     // Only called after the same request has passed the pure query parser.
     fn candidates(stores: &[&Self], request: &Value, allow_page: bool) -> Result<Objects> {
         let relations = request["match"]
@@ -223,11 +277,19 @@ impl GraphStore {
             .flatten()
             .find(|p| p["key"] == "nodeNamespace")
             .and_then(|p| p["value"].as_str());
+        let point = if allow_page && scan.is_some() && anchor.is_none() {
+            scan_point(request, namespace)
+        } else {
+            None
+        };
+        let anchor = anchor.or(point.as_deref());
         let simple_scan = allow_page
             && scan.is_some()
             && request.get("view").is_none_or(super::query::streamable)
             && request.get("filter").is_none()
-            && request["where"].as_array().is_none_or(Vec::is_empty);
+            && request["where"].as_array().is_none_or(|predicates| {
+                predicates.iter().all(|p| p["key"] == "nodeNamespace")
+            });
         // A restricted descriptor scan can use an ID or a node namespace.
         // Unrestricted scans share the same explicit bounds as wildcard hops.
         let indexed_scan =
@@ -260,6 +322,12 @@ impl GraphStore {
                 let (sql, param) = if let Some(id) = anchor {
                     ("SELECT id FROM objects WHERE id=?1", id.to_owned())
                 } else if let Some(ns) = namespace {
+                    if simple_scan {
+                        let limit = usize::try_from(request["limit"].as_u64().unwrap_or(100))?;
+                        let nodes = store.namespace_page(ns, limit)?;
+                        extend_scope(&mut scope, &mut remaining, nodes)?;
+                        continue;
+                    }
                     ("SELECT id FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
                         AND json_extract(CAST(descriptor AS TEXT), '$.sources[0]') GLOB 'id.graph.node.v1/*'
                         AND json_extract(CAST(descriptor AS TEXT), '$.sources[0]')=?1 LIMIT 100001",format!("id.graph.node.v1/{ns}"))
@@ -731,6 +799,9 @@ impl GraphStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod scans;
 
 #[cfg(test)]
 mod tests {
