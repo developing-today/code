@@ -245,7 +245,11 @@ test('makeEntry: effort-expanded IDs do not inherit the base model variant ladde
     },
   };
   const e = makeEntry('openai-plan', 'gpt-6.1-terra-low', siblings, null);
-  assert.deepEqual(e, { name: 'GPT 6.1 Terra Low (codex)' });
+  assert.deepEqual(e, {
+    name: 'GPT 6.1 Terra Low (codex)',
+    limit: { context: 1000, output: 100 },
+  });
+  assert.equal(e.variants, undefined);
 });
 
 test('makeEntry: a sibling with variants:null is not a clone source - name-only entry, no throw (#6907)', () => {

@@ -524,6 +524,8 @@ export function makeEntry(providerId, modelId, siblings, modelsDevEntry) {
       context: modelsDevEntry.limit.context,
       ...(modelsDevEntry.limit.output ? { output: modelsDevEntry.limit.output } : {}),
     };
+  } else if (effortExpanded && siblings[effortMatch[1]].limit) {
+    entry.limit = siblings[effortMatch[1]].limit;
   }
   return entry;
 }
