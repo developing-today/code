@@ -1,0 +1,69 @@
+name: cargo-fresh-resolution
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Fresh-resolution drift check (#24809): a committed Cargo.lock can
+# hide downstream SemVer breakage — every CI build resolves exactly
+# the locked versions, so a dependency release that breaks fresh
+# resolution (yanked version, tightened requirement, resolver
+# conflict) is only discovered by the next manual `cargo update`.
+# This weekly check re-resolves each listed workspace WITHOUT its
+# committed lock (resolution only, no build) and fails when fresh
+# resolution no longer succeeds. The committed locks are restored
+# after each probe; the working tree is never modified on exit.
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Schedule + workflow_dispatch only, so every run shares a
+  # per-ref group and a new run supersedes the stale one.
+  group: cargo-fresh-resolution-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fresh-resolution:
+    name: "basic: cargo fresh-resolution drift check"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+
+      - name: Fresh-resolve each workspace without its committed lock
+        run: |
+          set -uo pipefail
+          fail=0
+          for manifest in \
+            pkgs/id/Cargo.toml \
+            pkgs/fleet/Cargo.toml \
+            pkgs/atlas-search/Cargo.toml \
+            pkgs/idp-provider/Cargo.toml \
+            pkgs/note-submission/Cargo.toml \
+            pkgs/web-gen-api-axum/Cargo.toml \
+            pkgs/id/examples/flock-lab/Cargo.toml \
+            pkgs/id/examples/flock-avian/Cargo.toml
+          do
+            lock="$(dirname "$manifest")/Cargo.lock"
+            if [ ! -f "$lock" ]; then
+              echo "::error::no committed Cargo.lock beside $manifest — nothing to drift-check"
+              fail=1
+              continue
+            fi
+            mv "$lock" "$lock.committed"
+            if cargo +1.99.1 metadata --format-version 1 --manifest-path "$manifest" > /dev/null; then
+              echo "fresh resolution OK: $manifest"
+            else
+              echo "::error::fresh resolution FAILED: $manifest"
+              fail=1
+            fi
+            mv "$lock.committed" "$lock"
+          done
+          exit $fail
