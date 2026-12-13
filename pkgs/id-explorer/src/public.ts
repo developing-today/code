@@ -16,6 +16,7 @@ interface Env {
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
   GRAPH: D1Database;
+  GRAPH_HISTORY?: string;
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
@@ -112,6 +113,8 @@ export default {
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections" },
+          feeds: ["recent","forum","chat","links","connections","room","target"],
+          feedPage: { max:50, cursors:["before","after"], signedIn:["mine"] },
           roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           publication: "launchpad-session",
@@ -173,6 +176,8 @@ export default {
           }
         },
       });
+      if (!hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-public-activity", ""); } });
       if (everyday)
         rewrite.on("noscript", {
           element(el) {

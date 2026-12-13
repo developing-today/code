@@ -7,3 +7,5 @@ A and D change lanes and advance two rows. W advances two without steering. S br
 Press V before the first move for Easy, Normal or Hard. On Easy the rivals sometimes brake. On Normal they boost on alternating sectors. On Hard they boost through five of the six sectors. Start on either of two mirrored tracks depending on the seed.
 
 Earn five points per row and 50 per gate. A win adds 100 plus one point per unused turn out of 48 and 20 per remaining hull segment. Saves contain only a seed, difficulty and up to 48 accepted turns.
+
+Your first move starts the race. The pilots keep moving and your craft cruises straight between inputs. Use Pause to stop the clock or Step to advance a beat. In the terminal, enter `tick` for one idle beat.

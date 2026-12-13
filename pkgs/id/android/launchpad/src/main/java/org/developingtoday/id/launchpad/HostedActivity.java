@@ -212,7 +212,7 @@ public final class HostedActivity extends Activity {
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (!request.isForMainFrame() || isFinishing()) return;
             new AlertDialog.Builder(HostedActivity.this).setTitle("Could not open this page")
-                    .setMessage("Check your connection, or return to the catalog and choose Play offline where available.")
+                    .setMessage("Check your connection, or return to the catalog and choose Launch on an installed app.")
                     .setPositiveButton("Retry", (d, w) -> view.loadUrl(current))
                     .setNegativeButton("Back", (d, w) -> back()).show();
         }
@@ -298,3 +298,4 @@ public final class HostedActivity extends Activity {
         super.onDestroy();
     }
 }
+
