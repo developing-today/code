@@ -408,6 +408,23 @@ async function refreshFiles(name) {
   $("load").disabled=!list.length;
   $("delete").disabled=!list.length || select.value==="@auto";
 }
+if (globalThis.idSaveStorage) {
+  document.querySelector('label[for="saveName"]').textContent="Save a private flight";
+  window.addEventListener("id-saves-restored",e=>{
+    if (e.detail.kind!=="flight") return;
+    if (files.open) refreshFiles($("saved").value).catch(()=>{});
+    if (e.detail.names.includes("@auto")) {
+      // The default scene starts moving before a remote autosave arrives.
+      // Never let that scene replace a real flight on the first timer tick.
+      if (!files.open && ready && revision<=1 && !lastAuto) {
+        getSave("@auto").then(buffer=>{
+          if (!buffer || revision>1 || lastAuto || files.open) return;
+          run(false);restore(buffer);
+        }).catch(()=>hint("Open Flights to check the recovered autosave."));
+      } else hint("Autosave recovered. Open Flights to load it.");
+    }
+  });
+}
 $("saved").onchange=()=>{$("delete").disabled=$("saved").value==="@auto";};
 async function openFiles() {
   if(!ready || files.open) return;
@@ -458,7 +475,8 @@ action("saveNow",async current=>{
 $("saveName").onkeydown=e=>{if(e.key==="Enter") $("saveNow").click();};
 action("delete",async()=>{
   const name=$("saved").value;
-  if(!name || name==="@auto" || !confirm("Delete “"+name+"” from this device?")) return;
+  const target=globalThis.idSaveStorage ? " and its private backup?" : " from this device?";
+  if(!name || name==="@auto" || !confirm("Delete “"+name+"”"+target)) return;
   await deleteSave(name);
   await refreshFiles();
 });

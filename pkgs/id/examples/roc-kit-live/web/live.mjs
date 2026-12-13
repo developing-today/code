@@ -3,6 +3,7 @@ import { LiveSession, Timeline, finished, validInput, replayDigest, replayBytes,
 import { liveControls } from "./controls.mjs";
 import { draw } from "./river.mjs";
 
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const embedded = "";
 const $ = id => document.getElementById(id);
 const course = $("course");
@@ -80,7 +81,7 @@ async function open() {
   } else if (roomCode && cloud) inviteMode="cloud";
   const bestKey="id.live.personal.v1."+id;
   let best=0;
-  try { best=Number(localStorage.getItem(bestKey))||0; } catch {}
+  try { best=Number(saveStorage().getItem(bestKey))||0; } catch {}
   function personal() { $("best").textContent=best>0?"Solo best · "+best.toLocaleString():""; }
   personal();
   let generation=0, transport, authority, online=false, own=1, mode, paused=false, timeline;
@@ -189,7 +190,7 @@ async function open() {
       $("again").textContent=pendingVote?"Waiting for crew…":"Race again";
       if (mode==="solo" && s.score>best) {
         best=s.score; personal();
-        try { localStorage.setItem(bestKey,String(best)); } catch {}
+        try { saveStorage().setItem(bestKey,String(best)); } catch {}
       }
     } else if (paused || waiting) {
       $("heading").textContent=paused?"Paused":$("link").value?"Waiting for a pilot":"Getting ready";

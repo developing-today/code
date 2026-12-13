@@ -28,7 +28,13 @@ function guard(fn) {
   }
 }
 const origin=typeof OFFLINE_SITE==="string" ? OFFLINE_SITE : location.origin;
+const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
 const localKey="id.crew.v1";
+if (globalThis.idSaveStorage) {
+  $("save-help").textContent = "Saving includes all replies. Launchpad backs up saved calls privately by default. Anyone using this profile can open local copies.";
+  $("save").textContent = "Save call and replies";
+  $("saved").querySelector("h2").textContent = "Your saved call";
+}
 const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
 for (const node of document.querySelectorAll(".zone")) node.textContent=zone;
 const fmt=new Intl.DateTimeFormat(undefined,{weekday:"short",day:"numeric",month:"short",year:"numeric",
@@ -59,7 +65,7 @@ const sample=()=>{
 };
 let call,guests=[],guest=false,dirty=false;
 function refreshSaved() {
-  try { $("saved").hidden=localStorage.getItem(localKey)===null; }
+  try { $("saved").hidden=saveStorage().getItem(localKey)===null; }
   catch { $("saved").hidden=true; }
 }
 function updateTimes() {
@@ -262,15 +268,17 @@ $("respond").onsubmit=e=>{
   });
 };
 $("save").onclick=()=>guard(()=>{
-  if (localStorage.getItem(localKey)!==null && !confirm("Replace the one call saved in this browser?")) return;
-  localStorage.setItem(localKey,JSON.stringify({call,guests}));
+  if (saveStorage().getItem(localKey)!==null && !confirm("Replace the one call saved in this browser?")) return;
+  saveStorage().setItem(localKey,JSON.stringify({call,guests}));
   dirty=false;
   note("Call and replies saved in this browser.");
 });
-$("load").onclick=()=>guard(()=>present(openSaved(localStorage.getItem(localKey)),false,false));
+$("load").onclick=()=>guard(()=>present(openSaved(saveStorage().getItem(localKey)),false,false));
 $("forget").onclick=()=>guard(()=>{
-  if (!confirm("Remove the saved call and all its replies from this browser?")) return;
-  localStorage.removeItem(localKey);
+  if (!confirm(globalThis.idSaveStorage
+    ? "Remove your saved call and replies? Removal syncs when backup is on."
+    : "Remove the saved call and all its replies from this browser?")) return;
+  saveStorage().removeItem(localKey);
   refreshSaved();
   note("Saved call removed.");
 });
