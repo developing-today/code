@@ -224,6 +224,12 @@ pub struct AreaArgs {
     /// End of signed time range (exclusive).
     #[arg(long)]
     pub before: Option<i64>,
+    /// Return a page of 1..1000 paths with bindings and a next cursor.
+    #[arg(long, conflicts_with = "name")]
+    pub limit: Option<usize>,
+    /// Continue strictly after this path from the previous page.
+    #[arg(long, requires = "limit", conflicts_with = "name")]
+    pub after: Option<String>,
 }
 
 /// Scope shared by file packs and peer offers.

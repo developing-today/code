@@ -83,7 +83,9 @@ also accepts a search term such as `&q=cloud`.
 The player uses the app ID by default and the platform examples use their
 profile ID. Explicit peer, iroh, DNS, server or graph targets disable the
 hosted fallback. These need their own transport in the native host. The
-offline edition and private Explorer do not mount the public reader.
+offline edition stays disconnected. Private Explorer has a read-only
+bridge for public events. See [Activity and recent apps](ACTIVITY.md)
+for filters, device history, measurements and D1 archive setup.
 For native use see the [portable client](../id/scripts/graph/README.md).
 
 ### Linked conversations

@@ -87,3 +87,19 @@ test("oracle: Midway is a downloadable HTML file, never a same-origin executable
   assert.equal(res.headers.get("content-disposition"), 'attachment; filename="ID-Midway.html"');
   assert.equal(res.headers.get("content-type"),"application/octet-stream");
 });
+
+test("a hosted root with a peer target has no automatic public activity shortcut", t=>{
+  const old=globalThis.HTMLRewriter, links=[];
+  t.after(()=>{globalThis.HTMLRewriter=old;});
+  globalThis.HTMLRewriter=class {
+    on(selector,handler) { handler.element({prepend:text=>links.push(text)}); return this; }
+    transform(response){return response;}
+  };
+  linkStarter(new Request("https://example.org/?peer=alice&offline=&draft=secret"),
+    new Response("",{headers:{"content-type":"text/html"}}));
+  assert.equal(links.length,3);
+  for (const html of links) {
+    assert.doesNotMatch(html,/activity|secret/i);
+    assert.match(html,/peer=alice&amp;offline=/);
+  }
+});

@@ -43,7 +43,7 @@ export function setupDock(pets,goods) {
   const params=new URLSearchParams(location.search);
   const online=document.body.hasAttribute("data-haven-online");
   let dock=dockNumber(params.get("dock")) || 1;
-  let tag=null;
+  let tag=null, view=null;
   let frame=null, visiting, busy=false, seq=0, lastUse=Date.now(), refreshAt=0;
   const harbor=$("community");
   const url=()=>"/try/haven/?dock="+dock;
@@ -62,6 +62,7 @@ export function setupDock(pets,goods) {
     history.replaceState(null,"",url()+"#dock");
     links();
     tag=null;
+    view=null;
     frame=null;
     visiting=null;
     harbor.replaceChildren();
@@ -110,19 +111,20 @@ export function setupDock(pets,goods) {
       message("Updating the dock…");
     } else if (!passive) message("Checking the dock…");
     try {
+      const hints=view && frame ? {"X-Haven-View":view} : {};
       const res=await fetch("./api?dock="+dock,action?{
-        method:"POST",headers:{"content-type":"application/json"},
+        method:"POST",headers:{...hints,"content-type":"application/json"},
         body:JSON.stringify({...action,version:frame.version,
           ...(action.op==="gather" && frame.me?.seatRevision ? {seatRevision:frame.me.seatRevision} : {}),
         }),
-      }:tag && frame ? {headers:{"If-None-Match":tag}} : {});
+      }:{headers:tag && frame ? {...hints,"If-None-Match":tag} : hints});
       if (ticket!==seq) return;
       if (!action && res.status===304 && tag && frame) {
         refreshAt=Date.now();
         if (!passive) message("");
         return;
       }
-      const data=await res.json();
+      let data=await res.json();
       if (ticket!==seq) return;
       if (!res.ok) {
         if (action && (res.status===409 || res.status===401 || res.status===403)) {
@@ -132,9 +134,24 @@ export function setupDock(pets,goods) {
         message(data.error || "Try again.");
         return;
       }
+      const nextView=res.headers.get("X-Haven-View");
+      const reused=Object.hasOwn(data,"reuse");
+      if (reused) {
+        if (!frame || !view || data.reuse!==view || nextView!==view ||
+            data.signedIn!==frame.signedIn || data.me?.id!==frame.me?.id ||
+            !Number.isSafeInteger(data.version) || data.version<frame.version) {
+          // Force a complete GET on refresh. Never replay a mutation.
+          tag=view=null;
+          message("The dock changed. Refresh to load the complete view.");
+          return;
+        }
+        data={...frame,version:data.version,signedIn:data.signedIn,me:data.me};
+      }
+      view=nextView;
       tag=res.headers.get("ETag");
       refreshAt=Date.now();
-      const changed=!frame || frame.version!==data.version || frame.me?.id!==data.me?.id ||
+      const changed=!frame || (!reused && frame.version!==data.version) || frame.me?.id!==data.me?.id ||
+        frame.me?.seatRevision!==data.me?.seatRevision ||
         frame.signedIn!==data.signedIn || frame.me?.energy!==data.me?.energy ||
         frame.members.some((p,i)=>p.recent!==data.members[i]?.recent);
       frame=data;

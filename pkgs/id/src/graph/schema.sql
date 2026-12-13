@@ -25,6 +25,18 @@ CREATE INDEX IF NOT EXISTS graph_name_key ON objects(
     WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
       AND json_extract(CAST(descriptor AS TEXT), '$.key') GLOB 'id.name.v1.*';
 
+-- The hashed name key cannot support ordered component-prefix seeks.
+-- Guard both expressions: even under a name-like key the value may be
+-- arbitrary text. These are hints; verify the signed descriptor on read.
+CREATE INDEX IF NOT EXISTS graph_name_area ON objects(
+    CASE WHEN json_valid(json_extract(CAST(descriptor AS TEXT), '$.value'))
+         THEN json_extract(json_extract(CAST(descriptor AS TEXT), '$.value'), '$.claim.owner') END,
+    CASE WHEN json_valid(json_extract(CAST(descriptor AS TEXT), '$.value'))
+         THEN json_extract(json_extract(CAST(descriptor AS TEXT), '$.value'), '$.claim.path') END,
+    id)
+    WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property'
+      AND json_extract(CAST(descriptor AS TEXT), '$.key') GLOB 'id.name.v1.*';
+
 -- Named nodes remain ordinary portable files. Confirm descriptor identity
 -- in the evaluator before treating the indexed source label as a namespace.
 CREATE INDEX IF NOT EXISTS graph_node_namespace ON objects(

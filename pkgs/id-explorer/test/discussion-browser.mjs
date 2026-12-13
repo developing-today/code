@@ -13,9 +13,13 @@ const { outputFiles } = await build({
   entryPoints: ["src/public.ts"], format: "esm", bundle: true,
   write: false, external: ["cloudflare:*", "node:*"],
 });
+const packModule=(await build({entryPoints:["graph/pack.mjs"],format:"esm",bundle:true,write:false})).outputFiles[0].text;
 const origin = "https://id.test";
 async function assets(req) {
   const path = new URL(req.url).pathname;
+  if (path === "/try/graph/pack.mjs") return new Response(packModule,{headers:{"content-type":"text/javascript"}});
+  if (path === "/try/tables/") return new Response("<!doctype html><body><header>Tables</header></body>",
+    {headers:{"content-type":"text/html"}});
   if (path === "/try/player/") return new Response('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><div id="status"></div><aside data-public-room></aside></main></body></html>',
     {headers:{"content-type":"text/html"}});
   if (!/^\/try\/community\/[a-z-]+\.(css|mjs)$/.test(path)) return new Response(null,{status:404});
@@ -115,19 +119,152 @@ async function exercise(page) {
     await groups.getByLabel("Group name").fill("Orchard");
     await groups.getByText("Create group",{exact:true}).click();
     await groups.getByRole("textbox",{name:"Group message",exact:true}).fill("For our crew only");
+    await groups.getByText("Add group image",{exact:true}).click();
+    await groups.getByLabel("Group image file").setInputFiles({name:"crew.png",mimeType:"image/png",buffer:pixel});
+    await groups.getByLabel("Describe the group image").fill("Private pear");
     await groups.getByText("Send to group",{exact:true}).click();
+    await groups.getByText("Show image",{exact:true}).click();
+    await groups.locator("figure canvas").first().waitFor();
+    await groups.getByText("Image references",{exact:true}).click();
+    await groups.getByText("Close references",{exact:true}).click();
     await groups.getByText("Reply & view thread",{exact:true}).click();
     await groups.getByRole("textbox",{name:"Group message",exact:true}).fill("See you at five");
     await groups.getByText("Reply to group",{exact:true}).click();
     await groups.getByText("See you at five",{exact:true}).waitFor();
     assert.equal(publicWrites.length,3);
     assert.ok(!page.url().includes("Orchard"));
+    // Oracle: a one-shot or saved pull imports only the named public topic.
+    await page.goto(player+"irc&room=links&target="+encodeURIComponent(target));
+    const graph=panel.locator("li details.object-tools").first();
+    await graph.locator("summary").click();
+    await graph.getByText("Load references").click();
+    await graph.locator(".object-list").waitFor();
+    const [pack]=await Promise.all([page.waitForEvent("download"),graph.getByText("Download references").click()]);
+    assert.match(pack.suggestedFilename(),/^discussion-.*\.idgraph$/);
+    const saved=panel.locator("details.follow-tools");
+    await saved.locator("summary").first().click();
+    await saved.getByText("Pull once",{exact:true}).click();
+    await saved.getByText("Preview only. No copy was saved.",{exact:true}).waitFor();
+    await saved.locator(".follow-current").getByLabel("Save image files").check();
+    await saved.getByText("Follow this discussion",{exact:true}).click();
+    await saved.getByText("Saved for offline reading.",{exact:true}).waitFor();
+    await saved.getByText("Show saved image",{exact:true}).click();
+    await saved.locator(".saved-posts canvas").waitFor();
+    assert.equal(await saved.locator(".saved-body").count(),2);
+    console.log("Verified references, preview, following and opt-in picture caching");
+
+    // Oracle: independent embeds own their drafts and never rewrite the host.
+    const address=page.url();
+    await page.evaluate(async target=>{
+      const {mountDiscussion}=await import("/try/community/embed.mjs");
+      const slot=document.createElement("div");
+      slot.id="app-slot";
+      const other=document.createElement("id-discussion");
+      other.setAttribute("target","id:app/elsewhere");
+      other.setAttribute("mode","forum");
+      document.body.append(slot,other);
+      window.stopPanel=mountDiscussion(slot,{target,mode:"chat"});
+    },target);
+    const slot=page.locator("#app-slot");
+    await slot.getByText("Maps from chat",{exact:true}).waitFor();
+    await page.locator("id-discussion").getByText("No posts yet.",{exact:true}).waitFor();
+    await slot.locator(".public-composer textarea").fill("Synced from inside the app");
+    await slot.locator(".public-composer [type=submit]").click();
+    await slot.getByText("Posted publicly.",{exact:true}).waitFor();
+    assert.equal(publicWrites[3].target,target);
+    assert.equal(page.url(),address);
+    await page.evaluate(()=>{ window.stopPanel(); document.querySelector("id-discussion").remove(); });
+    assert.equal(await slot.locator("aside").count(),0);
+    console.log("Verified two simultaneous embeds, scoped publication and teardown");
+
+    // A fresh page restores its subscriptions. No manual refresh is needed.
+    await page.reload();
+    // Wait for the transaction itself. A Promise returned from an async
+    // predicate can be truthy before the underlying read has resolved.
+    const latest=await page.evaluate(async target=>{
+      const {createReplica}=await import("/try/community/replica.mjs");
+      const reader=createReplica();
+      let snapshot;
+      for(let attempt=0;attempt<120;attempt++) {
+        snapshot=await reader.read({room:"links",target});
+        if (snapshot?.items[0]?.text==="Synced from inside the app") break;
+        await new Promise(resolve=>setTimeout(resolve,125));
+      }
+      return snapshot?.items.map(row=>row.text);
+    },target);
+    assert.deepEqual(latest,["Synced from inside the app","At the dock","Maps from chat"]);
+    await page.context().setOffline(true);
+    await saved.locator("summary").first().click();
+    await saved.getByText("Read saved posts",{exact:true}).click();
+    await saved.locator(".saved-body").filter({hasText:"Synced from inside the app"}).waitFor();
+    assert.equal(await saved.locator(".saved-body").count(),3);
+    await saved.getByText("Unfollow",{exact:true}).click();
+    await saved.getByText("Remove saved posts",{exact:true}).click();
+    await saved.locator(".follow-card").waitFor({state:"detached"});
+    await page.context().setOffline(false);
+    console.log("Verified automatic catch-up across reload, offline reads and removal");
+    await page.goto(origin+"/try/tables/?invite=not-for-posts");
+    await page.locator("a[data-discuss-app]").click();
+    await page.locator("dialog .linked-object").getByText("id:app/tables",{exact:true}).waitFor();
+    await page.getByText("Back to app",{exact:true}).click();
+    await page.locator("dialog.id-discussion-dock").waitFor({state:"detached"});
     assert.deepEqual(errors,[]);
     console.log("Verified mobile image, chat → forum, category, reply, quote → source, and isolated group posts");
   } catch (error) {
-    console.error(errors, await panel.locator("[role=status]").allTextContents(), await panel.locator("summary").allTextContents());
+    console.error(errors, await panel.locator(".saved-body").allTextContents(), await panel.locator("[role=status]").allTextContents(), await panel.locator("summary").allTextContents());
     throw error;
   }
+}
+
+// Native UI contract only. Rust independently tests real signed histories,
+// Willow areas, portable packs and MATCH results. This fixture detects a
+// browser accidentally posting a message when the user intended a read.
+async function nativeView(page) {
+  const group="ab".repeat(32), cursor="01".repeat(32);
+  const html=(await readFile("../id/crates/id-web/src/routes/linked_discussions.html","utf8"))
+    .replaceAll("__GROUP_HEX__",group);
+  const base="https://native.test", calls=[];
+  await page.route(base+"/**",async route=>{
+    const req=route.request();
+    const path=new URL(req.url()).pathname;
+    if (path==="/test") return route.fulfill({contentType:"text/html",body:html});
+    if (path!=="/api/talk/discussions") return route.abort();
+    if (req.method()==="GET") return route.fulfill({json:{group,posts:[]}});
+    const data=req.postDataJSON();
+    calls.push(data);
+    if (data.format==="pack") return route.fulfill({contentType:"application/octet-stream",body:"reference pack"});
+    return route.fulfill({json:{group,selection:"selected graph",area:"test-area",
+      before:data.before?null:cursor,rows:[{post:data.before?"older":"recent"}]}});
+  });
+  page.setDefaultTimeout(8000);
+  await page.goto(base+"/test");
+  await page.locator("#linked-discussions > summary").click();
+  await page.getByText("No messages found on this node.").waitFor();
+  await page.getByText("Query or download this discussion graph").click();
+  await page.locator("#discussion-filter").fill("id:app/orchard");
+  await page.locator("#discussion-category").fill("fruit");
+  const query="MATCH (m)-[e:quotes]->(q) RETURN m.event AS post";
+  await page.locator("#discussion-match").fill(query);
+  await page.getByText("Read graph",{exact:true}).click();
+  await page.locator("#discussion-result pre").filter({hasText:"recent"}).waitFor();
+  await page.getByText("Older graph page").click();
+  await page.locator("#discussion-result pre").filter({hasText:"older"}).waitFor();
+  await page.locator("#discussion-match").fill("");
+  const [download]=await Promise.all([page.waitForEvent("download"),page.locator("#discussion-pack").click()]);
+  assert.equal(download.suggestedFilename(),"discussion.idgraph");
+  assert.equal(calls.length,3);
+  assert.equal(calls[0].query,query);
+  assert.equal(calls[1].before,cursor);
+  assert.equal(calls[1].area,"test-area");
+  assert.equal(calls[2].format,"pack");
+  for (const call of calls) {
+    assert.equal(call.group,group);
+    assert.equal(call.action,"graph");
+    assert.equal(call.target,"id:app/orchard");
+    assert.equal(call.category,"fruit");
+    assert.ok(!("text" in call));
+  }
+  console.log("Verified native graph filters, query pagination and download UI with a fixture");
 }
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
@@ -142,6 +279,9 @@ try {
     args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
   });
   const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  const nativePage=await context.newPage();
+  await nativeView(nativePage);
+  await nativePage.close();
   await exercise(await context.newPage());
 } finally {
   await browser?.close();
