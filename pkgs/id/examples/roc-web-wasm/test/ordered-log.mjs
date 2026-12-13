@@ -36,8 +36,8 @@ function replicaPair(app, count) {
   // destination precedence must hold even when the rejected copy sorts first.
   const collision = entry("alice", 1, 1, "discard");
   return [
-    { name:"alice", seq:count + 1, ops:[...a.slice().reverse(), collision, "invalid"] },
-    { name:"bob", seq:count + 1, ops:[collision, ...b, ...a.slice(count - count / 4)] },
+    { name: "alice", seq: count + 1, ops: [...a.slice().reverse(), collision, "invalid"] },
+    { name: "bob", seq: count + 1, ops: [collision, ...b, ...a.slice(count - count / 4)] },
   ];
 }
 
@@ -50,7 +50,7 @@ function time(fn) {
 async function exercise(bytes, app, count) {
   const guest = await WebWasmApp.instantiate(bytes);
   const replicas = replicaPair(app, count);
-  const input = JSON.stringify({...JSON.parse(guest.snapshot()), current:"alice", replicas});
+  const input = JSON.stringify({ ...JSON.parse(guest.snapshot()), current: "alice", replicas });
   const [alice, bob] = replicas.map(r => reference(r.ops));
   const expected = reference([...alice, ...bob]);
   const logs = () => JSON.parse(guest.snapshot()).replicas.map(r => r.ops);
@@ -117,7 +117,9 @@ for (const app of ["checklist", "cal-shared"]) {
     ? await readFile(join(process.env.ID_LOG_BASELINE, filename)) : null;
   await testRecovery(current, app, baseline);
   for (const count of [4, 64, 256, 1024]) {
-    if (baseline && count <= 256) console.log(JSON.stringify({ version: "baseline", ...await exercise(baseline, app, count) }));
+    if (baseline && count <= 256) {
+      console.log(JSON.stringify({ version: "baseline", ...await exercise(baseline, app, count) }));
+    }
     console.log(JSON.stringify({ version: "current", ...await exercise(current, app, count) }));
   }
 }

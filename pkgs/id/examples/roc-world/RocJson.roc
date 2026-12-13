@@ -64,12 +64,12 @@ RocJson := [Null, Bool(Bool), Number(Str), String(Str), Array(List(RocJson)), Ob
 		}
 	}
 
-	encode : RocJson -> Outcome(Str)
 	## Encode complete local documents. The host owns the outer storage
 	## limit. Preserve validation of numbers and nesting depth.
 	encode_document : RocJson -> Outcome(Str)
 	encode_document = |value| encode_value(value, 0)
 
+	encode : RocJson -> Outcome(Str)
 	encode = |value| match encode_document(value) {
 		Err(error) => Err(error)
 		Ok(text) =>
