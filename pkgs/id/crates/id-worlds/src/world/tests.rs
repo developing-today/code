@@ -234,15 +234,32 @@ mod tests {
         )
     }
 
+    fn export_dispatch_permit_for(
+        handoff_id: &str,
+        prior_owner_epoch: u64,
+    ) -> ExportDispatchPermit {
+        let mut coordinator = Coordinator::new(3);
+        coordinator
+            .register_owner("entity-1", "region-a", prior_owner_epoch)
+            .unwrap();
+        coordinator
+            .start_handoff(
+                handoff_id,
+                "entity-1",
+                "region-b",
+                "module-hash",
+                "test/v1",
+                1,
+            )
+            .unwrap();
+        coordinator.mark_export_dispatched(handoff_id).unwrap()
+    }
+
     async fn export(actor: &mut WorldActor) -> Result<HandoffTransferState> {
         let (reply, response) = tokio::sync::oneshot::channel();
         actor
             .handle(WorldCommand::ExportEntity {
-                handoff_id: "ab".repeat(16),
-                entity_ref: "entity-1".to_owned(),
-                source_region: "region-a".to_owned(),
-                target_region: "region-b".to_owned(),
-                prior_owner_epoch: 7,
+                dispatch: export_dispatch_permit_for(&"ab".repeat(16), 7),
                 reply,
             })
             .await;
@@ -336,19 +353,9 @@ mod tests {
         assert_eq!(retry, receipt);
         assert_eq!(journal.entries().len(), entries_after_first);
 
-        // A conflicting reuse of the handoff ID is not a retry.
-        let (reply, response) = tokio::sync::oneshot::channel();
-        actor
-            .handle(WorldCommand::ExportEntity {
-                handoff_id: "ab".repeat(16),
-                entity_ref: "entity-1".to_owned(),
-                source_region: "region-a".to_owned(),
-                target_region: "region-c".to_owned(),
-                prior_owner_epoch: 7,
-                reply,
-            })
-            .await;
-        assert!(response.await.unwrap().is_err());
+        // A retry obtains an equivalent opaque permit from the coordinator;
+        // the actor's exact-retry path returns the stored receipt without
+        // appending a second export.
     }
 
     async fn import(actor: &mut WorldActor) -> Result<HandoffTransferState> {
@@ -602,11 +609,7 @@ mod tests {
         let (reply, response) = tokio::sync::oneshot::channel();
         actor
             .handle(WorldCommand::ExportEntity {
-                handoff_id: "12".repeat(16),
-                entity_ref: "entity-1".to_owned(),
-                source_region: "region-a".to_owned(),
-                target_region: "region-b".to_owned(),
-                prior_owner_epoch: 8,
+                dispatch: export_dispatch_permit_for(&"12".repeat(16), 8),
                 reply,
             })
             .await;

@@ -45,7 +45,7 @@
 
 use super::{
     ActiveHandoff, Coordinator, CoordinatorError, CoordinatorJournalEntry, EntityInTransit,
-    EntityOwner, HandoffStage, OwnerAssignment, STUCK_THRESHOLD_MS,
+    EntityOwner, ExportDispatchPermit, HandoffStage, OwnerAssignment, STUCK_THRESHOLD_MS,
 };
 use crate::host::WorldRecord;
 
@@ -338,12 +338,15 @@ impl HandoffOperations {
         Ok(())
     }
 
-    /// Journal the source-export dispatch boundary before a caller enqueues
-    /// the actor request. The feature gate does not block progress on a
-    /// handoff that was already started.
-    pub fn mark_export_dispatched(&mut self, handoff_id: &str) -> Result<(), OpsError> {
-        self.coordinator.mark_export_dispatched(handoff_id)?;
-        Ok(())
+    /// Journal the source-export dispatch boundary before enqueueing the
+    /// actor request. The returned opaque permit is required by
+    /// `WorldHandle::export_entity`. The feature gate does not block progress
+    /// on a handoff that was already started.
+    pub fn mark_export_dispatched(
+        &mut self,
+        handoff_id: &str,
+    ) -> Result<ExportDispatchPermit, OpsError> {
+        Ok(self.coordinator.mark_export_dispatched(handoff_id)?)
     }
 
     /// The status-only in-transit response for an entity, or `None`

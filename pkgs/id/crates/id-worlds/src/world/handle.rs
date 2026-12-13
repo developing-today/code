@@ -1816,27 +1816,19 @@ impl WorldHandle {
             .context("world actor dropped entity input response")?
     }
 
-    /// Export an entity from this source shard. The actor journals the
-    /// complete bounded payload and source event before applying the event and
-    /// returns the durable source receipt only after application succeeds.
+    /// Export an entity from this source shard. The caller must first ask
+    /// the handoff coordinator to mark export dispatch, then pass the returned
+    /// opaque permit here. This ordering fences cancellation before
+    /// the request can enter the actor mailbox. The actor journals the complete
+    /// bounded payload and source event before applying it and returns the
+    /// receipt only after application succeeds.
     pub async fn export_entity(
         &self,
-        handoff_id: impl Into<String>,
-        entity_ref: impl Into<String>,
-        source_region: impl Into<String>,
-        target_region: impl Into<String>,
-        prior_owner_epoch: u64,
+        dispatch: ExportDispatchPermit,
     ) -> Result<HandoffTransferState> {
         let (reply, response) = oneshot::channel();
         self.commands
-            .send(WorldCommand::ExportEntity {
-                handoff_id: handoff_id.into(),
-                entity_ref: entity_ref.into(),
-                source_region: source_region.into(),
-                target_region: target_region.into(),
-                prior_owner_epoch,
-                reply,
-            })
+            .send(WorldCommand::ExportEntity { dispatch, reply })
             .await
             .map_err(|_| anyhow::anyhow!("world actor is closed"))?;
         response
