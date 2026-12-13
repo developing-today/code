@@ -245,6 +245,29 @@ class AppRosterTests(unittest.TestCase):
         self.assertFalse(unknown["all_pairs_recorded"])
         self.assertFalse(coverage(filtered, index, apps=["empty"])["all_pairs_recorded"])
 
+    def test_named_coverage_distinguishes_unknown_and_filtered_without_loosening_gate(self):
+        rows = [
+            {"id": "first", "hosts": ["web"], "interfaces": []},
+            {"id": "filtered", "hosts": ["terminal"], "interfaces": []},
+            {"id": "other", "hosts": ["web"], "interfaces": []},
+        ]
+        revision = "d" * 40
+        index = {("first", "host:web"): [{"revision": revision}]}
+        with patch("app_roster.tracked_manifest_paths"), patch(
+            "app_roster.scan_manifests", return_value=(rows, "a" * 64)
+        ), patch("app_roster.load_receipts", return_value=index), redirect_stdout(io.StringIO()) as stream:
+            status = main(["--coverage", "--require-complete", "--at-revision", revision,
+                           "--host", "web", "--app", "first", "--app", "filtered", "--app", "missing"])
+        self.assertEqual(status, 1)
+        result = json.loads(stream.getvalue())
+        self.assertEqual(result["unmatched_apps"], ["filtered", "missing"])
+        self.assertEqual(result["unknown_app_ids"], ["missing"])
+        self.assertEqual(result["filtered_out_app_ids"], ["filtered"])
+        self.assertEqual(result["apps_matched"], 1)
+        self.assertEqual(result["declared_pairs"], 1)
+        self.assertEqual(result["recorded_pairs"], 1)
+        self.assertFalse(result["all_pairs_recorded"])
+
     def test_require_complete_is_bound_to_a_revision(self):
         with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
             for flags in (["--coverage", "--require-complete"], ["--check", "--app", "abc"],
