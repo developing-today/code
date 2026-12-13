@@ -35,9 +35,11 @@ def parse_args():
     bundle.add_argument("--package", choices=PACKAGES, type=lambda name: name.removeprefix("id-"), action="append", help="e.g. runtime or id-runtime. Repeat to select several, defaults to all")
     builder = commands.add_parser("build", help="test a core and build an app", allow_abbrev=False)
     builder.add_argument("project", type=Path, help="app directory created by new, or an existing kit app")
-    builder.add_argument("--target", choices=(*HOSTS, "room"), default="web",
-                         help="web (offline HTML), room (multiplayer Worker ZIP), stdio (Linux) or program (world Wasm)")
-    builder.add_argument("--output", type=Path, help="new output path, defaults to PROJECT/dist/")
+    builder.add_argument("--target", choices=(*HOSTS, "room", "all"), default="web",
+                         help="web (offline HTML, default), stdio (Linux), program (world Wasm), "
+                              "all (these three), or room (multiplayer Worker ZIP)")
+    builder.add_argument("--output", type=Path,
+                         help="output file or, for all, existing directory (default: PROJECT/dist/)")
     builder.add_argument("--replace", action="store_true", help="replace an existing output after a successful build")
     args = parser.parse_args()
     if args.command == "new" and not SLUG.fullmatch(args.destination.name):

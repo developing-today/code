@@ -39,9 +39,16 @@ browser's Draft field.
 | Search beyond the seven portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
 | Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit` |
 
-Each build tests the core before producing the requested output. Pass
-`--output FILE` to choose a path in an existing directory. By default,
-`new` creates all three adapters. Use `new DEST --target core` for just
+To rebuild all three adapters after editing the core, run
+`python3 scripts/roc-kit.py build examples/field-notes --target all --replace`.
+The kit tests the core once and stages the HTML, Linux executable and world
+Wasm before publishing any of them. A failed build leaves the last successful
+outputs intact. Only those three files are replaced. Build the multiplayer
+room separately when needed.
+
+Use `--output DIR` with `--target all` to choose an existing directory, or
+`--output FILE` with a single target. The default target is `web`. By
+default, `new` creates all three adapters. Use `new DEST --target core` for just
 the model or name one adapter to limit the scaffold. Generated manifests
 use relative paths to this tree. The
 [package guide](https://github.com/developing-today/code/blob/main/pkgs/id/packages/README.md)
@@ -55,9 +62,7 @@ inputs. Build all three hosts from `pkgs/id` on the same Fleet runner.
 
 ```sh
 python3 scripts/roc-kit.py new examples/fast-lane --template live
-python3 scripts/roc-kit.py build examples/fast-lane
-python3 scripts/roc-kit.py build examples/fast-lane --target program
-python3 scripts/roc-kit.py build examples/fast-lane --target stdio
+python3 scripts/roc-kit.py build examples/fast-lane --target all
 printf 'frame 2 32 5\nframe 0 32 1\n' | examples/fast-lane/dist/fast-lane
 ```
 
