@@ -1,7 +1,8 @@
-// Usage: node test/reach-load.mjs [--players N] [--watchers | --shared | --sprint] (default 4096).
+// Usage: node test/reach-load.mjs [--players N] [--watchers | --shared | --sprint | --patch] (default 4096).
 // Default 64..8192. With three extra sockets or one shared view, use a multiple of
 // 128 up to 4096 to fill adjacent 2x2 blocks with 32 active boats per sector.
 // --sprint adds 30 seconds of 240 Hz local pilot simulation and replay to shared views.
+// --patch runs the same sprint requesting differential vistas, including initial full views.
 // Run from pkgs/id-explorer on a Fleet Linux runner with the Worker dependencies.
 // Real loopback WebSocket upgrades to a disposable workerd + SQLite deployment.
 // No production endpoint. Numbers include the Node driver on the same machine.
@@ -12,16 +13,18 @@ import { build } from "esbuild";
 
 const args = process.argv.slice(2);
 const watching = args.at(-1) === "--watchers";
-const sprint = args.at(-1) === "--sprint";
+const patch = args.at(-1) === "--patch";
+const sprint = patch || args.at(-1) === "--sprint";
 const shared = sprint || args.at(-1) === "--shared";
 const adjacent = watching || shared;
 if (adjacent) args.pop();
 const count = args.length ? Number(args[1]) : 4096;
 if ((adjacent && (count%128 !== 0 || count>4096)) || (args.length && (args.length !== 2 || args[0] !== "--players" ||
     !/^[1-9]\d{1,3}$/.test(args[1]) || count < 64 || count > 8192))) {
-  throw new Error("Usage: node test/reach-load.mjs [--players N] [--watchers | --shared | --sprint] (64..8192, or multiples of 128 through 4096 for adjacent views)");
+  throw new Error("Usage: node test/reach-load.mjs [--players N] [--watchers | --shared | --sprint | --patch] (64..8192, or multiples of 128 through 4096 for adjacent views)");
 }
 
+const {expandVista} = patch ? await import("../reach/protocol.mjs") : {};
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 const { outputFiles } = await build({
@@ -46,6 +49,11 @@ const upgrade = (z, from = origin) => mf.dispatchFetch(url(z), {
 
 const live = new Set();
 let failure, sectorFrames = 0, vistas = 0, frames = 0, bytes = 0, maxFrame = 0, maxRoster = 0;
+// Exact payload totals exclude heartbeat replies. To avoid timing JSON
+// encoding on every client, compare one packet in 127 against the legacy
+// serialization of its own reconstructed view, including full refreshes.
+const traffic = () => ({full:0,patches:0,samples:0,sampleWireBytes:0,sampleFullBytes:0});
+let wire = traffic();
 const now = () => performance.now();
 function percentile(samples) {
   const data = samples.slice().sort((a,b) => a-b);
@@ -77,8 +85,21 @@ function receive(c, data) {
   assert.equal(typeof data,"string");
   const size = Buffer.byteLength(data);
   assert.ok(size <= (c.zones ? 16384 : 8192), "oversized frame: "+size);
-  const packet = JSON.parse(data);
+  let packet = JSON.parse(data);
   if (packet.t === "pong") return;
+  if (patch && (packet.t==="vista" || packet.t==="patch")) {
+    if (packet.t==="patch") {
+      assert.ok(c.previous,"patch before initial full view");
+      wire.patches++;
+    } else wire.full++;
+    packet=expandVista(packet,c.previous ?? null);
+    c.previous=packet;
+    if ((wire.full+wire.patches)%127===1) {
+      wire.samples++;
+      wire.sampleWireBytes+=size;
+      wire.sampleFullBytes+=Buffer.byteLength(JSON.stringify({t:"vista",frames:packet.frames}));
+    }
+  }
   if (packet.t === "vista") {
     assert.ok(c.zones,"unexpected shared view");
     const views = packet.frames;
@@ -176,6 +197,7 @@ function pose(c, seq, onBeacon=false) {
 function sendPose(c,seq,x,y,h) {
   const value = {t:"pose",id:c.id,x,y,h,c:c.slot%6,seq};
   if (c.zones) value.watch = true;
+  if (patch && c.zones) value.patch = true;
   c.pending = value;
   c.sent = now();
   c.ws.send(JSON.stringify(value));
@@ -258,7 +280,8 @@ async function sprintFleet(clients) {
     c.ack = ack;
     c.step = 6;
   }
-  const initial = frames, start = now();
+  const initial = frames, initialBytes=bytes, start = now();
+  wire=traffic();
   clock.reset(start);
   for (const [i,c] of clients.entries()) c.next=start+(i*137)%1000;
 
@@ -290,7 +313,9 @@ async function sprintFleet(clients) {
     tick+=due;
     if (tick+clock.dropped<7200) await delay(16);
   }
-  const stopped=now();
+  const stopped=now(), stoppedBytes=bytes, stoppedFrames=frames, measured=wire;
+  wire=traffic();
+  if (patch) assert.ok(measured.patches>0,"sprint must exercise differential delivery");
   assert.equal(tick+clock.dropped,7200);
   // Flush any coalesced final move. Recompute agreement from each last
   // received packet, since another pilot can invalidate an earlier match.
@@ -326,6 +351,9 @@ async function sprintFleet(clients) {
     simulationMs:Math.round(duration), targetHz:240, ticksPerPilot:tick,
     droppedPerPilot:clock.dropped, achievedHz:Math.round(tick*100000/duration)/100,
     pilotTicks:tick*clients.length, poses:ack.length, frames:frames-initial,
+    simulationFrames:stoppedFrames-initial, frameBytes:stoppedBytes-initialBytes,
+    finalCatchUpFrames:frames-stoppedFrames, finalCatchUpBytes:bytes-stoppedBytes,
+    ...(patch ? {delivery:measured} : {}),
     posesPerSecond:Math.floor(1000*ack.length/(done-start)), echoMs:percentile(ack),
     finalCatchUpMs:Math.ceil(done-stopped), disconnected:clients.length-live.size,
     replayed:clients.length, finalViews:clients.length*4,
@@ -368,11 +396,13 @@ async function spread() {
     }
     barriers.push(Math.ceil(now()-launched));
   }
+  if (patch) assert.ok(clients.every(c=>c.previous),"every connection must start with a full view");
   const seconds = (now()-ready)/1000;
   assert.equal(echo.length,count*rounds);
   console.log("Reach spread",JSON.stringify({
     players:count, sockets:sockets.length, adjacentWatchers:observers.length,
-    mode:sprint ? "sprint" : shared ? "shared" : watching ? "watchers" : "home", sectorFrames:sectorFrames-initialSectors,
+    ...(patch ? {delivery:wire} : {}),
+    mode:patch ? "patch" : sprint ? "sprint" : shared ? "shared" : watching ? "watchers" : "home", sectorFrames:sectorFrames-initialSectors,
     ...(shared ? {vistas, completeVistas:vistaMs.length, vistaMs:percentile(vistaMs)} : {}),
     sectors:new Set(clients.map(c=>c.z)).size, rounds,
     rampMs:Math.ceil(ready-start), upgradeMs:percentile(sockets.map(c=>c.openMs)),

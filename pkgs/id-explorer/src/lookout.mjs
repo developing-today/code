@@ -1,4 +1,4 @@
-import {neighborhood,validFrame} from "../reach/protocol.mjs";
+import {neighborhood,validFrame,compactVista} from "../reach/protocol.mjs";
 
 // Eight possible neighbors, independent of sector population. Use the
 // ordinary read-only socket at each neighbor. These upstream sockets
@@ -17,13 +17,14 @@ export class Lookout {
     const last=this.viewers.get(ws);
     if(p) {
       const cells=[...neighborhood(p.x,p.y)].filter(z=>z!==this.home.z);
-      const key=cells.join(",");
+      const patches=p.patch===true;
+      const key=(patches?"patch:":"")+cells.join(",");
       if(last?.key===key) return;
       // Acquire before releasing so crossing between adjacent views does
       // not close and reopen a shared upstream socket.
       let group=this.groups.get(key);
       if(!group) {
-        group={key,cells,sockets:new Set(),dirty:false};
+        group={key,cells,sockets:new Set(),dirty:false,patches,serial:0};
         this.groups.set(key,group);
         for(const z of cells) {
           let edge=this.edges.get(z);
@@ -35,6 +36,9 @@ export class Lookout {
           edge.refs++;
         }
       }
+      // New member or changed viewpoint needs a full base. This also
+      // repairs all existing clients at the next shared publication.
+      group.base=null;
       group.sockets.add(ws);
       this.viewers.set(ws,group);
     } else {
@@ -107,8 +111,8 @@ export class Lookout {
     } catch { lost(); }
   }
   // A home update reaches everyone. Neighbor changes mark only views
-  // that include the sector. Always send a self-contained snapshot, even
-  // after an upstream disconnect, so the client can discard stale boats.
+  // that include the sector. A changed roster or lost upstream always
+  // yields a full replacement, even for clients accepting compact updates.
   refresh(local,z) {
     if(!this.viewers.size) return;
     if(local) this.local=local;
@@ -127,7 +131,16 @@ export class Lookout {
           const frame=this.edges.get(cell)?.frame;
           if(frame) frames.push(frame);
         }
-        const text='{"t":"vista","frames":['+frames.join(",")+']}';
+        let text;
+        if(group.patches) {
+          const key=group.serial=(group.serial+1)&0x7fffffff;
+          const current={t:"vista",key,frames:frames.map((raw,i)=>
+            group.raw?.[i]===raw ? group.previous[i] : JSON.parse(raw))};
+          text=JSON.stringify(compactVista(current,group.base));
+          group.raw=frames;
+          group.previous=current.frames;
+          group.base=current;
+        } else text='{"t":"vista","frames":['+frames.join(",")+']}';
         for(const ws of group.sockets) this.home.send(ws,text);
       }
     },65);

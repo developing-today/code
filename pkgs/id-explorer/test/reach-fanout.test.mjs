@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {Water} from "../reach/world.mjs";
+import {expandVista} from "../reach/protocol.mjs";
 import {Lookout} from "../src/lookout.mjs";
 import {FleetWater} from "../src/reach.mjs";
 import {catalogDb} from "./catalog-db.mjs";
@@ -135,4 +137,118 @@ test("a central boat can switch back to raw frames and releases its last pending
   assert.equal(ws.sent.length,count);
   assert.equal(sea.lookout.viewers.size,0);
   assert.equal(sea.lookout.local,null);
+});
+
+test("public Water negotiates compact updates while legacy observers keep complete rosters",t=>{
+  clock(t);
+  for(const [key,value] of [
+    ["location",{href:"https://id.test/try/reach/"}],
+    ["WebSocket",class extends Socket {
+      readyState=1;
+      close() { super.close(); this.onclose?.({code:1000}); }
+    }],
+  ]) {
+    const old=Object.getOwnPropertyDescriptor(globalThis,key);
+    Object.defineProperty(globalThis,key,{configurable:true,value});
+    t.after(()=>old ? Object.defineProperty(globalThis,key,old) : delete globalThis[key]);
+  }
+  const db=catalogDb();
+  t.after(()=>db.close());
+  const sea=new FleetWater(0,db.sql);
+  const water=new Water("cloud",{status(){}});
+  t.after(()=>water.close());
+  water.move({x:32,y:32,h:2,c:1});
+  const conn=water.links.get(0), client=conn.ws;
+  client.onopen();
+  assert.equal(client.sent[0].patch,true);
+  const fast=new Socket(), legacy=new Socket();
+  sea.add(fast);
+  sea.add(legacy);
+  const flush=()=>{
+    t.mock.timers.tick(200);
+    t.mock.timers.tick(65);
+    const packet=fast.sent.at(-1);
+    client.onmessage({data:JSON.stringify(packet)});
+    return packet;
+  };
+  const pose={t:"pose",x:32,y:32,h:1,c:0,id:"b".repeat(16),watch:true};
+  fast.receive(client.sent[0]);
+  legacy.receive({...pose,seq:1});
+  const first=flush();
+  assert.equal(first.t,"vista");
+  assert.deepEqual(first.frames,legacy.sent.at(-1).frames);
+  assert.equal(legacy.sent.at(-1).key,undefined);
+  const prior=structuredClone(conn.base);
+  legacy.receive({...pose,seq:2,x:33});
+  const update=flush();
+  assert.equal(update.t,"patch");
+  assert.equal(update.base,first.key);
+  assert.deepEqual(conn.frames,legacy.sent.at(-1).frames);
+  assert.equal(water.nearby()[0].x,33);
+  assert.equal(prior.frames[0].players[1][1],32);
+
+  // Switch in place. The roster has not changed, so only negotiation
+  // forces the new reader and its whole group to get a common baseline.
+  legacy.receive({...pose,seq:3,patch:true});
+  const joined=flush();
+  assert.equal(joined.t,"vista");
+  assert.deepEqual(legacy.sent.at(-1),joined);
+  legacy.receive({...pose,seq:4,x:33,patch:true});
+  const next=flush();
+  assert.equal(next.t,"patch");
+  assert.deepEqual(legacy.sent.at(-1),next);
+
+  const base=conn.base, copy=structuredClone(base);
+  // One plausible home edit followed by a nonexistent sector is atomic.
+  client.onmessage({data:JSON.stringify({t:"patch",base:base.key,key:base.key+1,
+    changes:[[0,99,1,0],[1,99,1]]})});
+  assert.ok(client.closed);
+  assert.deepEqual(base,copy);
+  assert.equal(conn.base,null);
+  assert.equal(water.lights.get(0),0);
+  sea.drop(fast);
+  sea.drop(legacy);
+  assert.equal(sea.lookout.groups.size,0);
+  assert.equal(sea.lookout.viewers.size,0);
+});
+
+test("a patch group gets a fresh baseline on late join, edge loss or changing corners",async t=>{
+  const {lookout,home,upstream,tick}=fixture(t);
+  const a=new Socket(), b=new Socket();
+  lookout.watch(a,{x:0,y:0,patch:true});
+  await Promise.resolve();
+  for(const [z,ws] of upstream) ws.receive(frame(z));
+  home(1);
+  tick();
+  const initial=a.sent.at(-1);
+  upstream.get(4095).receive(frame(4095,2));
+  tick();
+  assert.equal(a.sent.at(-1).t,"patch");
+  assert.equal(expandVista(a.sent.at(-1),initial).frames[1].seq,2);
+  lookout.watch(b,{x:0,y:0,patch:true});
+  home(2);
+  tick();
+  assert.equal(b.sent[0].t,"vista");
+  assert.deepEqual(b.sent[0],a.sent.at(-1));
+  upstream.get(4095).close();
+  tick();
+  const lost=b.sent.at(-1);
+  assert.equal(lost.t,"vista");
+  assert.deepEqual(lost.frames.map(f=>f.z),[0,4032,63]);
+  lookout.watch(b,{x:63,y:63,patch:true});
+  await Promise.resolve();
+  for(const z of [1,64,65]) upstream.get(z).receive(frame(z));
+  home(3);
+  tick();
+  const changed=b.sent.at(-1);
+  assert.equal(changed.t,"vista");
+  assert.deepEqual(changed.frames.map(f=>f.z),[0,1,64,65]);
+  assert.equal(a.sent.at(-1).t,"patch");
+  assert.deepEqual(expandVista(a.sent.at(-1),lost).frames,[frame(0,3),frame(4032),frame(63)]);
+  lookout.watch(a,null);
+  lookout.watch(b,null);
+  tick(2000);
+  assert.equal(lookout.groups.size,0);
+  assert.equal(lookout.edges.size,0);
+  assert.ok([...upstream.values()].every(ws=>ws.closed));
 });
