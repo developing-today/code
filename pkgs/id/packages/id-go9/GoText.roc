@@ -51,6 +51,30 @@ GoText := {}.{
         }
     }
 
+    ComputerTurn := { command : Str, accepted : Go9.Accepted }.{}
+
+    ## Execute one simple computer turn and return its ordinary record
+    ## token. The text parser still accepts only coordinates and passes,
+    ## so replay plays the recorded move rather than rerunning a policy.
+    computer_turn : Go9.State -> Try(ComputerTurn, Failure)
+    computer_turn = |state| match Go9.suggest_action(state) {
+        Err(Go9.Failure.Finished) => Err(Failure.Finished)
+        Err(reason) => Err(Failure.TurnRefused(reason))
+        Ok(action) => {
+            token = match action {
+                Go9.Action.Pass(_) => Ok("pass")
+                Go9.Action.Place(move) => format_coordinate(move.at)
+            }
+            match token {
+                Err(reason) => Err(reason)
+                Ok(command) => match apply(state, action) {
+                    Err(reason) => Err(reason)
+                    Ok(accepted) => Ok({ command: command, accepted: accepted })
+                }
+            }
+        }
+    }
+
     render : Go9.State -> Str
     render = |state| view(state)
 
@@ -225,4 +249,39 @@ expect match text_replay(completed_moves, 0, Go9.start) {
         Err(_) => Bool.False
         Ok(result) => result == "Black: 81 | White: 0 (komi 0)\nStones B1/W0 | Territory B80/W0 | Neutral 0\nBlack wins."
     }
+}
+
+
+expect match GoText.computer_turn(Go9.start) {
+    Err(_) => Bool.False
+    Ok(machine_opening) => match GoText.computer_turn(machine_opening.accepted.state) {
+        Err(_) => Bool.False
+        Ok(machine_reply) => match text_replay([machine_opening.command, machine_reply.command], 0, Go9.start) {
+            Err(_) => Bool.False
+            Ok(replayed_machine) => machine_opening.command == "E5" and machine_reply.command == "E6" and
+                machine_reply.accepted.state.board == replayed_machine.board and replayed_machine.ply == 2 and
+                machine_opening.accepted.captured == 0 and machine_reply.accepted.captured == 0
+        }
+    }
+}
+
+expect {
+    saturated_text_board = { ..Go9.start, board: List.repeat(1, 81) }
+    match GoText.computer_turn(saturated_text_board) {
+        Err(_) => Bool.False
+        Ok(machine_pass) => machine_pass.command == "pass" and machine_pass.accepted.state.consecutive_passes == 1
+    }
+}
+
+expect match text_replay(completed_moves, 0, Go9.start) {
+    Err(_) => Bool.False
+    Ok(machine_finished) => match GoText.computer_turn(machine_finished) {
+        Err(GoText.Failure.Finished) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect match GoText.play(Go9.start, "computer") {
+    Err(GoText.Failure.BadCoordinate) => Bool.True
+    _ => Bool.False
 }
