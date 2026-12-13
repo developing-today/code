@@ -1384,7 +1384,9 @@ mod tests {
     }
 
     fn scan(names: &[&str], certified: bool) -> id_caps::used_caps::UsedCaps {
-        id_caps::used_caps::UsedCaps::new(
+        // #25003: certified records are analyzer-sealed; tests simulate a
+        // genuine scan result through id-caps' test-support feature.
+        id_caps::used_caps::UsedCaps::new_for_test(
             names.iter().map(|name| (*name).to_owned()).collect(),
             certified,
             std::collections::BTreeSet::from(["main.program".to_owned()]),
@@ -1663,7 +1665,7 @@ mod tests {
         let bundle =
             export_with_capability_release(PAYLOAD.to_vec(), spec("chess", 3), inputs, &alice())
                 .unwrap();
-        let used = id_caps::used_caps::UsedCaps::new(
+        let used = id_caps::used_caps::UsedCaps::new_for_test(
             BTreeSet::from(["chat.say".to_owned()]),
             true,
             BTreeSet::from(["Main.main".to_owned()]),
