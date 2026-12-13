@@ -179,11 +179,20 @@ async function exercise(page) {
 
     // A fresh page restores its subscriptions. No manual refresh is needed.
     await page.reload();
-    await page.waitForFunction(async target=>{
+    // Wait for the transaction itself. A Promise returned from an async
+    // predicate can be truthy before the underlying read has resolved.
+    const latest=await page.evaluate(async target=>{
       const {createReplica}=await import("/try/community/replica.mjs");
-      const page=await createReplica().read({room:"links",target});
-      return page?.items[0]?.text==="Synced from inside the app";
-    },target,{timeout:15000});
+      const reader=createReplica();
+      let snapshot;
+      for(let attempt=0;attempt<120;attempt++) {
+        snapshot=await reader.read({room:"links",target});
+        if (snapshot?.items[0]?.text==="Synced from inside the app") break;
+        await new Promise(resolve=>setTimeout(resolve,125));
+      }
+      return snapshot?.items.map(row=>row.text);
+    },target);
+    assert.deepEqual(latest,["Synced from inside the app","At the dock","Maps from chat"]);
     await page.context().setOffline(true);
     await saved.locator("summary").first().click();
     await saved.getByText("Read saved posts",{exact:true}).click();
@@ -202,7 +211,7 @@ async function exercise(page) {
     assert.deepEqual(errors,[]);
     console.log("Verified mobile image, chat → forum, category, reply, quote → source, and isolated group posts");
   } catch (error) {
-    console.error(errors, await panel.locator("[role=status]").allTextContents(), await panel.locator("summary").allTextContents());
+    console.error(errors, await panel.locator(".saved-body").allTextContents(), await panel.locator("[role=status]").allTextContents(), await panel.locator("summary").allTextContents());
     throw error;
   }
 }
