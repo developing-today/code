@@ -926,11 +926,14 @@ pub async fn token(State(st): State<crate::AppState>, Form(p): Form<TokenParams>
         "roles": account.roles,
         "preferred_username": identity,
         "token_use": "access",
+        "client_id": client_id,
         "jti": random_b64url(16),
     });
     let (id_token, access_token) = match (
         flow.signer.sign_jwt(&id_claims),
-        flow.signer.sign_jwt(&access_claims),
+        // RFC 9068 §2.1: the access token is explicitly typed
+        // `at+jwt`; the ID token above keeps the generic type.
+        flow.signer.sign_jwt_typed(&access_claims, "at+jwt"),
     ) {
         (Ok(a), Ok(b)) => (a, b),
         _ => {
