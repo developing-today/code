@@ -1,0 +1,312 @@
+{
+  "checked_at": "2026-12-13T06:29:28.682784Z",
+  "comparison": [
+    {
+      "d1_count": 1,
+      "delta": null,
+      "status": "d1-only",
+      "table": "_fleet_queue_backup_meta",
+      "turso_count": null
+    },
+    {
+      "d1_count": 768,
+      "delta": 719,
+      "status": "d1-ahead",
+      "table": "actions_exec_commands",
+      "turso_count": 49
+    },
+    {
+      "d1_count": 1210,
+      "delta": 1162,
+      "status": "d1-ahead",
+      "table": "actions_exec_io",
+      "turso_count": 48
+    },
+    {
+      "d1_count": 630,
+      "delta": 581,
+      "status": "d1-ahead",
+      "table": "actions_exec_sessions",
+      "turso_count": 49
+    },
+    {
+      "d1_count": 203004,
+      "delta": 0,
+      "status": "equal",
+      "table": "agent_events_pg_history",
+      "turso_count": 203004
+    },
+    {
+      "d1_count": 4,
+      "delta": 0,
+      "status": "equal",
+      "table": "agent_repo_snapshots",
+      "turso_count": 4
+    },
+    {
+      "d1_count": 10,
+      "delta": 4,
+      "status": "d1-ahead",
+      "table": "agent_watermarks",
+      "turso_count": 6
+    },
+    {
+      "d1_count": 15201,
+      "delta": 3992,
+      "status": "d1-ahead",
+      "table": "checkpoints",
+      "turso_count": 11209
+    },
+    {
+      "d1_count": 8,
+      "delta": 0,
+      "status": "equal",
+      "table": "creation_outbox",
+      "turso_count": 8
+    },
+    {
+      "d1_count": 1,
+      "delta": 0,
+      "status": "equal",
+      "table": "creation_outbox_circuit",
+      "turso_count": 1
+    },
+    {
+      "d1_count": 0,
+      "delta": 0,
+      "status": "equal",
+      "table": "creation_outbox_control",
+      "turso_count": 0
+    },
+    {
+      "d1_count": 0,
+      "delta": 0,
+      "status": "equal",
+      "table": "creation_outbox_events",
+      "turso_count": 0
+    },
+    {
+      "d1_count": 15,
+      "delta": null,
+      "status": "d1-only",
+      "table": "decisions_drafts",
+      "turso_count": null
+    },
+    {
+      "d1_count": 480,
+      "delta": null,
+      "status": "d1-only",
+      "table": "decisions_events",
+      "turso_count": null
+    },
+    {
+      "d1_count": 178,
+      "delta": null,
+      "status": "d1-only",
+      "table": "decisions_sets",
+      "turso_count": null
+    },
+    {
+      "d1_count": 514199,
+      "delta": 82974,
+      "status": "d1-ahead",
+      "table": "events",
+      "turso_count": 431225
+    },
+    {
+      "d1_count": 66988,
+      "delta": 65154,
+      "status": "d1-ahead",
+      "table": "github_issue_history",
+      "turso_count": 1834
+    },
+    {
+      "d1_count": 22791,
+      "delta": 21931,
+      "status": "d1-ahead",
+      "table": "github_label_history",
+      "turso_count": 860
+    },
+    {
+      "d1_count": 3,
+      "delta": 3,
+      "status": "d1-ahead",
+      "table": "github_mirror_deleted_notes",
+      "turso_count": 0
+    },
+    {
+      "d1_count": 13082,
+      "delta": 3563,
+      "status": "d1-ahead",
+      "table": "github_mirror_issues",
+      "turso_count": 9519
+    },
+    {
+      "d1_count": 4,
+      "delta": 0,
+      "status": "equal",
+      "table": "github_mirror_meta",
+      "turso_count": 4
+    },
+    {
+      "d1_count": 17661,
+      "delta": 6757,
+      "status": "d1-ahead",
+      "table": "github_mirror_pull_requests",
+      "turso_count": 10904
+    },
+    {
+      "d1_count": 0,
+      "delta": 0,
+      "status": "equal",
+      "table": "github_mirror_tombstones",
+      "turso_count": 0
+    },
+    {
+      "d1_count": 349,
+      "delta": 86,
+      "status": "d1-ahead",
+      "table": "lanes",
+      "turso_count": 263
+    },
+    {
+      "d1_count": 18,
+      "delta": -32,
+      "status": "turso-ahead",
+      "table": "leases",
+      "turso_count": 50
+    },
+    {
+      "d1_count": 5,
+      "delta": 2,
+      "status": "d1-ahead",
+      "table": "merge_intents",
+      "turso_count": 3
+    },
+    {
+      "d1_count": 0,
+      "delta": null,
+      "status": "d1-only",
+      "table": "origination_mappings",
+      "turso_count": null
+    },
+    {
+      "d1_count": 1,
+      "delta": null,
+      "status": "d1-only",
+      "table": "placement_budgets",
+      "turso_count": null
+    },
+    {
+      "d1_count": 4154,
+      "delta": null,
+      "status": "d1-only",
+      "table": "placement_claims",
+      "turso_count": null
+    },
+    {
+      "d1_count": 3,
+      "delta": null,
+      "status": "d1-only",
+      "table": "placement_owner_state",
+      "turso_count": null
+    },
+    {
+      "d1_count": 8688,
+      "delta": 7284,
+      "status": "d1-ahead",
+      "table": "placement_sessions",
+      "turso_count": 1404
+    },
+    {
+      "d1_count": 36882,
+      "delta": null,
+      "status": "d1-only",
+      "table": "queue_links",
+      "turso_count": null
+    },
+    {
+      "d1_count": 1,
+      "delta": null,
+      "status": "d1-only",
+      "table": "queue_schema_migrations",
+      "turso_count": null
+    },
+    {
+      "d1_count": 10971,
+      "delta": 1223,
+      "status": "d1-ahead",
+      "table": "repo_task_lane_ledger",
+      "turso_count": 9748
+    },
+    {
+      "d1_count": 1,
+      "delta": null,
+      "status": "d1-only",
+      "table": "reprioritize_sync_outbox",
+      "turso_count": null
+    },
+    {
+      "d1_count": 851,
+      "delta": null,
+      "status": "d1-only",
+      "table": "task_deps",
+      "turso_count": null
+    },
+    {
+      "d1_count": 13995,
+      "delta": null,
+      "status": "d1-only",
+      "table": "task_history",
+      "turso_count": null
+    },
+    {
+      "d1_count": 226,
+      "delta": null,
+      "status": "d1-only",
+      "table": "task_notes",
+      "turso_count": null
+    },
+    {
+      "d1_count": 25650,
+      "delta": 4467,
+      "status": "d1-ahead",
+      "table": "tasks",
+      "turso_count": 21183
+    },
+    {
+      "d1_count": 30,
+      "delta": null,
+      "status": "d1-only",
+      "table": "worker_session_assignments",
+      "turso_count": null
+    },
+    {
+      "d1_count": 153,
+      "delta": 24,
+      "status": "d1-ahead",
+      "table": "workers",
+      "turso_count": 129
+    }
+  ],
+  "count_query_chunk": 4,
+  "d1_database_id": "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb",
+  "d1_tables": 41,
+  "interpretation": "Counts plus task ID overlap only; neither proves row-content parity or authorizes copying or deleting rows.",
+  "read_only": true,
+  "summary": {
+    "d1-ahead": 17,
+    "d1-only": 15,
+    "equal": 8,
+    "turso-ahead": 1
+  },
+  "task_identity": {
+    "common_ids": 21183,
+    "d1_only_ids": 4467,
+    "d1_rows": 25650,
+    "turso_only_ids": 0,
+    "turso_rows": 21183
+  },
+  "turso_database": "fleet-queue",
+  "turso_tables": 26
+}
