@@ -78,6 +78,7 @@ pub mod openmetrics;
 pub mod passkeys;
 pub mod prepared_xacts;
 pub mod prom_lint;
+pub mod pushgateway;
 pub mod ratelimit;
 pub mod registry;
 pub mod rfc8701;
