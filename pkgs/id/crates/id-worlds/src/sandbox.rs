@@ -324,6 +324,30 @@ fn tick_quanta(engine: &Engine) {
 /// permit the call holds, if it holds one (#15577).
 type GuestTurn = std::sync::Arc<std::sync::Mutex<Option<crate::guest_burn::GuestBurnPermit>>>;
 
+/// Accounting identity for the Wasm start and ABI setup that execute while
+/// creating a store for a hibernation wake.
+struct GuestInitAccounting {
+    budget: std::sync::Arc<crate::guest_burn::GuestBurnBudget>,
+    key: String,
+    account: String,
+}
+
+fn acquire_init_permit(turn: &GuestTurn, accounting: GuestInitAccounting, fuel_limit: u64) {
+    let acquire = || {
+        accounting
+            .budget
+            .acquire_charged(&accounting.key, &accounting.account, fuel_limit)
+    };
+    let permit = if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
+        handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+    }) {
+        tokio::task::block_in_place(acquire)
+    } else {
+        acquire()
+    };
+    *lock_turn(turn) = Some(permit);
+}
+
 fn lock_turn(
     turn: &std::sync::Mutex<Option<crate::guest_burn::GuestBurnPermit>>,
 ) -> std::sync::MutexGuard<'_, Option<crate::guest_burn::GuestBurnPermit>> {
@@ -759,19 +783,27 @@ impl Sandbox {
 
     /// Create an isolated, long-lived guest instance for a new world.
     pub fn instantiate(&self, seed: u64) -> Result<WorldInstance> {
-        self.instantiate_with_mode(seed, true)
+        self.instantiate_with_mode(seed, true, None)
     }
 
     /// Create a fresh store for a snapshot restore without running the
-    /// guest's initial-state constructor again. Module start/ABI setup remains
-    /// fuel-capped and recorded as Init, outside per-world admission just like
-    /// first-world construction; `plaza_restore` runs later under the carried
-    /// world context.
-    fn instantiate_for_restore(&self, seed: u64) -> Result<WorldInstance> {
-        self.instantiate_with_mode(seed, false)
+    /// guest's initial-state constructor again. Start/ABI setup uses the
+    /// carried burn/account identity; `plaza_restore` runs later under the
+    /// restored per-world context.
+    fn instantiate_for_restore(
+        &self,
+        seed: u64,
+        init_accounting: GuestInitAccounting,
+    ) -> Result<WorldInstance> {
+        self.instantiate_with_mode(seed, false, Some(init_accounting))
     }
 
-    fn instantiate_with_mode(&self, seed: u64, initialize: bool) -> Result<WorldInstance> {
+    fn instantiate_with_mode(
+        &self,
+        seed: u64,
+        initialize: bool,
+        init_accounting: Option<GuestInitAccounting>,
+    ) -> Result<WorldInstance> {
         let state = StoreLimitsBuilder::new()
             .memory_size(self.limits.memory_bytes)
             .table_elements(10_000)
@@ -787,6 +819,10 @@ impl Sandbox {
             .map_err(|e| anyhow::anyhow!("set guest fuel: {e}"))?;
         let turn = GuestTurn::default();
         arm_quanta(&mut store, std::sync::Arc::clone(&turn), self.limits.fuel);
+        let has_init_permit = init_accounting.is_some();
+        if let Some(accounting) = init_accounting {
+            acquire_init_permit(&turn, accounting, self.limits.fuel);
+        }
 
         let instance = match &self.pooled_pre {
             Some(prepared) => prepared.instantiate(&mut store),
@@ -930,10 +966,10 @@ impl Sandbox {
         // any setup fuel without re-running the initial-state constructor.
         let mut metrics = CallMetrics::default();
         let init_fuel = fuel_spent(&store, self.limits.fuel);
-        if initialize || init_fuel > 0 {
+        if !has_init_permit && (initialize || init_fuel > 0) {
             metrics.record(GuestCall::Init, init_fuel);
         }
-        Ok(WorldInstance {
+        let mut world = WorldInstance {
             runner: self.clone(),
             seed,
             limits: self.limits,
@@ -965,7 +1001,11 @@ impl Sandbox {
             error_len,
             model,
             poisoned: false,
-        })
+        };
+        if has_init_permit {
+            world.settle(GuestCall::Init);
+        }
+        Ok(world)
     }
 }
 
@@ -1152,7 +1192,35 @@ impl HibernatedWorld {
     /// On a full pool or guest restore error, the failure returns the
     /// hibernated value so the caller can retry without losing the snapshot.
     pub fn wake(mut self) -> std::result::Result<WorldInstance, HibernationWakeFailure> {
-        let mut world = match self.runner.instantiate_for_restore(self.seed) {
+        let charge_config = self
+            .account_registry
+            .as_deref()
+            .and_then(|registry| registry.config_for(&self.charge_key))
+            .cloned()
+            .unwrap_or_else(|| self.charge_config.clone());
+        let account = match crate::account_charge::resolve_charge_account(
+            &self.charge_key,
+            &charge_config,
+            self.creator_account.as_deref(),
+            self.caller_account.as_deref(),
+        ) {
+            Ok(account) => account,
+            Err(error) => {
+                return Err(HibernationWakeFailure {
+                    hibernated: self,
+                    reason: error.to_string(),
+                });
+            }
+        };
+        let init_accounting = GuestInitAccounting {
+            budget: std::sync::Arc::clone(&self.burn_budget),
+            key: self.charge_key.clone(),
+            account,
+        };
+        let mut world = match self
+            .runner
+            .instantiate_for_restore(self.seed, init_accounting)
+        {
             Ok(world) => world,
             Err(error) => {
                 return Err(HibernationWakeFailure {
@@ -2129,6 +2197,86 @@ mod tests {
         Sandbox::compile(&wasm, limits)
     }
 
+    fn hibernated_guest_with_account(
+        wat: &str,
+        key: &str,
+        account: &str,
+    ) -> (HibernatedWorld, std::sync::Arc<crate::guest_burn::GuestBurnBudget>) {
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
+        let wasm = wat::parse_str(wat).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
+        let runner = Sandbox {
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
+            engine,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::PooledHubV1,
+        };
+        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
+        let mut registry = crate::account_charge::WorldAccountRegistry::new();
+        registry.insert(
+            key,
+            crate::account_charge::WorldChargeConfig {
+                account: Some(account.to_owned()),
+                ..Default::default()
+            },
+        );
+        (
+            HibernatedWorld {
+                runner,
+                seed: 7,
+                snapshot: vec![0; 4],
+                metrics: CallMetrics::default(),
+                fuel_rate: None,
+                #[cfg(test)]
+                fuel_now: None,
+                burn_budget: std::sync::Arc::clone(&budget),
+                charge_key: key.to_owned(),
+                charge_config: Default::default(),
+                account_registry: Some(std::sync::Arc::new(registry)),
+                creator_account: None,
+                caller_account: None,
+            },
+            budget,
+        )
+    }
+
+    // Oracle: a permit is admitted under the saved world/account identity
+    // before Wasm start or ABI setup executes. Both traps return the snapshot.
+    #[test]
+    fn hibernation_wake_installs_saved_accounting_before_start_and_abi() {
+        let start_trap = JOURNAL_GUEST.replacen(
+            "(module",
+            r#"(module
+          (func $start unreachable)
+          (start $start)"#,
+            1,
+        );
+        let (hibernated, start_budget) =
+            hibernated_guest_with_account(&start_trap, "start-world", "start-account");
+        let start_failure = hibernated.wake().unwrap_err();
+        let start_counts = start_budget.snapshot();
+        assert_eq!(start_counts.keys["start-world"].admitted, 1);
+        assert_eq!(start_counts.accounts["start-account"].admitted, 1);
+        assert_eq!(start_failure.into_hibernated().snapshot_bytes(), 4);
+
+        let abi_trap = JOURNAL_GUEST.replacen(
+            "(module",
+            r#"(module
+          (func $start nop)
+          (start $start)
+          (func (export "plaza_abi_version") (result i32) unreachable)"#,
+            1,
+        );
+        let (hibernated, abi_budget) =
+            hibernated_guest_with_account(&abi_trap, "abi-world", "abi-account");
+        let abi_failure = hibernated.wake().unwrap_err();
+        let abi_counts = abi_budget.snapshot();
+        assert_eq!(abi_counts.keys["abi-world"].admitted, 1);
+        assert_eq!(abi_counts.accounts["abi-account"].admitted, 1);
+        assert_eq!(abi_failure.into_hibernated().snapshot_bytes(), 4);
+    }
+
     // Oracle for ABI negotiation tests: roc-world/ABI.md version policy.
     // Add an export to a complete legacy-v1 guest without a binary fixture.
     fn abi_guest(export: &str) -> String {
@@ -2481,13 +2629,17 @@ mod tests {
         let burn_snapshot = burn_budget.snapshot();
         assert_eq!(
             burn_snapshot.keys.get("world-hibernate").unwrap().admitted,
-            5,
-            "restore must use the carried world burn key"
+            7,
+            "setup, restore and turns must use the carried world burn key"
         );
         assert_eq!(
-            burn_snapshot.accounts.get("registry-account").unwrap().admitted,
-            5,
-            "restore must use the carried account registry"
+            burn_snapshot
+                .accounts
+                .get("registry-account")
+                .unwrap()
+                .admitted,
+            7,
+            "setup, restore and turns must use the carried account registry"
         );
     }
 

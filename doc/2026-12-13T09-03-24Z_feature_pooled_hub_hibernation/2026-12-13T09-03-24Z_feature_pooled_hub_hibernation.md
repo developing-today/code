@@ -16,7 +16,7 @@ This is the next bounded slice of #22004 after the pooled engine/cache separatio
 
 ## Verification oracle
 
-`cargo test -p id-worlds pooled_hibernation_releases_slot_then_wakes_with_byte_identical_view -- --exact` uses a one-slot PooledHubV1 engine and a deterministic guest whose update changes its model and whose snapshot/restore serialize that model. After hibernation, a second world must occupy the sole slot; wake while occupied must return the still-usable hibernated value; after releasing the other world, wake must succeed and return exactly the pre-hibernation view. The oracle is the saved output bytes plus pool admission/refusal. A separate refusal test proves LegacyV1 returns its active instance unchanged.
+`cargo test -p id-worlds pooled_hibernation_releases_slot_then_wakes_with_byte_identical_view -- --exact` uses a one-slot PooledHubV1 engine and a deterministic guest whose update changes its model and whose snapshot/restore serialize that model. After hibernation, a second world must occupy the sole slot; wake while occupied must return the still-usable hibernated value; after releasing the other world, wake must succeed and return exactly the pre-hibernation view. The oracle is the saved output bytes plus pool admission/refusal, and it checks prior init metrics and per-world account/burn context survive the round trip. `hibernation_wake_installs_saved_accounting_before_start_and_abi` separately makes the Wasm start function and ABI getter trap, then proves the failed entries were admitted under the saved world key and account before either guest entry. A refusal test proves LegacyV1 and guests without snapshot support return their active instance unchanged.
 
 ## Explicitly not established here
 
