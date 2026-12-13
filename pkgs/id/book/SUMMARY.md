@@ -86,6 +86,7 @@
 - [Keeping this book current](development/keeping-this-book-current.md)
 
 - [Running a node: serve, worlds and the hosted edition](operations/services.md)
+- [Keep a transit stop board offline](operations/offline-transit.md)
 - [Backup, restore and data directories](operations/backup-and-restore.md)
 - [Troubleshooting](operations/troubleshooting.md)
 - [Deploying this book](operations/deploying-this-book.md)

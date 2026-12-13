@@ -62,6 +62,16 @@ async function exercise() {
     await page.fill("#command",text);
     await page.press("#command","Enter");
   };
+  // Each scenario below starts with a fresh position, retaining the
+  // independent manual checkpoints. checkpoint-browser covers auto-resume.
+  await page.addInitScript(()=>{
+    const id = new URL(location.href).searchParams.get("app");
+    if (id) {
+      const seed = new URL(location.href).searchParams.get("seed");
+      const suffix = seed===null ? "" : "/local.deal-"+seed;
+      localStorage.removeItem("id-activity/v1/"+id+suffix);
+    }
+  });
   async function open(id) {
     requests.length = 0;
     await page.goto(base+"?app="+encodeURIComponent(id));

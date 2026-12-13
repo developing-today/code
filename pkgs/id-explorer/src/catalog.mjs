@@ -30,6 +30,11 @@ export class Catalog {
     this.one = (...args) => this.rows(...args)[0];
     this.seeds = new Map(seeds.map(seed => [seed.id, seed]));
     this.defaults = new Map(seeds.map(seed => [checkedName(seed.name), seed.id]));
+    // Keep published app IDs and existing links stable. As with any other
+    // bundled alias, an explicit admin assignment or removal wins.
+    for (const [id, alias] of [["irc", "chat"], ["phpbb", "forums"], ["obsidian", "vault"]]) {
+      if (this.seeds.get(id)?.namespace === "id" && !this.defaults.has(alias)) this.defaults.set(alias, id);
+    }
     this.rows(`CREATE TABLE IF NOT EXISTS releases (
       id TEXT PRIMARY KEY, namespace TEXT NOT NULL, name TEXT NOT NULL,
       manifest TEXT NOT NULL, filename TEXT NOT NULL, sha256 TEXT NOT NULL,

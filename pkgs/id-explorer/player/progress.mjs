@@ -41,7 +41,12 @@ async function account() {
 }
 
 const when = time => new Date(time).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"});
-export function installProgress(meta,{hosted,capture,replace}) {
+// Use a single account lookup for both draft recovery and committed history.
+export async function progressOwner() {
+  try { return await account(); } catch { return undefined; }
+}
+
+export function installProgress(meta,{ownerAtOpen,clearSession,hosted,lockSession,capture,replace}) {
   const root = document.getElementById("autosave");
   if (!root || meta.service || meta.permissions?.includes("schedule.at") ||
       ["launchpad","lending"].includes(meta.id)) return;
@@ -50,7 +55,7 @@ export function installProgress(meta,{hosted,capture,replace}) {
   let owner, slot, row, previousSession = true, active = false;
   let localTimer, cloudTimer, lastUpload = 0, retry = 0;
   let ready = false, pending = false, pendingDisk = 0, busy = false, reading = false;
-  let stopped = "", warning = "", remote, dirty = false, changes = 0;
+  let stopped = "", warning = "", remote, changes = 0;
   let saved = Promise.resolve(), manualOpened = false, parked;
 
   function draw() {
@@ -64,7 +69,7 @@ export function installProgress(meta,{hosted,capture,replace}) {
       row.enabled && row.earlier ? "Earlier version · Saved on device" :
       row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
       row.enabled && row.unsent ? "Saved on device · Backup pending" :
-      previousSession ? "Continue from "+when(row.copy.time) : "Saved on device");
+      previousSession ? "Checkpoint from "+when(row.copy.time) : "Saved on device");
     if ($("note").textContent !== note) $("note").textContent = note;
     $("resume").disabled = locked || !row?.copy;
     $("previous").hidden = !row?.previous;
@@ -80,6 +85,7 @@ export function installProgress(meta,{hosted,capture,replace}) {
   }
   function stop(reason) {
     stopped = reason;
+    if (reason===switched) lockSession();
     clearTimeout(localTimer);
     clearTimeout(cloudTimer);
     draw();
@@ -130,7 +136,6 @@ export function installProgress(meta,{hosted,capture,replace}) {
     active = true;
     if (!tick) changes++;
     parked = undefined;
-    dirty = true;
     pending = true;
     if (!localTimer) {
       localTimer = setTimeout(flush,tick ? 2000 : 400);
@@ -210,7 +215,9 @@ export function installProgress(meta,{hosted,capture,replace}) {
   }
   async function restore(source) {
     if (!source || busy || reading || stopped || !ready) return;
-    if ((dirty || source.id) && !confirm("Open this version in place of the current session?")) return;
+    // The session may have auto-recovered a newer file or draft while
+    // history still contains a previously committed version.
+    if (!confirm("Open this version in place of the current session?")) return;
     flush();
     reading = true;
     draw();
@@ -226,7 +233,6 @@ export function installProgress(meta,{hosted,capture,replace}) {
       await replace(value,()=>!stopped && start===changes);
       pending = false;
       active = true;
-      dirty = false;
       warning = "";
       if (source !== row.copy) {
         previousSession = true;
@@ -248,11 +254,23 @@ export function installProgress(meta,{hosted,capture,replace}) {
   }
   $("resume").onclick = ()=>restore(row.copy);
   $("previous").onclick = ()=>restore(row.previous);
-  $("forget").onclick = ()=>{
-    if (!confirm("Clear both device autosaves? The open session and Cloudflare backups will stay.")) return;
-    active = pending = dirty = false;
+  async function forget() {
+    active = pending = false;
+    parked = undefined;
+    clearTimeout(localTimer);
+    localTimer = null;
+    clearTimeout(cloudTimer);
+    cloudTimer = null;
+    changes++;
     warning = "";
-    persist({copy:null,previous:null,unsent:false,base:null});
+    await opened;
+    if (!ready || stopped) return;
+    persist({copy:null,previous:null,unsent:false,base:row.base});
+    await saved;
+  }
+  $("forget").onclick = async ()=>{
+    if (!confirm("Clear the device session and local history? Open work, separate drafts and Cloudflare backups will stay.")) return;
+    if (await clearSession()) await forget();
   };
   $("clear").onclick = ()=>{
     if (confirm("Delete all Cloudflare versions of this app for this ID and turn backup off?")) sync("clear");
@@ -283,19 +301,14 @@ export function installProgress(meta,{hosted,capture,replace}) {
   window.addEventListener("pagehide",flush);
   document.addEventListener("visibilitychange",()=>{
     if (document.hidden) flush();
-    else if (hosted && ready && !stopped) account().then(id=>{
-      if (owner !== id) stop(switched);
-    }).catch(()=>{});
   });
   async function begin() {
     // A profile outage must not expose the guest slot or attach a guest's
     // changes to the next person who signs in.
     let namespace = "device";
     if (hosted) {
-      try {
-        owner = await account();
-        namespace = owner || "guest";
-      } catch { namespace = "unverified"; }
+      owner = ownerAtOpen;
+      namespace = owner===undefined ? "unverified" : owner || "guest";
     }
     slot = await openSlot([namespace,meta.id,meta.version]);
     row = await slot() ?? {revision:0,base:null,enabled:false,unsent:false};
@@ -303,14 +316,14 @@ export function installProgress(meta,{hosted,capture,replace}) {
     ready = true;
     $("description").textContent =
       (owner ? "For this Launchpad ID. " : "Anyone using this browser profile can open device saves. ")+
-      "Continue opens your last autosave. Only committed changes are saved. "+
+      "Open checkpoint restores the last committed changes. "+
       (namespace==="unverified" ? "Account unavailable. These offline saves stay separate." : "");
     draw();
     if (pending) flush();
     if (owner && row.enabled) reconnect();
   }
-  begin().catch(()=>stop("Device storage unavailable. Save manually."));
-  return {changed,flush,
+  const opened = begin().catch(()=>stop("Device storage unavailable. Save manually."));
+  return {changed,flush,forget,lock:()=>stop(switched),
     manual() {
       // Older slots may have been created by a different browser user.
       // Never automatically upload a manual import or a derivative.

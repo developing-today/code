@@ -27,8 +27,8 @@ export const bundled = [
         notebook ? "The browser runs Roclet expressions locally. Python kernels and rich outputs are unavailable." :
         reach ? "Sail solo without a connection after loading. Cloudflare and Iroh voyages require a network." :
         x.id==="sky-courier" ? "Fly solo without signing in. Visit Drift Haven on Launchpad to trade with neighbors." : x.service ? "Local browser edition. No private service connection." :
-        ["phpbb","irc"].includes(x.id) ? "The public room and local demo have separate forms. Local changes stay on this device unless you share a save." :
-        x.permissions.length ? "Local session. Network, execution and private workspace capabilities are unavailable." : "",
+        ["phpbb","irc"].includes(x.id) ? "Connect to the public room to read and send posts. Offline changes stay separate from the room." :
+        x.permissions.length ? "Runs on this device without access to network services, code execution or private workspaces." : "",
     };
   }),
   // This world lives on the public service. No WASM download, local

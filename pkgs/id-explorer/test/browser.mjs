@@ -46,6 +46,9 @@ try {
     assert.equal(await page.inputValue("#trip-cost [name=miles]"),"600");
     assert.equal(await page.locator("a[href]:not([href^='#'])").count(),0);
     await page.click("#pin");
+    await page.reload();
+    await page.locator("#options").getByText("Fuel cost: $70.00").waitFor({timeout:8000});
+    assert.equal(await page.inputValue("#trip-cost [name=miles]"),"600");
     const [download] = await Promise.all([page.waitForEvent("download"),page.click("#export-options")]);
     const tableFile = dir+"/Tables.html";
     await copyFile("built/try/tables.download",tableFile);
@@ -62,7 +65,8 @@ try {
     await rm(dir, { recursive: true });
   }
   for (const width of [360, 1200]) {
-    const page = await browser.newPage({ viewport: { width, height: 860 } });
+    const context = await browser.newContext({ viewport: { width, height: 860 } });
+    const page = await context.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on("pageerror", err => errors.push(err.message));
@@ -167,6 +171,14 @@ try {
     await output.getByText("Fuel cost: $70.00").waitFor();
     await page.click("#pin");
     assert.equal(await page.locator("#options article").count(),2);
+    await page.reload();
+    await output.getByText("Fuel cost: $70.00").waitFor();
+    const options = page.locator("#options");
+    await options.getByText("Fuel cost: $35.00").waitFor();
+    await options.getByText("Fuel cost: $70.00").waitFor();
+    assert.ok(await page.isDisabled("#pin"));
+    assert.equal(await page.inputValue("#trip-cost [name=miles]"),"600");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
     if (process.env.STORE_SCREENSHOTS)
       await page.screenshot({path:process.env.STORE_SCREENSHOTS+"/trip-"+width+".png",fullPage:true});
     await page.click('a[href="#sale-price"]');
@@ -192,11 +204,78 @@ try {
     assert.equal(await rows.count(),1);
     assert.match(await rows.first().innerText(),/Option 2/);
     assert.ok(await workshop.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+
+    // Files stay ephemeral until their owner opts in. Browser saves capture
+    // the original data, projection, filter and incomplete pasted rows.
+    const tableKey = "id.tables.workspace.v1";
+    const stored = () => workshop.evaluate(key=>localStorage.getItem(key),tableKey);
+    assert.equal(await stored(),null);
+    workshop.once("dialog",dialog=>dialog.accept());
+    await workshop.click("#keep-file");
+    await workshop.reload();
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),1);
+    assert.equal(await workshop.inputValue("#find"),"70.00");
+    await workshop.click("#paste");
+    await workshop.fill("#text","City;Cost\nYork;");
+    await workshop.selectOption("#separator",";");
+    await workshop.reload();
+    assert.equal(await workshop.inputValue("#text"),"City;Cost\nYork;");
+    assert.equal(await workshop.inputValue("#separator"),";");
+    await workshop.fill("#text","City;Cost\nYork;5\nYork;5\nPerth;2");
+    await workshop.click("#apply");
+    await workshop.check("#dedup");
+    await workshop.click("#selection");
+    await workshop.locator("#columns input").last().uncheck();
+    await workshop.fill("#find","York");
+    await workshop.reload();
+    await rows.first().waitFor();
+    assert.equal(await rows.count(),1);
+    assert.equal(await rows.first().innerText(),"York");
+    assert.ok(await workshop.isChecked("#dedup"));
+    assert.ok(await workshop.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    workshop.once("dialog",dialog=>dialog.accept());
+    await workshop.click("#clear");
+    assert.equal(await stored(),null);
     await workshop.close();
     assert.equal(await page.locator("#options article").count(),2);
     await page.getByRole("button",{name:"Remove Option 2"}).click();
     assert.equal(await page.locator("#options article").count(),1);
     console.log("Verified comparison CSV handoff at width",width);
+
+    // An unfinished calculation and one remaining complete pin must round-trip
+    // independently through a reload and a full backup. Reset keeps checkpoints.
+    await page.click("#save");
+    const miles = page.locator("#trip-cost [name=miles]");
+    await miles.fill("");
+    const [backup] = await Promise.all([page.waitForEvent("download"),page.click("#backup")]);
+    await page.reload();
+    await options.getByText("Fuel cost: $35.00").waitFor();
+    assert.equal(await miles.inputValue(),"");
+    assert.equal(await options.locator("article").count(),1);
+    page.once("dialog",dialog=>dialog.accept());
+    await page.click("#reset-workspace");
+    await output.getByText("Fuel cost: $35.00").waitFor();
+    assert.equal(await miles.inputValue(),"300");
+    assert.equal(await options.locator("article").count(),0);
+    assert.ok(await page.isEnabled("#load"));
+    page.once("dialog",dialog=>dialog.accept());
+    await page.setInputFiles("#file",await backup.path());
+    await options.getByText("Fuel cost: $35.00").waitFor();
+    assert.equal(await miles.inputValue(),"");
+
+    // A second tab's persisted update must survive edits in a stale one.
+    const other = await page.context().newPage();
+    await other.goto(page.url());
+    await other.fill("#trip-cost [name=miles]","600");
+    await page.locator("#conflict").waitFor();
+    await miles.fill("42");
+    page.once("dialog",dialog=>dialog.accept());
+    await page.click("#latest");
+    await output.getByText("Fuel cost: $70.00").waitFor();
+    assert.equal(await miles.inputValue(),"600");
+    await other.close();
+    console.log("Verified draft, pin, backup, reset and two-tab recovery at width",width);
     await page.goto("https://id.test/try/");
     await page.click('nav a[href="./peers/"]');
     await page.getByText("4 changes", {exact:true}).waitFor();
@@ -211,7 +290,7 @@ try {
     await page.locator("#sky").waitFor();
     assert.deepEqual(errors, []);
     console.log("Verified browser workflow at width", width);
-    await page.close();
+    await context.close();
   }
 } finally {
   await browser.close();

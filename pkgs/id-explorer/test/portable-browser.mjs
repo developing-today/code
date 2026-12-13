@@ -172,13 +172,14 @@ async function exercise([id,first,firstOK,next,nextOK]) {
     await status(target,"Opened in this tab");
     assert.deepEqual(await records(target),before);
 
-    // Restart reloads the shell from the isolated fixture. It must not
-    // silently install the imported file as the next default session.
+    // A cold launch reopens the last import without any manual checkpoint.
+    // An explicit confirmed reset alone returns to the original state.
     target.off("request",rejectNetwork);
     await b.setOffline(false);
-    if (id==="basalt-borough" || id==="cloud-cobbler") {
-      target.once("dialog",dialog=>dialog.accept());
-    }
+    await target.reload();
+    await target.waitForSelector('body[data-state="ready"] #activity[data-recovered]');
+    assert.deepEqual(await records(target),before,id+" automatic recovery");
+    target.once("dialog",dialog=>dialog.accept());
     await Promise.all([target.waitForEvent("load"),target.tap("#restart")]);
     await target.waitForSelector('body[data-state="ready"]');
     assert.deepEqual(await records(target),fresh);
