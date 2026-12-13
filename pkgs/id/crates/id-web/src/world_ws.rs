@@ -1267,6 +1267,13 @@ impl SessionIo for HeldSessionIo {
         self.session.record(frame);
         true
     }
+
+    fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+        self.session
+            .caller
+            .as_ref()
+            .map(|caller| caller.jurisdiction.as_str())
+    }
 }
 
 #[derive(Clone)]
