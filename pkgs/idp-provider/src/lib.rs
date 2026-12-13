@@ -107,6 +107,7 @@ pub mod saml;
 pub mod session;
 pub mod signing;
 pub mod stepup;
+pub mod totp;
 pub mod traffic_distribution;
 pub mod binary_heap_queue;
 pub mod upstream;
