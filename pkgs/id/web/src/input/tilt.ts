@@ -20,6 +20,8 @@ export type BrowserTiltProviderOptions = {
   permission: () => Promise<PermissionResult>;
   addLifecycleListeners?: (deactivate: () => void) => () => void;
   supported?: boolean;
+  /** Optional minimum spacing for delivered samples, within a monotonic clock stretch. */
+  minSampleIntervalUs?: number;
 };
 
 const degreesToRadians = Math.PI / 180;
@@ -56,6 +58,12 @@ export function normalizeRotationRate(
 }
 
 export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
+  const interval = options.minSampleIntervalUs;
+  if (interval !== undefined && (!Number.isSafeInteger(interval) || interval <= 0)) {
+    throw new RangeError("Sample spacing must be a positive integer in microseconds");
+  }
+  let lastObservedUs: number | undefined;
+  let lastDeliveredUs: number | undefined;
   const subscribers = new Set<(sample: AngularRateSample) => void>();
   const discontinuities = new Set<() => void>();
   let active = false;
@@ -71,6 +79,18 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
     if (sample === null) {
       for (const reset of discontinuities) reset();
       return;
+    }
+    if (interval !== undefined) {
+      const time = sample.elapsedSinceActivationUs;
+      if (lastObservedUs !== undefined && time < lastObservedUs) {
+        lastObservedUs = time;
+        lastDeliveredUs = undefined;
+        for (const reset of discontinuities) reset();
+        return;
+      }
+      lastObservedUs = time;
+      if (lastDeliveredUs !== undefined && time - lastDeliveredUs < interval) return;
+      lastDeliveredUs = time;
     }
     const deliveryEpoch = epoch;
     for (const subscriber of subscribers) {
@@ -89,6 +109,8 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   const stop = () => {
     ++epoch;
     pending = undefined;
+    lastObservedUs = undefined;
+    lastDeliveredUs = undefined;
     const wasActive = active;
     active = false;
     if (wasActive) options.removeMotionListener(onMotion);
