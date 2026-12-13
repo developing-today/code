@@ -153,6 +153,72 @@ fn frames_seal_into_signed_segments_and_replay_exactly() {
 }
 
 #[test]
+fn persisted_replay_cursor_resumes_at_each_sealed_boundary() {
+    let dir = tempfile::tempdir().unwrap();
+    let genesis = genesis();
+    let mut journal = new_sealer(&genesis);
+    let config = CaptureConfig {
+        seal_every_frames: 3,
+        seal_every_ms: 60_000,
+    };
+    let mut ring = CaptureRing::create(
+        dir.path().join("ring"), MAC_KEY, config, 1, genesis_state(&genesis.id),
+    ).unwrap();
+    let input: Vec<_> = (1..=10).map(frame).collect();
+    let mut sealed = Vec::new();
+    for (i, bytes) in input.iter().enumerate() {
+        let seq = i as u64 + 1;
+        assert_eq!(ring.append(bytes, seq).unwrap(), seq);
+        if ring.should_seal(seq) {
+            sealed.push(ring.seal(&mut journal).unwrap());
+        }
+    }
+    sealed.push(ring.seal(&mut journal).unwrap());
+    assert_eq!(sealed.len(), 4);
+    drop(ring);
+
+    // The caller still verifies the journal; stored cursor bytes alone carry
+    // no authenticity or writer authority.
+    let entries: Vec<_> = sealed.iter().map(|s| s.entry.clone()).collect();
+    let fold = fold_strict_chain(
+        &genesis, &entries, None, None, None, CheckpointTrustPolicy::FullChainOnly,
+    ).unwrap();
+    assert!(matches!(fold.status, JournalStatus::Clean { head_seq: 4, .. }));
+
+    let mut uninterrupted = ReplayCursor::new(&genesis.id);
+    let mut output = Vec::new();
+    for segment in &sealed {
+        output.extend(uninterrupted.apply(&segment.entry, &segment.blob, &segment.bytes).unwrap().frames);
+    }
+    assert_eq!(output, input);
+    for cut in 1..sealed.len() {
+        let mut prefix = ReplayCursor::new(&genesis.id);
+        let mut seen = 0;
+        for segment in &sealed[..cut] {
+            seen += prefix.apply(&segment.entry, &segment.blob, &segment.bytes).unwrap().frames.len();
+        }
+        assert_eq!(seen, cut * 3);
+        let path = dir.path().join(format!("checkpoint-{cut}"));
+        let mut bytes = prefix.next_seq().to_le_bytes().to_vec();
+        bytes.extend_from_slice(&prefix.state());
+        std::fs::write(&path, bytes).unwrap();
+        let saved = std::fs::read(&path).unwrap();
+        let mut suffix_cursor = ReplayCursor::resume(
+            u64::from_le_bytes(saved[..8].try_into().unwrap()),
+            saved[8..].try_into().unwrap(),
+        );
+        assert_eq!(suffix_cursor.next_seq(), seen as u64 + 1);
+        let mut suffix = Vec::new();
+        for segment in &sealed[cut..] {
+            suffix.extend(suffix_cursor.apply(&segment.entry, &segment.blob, &segment.bytes).unwrap().frames);
+        }
+        assert_eq!(suffix.as_slice(), &output[seen..]);
+        assert_eq!(suffix_cursor, uninterrupted);
+        eprintln!("CAPTURE_CURSOR_RESUME_OK cut={cut} prefix={seen} suffix={}", suffix.len());
+    }
+}
+
+#[test]
 fn time_bound_seals_a_short_segment() {
     let dir = tempfile::tempdir().unwrap();
     let genesis = genesis();
