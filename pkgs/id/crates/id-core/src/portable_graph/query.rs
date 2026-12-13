@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Objects, canonical, digest, inventory, reference_pack};
+use super::{Objects, canonical, digest, expr, inventory, plan, reference_pack, view};
 
 const MAX_WORK: usize = 100_000;
 
@@ -127,6 +127,9 @@ struct Predicate {
 struct Request {
     #[serde(rename = "match")]
     hops: Vec<Hop>,
+    scan: Option<String>,
+    filter: Option<Value>,
+    view: Option<Value>,
     #[serde(default)]
     bind: BTreeMap<String, String>,
     #[serde(rename = "where", default)]
@@ -156,23 +159,39 @@ impl Request {
         for filter in value["where"].as_array().into_iter().flatten() {
             ensure!(filter.is_object(), "expected predicate object");
         }
-        let req = Self::deserialize(value)?;
-        ensure!((1..=6).contains(&req.hops.len()), "expected 1..6 hops");
+        for key in ["scan", "filter", "view"] {
+            ensure!(
+                value.get(key).is_none_or(|v| !v.is_null()),
+                "null query option"
+            );
+        }
+        let mut req = Self::deserialize(value)?;
+        ensure!(
+            req.hops.len() <= 6 && (req.scan.is_some() == req.hops.is_empty()),
+            "expected a scan or 1..6 hops"
+        );
         ensure!((1..=1000).contains(&req.limit), "expected limit 1..1000");
         let mut known: BTreeSet<&String> = BTreeSet::new();
+        if let Some(scan) = &req.scan {
+            ensure!(name(scan), "invalid scan variable");
+            known.insert(scan);
+        }
+        let mut edges = BTreeSet::new();
         for h in &req.hops {
             ensure!(
                 [&h.from, &h.edge, &h.to].into_iter().all(|s| name(s))
-                    && h.from != h.to
                     && h.from != h.edge
                     && h.to != h.edge
                     && h.relation.as_deref().is_none_or(name),
                 "invalid graph hop"
             );
             ensure!(
-                !known.contains(&h.edge)
-                    && (known.is_empty() || known.contains(&h.from) || known.contains(&h.to)),
-                "hops must be connected and edge variables fresh"
+                edges.insert(&h.edge)
+                    && (known.is_empty()
+                        || known.contains(&h.from)
+                        || known.contains(&h.to)
+                        || known.contains(&h.edge)),
+                "hops must be connected and traversed edge variables distinct"
             );
             known.extend([&h.from, &h.edge, &h.to]);
         }
@@ -200,7 +219,47 @@ impl Request {
                 ensure!(old == &p.value, "contradictory predicates");
             }
         }
+        let names: BTreeSet<_> = known.into_iter().map(String::as_str).collect();
+        if let Some(filter) = &req.filter {
+            expr::validate(filter, &names)?;
+        }
+        if let Some(view) = &req.view {
+            view::validate(view, &names)?;
+            // A view needs only its input variables. COUNT(*) needs no IDs.
+            req.output = view::fields(view)
+                .into_iter()
+                .map(|(v, _)| v.to_owned())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+        }
         Ok(req)
+    }
+
+    fn row_limit(&self) -> usize {
+        if self.view.as_ref().is_some_and(|view| !streamable(view)) {
+            MAX_WORK + 1
+        } else {
+            self.limit
+        }
+    }
+
+    fn keys(&self) -> Vec<String> {
+        let mut keys = BTreeSet::new();
+        for key in self
+            .filters
+            .iter()
+            .map(|p| p.key.as_str())
+            .chain(self.filter.iter().flat_map(expr::fields).map(|(_, k)| k))
+            .chain(self.view.iter().flat_map(view::fields).map(|(_, k)| k))
+        {
+            if let Some(prop) = key.strip_prefix("prop:") {
+                keys.insert(prop.to_owned());
+            } else if !structural(key) {
+                keys.insert(key.to_owned());
+            }
+        }
+        keys.into_iter().collect()
     }
 
     // After the anchor, every join must share a variable already visited.
@@ -316,6 +375,10 @@ impl<'a> Index<'a> {
 struct Results {
     work: usize,
     rows: Vec<Value>,
+    remaining_expr: usize,
+    remaining_values: usize,
+    remaining_bytes: usize,
+    remaining_rows: usize,
 }
 
 impl Results {
@@ -326,6 +389,28 @@ impl Results {
     }
 }
 
+fn structural(key: &str) -> bool {
+    matches!(
+        key,
+        "id" | "kind"
+            | "label"
+            | "format"
+            | "hash"
+            | "size"
+            | "sources"
+            | "from"
+            | "to"
+            | "relation"
+            | "note"
+            | "undirected"
+            | "subject"
+            | "key"
+            | "value"
+            | "nodeNamespace"
+            | "nodeName"
+    )
+}
+
 struct Search<'a> {
     req: &'a Request,
     objects: &'a Objects,
@@ -333,6 +418,59 @@ struct Search<'a> {
 }
 
 impl<'a> Search<'a> {
+    // Fields are shared by WHERE, filtered projections and aggregate inputs.
+    // Missing fields are represented by an empty list, never fabricated values.
+    fn values(&self, id: &str, key: &str, results: &mut Results) -> Result<Vec<Value>> {
+        let Some(obj) = self.objects.get(id) else {
+            return Ok(vec![]);
+        };
+        let mut values = Vec::new();
+        let mut push = |v: &Value| -> Result<()> {
+            results.remaining_values = results
+                .remaining_values
+                .checked_sub(1)
+                .context("too many graph values")?;
+            results.remaining_bytes = results
+                .remaining_bytes
+                .checked_sub(v.as_str().map_or(8, str::len))
+                .context("graph value byte limit")?;
+            values.push(v.clone());
+            Ok(())
+        };
+        match key {
+            "id" => push(&Value::from(id))?,
+            "sources" => {
+                for v in obj["sources"].as_array().into_iter().flatten() {
+                    push(v)?;
+                }
+            }
+            "undirected" if obj["kind"] == "link" => push(&Value::Bool(obj["undirected"] == true))?,
+            "nodeNamespace" | "nodeName" => {
+                if let Some(ns) = plan::node_namespace(obj) {
+                    if key == "nodeName" {
+                        push(&obj["label"])?;
+                    } else {
+                        push(&Value::from(ns))?;
+                    }
+                }
+            }
+            _ if structural(key) => {
+                if let Some(v) = obj.get(key) {
+                    push(v)?;
+                }
+            }
+            _ => {
+                let key = key.strip_prefix("prop:").unwrap_or(key);
+                if let Some(props) = self.index.assertions.get(id).and_then(|a| a.get(key)) {
+                    for p in props {
+                        push(&self.objects[*p]["value"])?;
+                    }
+                }
+            }
+        }
+        Ok(values)
+    }
+
     fn matches(&self, id: &str, p: &Predicate, results: &mut Results) -> Result<bool> {
         let Some(obj) = self.objects.get(id) else {
             return Ok(false);
@@ -340,6 +478,7 @@ impl<'a> Search<'a> {
         let key = p.key.as_str();
         match key {
             "id" => Ok(p.value.as_str() == Some(id)),
+            "nodeName" | "nodeNamespace" => Ok(self.values(id, key, results)?.contains(&p.value)),
             "undirected" if obj["kind"] == "link" => {
                 Ok(p.value.as_bool() == Some(obj["undirected"] == true))
             }
@@ -371,11 +510,30 @@ impl<'a> Search<'a> {
         results: &mut Results,
     ) -> Result<()> {
         let Some((&h, tail)) = plan.split_first() else {
+            if let Some(filter) = &self.req.filter {
+                let mut budget = results.remaining_expr;
+                let keep = expr::test(
+                    filter,
+                    &mut |var, key| {
+                        let id = ids.get(var).context("missing predicate binding")?;
+                        self.values(id, key, results)
+                    },
+                    &mut budget,
+                )?;
+                results.remaining_expr = budget;
+                if !keep {
+                    return Ok(());
+                }
+            }
             let mut row = serde_json::Map::new();
             for key in &self.req.output {
                 let id = ids
                     .get(key.as_str())
                     .ok_or_else(|| anyhow!("unbound output"))?;
+                results.remaining_rows = results
+                    .remaining_rows
+                    .checked_sub(key.len() + id.len() + 6)
+                    .context("graph intermediate bindings exceed 16 MiB")?;
                 row.insert(key.clone(), Value::from(*id));
             }
             results.rows.push(Value::Object(row));
@@ -432,13 +590,35 @@ impl<'a> Search<'a> {
                 used.push(edge);
                 self.walk(tail, &next, used, results)?;
                 used.pop();
-                if results.rows.len() == self.req.limit {
+                if results.rows.len() == self.req.row_limit() {
                     return Ok(());
                 }
             }
         }
         Ok(())
     }
+}
+
+/// Can a validated projection consume only the first LIMIT matches?
+/// A row-wise projection cannot change multiplicity or input order.
+pub fn streamable(view: &Value) -> bool {
+    view["distinct"] != true
+        && view["skip"].as_u64().unwrap_or_default() == 0
+        && view["order"].as_array().is_none_or(Vec::is_empty)
+        && view["select"]
+            .as_array()
+            .is_some_and(|cols| cols.iter().all(|c| c.get("agg").is_none()))
+}
+
+/// Variables read by a predicate in a validated request. Split plans must
+/// keep a predicate with every input it needs.
+pub fn filter_variables(filter: &Value) -> BTreeSet<&str> {
+    expr::fields(filter).into_iter().map(|(v, _)| v).collect()
+}
+
+/// All non-structural field dependencies needed to answer this request.
+pub fn property_keys(value: &Value) -> Result<Vec<String>> {
+    Ok(Request::parse(value)?.keys())
 }
 
 /// Upper bound on the connected neighborhood needed by a bound query.
@@ -460,11 +640,7 @@ pub fn neighborhood(value: &Value) -> Result<Option<Neighborhood>> {
     Ok(request.bind.values().next().map(|id| Neighborhood {
         anchor: id.clone(),
         hops: request.hops.len(),
-        keys: request
-            .filters
-            .iter()
-            .map(|p| p.key.strip_prefix("prop:").unwrap_or(&p.key).to_owned())
-            .collect(),
+        keys: request.keys(),
     }))
 }
 
@@ -475,7 +651,8 @@ pub(super) fn validate_query(value: &Value) -> Result<()> {
 
 /// Run a structured MATCH over validated descriptors in stable ID order.
 ///
-/// `match` holds one to six connected `{from,edge,to,relation?,direction?}`
+/// A scan binds one variable per descriptor with `scan` and an empty `match`.
+/// Otherwise `match` holds one to six connected `{from,edge,to,relation?,direction?}`
 /// hops. Optional `bind` maps variables to IDs. Optional `where` holds
 /// `{var,key,value}` equalities. `return` lists variables to project as IDs.
 /// `limit` defaults to 100 and never exceeds 1000. Each link can occur only
@@ -494,16 +671,64 @@ pub fn query(objects: &Objects, request: &Value) -> Result<Value> {
         req: &req,
         index: Index::new(objects)?,
     };
-    let mut results = Results::default();
+    let mut results = Results {
+        remaining_expr: 1_000_000,
+        remaining_values: 800_000,
+        remaining_bytes: 32 << 20,
+        remaining_rows: 16 << 20,
+        ..Results::default()
+    };
     for p in &req.filters {
         if let Some(id) = ids.get(p.var.as_str())
             && !search.matches(id, p, &mut results)?
         {
-            return Ok(Value::Array(Vec::new()));
+            return if let Some(v) = &req.view {
+                Ok(Value::Array(view::render(
+                    v,
+                    &[],
+                    req.limit,
+                    &mut |_, _, _| Ok(vec![]),
+                )?))
+            } else {
+                Ok(Value::Array(Vec::new()))
+            };
         }
     }
-    search.walk(&plan, &ids, &mut Vec::new(), &mut results)?;
-    let rows = Value::Array(results.rows);
+    if let Some(var) = &req.scan {
+        'scan: for id in objects.keys() {
+            if ids
+                .get(var.as_str())
+                .is_some_and(|bound| *bound != id.as_str())
+            {
+                continue;
+            }
+            results.tick()?;
+            for p in &req.filters {
+                if !search.matches(id, p, &mut results)? {
+                    continue 'scan;
+                }
+            }
+            let binding = BTreeMap::from([(var.as_str(), id.as_str())]);
+            search.walk(&[], &binding, &mut Vec::new(), &mut results)?;
+            if results.rows.len() == req.row_limit() {
+                break;
+            }
+        }
+    } else {
+        search.walk(&plan, &ids, &mut Vec::new(), &mut results)?;
+    }
+    let raw = std::mem::take(&mut results.rows);
+    let rows = Value::Array(if let Some(view) = &req.view {
+        view::render(view, &raw, req.limit, &mut |row, var, key| {
+            search.values(
+                row[var].as_str().context("missing view binding")?,
+                key,
+                &mut results,
+            )
+        })?
+    } else {
+        raw
+    });
     ensure!(
         canonical(&rows)?.len() <= 8 << 20,
         "query output exceeds 8 MiB"

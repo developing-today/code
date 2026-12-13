@@ -260,7 +260,7 @@ export function createMap(canvas) {
     }
   }
 
-  function compose({ data, mine, watching, zoom, center, cursor }) {
+  function compose({ data, mine, watching, zoom, center, cursor, landmarks = [] }) {
     scale = pixels * zoom / SIZE;
     width = pixels * zoom;
     const project = s => [
@@ -397,6 +397,31 @@ export function createMap(canvas) {
         box(towns, ink, cx - 3, cy + 10, 6, 3);
         glyph(towns, signal[1], cx - 7, cy - 7, 2, signal[0]);
         beacons.push({ x: cx, y: cy, color: signal[0] });
+      }
+    }
+    // Numbered waypoint pennants. Wrap flags and their range circles
+    // together at both seams, leaving the center of each tile clickable.
+    for (const site of landmarks) {
+      const [px, py] = project(site);
+      const radius = Math.round(site.radius * scale);
+      for (const dx of offsets) for (const dy of offsets) {
+        const x = px + dx, y = py + dy;
+        if (x < -radius-30 || y < -radius-30 || x > pixels+radius || y > pixels+radius+30) continue;
+        towns.save();
+        towns.strokeStyle = site.color;
+        towns.lineWidth = 2;
+        towns.setLineDash([6,4]);
+        towns.strokeRect(x-radius,y-radius,radius*2,radius*2);
+        towns.restore();
+        box(towns, ink, x-2, y-29, 5, 30);
+        box(towns, site.color, x, y-27, 2, 28);
+        box(towns, ink, x-2, y-30, 26, 22);
+        box(towns, site.color, x, y-28, 22, 18);
+        box(towns, ink, x+20, y-12, 4, 4);
+        towns.font = "bold 15px monospace";
+        towns.textAlign = "center";
+        towns.fillStyle = ink;
+        towns.fillText(String(site.number), x+11, y-14);
       }
     }
   }

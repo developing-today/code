@@ -882,6 +882,25 @@ export function assertNotDefaultBranch(currentBranch, defaultBranch) {
   }
 }
 
+// A normal `git commit` consumes the entire index, not only the path this
+// command stages. Refuse --apply --open-pr before the config write when the
+// caller already has staged work (#24540).
+export function assertCleanIndex(repoDir) {
+  try {
+    execFileSync('git', ['diff', '--cached', '--quiet', '--exit-code'], {
+      cwd: repoDir,
+      stdio: 'ignore',
+    });
+  } catch (error) {
+    if (error.status === 1) {
+      throw new Error(
+        '--apply --open-pr found staged changes; commit or unstage them before catalog sync',
+      );
+    }
+    throw error;
+  }
+}
+
 // The full git/gh command plan for --open-pr, as data, so tests can pin the
 // contract (branch step BEFORE the commit, --set-upstream push of the
 // dedicated branch, gh pr create --head) without executing anything.
@@ -1004,6 +1023,8 @@ async function main(argv) {
   const sourceDir = opt('--source-dir', null);
   const apply = flags.has('--apply');
   const openPr = flags.has('--open-pr');
+  const repoDir = openPr ? opt('--repo', path.dirname(path.dirname(configPath))) : null;
+  if (apply && openPr) assertCleanIndex(repoDir);
 
   const { report, configText, config } = await runSync({
     configPath,
@@ -1045,7 +1066,6 @@ async function main(argv) {
   const body = renderPrBody(applyReport, added);
   console.log(body);
   if (openPr) {
-    const repoDir = opt('--repo', path.dirname(path.dirname(configPath)));
     const date = new Date().toISOString().slice(0, 10);
     const bodyFile = path.join(fs.mkdtempSync(path.join('/tmp', 'catalog-sync-')), 'pr-body.md');
     fs.writeFileSync(bodyFile, body);
