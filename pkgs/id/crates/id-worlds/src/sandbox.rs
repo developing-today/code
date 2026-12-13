@@ -1617,6 +1617,11 @@ impl WorldInstance {
 
     /// Snapshot this instance and release its pooled Wasmtime store at a
     /// turn boundary. Refusal returns the still-owned live instance.
+    ///
+    /// This is an in-memory capacity operation, not a journal checkpoint.
+    /// The caller must use it only for guests with an established snapshot /
+    /// restore contract; a second probe instance is deliberately not allocated
+    /// because a full pool must still be able to release one of its slots.
     pub fn try_hibernate(mut self) -> std::result::Result<HibernatedWorld, HibernationRefusal> {
         let refusal = |world, reason| HibernationRefusal { world, reason };
         if self.runner.runtime_profile() != RuntimeProfile::PooledHubV1 {

@@ -25,3 +25,9 @@ This is the next bounded slice of #22004 after the pooled engine/cache separatio
 - No production profile/default change, host deployment, or durable snapshot change.
 
 **Next slice:** integrate the explicit sleep/wake value with an opt-in turn-based host lifecycle while keeping actor/session metadata resident; then profile the 1,000/10,000-world churn matrix and report each OS metric separately.
+
+---
+
+## 2026-12-13T09-03-24Z Clarification: snapshot verification and retry
+
+The hibernation primitive does not allocate a second probe instance to validate every guest snapshot before releasing the live slot: when the pool is full, that extra instance cannot be allocated, which would make hibernation impossible at the point it is needed. This slice verifies the round-trip with deterministic guest fixtures and preserves the snapshot across any wake/restore failure. A later actor integration must connect hibernation to the host's verified checkpoint lifecycle (or otherwise establish the guest-specific snapshot contract) before using arbitrary guests; this API alone is not evidence that every guest snapshot is valid.
