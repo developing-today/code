@@ -74,6 +74,8 @@ test("only same-origin WebSocket upgrades with a single 128-bit key can reach th
     init: { headers: { Upgrade: "websocket" } },
   });
   assert.notEqual(routeLive(request(query), store).id, routeLive(request("room=" + other), store).id);
+  assert.equal(routeLive(request(query), store, "fast-lane").id, "live:fast-lane:v1:" + key);
+  assert.equal(routeLive(request(query), store, "other:app").status, 400);
   assert.equal(serveLive({}, request(query), undefined).status, 503);
 });
 

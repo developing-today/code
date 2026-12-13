@@ -33,9 +33,10 @@ def parse_args():
     bundle = commands.add_parser("bundle", help="copy packages with their local dependencies", allow_abbrev=False)
     bundle.add_argument("destination", type=Path)
     bundle.add_argument("--package", choices=PACKAGES, type=lambda name: name.removeprefix("id-"), action="append", help="e.g. runtime or id-runtime. Repeat to select several, defaults to all")
-    builder = commands.add_parser("build", help="test a core and build a standalone app", allow_abbrev=False)
+    builder = commands.add_parser("build", help="test a core and build an app", allow_abbrev=False)
     builder.add_argument("project", type=Path, help="app directory created by new, or an existing kit app")
-    builder.add_argument("--target", choices=HOSTS, default="web", help="web (offline HTML), stdio (Linux) or program (world Wasm)")
+    builder.add_argument("--target", choices=(*HOSTS, "room"), default="web",
+                         help="web (offline HTML), room (multiplayer Worker ZIP), stdio (Linux) or program (world Wasm)")
     builder.add_argument("--output", type=Path, help="new output path, defaults to PROJECT/dist/")
     builder.add_argument("--replace", action="store_true", help="replace an existing output after a successful build")
     args = parser.parse_args()
@@ -144,6 +145,8 @@ def main():
             print("Test with " + shlex.join(["roc", "test", str(args.destination / "core/main.roc")]))
         else:
             print("Build with " + shlex.join(["python3", sys.argv[0], "build", str(args.destination), "--target", host]))
+            if args.template == "live" and host == "web":
+                print("Add multiplayer with " + shlex.join(["python3", sys.argv[0], "build", str(args.destination), "--target", "room"]))
     return 0
 
 

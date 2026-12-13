@@ -102,6 +102,7 @@ python3 scripts/roc-kit.py build apps/recipe-scaler --output recipe-scaler.html
 | Target | Output | Host contract |
 | --- | --- | --- |
 | `web` (default) | One offline HTML file | Embedded WebAssembly and browser runtime with a semantic UI or live canvas |
+| `room` (live template) | Multiplayer Worker ZIP | Browser, Iroh, paired windows, offline download and Cloudflare rooms. See [preview instructions](../book/development/app-development.md#package-a-multiplayer-room). |
 | `stdio` | Linux x86-64 musl executable | One command per line and plain text results |
 | `program` | WebAssembly module | ID world host and its `plaza_*` exports |
 

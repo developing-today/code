@@ -95,6 +95,26 @@ Keep game rules in `core/App.roc`. For a custom host, the
 [id-live guide](../../packages/id-live/README.md) covers fixed steps,
 input edges, sequence numbers and interpolation between snapshots.
 
+### Package a multiplayer room
+
+The `room` target needs Node 22, the sibling `pkgs/id-explorer` checkout
+with its npm dependencies installed, and network access for the pinned,
+digest-checked Iroh browser package. The default `web` build stays offline
+and does not need these dependencies. From `pkgs/id`, after creating
+`fast-lane` above, build a separate service for that game.
+
+```sh
+python3 scripts/roc-kit.py build examples/fast-lane --target room
+unzip examples/fast-lane/dist/fast-lane-room.zip -d /tmp/fast-lane
+../id-explorer/node_modules/.bin/wrangler dev --local --config /tmp/fast-lane/wrangler.jsonc
+```
+
+Open the local address, choose **Cloud room** and join the copied link in
+another browser profile. [The ZIP guide](../../examples/roc-kit-live/room/README.md)
+also covers pairing, the offline copy and the scope of each invitation.
+The compiled guest's `app_id` names the service and scopes rooms. Use a
+unique lower-kebab-case ID up to 55 characters. Building never deploys it.
+
 ## Package the baseline without requesting a provider
 
 A packaged app's manifest declares identity and at least one interface. Start

@@ -45,6 +45,8 @@ class Kit(unittest.TestCase):
                 self.build(*flags, status=2)
         self.assertIn("web", self.build("--target", "stdio"))
         self.assertIn("web", self.build("--target", "program"))
+        self.assertIn("--template live", self.build("--target", "room"))
+        self.assertIn("output", self.build("--replace", "--output", "pad/web/main.mjs"))
         original = self.root / "saved.html"
         original.write_text("previous")
         (self.root / "linked").symlink_to(original)
@@ -149,7 +151,7 @@ elif sys.argv[1] == "build":
         # all follow a fresh project, including outside the examples tree.
         self.cli("new", "rapid", "--template", "invalid", status=2)
         self.assertFalse((self.root / "rapid").exists())
-        self.cli("new", "rapid", "--template", "live")
+        self.assertIn("--target room", self.cli("new", "rapid", "--template", "live"))
         dest = self.root / "rapid"
         self.assertIn('app_id = "rapid"', (dest / "core/App.roc").read_text())
         self.assertIn("<title>Rapid</title>", (dest / "web/index.html").read_text())

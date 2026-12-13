@@ -15,7 +15,8 @@ const roomKey = url => {
 const upgraded = request => request.headers.get("upgrade")?.toLowerCase() === "websocket";
 const encoder = new TextEncoder();
 
-export function routeLive(request, store) {
+export function routeLive(request, store, appId = "driftline") {
+  if (!/^[a-z][a-z0-9-]{0,79}$/.test(appId)) return reject(400, "Invalid app");
   if (request.method !== "GET") return reject(405, "Use GET");
   if (!upgraded(request)) return reject(426, "Use WebSocket");
   const url = new URL(request.url);
@@ -24,7 +25,7 @@ export function routeLive(request, store) {
   if (!key) return reject(400, "Invalid room");
   // The invitation is a bearer capability. Never send the user's headers,
   // account credentials, or extra query parameters to a game shard.
-  const id = store.idFromName("live:driftline:v1:" + key);
+  const id = store.idFromName("live:" + appId + ":v1:" + key);
   return store.get(id).fetch("https://live.internal" + path + "?room=" + key, {
     headers: { Upgrade: "websocket" },
   });
