@@ -73,7 +73,8 @@ const TICKET_REFUSAL: &str =
 fn read_ticket(path: &str) -> Result<String> {
     // Allow a single trailing CRLF beyond the wire limit, but never
     // allocate an unbounded file or print a secret mistaken for a path.
-    let file = std::fs::File::open(path).map_err(|_| anyhow::anyhow!("cannot open ticket file"))?;
+    let source = std::fs::File::open(path);
+    let file = source.map_err(|_| anyhow::anyhow!("cannot open ticket file"))?;
     let limit = TicketTarget::MAX_TEXT_BYTES + 2;
     let mut text = String::new();
     file.take(limit as u64 + 1)
@@ -123,10 +124,7 @@ fn parse_args(mut iter: impl Iterator<Item = String>) -> Result<Args> {
         }
     }
     if let Some(text) = ticket {
-        anyhow::ensure!(
-            !manual,
-            "use only --addr or --no-relay with a ticket"
-        );
+        anyhow::ensure!(!manual, "use only --addr or --no-relay with a ticket");
         let target = TicketTarget::decode(&text, &args.addrs).map_err(anyhow::Error::msg)?;
         // Reject capabilities beyond the shell contract before dialing.
         frames::join(&target.capability, None, None)?;

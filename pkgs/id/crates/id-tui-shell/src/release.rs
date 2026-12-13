@@ -63,7 +63,11 @@ impl std::error::Error for ReleaseError {}
 /// Only a signed release matching all four expectations is admissible.
 /// Return no host payload in the refusal, including any reflected secret.
 #[must_use]
-pub fn verify_ticket(frame: &Value, world: &str, ticket: &TicketRelease) -> Option<VerifiedRelease> {
+pub fn verify_ticket(
+    frame: &Value,
+    world: &str,
+    ticket: &TicketRelease,
+) -> Option<VerifiedRelease> {
     if frame["world_id"].as_str() != Some(world) {
         return None;
     }
