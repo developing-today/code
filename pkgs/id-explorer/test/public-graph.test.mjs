@@ -89,6 +89,10 @@ test("public graph in workerd preserves publisher, reply direction, pages and pa
     assert.match(tag,/rel="noopener noreferrer"/);
   }
   assert.match(await page("/try/store/"), /graph-links/);
+  assert.match(await page("/try/store/"), /data-public-activity/);
+  assert.match(await page("/try/player/?app=irc"), /community\/visit\.mjs/);
+  assert.doesNotMatch(await page("/try/player/?app=irc&iroh_id="), /data-public-activity|community\/visit\.mjs/);
+  assert.doesNotMatch(await page("/try/player/?app=unknown-private-token"), /community\/visit\.mjs/);
   // Oracle: a dedicated layout links only its stable public app identity.
   // Even if the original page carries an invitation, it cannot propagate.
   for (const app of ["reach","crew","signal","haven","realms","tables"]) {

@@ -308,6 +308,8 @@ action("export-options",()=>{
 });
 addItem("1.5", "cups flour");
 addItem("2", "eggs");
-window.addEventListener("hashchange", () => select(location.hash.slice(1)));
+window.addEventListener("hashchange", () => {
+  if (location.hash !== "#activity") select(location.hash.slice(1));
+});
 window.addEventListener("storage", refreshSaved);
 select(location.hash.slice(1));

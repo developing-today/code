@@ -14,6 +14,7 @@
       <div class="bar">
         <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
         <a class="home" href="/">Workspace ↗</a>
+        <button type="button" data-activity-open aria-haspopup="dialog" hidden>Activity</button>
         <button id="manage-ids" hidden>Linked IDs</button>
         <button id="account" hidden>Sign in</button>
         <button id="manage" hidden>Groups</button>
@@ -121,5 +122,6 @@
       <iframe title="Running app" id="session" hidden></iframe>
       <p id="external" hidden></p>
     </dialog>
+    <script type="module" async src="/try/community/activity.mjs"></script>
   </body>
 </html>

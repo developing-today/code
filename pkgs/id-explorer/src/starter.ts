@@ -1,5 +1,10 @@
 import { relayHosts } from "../player/club/iroh-relays.mjs";
 
+import { appPath } from "../community/recents.mjs";
+import { bundled } from "./bundled.mjs";
+
+const launches = new Set(bundled.map(app => app.launch));
+
 // This route runs only after the Worker's Access checks. Send no
 // assertion, cookies, or query string to the static asset binding.
 export async function starterResponse(request: Request, assets: Fetcher): Promise<Response> {
@@ -16,6 +21,8 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     url.pathname += "/";
     return Response.redirect(url, 308);
   }
+  const app = appPath(url);
+  const recordable = app && (!/^\/try\/(player|services|platforms)\//.test(app) || launches.has(app));
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
   const embedded =
@@ -62,7 +69,16 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
     headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
   }
-  return new Response(result.body, { status: result.status, headers });
+  const response = new Response(result.body, { status: result.status, headers });
+  if (recordable && typeof HTMLRewriter !== "undefined" && request.method === "GET" && result.status === 200 &&
+      headers.get("content-type")?.startsWith("text/html")) {
+    return new HTMLRewriter().on("body", {
+      element(el) {
+        el.append('<script type="module" src="/try/community/visit.mjs"></script>', { html:true });
+      },
+    }).transform(response);
+  }
+  return response;
 }
 
 // Keep every original deep link and the normal home page. Inject links
@@ -79,7 +95,7 @@ export function linkStarter(request: Request, response: Response): Response {
   for (const id of ["apps-launcher", "mobile-page-nav", "zero-js-nav"]) {
     rewriter.on("nav#" + id, {
       element(nav) {
-        nav.prepend('<a href="/try/store/">App store</a><a href="/try/">Try ID apps</a>', { html: true });
+        nav.prepend('<a href="/try/store/">App store</a><a href="/try/store/#activity">Activity</a><a href="/try/">Try ID apps</a>', { html: true });
       },
     });
   }

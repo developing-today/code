@@ -394,6 +394,54 @@ export async function readFeed(db,p,viewer=null,range=null) {
   return {items:results.slice(0,limit).map(feedItem),next:results.length>limit?results[limit-1].seq:null};
 }
 
+// Optional read-only D1 mirrors of consecutive, sealed public event ranges.
+// Never derive binding names, cutoffs or the primary from request parameters.
+function historyRanges(env) {
+  const invalid = "Invalid graph history configuration";
+  let catalog;
+  try { catalog = JSON.parse(env.GRAPH_HISTORY); }
+  catch { throw new Problem(invalid,503); }
+  check(Array.isArray(catalog) && catalog.length<=128,invalid,503);
+  const ranges=[], seen=new Set([env.GRAPH]);
+  let first=1;
+  for (const entry of catalog) {
+    const {binding,through}=entry ?? {};
+    check(typeof binding==="string" && /^GRAPH_LOG_[A-Z0-9_]{1,32}$/.test(binding) &&
+      Number.isSafeInteger(through) && through>=first && through<Number.MAX_SAFE_INTEGER,invalid,503);
+    const db=env[binding];
+    check(db && typeof db.prepare==="function" && !seen.has(db),invalid,503);
+    seen.add(db);
+    ranges.push({db,first,last:through});
+    first=through+1;
+  }
+  ranges.push({db:env.GRAPH,first,last:Number.MAX_SAFE_INTEGER});
+  return ranges;
+}
+
+async function historyPage(env,p,viewer) {
+  if (env.GRAPH_HISTORY===undefined) return readFeed(env.GRAPH,p,viewer);
+  // Validate scope, viewer and cursors before consulting any archive.
+  const {limit}=feedQuery(p,viewer);
+  const newer=p.has("after");
+  const cursor=Number(p.get(newer?"after":"before") ?? (newer?0:Infinity));
+  const ranges=historyRanges(env).filter(r=>newer?r.last>cursor:r.first<cursor);
+  if (!newer) ranges.reverse();
+  const items=[];
+  const query=new URLSearchParams(p);
+  for (const [i,range] of ranges.entries()) {
+    if (range.db===env.GRAPH) await init(range.db);
+    query.set("limit",String(limit-items.length));
+    const page=await readFeed(range.db,query,viewer,range);
+    items.push(...page.items);
+    if (page.next!==null) return {items,next:page.next};
+    if (i===ranges.length-1) break;
+    // A sparse room can skip at most four windows per request. Even an
+    // empty page then has an exclusive cursor at the last covered boundary.
+    if (items.length===limit || i===3) return {items,next:newer?range.last:range.first};
+  }
+  return {items,next:null};
+}
+
 // Sorting an OR over all incident edges is expensive for a hub. Take a
 // page from each ordered index, union by sequence (including self-loops
 // just once), and fetch full objects only for the final page.
@@ -508,7 +556,7 @@ export async function graphResponse(request,env,actor=null,admit=null) {
     }
     check(env.GRAPH,"Public graph unavailable",503);
     if (url.searchParams.has("feed")) {
-      const result=json(await readFeed(env.GRAPH,url.searchParams,viewer));
+      const result=json(await historyPage(env,url.searchParams,viewer));
       return actor?result:anonymous(result);
     }
     check(env.GRAPH_BLOBS,"Public graph unavailable",503);

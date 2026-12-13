@@ -16,6 +16,7 @@ interface Env {
   STORE: DurableObjectNamespace;
   PACKAGES: R2Bucket;
   GRAPH: D1Database;
+  GRAPH_HISTORY?: string;
   GRAPH_BLOBS: R2Bucket;
   STARTER: Fetcher;
   VERSION?: string;
@@ -173,6 +174,8 @@ export default {
           }
         },
       });
+      if (!hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-public-activity", ""); } });
       if (everyday)
         rewrite.on("noscript", {
           element(el) {
