@@ -15,6 +15,7 @@
 //! - `tree` with nested `tree-item` children (`label`, optional
 //!   `expanded`).
 //! - `audio-cue`: a native text fallback using only the authored `caption`.
+//! - `speech-utterance`: a native transcript using authored text and optional `speaker`.
 //!
 //! Every lowerer that has no native form for a kind gets the output of
 //! [`degrade`], which rewrites each `semantic/2` element into `semantic/1`
@@ -31,7 +32,7 @@ use crate::lower_semantic::SemanticDocNode;
 
 /// Element kinds added by `semantic/2` in this slice.
 pub const SEMANTIC_V2_KINDS: &[&str] =
-    &["meter", "badge", "toast", "sparkline", "tree", "tree-item", "audio-cue"];
+    &["meter", "badge", "toast", "sparkline", "tree", "tree-item", "audio-cue", "speech-utterance"];
 
 /// Accepted values of the `tone` attribute on `badge` and `toast`.
 pub const TONES: &[&str] = &["info", "success", "warning", "error"];
@@ -100,6 +101,7 @@ pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
             "toast" => text_element("alert", badge_line(attrs, text.as_deref(), children)),
             "sparkline" => degrade_sparkline(attrs, charset),
             "audio-cue" => degrade_audio_cue(attrs),
+            "speech-utterance" => degrade_speech(attrs, text.as_deref()),
             "tree" => element(
                 "list",
                 title_attrs(attrs.get("label").or_else(|| attrs.get("title"))),
@@ -392,21 +394,33 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
     )
 }
 
-// Native text lowerers retain the authored description without carrying a
-// media reference, playback metadata, or a terminal bell into the output.
+fn one_line_text(raw: &str) -> Option<String> {
+    let normalized = raw
+        .split(|ch: char| ch.is_whitespace() || ch.is_control())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+// Keep authored text, not any media reference or playback metadata.
 fn degrade_audio_cue(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
     let caption = attrs
         .get("caption")
-        .map(|value| {
-            value
-                .split(|ch: char| ch.is_whitespace() || ch.is_control())
-                .filter(|part| !part.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ")
-        })
-        .filter(|text| !text.is_empty())
+        .and_then(|value| one_line_text(value))
         .unwrap_or_else(|| "Sound cue".to_owned());
     text_element("text", format!("[{caption}]"))
+}
+
+fn degrade_speech(attrs: &BTreeMap<String, String>, text: Option<&str>) -> SemanticDocNode {
+    let Some(words) = text.and_then(one_line_text) else {
+        return text_element("text", "[Speech]".to_owned());
+    };
+    let line = match attrs.get("speaker").and_then(|name| one_line_text(name)) {
+        Some(name) => format!("{name}: {words}"),
+        None => words,
+    };
+    text_element("text", line)
 }
 
 fn tree_items(children: &[SemanticDocNode], charset: Charset) -> Vec<SemanticDocNode> {
@@ -692,6 +706,29 @@ mod tests {
             let cue = el("audio-cue", attrs, None, vec![]);
             assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[Sound cue]");
         }
+    }
+
+    #[test]
+    fn speech_utterance_keeps_authored_words_without_synthesis_metadata() {
+        let speech = el(
+            "speech-utterance",
+            &[("speaker", " Station\tguide "), ("voice", "synthesis-id"), ("src", "media-location")],
+            Some("Boarding\nstarts \u{0007} now."),
+            vec![],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade_cow(&speech, charset);
+            assert_eq!(lowered.as_ref(), &text_element("text", "Station guide: Boarding starts now.".to_owned()));
+            assert!(!contains_v2(lowered.as_ref()));
+        }
+    }
+
+    #[test]
+    fn speech_utterance_handles_missing_label_or_missing_words() {
+        let unlabeled = el("speech-utterance", &[], Some("All aboard."), vec![]);
+        assert_eq!(text_of(&degrade(&unlabeled, Charset::Unicode)), "All aboard.");
+        let missing = el("speech-utterance", &[("speaker", "Guide")], Some("\n "), vec![]);
+        assert_eq!(text_of(&degrade(&missing, Charset::Unicode)), "[Speech]");
     }
 
     #[test]
