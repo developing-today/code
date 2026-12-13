@@ -75,7 +75,7 @@ unpublished hash into Launchpad does not publish the file.
 
 Use `GET /try/graph/api?room=links&details=1&target=...` with a URL-encoded
 target. Optional filters include `category`, `images=1`, `topics=1`, or
-`thread=<post ID>`. Results include the signed-in viewer or null. Page by
+`thread=<post ID>`. To find forum topics citing a comment use `room=forum` and `quoting=<post ID>`. The **Quoted in Forum** control resolves these publication records on demand. Results include the signed-in viewer or null. Page by
 sequence with `before` or `after`. Query `id=<ID>&details=1` to resolve a
 source. Existing clients can omit `details` to retain their original fields.
 
@@ -140,5 +140,7 @@ CHROME_BIN=$(command -v chromium) node test/discussion-browser.mjs
 ```
 
 From `pkgs/id` use `cargo test --locked -p id-events -p id-web --lib discussion`.
-The replica fixture exchanges signed events and tests exclusions. A live
-network session, deployment and traffic measurement are separate checks.
+The replica fixture tests signed exchange and exclusions. A second fixture
+uses two Iroh endpoints over loopback, with relays disabled, to exchange
+a comment and its quote. Internet relay traversal and live deployment
+require separate verification.

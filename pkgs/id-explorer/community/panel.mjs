@@ -346,6 +346,32 @@ function mount(room) {
     }
     row.append(stamp);
     enrich(row,item,conversationURL,contentURL);
+    // Resolve citations from real publication records on demand. A pack
+    // containing a self-declared quote edge cannot manufacture a backlink.
+    if (item.hasForumQuotes) {
+      const mentions = element("details",null,{class:"link-tools"});
+      const more = button("Show more",()=>references(cursor));
+      const note = element("p",null,{role:"status"});
+      let cursor, loading = false, loaded = false;
+      async function references(before) {
+        if (loading) return;
+        loading = more.disabled = true;
+        note.textContent = "Loading quotes…";
+        try {
+          const page = await request(room,{room:"forum",quoting:item.id,limit:5,...(before ? {before} : {})});
+          for (const source of page.items) note.before(preview(source,conversationURL,contentURL));
+          cursor = page.next;
+          loaded = true;
+          more.hidden = !cursor;
+          note.textContent = "";
+        } catch (error) { note.textContent = error.message; }
+        finally { loading = more.disabled = false; }
+      }
+      more.hidden = true;
+      mentions.append(element("summary","Quoted in Forum"),note,more);
+      mentions.ontoggle = () => { if (mentions.open && !loaded) references(); };
+      row.append(mentions);
+    }
     if (typeof item.text === "string") row.append(message(item,item.text));
     else if (item.object.kind === "file" && item.object.format === "text") {
       const view = button("Read full message", async () => {

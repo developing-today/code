@@ -280,6 +280,10 @@ test("public comments, quotes and pictures preserve source and object across app
   const quoted=(await get({room:"forum",details:1})).items[0];
   assert.equal(quoted.id,quotedId);
   assert.equal(quoted.quote,id);
+  assert.equal((await get({id,details:1})).hasForumQuotes,true);
+  assert.deepEqual((await get({room:"forum",quoting:id})).items.map(item=>item.id),[quotedId]);
+  assert.deepEqual((await get({room:"chat",quoting:id})).items,[]);
+  assert.equal((await query({room:"forum",quoting:id,thread:quotedId})).status,400);
   assert.deepEqual(quoted.quoted,{id,actor:alice.actor,room:"links",text:comment.text,target});
   assert.deepEqual((await get({node:quotedId,direction:"out"})).items.map(x=>x.object),
     [{kind:"link",relation:"quote",from:quotedId,to:id,note:""}]);

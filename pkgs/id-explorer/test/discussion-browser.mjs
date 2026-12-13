@@ -106,6 +106,9 @@ async function exercise(page) {
     assert.equal(await panel.locator("li").first().getAttribute("id"),source);
     assert.equal(new URL(page.url()).searchParams.get("target"),target);
 
+    await panel.getByText("Quoted in Forum",{exact:true}).click();
+    await panel.locator("li details blockquote").filter({hasText:"Meet up"}).waitFor();
+
     // Oracle: group content never reaches the public endpoint or address bar.
     const groups = panel.locator("details.circles");
     await groups.locator("summary").first().click();

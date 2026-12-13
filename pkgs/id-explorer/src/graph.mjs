@@ -65,6 +65,7 @@ async function init(db) {
       seq INTEGER PRIMARY KEY, target TEXT, category TEXT, quote_id TEXT, image TEXT, preview TEXT)`,
     "CREATE INDEX IF NOT EXISTS by_target ON post_context(target,seq) WHERE target IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS by_category ON post_context(category,seq) WHERE category IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS by_quote ON post_context(quote_id,seq) WHERE quote_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS with_image ON post_context(seq) WHERE image IS NOT NULL",
     "CREATE TABLE IF NOT EXISTS members(root TEXT, member TEXT, PRIMARY KEY(root,member)) WITHOUT ROWID",
     "CREATE INDEX IF NOT EXISTS containing ON members(member,root)",
@@ -265,6 +266,7 @@ function item(row) {
   for (const field of ["room","target","category","image"]) {
     if (row[field]!=null) result[field]=row[field];
   }
+  if (row.in_forum) result.hasForumQuotes=true;
   if (row.quote_id && row.qactor) {
     result.quote=row.quote_id;
     const quoted={id:row.quote_id,room:row.qroom,actor:row.qactor};
@@ -280,6 +282,8 @@ function item(row) {
 // original item schema. For a pack published more than once, attribute its
 // first publication. A quote never expands a quote of its own.
 const detailFields=`,e.room,c.target,c.category,c.image,c.quote_id,
+    EXISTS(SELECT 1 FROM post_context ref JOIN events f ON f.seq=ref.seq
+      WHERE ref.quote_id=e.id AND f.room='forum') AS in_forum,
     q.room AS qroom,q.actor AS qactor,qc.target AS qtarget,qc.preview AS qpreview,
     qo.body AS qbody,qb.data AS qdata,qb.size AS qsize`;
 const quoteJoins=`
@@ -306,12 +310,13 @@ async function read(db,bucket,p,viewer) {
   const modes=keys.filter(k=>p.has(k));
   check(modes.length<=1,"Choose one graph query");
   const mode=modes[0]??"room";
-  for (const key of [...keys,"topics","thread","before","after","limit","target","category","images","details"]) {
+  for (const key of [...keys,"topics","thread","before","after","limit","target","category","images","details","quoting"]) {
     check(p.getAll(key).length<=1,"Duplicate page parameter");
   }
   const topics=p.has("topics"), thread=p.has("thread"), newer=p.has("after");
-  const filtered=p.has("target") || p.has("category") || p.has("images"), details=p.has("details");
+  const filtered=p.has("target") || p.has("category") || p.has("images") || p.has("quoting"), details=p.has("details");
   check(mode==="room" || !(topics || thread || newer || filtered),"Expected a room query");
+  check(!(p.has("quoting") && thread),"Choose quoting or thread");
   check(!p.has("images") || p.get("images")==="1","Expected images=1");
   check(!details || (p.get("details")==="1" && (mode==="id" || mode==="room")),"Expected details=1 on a room or object");
   check(!topics || (!thread && p.get("topics")==="1"),"Choose topics=1 or thread");
@@ -351,6 +356,10 @@ async function read(db,bucket,p,viewer) {
       if (!p.has(name)) continue;
       sql+=" AND c."+name+"=?";
       args.push(normalized(parse,p.get(name)));
+    }
+    if (p.has("quoting")) {
+      sql+=" AND c.quote_id=?";
+      args.push(id(p.get("quoting")));
     }
     if (thread) {
       const target=id(p.get("thread"));

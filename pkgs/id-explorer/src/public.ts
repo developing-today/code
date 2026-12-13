@@ -109,7 +109,7 @@ export default {
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
           rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections" },
-          roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images"],
+          roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           publication: "launchpad-session",
         },
