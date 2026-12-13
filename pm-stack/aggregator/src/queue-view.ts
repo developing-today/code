@@ -109,13 +109,18 @@ function terminal(item: { state?: string } | undefined): boolean {
   return item?.state === "closed" || item?.state === "merged";
 }
 
-function refFromTitle(title: string): RefKey | undefined {
+function refsFromTitle(title: string): RefKey[] {
   const refs = new Set<RefKey>(refsInText(title));
   for (const match of title.matchAll(/([\w.-]+\/[\w.-]+)#(\d+)/g)) {
     const ref = `${match[1]}#${match[2]}`;
     if (isValidRef(ref)) refs.add(ref);
   }
-  return refs.size === 1 ? [...refs][0] : undefined;
+  return [...refs];
+}
+
+function refFromTitle(title: string): RefKey | undefined {
+  const refs = refsFromTitle(title);
+  return refs.length === 1 ? refs[0] : undefined;
 }
 
 export type InProgressSignal = "project-status" | "active-session" | "open-pr";
@@ -314,8 +319,11 @@ export function buildQueueView(input: QueueViewInput): QueueView {
 
   const unique = (rows: QueueRow[]): QueueRow[] => {
     const byKey = new Map<string, QueueRow>();
+    const directRefs = new Set(rows.flatMap((candidate) => (candidate.ref ? [candidate.ref] : [])));
     for (const candidate of rows) {
-      const inferredRef = candidate.ref ?? refFromTitle(candidate.title);
+      const titleRefs = refsFromTitle(candidate.title);
+      const matchingRefs = titleRefs.filter((ref) => directRefs.has(ref));
+      const inferredRef = candidate.ref ?? (matchingRefs.length === 1 ? matchingRefs[0] : refFromTitle(candidate.title));
       const normalized = inferredRef && !candidate.ref ? { ...candidate, ref: inferredRef } : candidate;
       const key = inferredRef ? `ref:${inferredRef}` : `title:${norm(candidate.title)}:${candidate.repo}`;
       const existing = byKey.get(key);
