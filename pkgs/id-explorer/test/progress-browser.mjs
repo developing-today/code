@@ -1,69 +1,53 @@
 // Run from pkgs/id-explorer after staging the player, checklist and lantern-boxes.
 // MIDWAY_STAGE=built node test/progress-browser.mjs
-// Exercise the actual player and WASM guests. Only account and cloud I/O use fixtures.
+// Real player, WASM guests, signed sessions and workerd storage. The loopback
+// proxy maps browser test cookies onto ephemeral credentials in the fixture.
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium, firefox, webkit } from "playwright-core";
-import { digest } from "../graph/pack.mjs";
+import { worker, signIn as register, origin as workerOrigin } from "./launchpad-fixture.mjs";
 
 const root = process.env.MIDWAY_STAGE || "built";
 const player = "/try/player/";
 const catalog = JSON.parse(await readFile(root + player + "catalog.json", "utf8"));
 const version = catalog.find(row => row.id === "checklist").version;
 const mime = { html:"text/html", mjs:"text/javascript", css:"text/css", wasm:"application/wasm", json:"application/json" };
-const owner = "u-" + "a".repeat(64);
-const other = "u-" + "b".repeat(64);
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
 
-async function exercise(browser, server) {
+async function exercise(browser, server, mf) {
+  const alice = await register(mf), bob = await register(mf), owner = alice.actor;
   const origin = "http://127.0.0.1:" + server.address().port;
   const base = origin + player;
   const errors = [], copies = [], requests = [];
   async function serve(req, res) {
     const path = new URL(req.url, origin).pathname;
-    const json = (data, status = 200) => res.writeHead(status, {
-      "content-type":"application/json", "cache-control":"private, no-store",
-    }).end(JSON.stringify(data));
-    const id = req.headers.cookie === "test-session=alice" ? owner :
-      req.headers.cookie === "test-session=bob" ? other : null;
-    if (path === player + "profile") return json({id});
-    if (path === player + "progress") {
-      assert.equal(req.method, "POST");
-      const chunks = [];
-      for await (const chunk of req) chunks.push(chunk);
-      const cmd = JSON.parse(Buffer.concat(chunks));
-      requests.push(cmd);
-      if (!id || cmd.owner !== id) return json({}, 403);
-      assert.equal(cmd.app, "checklist");
-      assert.equal(cmd.version, version);
-      if (id === other) {
-        assert.equal(cmd.op, "list", "The second account has not opted in to backup");
-        return json({head:null, history:[]});
+    const session = req.headers.cookie === "test-session=alice" ? alice :
+      req.headers.cookie === "test-session=bob" ? bob : null;
+    if (path === player + "profile" || path === player + "progress") {
+      const headers = session ? {cookie:session.cookie} : {};
+      const init = {method:req.method,headers};
+      if (path === player + "progress") {
+        assert.equal(req.method, "POST");
+        assert.equal(req.headers.origin, origin);
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        init.body = Buffer.concat(chunks).toString();
+        headers.origin = workerOrigin;
+        headers["content-type"] = req.headers["content-type"];
+        const cmd = JSON.parse(init.body);
+        requests.push(cmd);
+        assert.equal(cmd.owner, owner);
+        assert.equal(cmd.app, "checklist");
+        assert.equal(cmd.version, version);
       }
-      const list = () => ({
-        head:copies[0]?.id ?? null,
-        history:copies.map(({id, savedAt, bytes}) => ({id, savedAt, bytes})),
-      });
-      if (cmd.op === "list") return json(list());
-      if (cmd.op === "read") {
-        const copy = copies.find(row => row.id === cmd.id);
-        return copy ? json({id:copy.id, payload:copy.payload}) : json({}, 404);
-      }
-      assert.ok(["write", "clear"].includes(cmd.op));
-      assert.ok(Object.hasOwn(cmd, "base"));
-      if (cmd.base !== list().head) return json(list(), 409);
-      if (cmd.op === "clear") copies.length = 0;
-      else {
-        const payload = cmd.payload;
-        assert.equal(typeof payload, "string");
-        if (copies[0]?.payload === payload) return json(list());
-        const id = digest(Buffer.from(JSON.stringify([requests.length, payload])));
-        copies.unshift({id, payload, savedAt:Date.now(), bytes:Buffer.byteLength(payload)});
-        copies.splice(3);
-      }
-      return json(list());
+      const response = await mf.dispatchFetch(workerOrigin+path,init);
+      const data = await response.json();
+      if (data.history) copies.splice(0,copies.length,...data.history);
+      return res.writeHead(response.status, {
+        "content-type":"application/json", "cache-control":"private, no-store",
+      }).end(JSON.stringify(data));
     }
     if (path === "/favicon.ico") return res.writeHead(204).end();
     assert.ok(path.startsWith(player) || path === "/try/community/target.mjs", path);
@@ -216,6 +200,11 @@ async function exercise(browser, server) {
 
   // An ID change in this same browser must not inherit recovery, an enabled
   // cloud setting or a pending upload. Signing out recovers only guest work.
+  await status(phone, /Earlier version/);
+  await phone.click("#auto-clear");
+  await status(phone, /^Saved on device$/);
+  assert.equal(await phone.isChecked("#auto-cloud"),false);
+  assert.equal(copies.length,0);
   await signIn(phone, "bob");
   await open(phone, null);
   await freshAccount(phone);
@@ -245,13 +234,15 @@ async function exercise(browser, server) {
 for (const engine of [chromium, firefox, webkit]) {
   const server = createServer();
   const browser = await engine.launch();
+  const mf = await worker();
   try {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    await exercise(browser, server);
+    await exercise(browser, server, mf);
     console.log(engine.name(), "checklist import, guest and game recovery, account isolation, retry, stale edit and version restore OK");
   } finally {
     await browser.close();
     server.close();
+    await mf.dispose();
   }
 }

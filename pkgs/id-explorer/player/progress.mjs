@@ -61,6 +61,7 @@ export function installProgress(meta,{hosted,capture,replace}) {
       pendingDisk || pending ? "Saving on device…" :
       !row.copy && remote?.head ? "Backup available" :
       !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
+      row.enabled && row.earlier ? "Earlier version · Saved on device" :
       row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
       row.enabled && row.unsent ? "Saved on device · Backup pending" :
       previousSession ? "Continue from "+when(row.copy.time) : "Saved on device");
@@ -98,7 +99,7 @@ export function installProgress(meta,{hosted,capture,replace}) {
   function newCopy(payload,time=Date.now()) {
     const previous = previousSession && row.copy && row.copy.payload !== payload ? row.copy : row.previous;
     previousSession = false;
-    return {copy:{payload,time}, previous};
+    return {copy:{payload,time}, previous, earlier:false};
   }
   function flush() {
     clearTimeout(localTimer);
@@ -187,7 +188,7 @@ export function installProgress(meta,{hosted,capture,replace}) {
       if (op==="write") {
         lastUpload = Date.now();
         if (await request({op,base:keep ? remote.head : base,payload:copy.payload}))
-          persist({base:remote.head,unsent:copy !== row.copy});
+          persist({base:remote.head,unsent:copy !== row.copy,earlier:false});
       }
       warning = "";
       retry = 0;
@@ -219,14 +220,17 @@ export function installProgress(meta,{hosted,capture,replace}) {
       // If the user edited during a slow fetch or while compiling the
       // candidate, never throw away that input.
       await replace(value,()=>!stopped && start===changes);
+      pending = false;
       active = true;
       dirty = false;
       warning = "";
       if (source !== row.copy) {
         previousSession = true;
         const current = newCopy(payload,source.time);
+        // Inspecting an older revision must not roll back the cloud head
+        // or evict a retained version. Publish only after the next edit.
         persist({...current,base:source.id ? remote.head : row.base,
-          unsent:!source.id || source.id!==remote.head, enabled:row.enabled});
+          unsent:false,earlier:!source.id || source.id!==remote.head});
       }
       previousSession = false;
     } catch (error) {
