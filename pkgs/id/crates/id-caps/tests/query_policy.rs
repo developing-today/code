@@ -211,3 +211,45 @@ proptest! {
         prop_assert_eq!(left, right);
     }
 }
+
+#[test]
+fn test_generation_advances_on_reclassification() {
+    // Oracle: classifications are an authority input, so changing one
+    // advances the generation even when clearance/origin/inner authority
+    // and the readable set are unchanged; identical maps agree regardless
+    // of insertion order.
+    let authority = Authority {
+        allow: true,
+        generation: 7,
+    };
+    let generation = |classifications: &HashMap<LogicalGraphId, QuerySensitivity>| {
+        ClassifiedGraphPolicy {
+            authority: &authority,
+            classifications,
+            clearance: QuerySensitivity::S3,
+            origin: QueryOrigin::Local,
+        }
+        .authority_generation()
+    };
+    let before = HashMap::from([
+        (graph(1), QuerySensitivity::S0),
+        (graph(2), QuerySensitivity::S1),
+    ]);
+    let reordered = HashMap::from([
+        (graph(2), QuerySensitivity::S1),
+        (graph(1), QuerySensitivity::S0),
+    ]);
+    assert_eq!(generation(&before), generation(&reordered));
+    let reclassified = HashMap::from([
+        (graph(1), QuerySensitivity::S3),
+        (graph(2), QuerySensitivity::S1),
+    ]);
+    assert_ne!(generation(&before), generation(&reclassified));
+    let added = HashMap::from([
+        (graph(1), QuerySensitivity::S0),
+        (graph(2), QuerySensitivity::S1),
+        (graph(3), QuerySensitivity::S2),
+    ]);
+    assert_ne!(generation(&before), generation(&added));
+    assert_ne!(generation(&before), generation(&HashMap::new()));
+}

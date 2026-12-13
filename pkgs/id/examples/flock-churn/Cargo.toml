@@ -1,0 +1,14 @@
+[package]
+name = "id-flock-churn"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Compare mutation and membership queries across ID simulation stores"
+
+[workspace]
+
+[dependencies]
+bevy_ecs = { version = "=0.19.1", default-features = false, features = ["std"] }
+shipyard = { version = "=0.11.5", default-features = false, features = ["std", "proc"] }
+flecs_ecs = "=0.2.2"

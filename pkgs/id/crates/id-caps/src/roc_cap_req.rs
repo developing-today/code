@@ -33,7 +33,7 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
     }
 
     let mut source =
-        String::from("# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq : [\n");
+        String::from("# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq := [\n");
     // Sorting by provider name makes output independent of registry order and
     // expression order. Lookup still goes exclusively through registry entries.
     for name in names {
@@ -65,7 +65,7 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
             write!(source, "{byte:02X}")?;
         }
         if !arguments.is_empty() {
-            source.push_str(" { ");
+            source.push_str("({ ");
             for (index, argument) in arguments.iter().enumerate() {
                 if !valid_field_name(argument.name) {
                     bail!("unsupported Roc field name: {name}.{}", argument.name);
@@ -87,14 +87,42 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
                 if argument.required {
                     source.push_str(roc_type);
                 } else {
-                    write!(source, "[Absent, Present {roc_type}]")?;
+                    write!(source, "[Absent, Present({roc_type})]")?;
                 }
             }
-            source.push_str(" }");
+            source.push_str(" })");
         }
         source.push_str(",\n");
     }
-    source.push_str("]\n");
+    source.push_str("].{}\n");
+    Ok(source)
+}
+
+/// Generate a closed result alias for requests with proven scalar outputs.
+///
+/// The explicit refusal constructor is a typed composer seam, not a wire
+/// decoder or a grant. Providers without result metadata remain unsupported.
+pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result<String> {
+    // Use the same declaration, scope and purity admission as the request side.
+    generate_cap_req(doc, purity)?;
+    let mut names = BTreeSet::new();
+    collect_requests(&doc.required, &mut names)?;
+    for clause in &doc.optional {
+        collect_requests(&clause.expr, &mut names)?;
+    }
+    let mut source = String::from("# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n");
+    for name in names {
+        let field = PROVIDER_REGISTRY.entries().iter()
+            .find(|entry| entry.name == name)
+            .and_then(|entry| entry.roc_success_u64_field())
+            .ok_or_else(|| anyhow::anyhow!("no typed result schema: {name}"))?;
+        source.push_str("    Got");
+        for byte in name.bytes() {
+            write!(source, "{byte:02X}")?;
+        }
+        writeln!(source, "({{ {field} : U64 }}),")?;
+    }
+    source.push_str("    Refused({ code : Str }),\n].{}\n");
     Ok(source)
 }
 
@@ -154,6 +182,19 @@ mod tests {
     }
 
     #[test]
+    fn test_scalar_result_golden_and_unknown_schema_refusal() {
+        let input = doc(&["time.now", "random.u64"]);
+        assert_eq!(
+            generate_cap_result(&input, PurityLevel::UnscopedImpure).unwrap(),
+            "# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n    Got72616E646F6D2E753634({ value : U64 }),\n    Got74696D652E6E6F77({ now : U64 }),\n    Refused({ code : Str }),\n].{}\n"
+        );
+        let unsupported = generate_cap_result(&doc(&["http.fetch"]), PurityLevel::UnscopedImpure)
+            .unwrap_err();
+        assert!(unsupported.to_string().contains("no typed result schema: http.fetch"));
+        assert!(generate_cap_result(&input, PurityLevel::L1Pure).is_err());
+    }
+
+    #[test]
     fn test_scalar_request_golden() {
         // Oracle: registry v1 time.now (no args) and http.fetch (required Str url).
         let mut requirements = doc(&["time.now"]);
@@ -164,7 +205,7 @@ mod tests {
         });
         assert_eq!(
             generate_cap_req(&requirements, PurityLevel::UnscopedImpure).unwrap(),
-            "# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq : [\n    Req687474702E6665746368 { url : Str },\n    Req74696D652E6E6F77,\n]\n"
+            "# Generated from PROVIDER_REGISTRY; not a capability grant.\nCapReq := [\n    Req687474702E6665746368({ url : Str }),\n    Req74696D652E6E6F77,\n].{}\n"
         );
     }
 
@@ -191,7 +232,7 @@ mod tests {
         // Oracle: registry field optionality and the ordered Track G lattice.
         let source =
             generate_cap_req(&doc(&["chat.history"]), PurityLevel::UnscopedImpure).unwrap();
-        assert!(source.contains("count : [Absent, Present U64]"));
+        assert!(source.contains("count : [Absent, Present(U64)]"));
         for manifest in PROVIDER_REGISTRY.entries() {
             if manifest.name == "RegistryProbe" {
                 assert!(

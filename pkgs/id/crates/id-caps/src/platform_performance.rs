@@ -139,6 +139,13 @@ pub enum PerformanceEvidenceRefusal {
     InvalidProfile(&'static str),
     /// The evidence was measured on a different host profile than requested.
     HostProfileMismatch { expected: String, observed: String },
+    /// The verified measurement did not exercise the requested input fixture.
+    FixtureDigestMismatch {
+        /// Expected SHA-256 digest of workload fixture inputs.
+        expected: String,
+        /// Verified SHA-256 digest on the supplied sidecar.
+        observed: String,
+    },
     /// The requested minimum update throughput must be positive.
     InvalidRequiredThroughput,
 }
@@ -245,6 +252,103 @@ pub fn assess_update_budget(
         required_updates_per_second,
         verified.minimum_updates_per_second,
     )
+}
+
+/// Assess update throughput only for the expected input fixture and host.
+///
+/// The digest is compared with a verified sidecar, not with caller-supplied
+/// claims from an unverified result. No sidecar still means unknown. This does
+/// not predict presentation cadence or performance on another workload.
+pub fn assess_fixture_update_budget(
+    declaration: &SignedPlatformDeclaration,
+    evidence: Option<&SignedPlatformPerformanceEvidence>,
+    expected_host_profile: &str,
+    expected_fixture_digest: &str,
+    required_updates_per_second: u64,
+) -> PerformanceBudgetStatus {
+    if !is_sha256_hex(expected_fixture_digest) {
+        return PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::InvalidField(
+            "expected_fixture_digest",
+        ));
+    }
+    let assessment = assess_update_budget(
+        declaration,
+        evidence,
+        expected_host_profile,
+        required_updates_per_second,
+    );
+    if matches!(
+        assessment,
+        PerformanceBudgetStatus::MeetsBudget { .. } | PerformanceBudgetStatus::BelowBudget { .. }
+    ) && let Some(signed) = evidence
+        && signed.evidence.fixture_digest != expected_fixture_digest
+    {
+        return PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::FixtureDigestMismatch {
+            expected: expected_fixture_digest.to_owned(),
+            observed: signed.evidence.fixture_digest.clone(),
+        });
+    }
+    assessment
+}
+
+/// Caller-selected minimum sampling quality for an update budget comparison.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PerformanceSamplingFloor {
+    /// Minimum number of independent measurement samples expected by the caller.
+    pub samples: std::num::NonZeroU32,
+    /// Minimum duration of each measurement window, in milliseconds.
+    pub window_ms: std::num::NonZeroU64,
+}
+
+/// Verified evidence was too thin for a budget verdict under the selected floor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InsufficientPerformanceSampling {
+    /// Signed sample count observed in the evidence.
+    pub observed_samples: u32,
+    /// Signed measurement window length observed in the evidence.
+    pub observed_window_ms: u64,
+}
+
+/// Compare a verified fixture and host only when its sampling meets the floor.
+///
+/// Unknown evidence and trust/identity refusals retain their usual status.
+/// A verified but undersampled result is distinct from a measured rate that
+/// genuinely missed the budget. This does not prove sampling independence.
+///
+/// # Errors
+/// Returns the observed sampling values when the sidecar matches and verifies
+/// but does not meet either requested minimum.
+pub fn assess_sampled_fixture_update_budget(
+    declaration: &SignedPlatformDeclaration,
+    evidence: Option<&SignedPlatformPerformanceEvidence>,
+    expected_host_profile: &str,
+    expected_fixture_digest: &str,
+    required_updates_per_second: u64,
+    floor: PerformanceSamplingFloor,
+) -> Result<PerformanceBudgetStatus, InsufficientPerformanceSampling> {
+    let status = assess_fixture_update_budget(
+        declaration,
+        evidence,
+        expected_host_profile,
+        expected_fixture_digest,
+        required_updates_per_second,
+    );
+    if matches!(
+        status,
+        PerformanceBudgetStatus::MeetsBudget { .. } | PerformanceBudgetStatus::BelowBudget { .. }
+    ) && let Some(signed) = evidence
+    {
+        let signed = &signed.evidence;
+        if signed.sample_count < floor.samples.get()
+            || signed.measurement_window_ms < floor.window_ms.get()
+        {
+            return Err(InsufficientPerformanceSampling {
+                observed_samples: signed.sample_count,
+                observed_window_ms: signed.measurement_window_ms,
+            });
+        }
+    }
+    Ok(status)
 }
 
 fn classify_update_rate(
@@ -558,6 +662,64 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn update_budget_requires_the_expected_signed_input_fixture_when_requested() {
+        let declaration = declaration();
+        let facts = evidence(&declaration);
+        let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
+        let host = facts.host_profile.as_str();
+        let digest = facts.fixture_digest.as_str();
+        assert!(assess_fixture_update_budget(&declaration, Some(&signed), host, digest, 1).meets_budget());
+        assert_eq!(
+            assess_fixture_update_budget(&declaration, None, host, digest, 1),
+            PerformanceBudgetStatus::Unknown,
+        );
+        let other = if digest == "c".repeat(64) { "d".repeat(64) } else { "c".repeat(64) };
+        assert_eq!(
+            assess_fixture_update_budget(&declaration, Some(&signed), host, &other, 1),
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::FixtureDigestMismatch {
+                expected: other,
+                observed: facts.fixture_digest,
+            }),
+        );
+        assert_eq!(
+            assess_fixture_update_budget(&declaration, Some(&signed), host, "wrong", 1),
+            PerformanceBudgetStatus::Refused(PerformanceEvidenceRefusal::InvalidField(
+                "expected_fixture_digest",
+            )),
+        );
+    }
+
+    #[test]
+    fn sampling_floor_distinguishes_insufficient_evidence_from_below_budget() {
+        let declaration = declaration();
+        let facts = evidence(&declaration);
+        let signed = SignedPlatformPerformanceEvidence::sign(facts.clone(), &key());
+        let floor = |samples, window_ms| PerformanceSamplingFloor {
+            samples: std::num::NonZeroU32::new(samples).unwrap(),
+            window_ms: std::num::NonZeroU64::new(window_ms).unwrap(),
+        };
+        let assess = |sidecar, rate, floor| assess_sampled_fixture_update_budget(
+            &declaration, sidecar, &facts.host_profile, &facts.fixture_digest, rate, floor,
+        );
+
+        assert!(assess(Some(&signed), 50_000, floor(5, 1_000)).unwrap().meets_budget());
+        assert!(matches!(
+            assess(Some(&signed), 50_001, floor(5, 1_000)),
+            Ok(PerformanceBudgetStatus::BelowBudget { .. }),
+        ));
+        for required in [floor(6, 1_000), floor(5, 1_001)] {
+            assert_eq!(
+                assess(Some(&signed), 50_001, required),
+                Err(InsufficientPerformanceSampling {
+                    observed_samples: 5,
+                    observed_window_ms: 1_000,
+                }),
+            );
+        }
+        assert_eq!(assess(None, 1, floor(6, 1_001)), Ok(PerformanceBudgetStatus::Unknown));
     }
 
     #[test]

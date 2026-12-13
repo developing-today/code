@@ -48,6 +48,7 @@ pub mod listing;
 pub mod log_sync;
 pub mod meta_client;
 pub mod protocol;
+pub mod receive_budget;
 pub mod registry;
 pub mod registry_query;
 pub mod registry_signals;

@@ -16,7 +16,20 @@ fn feedback_normalise_helpers_and_schema() {
     let summary = summarise("  First line summary\nSecond line detail  ");
     assert!(!summary.is_empty());
 
-    assert_eq!(about_chunk("no chunk ref", Some(99)), Some(99));
+    // `about_chunk_id` is only set when the comment names a chunk
+    // different from the voted one (design section 6.2 point 2):
+    // no chunk named, or the voted chunk named, means `None` — it
+    // never falls back to the voted chunk (that is `chunk_id`).
+    assert_eq!(about_chunk("no chunk ref", Some(99)), None);
+    assert_eq!(
+        about_chunk("the answer is in chunk 77 of the same file", Some(42)),
+        Some(77)
+    );
+    assert_eq!(
+        about_chunk("Chunk 42 itself is the problem here", Some(42)),
+        None
+    );
+    assert_eq!(about_chunk("see chunk 7 for the right text", None), Some(7));
 
     let mut reqs = QueryRequesters::new();
     reqs.insert(

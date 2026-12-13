@@ -179,6 +179,8 @@ jobs:
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
+      - name: Check out this repo (ref-guard script)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve job list
         id: resolve
         env:
@@ -301,21 +303,17 @@ jobs:
                 end
             ]' <<<"$legs") || fail "jobs validation failed (see the error above)"
 
-          # Reject abbreviated commit SHAs as refs (#15768): a hex
-          # ref shorter than 40 chars is not a branch or tag, so
-          # checkout turns it into a wildcard refspec
+          # Reject abbreviated commit SHAs as refs (#15768, #23288):
+          # a hex ref shorter than 40 chars is not a branch or tag,
+          # so checkout turns it into a wildcard refspec
           # (+refs/heads/<prefix>*) that matches nothing and the leg
           # dies at fetch with a bare git exit 1. A full 40-char SHA
-          # is fine (checkout fetches it directly); anything shorter
-          # must fail here, in setup, with the reason stated.
-          bad_refs=$(jq -r '
-            [ .[] |
-              if .mode == "together" then
-                .checkouts[] | select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)@\(.ref)"
-              else
-                select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)@\(.ref)"
-              end
-            ] | join(", ")' <<<"$matrix")
+          # is fine (checkout fetches it directly). A hex ref that
+          # names a real branch or tag is fine too: the guard script
+          # resolves it with git ls-remote, and only an unresolvable
+          # hex ref must fail here, in setup, with the reason stated.
+          bad_refs=$(bash scripts/org-run-ref-guard.sh <<<"$matrix") \
+            || fail "org-run ref resolution failed (see the error above)"
           [ -z "$bad_refs" ] || fail "ref looks like an abbreviated commit SHA: $bad_refs — pass the full 40-character SHA, or a branch or tag name"
 
           echo "resolved $count leg(s):"

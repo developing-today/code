@@ -462,13 +462,22 @@ export function createDashboardHandler(deps: DashboardDeps): (req: Request) => P
     if (path === "/events") {
       const result = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, () => at);
       if (result.status === 400) return page("Events", `<p>${e(result.body.error)}</p>`, at, 400);
-      if (result.status === 503) return page("Events", `<p>The events projection is not loaded. No event history is available from the tenant store yet.</p>
-<p class="muted">Data freshness: latestSnapshotAt: null</p>`, at);
-      return page("Events", `<p>This is a captured source page. Source health, activity coverage/gaps and pagination are copied evidence, not hosted guarantees. Filtering and pagination are not supported here.</p>
+      if (result.status === 503)
+        return page(
+          "Events",
+          `<p>The events projection is not loaded. No event history is available from the tenant store yet.</p>
+<p class="muted">Data freshness: latestSnapshotAt: null</p>`,
+          at,
+        );
+      return page(
+        "Events",
+        `<p>This is a captured source page. Source health, activity coverage/gaps and pagination are copied evidence, not hosted guarantees. Filtering and pagination are not supported here.</p>
 <dl><dt>Source</dt><dd>${e(result.body.source)}</dd>
 <dt>Snapshot</dt><dd>${e(result.body.freshness?.snapshotId)}</dd>
 <dt>Data freshness</dt><dd>${e(result.body.freshness?.latestSnapshotAt)}</dd></dl>
-<h2>Captured events page</h2><pre>${e(JSON.stringify(result.body.page, null, 2))}</pre>`, at);
+<h2>Captured events page</h2><pre>${e(JSON.stringify(result.body.page, null, 2))}</pre>`,
+        at,
+      );
     }
     const boardMatch = BOARD_PATH.exec(path);
     if (boardMatch) {

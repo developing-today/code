@@ -3,7 +3,10 @@ name: developing-today-backup automatic deploy
 # U6 automatic release. The reusable workflow runs Worker tests, uploads
 # the exact main commit with the existing runtime secrets, stages it at 0%,
 # verifies /version through the candidate override, then promotes and records.
+# Release mechanism: wrangler upload of the exact main commit, 0% stage,
+# /version gate, promote — run by the reusable CF versions workflow.
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:

@@ -1,4 +1,8 @@
-{ lib, buildEnv, playwright-mcp }:
+{
+  lib,
+  buildEnv,
+  playwright-mcp,
+}:
 # Keep browser software out of mcpx-real-servers: the Chromium closure is
 # large, and the regular real-software nightly must remain browser-free.
 buildEnv {

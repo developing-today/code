@@ -347,6 +347,24 @@ class Gatherer(unittest.TestCase):
         with self.assertRaises(ValueError):
             g.insert_statement("models", [{"id": 1}])
 
+    def test_fetch_subprocess_timeout_bounds_curl(self):
+        # #24172: fetch must bound the subprocess itself, not rely
+        # solely on curl's -m flag; the Python deadline must exceed
+        # curl's so a slow transfer still fails via curl first.
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            return subprocess.CompletedProcess(cmd, 0, stdout="payload")
+
+        with patch.object(g.subprocess, "run", side_effect=fake_run):
+            self.assertEqual(g.fetch("https://example.invalid/"), "payload")
+        self.assertEqual(len(calls), 1)
+        cmd, kwargs = calls[0]
+        curl_max = int(cmd[cmd.index("-m") + 1])
+        self.assertIn("timeout", kwargs)
+        self.assertGreater(kwargs["timeout"], curl_max)
+
 
 if __name__ == "__main__":
     unittest.main()

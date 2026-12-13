@@ -26,8 +26,12 @@ function normalizedUtcTimestamp(value: string, field: string): string {
 function snapshotStatement(input: EventsSnapshotInput): SqlStatement {
   if (!input.snapshotId.trim()) throw new Error("events snapshot ID must not be empty");
   if (!input.source.trim()) throw new Error("events snapshot source must not be empty");
-  if (typeof input.page !== "object" || input.page === null || Array.isArray(input.page) ||
-      !Array.isArray((input.page as Record<string, unknown>).events)) {
+  if (
+    typeof input.page !== "object" ||
+    input.page === null ||
+    Array.isArray(input.page) ||
+    !Array.isArray((input.page as Record<string, unknown>).events)
+  ) {
     throw new Error("events snapshot page must be an object with an events array");
   }
   const eventsJson = JSON.stringify(input.page);

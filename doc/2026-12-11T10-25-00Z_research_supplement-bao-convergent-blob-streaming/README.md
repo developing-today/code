@@ -20,7 +20,7 @@ Track B §4 proposes unifying ID's blob primitives around BLAKE3 content address
 
 ## 3. Cross-world deduplication vs. privacy — the convergent encryption trap
 
-**Convergent encryption** (Message-Locked Encryption, source S6) derives a blob's symmetric encryption key deterministically from its plaintext hash ($K = H(	ext{plaintext})$) so two users uploading identical files produce identical ciphertexts and deduplicate automatically on untrusted storage.
+**Convergent encryption** (Message-Locked Encryption, source S6) derives a blob's symmetric encryption key deterministically from its plaintext hash ($K = H( ext{plaintext})$) so two users uploading identical files produce identical ciphertexts and deduplicate automatically on untrusted storage.
 
 ### Why naive global convergent encryption breaks privacy in ID
 
@@ -28,15 +28,15 @@ Track B §4 proposes unifying ID's blob primitives around BLAKE3 content address
 - **Learn-the-remaining-information attack:** On low-entropy structured payloads (short JSON records, templated forms), an attacker can brute-force missing fields by hashing candidate plaintexts and matching ciphertexts.
 - **Safe boundary for ID:**
   - **Public / shared-world blobs:** Plain BLAKE3 content addressing with global deduplication is safe and maximizes cache hit rates.
-  - **Private / capability-scoped blobs:** Never deduplicate globally across unrelated worlds. Derive per-world or per-namespace key salt ($K = 	ext{KDF}(	ext{world\_secret}, H(	ext{plaintext}))$) so deduplication still works **within** a world/team without leaking cross-world file existence to hub operators or external peers.
+  - **Private / capability-scoped blobs:** Never deduplicate globally across unrelated worlds. Derive per-world or per-namespace key salt ($K = ext{KDF}( ext{world\_secret}, H( ext{plaintext}))$) so deduplication still works **within** a world/team without leaking cross-world file existence to hub operators or external peers.
 
 ## 4. Design Matrix — Blob Verification & Encryption Modes
 
-| Blob Class | Addressing / Verification | Encryption / Dedup Scope | Delivery Path |
-|---|---|---|---|
-| Public world assets (tilesets, audio, starter apps) | Raw BLAKE3 + 16 KiB Bao outboard (S1–S4) | Unencrypted; global dedup | `iroh-blobs` P2P + HTTP Range CDN (S5) |
-| Private world blobs (user notes, private media) | Ciphertext BLAKE3 + Bao outboard | World-salted AEAD; intra-world dedup only (S6) | Authenticated `iroh-blobs` or signed HTTP Range |
-| Small inline records (< 16 KiB) | Single-chunk BLAKE3 digest (no outboard needed) | Inline in graph/journal envelope | Journal / graph sync |
+| Blob Class                                          | Addressing / Verification                       | Encryption / Dedup Scope                       | Delivery Path                                   |
+| --------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------- | ----------------------------------------------- |
+| Public world assets (tilesets, audio, starter apps) | Raw BLAKE3 + 16 KiB Bao outboard (S1–S4)        | Unencrypted; global dedup                      | `iroh-blobs` P2P + HTTP Range CDN (S5)          |
+| Private world blobs (user notes, private media)     | Ciphertext BLAKE3 + Bao outboard                | World-salted AEAD; intra-world dedup only (S6) | Authenticated `iroh-blobs` or signed HTTP Range |
+| Small inline records (< 16 KiB)                     | Single-chunk BLAKE3 digest (no outboard needed) | Inline in graph/journal envelope               | Journal / graph sync                            |
 
 ## 5. Concrete Recommendations for ID
 
@@ -45,9 +45,9 @@ Track B §4 proposes unifying ID's blob primitives around BLAKE3 content address
 
 ## 6. Verified Primary Sources
 
-- **S1:** BLAKE3 Team, *BLAKE3 Cryptographic Hash Function Specification* — <https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf>
-- **S2:** Jack O'Connor, *Bao: Verified Streaming for BLAKE3* — <https://github.com/oconnor663/bao>
-- **S3:** Jack O'Connor, *Bao Specification* — <https://github.com/oconnor663/bao/blob/master/docs/spec.md>
-- **S4:** n0-computer, *iroh-blobs (BLAKE3 / Bao Verified Blob Transfer)* — <https://github.com/n0-computer/iroh-blobs>
-- **S5:** IETF, *RFC 9110: HTTP Semantics (Range Requests)* — <https://www.rfc-editor.org/info/rfc9110/>
-- **S6:** Wikipedia, *Convergent Encryption (Message-Locked Encryption & Confirmation Attacks)* — <https://en.wikipedia.org/wiki/Convergent_encryption>
+- **S1:** BLAKE3 Team, _BLAKE3 Cryptographic Hash Function Specification_ — <https://github.com/BLAKE3-team/BLAKE3-specs/blob/master/blake3.pdf>
+- **S2:** Jack O'Connor, _Bao: Verified Streaming for BLAKE3_ — <https://github.com/oconnor663/bao>
+- **S3:** Jack O'Connor, _Bao Specification_ — <https://github.com/oconnor663/bao/blob/master/docs/spec.md>
+- **S4:** n0-computer, _iroh-blobs (BLAKE3 / Bao Verified Blob Transfer)_ — <https://github.com/n0-computer/iroh-blobs>
+- **S5:** IETF, _RFC 9110: HTTP Semantics (Range Requests)_ — <https://www.rfc-editor.org/info/rfc9110/>
+- **S6:** Wikipedia, _Convergent Encryption (Message-Locked Encryption & Confirmation Attacks)_ — <https://en.wikipedia.org/wiki/Convergent_encryption>

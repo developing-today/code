@@ -1,0 +1,151 @@
+// Map the hosted controls to the event vocabulary in each game/Game.roc.
+// Only the guest owns simulation state. Read its records for the next move.
+import { boroughCommands, boroughPad } from "./borough.mjs";
+
+const directions = [
+  ["w","arrowup","n","↑",0,-1], ["a","arrowleft","w","←",-1,0],
+  ["s","arrowdown","s","↓",0,1], ["d","arrowright","e","→",1,0],
+];
+const moves = verb => directions.map(([, ,dir,arrow]) => [verb.toLowerCase()+"-"+dir,verb+" "+arrow]);
+const reset = ["reset","Reset"];
+
+export function commandPad(id) {
+  switch (id) {
+    case "mind-map": return {
+      keys:[],
+      hint:"Try add trip R Plan a trip, then link trip Q. Rename and reparent use the node ID.",
+    };
+    case "sketch": return {
+      keys:[],
+      hint:"Try rect box 20 30, then undo box or copy new box. Other shapes are line, circle and text.",
+    };
+    case "chip8": return {
+      keys:[["step","Step"],["frame","Run 4"],["sample","Load example"],...[..."123c456d789ea0bf"].map(k=>[k,k.toUpperCase()])],
+      hint:"Run 4 moves the sample square. Step runs one instruction. A keypad tap holds that key for one instruction. Use load followed by ROM hex to try another program.",
+    };
+    case "basalt-borough": return boroughPad;
+    case "cells": return {
+      keys:[["step","Step"],["clear","Clear"],reset],
+      hint:"Space or Enter advances a generation. C clears the grid and R restores the glider.",
+    };
+    case "cloud-cobbler": return {
+      keys:[["stitch","Stitch"],["east","East →"],["shift","Switch lane"],["wait","Wait"],
+        ["undo","Undo"],["reset","Retry"],["next","Next sky"]],
+      hint:"Reach the flag in 12 skies. Stitch gaps (S), walk east (→), or switch lanes (↑). Wait (W) for lightning to clear. Undo (U), retry (R), continue (N).",
+    };
+    case "burrow": return {
+      keys:[...moves("Dig"),...moves("Walk"),reset],
+      hint:"Clear three soil squares and reach the exit. Arrows or WASD dig into soil and walk on open ground.",
+    };
+    case "colony": return {
+      keys:[...moves("Mine"),...moves("Walk"),["deposit","Deposit"],reset],
+      hint:"Arrows or WASD mine adjacent ore or walk. Carry one ore at a time to the stockpile on the left. Press Enter to deposit.",
+    };
+    case "orbit": return {
+      keys:[["left","←"],["fire","Fire"],["right","→"],["left-fire","← + Fire"],
+        ["right-fire","→ + Fire"],["tick","Wait"],["wave","New wave"],reset],
+      hint:"Each action takes one turn. A/D or ←/→ steer, Space fires and ↓ waits. Start a new wave after clearing a target.",
+    };
+    default: return null;
+  }
+}
+
+const event = (kind, fields) => JSON.stringify({kind,...fields});
+
+function move(id, key, records) {
+  if (id === "colony" && ["deposit","enter"," "].includes(key)) return [event("Deposit")];
+  const verb = id === "burrow" ? "Dig" : "Mine";
+  for (const [letter,arrow,dir,,dx,dy] of directions) {
+    const direction = dir.toUpperCase();
+    if (key === "walk-"+dir) return [event("Walk",{direction})];
+    if (key === verb.toLowerCase()+"-"+dir) return [event(verb,{direction})];
+    if (key !== letter && key !== arrow) continue;
+    const [x,y] = (id === "burrow" ? records?.digger : records?.worker) ?? [];
+    const cells = id === "burrow" ? records?.soil : records?.ore_cells;
+    const blocked = cells?.some(([cx,cy]) => cx === x+dx && cy === y+dy);
+    return [event(blocked ? verb : "Walk",{direction})];
+  }
+  return [];
+}
+
+function orbit(key, records) {
+  if (key === "wave" || key === "n") return [event("NewWave")];
+  const number = (records?.tick ?? 0)+1;
+  if (!Number.isSafeInteger(number) || number < 1) return [];
+  const tick = event("Tick",{number});
+  if (["tick","s","arrowdown"].includes(key)) return [tick];
+  const left = ["left","left-fire","a","arrowleft"].includes(key);
+  const right = ["right","right-fire","d","arrowright"].includes(key);
+  const fire = ["fire","left-fire","right-fire","w","arrowup"," ","enter"].includes(key);
+  if (!left && !right && !fire) return [];
+  // A manually queued order already occupies this turn. Never replace it.
+  if (records?.pending?.some(order => order.for_tick === number)) return [tick];
+  return [event("QueueControls",{
+    id:"player-"+number, for_tick:number, steer:left ? -1 : right ? 1 : 0, fire,
+  }),tick];
+}
+
+// These editors use the document guest, which accepts structured events.
+// Keep typed IDs and labels intact. The guest decides ownership and cycles.
+function editorCommands(id, text, records) {
+  const [verb, ...args] = text.trim().split(/\s+/);
+  const [first, second, third] = args;
+  if (id === "mind-map") {
+    if (verb === "add" && args.length >= 3)
+      return [event("AddNode",{id:first,parent:second,name:args.slice(2).join(" "),x:records.nodes.length,y:2})];
+    if (verb === "rename" && args.length >= 2)
+      return [event("Rename",{id:first,name:args.slice(1).join(" ")})];
+    if (verb === "reparent" && args.length === 2)
+      return [event("Reparent",{id:first,new_parent:second})];
+    if (verb === "link" && args.length === 2)
+      return [event("AddCrossLink",{source:first,target:second})];
+  } else {
+    if (verb === "undo" && args.length === 1) return [event("UndoOwnStroke",{id:first})];
+    if (verb === "copy" && args.length === 2) return [event("CopyOwnStroke",{id:first,copy_of:second})];
+    if (["rect","line","circle","text"].includes(verb) && args.length >= 3 &&
+        [second,third].every(s=>/^-?\d+$/.test(s) && Number.isSafeInteger(Number(s)))) {
+      const x = Number(second), y = Number(third);
+      if (Number.isSafeInteger(x+20) && Number.isSafeInteger(y+10))
+        return [event("AddShape",{shape:verb,id:first,x,y,x2:x+20,y2:y+10,label:args.slice(3).join(" ")})];
+    }
+  }
+  return [];
+}
+
+export function commands(id, token, records) {
+  if (typeof token !== "string") return [];
+  if (token.trimStart().startsWith("{")) return [token];
+  if (id === "mind-map" || id === "sketch") return editorCommands(id,token,records);
+  const key = token === " " ? token : token.trim().toLowerCase();
+  if (id === "basalt-borough") return boroughCommands(token,records);
+  if (id === "chip8") {
+    // Clear, draw a square at (4,14), then advance one column per four instructions.
+    if (key === "sample") return ["load 00E06004610EA212D01400E07001D014120AF09090F0",event("Step",{count:5})];
+    if (key === "frame" || key === " ") return [event("Step",{count:4})];
+    if (key === "enter") return ["step"];
+    if (/^[0-9a-f]$/.test(key)) {
+      const code = parseInt(key,16);
+      return [event("KeyDown",{key:code}),"step",event("KeyUp",{key:code})];
+    }
+    return /^(step|reset|tick|load .+)$/.test(key) ? [key] : [];
+  }
+  if (id === "cloud-cobbler") {
+    if (["shift","arrowup","arrowdown","a"].includes(key)) return ["shift"];
+    if (["undo","u"].includes(key)) return ["undo"];
+    if (["next","n","enter"].includes(key)) return ["next"];
+    if (["stitch","s"," "].includes(key)) return ["stitch"];
+    if (["east","moveeast","arrowright","d"].includes(key)) return ["east"];
+    if (key === "wait" || key === "w") return ["wait"];
+    if (key === "reset" || key === "r") return ["reset"];
+    return [];
+  }
+  if (id === "cells") {
+    if (["step"," ","enter","s"].includes(key)) return ["step"];
+    if (key === "clear" || key === "c") return ["clear"];
+    if (key === "reset" || key === "r") return ["reset"];
+    return [];
+  }
+  if (!["burrow","colony","orbit"].includes(id)) return [token];
+  if (key === "reset" || key === "r") return [event("Reset")];
+  return id === "orbit" ? orbit(key,records) : move(id,key,records);
+}

@@ -48,7 +48,10 @@ function asR2Bucket(backend: TestObjectBackend): R2ListableBucket {
       await backend.put(key, value instanceof Uint8Array ? value : new Uint8Array(value));
     },
     delete: (key: string) => backend.delete(key),
-    list: (prefix: string) => backend.list(prefix),
+    list: async ({ prefix }) => ({
+      objects: (await backend.list(prefix)).map((key) => ({ key })),
+      truncated: false,
+    }),
   };
 }
 
@@ -186,4 +189,26 @@ test("R2 adapter refuses an empty capability key at construction", () => {
       }),
     /capability key must not be empty/,
   );
+});
+
+test("staging cleanup follows native R2 cursors across a short page and stays in its partition", async () => {
+  // Oracle: only the old, in-partition staging pair disappears.
+  const backend = new MapBackend();
+  const bucket = asR2Bucket(backend);
+  const plane = new R2ObjectPlaneAdapter({ bucket, partition: US_PRIVATE, capabilityKey: KEY });
+  const staged = await plane.putStaged(PAYLOAD, { now: NOW });
+  const foreign = `staging/eu/tenant-private/${staged.stagingId}`;
+  await backend.put(foreign, PAYLOAD);
+  const cursors: (string | undefined)[] = [];
+  bucket.list = async ({ prefix, cursor }) => {
+    assert.equal(prefix, "staging/us/tenant-private/");
+    cursors.push(cursor);
+    if (cursor === undefined) return { objects: [{ key: foreign }], truncated: true, cursor: "second" };
+    return { objects: (await backend.list(prefix)).map((key) => ({ key })), truncated: false };
+  };
+  assert.deepEqual(await plane.reapStaging(FUTURE), { reaped: 1 });
+  assert.deepEqual(cursors, [undefined, "second"]);
+  assert.deepEqual([...backend.objects.keys()], [foreign]);
+  bucket.list = async () => ({ objects: [], truncated: true, cursor: "loop" });
+  await assert.rejects(plane.reapStaging(FUTURE), { code: "r2_list_cursor_invalid" });
 });

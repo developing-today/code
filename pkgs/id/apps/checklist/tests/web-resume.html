@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Checklist resize test</title>
+    <style>
+      body { margin: 0; font: 16px sans-serif; }
+      roc-wasm-app { display: block; width: 92vw; height: 72vh; margin: 2vh auto; }
+    </style>
+    <script type="module">
+      import { defaultSessionPool, registerRocWasmApp } from "../../../examples/roc-web-wasm/web/embed.mjs";
+
+      const sessionId = `checklist-${new URL(location.href).searchParams.get("window") ?? "primary"}`;
+      const host = document.querySelector("roc-wasm-app");
+      host.setAttribute("session-id", sessionId);
+      registerRocWasmApp();
+      host.setAttribute("src", "/apps/checklist/web/checklist-web.wasm");
+      window.checklistRecords = (sessionId) => defaultSessionPool.getRecords(sessionId);
+      window.checklistCheckpoint = (sessionId) => {
+        const draft = host.shadowRoot?.querySelector('form[data-form-id="edit_task"] input[name="text"]');
+        return {
+          snapshot: defaultSessionPool.getSnapshot(sessionId),
+          draft: draft?.value ?? "",
+          focus: draft && host.shadowRoot?.activeElement === draft ? "Edit task" : "none",
+          selectionStart: draft?.selectionStart ?? 0,
+        };
+      };
+      window.checklistRestore = (sessionId, checkpoint) => {
+        defaultSessionPool.restoreSnapshot(sessionId, checkpoint.snapshot);
+        host.render();
+        const draft = host.shadowRoot?.querySelector('form[data-form-id="edit_task"] input[name="text"]');
+        if (draft) {
+          draft.value = checkpoint.draft;
+          if (checkpoint.focus === "Edit task") {
+            draft.focus();
+            draft.setSelectionRange(checkpoint.selectionStart, checkpoint.selectionStart);
+          }
+        }
+      };
+    </script>
+  </head>
+  <body>
+    <roc-wasm-app
+      app="checklist"
+      mode="embed"
+      session-id="checklist-primary"
+    ></roc-wasm-app>
+  </body>
+</html>

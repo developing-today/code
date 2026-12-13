@@ -1,0 +1,25 @@
+[package]
+name = "id-flock"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "Replay a Roc steering policy on three deterministic ID simulation hosts"
+
+[workspace]
+
+[features]
+cpu = ["bevy_ecs/multi_threaded", "dep:bevy_tasks"]
+roc = ["live", "dep:id_roc_web_guest"]
+live = ["dep:macroquad"]
+
+[dependencies]
+bevy_tasks = { version = "=0.19.1", default-features = false, features = ["multi_threaded"], optional = true }
+id_roc_web_guest = { package = "id-study-egui", path = "../roc-egui", default-features = false, optional = true }
+macroquad = { version = "=0.4.16", default-features = false, optional = true }
+bevy_ecs = { version = "=0.19.1", default-features = false, features = ["std"] }
+hecs = "=0.11.2"
+rayon = "1.11"
+
+[profile.release]
+codegen-units = 8

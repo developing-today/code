@@ -20,6 +20,9 @@ class NativeBridge {
 
     external fun nativeStop(sessionId: Long)
 
+    /** Canonically parse an ID URI; null means malformed input. */
+    external fun nativeValidateIdUri(candidate: String): String?
+
     /**
      * Queue one raw touch sample for the live session's gesture
      * translator (#1831 slice S3d). [action] is one of the TOUCH_*

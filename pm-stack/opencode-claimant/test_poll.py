@@ -13,6 +13,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -1193,33 +1194,109 @@ class TestStaleBinding(unittest.TestCase):
         self.assertIsNone(entry["ledger_session_id"])
         self.assertFalse(entry["ledger_readable"])
 
-    def test_fetch_ledger_bindings_parses_turso_output(self):
-        stdout = (
-            "HTTP 200\n"
-            "[0] ok affected=0 rowid=None rows=["
-            "[{'type': 'integer', 'value': '4924'}, "
-            "{'type': 'text', 'value': 'ses_x'}, "
-            "{'type': 'text', 'value': 'opencode'}, "
-            "{'type': 'null', 'value': None}, "
-            "{'type': 'text', 'value': '2026-11-04T13:00:59Z'}]]\n"
-        )
-        fake = unittest.mock.Mock(returncode=0, stdout=stdout)
-        with patch.object(poll.subprocess, "run", return_value=fake):
+    def test_fetch_ledger_bindings_reads_d1_gateway_with_select_only(self):
+        import io
+
+        payload = {
+            "results": [
+                {
+                    "type": "ok",
+                    "response": {
+                        "result": {
+                            "cols": [
+                                {"name": name}
+                                for name in (
+                                    "task_id",
+                                    "session_id",
+                                    "assigned_lane",
+                                    "executed_lane",
+                                    "updated_at",
+                                )
+                            ],
+                            "rows": [
+                                [
+                                    {"type": "integer", "value": "4924"},
+                                    {"type": "text", "value": "ses_x"},
+                                    {"type": "text", "value": "opencode"},
+                                    {"type": "null", "value": None},
+                                    {"type": "text", "value": "2026-11-04T13:00:59Z"},
+                                ]
+                            ],
+                        }
+                    },
+                },
+                {"type": "ok", "response": {}},
+            ]
+        }
+        response = io.BytesIO(json.dumps(payload).encode())
+        opener = unittest.mock.Mock()
+        opener.open.return_value = response
+        with (
+            patch.dict(os.environ, {"FLEET_QUEUE_D1_TOKEN": "test-token"}),
+            patch.object(
+                poll.urllib.request, "build_opener", return_value=opener
+            ) as build_opener,
+        ):
             bindings = poll.fetch_ledger_bindings([4924])
+        request = opener.open.call_args.args[0]
+        self.assertIsInstance(build_opener.call_args.args[0], poll._NoLedgerRedirect)
+        self.assertEqual(
+            request.full_url,
+            "https://d1-gateway.developing-today.workers.dev/db/fleet-queue/v2/pipeline",
+        )
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
+        body = json.loads(request.data)
+        self.assertEqual(body["requests"][0]["type"], "execute")
+        sql = body["requests"][0]["stmt"]["sql"].strip().lower()
+        self.assertTrue(sql.startswith("select "))
+        self.assertIn("from repo_task_lane_ledger", sql)
+        self.assertEqual(body["requests"][-1], {"type": "close"})
         self.assertEqual(bindings[4924]["session_id"], "ses_x")
         self.assertEqual(bindings[4924]["assigned_lane"], "opencode")
         self.assertIsNone(bindings[4924]["executed_lane"])
 
-    def test_fetch_ledger_bindings_fails_closed_on_error(self):
-        fake = unittest.mock.Mock(returncode=1, stdout="")
-        with patch.object(poll.subprocess, "run", return_value=fake):
+    def test_fetch_ledger_bindings_fails_closed_on_http_and_bad_payload(self):
+        offline = unittest.mock.Mock()
+        offline.open.side_effect = poll.urllib.error.URLError("offline")
+        with (
+            patch.dict(os.environ, {"FLEET_QUEUE_D1_TOKEN": "test-token"}),
+            patch.object(poll.urllib.request, "build_opener", return_value=offline),
+        ):
             self.assertIsNone(poll.fetch_ledger_bindings([4924]))
-        with patch.object(poll.subprocess, "run", side_effect=OSError("no helper")):
+        malformed = unittest.mock.Mock()
+        malformed.open.return_value = io.BytesIO(b"not json")
+        with (
+            patch.dict(os.environ, {"FLEET_QUEUE_D1_TOKEN": "test-token"}),
+            patch.object(poll.urllib.request, "build_opener", return_value=malformed),
+        ):
             self.assertIsNone(poll.fetch_ledger_bindings([4924]))
 
+    def test_fetch_ledger_bindings_fails_closed_without_token(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(
+                poll.subprocess, "run", side_effect=OSError("no fleet helper")
+            ),
+        ):
+            self.assertIsNone(poll.fetch_ledger_bindings([4924]))
+
+    def test_ledger_url_rejects_non_gateway_hosts(self):
+        with patch.dict(
+            os.environ,
+            {
+                "FLEET_QUEUE_D1_URL": "https://fleet-queue-dezren39.aws-us-east-1.turso.io"
+            },
+        ):
+            with self.assertRaises(ValueError):
+                poll._ledger_url()
+
     def test_fetch_ledger_bindings_no_ids_reads_nothing(self):
-        with patch.object(poll.subprocess, "run") as run:
+        with (
+            patch.object(poll.urllib.request, "build_opener") as build_opener,
+            patch.object(poll.subprocess, "run") as run,
+        ):
             self.assertEqual(poll.fetch_ledger_bindings([]), {})
+            build_opener.assert_not_called()
             run.assert_not_called()
 
 

@@ -86,6 +86,7 @@
 - [Keeping this book current](development/keeping-this-book-current.md)
 
 - [Running a node: serve, worlds and the hosted edition](operations/services.md)
+- [Keep a transit stop board offline](operations/offline-transit.md)
 - [Backup, restore and data directories](operations/backup-and-restore.md)
 - [Troubleshooting](operations/troubleshooting.md)
 - [Deploying this book](operations/deploying-this-book.md)
@@ -96,6 +97,7 @@
   - [Current ID issue map](research/current-issue-map.md)
   - [ID through 2031](research/five-year-roadmap.md)
   - [Ordered ID pickup list](research/ordered-pickup.md)
+  - [Verify proposal sources before pickup](research/proposal-review.md)
   - [Integrated implementation plan](research/implementation-plan.md)
   - [Crate boundaries and library clients](research/crates.md)
   - [Finding commands, frames, capability providers and hosted routes](research/surface-coverage.md)
@@ -139,6 +141,7 @@
   - [Scale, hosting shapes, and the long horizon](research/research-scale-hosting.md)
   - [Platforms: declarations, translatability, and pre-flight](research/research-platforms.md)
   - [Platforms: components, specializations, and capability composition](research/research-platform-composition.md)
+  - [One Roc core across native GUIs and simulation engines](research/native-platform-experiments.md)
   - [The research fan-out records: what the nine dated track records add](research/research-fanout-records.md)
   - [Routine-user reflection memo: 3 months, 1 year, 2 years, and 5 years](research/research-reflection-memo.md)
   - [Maintaining and publishing the ID book](research/landing.md)

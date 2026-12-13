@@ -1,0 +1,11 @@
+// Strip the known online resources before injecting the self-contained
+// edition. HTML formatters may wrap the closing tag across two lines.
+export function offlinePlayer(html) {
+  const shell = html
+    .replace(/<link rel="stylesheet"[^>]+>/g,"")
+    .replace(/<script type="module"[^>]+><\/script\s*>/,"")
+    .replace(/<aside data-public-room><\/aside\s*>/,"")
+    .replace(/<a\s+id="offline"[^>]*>[^<]*<\/a\s*>/,'<span id="offline" hidden></span>');
+  if (/\b(?:href|src)\s*=/i.test(shell)) throw new Error("External Midway resource");
+  return shell;
+}

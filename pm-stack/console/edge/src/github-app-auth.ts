@@ -3,10 +3,13 @@ import { timed, unread } from "../../src/timed.ts";
 const encoder = new TextEncoder();
 // A stand-in transport or another Worker client must never inherit a token
 // minted by a different transport. Weak keys also release retired clients.
-const clients = new WeakMap<typeof fetch, {
-  tokens: Map<string, { token: string; expiresAt: number }>;
-  pending: Map<string, Promise<string>>;
-}>();
+const clients = new WeakMap<
+  typeof fetch,
+  {
+    tokens: Map<string, { token: string; expiresAt: number }>;
+    pending: Map<string, Promise<string>>;
+  }
+>();
 
 function base64Url(bytes: Uint8Array): string {
   let binary = "";
@@ -86,7 +89,11 @@ export async function githubAppInstallationToken(
     const { token, expiry } = await timed(30_000, async (signal) => {
       const response = await fetchImpl(`https://api.github.com/app/installations/${installationId}/access_tokens`, {
         method: "POST",
-        headers: { authorization: `Bearer ${jwt}`, accept: "application/vnd.github+json", "user-agent": "pm-console-edge" },
+        headers: {
+          authorization: `Bearer ${jwt}`,
+          accept: "application/vnd.github+json",
+          "user-agent": "pm-console-edge",
+        },
         signal,
       });
       if (!response.ok) {

@@ -153,3 +153,54 @@ fn the_focused_panel_has_a_bold_border() {
     assert!(!corner(areas.chat).contains(Modifier::BOLD));
     assert!(!corner(areas.input).contains(Modifier::BOLD));
 }
+
+/// Oracle: after each focus switch the selected content gets the whole
+/// narrow terminal, and control hints are visible below the input.
+#[test]
+fn compact_terminals_show_the_focused_panel_and_navigation() {
+    let panels = Panels {
+        selector: vec!["room/across-the-harbor".into()],
+        document: vec!["full-width document".into()],
+        chat: vec!["full-width message".into()],
+    };
+    for (focus, visible) in [
+        (Focus::Selector, "room/across-the-harbor"),
+        (Focus::Document, "full-width document"),
+        (Focus::Chat, "full-width message"),
+    ] {
+        let prompt = Prompt {
+            focus,
+            ..Prompt::default()
+        };
+        let terminal = draw(36, 9, &panels, &prompt);
+        assert!(shows(terminal.backend().buffer(), visible));
+        assert!(shows(terminal.backend().buffer(), "Tab"));
+    }
+}
+
+/// Oracle: the visible draft is a complete grapheme suffix, followed
+/// by a spare cursor cell inside the prompt even on tiny viewports.
+#[test]
+fn long_unicode_drafts_scroll_without_splitting_characters() {
+    let prompt = Prompt {
+        text: format!("{}界e\u{301}!", "x".repeat(150)),
+        ..Prompt::default()
+    };
+    for width in 5..=72 {
+        let mut terminal = draw(width, 10, &Panels::default(), &prompt);
+        let cursor = terminal.get_cursor_position().unwrap();
+        assert_eq!(cursor.y, 8);
+        assert!((1..width - 1).contains(&cursor.x));
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer.cell(cursor).unwrap().symbol(), " ");
+        if width >= 9 {
+            assert!(shows(buffer, "界"));
+            assert!(shows(buffer, "e\u{301}!"));
+        }
+    }
+    for height in 1..=3 {
+        for width in 1..=4 {
+            draw(width, height, &Panels::default(), &prompt);
+        }
+    }
+}

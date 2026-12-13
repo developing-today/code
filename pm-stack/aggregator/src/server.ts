@@ -12,14 +12,12 @@
 // server-pages.ts, the Response constructors in server-respond.ts,
 // and the write / alert / decision route families in
 // server-write-routes.ts, server-alert-routes.ts and
-// server-decision-routes.ts. This file keeps the read routes, the
-// dispatch order, and the bootstrap.
-import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+// server-decision-routes.ts; the metadata webhook wiring lives in
+// server-metadata-webhook.ts (#23798). This file keeps the read
+// routes, the dispatch order, and the bootstrap.
+import { readFile, stat } from "node:fs/promises";
 import { quotaResearchResponse } from "./quota-research.ts";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Database } from "bun:sqlite";
 import { buildQuotaAnalytics, primeAttemptAggregates, type QuotaAnalytics } from "./analytics-store.ts";
 import { readRouteApiTarget } from "./route-rollup.ts";
 import { decodePathSegment } from "./path-segment.ts";
@@ -43,18 +41,7 @@ import { listOpenNeedsUser } from "./needs-drew.ts";
 import { dismissDecisionSets, listOpenDecisionSets, sweepDecisionSets } from "./decisions.ts";
 import { listStackHealthDown, readStackHealthStates } from "./stack-health.ts";
 import { buildHealth, pageRenderHealth, recordRender } from "./health.ts";
-import { resolveBwsSecret } from "./secrets.ts";
-import {
-  buildEpicSlugMap,
-  isConfirmedParentAbsent,
-  openMetadataStore,
-  parseNativeParentResponse,
-  type EpicSlugMap,
-  type IngestionItem,
-  type NativeParentLookup,
-} from "./metadata-ingestion.ts";
-import { fleetMetadataDbPath } from "./metadata-db.ts";
-import { createMetadataWebhookHandler } from "./webhook-listener.ts";
+import { metadataWebhookHandler } from "./server-metadata-webhook.ts";
 import { requireHome } from "./home.ts";
 import { createPromptWsSession, type PromptWsSession } from "./prompt-ws.ts";
 import { readHostHealthSnapshot } from "./host-health.ts";
@@ -116,6 +103,7 @@ import {
   renderRoadmap,
   renderSearch,
   renderServiceDetail,
+  layout,
   renderSessions,
   renderToday,
   renderTodayBody,
@@ -236,172 +224,6 @@ import {
   handleDecisionsIndex,
   handleDecisionTailRoutes,
 } from "./server-decision-routes.ts";
-
-function runMetadataFleet(args: string[], input?: string): Promise<string> {
-  const fleetBin = process.env.FLEET_BIN ?? "fleet";
-  return new Promise((resolve, reject) => {
-    const child = execFile(fleetBin, args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 }, (error, stdout) =>
-      error ? reject(new Error(`fleet ${args[0]} failed: ${(error as Error).message}`)) : resolve(stdout),
-    );
-    if (input !== undefined && child.stdin) {
-      child.stdin.write(input);
-      child.stdin.end();
-    }
-  });
-}
-
-async function withMetadataTempFile<T>(prefix: string, content: string, run: (path: string) => Promise<T>): Promise<T> {
-  const directory = await mkdtemp(join(tmpdir(), prefix));
-  const path = join(directory, "payload.json");
-  try {
-    await writeFile(path, content, { mode: 0o600 });
-    return await run(path);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-}
-
-const metadataDbPath = fleetMetadataDbPath();
-const metadataDb = openMetadataStore(metadataDbPath, (path) => new Database(path));
-const metadataWebhookHandler = createMetadataWebhookHandler({
-  secret: () => resolveBwsSecret("pm-aggregator.github-webhook-secret"),
-  db: metadataDb,
-  epicSlugs: async (item: IngestionItem): Promise<EpicSlugMap> => {
-    // #16011: server-side kind/epic filtering, so the catalog covers all
-    // matching epics instead of filtering after an unfiltered 1000-item
-    // scan window.
-    const output = await runMetadataFleet([
-      "gh",
-      "issue",
-      "list",
-      "--repo",
-      item.repo,
-      "--state",
-      "all",
-      "--label",
-      "kind/epic",
-      "--limit",
-      "1000",
-      "--json",
-      "number,labels",
-    ]);
-    const rows: unknown = JSON.parse(output);
-    if (!Array.isArray(rows)) throw new Error(`unexpected epic list shape for ${item.repo}`);
-    return buildEpicSlugMap(rows as { number?: unknown; labels?: ({ name?: unknown } | string)[] }[], item.repo);
-  },
-  resolveNativeParent: async (item: { repo: string; number: number }): Promise<NativeParentLookup> => {
-    // #16011: same authoritative contract as the sweeper — a confirmed
-    // 404 means no native parent (null); anything else is retryable
-    // (undefined) and the handler answers non-2xx without writes.
-    let stdout: string;
-    try {
-      stdout = await runMetadataFleet([
-        "gh",
-        "api",
-        `repos/${item.repo}/issues/${item.number}/parent`,
-        "--jq",
-        "{number: .number, repo_url: .repository_url}",
-      ]);
-    } catch (error) {
-      return isConfirmedParentAbsent(error) ? null : undefined;
-    }
-    return parseNativeParentResponse(stdout);
-  },
-  writeBack: async (item, body) => {
-    await withMetadataTempFile("pm-metadata-webhook-", body, async (path) => {
-      await runMetadataFleet([
-        "gh",
-        item.kind === "issue" ? "issue" : "pr",
-        "edit",
-        String(item.number),
-        "--repo",
-        item.repo,
-        "--body-file",
-        path,
-      ]);
-    });
-  },
-  readCurrent: async (item) => {
-    // Stale-snapshot protection (issue #16012): re-read the live item
-    // the snapshot check ran on, mapped like the sweeper's fetchOne so
-    // the recompute sees the same shape. Null (fetch failure or
-    // unparseable shape) skips the write-back; the stored row stands
-    // and the sweeper converges on its next pass. The native parent is
-    // carried over: the webhook path never resolves it (the sweeper's
-    // native-parent lookup covers that on its pass).
-    const command = item.kind === "issue" ? "issue" : "pr";
-    const fields =
-      item.kind === "issue"
-        ? "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt"
-        : "number,title,body,labels,milestone,state,author,createdAt,updatedAt,closedAt,mergedAt";
-    let raw: unknown;
-    try {
-      const output = await runMetadataFleet([
-        "gh",
-        command,
-        "view",
-        String(item.number),
-        "--repo",
-        item.repo,
-        "--json",
-        fields,
-      ]);
-      raw = JSON.parse(output) as unknown;
-    } catch {
-      return null;
-    }
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-    const viewed = raw as {
-      number?: unknown;
-      title?: unknown;
-      body?: unknown;
-      labels?: (string | { name?: unknown })[];
-      milestone?: { title?: unknown; dueOn?: unknown } | null;
-      state?: unknown;
-      author?: { login?: unknown } | null;
-      createdAt?: unknown;
-      updatedAt?: unknown;
-      closedAt?: unknown;
-      mergedAt?: unknown;
-    };
-    if (!Number.isSafeInteger(viewed.number) || (viewed.number as number) !== item.number) return null;
-    if (
-      typeof viewed.title !== "string" ||
-      typeof viewed.createdAt !== "string" ||
-      typeof viewed.updatedAt !== "string"
-    ) {
-      return null;
-    }
-    return {
-      repo: item.repo,
-      number: item.number,
-      kind: item.kind,
-      title: viewed.title,
-      body: typeof viewed.body === "string" ? viewed.body : null,
-      labels: (viewed.labels ?? [])
-        .map((label) => (typeof label === "string" ? label : String(label.name ?? "")))
-        .filter(Boolean),
-      milestoneTitle: typeof viewed.milestone?.title === "string" ? viewed.milestone.title : null,
-      milestoneDueOn: typeof viewed.milestone?.dueOn === "string" ? viewed.milestone.dueOn : null,
-      state: String(viewed.state ?? "OPEN").toUpperCase(),
-      author: typeof viewed.author?.login === "string" ? viewed.author.login : "unknown",
-      createdAt: viewed.createdAt,
-      updatedAt: viewed.updatedAt,
-      closedAt:
-        typeof viewed.closedAt === "string"
-          ? viewed.closedAt
-          : typeof viewed.mergedAt === "string"
-            ? viewed.mergedAt
-            : null,
-      nativeParent: item.nativeParent ?? null,
-    };
-  },
-  enqueueTriage: async (packet) => {
-    await withMetadataTempFile("pm-metadata-triage-", JSON.stringify(packet, null, 2), async (path) => {
-      await runMetadataFleet(["queue", "enqueue", path, "--queue", "repo-health-code-pilot"]);
-    });
-  },
-});
 
 async function handler(req: Request, remoteAddress?: string): Promise<Response> {
   const url = new URL(req.url);
@@ -1058,8 +880,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     const usage = await source.usage().catch(() => emptyUsageView());
     const svc = usage.services.find((s) => s.id === serviceMatch[1]);
     if (svc) return html(renderServiceDetail(svc, usage.history[svc.id] ?? [], prov(), provDetail()));
+    // #23518: render through the page layout (stylesheet/nav) like a
+    // known service page, not as a bare fragment (cf. #23455).
     return html(
-      `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no SaaS service with id <code>${esc(serviceMatch[1])}</code> — <a href="/quota">back to Usage &amp; billing</a></p>`,
+        prov(),
+        "/quota",
+      ),
       404,
     );
   }
@@ -1372,8 +1201,15 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
   if (programProjectMatch) {
     const config = projectConfigById(programProjectMatch[1]);
     if (!config) {
+      // #23455: render through the page layout (stylesheet/nav) like a
+      // known project page, not as a bare fragment.
       return html(
-        `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+        layout(
+          "Not found",
+          `<h1>Not found</h1><p class="muted">no project with id <code>${esc(programProjectMatch[1])}</code> in the registry (<code>src/project-config.ts</code>) — <a href="/program">back to the projects index</a></p>`,
+          prov(),
+          "/program",
+        ),
         404,
       );
     }
@@ -2090,13 +1926,20 @@ async function handler(req: Request, remoteAddress?: string): Promise<Response> 
     // #4969 (Codex on PR #5283): an unresolved /api/item/<id>.json id
     // gets the structured JSON 404, not the HTML page response.
     if (itemJsonMatch) return notFoundResponse(path);
+    // #23518: same layout treatment as the unknown-project 404
+    // (#23455); the JSON twin above stays structured.
     return html(
-      `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+      layout(
+        "Not found",
+        `<h1>Not found</h1><p class="muted">no board item or roadmap row with subject <code>${esc(id)}</code></p>`,
+        prov(),
+        "/board",
+      ),
       404,
     );
   }
 
-  return notFoundResponse(path);
+  return notFoundResponse(path, prov());
 }
 
 /**
@@ -2118,7 +1961,13 @@ async function fetchHandler(req: Request, remoteAddress?: string): Promise<Respo
     res = await dashboardResponseWithinDeadline(req, () => handler(req, remoteAddress));
   } catch (err) {
     console.error(`aggregator: handler failed for ${req.method} ${req.url}:`, err);
-    res = errorBoundaryResponse(new URL(req.url).pathname, err);
+    let boundaryProv: ReturnType<typeof source.provenance> | undefined;
+    try {
+      boundaryProv = source.provenance();
+    } catch {
+      boundaryProv = undefined;
+    }
+    res = errorBoundaryResponse(new URL(req.url).pathname, err, boundaryProv);
   }
   if (req.method === "GET") {
     const route = manifestRouteFor(new URL(req.url).pathname);

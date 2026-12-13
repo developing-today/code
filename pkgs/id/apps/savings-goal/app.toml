@@ -1,0 +1,21 @@
+[app]
+id = "savings-goal"
+name = "Savings Goal"
+version = "0.1.0"
+description = "Plan weekly deposits to reach a savings goal to the cent."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/savings-goal"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/savings-goal-web.wasm"
+purity = "pure"
+permissions = []

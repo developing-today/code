@@ -138,7 +138,28 @@ impl Session {
     /// caller builds the `join` with [`crate::frames::join`] using
     /// [`Session::last_sequence`] and [`Session::resume_token`].
     pub fn begin_reconnect(&mut self) {
-        self.resume_expect = Some(self.last_sequence + 1);
+        self.resume_expect = self.last_sequence.checked_add(1);
+        if self.resume_expect.is_none() {
+            self.invalidate();
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.diverged = true;
+        self.events.clear();
+        self.view = None;
+        self.resume_token = None;
+        self.records = None;
+        self.last_form_status = None;
+        self.participants.clear();
+    }
+
+    /// Bound interactive history without changing the standalone fold.
+    pub(crate) fn trim_history(&mut self) {
+        // Evict in batches to amortize moving the retained slice.
+        if self.events.len() > 512 {
+            self.events.drain(..128);
+        }
     }
 
     /// Fold one host frame.
@@ -155,6 +176,11 @@ impl Session {
         let kind = contract
             .check_server_frame(frame)
             .map_err(SessionError::OutOfContract)?;
+        // Never merge an unproven replay into the new history. A refusal
+        // must still reach the caller even while waiting for a snapshot.
+        if self.diverged && kind != "snapshot" && kind != "error" {
+            return Err(SessionError::Malformed("waiting for a fresh snapshot"));
+        }
         match kind {
             "snapshot" => {
                 let snapshot = &frame["snapshot"];
@@ -173,6 +199,9 @@ impl Session {
                     .unwrap_or_default();
                 self.events.clear();
                 self.view = None;
+                self.records = None;
+                self.last_form_status = None;
+                self.resume_token = None;
                 self.resume_expect = None;
                 self.diverged = false;
                 Ok(Update::Snapshot)
@@ -185,9 +214,7 @@ impl Session {
                 if let Some(expect) = self.resume_expect.take()
                     && sequence != expect
                 {
-                    self.diverged = true;
-                    self.events.clear();
-                    self.view = None;
+                    self.invalidate();
                     self.last_sequence = self.last_sequence.max(sequence);
                     return Ok(Update::Event);
                 }

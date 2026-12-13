@@ -36,7 +36,7 @@ describe("source gate boot behavior (#1195)", () => {
     const proc = spawn({
       cmd: ["bun", "run", "src/server.ts"],
       cwd: import.meta.dir + "/..",
-      env: serverEnv({ PM_AGG_PORT: String(port) }),
+      env: serverEnv({ PM_AGG_PORT: String(port), PM_AGG_FRESHNESS_PORT: String(port + 1000) }),
       stdout: "pipe",
       stderr: "inherit",
     });
@@ -51,7 +51,7 @@ describe("source gate boot behavior (#1195)", () => {
     const proc = spawn({
       cmd: ["bun", "run", "src/server.ts"],
       cwd: import.meta.dir + "/..",
-      env: serverEnv({ PM_AGG_PORT: String(port), PM_AGG_DEV: "1" }),
+      env: serverEnv({ PM_AGG_PORT: String(port), PM_AGG_FRESHNESS_PORT: String(port + 1000), PM_AGG_DEV: "1" }),
       stdout: "pipe",
       stderr: "inherit",
     });

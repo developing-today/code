@@ -113,29 +113,42 @@ class DocsWorkflowTests(unittest.TestCase):
                 )
                 assert isinstance(triggers, dict)
 
-                # Triggers: push (main), schedule (cron), workflow_dispatch.
-                # House CI policy (.github/ci-policy.md, owner rulings
-                # 2026-11-13 / 2026-11-16): no pull_request CI — CI runs
-                # on main (nightly schedule + push for deploy workflows)
-                # and manual dispatch only. Asserting the absence of
-                # PR-derived triggers keeps this suite aligned with
-                # that policy (#18193); pull_request /
-                # pull_request_target / merge_group MUST be absent.
+                # Docs workflows are main/manual only except id-docs' narrow,
+                # path-filtered roster freshness guard (#22627).
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
-                for forbidden in (
-                    "pull_request",
-                    "pull_request_target",
-                    "pull_request_review",
-                    "pull_request_review_comment",
-                    "merge_group",
-                ):
-                    self.assertNotIn(
-                        forbidden,
-                        triggers,
-                        msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
+                if filename == "id-docs.yml":
+                    self.assertEqual(
+                        triggers.get("pull_request", {}).get("paths"),
+                        [
+                            ".github/workflows/id-docs.yml",
+                            "pkgs/id/apps/**/app.toml",
+                            "pkgs/id/book/reference/app-roster.md",
+                            "pkgs/id/scripts/app_roster.py",
+                            "pkgs/id/scripts/test_app_roster.py",
+                        ],
                     )
+                    for forbidden in (
+                        "pull_request_target",
+                        "pull_request_review",
+                        "pull_request_review_comment",
+                        "merge_group",
+                    ):
+                        self.assertNotIn(forbidden, triggers)
+                else:
+                    for forbidden in (
+                        "pull_request",
+                        "pull_request_target",
+                        "pull_request_review",
+                        "pull_request_review_comment",
+                        "merge_group",
+                    ):
+                        self.assertNotIn(
+                            forbidden,
+                            triggers,
+                            msg=f"CI policy forbids '{forbidden}' trigger in {filename}",
+                        )
 
                 self.assertIn("schedule", triggers)
                 sched = triggers["schedule"]

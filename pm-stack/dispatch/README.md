@@ -588,20 +588,20 @@ touching any caller.
 
 ## Configuration (env)
 
-| Name                                              | Default                                     | Notes                                                                                 |
-| ------------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `DISPATCH_HOSTS`                                  | `127.0.0.1`                                 | install.sh renders loopback + the laptop tailnet IP                                   |
-| `DISPATCH_PORT`                                   | `4879`                                      |                                                                                       |
-| `DISPATCH_BUILD_VERSION`                          | `dev`                                       | set by install.sh to the deployed commit                                              |
-| `DISPATCH_API_TOKEN`                              | —                                           | from `~/secrets/dispatch.env`                                                         |
-| `DISPATCH_OIDC_AUDIENCE`                          | `pm-dispatch`                               |                                                                                       |
-| `DISPATCH_REPO_ALLOWLIST`                         | the six fleet repos                         |                                                                                       |
-| `QUEUE_BROKER_URL`                                | `http://100.99.113.103:4801`                | rendered by install.sh (the laptop queue broker, #9028)                               |
-| `QUEUE_BROKER_TOKEN_FILE`                         | `~/.config/queue-broker/token`              | the broker token stays in its own file; dispatch holds no database credential (#9028) |
-| `QUEUE_BROKER_TOKEN`                              | —                                           | inline token override; wins over the token file                                       |
-| `OPENCODE_URL`                                    | `http://127.0.0.1:13420`                    | laptop standing server                                                                |
-| `OPENCODE_AUTH_FILE`                              | `~/.local/state/opencode/service-prod.json` | password read at runtime, never logged                                                |
-| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY_BASE64` | —                                           | rendered by install.sh from `~/secrets/pm-stack.sops.yaml`                            |
+| Name                                              | Default                                     | Notes                                                                                                                 |
+| ------------------------------------------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `DISPATCH_HOSTS`                                  | `127.0.0.1`                                 | install.sh renders loopback + the laptop tailnet IP                                                                   |
+| `DISPATCH_PORT`                                   | `4879`                                      |                                                                                                                       |
+| `DISPATCH_BUILD_VERSION`                          | `dev`                                       | fallback: set by install.sh to the deployed commit; managed: pinned by the Nix package wrapper to `nix-<source-hash>` |
+| `DISPATCH_API_TOKEN`                              | —                                           | from `~/secrets/dispatch.env`                                                                                         |
+| `DISPATCH_OIDC_AUDIENCE`                          | `pm-dispatch`                               |                                                                                                                       |
+| `DISPATCH_REPO_ALLOWLIST`                         | the six fleet repos                         |                                                                                                                       |
+| `QUEUE_BROKER_URL`                                | `http://100.99.113.103:4801`                | rendered by install.sh (the laptop queue broker, #9028)                                                               |
+| `QUEUE_BROKER_TOKEN_FILE`                         | `~/.config/queue-broker/token`              | the broker token stays in its own file; dispatch holds no database credential (#9028)                                 |
+| `QUEUE_BROKER_TOKEN`                              | —                                           | inline token override; wins over the token file                                                                       |
+| `OPENCODE_URL`                                    | `http://127.0.0.1:13420`                    | laptop standing server                                                                                                |
+| `OPENCODE_AUTH_FILE`                              | `~/.local/state/opencode/service-prod.json` | password read at runtime, never logged                                                                                |
+| `GITHUB_APP_ID` / `GITHUB_APP_PRIVATE_KEY_BASE64` | —                                           | rendered by install.sh from `~/secrets/pm-stack.sops.yaml`                                                            |
 
 GitHub issue creation uses the pm-stack GitHub App (installed on
 developing-today/code and dezren39/darwin-nix — **not** on
@@ -640,7 +640,23 @@ URL, ensures `~/secrets/dispatch.env` exists (generating
 `pm-stack/systemd/pm-dispatch.service` as a user unit, restarts only on
 change, and fails loudly unless `/health` reports the deployed build
 version. On `amd` that unit-install step is superseded by the
-NixOS module; the env rendering is not.
+NixOS module; the env rendering is not. Concretely (#23342): when
+`~/.config/systemd/user/pm-dispatch.service` is a symlink (the
+Home Manager link into the Nix store), install.sh treats the unit
+as Nix-managed — it never copies the hand-written unit through the
+symlink and never runs `systemctl --user enable`. The managed unit
+runs the Nix package (`pkgs/pm-dispatch`), whose wrapper pins
+`DISPATCH_BUILD_VERSION` to `nix-<source-hash>`, so install.sh does
+not copy the source tree or claim a checkout change as deployed:
+it renders `.env` (without a build-version line) and restarts only
+when runtime env inputs (tailnet address, SOPS file, operator
+secrets) change, and a source-only change prints that a
+NixOS/Home Manager activation is required to update the running
+app. The health gate accepts the package version `/health`
+reports as authoritative and never compares it to the checkout
+commit. On a fallback host (regular or absent unit
+file) it installs and enables the hand-written unit as before.
+Both modes are covered by `test/install-managed-unit.sh`.
 
 ## Public reachability
 

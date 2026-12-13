@@ -23,7 +23,7 @@ In a **Token Bucket** rate limiter (source S1), a budget is fully described by `
 
 ### Deployed prior art
 
-- **ATProto Labels Specification (source S2)** decouples *content hosting* from *moderation judgment*: independent **labeler services** publish signed, content-addressed `label` records (`src`, `uri`, `cid`, `val`, `neg`, `cts`) that clients subscribe to and evaluate locally according to each user's chosen filter policy (`hide`, `warn`, `ignore`).
+- **ATProto Labels Specification (source S2)** decouples _content hosting_ from _moderation judgment_: independent **labeler services** publish signed, content-addressed `label` records (`src`, `uri`, `cid`, `val`, `neg`, `cts`) that clients subscribe to and evaluate locally according to each user's chosen filter policy (`hide`, `warn`, `ignore`).
 - **Bluesky Ozone (source S3)** is the deployed open-source moderation workbench implementing this stack — supporting multi-moderator queues, appeals, and auditable label-negation (`neg: true`) trails.
 
 ### Learnings and failure modes for ID
@@ -38,7 +38,7 @@ In a **Token Bucket** rate limiter (source S1), a budget is fully described by `
 Because generating Ed25519 keypairs is free, any open-join world faces **Sybil attacks** (source S4): an attacker spins up thousands of fresh identities to bypass per-identity quotas.
 
 - **Hashcash / client puzzles (source S5)** impose a per-action CPU cost on unvouched newcomers, raising the cost of naive script spam without requiring identity verification. However, pure PoW hurts low-power mobile/embedded ID shells (ESP32 / phones) far more than GPU-equipped botnets.
-- **Practical hybrid for ID:** Combine (1) **zero-friction read-only guest access**; (2) **progressive trust via social vouching / capability delegation** (a world member stakes a slice of their own quota to vouch for a newcomer, creating natural accountability); and (3) **optional adaptive Hashcash / proof-of-work** strictly as a backstop on *unvouched* anonymous write endpoints during active spam surges.
+- **Practical hybrid for ID:** Combine (1) **zero-friction read-only guest access**; (2) **progressive trust via social vouching / capability delegation** (a world member stakes a slice of their own quota to vouch for a newcomer, creating natural accountability); and (3) **optional adaptive Hashcash / proof-of-work** strictly as a backstop on _unvouched_ anonymous write endpoints during active spam surges.
 
 ## 5. Annotations on the frozen Track I record
 

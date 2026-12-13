@@ -32,43 +32,64 @@ const routes: RouteCase[] = [
   { name: "MCP resource discovery", path: "/.well-known/oauth-protected-resource/mcp", status: 200 },
   { name: "server discovery", path: "/.well-known/oauth-authorization-server", status: 200 },
   {
-    name: "registration", path: "/register", method: "POST",
+    name: "registration",
+    path: "/register",
+    method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ redirect_uris: ["https://client.example/callback"] }),
-    status: 201, puts: 1,
+    status: 201,
+    puts: 1,
   },
   { name: "registration GET", path: "/register", status: 405 },
   {
-    name: "authorize GET", path: "/authorize?client_id=client&response_type=code&state=keep",
+    name: "authorize GET",
+    path: "/authorize?client_id=client&response_type=code&state=keep",
     status: 403,
   },
   {
-    name: "authorize POST", path: "/authorize", method: "POST",
+    name: "authorize POST",
+    path: "/authorize",
+    method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: "nonce=pending&decision=approve", status: 403,
+    body: "nonce=pending&decision=approve",
+    status: 403,
   },
   { name: "authorize PUT", path: "/authorize", method: "PUT", status: 405 },
   {
-    name: "token", path: "/token", method: "POST",
+    name: "token",
+    path: "/token",
+    method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: "grant_type=authorization_code&code=unknown&client_id=client&redirect_uri=https%3A%2F%2Fclient.example%2Fcallback&code_verifier=verifier",
-    status: 400, gets: 1,
+    status: 400,
+    gets: 1,
   },
   { name: "token GET", path: "/token", status: 405 },
   { name: "MCP anonymous", path: "/mcp", status: 401 },
   {
-    name: "MCP invalid bearer", path: "/mcp",
-    headers: { authorization: "Bearer invalid" }, status: 401, gets: 1,
+    name: "MCP invalid bearer",
+    path: "/mcp",
+    headers: { authorization: "Bearer invalid" },
+    status: 401,
+    gets: 1,
   },
   {
-    name: "MCP machine bearer", path: "/mcp?session=keep", method: "POST",
+    name: "MCP machine bearer",
+    path: "/mcp?session=keep",
+    method: "POST",
     headers: { authorization: `Bearer ${MACHINE_TOKEN}`, "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
-    status: 200, gets: 1, fetches: 1,
+    status: 200,
+    gets: 1,
+    fetches: 1,
   },
   {
-    name: "MCP OAuth bearer", path: "/mcp",
-    headers: { authorization: `Bearer ${OAUTH_TOKEN}` }, status: 200, gets: 1, fetches: 1,
+    name: "MCP OAuth bearer",
+    path: "/mcp",
+    headers: { authorization: `Bearer ${OAUTH_TOKEN}` },
+    status: 200,
+    gets: 1,
+    fetches: 1,
   },
   { name: "OPTIONS MCP", path: "/mcp", method: "OPTIONS", status: 401 },
   { name: "OPTIONS health", path: "/healthz", method: "OPTIONS", status: 200 },
@@ -103,21 +124,32 @@ const headerCases: { name: string; headers: Record<string, string> }[] = [
 
 async function fixture() {
   const kv = new MemoryKV();
-  await kv.put(`at:${await sha256Hex(OAUTH_TOKEN)}`, JSON.stringify({
-    client_id: "client", scope: "mcp", exp: Math.floor(Date.now() / 1000) + 3600,
-  }));
+  await kv.put(
+    `at:${await sha256Hex(OAUTH_TOKEN)}`,
+    JSON.stringify({
+      client_id: "client",
+      scope: "mcp",
+      exp: Math.floor(Date.now() / 1000) + 3600,
+    }),
+  );
   const get = vi.spyOn(kv, "get");
   const put = vi.spyOn(kv, "put");
   const del = vi.spyOn(kv, "delete");
-  const upstream = vi.fn(async (_input: unknown, _init?: RequestInit) => new Response("bridge response", {
-    headers: { "mcp-session-id": "origin-test-session" },
-  }));
+  const upstream = vi.fn(
+    async (_input: unknown, _init?: RequestInit) =>
+      new Response("bridge response", {
+        headers: { "mcp-session-id": "origin-test-session" },
+      }),
+  );
   vi.stubGlobal("fetch", upstream);
   const env: Env = {
     BRIDGE_BASE: "https://commander-link.security.cab",
-    ACCESS_CLIENT_ID: "bridge-id", ACCESS_CLIENT_SECRET: "bridge-secret",
-    MACHINE_BEARER: MACHINE_TOKEN, ACCESS_AUD: "authorize-app-aud",
-    ACCESS_TEAM_DOMAIN: "team.example.com", VERSION: "origin-test-version",
+    ACCESS_CLIENT_ID: "bridge-id",
+    ACCESS_CLIENT_SECRET: "bridge-secret",
+    MACHINE_BEARER: MACHINE_TOKEN,
+    ACCESS_AUD: "authorize-app-aud",
+    ACCESS_TEAM_DOMAIN: "team.example.com",
+    VERSION: "origin-test-version",
     OAUTH_KV: kv as unknown as KVNamespace,
   };
   return { env, get, put, del, upstream };
@@ -125,7 +157,8 @@ async function fixture() {
 
 function requestFor(origin: string, route: RouteCase, extraHeaders: Record<string, string>): Request {
   return new Request(`${origin}${route.path}`, {
-    method: route.method ?? "GET", body: route.body,
+    method: route.method ?? "GET",
+    body: route.body,
     headers: { ...route.headers, ...extraHeaders },
   });
 }
@@ -156,10 +189,13 @@ const canonicalOrigins: Array<{ name: string; origin: string; headers: Record<st
   { name: "canonical", origin: CANONICAL, headers: {} },
   { name: "normalized default HTTPS port", origin: `${CANONICAL}:443`, headers: {} },
   {
-    name: "canonical URL with misleading headers", origin: CANONICAL,
+    name: "canonical URL with misleading headers",
+    origin: CANONICAL,
     headers: {
-      host: "other.example", forwarded: "host=other.example;proto=http",
-      "x-forwarded-host": "other.example", "x-forwarded-proto": "http",
+      host: "other.example",
+      forwarded: "host=other.example;proto=http",
+      "x-forwarded-host": "other.example",
+      "x-forwarded-proto": "http",
     },
   },
 ];

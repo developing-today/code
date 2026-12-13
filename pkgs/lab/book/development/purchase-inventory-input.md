@@ -12,17 +12,17 @@ its source references.
 Each non-empty UTF-8 line is one normalized order line, represented by a JSON
 object with exactly these fields (only `variant` is optional):
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `order_id` | non-empty string | Source order reference, as normalized by the operator |
-| `line_id` | non-empty string | Stable line identity within that order |
-| `order_date` | `YYYY-MM-DD` string | Order date |
-| `item` | non-empty string | Product title/name from the source |
-| `variant` | string, optional | Listed option/specification; defaults to empty |
-| `quantity` | positive integer | Number ordered on this line |
-| `unit_price` | non-negative decimal string | Unit price, kept as text to avoid float rounding |
-| `currency` | three uppercase letters | Currency code |
-| `lab_use` | one of `cluster`, `microcontrollers`, `networking`, `spares`, `unknown` | Explicit best-effort classification; use `unknown` when unclear |
+| Field        | Type                                                                    | Meaning                                                         |
+| ------------ | ----------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `order_id`   | non-empty string                                                        | Source order reference, as normalized by the operator           |
+| `line_id`    | non-empty string                                                        | Stable line identity within that order                          |
+| `order_date` | `YYYY-MM-DD` string                                                     | Order date                                                      |
+| `item`       | non-empty string                                                        | Product title/name from the source                              |
+| `variant`    | string, optional                                                        | Listed option/specification; defaults to empty                  |
+| `quantity`   | positive integer                                                        | Number ordered on this line                                     |
+| `unit_price` | non-negative decimal string                                             | Unit price, kept as text to avoid float rounding                |
+| `currency`   | three uppercase letters                                                 | Currency code                                                   |
+| `lab_use`    | one of `cluster`, `microcontrollers`, `networking`, `spares`, `unknown` | Explicit best-effort classification; use `unknown` when unclear |
 
 The normalized input is intentionally a human-reviewed interchange shape. It
 does not claim that a price is an amount paid after discounts, shipping, tax,

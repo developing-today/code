@@ -31,6 +31,19 @@ A host runs code it did not write, so the design gives modules a provenance chai
 - `2026-10-16T09-30-00Z_feature_world_module_provenance` (2026-10-16, 09:30) designs world module build provenance — the provenance recorded at build time. The two records share a timestamp prefix and a name; the survey counts them as distinct records, observed provenance and build provenance.
 - `2026-11-02T00-31-45Z_design_module_trust` (2026-11-02) designs module trust as an admin trust list plus an install-time signature check. The survey homes this record in the identity chapter; it is cross-linked here because install-time trust is a runtime gate. See [Design: identity, directory, groups and delegation](identity-directory-groups.md).
 
+The implementation separates three facts a launcher or operator may need:
+
+| Fact | What it means |
+| --- | --- |
+| Install policy | Source-only mode is opt-in for world serving. It refuses raw module installation, including streaming uploads. |
+| Observed install | The active-module query reports installation provenance. A successful install under a configured trust list reflects that host's policy, not approval by every host or a license statement. |
+| Source build | A successful source compile can record compiler identity and digest, platform and source digests, target and arguments. Do not infer missing build information from the installed bytes or publisher. |
+
+The existing session tests cover source-only refusal, trust-list decisions and
+active provenance readback. They establish host behavior with fixtures, not that
+any public listing, hosted environment or third-party artifact was verified. A
+separate compiler fixture is required to prove a source build end to end.
+
 Licensing constrains hosting: `2026-11-05T15-08-16Z_research_id5986_agpl_gpl_hosting` (2026-11-05) researches AGPL/GPL hosting — inspectable worlds, uploads, and self-hosting (#5986, under #5955). The design position the research supports is that world source stays inspectable when a world is hosted for others.
 
 ## The guest runtime: Roc support libraries and the authoring loop
@@ -50,7 +63,7 @@ Worlds are long-lived, so the design gives them time:
 - `2026-10-17T10-00-00Z_feature_scheduled_events` (2026-10-17) designs scheduled events in the minimal form: a world can ask for one fire at a set time.
 - `2026-11-03T01-31-11Z_design_recurring_cross_world_schedules` (2026-11-03) extends the design to recurring schedules and cross-world schedules.
 
-`2026-11-02T00-53-51Z_feature_world_host_view` (2026-11-02) designs an authenticated, read-only world host view: the operator of a host can inspect a world without joining it as a participant and without write authority.
+`2026-11-02T00-53-51Z_feature_world_host_view` (2026-11-02) records the authenticated, read-only world host view shipped in [#4104](https://github.com/developing-today/code/pull/4104). `GET /api/world/host-view` returns the host snapshot and bounded records pages without joining as a guest or registering guest presence. It accepts the existing world admin secret in `x-world-admin-token` or an `Authorization: Bearer` header, never in the URL. The browser host view does not send guest input or grant new write authority.
 
 ## The shell contract's evolution
 
@@ -66,6 +79,23 @@ The conformance side is `shell-suite.v1.json`, which names six shells — termin
 
 The design chapters for the shells themselves, and for the agents that join worlds through the MCP bridge, are [Design: shells and client surfaces](shells-surfaces.md) and [Design: agents in worlds and the MCP bridge](agents-mcp.md).
 
+### Deprecation notices are not removal
+
+This is an acceptance design for [#22041](https://github.com/developing-today/code/issues/22041), not a shipped lifecycle or a live sunset. The [research gap](../research/research-gaps.md#7-deprecation) identifies the existing capability deprecation flag; it is not a dated notice. Start with a public, versioned developer endpoint, not a world or tenant's private data.
+
+- Record the exact versioned subject, publisher, announcement revision, effective UTC deprecation time, optional live-service sunset, and optional replacement/documentation references. Pin the notice to the subject and compare times as instants, not strings. A missing sunset means no announced shutdown; a sunset earlier than deprecation is invalid.
+- Project the same approved notice to discovery and an authoring diagnostic. Neither projection grants authority or changes the response's status or body. Unknown notice state is not a removal or denial. A replacement is a choice the caller makes, not an automatic redirect.
+- For the exact HTTP resource, render [RFC 9745 §2.1](https://www.rfc-editor.org/rfc/rfc9745.html#section-2.1) `Deprecation` as a Structured Field date and [RFC 8594 §3](https://www.rfc-editor.org/rfc/rfc8594.html#section-3) `Sunset` as an HTTP-date, only when present. A documentation link can explain migration. Do not stamp a warning on unrelated neighboring resources, infer dates from the boolean flag, or send a Sunset for the archive.
+
+Use this hypothetical pair in an integration fixture, not as a real announcement:
+
+```http
+Deprecation: @1798761600
+Sunset: Mon, 01 Mar 2027 00:00:00 GMT
+```
+
+Compare a deprecated version with and without the optional sunset, a wrong-order schedule, and an unaffected sibling version. Assert exact header bytes, no change to the underlying resource behavior, and the same subject and revision in the diagnostic. Deprecating a live interface does not prove a frozen compatibility shim exists; verify that separately with a pinned offline replay fixture. Retirement for a security flaw still needs an explicit decision; a clock, a zero-usage sample or a notice is not sufficient.
+
 ## What exists today
 
 Grounded in the code and contract surveys, not the design records:
@@ -73,4 +103,5 @@ Grounded in the code and contract surveys, not the design records:
 - Worlds run today. The default build of the `id` binary includes the world runtime (`default = [sandbox, world]` in the CLI survey's build table), with world join, administration, journal, dev, measure, replay and verify commands in the shipped CLI surface.
 - The shell contract exists as a machine-readable file at revision 15, with the four-shell conformance suite and two golden transcripts in `pkgs/id/contract/`. That is a shipped contract artifact, not only a design record.
 - The hosted runtime proof is a proof of concept, not a production path: `pkgs/id/worker-poc` runs one example world unmodified in a Cloudflare Worker isolate and proves journal equality against the native wasmtime host (acceptance boxes checked 2026-11-01, per the web survey). Nothing in `worker-poc` is a production path.
-- Still design only, with no shipped counterpart verified in the surveys: recurring cross-world schedules as a general facility, and the authenticated read-only host view as a distinct surface. Their shipped status is unverified in the survey material beyond the records cited above.
+- The authenticated read-only world host view is a distinct shipped HTTP surface, separate from guest join.
+- Still design only in the survey: recurring cross-world schedules as a general facility.

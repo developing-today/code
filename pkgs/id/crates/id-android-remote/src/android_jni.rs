@@ -16,6 +16,7 @@ use serde::Serialize;
 use tokio::sync::watch;
 use zeroize::{Zeroize, Zeroizing};
 
+use id_core::id_uri::IdUri;
 use id_worlds::world_session::{AndroidGestures, TouchInput};
 
 use crate::{
@@ -315,6 +316,29 @@ pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeSnapshot<'
                 .to_owned()
         });
         env.new_string(json)
+            .map(|value| value.into_raw())
+            .unwrap_or(std::ptr::null_mut())
+    }))
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Validate an untrusted NDEF URI using the canonical ID URI parser. The
+/// returned value is canonical URI text on success, null for malformed input.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_developingtoday_id_NativeBridge_nativeValidateIdUri(
+    mut env: JNIEnv<'_>,
+    _this: JObject<'_>,
+    candidate: JString<'_>,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        let Ok(candidate) = env.get_string(&candidate) else {
+            return std::ptr::null_mut();
+        };
+        let candidate: String = candidate.into();
+        let Ok(parsed) = IdUri::parse(&candidate) else {
+            return std::ptr::null_mut();
+        };
+        env.new_string(parsed.to_string())
             .map(|value| value.into_raw())
             .unwrap_or(std::ptr::null_mut())
     }))

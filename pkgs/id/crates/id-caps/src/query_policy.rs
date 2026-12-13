@@ -72,6 +72,18 @@ impl GraphReadPolicy for ClassifiedGraphPolicy<'_> {
             QueryOrigin::Local => 0,
             QueryOrigin::Remote => 1,
         }]);
+        // Classifications are an authority input to `may_read`, so a
+        // reclassification must advance the generation even when the
+        // readable set (and thus the cursor scope hash) is unchanged.
+        // Sorted by graph id so map insertion order cannot matter.
+        let mut entries: Vec<(&LogicalGraphId, &QuerySensitivity)> =
+            self.classifications.iter().collect();
+        entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        hash.update((entries.len() as u64).to_be_bytes());
+        for (graph, sensitivity) in entries {
+            hash.update(graph.as_bytes());
+            hash.update([*sensitivity as u8]);
+        }
         let digest = hash.finalize();
         let mut generation = [0_u8; 8];
         generation.copy_from_slice(&digest[..8]);

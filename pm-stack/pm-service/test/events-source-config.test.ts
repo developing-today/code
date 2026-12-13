@@ -32,7 +32,9 @@ test("environment seam requires an absolute HTTP(S) source and keeps the token o
   for (const value of ["/api/events.json", "ftp://aggregator.test/events"]) {
     expect(() => authoritativeEventsSourceFromEnvironment({ PM_AGGREGATOR_EVENTS_URL: value })).toThrow();
   }
-  expect(authoritativeEventsSourceFromEnvironment({ PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json" })).toEqual({
+  expect(
+    authoritativeEventsSourceFromEnvironment({ PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json" }),
+  ).toEqual({
     url: "https://aggregator.test/api/events.json",
     name: "aggregator-events",
   });
@@ -60,7 +62,11 @@ test("bearer token rides only the request header and never reaches the snapshot"
     const result = await captureAuthoritativeEventsPage({
       db: atomicDbFor(sql),
       fetchFn,
-      source: { url: "https://aggregator.test/api/events.json", name: "aggregator-events", token: "secret-source-token" },
+      source: {
+        url: "https://aggregator.test/api/events.json",
+        name: "aggregator-events",
+        token: "secret-source-token",
+      },
       now: () => "2026-12-11T00:31:00Z",
     });
     expect(seen).not.toBeNull();
@@ -92,7 +98,9 @@ test("missing token sends no authorization header", async () => {
     await captureAuthoritativeEventsPage({
       db: atomicDbFor(sql),
       fetchFn,
-      source: authoritativeEventsSourceFromEnvironment({ PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json" })!,
+      source: authoritativeEventsSourceFromEnvironment({
+        PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json",
+      })!,
       now: () => "2026-12-11T00:31:00Z",
     });
     expect(headers!.get("authorization")).toBeNull();
@@ -134,15 +142,17 @@ test("configured capture caller skips absent source and only captures when confi
       recordedAt: "2026-12-11T00:31:00.000Z",
     });
     expect(requested).toEqual(["https://aggregator.test/api/events.json"]);
-    expect(sql.all<{ source: string; events_json: string }>("SELECT source, events_json FROM pm_events_snapshots")).toEqual([
-      { source: "aggregator-events", events_json: JSON.stringify(page) },
-    ]);
+    expect(
+      sql.all<{ source: string; events_json: string }>("SELECT source, events_json FROM pm_events_snapshots"),
+    ).toEqual([{ source: "aggregator-events", events_json: JSON.stringify(page) }]);
 
     failCapture = true;
-    await expect(captureConfiguredAuthoritativeEventsPage({
-      ...input,
-      env: { PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json" },
-    })).rejects.toThrow("HTTP 502");
+    await expect(
+      captureConfiguredAuthoritativeEventsPage({
+        ...input,
+        env: { PM_AGGREGATOR_EVENTS_URL: "https://aggregator.test/api/events.json" },
+      }),
+    ).rejects.toThrow("HTTP 502");
     expect(requested).toHaveLength(2);
     expect(sql.all("SELECT snapshot_id FROM pm_events_snapshots")).toHaveLength(1);
   } finally {

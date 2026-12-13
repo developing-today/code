@@ -281,18 +281,36 @@ describe("dashboard pages", () => {
 
   test("events page renders latest captured source evidence with escaped metadata and payload", async () => {
     const db = await seededDb();
-    const page = { events: [{ title: "<script>unsafe()</script>" }], health: { ok: false },
-      activity: { gaps: ["missing-source"] }, pagination: { cursor: "next-page" } };
-    for (const [id, source, receipt] of [["old", "old-source", T1], ["latest<script>", "source<script>", T2]]) {
-      db.run(`INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
-        VALUES (?, ?, ?, ?, ?)`, [id!, T1, source!, JSON.stringify(page), receipt!]);
+    const page = {
+      events: [{ title: "<script>unsafe()</script>" }],
+      health: { ok: false },
+      activity: { gaps: ["missing-source"] },
+      pagination: { cursor: "next-page" },
+    };
+    for (const [id, source, receipt] of [
+      ["old", "old-source", T1],
+      ["latest<script>", "source<script>", T2],
+    ]) {
+      db.run(
+        `INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
+        VALUES (?, ?, ?, ?, ?)`,
+        [id!, T1, source!, JSON.stringify(page), receipt!],
+      );
     }
     const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
     const res = await handler(new Request("https://pm.test/events"));
     const html = await res!.text();
     expect(res?.status).toBe(200);
-    for (const text of ["source&lt;script&gt;", "latest&lt;script&gt;", T1,
-      "&lt;script&gt;unsafe()&lt;/script&gt;", "health", "missing-source", "next-page", "not hosted guarantees"])
+    for (const text of [
+      "source&lt;script&gt;",
+      "latest&lt;script&gt;",
+      T1,
+      "&lt;script&gt;unsafe()&lt;/script&gt;",
+      "health",
+      "missing-source",
+      "next-page",
+      "not hosted guarantees",
+    ])
       expect(html).toContain(text);
     expect(html).not.toContain("old-source");
     expect(html).not.toContain("<script>");
@@ -301,8 +319,11 @@ describe("dashboard pages", () => {
 
   test("malformed events snapshots fail instead of appearing as empty history", async () => {
     const db = await seededDb();
-    db.run(`INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
-      VALUES (?, ?, ?, ?, ?)`, ["bad", T1, "fixture", '{}', T2]);
+    db.run(
+      `INSERT INTO pm_events_snapshots (snapshot_id, generated_at, source, events_json, recorded_at)
+      VALUES (?, ?, ?, ?, ?)`,
+      ["bad", T1, "fixture", "{}", T2],
+    );
     const handler = createDashboardHandler({ db: asyncFromSync(db), now: () => T2 });
     await expect(handler(new Request("https://pm.test/events"))).rejects.toThrow("events array");
   });

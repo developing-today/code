@@ -7,8 +7,9 @@
 //! `world/mod.rs` stays within the production-line limit; they are
 //! re-exported from [`crate::world`], so every public path is unchanged.
 
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -1735,13 +1736,18 @@ pub trait WorldJournal: Send + 'static {
         bail!("this journal cannot provide a replication snapshot")
     }
 
-    /// Capture a lightweight, readable source for the initial replication
-    /// feed. Durable file journals should pin the file and its current length
-    /// here, then defer reading the bytes until the network layer requests it.
-    /// Journals that cannot provide a deferred source should leave this
-    /// unsupported rather than materializing the full image in the actor.
+    /// Capture a lightweight, readable source for a replication snapshot
+    /// image — the initial replication feed, and the image a header-version
+    /// or compaction reset republishes. Durable file journals should pin the
+    /// file and its current length here, then defer reading the bytes until
+    /// the network layer requests it. The default serves the owned bytes of
+    /// [`replication_snapshot`](Self::replication_snapshot) back as a source,
+    /// which is correct for journals whose image already lives in memory;
+    /// journals that can provide neither should leave both unsupported
+    /// rather than materializing a durable journal in the actor.
     fn replication_snapshot_source(&mut self) -> Result<JournalSnapshotSource> {
-        bail!("this journal cannot provide a deferred replication snapshot source")
+        let snapshot = self.replication_snapshot()?;
+        Ok(JournalSnapshotSource::from_bytes(snapshot))
     }
 
     /// Current journal header version, when the implementation can report it.
@@ -1786,12 +1792,27 @@ pub struct JournalSnapshot {
 /// A captured snapshot reader. File-backed journals keep only a pinned file
 /// handle and the captured byte length in the actor; the network layer reads
 /// the bytes after the actor has resumed handling commands.
+///
+/// A source is re-openable: every [`read`](Self::read) or scan starts a fresh
+/// reader over the same captured image, so one captured source can be cloned
+/// (for example into a broadcast reset update) and materialized independently
+/// by every consumer, each off the actor's serial command path.
 pub struct JournalSnapshotSource {
     /// Version in the journal's `Created` header.
     pub header_version: u32,
     /// Number of bytes belonging to this captured image.
     pub byte_len: u64,
-    reader: Box<dyn Read + Send>,
+    opener: Arc<dyn Fn() -> std::io::Result<Box<dyn Read + Send>> + Send + Sync>,
+}
+
+impl Clone for JournalSnapshotSource {
+    fn clone(&self) -> Self {
+        Self {
+            header_version: self.header_version,
+            byte_len: self.byte_len,
+            opener: Arc::clone(&self.opener),
+        }
+    }
 }
 
 impl std::fmt::Debug for JournalSnapshotSource {
@@ -1805,15 +1826,41 @@ impl std::fmt::Debug for JournalSnapshotSource {
 }
 
 impl JournalSnapshotSource {
-    pub(crate) fn from_reader<R>(header_version: u32, byte_len: u64, reader: R) -> Self
+    /// Build a source from a reader factory. The factory is called once per
+    /// materialization and must return a reader positioned at the start of
+    /// the same captured image every time — for a file journal, a fresh
+    /// position-independent reader over the pinned file; the captured length
+    /// bounds what any one materialization reads.
+    pub(crate) fn from_opener<F>(header_version: u32, byte_len: u64, opener: F) -> Self
     where
-        R: Read + Send + 'static,
+        F: Fn() -> std::io::Result<Box<dyn Read + Send>> + Send + Sync + 'static,
     {
         Self {
             header_version,
             byte_len,
-            reader: Box::new(reader),
+            opener: Arc::new(opener),
         }
+    }
+
+    /// Build a source that serves an already-owned snapshot image. This is
+    /// the fallback for journals whose image lives in memory (see the
+    /// [`WorldJournal::replication_snapshot_source`] default); durable file
+    /// journals override it with a pinned deferred source instead.
+    pub(crate) fn from_bytes(snapshot: JournalSnapshot) -> Self {
+        let bytes = Arc::new(snapshot.bytes);
+        let byte_len = bytes.len() as u64;
+        Self::from_opener(snapshot.header_version, byte_len, move || {
+            Ok(Box::new(Cursor::new((*bytes).clone())) as Box<dyn Read + Send>)
+        })
+    }
+
+    /// Open a fresh reader over the captured image, positioned at its start.
+    ///
+    /// # Errors
+    ///
+    /// If the underlying pinned image can no longer be opened for reading.
+    fn open(&self) -> Result<Box<dyn Read + Send>> {
+        (self.opener)().context("open captured journal snapshot source")
     }
 
     /// Read exactly the captured image. This consumes the source, so its file
@@ -1826,7 +1873,7 @@ impl JournalSnapshotSource {
     pub fn read(self) -> Result<JournalSnapshot> {
         let capacity = usize::try_from(self.byte_len).context("journal snapshot is too large")?;
         let mut bytes = Vec::with_capacity(capacity);
-        self.reader
+        self.open()?
             .take(self.byte_len)
             .read_to_end(&mut bytes)
             .context("read captured journal snapshot")?;
@@ -1852,7 +1899,7 @@ impl JournalSnapshotSource {
     /// Returns `(ordinal, encoded_size)` with a zero-based ordinal and size
     /// including the trailing newline.
     pub(crate) fn first_oversized_entry(self) -> Result<Option<(usize, usize)>> {
-        let mut reader = self.reader.take(self.byte_len);
+        let mut reader = self.open()?.take(self.byte_len);
         let mut remaining = self.byte_len;
         let mut buffer = [0_u8; 8192];
         let mut line = Vec::new();

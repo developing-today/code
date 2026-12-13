@@ -308,16 +308,21 @@ class Apply(unittest.TestCase):
         # Missing riders are repaired even when core secrets already exist.
         del account.worker_secrets["GITHUB_APP_PRIVATE_KEY"]
         run(account, "--apply", env=APP_ENV, state=path)
-        self.assertEqual(account.worker_secrets["GITHUB_APP_PRIVATE_KEY"],
-                         APP_SECRETS["GITHUB_APP_PRIVATE_KEY"])
+        self.assertEqual(
+            account.worker_secrets["GITHUB_APP_PRIVATE_KEY"],
+            APP_SECRETS["GITHUB_APP_PRIVATE_KEY"],
+        )
 
     def test_every_partial_github_app_triplet_refuses_before_any_cloudflare_call(self):
         for mask in range(1, 7):
             for mode in ("--check", "--apply"):
                 with self.subTest(mask=mask, mode=mode):
                     account = Account()
-                    partial = {name: value for i, (name, value) in enumerate(APP_ENV.items())
-                               if mask & (1 << i)}
+                    partial = {
+                        name: value
+                        for i, (name, value) in enumerate(APP_ENV.items())
+                        if mask & (1 << i)
+                    }
                     with self.assertRaisesRegex(SystemExit, "GitHub App"):
                         run(account, mode, env=partial, state=app_state())
                     self.assertEqual(getattr(account, "asked", 0), 0)
@@ -328,8 +333,11 @@ class Apply(unittest.TestCase):
                 account = Account()
                 account.worker_secrets.update(existing)
                 run(account, "--apply", state=app_state())
-                actual = {key: value for key, value in account.worker_secrets.items()
-                          if key.startswith("GITHUB_APP_")}
+                actual = {
+                    key: value
+                    for key, value in account.worker_secrets.items()
+                    if key.startswith("GITHUB_APP_")
+                }
                 self.assertEqual(actual, existing)
 
     def test_direct_off_removes_app_secrets_without_requiring_the_triplet(self):

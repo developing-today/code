@@ -311,9 +311,10 @@ required? (default true), covers (mandatory) }`. Answering posts
   legible error.
 - `delegation` — `{ mode: user|first-pass|auto, status:
 idle|working|proposal-ready|unable|done, updatedAt, runId?,
-proposal?, unable? }`, validated as a unit: `proposal` is present
-  exactly when the status is `proposal-ready`, `unable` exactly when
-  `unable` (with a non-empty `whatItTried`). An `auto` delegation on
+proposal?, unable? }`, validated as a unit: `runId` is required when
+  the status is `proposal-ready`; `proposal` is present exactly when
+  that status is set, `unable` exactly when `unable` (with a non-empty
+  `whatItTried`). An `auto` delegation on
   an `access`/`policy` item drops — those classes never auto.
 
 **Delegation default (the standing toggle).** When an item carries

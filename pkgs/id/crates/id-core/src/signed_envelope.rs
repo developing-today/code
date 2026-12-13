@@ -146,7 +146,8 @@ pub struct Body {
     pub graph: Option<LogicalGraphId>,
     /// The envelope this record supersedes or follows.
     pub predecessor: Option<EnvelopeId>,
-    /// Who signed, as the signer names itself.
+    /// Who signed, as the signer names itself. Non-empty and at most
+    /// [`MAX_LABEL_BYTES`] bytes, enforced at Stage 1.
     pub signer_id: String,
     /// The signer's Ed25519 public key.
     pub key: [u8; 32],
@@ -287,11 +288,12 @@ impl Body {
     ///
     /// # Errors
     ///
-    /// [`EnvelopeError::Field`] when the domain or context is empty or
-    /// over [`MAX_LABEL_BYTES`].
+    /// [`EnvelopeError::Field`] when the domain, context, or signer ID
+    /// is empty or over [`MAX_LABEL_BYTES`].
     pub fn to_value(&self) -> Result<Value, EnvelopeError> {
         check_label("domain", &self.domain)?;
         check_label("context", &self.context)?;
+        check_label("signer_id", &self.signer_id)?;
         let mut entries = vec![
             ("v", Value::UInt(BODY_VERSION)),
             ("domain", text(&self.domain)),
@@ -355,6 +357,8 @@ impl Body {
         let context = fields.text("context")?;
         check_label("domain", &domain)?;
         check_label("context", &context)?;
+        let signer_id = fields.text("signer_id")?;
+        check_label("signer_id", &signer_id)?;
         Ok(Self {
             domain,
             context,
@@ -370,7 +374,7 @@ impl Body {
                 .optional("predecessor")
                 .map(|v| content_id_from(v, "predecessor").map(EnvelopeId))
                 .transpose()?,
-            signer_id: fields.text("signer_id")?,
+            signer_id,
             key: fixed_bytes(fields.required("key")?, "key")?,
             suite: fields.text("suite")?,
             payload_id: PayloadId(content_id_from(

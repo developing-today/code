@@ -1,0 +1,61 @@
+package org.developingtoday.id.launchpad;
+
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+import static org.junit.Assert.*;
+
+public class PlayerHistoryTest {
+    @Test public void navigationMatchesTheLast32DistinctConsecutiveApps() {
+        // Oracle: reference list replay including Back, reload, recreation and repeated IDs.
+        List<String> apps = Arrays.asList("chess", "notebook", "sketch", "vault");
+        Set<String> installed = new java.util.HashSet<>(apps);
+        PlayerHistory history = new PlayerHistory(installed, "chess", null);
+        List<String> model = new ArrayList<>();
+        model.add("chess");
+        Random random = new Random(4711);
+        for (int i = 0; i < 4000; ++i) {
+            String id = apps.get(random.nextInt(apps.size()));
+            switch (random.nextInt(6)) {
+                case 0:
+                    history = new PlayerHistory(installed, "chess", history.snapshot());
+                    break;
+                case 1:
+                    if (model.size() < 2) assertNull(history.previous());
+                    else {
+                        model.remove(model.size() - 1);
+                        assertEquals(model.get(model.size() - 1), history.previous());
+                    }
+                    break;
+                default:
+                    assertTrue(history.visit(OfflineAssets.page(id) + "&seed=" + i));
+                    if (!model.get(model.size() - 1).equals(id)) model.add(id);
+                    if (model.size() > 32) model.remove(0);
+            }
+            assertEquals(model, history.snapshot());
+            assertEquals(model.get(model.size() - 1), history.current());
+        }
+    }
+
+    @Test public void removedAppsAndForeignRoutesCannotBecomeHandoffs() {
+        // Oracle: an exact installed app ID is the only allowed browser parameter.
+        PlayerHistory history = new PlayerHistory(Set.of("notebook", "chess"), "chess",
+                Arrays.asList(null, "chess", "gone", "notebook", "fake&room=x"));
+        assertEquals(Arrays.asList("chess", "notebook"), history.snapshot());
+        String current = OfflineAssets.page("notebook");
+        assertEquals("/try/player/?app=notebook", history.browserPath(current + "&seed=17"));
+        assertNull(history.browserPath(OfflineAssets.page("chess")));
+        for (String bad : Arrays.asList(null, current + "#message", current + "&room=private",
+                OfflineAssets.page("gone"), current.replace("appassets.androidplatform.net", "other.example"))) {
+            assertFalse(history.visit(bad));
+            assertNull(history.browserPath(bad));
+        }
+        assertEquals("notebook", history.current());
+        assertNull(new PlayerHistory(Set.of(), "notebook", history.snapshot()).current());
+    }
+}

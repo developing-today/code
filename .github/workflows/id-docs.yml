@@ -17,6 +17,13 @@ name: id docs
 # pkgs/id/book/operations/deploying-this-book.md.
 
 on:
+  pull_request:
+    paths:
+      - ".github/workflows/id-docs.yml"
+      - 'pkgs/id/apps/**/app.toml'
+      - 'pkgs/id/book/reference/app-roster.md'
+      - "pkgs/id/scripts/app_roster.py"
+      - "pkgs/id/scripts/test_app_roster.py"
   push:
     branches: [main]
   schedule:

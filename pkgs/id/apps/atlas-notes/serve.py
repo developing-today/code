@@ -4,13 +4,17 @@
 import argparse
 import collections
 import contextlib
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import http.client
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,7 +24,9 @@ import tomllib
 APP = Path(__file__).resolve().parent
 sys.path.insert(0, str(APP))
 import basic_html
-from provider import running_atlas
+import citation
+from study_transfer import Study
+from provider import SessionAtlas, running_atlas
 
 
 class Refused(Exception):
@@ -30,9 +36,9 @@ class Refused(Exception):
 class SessionAuthority:
     """Keep ID sessions and grants alive in one local Rust authority process."""
 
-    def __init__(self, binary, state_path):
+    def __init__(self, binary, state_path, local):
         self.process = subprocess.Popen(
-            [binary, "--state", str(state_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            [binary, "--notebook" if local else "--state", str(state_path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, bufsize=1,
         )
         self.lock = threading.Lock()
@@ -55,16 +61,30 @@ class SessionAuthority:
 
 
 class Notebook:
-    def __init__(self, binary, policy_path, access_binary=None, state_path=None):
+    def __init__(self, binary, policy_path, access_binary=None, state_path=None, local=False):
         self.binary = binary
-        self.book = json.loads((APP / "notebook.json").read_text())
         self.policy_path = policy_path
-        self.authority = SessionAuthority(access_binary, state_path) if access_binary else None
-        self.published = self.authority is None
+        self.local = local
+        self.study = Study(state_path) if local else None
+        self.authority = SessionAuthority(access_binary, state_path, local) if access_binary else None
+        if local:
+            self.book = {"generation": "local-v1", "documents": [], "reader": None}
+            # Confirm the state was loaded and the writer lock acquired
+            # before announcing a listening URL.
+            self.authority.call({"op": "ready"})
+        else:
+            self.book = json.loads((APP / "notebook.json").read_text())
+        self.published = local or self.authority is None
         self.fixture_reader = self.book["reader"]
         self.initial_reader = self.reader()
         self.atlas = None
+        self.session_atlas = None
         self.receipts = collections.OrderedDict()
+        self.date_previews = {}
+
+    def drop_projection(self):
+        if self.session_atlas is not None:
+            self.session_atlas.close()
 
     def create_session(self, account):
         if self.authority is None:
@@ -73,26 +93,54 @@ class Notebook:
             raise ValueError("the fixture app has only its synthetic reader")
         return self.authority.call({"op": "session", "account": account})["token"]
 
-    def publish(self, session_token):
+    def publish(self, session_token, source=None, text=None):
         if self.authority is None:
             raise ValueError("the fixture notes are already available")
-        result = self.authority.call({"op": "publish", "token": session_token})
+        if self.local:
+            if source not in ("note-a", "note-b") or not isinstance(text, str):
+                raise ValueError("choose a source and enter note text")
+            result = self.authority.call({
+                "op": "write", "token": session_token, "source": source, "text": text,
+            })
+            self.receipts.clear()
+            self.date_previews.clear()
+            self.study.invalidate(source)
+        else:
+            if source is not None or text is not None:
+                raise ValueError("local notebook required")
+            result = self.authority.call({"op": "publish", "token": session_token})
         self.published = True
+        self.drop_projection()
         return result
 
     def grant(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture app has no live grants")
-        return self.authority.call({"op": "grant", "token": session_token})
+        result = self.authority.call({"op": "grant", "token": session_token})
+        if not result["already_active"]:
+            self.drop_projection()
+        return result
 
     def revoke(self, session_token):
         if self.authority is None:
             raise ValueError("the fixture app has no live grants")
-        return self.authority.call({"op": "revoke", "token": session_token})
+        result = self.authority.call({"op": "revoke", "token": session_token})
+        if result["revoked"]:
+            if self.study:
+                self.study.invalidate()
+            # The demo authority's epoch counts live grants. A subsequent
+            # regrant can restore the same scope, but never an old receipt.
+            self.receipts.clear()
+            self.date_previews.clear()
+            self.drop_projection()
+        return result
 
     def reader(self, session_token=None):
         if self.authority is not None and session_token is not None:
-            return self.authority.call({"op": "scope", "token": session_token})["scope"]
+            result = self.authority.call({"op": "scope", "token": session_token})
+            if self.local:
+                self.book["documents"] = result["documents"]
+            return result["scope"]
         if self.policy_path is None:
             return self.fixture_reader
         # Only a local operator may change this file. It can narrow fixture access.
@@ -143,29 +191,41 @@ class Notebook:
         return json.loads(process.stdout)
 
     def search(self, query, session_token=None):
+        if self.authority is not None and session_token is None:
+            raise Refused()
         reader = self.reader(session_token)
         generation = self.book["generation"]
         documents = self.documents(reader)
+        limit = 10
         request = {
             "reader": reader,
             "generation": generation,
-            "limit": 10,
+            "limit": limit,
             "query": query,
         }
-        if self.atlas is not None:
+        ranking = None
+        if self.session_atlas is not None or self.atlas is not None:
             try:
-                # The service's FTS statistics and pagination come from one physical
-                # visible snapshot. A changed policy requires a fresh projection.
-                if reader != self.initial_reader:
-                    raise ValueError("projection changed")
-                ranking = self.atlas.search(query)
+                if self.session_atlas is not None:
+                    ranking = self.session_atlas.search(query, reader, generation, documents)
+                else:
+                    if reader != self.initial_reader:
+                        raise ValueError("projection changed")
+                    ranking = self.atlas.search(query)
                 visible = {doc["provenance_id"]: doc for doc in documents}
                 if len(set(ranking)) != len(ranking) or any(
                     s not in visible for s in ranking
                 ):
                     raise ValueError("unknown result identity")
                 documents = [visible[s] for s in ranking]
-            except (OSError, ValueError, KeyError, TypeError):
+                # One ranked chunk can expand into many ID publications.
+                # Validate them all before truncating in Atlas order.
+                request["limit"] = len(documents)
+            except (
+                OSError, ValueError, KeyError, TypeError, RuntimeError,
+                subprocess.SubprocessError, sqlite3.Error, http.client.HTTPException,
+            ):
+                self.drop_projection()
                 return {
                     "response": {
                         "status": {
@@ -183,9 +243,10 @@ class Notebook:
         response = self.core(
             {"op": "search", "documents": documents, "request": request}
         )
-        if self.atlas is not None:
+        if ranking is not None:
             positions = {s: i for i, s in enumerate(ranking)}
             response["hits"].sort(key=lambda hit: positions[hit["provenance_id"]])
+            del response["hits"][limit:]
         if self.reader(session_token) != reader:
             raise Refused()
         token = secrets.token_urlsafe(32)
@@ -216,6 +277,75 @@ class Notebook:
         if self.reader(session_token) != reader:
             raise Refused()
         return opened
+
+    def date_transfer(self, payload):
+        """Review one date and re-open its exact publication before making a copy."""
+        if not isinstance(payload, dict) or not isinstance(payload.get("session"), str):
+            raise ValueError("reader session required")
+        session = payload["session"]
+        op = payload.get("op")
+        now = datetime.now(UTC)
+        self.date_previews = {
+            key: item for key, item in self.date_previews.items() if item["expiry"] > now
+        }
+        if op == "preview":
+            if (set(payload) != {"op", "session", "token", "index", "date"}
+                    or not isinstance(payload["token"], str)
+                    or type(payload["index"]) is not int or payload["index"] < 0
+                    or not isinstance(payload["date"], str)):
+                raise ValueError("select a result and date")
+            chosen = payload["date"]
+            if date.fromisoformat(chosen).isoformat() != chosen:
+                raise ValueError("choose YYYY-MM-DD")
+            opened = self.open(payload["token"], payload["index"], session)
+            if not re.search(r"(?<![\w-])" + re.escape(chosen) + r"(?![\w-])", opened["text"]):
+                raise Refused()
+            record = citation.create(opened, {"type": "TextQuoteSelector", "exact": chosen})
+            # Bound memory like search receipts. A new review replaces this session's old one.
+            self.date_previews.pop(session, None)
+            if len(self.date_previews) >= 128:
+                del self.date_previews[next(iter(self.date_previews))]
+            expiry = (now + timedelta(minutes=5)).replace(microsecond=0)
+            key = secrets.token_hex(16)
+            self.date_previews[session] = {
+                "id": key, "token": payload["token"], "index": payload["index"],
+                "record": record, "expiry": expiry,
+            }
+            return {"id": key, "date": chosen, "expires_at": expiry.isoformat()}
+        if op not in ("cancel", "export") or set(payload) != {"op", "session", "id"}:
+            raise ValueError("unknown operation")
+        preview = self.date_previews.get(session)
+        if not preview or preview["id"] != payload["id"]:
+            raise Refused()
+        if op == "cancel":
+            del self.date_previews[session]
+            return {"kind": "cancelled"}
+        record = preview["record"]
+        opened = self.open(preview["token"], preview["index"], session)
+        if (citation.create(opened, record["selector"]) != record
+                or datetime.now(UTC) >= preview["expiry"]):
+            raise Refused()
+        # Retry produces the same portable file. Never include the receipt or citation.
+        return {
+            "version": 1,
+            "content_type": "application/vnd.id.calendar-date+json",
+            "action": "meeting.create-draft",
+            "selection": {"date": record["selector"]["exact"]},
+            "expires_at": preview["expiry"].isoformat(),
+        }
+
+    def quote(self, payload):
+        session = payload["session"]
+        if "selector" in payload:
+            opened = self.open(payload["token"], payload["index"], session)
+            record = citation.create(opened, payload["selector"])
+        else:
+            record = payload["citation"]
+        reader = self.reader(session)
+        result = citation.resolve(self.documents(reader), record)
+        if self.reader(session) != reader:
+            raise Refused()
+        return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -292,12 +422,14 @@ class Handler(BaseHTTPRequestHandler):
         base = "/api" + self.server.route
         if self.path not in {
             base + "/session", base + "/publish", base + "/grant", base + "/revoke",
-            base + "/search", base + "/open", base + "/export",
+            base + "/search", base + "/open", base + "/export", base + "/cite", base + "/resolve", base + "/study",
+            base + "/date",
         }:
             return self.reply(404, {})
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 4096:
+            limit = 12288 if self.path.endswith("/study") else 8192 if self.path.endswith(("/cite", "/resolve")) else 4096
+            if not 0 < length <= limit:
                 return self.reply(413, {})
             payload = json.loads(self.rfile.read(length))
             if self.path.endswith("/session"):
@@ -307,15 +439,28 @@ class Handler(BaseHTTPRequestHandler):
                     or payload["account"] not in {"reader-a", "reader-b"}
                 ):
                     return self.reply(400, {})
-                result = {"session": self.server.notebook.create_session(payload["account"])}
+                result = {
+                    "session": self.server.notebook.create_session(payload["account"]),
+                    "local_notebook": self.server.notebook.local,
+                }
+            elif self.path.endswith("/date"):
+                result = self.server.notebook.date_transfer(payload)
+            elif self.path.endswith("/study"):
+                notebook = self.server.notebook
+                if not notebook.study or not isinstance(payload, dict):
+                    return self.reply(400, {})
+                result = notebook.study.handle(payload, notebook)
             elif self.path.endswith("/publish"):
+                fields = {"session", "source", "text"} if self.server.notebook.local else {"session"}
                 if (
                     not isinstance(payload, dict)
-                    or set(payload) != {"session"}
+                    or set(payload) != fields
                     or not isinstance(payload["session"], str)
                 ):
                     return self.reply(400, {})
-                result = self.server.notebook.publish(payload["session"])
+                result = self.server.notebook.publish(
+                    payload["session"], payload.get("source"), payload.get("text")
+                )
             elif self.path.endswith("/grant") or self.path.endswith("/revoke"):
                 if (
                     not isinstance(payload, dict)
@@ -325,6 +470,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(400, {})
                 operation = self.server.notebook.grant if self.path.endswith("/grant") else self.server.notebook.revoke
                 result = operation(payload["session"])
+            elif self.path.endswith(("/cite", "/resolve")):
+                mint = self.path.endswith("/cite")
+                fields = {"session", "token", "index", "selector"} if mint else {"session", "citation"}
+                if (not isinstance(payload, dict) or set(payload) != fields
+                        or not isinstance(payload["session"], str)
+                        or (mint and (not isinstance(payload["token"], str)
+                                     or type(payload["index"]) is not int or payload["index"] < 0))):
+                    return self.reply(400, {})
+                result = self.server.notebook.quote(payload)
             elif self.path.endswith("/search"):
                 if (
                     not isinstance(payload, dict)
@@ -357,9 +511,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(
                 409, {"error": "Result is stale or unavailable. Search again."}
             )
-        except (ValueError, UnicodeError, json.JSONDecodeError):
+        except (ValueError, RecursionError):
             return self.reply(400, {"error": "Invalid request or policy."})
-        except (OSError, KeyError, TypeError, subprocess.SubprocessError):
+        except (OSError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError):
             return self.reply(503, {"error": "Provider or policy unavailable."})
         self.reply(200, result)
 
@@ -379,11 +533,19 @@ def main():
         "--state", type=Path,
         help="Persistent local ID grant snapshot (default: XDG state directory)",
     )
+    parser.add_argument(
+        "--notebook", type=Path,
+        help="Opt in to a local two-note snapshot with demo accounts instead of samples",
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
         "--atlas-binary",
         type=Path,
         help="Path to atlas-search (default: locate it on PATH)",
+    )
+    modes.add_argument(
+        "--session-atlas-binary", type=Path,
+        help="Use real Atlas FTS over the current ID session's permitted notes",
     )
     modes.add_argument(
         "--fixture",
@@ -397,6 +559,10 @@ def main():
             "launch with id-atlas-notes or set ID_ATLAS_NOTES_CONTRACT to its path"
         )
     access_binary = None if args.fixture or args.atlas_binary else args.access_binary
+    if args.session_atlas_binary and (not access_binary or args.policy is not None):
+        parser.error("--session-atlas-binary requires ID sessions and excludes --policy")
+    if args.notebook and (not access_binary or args.state or args.policy):
+        parser.error("--notebook requires ID sessions and excludes --state and --policy")
     if args.state is not None and access_binary is None:
         parser.error("--state requires the real ID session/grant authority")
     atlas = (
@@ -412,15 +578,18 @@ def main():
         )
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     manifest = tomllib.loads((APP / "app.toml").read_text())
-    state_path = args.state
+    state_path = args.notebook or args.state
     if access_binary and state_path is None:
         state_root = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state"))
         state_path = state_root / "atlas-notes" / "grants.json"
-    notebook = Notebook(binary, args.policy, access_binary, state_path)
+    notebook = Notebook(binary, args.policy, access_binary, state_path, bool(args.notebook))
     with tempfile.TemporaryDirectory() as temp, contextlib.ExitStack() as stack:
         if notebook.authority:
             stack.callback(notebook.authority.close)
-        if atlas and notebook.authority is None:
+        if args.session_atlas_binary:
+            notebook.session_atlas = SessionAtlas(args.session_atlas_binary, Path(temp))
+            stack.callback(notebook.session_atlas.close)
+        elif atlas and notebook.authority is None:
             notebook.atlas = stack.enter_context(
                 running_atlas(
                     atlas, Path(temp), notebook.documents(notebook.initial_reader)
@@ -431,7 +600,9 @@ def main():
             server.notebook = notebook
             server.route = manifest["interfaces"]["web"]["route"]
             backend = (
-                "ID sessions and grant-derived reader scope"
+                "ID sessions with isolated Atlas HTTP/FTS"
+                if notebook.session_atlas
+                else "ID sessions and grant-derived reader scope"
                 if notebook.authority
                 else "real Atlas HTTP/FTS" if notebook.atlas else "ID local exact fixture"
             )

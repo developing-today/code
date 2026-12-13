@@ -465,6 +465,10 @@ impl SessionIo for StreamIo {
     }
 
     async fn send(&mut self, frame: String) -> bool {
+        self.send_shared(&frame).await
+    }
+
+    async fn send_shared(&mut self, frame: &str) -> bool {
         // A throttled write waits for its retry allowance instead of
         // returning the same `false` used for a closed transport. The
         // shared lock is released before every wait and before I/O.

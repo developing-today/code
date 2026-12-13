@@ -193,18 +193,14 @@ impl SaveRateLimiter {
                 return Err(self.cooldown);
             }
         }
-        if let Err(remaining) = self.check(name).await {
-            let mut flight = self
-                .in_flight
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            flight.remove(name);
-            return Err(remaining);
-        }
-        Ok(SavePermit {
+        // Put the reservation under RAII before the second await, so a
+        // cancelled acquire and a refused recheck both release the name.
+        let permit = SavePermit {
             limiter: self.clone(),
             name: name.to_owned(),
-        })
+        };
+        self.check(name).await?;
+        Ok(permit)
     }
 
     /// Record a successful save for the given filename.
@@ -1413,6 +1409,32 @@ mod tests {
             "a failed save strands neither the reservation nor a cooldown"
         );
         assert!(limiter.check("a.txt").await.is_ok(), "nothing was recorded");
+    }
+
+    #[tokio::test]
+    async fn test_save_limiter_cancelled_acquire_releases_reservation() {
+        use std::future::Future as _;
+        use std::task::Context;
+
+        let limiter = SaveRateLimiter::new(Duration::from_secs(5));
+        let cooldown = limiter.last_save.lock().await;
+        let mut acquire = Box::pin(limiter.acquire("a.txt"));
+        let mut hold_recheck = Box::pin(limiter.last_save.lock());
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+
+        // FIFO makes acquire's first check run before hold_recheck, then
+        // makes its second check wait behind hold_recheck.
+        assert!(acquire.as_mut().poll(&mut cx).is_pending());
+        assert!(hold_recheck.as_mut().poll(&mut cx).is_pending());
+        drop(cooldown);
+        assert!(acquire.as_mut().poll(&mut cx).is_pending());
+        let cooldown = hold_recheck.await;
+        assert!(limiter.in_flight.lock().unwrap().contains("a.txt"));
+
+        drop(acquire);
+        assert!(!limiter.in_flight.lock().unwrap().contains("a.txt"));
+        drop(cooldown);
+        assert!(limiter.acquire("a.txt").await.is_ok());
     }
 
     #[tokio::test]

@@ -1,0 +1,21 @@
+[app]
+id = "pyramid-sun"
+name = "Pyramid Sun"
+version = "0.1.0"
+description = "Excavate a sun temple by pairing exposed cards before dusk."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pyramid-sun"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/pyramid-sun-web.wasm"
+purity = "pure"
+permissions = []

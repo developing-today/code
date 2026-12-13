@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Golden-corpus oracle for the normalized lab-purchase-v1 JSONL contract."""
+
 import importlib.util
 import json
 import tempfile
@@ -20,8 +21,28 @@ class NormalizedInputGoldenCorpusTests(unittest.TestCase):
             '{"order_id":"O-1","line_id":"1","order_date":"2026-01-02","item":"ESP32 dev board","variant":"C6","quantity":1,"unit_price":"7.00","currency":"USD","lab_use":"microcontrollers"}',
         ]
         expected = [
-            {"order_id":"O-1","line_id":"1","order_date":"2026-01-02","item":"ESP32 dev board","variant":"C6","quantity":1,"unit_price":"7.00","currency":"USD","lab_use":"microcontrollers"},
-            {"order_id":"O-2","line_id":"2","order_date":"2026-02-03","item":"USB-C cable","variant":"1m","quantity":2,"unit_price":"1.20","currency":"USD","lab_use":"unknown"},
+            {
+                "order_id": "O-1",
+                "line_id": "1",
+                "order_date": "2026-01-02",
+                "item": "ESP32 dev board",
+                "variant": "C6",
+                "quantity": 1,
+                "unit_price": "7.00",
+                "currency": "USD",
+                "lab_use": "microcontrollers",
+            },
+            {
+                "order_id": "O-2",
+                "line_id": "2",
+                "order_date": "2026-02-03",
+                "item": "USB-C cable",
+                "variant": "1m",
+                "quantity": 2,
+                "unit_price": "1.20",
+                "currency": "USD",
+                "lab_use": "unknown",
+            },
         ]
         self.assertEqual(module.normalize_lines(source), expected)
 
@@ -31,7 +52,9 @@ class NormalizedInputGoldenCorpusTests(unittest.TestCase):
             output = Path(directory) / "output.jsonl"
             source.write_text("", encoding="utf-8")
             with self.assertRaises(SystemExit) as error:
-                module.main(["--input", str(source), "--output", str(output), "--surprise"])
+                module.main(
+                    ["--input", str(source), "--output", str(output), "--surprise"]
+                )
             self.assertEqual(error.exception.code, 2)
             self.assertFalse(output.exists())
 
@@ -44,7 +67,9 @@ class NormalizedInputGoldenCorpusTests(unittest.TestCase):
         base = '{"order_id":"O-1","line_id":"1","order_date":"DATE","item":"Board","quantity":1,"unit_price":"7.00","currency":"USD","lab_use":"unknown"}'
         for noncanonical in ("20260102", "2026-W01-1", "2026-2-03", "2026-02-30"):
             with self.subTest(order_date=noncanonical):
-                with self.assertRaisesRegex(ValueError, "order_date must be YYYY-MM-DD"):
+                with self.assertRaisesRegex(
+                    ValueError, "order_date must be YYYY-MM-DD"
+                ):
                     module.normalize_lines([base.replace("DATE", noncanonical)])
 
     def test_rejects_untrusted_or_malformed_values(self):

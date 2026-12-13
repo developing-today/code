@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use wasmtime::{
-    Config, Engine, Instance, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc,
+    Config, Engine, Instance, InstancePre, Linker, Memory, Module, Store, StoreLimits,
+    StoreLimitsBuilder, TypedFunc,
 };
 
 /// Resource bounds applied to each guest invocation.
@@ -372,12 +373,26 @@ fn compiled_module(
 }
 
 /// Validated, compiled, import-free Wasm module.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Sandbox {
     engine: Engine,
     module: Module,
+    pooled_pre: Option<std::sync::Arc<InstancePre<StoreLimits>>>,
     limits: SandboxLimits,
     profile: RuntimeProfile,
+}
+
+impl std::fmt::Debug for Sandbox {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Sandbox")
+            .field("engine", &self.engine)
+            .field("module", &self.module)
+            .field("has_pooled_pre", &self.pooled_pre.is_some())
+            .field("limits", &self.limits)
+            .field("profile", &self.profile)
+            .finish()
+    }
 }
 
 /// Environment variable naming the guest-module compilation cache
@@ -699,12 +714,30 @@ impl Sandbox {
             exports.contains("plaza_snapshot") == exports.contains("plaza_restore"),
             "guest must export both `plaza_snapshot` and `plaza_restore`, or neither"
         );
+        let pooled_pre = if profile == RuntimeProfile::PooledHubV1 {
+            Some(Self::prepare_pooled(&engine, &module)?)
+        } else {
+            None
+        };
         Ok(Self {
             engine,
             module,
+            pooled_pre,
             limits,
             profile,
         })
+    }
+
+    fn prepare_pooled(
+        engine: &Engine,
+        module: &Module,
+    ) -> Result<std::sync::Arc<InstancePre<StoreLimits>>> {
+        // Keep the linker empty: it must not close over host imports or
+        // anything tied to one world's store.
+        Linker::<StoreLimits>::new(engine)
+            .instantiate_pre(module)
+            .map(std::sync::Arc::new)
+            .map_err(|e| anyhow::anyhow!("prepare import-free pooled guest: {e}"))
     }
 
     /// Create an isolated, long-lived guest instance for one world.
@@ -725,7 +758,11 @@ impl Sandbox {
         let turn = GuestTurn::default();
         arm_quanta(&mut store, std::sync::Arc::clone(&turn), self.limits.fuel);
 
-        let instance = Instance::new(&mut store, &self.module, &[]).map_err(|e| {
+        let instance = match &self.pooled_pre {
+            Some(prepared) => prepared.instantiate(&mut store),
+            None => Instance::new(&mut store, &self.module, &[]),
+        }
+        .map_err(|e| {
             anyhow::anyhow!("instantiate guest (start functions are fuel-limited): {e}")
         })?;
         // Missing getter means legacy v1. Check export presence, not just
@@ -2046,8 +2083,10 @@ mod tests {
         // dropping one releases admission and its bytes do not survive.
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
         let wasm = wat::parse_str(ECHO).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
         let runner = Sandbox {
-            module: Module::new(&engine, &wasm).unwrap(),
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
             engine,
             limits: SandboxLimits::default(),
             profile: RuntimeProfile::PooledHubV1,
@@ -2079,10 +2118,12 @@ mod tests {
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 2).unwrap();
         let wasm = wat::parse_str(ECHO.replace("1 1)", "1 512)")).unwrap();
         let module = Module::new(&engine, &wasm).unwrap();
+        let pooled_pre = Sandbox::prepare_pooled(&engine, &module).unwrap();
         for ceiling in [8 * 1024 * 1024, 32 * 1024 * 1024] {
             let runner = Sandbox {
                 engine: engine.clone(),
                 module: module.clone(),
+                pooled_pre: Some(pooled_pre.clone()),
                 limits: SandboxLimits {
                     memory_bytes: ceiling,
                     ..SandboxLimits::default()
@@ -2094,6 +2135,69 @@ mod tests {
             assert_eq!(world.memory.grow(&mut world.store, pages - 1).unwrap(), 1);
             assert!(world.memory.grow(&mut world.store, 1).is_err());
             assert_eq!(world.memory.size(&world.store), pages);
+        }
+    }
+
+    #[test]
+    fn pooled_handle_reuses_preparation_but_world_stores_remain_distinct() {
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
+        assert!(legacy.pooled_pre.is_none());
+
+        let pooled = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::PooledHubV1,
+        )
+        .unwrap();
+        let clone = pooled.clone();
+        assert!(std::sync::Arc::ptr_eq(
+            pooled.pooled_pre.as_ref().unwrap(),
+            clone.pooled_pre.as_ref().unwrap(),
+        ));
+
+        let mut first = pooled.instantiate(7).unwrap();
+        let second = clone.instantiate(9).unwrap();
+        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
+        let mut tail = [0xff; 32];
+        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
+        assert_eq!(tail, [0; 32]);
+    }
+
+    #[test]
+    #[ignore = "opt-in low-count startup measurement"]
+    fn matched_profile_open_and_reopen_measurement() {
+        // Deliberately a tiny deterministic guest. This measures host open
+        // and release cost, not gameplay, throughput or a production ceiling.
+        let wasm = wat::parse_str(ECHO).unwrap();
+        for profile in [RuntimeProfile::LegacyV1, RuntimeProfile::PooledHubV1] {
+            let sandbox =
+                Sandbox::compile_with_profile(&wasm, SandboxLimits::default(), profile).unwrap();
+            for width in [1_u64, 8, 32] {
+                let mut batches = Vec::with_capacity(2);
+                for _ in 0..2 {
+                    let mut open = Vec::with_capacity(width as usize);
+                    let started = std::time::Instant::now();
+                    for seed in 0..width {
+                        open.push(sandbox.instantiate(seed).unwrap());
+                    }
+                    let open_ns = started.elapsed().as_nanos();
+                    assert_eq!(open.len(), width as usize);
+                    for guest in &mut open {
+                        assert_eq!(guest.view().unwrap(), b"hello");
+                    }
+                    let released = std::time::Instant::now();
+                    drop(open);
+                    let drop_ns = released.elapsed().as_nanos();
+                    batches.push((open_ns, drop_ns));
+                }
+                let [(open, release), (reopen, rerelease)] = batches.as_slice() else {
+                    panic!("two matched batches required");
+                };
+                eprintln!(
+                    "MATCHED_PROFILE_OPEN_OK profile={profile:?} stores={width} open_ns={open} release_ns={release} reopen_ns={reopen} rerelease_ns={rerelease}"
+                );
+            }
         }
     }
 
@@ -2139,6 +2243,74 @@ mod tests {
             .instantiate(1)
             .unwrap();
         assert_eq!(world.view().unwrap(), 0x7fc0_0000_u32.to_le_bytes());
+    }
+
+    // Matched one-word ABI peers. The operand is loaded from guest memory
+    // initialized by the host, rather than a constant folded by the compiler.
+    fn arithmetic_view_guest(expression: &str) -> String {
+        format!(
+            r#"(module
+               (memory (export "memory") 1 1)
+               (func (export "plaza_alloc") (param i32) (result i32) (i32.const 512))
+               (func (export "plaza_free") (param i32 i32))
+               (func (export "plaza_init") (param i64) (result i32)
+                 (i32.store (i32.const 0) (i32.wrap_i64 (local.get 0)))
+                 (i32.const 0))
+               (func (export "plaza_update") (param i32 i32 i32 i32) (result i32) (local.get 0))
+               (func (export "plaza_view") (param i32) (result i32)
+                 (i32.store (i32.const 32) {expression})
+                 (i32.const 32))
+               (func (export "plaza_out_len") (result i32) (i32.const 4)))"#
+        )
+    }
+
+    #[test]
+    #[ignore = "diagnostic timing: synthetic sandbox view-call baseline"]
+    fn bench_arithmetic_nan_view_baseline() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const CALLS: u32 = 2_000;
+        const REPS: usize = 5;
+        const SEED: u64 = 0x7fa0_0001;
+        let cases = [
+            (
+                "integer",
+                "(i32.add (i32.load (i32.const 0)) (i32.const 1))",
+                0x7fa0_0002_u32,
+            ),
+            (
+                "arithmetic_nan",
+                "(i32.reinterpret_f32 (f32.add (f32.load (i32.const 0)) (f32.const 1)))",
+                0x7fc0_0000_u32,
+            ),
+        ];
+        for (label, expression, expected) in cases {
+            let runner = compile(&arithmetic_view_guest(expression), SandboxLimits::default())
+                .expect("matched arithmetic guest compiles");
+            let profile = runner.runtime_profile().runtime_profile_id();
+            let mut guest = runner.instantiate(SEED).expect("guest initializes");
+            let expected = expected.to_le_bytes();
+            for _ in 0..128 {
+                assert_eq!(guest.view().expect("warm view succeeds"), expected);
+            }
+            let mut samples = [0; REPS];
+            for sample in &mut samples {
+                let started = Instant::now();
+                for _ in 0..CALLS {
+                    black_box(guest.view().expect("view succeeds"));
+                }
+                *sample = started.elapsed().as_nanos() / u128::from(CALLS);
+                assert_eq!(guest.view().expect("post-sample view succeeds"), expected);
+            }
+            samples.sort_unstable();
+            println!(
+                "profile arithmetic_view case={label} arch={} runtime={profile} calls_per_rep={CALLS} reps={REPS} median_ns={} min_ns={}",
+                std::env::consts::ARCH,
+                samples[REPS / 2],
+                samples[0],
+            );
+        }
     }
 
     #[test]
@@ -2770,6 +2942,7 @@ mod tests {
                 let runner = Sandbox {
                     engine: base.engine.clone(),
                     module: base.module.clone(),
+                    pooled_pre: base.pooled_pre.clone(),
                     limits,
                     profile: base.profile,
                 };

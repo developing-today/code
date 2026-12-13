@@ -25,8 +25,40 @@
 #   TOOLS_DIR   default $HOME/tools
 #   TRACKED_DIR default the directory containing this script
 set -u
+# Argument contract (#23821): at most two positional directories.
+# Extra, explicitly-empty, or option-like arguments are usage errors,
+# never a request to certify the default trees.
+if [ "$#" -gt 2 ]; then
+  echo "usage: check-seat-scripts.sh [TOOLS_DIR] [TRACKED_DIR]" >&2
+  exit 2
+fi
+for _arg in "$@"; do
+  case "$_arg" in
+  '' | -*)
+    echo "usage: check-seat-scripts.sh [TOOLS_DIR] [TRACKED_DIR]" >&2
+    exit 2
+    ;;
+  esac
+done
+if [ "$#" -lt 1 ] && [ -z "${HOME:-}" ]; then
+  echo "check-seat-scripts: HOME is unset or empty; pass TOOLS_DIR explicitly" >&2
+  exit 2
+fi
 TOOLS_DIR="${1:-$HOME/tools}"
-TRACKED_DIR="${2:-$(cd "$(dirname "$0")" && pwd)}"
+if [ "$#" -ge 2 ]; then
+  TRACKED_DIR="$2"
+else
+  # Resolve the script file itself first (#24009): dirname of the
+  # invocation path anchors to a symlink's tree, so a symlinked
+  # checker would compare against decoy init.sh/init-ensure.sh
+  # beside the link. Fail closed if unresolvable.
+  _self="$(readlink -f -- "$0")" || _self=""
+  if [ -z "$_self" ] || [ ! -f "$_self" ]; then
+    echo "check-seat-scripts: cannot resolve script path $0 — refusing to certify" >&2
+    exit 1
+  fi
+  TRACKED_DIR="$(dirname "$_self")"
+fi
 fail=0
 for f in init.sh init-ensure.sh; do
   if [ ! -f "$TRACKED_DIR/$f" ]; then
@@ -39,8 +71,14 @@ for f in init.sh init-ensure.sh; do
     fail=1
     continue
   fi
-  t=$(sha256sum "$TRACKED_DIR/$f" | cut -d' ' -f1)
-  i=$(sha256sum "$TOOLS_DIR/$f" | cut -d' ' -f1)
+  t=$(sha256sum -- "$TRACKED_DIR/$f" 2>/dev/null | cut -d' ' -f1)
+  i=$(sha256sum -- "$TOOLS_DIR/$f" 2>/dev/null | cut -d' ' -f1)
+  # A failed hash must never forge a MATCH via two empty strings (#23821).
+  if [ "${#t}" -ne 64 ] || [ "${#i}" -ne 64 ]; then
+    echo "HASH FAIL $f tracked='$t' installed='$i'"
+    fail=1
+    continue
+  fi
   if [ "$t" = "$i" ]; then echo "MATCH $f $t"; else
     echo "DRIFT $f tracked=$t installed=$i"
     fail=1
@@ -64,7 +102,11 @@ _marker init-ensure.sh 'gh-shim.sh' 'd: gh -> fleet-gh shim leg'
 # dead-broker startup gate visible in the tracked script.
 _proxy_env_drift_test() {
   local tmp pid expected
-  tmp=$(mktemp -d "${TMPDIR:-/tmp}/seat-scripts-heal.XXXXXX") || return 1
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/seat-scripts-heal.XXXXXX") || tmp=""
+  if [ -z "$tmp" ]; then
+    echo "TEST FAIL (#19390): mktemp failed to create heal-oracle temp dir"
+    return 1
+  fi
   _proxy_env_drift_cleanup() {
     if [ -n "${pid:-}" ]; then
       kill "$pid" 2>/dev/null || true
@@ -145,7 +187,9 @@ EOF
     _proxy_env_drift_cleanup
     return 1
   fi
-  if ! grep -Fq 'if [ ! -S "$SB_SOCK" ] || ! pgrep -f' "$TRACKED_DIR/init-ensure.sh" ||
+  if ! grep -Fq 'if [ -n "$SB_PID" ] && [ -S "$SB_SOCK" ] &&' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq 'curl -fsS -m 3 --unix-socket "$SB_SOCK" http://broker/health' "$TRACKED_DIR/init-ensure.sh" ||
+    ! grep -Fq '"serving":true' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq '"$FLEET_BIN_OK" serve secrets-broker' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq 'SB_HEALTHY_PID="$SB_PID"' "$TRACKED_DIR/init-ensure.sh" ||
     ! grep -Fq 'run_laptop_channel_heal "$LAPTOP_CHANNEL_HEAL" "$SB_HEALTHY_PID"' "$TRACKED_DIR/init-ensure.sh"; then

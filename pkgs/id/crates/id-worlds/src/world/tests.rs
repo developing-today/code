@@ -6282,6 +6282,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn live_tick_stops_when_wants_clear_with_spectators_present() {
+        // A live guest parks its last pilot before the spectator leaves.
+        // No further timer may fire until the guest requests it again.
+        let clock = Arc::new(ManualClock::new(0));
+        let limits = WorldLimits {
+            min_tick_ms: 40,
+            ..WorldLimits::default()
+        };
+        let mut core = WorldCore::new_with_clock("live-tick", limits, clock.clone()).unwrap();
+        core.ledger
+            .set_granted(BTreeSet::from(["time.tick".to_owned()]));
+        let (_, _token) = core
+            .issue_capability("ann", WorldScopes::GUEST, CapabilityBounds::default())
+            .unwrap();
+        let requested = serde_json::json!({"v": 1, "subscribe": ["time.tick:40"]}).to_string();
+        let wants = Arc::new(std::sync::Mutex::new(requested.clone()));
+        let mut actor = WorldActor::for_test(
+            core,
+            Box::new(VarLocProgram {
+                wants: wants.clone(),
+                events: Vec::new(),
+            }),
+            None,
+        );
+        actor.after_change().await;
+        actor
+            .handle(WorldCommand::Presence {
+                participant: 1,
+                joined: true,
+            })
+            .await;
+        assert!(actor.ticks.contains_key(&40));
+        *wants.lock().unwrap() = serde_json::json!({"v": 1, "subscribe": []}).to_string();
+        actor.after_change().await;
+        assert!(actor.ticks.is_empty());
+        clock.advance(400);
+        actor.fire_ticks().await;
+        assert!(actor.ticks.is_empty());
+        *wants.lock().unwrap() = requested;
+        actor.after_change().await;
+        assert!(actor.ticks.contains_key(&40));
+    }
+
+    #[tokio::test]
     async fn loc_watch_timers_are_pruned_when_subscriptions_leave_wants() {
         // Oracle: PR #8643 Codex round-2 P2 — when a program replaces
         // its requested watch interval, the old timer is disarmed by
@@ -17792,13 +17836,19 @@ mod projection_guard_tests {
     #[test]
     fn the_session_serializes_events_only_through_the_projection() {
         let session = include_str!("../world_session/mod.rs");
-        let sites = session.matches("ServerFrame::Event {").count();
-        assert_eq!(sites, 2, "exactly two client event serialization sites");
-        // The live stream projects before it sends.
-        assert!(
-            session.contains("world.project_event(token.clone(), event.clone())"),
-            "the live stream must project via WorldHandle::project_event"
-        );
+        let sends = include_str!("../world_session/session_sends.rs");
+        let site = "ServerFrame::Event {";
+        assert_eq!(session.matches(site).count(), 1, "catch-up serialization");
+        assert_eq!(sends.matches(site).count(), 1, "live serialization");
+        // The live send requires the opaque output of WorldHandle::project_live.
+        let project = session
+            .find("world.project_live(token.clone(), live)")
+            .unwrap();
+        let send = session
+            .find("send_live(service.frame_meter(), io, &shown)")
+            .unwrap();
+        assert!(project < send);
+        assert!(sends.contains("projected: &crate::world::ProjectedLive"));
         // The catch-up path is `events_after`, which projects internally.
         assert!(
             session.contains("events_after"),

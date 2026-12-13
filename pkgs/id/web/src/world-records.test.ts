@@ -208,11 +208,6 @@ describe("world page records fetch (#1458)", () => {
     expect(Object.hasOwn(renderedString, "__proto__")).toBe(true);
     expect(renderedString["__proto__"]).toBe("string-value");
     expect(Object.getPrototypeOf(renderedString)).toBe(Object.prototype);
-
-    // Do not leak the prototype-key fixture into later cases that share
-    // this joined page and its snapshot-backed records object.
-    q<HTMLButtonElement>("[data-world-records-refresh]").click();
-    socket.deliver({ type: "records", records: {}, next_after: null });
   });
 
   it("rejects malformed snapshots without partial state changes and accepts the next valid snapshot", () => {
@@ -308,12 +303,15 @@ describe("world page records fetch (#1458)", () => {
     // socket is the newest one, and the describe-scope `socket` is stale.
     socket = FakeSocket.all.at(-1)!;
 
-    // Complete the reconnect handshake so its snapshot-scoped records fetch
-    // is authorized before establishing this test's baseline.
+    // A reconnect needs its own authorization. The first valid snapshot
+    // starts a clean records fetch. Earlier refreshes must not issue one.
+    q<HTMLButtonElement>("[data-world-records-refresh]").click();
+    expect(socket.sent("records")).toHaveLength(0);
     socket.deliver({
       type: "snapshot",
-      snapshot: { world_id: "recovered", current_sequence: 10, participants: [{ id: 2, display_name: "grace" }] },
+      snapshot: { world_id: "lobby", current_sequence: 4, participants: [{ id: 1, display_name: "ada" }] },
     });
+    expect(socket.sent("records")).toHaveLength(1);
     socket.deliver({ type: "records", records: { seed: 1 }, next_after: null });
     expect(renderedRecords()).toEqual({ seed: 1 });
 

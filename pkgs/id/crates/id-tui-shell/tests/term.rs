@@ -116,3 +116,22 @@ fn paste_and_resize_pass_through() {
     );
     assert_eq!(term::key(&Event::FocusGained), None);
 }
+
+/// Oracle: every physical resize must match the opening size sent for
+/// the same terminal, including dimensions outside the wire limits.
+#[test]
+fn physical_resize_matches_the_initial_viewport() {
+    use id_tui_shell::app::App;
+
+    for width in [0, 1, 45, 499, 500, 501, u16::MAX] {
+        for height in [0, 1, 27, 199, 200, 201, u16::MAX] {
+            let mut app = App::new("test");
+            let opening = app.opening_frames(width, height).unwrap();
+            let key = term::key(&Event::Resize(width, height)).unwrap();
+            assert_eq!(
+                Keys::new("test").handle(key).unwrap(),
+                Action::Send(opening[1].clone())
+            );
+        }
+    }
+}

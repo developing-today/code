@@ -191,6 +191,12 @@ pub struct SpecializationManifest {
 }
 
 impl SpecializationManifest {
+    fn sorted_entries(&self) -> Vec<&SpecializationEntry> {
+        let mut entries: Vec<_> = self.entries.iter().collect();
+        entries.sort_by(|a, b| (&a.id, &a.platform).cmp(&(&b.id, &b.platform)));
+        entries
+    }
+
     /// Deterministic, domain-separated canonical byte encoding for content
     /// addressing and signature coverage.
     #[must_use]
@@ -201,9 +207,7 @@ impl SpecializationManifest {
         write_str(&mut buf, &self.portable_core);
         write_str(&mut buf, self.default_equivalence.wire_name());
         write_len(&mut buf, self.entries.len());
-        let mut sorted_entries: Vec<&SpecializationEntry> = self.entries.iter().collect();
-        sorted_entries.sort_by(|a, b| (&a.id, &a.platform).cmp(&(&b.id, &b.platform)));
-        for entry in sorted_entries {
+        for entry in self.sorted_entries() {
             write_str(&mut buf, &entry.id);
             write_str(&mut buf, &entry.platform);
             write_str(&mut buf, entry.kind.wire_name());
@@ -264,6 +268,16 @@ pub enum SpecializationError {
     },
     /// Duplicate `entries[].id`.
     DuplicateEntryId(String),
+    /// An identifier field (`id`/`platform`) contains whitespace. Both are
+    /// compared exactly during evaluation, so a padded value would silently
+    /// reclassify the entry (e.g. a padded platform never activates here and
+    /// its required capabilities stop blocking).
+    NonCanonicalField {
+        /// Entry id as declared.
+        entry_id: String,
+        /// Field name.
+        field: &'static str,
+    },
     /// Entry names a platform absent from `supported_platforms`.
     UnsupportedPlatform {
         /// Entry id.
@@ -317,6 +331,10 @@ impl fmt::Display for SpecializationError {
                 }
             }
             Self::DuplicateEntryId(id) => write!(f, "duplicate specialization entry id `{id}`"),
+            Self::NonCanonicalField { entry_id, field } => write!(
+                f,
+                "entry `{entry_id}`: field `{field}` must not contain whitespace"
+            ),
             Self::UnsupportedPlatform { entry_id, platform } => {
                 write!(
                     f,
@@ -503,11 +521,23 @@ pub fn validate_specializations(
                 field: "id",
             });
         }
+        if entry.id.chars().any(char::is_whitespace) {
+            return Err(SpecializationError::NonCanonicalField {
+                entry_id: entry.id.clone(),
+                field: "id",
+            });
+        }
         if !seen_ids.insert(entry.id.as_str()) {
             return Err(SpecializationError::DuplicateEntryId(entry.id.clone()));
         }
         if entry.platform.trim().is_empty() {
             return Err(SpecializationError::EmptyField {
+                entry_id: entry.id.clone(),
+                field: "platform",
+            });
+        }
+        if entry.platform.chars().any(char::is_whitespace) {
+            return Err(SpecializationError::NonCanonicalField {
                 entry_id: entry.id.clone(),
                 field: "platform",
             });
@@ -582,7 +612,8 @@ pub fn evaluate_specializations(
     let mut any_rules_divergent = false;
     let mut any_affects_other = false;
 
-    for entry in &manifest.entries {
+    // Display the same canonical manifest in the same order on every client.
+    for entry in manifest.sorted_entries() {
         if entry.divergence > highest_divergence {
             highest_divergence = entry.divergence;
         }
@@ -1253,6 +1284,70 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
     }
 
     #[test]
+    fn missing_specialization_capability_blocks_only_the_selected_host() {
+        let manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
+        let offered = BTreeSet::from(["Screen".to_owned()]);
+        let missing = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+
+        let local = evaluate_specializations(&manifest, "roc-world", &offered);
+        assert!(!local.passes());
+        assert_eq!(local.active_here.len(), 1);
+        assert_eq!(local.active_here[0].id, "local-export-folder");
+        assert_eq!(local.active_here[0].missing_capabilities, missing);
+        assert_eq!(local.missing_capabilities, missing);
+        assert!(!local.requires_blocking_interstitial);
+
+        let portable = evaluate_specializations(&manifest, "roc-web-wasm", &offered);
+        assert!(portable.passes());
+        assert!(portable.active_here.is_empty());
+        assert!(portable.missing_capabilities.is_empty());
+        assert_eq!(portable.other_platforms.len(), 1);
+        assert_eq!(portable.other_platforms[0].id, "local-export-folder");
+        assert_eq!(portable.manifest_digest, local.manifest_digest);
+    }
+
+    #[test]
+    fn canonical_order_stabilizes_active_and_other_parity_disclosures() {
+        let mut manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
+        let sample = manifest.entries[0].clone();
+        manifest.entries = [
+            ("z-local", "roc-world"),
+            ("y-web", "roc-web-wasm"),
+            ("a-local", "roc-world"),
+            ("b-web", "roc-web-wasm"),
+        ]
+        .into_iter()
+        .map(|(id, platform)| SpecializationEntry {
+            id: id.to_owned(),
+            platform: platform.to_owned(),
+            ..sample.clone()
+        })
+        .collect();
+        validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
+        let mut reordered = manifest.clone();
+        reordered.entries.reverse();
+        assert_eq!(manifest.digest(), reordered.digest());
+
+        let offered = BTreeSet::from(["fs.sandbox.write".to_owned()]);
+        let first = evaluate_specializations(&manifest, "roc-world", &offered);
+        let reversed = evaluate_specializations(&reordered, "roc-world", &offered);
+        assert_eq!(first, reversed);
+        assert_eq!(
+            first.active_here.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["a-local", "z-local"],
+        );
+        assert_eq!(
+            first.other_platforms.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["b-web", "y-web"],
+        );
+        assert_eq!(
+            first.render_parity_card("fixture"),
+            reversed.render_parity_card("fixture"),
+        );
+    }
+
+    #[test]
     fn rejects_identical_rules_contradiction() {
         let bad = r#"
 [specializations]
@@ -1409,5 +1504,46 @@ requires_capabilities = ["Screen", "fs.sandbox.write"]
         assert!(!report.has_drift(), "expected no drift, got {report:?}");
         assert_eq!(report.highest_severity, ParityDriftSeverity::None);
         assert_eq!(report.findings, Vec::new());
+    }
+
+    #[test]
+    fn rejects_whitespace_in_entry_id_or_platform() {
+        // A padded platform would validate yet never equal the client
+        // platform during evaluation, so its required capabilities would
+        // stop blocking (fail-open). A padded id would bypass the
+        // duplicate-id check. Both must be refused at validation.
+        for (id, platform, field) in [
+            ("local-export-folder", " roc-world", "platform"),
+            ("local-export-folder", "roc world", "platform"),
+            (" local-export-folder", "roc-world", "id"),
+            ("local export folder", "roc-world", "id"),
+        ] {
+            let toml_str = format!(
+                r#"
+[specializations]
+schema_version = 1
+portable_core = "semantic/1"
+default_equivalence = "identical-rules"
+
+[[specializations.entries]]
+id = "{id}"
+platform = "{platform}"
+kind = "local-fs-access"
+divergence = "feature-extended"
+summary = "Writes exported notes locally."
+affects_other_platforms = false
+other_platform_behavior = "Inline view on other platforms."
+requires_capabilities = ["fs.sandbox.write"]
+"#
+            );
+            let manifest = parse_specializations_toml(&toml_str).unwrap();
+            assert!(
+                matches!(
+                    validate_specializations(&manifest, None, &PROVIDER_REGISTRY),
+                    Err(SpecializationError::NonCanonicalField { field: f, .. }) if f == field
+                ),
+                "id={id:?} platform={platform:?} must be rejected"
+            );
+        }
     }
 }

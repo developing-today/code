@@ -6,7 +6,9 @@ import type { BoardDef } from "../src/tenant-store/schema.ts";
 
 const NOW = "2026-12-11T09:00:00.000Z";
 
-type ScheduledWorker = { scheduled?: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) => Promise<unknown> };
+type ScheduledWorker = {
+  scheduled?: (event: { cron: string; scheduledTime: number }, env: PmServiceEnv) => Promise<unknown>;
+};
 const scheduled = (worker as unknown as ScheduledWorker).scheduled;
 
 const BOARD: BoardDef = {
@@ -59,18 +61,32 @@ test("scheduled Worker edge awaits the injected async collector and returns its 
       return ingest;
     },
     boardDoFor() {
-      return { async snapshotLanded() { calls.push("notified"); } };
+      return {
+        async snapshotLanded() {
+          calls.push("notified");
+        },
+      };
     },
     now: () => NOW,
   };
 
   expect(scheduled).toBeFunction();
   if (!scheduled) return;
-  const report = await scheduled({ cron: "0 * * * *", scheduledTime: Date.parse(NOW) }, { HOSTED_COLLECTOR: deps } as PmServiceEnv);
+  const report = await scheduled({ cron: "0 * * * *", scheduledTime: Date.parse(NOW) }, {
+    HOSTED_COLLECTOR: deps,
+  } as PmServiceEnv);
 
   expect(report).toEqual({
     generatedAt: NOW,
-    boards: [{ boardId: BOARD.id, outcome: "landed", snapshotId: `snap-${BOARD.id}-${NOW}`, emittedEntries: 0, pagesFetched: 1 }],
+    boards: [
+      {
+        boardId: BOARD.id,
+        outcome: "landed",
+        snapshotId: `snap-${BOARD.id}-${NOW}`,
+        emittedEntries: 0,
+        pagesFetched: 1,
+      },
+    ],
     landedBoardIds: [BOARD.id],
     failedBoardIds: [],
   });
@@ -80,5 +96,7 @@ test("scheduled Worker edge awaits the injected async collector and returns its 
 test("scheduled Worker edge fails clearly when collector composition is absent", async () => {
   expect(scheduled).toBeFunction();
   if (!scheduled) return;
-  await expect(scheduled({ cron: "0 * * * *", scheduledTime: Date.parse(NOW) }, {} as PmServiceEnv)).rejects.toThrow("hosted collector is not configured");
+  await expect(scheduled({ cron: "0 * * * *", scheduledTime: Date.parse(NOW) }, {} as PmServiceEnv)).rejects.toThrow(
+    "hosted collector is not configured",
+  );
 });

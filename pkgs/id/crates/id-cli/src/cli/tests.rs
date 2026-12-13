@@ -332,6 +332,7 @@ fn test_cli_parse_serve() {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
+                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_idle_secs,
@@ -375,6 +376,7 @@ fn test_cli_parse_serve() {
             assert_eq!(world_name, "lobby");
             assert!(world_ssh_port.is_none());
             assert_eq!(world_checkpoint_every, 1000);
+            assert_eq!(world_min_tick_ms, 1000);
             assert_eq!(world_max_open, 256);
             assert_eq!(world_max_sessions, 1024);
             assert_eq!(world_idle_secs, None);
@@ -397,6 +399,54 @@ fn test_cli_parse_serve() {
             assert!(telnet_app.is_none());
         }
         _ => panic!("Expected Serve command"),
+    }
+}
+
+/// Oracle: only an explicit world host can change the clock floor. The
+/// existing grant policy and the default one-second interval stay intact.
+#[test]
+fn test_cli_parse_serve_world_min_tick_ms() {
+    let host = ["id", "serve", "--world", "--world-admin-token", "fixture"];
+    let Some(Command::Serve(defaults)) = parse_on_big_stack(host).command else {
+        panic!("Expected Serve command");
+    };
+    assert_eq!(defaults.world_min_tick_ms, 1000);
+    #[cfg(feature = "world-state")]
+    assert_eq!(
+        defaults.world_min_tick_ms,
+        id_worlds::world::WorldLimits::default().min_tick_ms
+    );
+    for value in ["40", "50", "1000", "60000"] {
+        let parsed = parse_on_big_stack(host.into_iter().chain(["--world-min-tick-ms", value]));
+        let Some(Command::Serve(args)) = parsed.command else {
+            panic!("Expected Serve command");
+        };
+        assert_eq!(args.world_min_tick_ms.to_string(), value);
+        assert_eq!(args.world_cap_policy, "deny");
+        assert!(args.world_caps.is_empty());
+    }
+    for value in ["0", "39", "60001", "-1", "50.5", "NaN", "18446744073709551616"] {
+        let args = host.into_iter().chain(["--world-min-tick-ms", value]);
+        assert!(try_parse_on_big_stack(args).is_err(), "{value} must fail");
+    }
+    assert!(try_parse_on_big_stack(["id", "serve", "--world-min-tick-ms", "50"]).is_err());
+}
+
+proptest::proptest! {
+    /// Oracle: every integer in the documented range survives parsing
+    /// unchanged. Out-of-range values are rejected rather than clamped.
+    #[test]
+    fn test_cli_parse_serve_world_min_tick_ms_range(ms in 0_u64..=100_000) {
+        let value = ms.to_string();
+        let parsed = try_parse_on_big_stack([
+            "id", "serve", "--world", "--world-admin-token", "fixture",
+            "--world-min-tick-ms", &value,
+        ]);
+        let floor = match parsed.map(|cli| cli.command) {
+            Ok(Some(Command::Serve(args))) => Some(args.world_min_tick_ms),
+            _ => None,
+        };
+        proptest::prop_assert_eq!(floor, (40..=60_000).contains(&ms).then_some(ms));
     }
 }
 

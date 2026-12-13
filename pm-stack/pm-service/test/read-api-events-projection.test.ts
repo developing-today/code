@@ -19,7 +19,11 @@ test("events snapshot writer: copies the source page atomically and normalizes t
       events: [{ id: "ev-1", source: "github", hash: "abc", correctionOf: null }],
       health: { integrity: "ok", pendingRetries: 2 },
       pagination: { total: 1, snapshotAt: "2026-12-11T00:30:00Z", nextCursor: null },
-      activity: { checkpoints: [{ source: "github", cursor: "opaque" }], gaps: [], coverage: [{ source: "github", status: "unknown" }] },
+      activity: {
+        checkpoints: [{ source: "github", cursor: "opaque" }],
+        gaps: [],
+        coverage: [{ source: "github", status: "unknown" }],
+      },
     };
     const input = {
       snapshotId: "events-2026-12-11T00:31:00.000Z",
@@ -30,9 +34,10 @@ test("events snapshot writer: copies the source page atomically and normalizes t
     };
     const atomicDb: AsyncAtomicSqlDb = {
       all: async <T>(query: string, params: readonly AsyncSqlValue[] = []): Promise<T[]> => sql.all<T>(query, params),
-      batch: async (statements) => sql.transaction(() => {
-        for (const statement of statements) sql.run(statement.sql, statement.params);
-      }),
+      batch: async (statements) =>
+        sql.transaction(() => {
+          for (const statement of statements) sql.run(statement.sql, statement.params);
+        }),
     };
 
     landEventsSnapshot(sql, input);
@@ -55,7 +60,9 @@ test("events snapshot writer: copies the source page atomically and normalizes t
       },
     ]);
     expect(JSON.parse(rows[0]!.events_json)).toEqual(page);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 });
 
 test("events snapshot writer rejects invalid pages and timestamps before writing", async () => {
@@ -64,15 +71,24 @@ test("events snapshot writer rejects invalid pages and timestamps before writing
     applyMigrations(sql, await tenantStoreMigrations());
     const atomicDb: AsyncAtomicSqlDb = {
       all: async <T>(query: string, params: readonly AsyncSqlValue[] = []): Promise<T[]> => sql.all<T>(query, params),
-      batch: async (statements) => sql.transaction(() => {
-        for (const statement of statements) sql.run(statement.sql, statement.params);
-      }),
+      batch: async (statements) =>
+        sql.transaction(() => {
+          for (const statement of statements) sql.run(statement.sql, statement.params);
+        }),
     };
-    const valid = { snapshotId: "bad", generatedAt: "2026-12-11T00:00:00Z", source: "aggregator-events", page: { events: [] }, recordedAt: "2026-12-11T00:00:01Z" };
+    const valid = {
+      snapshotId: "bad",
+      generatedAt: "2026-12-11T00:00:00Z",
+      source: "aggregator-events",
+      page: { events: [] },
+      recordedAt: "2026-12-11T00:00:01Z",
+    };
     expect(() => landEventsSnapshot(sql, { ...valid, page: { events: {} } })).toThrow();
     await expect(landEventsSnapshotAsync(atomicDb, { ...valid, generatedAt: "not-a-date" })).rejects.toThrow();
     expect(sql.all("SELECT snapshot_id FROM pm_events_snapshots")).toEqual([]);
-  } finally { db.close(); }
+  } finally {
+    db.close();
+  }
 });
 
 test("events projection: absence, deterministic latest page, parity and query honesty", async () => {

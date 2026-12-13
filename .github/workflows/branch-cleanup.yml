@@ -71,16 +71,24 @@ jobs:
 
           git fetch --prune origin "+refs/heads/*:refs/remotes/origin/*"
 
-          # Fail the run (before any deletion) if the open-PR list cannot
-          # be read: those heads and bases are part of the protected set.
-          # Bases are protected because GitHub closes an open PR whose
-          # base branch is deleted (stacked PRs, developing-today/openchamber#629).
-          gh pr list --state open --limit 1000 --json headRefName,baseRefName --jq ".[].headRefName" > open-pr-heads.txt
-          mapfile -t open_pr_heads < open-pr-heads.txt
-          rm -f open-pr-heads.txt
-          gh pr list --state open --limit 1000 --json headRefName,baseRefName --jq ".[].baseRefName" > open-pr-bases.txt
-          mapfile -t open_pr_bases < open-pr-bases.txt
-          rm -f open-pr-bases.txt
+          # Fail before any deletion if the open-PR result reaches its
+          # configured ceiling: omitted heads or bases are not safe to ignore.
+          # Bases are protected because GitHub closes an open PR whose base
+          # branch is deleted (stacked PRs, developing-today/openchamber#629).
+          # Fetch both protected refs from the same complete response.
+          open_pr_result_limit=1000
+          open_prs_file="$(mktemp)"
+          open_pr_protections_file="${open_prs_file}.validated"
+          open_pr_heads_file="${open_prs_file}.heads"
+          open_pr_bases_file="${open_prs_file}.bases"
+          trap 'rm -f "$open_prs_file" "$open_pr_protections_file" "$open_pr_heads_file" "$open_pr_bases_file"' EXIT
+          gh pr list --state open --limit "$open_pr_result_limit" --json headRefName,baseRefName > "$open_prs_file"
+          python3 -I scripts/branch_cleanup_safety.py validate-open-prs \
+            --input "$open_prs_file" --limit "$open_pr_result_limit" > "$open_pr_protections_file"
+          jq -r '.heads[]' "$open_pr_protections_file" > "$open_pr_heads_file"
+          jq -r '.bases[]' "$open_pr_protections_file" > "$open_pr_bases_file"
+          mapfile -t open_pr_heads < "$open_pr_heads_file"
+          mapfile -t open_pr_bases < "$open_pr_bases_file"
           # Merged-PR evidence (code#7094): a branch whose PR has merged is
           # a cleanup candidate on the MERGE date, even when its tip is not
           # an ancestor of the default branch (squash/rebase merges leave
@@ -122,6 +130,13 @@ jobs:
           }
 
           candidates=()
+          declare -A candidate_sha=()
+          add_candidate() {
+            local candidate="$1"
+            local remote_ref="refs/remotes/origin/${candidate}"
+            candidate_sha["$candidate"]="$(git rev-parse --verify "${remote_ref}^{commit}")"
+            candidates+=("$candidate")
+          }
           while IFS= read -r ref; do
             # Full refname, not %(refname:short): the short name of
             # refs/remotes/origin/HEAD renders as plain "origin", which
@@ -146,7 +161,7 @@ jobs:
                 echo "SKIP recently-merged: $branch"
                 continue
               fi
-              candidates+=("$branch")
+              add_candidate "$branch"
               continue
             fi
             newest="$(git log -1 --format=%ct "origin/$branch")"
@@ -155,7 +170,7 @@ jobs:
               continue
             fi
             if git merge-base --is-ancestor "origin/$branch" "origin/$DEFAULT_BRANCH"; then
-              candidates+=("$branch")
+              add_candidate "$branch"
             else
               echo "SKIP unique-commits: $branch"
             fi
@@ -187,7 +202,8 @@ jobs:
             if [[ "$dry_run" == "true" ]]; then
               echo "WOULD-DELETE: $branch"
               echo "- would delete \`$branch\`" >> "$GITHUB_STEP_SUMMARY"
-            elif git push origin --delete "$branch"; then
+            elif python3 -I scripts/branch_cleanup_safety.py delete-branch \
+              --branch "$branch" --expected-sha "${candidate_sha[$branch]}" --delete; then
               deleted=$((deleted + 1))
               echo "DELETED: $branch"
               echo "- deleted \`$branch\`" >> "$GITHUB_STEP_SUMMARY"

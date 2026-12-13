@@ -36,6 +36,17 @@ function worldPageMarkup(): string {
   return source.slice(open + 3, close);
 }
 
+function touchPointer(type: string, pointerId: number, clientX: number, clientY: number): Event {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    pointerId: { value: pointerId },
+    pointerType: { value: "touch" },
+    clientX: { value: clientX },
+    clientY: { value: clientY },
+  });
+  return event;
+}
+
 describe("shell contract validator", () => {
   const cap = "cap";
 
@@ -557,6 +568,60 @@ describe("web shell conformance", () => {
     expect(committed, `browser session drifted; the browser shell's session is now:\n${recorded}`).toEqual(
       session.transcript,
     );
+  });
+
+  it("zooms the browser graph locally without emitting remote input", async () => {
+    root = document.querySelector<HTMLElement>("[data-world-app]") as HTMLElement;
+    const session = FakeSocket.all.find((candidate) => candidate.sent("join").length > 0);
+    if (!session) throw new Error("the browser world session was not opened");
+    const view = q<HTMLElement>("[data-world-view]");
+    const cell = { symbol: "a", fg: 0, bg: 0, bold: false, columns: 1 };
+    session.deliver({
+      type: "view",
+      sequence: 7,
+      view_revision: 2,
+      surface: { kind: "screen", version: 1, width: 2, height: 1, cells: [cell, { ...cell, symbol: "b" }] },
+    });
+    const screen = view.querySelector<HTMLElement>(".id-world-screen");
+    if (!screen) throw new Error("the graph screen was not rendered");
+    expect(view.style.touchAction).toBe("pan-x pan-y");
+    const initialTransform = screen.style.transform;
+    const sentBeforeGesture = session.transcript.filter((entry) => entry.from === "client").length;
+
+    view.dispatchEvent(touchPointer("pointerdown", 1, 20, 20));
+    const oneContactMove = touchPointer("pointermove", 1, 24, 20);
+    view.dispatchEvent(oneContactMove);
+    expect(oneContactMove.defaultPrevented).toBe(false);
+    expect(screen.style.transform).toBe(initialTransform);
+
+    view.dispatchEvent(touchPointer("pointerdown", 2, 44, 20));
+    const pinchMove = touchPointer("pointermove", 2, 64, 20);
+    view.dispatchEvent(pinchMove);
+    expect(pinchMove.defaultPrevented).toBe(true);
+    expect(screen.style.transform).not.toBe(initialTransform);
+    expect(q("[data-world-zoom-level]").textContent).not.toBe("100%");
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
+
+    const pinchClick = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    view.dispatchEvent(pinchClick);
+    expect(pinchClick.defaultPrevented).toBe(true);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
+
+    view.dispatchEvent(touchPointer("pointerup", 2, 64, 20));
+    view.dispatchEvent(touchPointer("pointerup", 1, 24, 20));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const pinchedTransform = screen.style.transform;
+    q<HTMLButtonElement>("[data-world-zoom-in]").click();
+    expect(q("[data-world-zoom-level]").textContent).toBe("240%");
+    expect(screen.style.transform).not.toBe(pinchedTransform);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
+    q<HTMLButtonElement>("[data-world-zoom-reset]").click();
+    expect(q("[data-world-zoom-level]").textContent).toBe("100%");
+    expect(screen.style.transform).toBe(initialTransform);
+    const ordinaryClick = new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 });
+    view.dispatchEvent(ordinaryClick);
+    expect(ordinaryClick.defaultPrevented).toBe(false);
+    expect(session.transcript.filter((entry) => entry.from === "client").length).toBe(sentBeforeGesture);
   });
 
   it("rejects malformed frames and bad chunk_bytes in the upload handler (#5034)", async () => {

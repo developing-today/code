@@ -250,6 +250,22 @@ id join 'id://ticket/XYZ...' --addr 127.0.0.1:17001 --no-relay --command-mode --
 
 Failures: a non-ticket positional is decoded and refused as an invalid invitation, exit `1`. `--json` without `--command-mode` is a clap error, exit `2`. Explicit `NODE`, `--capability`, `--module-hash`, `--release-identity`, `--via`, `--ssh-host-key` and `--world` are unknown arguments at this surface, so the parser rejects them rather than letting them override the ticket. `id world join` keeps its full existing interface.
 
+### If the host cannot be reached
+
+A connection failure does not establish that the host is asleep. Confirm
+with the host operator that the named world is running and reachable. If a
+ticket's embedded address is stale, retry with the host's current `--addr`;
+an explicit address changes where the client dials, not the world or signed
+release the ticket requires. Do not add `--no-relay` unless a direct route
+works or relay use is intentionally disabled.
+
+If the ticket itself has expired or the release cannot be verified, a
+different address does not fix it. Ask the host to confirm the release and
+issue a fresh invitation if needed. Share the ticket only with its intended
+recipient; redact it and any receipt from logs or screenshots. This terminal
+flow needs a reachable host to join. It does not queue turns for offline
+delivery or start a substitute host.
+
 ## `ssh-tunnel`
 
 Reaches a host's world SSH server through iroh, so an ordinary `ssh` client can reach a world behind NAT. This command takes no capability and no admin token: the capability is the SSH password the `ssh` client presents.

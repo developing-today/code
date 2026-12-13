@@ -21,7 +21,7 @@ fn leg_constants_and_helpers() {
     assert!(quoted.starts_with('\''));
     assert!(quoted.ends_with('\''));
 
-    let inner = ssh_inner(&json!({"cmd": ["echo", "hi"]}));
+    let inner = ssh_inner(&json!({"argv": ["echo", "hi"]}));
     assert!(!inner.is_empty());
 
     assert!(cf_access_headers("not-json").is_none());

@@ -22,6 +22,27 @@ Two consequences follow from that gate:
 
 Deployment stays gated on issues #2285 and #3403 until both close.
 
+## Verify the storage boundaries without a Cloudflare account
+
+Use the repository's Fleet GitHub Actions runner against the exact checkout.
+These checks use synthetic fixtures and need Node 24, not credentials.
+
+    cd pkgs/id/hosted-worker
+    node --experimental-transform-types --test test/d1-bridge-ingest-parity.test.ts test/object-plane-r2.test.ts test/storage-contract.test.ts
+
+| Check | What it establishes | What it does not establish |
+| --- | --- | --- |
+| D1 journal | The D1 and Durable Object adapters agree on signed ingest decisions and canonical records when fed the same batches through SQLite-backed test bindings. | Cloudflare D1 replication, multi-region routing, or native-to-hosted synchronization. |
+| R2 object plane | A memory-backed R2 binding exercises the shared adapter contract, partition isolation, publish retry and delete audit events. | Account-level jurisdiction, live R2 availability, or the cost of transferring a real corpus. |
+| Storage contract | The shared DO/D1/Turso declarations and their pure limit, watermark and placement rules are tested together. | A live Turso connection or verification that any hosted route can select it today. |
+
+D1 journal rows and R2 blob bytes serve different roles, not interchangeable
+storage options. Do not move payloads or change placement on the strength
+of this run. Cross-host peer equivalence still needs a native peer and the
+hosted bridge to exchange the same signed objects and agree on their heads,
+released events and fork outcomes. An account-level jurisdiction canary is
+separate, and the deployment gates above still apply.
+
 ## What it would host, and for whom
 
 The hosted data plane for bound hosted-edition users. There is one `UserDO` Durable Object per `binding_id`, holding that user's:

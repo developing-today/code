@@ -9,7 +9,6 @@
         "hash": "blake3:pure1",
         "name": "pure-parser",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -33,7 +32,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -60,7 +58,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -84,7 +81,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -108,7 +104,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -136,7 +131,6 @@
         "hash": "blake3:fs1",
         "name": "scratch-notes",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -171,7 +165,6 @@
         "hash": "blake3:hr1",
         "name": "host-reader",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -206,7 +199,6 @@
         "hash": "blake3:net1",
         "name": "pinger",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },
@@ -241,7 +233,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": { "url": "https://example.invalid/greeter.roc" },
-        "url_bytes_verified": false,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -265,7 +256,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": { "url": "https://example.invalid/greeter.roc" },
-        "url_bytes_verified": false,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -292,7 +282,6 @@
         "hash": "blake3:9f2",
         "name": "greeter",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "1.0.0",
         "world": "chess-room"
       },
@@ -319,7 +308,6 @@
         "hash": "blake3:pure1",
         "name": "pure-parser",
         "source": "registry",
-        "url_bytes_verified": true,
         "version": "0.1.0",
         "world": "chess-room"
       },

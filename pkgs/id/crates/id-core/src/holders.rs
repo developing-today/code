@@ -22,14 +22,12 @@
 //!   so an announcement stays small; the multi-provider scheduler (#2261) is
 //!   the consumer and asks for exact ranges only when it actually fetches.
 //!
-//! Compact vs. full announcements: small worlds announce their full hash set;
-//! large worlds announce a compact summary (a count plus a Bloom filter over
-//! the held hashes). The format is chosen and documented here as
-//! [`HolderAnnouncement::hashes`] (full) with [`HolderAnnouncement::truncated`]
-//! signalling that only the first [`HOLDER_ANNOUNCEMENT_CAP`] hashes are
-//! carried and the remainder must be fetched via the rendezvous query. A
-//! future revision may swap the tail for a Bloom filter without changing the
-//! wire shape beyond the flag.
+//! Compact vs. full announcements: small worlds announce the full exact
+//! set; large worlds announce an exact prefix capped at
+//! [`HOLDER_ANNOUNCEMENT_CAP`]. [`HolderAnnouncement::truncated`] marks the
+//! omission; readers use rendezvous for the rest. V1 does not carry a
+//! Bloom filter. A future negotiated hint is considered in
+//! `doc/2026-12-12_id-holder-bloom-tail/README.md` (#22340).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};

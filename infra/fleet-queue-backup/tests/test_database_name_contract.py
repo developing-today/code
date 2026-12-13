@@ -46,7 +46,8 @@ class DatabaseNameContractTests(unittest.TestCase):
         self.assertTrue("D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry)
         self.assertTrue("backup D1 `fleet-queue-backup`" in registry)
         self.assertTrue(
-            "CF-2 #14942 remains OPEN, so live-source authority is unresolved" in registry
+            "CF-2 #14942 remains OPEN, so live-source authority is unresolved"
+            in registry
         )
 
 

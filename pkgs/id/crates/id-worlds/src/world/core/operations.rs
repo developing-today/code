@@ -2005,8 +2005,12 @@ impl WorldCore {
         token: &JoinCapability,
         event: &WorldEvent,
     ) -> Result<Option<WorldEvent>> {
+        Ok(project_event_for(self.projection_scopes(token)?, event))
+    }
+
+    pub(crate) fn projection_scopes(&self, token: &JoinCapability) -> Result<WorldScopes> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        Ok(project_event_for(self.viewer_scopes(participant_id), event))
+        Ok(self.viewer_scopes(participant_id))
     }
 
     pub(crate) fn viewer_scopes(&self, participant_id: u64) -> WorldScopes {

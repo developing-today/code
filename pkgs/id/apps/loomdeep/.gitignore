@@ -1,0 +1,8 @@
+program/*.wasm*
+web/*.wasm*
+stdio/*-stdio
+
+realm/*.wasm*
+
+trail/*.wasm*
+hollow/*.wasm*

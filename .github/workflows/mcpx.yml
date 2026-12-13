@@ -3,8 +3,11 @@
 # queue timings every run and gates on the longest leg against
 # BUDGET_SECONDS (default 1600: p90 ~1385s + ~15%, measured 2026-12-03
 # over the five latest completed scheduled main test legs; ratchet
-# it as the shape changes, #1985/#1998). When a run goes over budget,
-# read it here:
+# it as the shape changes, #1985/#1998) remains the basic-test budget.
+# The PR stress leg has its own reviewed 3900s (65m) allowance, aligned
+# to its 65m Go timeout; its job limit is 75m. Manual workflow_dispatch
+# runs use the supplied budget for every completed leg. When a run goes
+# over budget, read it here:
 #   1. Read the budget table in the run's job summary first.
 #   2. Queue branch (run-created -> job start large): runners are
 #      saturated or the branch sat queued behind main pushes — check
@@ -25,7 +28,7 @@
 # Shape note (#1973 landed after the budget design): the budget
 # evaluates the `test` leg on pushes and the `stress-pr` leg on PRs.
 # The nightly `stress-nightly` legs are out of budget scope on
-# schedule and manual runs (gating a 60-minute race/shuffle/repeat suite on
+# schedule and manual runs (gating a 75-minute race/shuffle/repeat suite on
 # a basic-test budget would corrupt the flake signal). Manual tiny-budget
 # demos still gate the owned basic-test legs, never the nightly suites.
 # ────────────────────────────────────────────────────────────────────
@@ -53,6 +56,8 @@ name: mcpx
 # (#297).
 
 on:
+  push:
+    branches: [main]
   schedule:
     # Nightly full-suite stress (#1973). Odd minute, off the hour.
     - cron: "23 3 * * *"
@@ -454,7 +459,7 @@ jobs:
       # OpenCode integration suites. The retired V1 adapter is not run here.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
-      - name: bun test
+      - name: bun test plugin/core
         working-directory: pkgs/mcpx
         run: bun test plugin/core/
 
@@ -529,11 +534,14 @@ jobs:
     if: github.event_name == 'pull_request'
     needs: seed
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Verify the PR stress time budget contract (#23352)
+        run: bash .github/scripts/mcpx-stress-budget-contract.test.sh
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
@@ -593,13 +601,13 @@ jobs:
           fi
           if [ -n "$e2e" ]; then
             echo "e2e package (-count=3): $e2e"
-            # One e2e pass is about five minutes of real-time waits, and
-            # -count=3 runs every pass inside one test binary, so go
-            # test's default 10m timeout cannot hold it (#10489). The
-            # explicit timeout sits under the job's 30m, so a hang still
-            # panics with goroutine dumps instead of a runner kill.
+            # Three race passes measured 2507-2842s (42-47m) in PR #20455;
+            # budget 65m for the test and 75m for the job. This leaves
+            # at least 17m over the longest measured run for test variance and
+            # 10m after the Go timeout for setup/cleanup. A real hang still
+            # panics with goroutine dumps before the runner kills the job.
             # shellcheck disable=SC2086
-            go test $e2e -race -shuffle=$seed -count=3 -timeout 25m
+            go test $e2e -race -shuffle=$seed -count=3 -timeout 65m
           fi
 
       - name: Upload runtime feature coverage ledger
@@ -734,12 +742,13 @@ jobs:
           repo = os.environ["REPO"]
           run_id = os.environ["RUN_ID"]
           budget = int(os.environ.get("BUDGET_SECONDS") or 1600)
-          is_main = os.environ.get("EVENT") == "push" and os.environ.get("REF") == "refs/heads/main"
+          event = os.environ.get("EVENT")
+          is_main = event == "push" and os.environ.get("REF") == "refs/heads/main"
 
           # Legs the budget owns: the push test leg and the PR
           # stress leg (#1995, #1973 shape). The nightly
           # stress-nightly legs are out of scope on schedule runs:
-          # gating a 60-minute race/shuffle/repeat suite on a
+          # gating a 75-minute race/shuffle/repeat suite on a
           # PR-test budget would corrupt the flake signal. A manual
           # workflow_dispatch evaluates every completed leg, so the
           # tiny-budget demo gates whatever the dispatch ran.
@@ -808,8 +817,19 @@ jobs:
           ends = [ts(j["completed_at"]) for j in jobs if ts(j.get("completed_at"))]
           wall = (max(ends) - run_started).total_seconds() if ends else 0.0
 
-          over = longest > budget
-          gross = longest > 2 * budget
+          # The PR e2e leg's reviewed timeout budget is 65m, matching the
+          # Go timeout. Keep the basic test's 1600s budget unchanged. A
+          # manual dispatch's explicit budget remains an override for all
+          # completed legs so tiny-budget contract demos retain their meaning.
+          stress_pr_budget = 65 * 60
+          if (longest_name == "stress: PR changed tests (race/shuffle/repeat)"
+                  and event != "workflow_dispatch"):
+              leg_budget = stress_pr_budget
+          else:
+              leg_budget = budget
+
+          over = longest > leg_budget
+          gross = longest > 2 * leg_budget
 
           # Sustained-overrun signal, main only: median longest owned
           # leg over the last 5 completed main runs of THIS workflow
@@ -877,7 +897,7 @@ jobs:
           sustained = bool(median5 is not None and median5 > budget)
 
           if over:
-              print(f"::warning::Longest leg {longest_name} took {longest:.0f}s, over the {budget}s budget (attempt {os.environ['ATTEMPT']}).")
+              print(f"::warning::Longest leg {longest_name} took {longest:.0f}s, over the {leg_budget}s budget (attempt {os.environ['ATTEMPT']}).")
 
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write("## mcpx CI time budget (run attempt %s)\n\n" % os.environ["ATTEMPT"])
@@ -887,7 +907,7 @@ jobs:
               f.write(f"| queue (run created -> job start, max) | {queue:.0f}s |\n")
               f.write("| matrix span | n/a — single-leg shape (see #1985) |\n")
               f.write("| per-leg fixed cost | n/a — single-leg shape (see #1985) |\n")
-              f.write(f"| budget | {budget}s — {'OVER' if over else 'within'} |\n")
+              f.write(f"| budget | {leg_budget}s — {'OVER' if over else 'within'} |\n")
               if is_main:
                   f.write(f"| sustained (median longest, last {len(sample)} main runs) | "
                           f"{median5:.0f}s — {'OVER — rolling issue updated' if sustained else 'within'} |\n"
@@ -899,6 +919,7 @@ jobs:
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"longest_seconds={longest:.0f}\n")
+              f.write(f"budget_seconds={leg_budget}\n")
               f.write(f"over_budget={'true' if over else 'false'}\n")
               f.write(f"gross_over={'true' if gross else 'false'}\n")
               f.write(f"sustained={'true' if sustained else 'false'}\n")
@@ -909,7 +930,7 @@ jobs:
       - name: Gate — fail only on gross (>2x) overruns
         if: steps.measure.outputs.gross_over == 'true'
         run: |
-          echo "::error::Longest leg ${{ steps.measure.outputs.longest_seconds }}s exceeds 2x the ${{ env.BUDGET_SECONDS }}s budget."
+          echo "::error::Longest leg ${{ steps.measure.outputs.longest_seconds }}s exceeds 2x the ${{ steps.measure.outputs.budget_seconds }}s budget."
           exit 1
 
   rolling-issue:

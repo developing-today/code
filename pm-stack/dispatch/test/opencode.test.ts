@@ -146,7 +146,10 @@ describe("OpenCodeClient response stream failures (#19567; oracle = attributed u
         );
       }) as typeof fetch;
       try {
-        const client = new OpenCodeClient("http://opencode.test", authFile("stream.json", JSON.stringify({ password: "pw" })));
+        const client = new OpenCodeClient(
+          "http://opencode.test",
+          authFile("stream.json", JSON.stringify({ password: "pw" })),
+        );
         const err = await client.sendPrompt("ses/body", "hello").catch((e: unknown) => e);
         expect(err).toBeInstanceOf(OpenCodeError);
         expect((err as OpenCodeError).status).toBe(502);

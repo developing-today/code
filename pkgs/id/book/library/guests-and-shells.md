@@ -6,7 +6,7 @@ This chapter covers the two kinds of consumer that sit at the edge of the librar
 
 ## The shared platform package
 
-All Roc guests build against one platform package, `pkgs/id/examples/roc-world/`: `platform.roc` plus a freestanding Zig host adapter (`host/src/host.zig`, `host/src/native_worker.zig`, and the generated `host/src/roc_platform_abi.zig`), pinned to Roc nightly-2026-10-04-130536d per the app READMEs, with Zig 0.16. The platform exposes six pure-Roc modules to apps, declared in `platform.roc` as `exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText]`.
+All Roc guests build against one platform package, `pkgs/id/examples/roc-world/`: `platform.roc` plus a freestanding Zig host adapter (`host/src/host.zig`, `host/src/native_worker.zig`, and the generated `host/src/roc_platform_abi.zig`), pinned to Roc nightly-2026-10-04-130536d per the app READMEs, with Zig 0.16. The platform exposes nine pure-Roc modules to apps, declared in `platform.roc` as `exposes [Screen, Key, RocJson, RocGrid, RocCap, RocText, Term, Ui, Line]`.
 
 Every app provides the same eight functions (the `requires` block in `platform.roc`); an app with no use for one provides a stub:
 
@@ -37,9 +37,9 @@ The runtime provider set named in `ABI.md` is `time.now`, `time.tick` (subscribe
 
 The Roc client library is `RocCap`: a session issuing request ids `r0`, `r1`, and so on, with `issue`, `attach`, `requests`, and `route`, and builders `chat_request`, `now_request`, `players_request`, `world_request`, `history_request`, `records_request`, `schedule_at_request`, and `schedule_cancel_request`.
 
-## The Roc guest apps: 66 packaged, plus the examples guests
+## The Roc guest apps: packaged roster and examples
 
-Checked-in `.wasm` artefacts sit beside most apps, so the host conformance suites run without a Roc toolchain. `pkgs/id/apps/` holds 66 packaged apps: the original four (tic-tac-toe, space-invaders, checkers and chess), treated in detail in the table below, plus the 38 multiplatform apps added 2026-12-01, enumerated compactly after it, plus 24 further apps added 2026-12-09/10, named after that enumeration. Ten further guests live in `pkgs/id/examples/` and share the detailed table.
+Checked-in `.wasm` artefacts sit beside most apps, so the host conformance suites run without a Roc toolchain. The current manifest-derived [roster](../reference/app-roster.md) contains 87 packaged apps. The table below documents the original four apps, the 38 added 2026-12-01, 24 added 2026-12-09/10, and 10 more added after those batches, and 10 more added 2026-12-11/12 — `launchpad` (#23197) and the nine Roc games of #23609 (`bellhop-peak`, `cairn`, `drift-salvage`, `emberhold`, `faultline`, `lantern-karts`, `prism-quay`, `switchback` and `tide-lines`); the lending app added by this slice is not yet described in the table. This list is illustrative rather than exhaustive; the generated roster is the source for current app IDs, sources and declared hosts. Ten further guests live in `pkgs/id/examples/` and share the detailed table.
 
 | App              | Location                     | What it does                                                                                                                                                                                                                                                                                                                                                    |
 | ---------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -103,6 +103,8 @@ The other 38 packaged apps, compactly (the description is each app's own `app.to
 
 The 24 apps added 2026-12-09/10, compactly (the living catalogue is [Starter-library catalogue: the living conformance record](../research/starter-catalogue.md)): `backgammon` (seeded-dice backgammon), `battleship` (per-viewer views and commit-reveal placements), `bricks`, `cal-personal` (calendar with iCalendar import, export and recurrence, plus pinned-tzdb time zones and `schedule.at` alarms), `cal-shared` (a mergeable multi-writer calendar log with per-viewer free/busy), `calc-basic` (an exact base-10 calculator on Roc `Dec`), `calc-graph`, `calc-prog`, `calc-sci-rpn`, `calc-units-fx` (the calculator family, slices 2–5), `checklist` (offline mergeable shared lists), `connect-four`, `contacts` (a petname contact book with vCard import and export), `craps`, `farkle`, `go`, `light-trails`, `mancala`, `paddle-ball`, `poll` (plurality, approval and ranked-choice polls), `reversi`, `timers` (background Pomodoro and countdown fires), `trio-drop` (a falling-block game), and `yacht`.
 
+The 10 apps added since: `atlas-notes`, `bill-split`, `bridge`, `codenames`, `hearts`, `meeting-planner`, `patience`, `recipe-scaler`, `spades` and `study`.
+
 Two neighbours in `examples/` are not apps. `examples/roc-world/` is the shared platform package itself, and `examples/roc-import-policy/` is a compile-fixture matrix (`fixtures.json`) for the import gate (#5994, #5956), executed by the `id-caps` integration test.
 
 ## The Rust twins
@@ -113,7 +115,7 @@ One Rust file in `examples/` is not a guest at all: `examples/session_checkpoint
 
 ## Shells as consumers of the facade
 
-Both shells are workspace members but not default members, and both production-depend on the facade with `default-features = false, features = ["world"]`. ARCHITECTURE.md lists them as workspace members with no dependents, which is true and incomplete: they are consumers of the public surface — in fact the only two production consumers of the facade outside the workspace's internal graph (disagreement LIB-12). Each also dev-depends on `id-worlds` with the `sandbox` feature for tests.
+Both shells are workspace members but not default members, and both production-depend on the facade with `default-features = false, features = ["world"]`. ARCHITECTURE.md lists them as workspace members with no dependents, which is true and incomplete: they are consumers of the public surface — two of the four production consumers of the facade outside the workspace's internal graph (the tui shell and the firmware production-depend on the facade the same way) (disagreement LIB-12). Each also dev-depends on `id-worlds` with the `sandbox` feature for tests.
 
 ### id-native-shell
 
@@ -121,7 +123,7 @@ Purpose (from its `Cargo.toml`): "Native reference shell for id (F13.6, design #
 
 The shell is a client only. It connects to a world host over the existing session protocol, renders the host's `view` frames, and emits only the client frames the contract already names: `input`, `paste`, `resize`, `chat`. It adds no frame kinds, needs no host change, and no shell frame depends on the guest ABI.
 
-Public modules (8): `audio`, `directory`, `events`, `form`, `providers`, `render`, `scene`, `widget`; a private `session` module's surface is re-exported at the crate root, as is `providers`. The library surface includes the frame builders `input_frame`, `input_frame_with_revision`, `paste_frame`, `resize_frame`, `chat_frame`, `agent_join_frame`, `screen_subscribe_frame`; the view fallback `present(data, surface)`; `ShellConfig::new(world)`; `FrameError`; and `session::run_session`, the live `WorldClient` session loop feeding `render::PresentedView`. The binary is `src/main.rs`: it parses `--node` and `--capability`, builds a Bevy `App` with `DefaultPlugins` plus the shell's render, scene, audio, and widget plugins, and — when a node is given — runs a `SessionBridge` resource.
+Public modules (11): `audio`, `commands`, `directory`, `events`, `form`, `offline_working_set`, `providers`, `render`, `scene`, `tag_suggestions`, `widget`; a private `session` module's surface is re-exported at the crate root, as is `providers`. The library surface includes the frame builders `input_frame`, `input_frame_with_revision`, `paste_frame`, `resize_frame`, `chat_frame`, `agent_join_frame`, `screen_subscribe_frame`; the view fallback `present(data, surface)`; `ShellConfig::new(world)`; `FrameError`; and `session::run_session`, the live `WorldClient` session loop feeding `render::PresentedView`. The binary is `src/main.rs`: it parses `--node` and `--capability`, builds a Bevy `App` with `DefaultPlugins` plus the shell's render, scene, audio, and widget plugins, and — when a node is given — runs a `SessionBridge` resource.
 
 The session connects through the facade, not through `id-worlds` directly: the `connect` helper above `main` calls `id::world_net::WorldClient::connect(&endpoint, addr)`. That call is the shell-as-consumer pattern in one line. The shell's command-line surface — a hand-rolled parser with no clap, no `--help`, and exit code 2 on argument errors — is documented in [id-native-shell](../reference/native-shell.md).
 

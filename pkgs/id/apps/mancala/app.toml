@@ -13,8 +13,9 @@ mode = "adapter"
 route = "/mancala"
 
 [platforms]
-supported = ["roc-world"]
+supported = ["roc-world", "roc-web-wasm"]
 default_surface = "text"
 line_mode = true
+wasm_bundle = "web/mancala-web.wasm"
 purity = "pure"
 permissions = []

@@ -1,0 +1,21 @@
+[app]
+id = "drift-salvage"
+name = "Drift Salvage"
+version = "0.1.0"
+description = "Pilot a salvage tug through moving rocks. Manage momentum while collecting lost cargo."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/drift-salvage"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/drift-salvage-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

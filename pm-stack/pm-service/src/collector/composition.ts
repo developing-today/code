@@ -15,8 +15,10 @@ export interface HostedCollectorEnvironment {
   PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
 }
 
-export type HostedCollectorConfiguration = Pick<CollectorDeps,
-  "tokens" | "fetchFn" | "ingestDoFor" | "boardDoFor" | "now"> & {
+export type HostedCollectorConfiguration = Pick<
+  CollectorDeps,
+  "tokens" | "fetchFn" | "ingestDoFor" | "boardDoFor" | "now"
+> & {
   /** Explicit active hosted binding in central tenancy, not a jurisdiction hint. */
   bindingId: string;
 };

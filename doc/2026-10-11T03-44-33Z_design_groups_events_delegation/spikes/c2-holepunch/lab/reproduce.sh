@@ -67,7 +67,16 @@ for nat_a in cone restricted symmetric; do
   done
 done
 
-successful=$(grep -Ec '^== .*\(dial exit 0\)$' "$RESULTS_FILE" || true)
+# Count successes from the per-cell status files run.sh writes as each cell
+# finishes, not from the report file: the report goes through an asynchronous
+# tee, so grepping it here can read it before the writer flushes and undercount
+# successful cells (#22821). A cell with no status file never reached its dial
+# and counts as a failure.
+successful=0
+for status_file in "$RUN_LOGS"/*/dial-status; do
+  [ -f "$status_file" ] || continue
+  [ "$(cat "$status_file")" = "0" ] && successful=$((successful + 1))
+done
 printf '\nCompleted %s/9 matrix cells; dial exit 0 recorded for %s.\n' "$completed" "$successful"
 if [ "$completed" -ne 9 ] || [ "$successful" -ne 9 ]; then
   echo "matrix did not complete successfully; inspect this results file and the temporary logs at $RUN_LOGS" >&2

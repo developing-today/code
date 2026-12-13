@@ -84,6 +84,11 @@
         </div>
 
         <div class="controls-bar">
+          <form id="line-controls" class="control-group" hidden>
+            <label class="group-label" for="app-line">Command</label>
+            <input id="app-line" class="select-input" size="25" maxlength="160" required autocomplete="off" />
+            <button type="submit" class="btn btn-primary">Run</button>
+          </form>
           <div id="seat-controls" class="control-group" hidden>
             <span class="group-label">Active Seat:</span>
             <button type="button" id="btn-seat-1" class="btn btn-sm active">

@@ -30,6 +30,8 @@ cleanup() {
   rm -rf "$runtime"
 }
 trap cleanup EXIT
+python3 "$app_dir/verify_citation.py"
+python3 "$app_dir/verify_study.py"
 python3 "$app_dir/verify_shelf.py"
 (cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-core --bin id-atlas-notes)
 (cd "$id_workspace" && cargo build --locked --target-dir "$id_target" -p id-directory --bin id-atlas-notes-access)
@@ -39,11 +41,14 @@ atlas_binary="$atlas_target/debug/atlas-search"
 export ID_APPS_DIR="$id_workspace/apps"
 export ID_ATLAS_NOTES_CONTRACT="$id_binary"
 export ID_ATLAS_NOTES_ACCESS="$id_target/debug/id-atlas-notes-access"
+python3 "$app_dir/verify_authored.py" "$id_binary" "$ID_ATLAS_NOTES_ACCESS"
+python3 "$app_dir/verify_occurrences.py" "$id_binary" "$atlas_binary" "$runtime/duplicate-notes"
+export ATLAS_NOTES_DUPLICATE_SCRIPT="$runtime/duplicate-notes/serve.py"
 python3 "$app_dir/verify_policy.py" --binary "$id_binary" --atlas-binary "$atlas_binary"
 python3 "$app_dir/verify_policy.py" --binary "$id_binary"
-python3 "$app_dir/verify_grant.py" --binary "$id_binary" --access-binary "$id_target/debug/id-atlas-notes-access" --receipt "$receipt_dir/terminal-receipt.json"
+python3 "$app_dir/verify_grant.py" --binary "$id_binary" --access-binary "$id_target/debug/id-atlas-notes-access" --session-atlas-binary "$atlas_binary" --receipt "$receipt_dir/terminal-receipt.json"
 log=$(mktemp)
-"$id_binary" --port 0 --access-binary "$id_target/debug/id-atlas-notes-access" --state "$runtime/host-grants.json" >"$log" &
+"$id_binary" --port 0 --session-atlas-binary "$atlas_binary" --access-binary "$id_target/debug/id-atlas-notes-access" --state "$runtime/host-grants.json" >"$log" &
 server_pid=$!
 for ((i = 0; i < 200; i++)); do
   if ! kill -0 "$server_pid" 2>/dev/null; then
@@ -63,5 +68,6 @@ bun install --frozen-lockfile
 bun ./node_modules/@playwright/test/cli.js install --with-deps chromium
 export ATLAS_NOTES_BASE_URL="$base_url"
 export ATLAS_NOTES_BROWSER_RECEIPT="$receipt_dir/browser-receipt.json"
+export ATLAS_NOTES_SESSION_ATLAS="$atlas_binary"
 export ATLAS_NOTES_SERVICE_SCRIPT="$app_dir/serve.py"
 bun ./node_modules/@playwright/test/cli.js test -c atlas-notes.config.ts

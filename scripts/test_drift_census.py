@@ -168,14 +168,35 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
             inventory = pathlib.Path(directory) / "workers.json"
             inventory.write_text('{"workers":[{"name":"one","state":"in service"}]}')
             output = pathlib.Path(directory) / "snapshot.json"
-            base = ["--workers-json", str(inventory), "--main-rev", "a" * 40, "--output", str(output)]
+            base = [
+                "--workers-json",
+                str(inventory),
+                "--main-rev",
+                "a" * 40,
+                "--output",
+                str(output),
+            ]
 
             for duplicate in ("--workers-json", "--main-rev", "--output"):
-                args = base + [duplicate, str(inventory) if duplicate != "--main-rev" else "b" * 40]
+                args = base + [
+                    duplicate,
+                    str(inventory) if duplicate != "--main-rev" else "b" * 40,
+                ]
                 with self.subTest(option=duplicate):
-                    with patch.dict(snapshot.os.environ, {"CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "test-token"}):
+                    with patch.dict(
+                        snapshot.os.environ,
+                        {
+                            "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                            "CLOUDFLARE_API_TOKEN": "test-token",
+                        },
+                    ):
                         with contextlib.redirect_stderr(io.StringIO()) as stderr:
-                            with patch.object(snapshot.Path, "read_text") as read_inventory, patch.object(snapshot, "urlopen") as request:
+                            with (
+                                patch.object(
+                                    snapshot.Path, "read_text"
+                                ) as read_inventory,
+                                patch.object(snapshot, "urlopen") as request,
+                            ):
                                 with self.assertRaises(SystemExit) as raised:
                                     snapshot.main(args)
                     self.assertEqual(raised.exception.code, 2)
@@ -184,15 +205,30 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                     request.assert_not_called()
                     self.assertFalse(output.exists())
 
+    def test_snapshot_rejects_duplicate_in_service_worker_names(self):
+        # #24106: a duplicated in-service name must fail closed, not
+        # silently overwrite the first probe in observed/diagnostics.
+        workers = [
+            {"name": "one", "state": "in service"},
+            {"name": "one", "state": "in service"},
+        ]
+        with patch.object(
+            snapshot,
+            "_active_revision_details",
+            return_value=("a" * 40, "diag"),
+        ):
+            with self.assertRaisesRegex(ValueError, "duplicate in-service"):
+                snapshot.observe_workers(
+                    workers, "0" * 32, "test-token", diagnostics={}
+                )
+
     def test_snapshot_uses_active_revision_and_keeps_unreadable_workers_visible(self):
         version_id = "12345678-1234-1234-1234-123456789abc"
         requests = []
 
         def open_api(request, timeout):
             self.assertEqual(timeout, 10)
-            self.assertEqual(
-                request.get_header("Authorization"), "Bearer test-token"
-            )
+            self.assertEqual(request.get_header("Authorization"), "Bearer test-token")
             requests.append(request.full_url)
             if "/workers/scripts/one/deployments?" in request.full_url:
                 return io.BytesIO(
@@ -203,7 +239,10 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                                 "deployments": [
                                     {
                                         "versions": [
-                                            {"version_id": version_id, "percentage": 100}
+                                            {
+                                                "version_id": version_id,
+                                                "percentage": 100,
+                                            }
                                         ]
                                     }
                                 ]
@@ -226,7 +265,9 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                 )
             if "/workers/scripts/two/deployments?" in request.full_url:
                 raise TimeoutError("offline")
-            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+            raise AssertionError(
+                f"unexpected Cloudflare API request: {request.full_url}"
+            )
 
         workers = [
             {
@@ -290,7 +331,9 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
                         }
                     ).encode()
                 )
-            raise AssertionError(f"unexpected Cloudflare API request: {request.full_url}")
+            raise AssertionError(
+                f"unexpected Cloudflare API request: {request.full_url}"
+            )
 
         resolved = type("Completed", (), {"returncode": 0, "stdout": sha + "\n"})()
         with (
@@ -311,6 +354,109 @@ class CloudflareLiveSnapshotTests(unittest.TestCase):
         with patch("subprocess.run", return_value=failed):
             self.assertIsNone(snapshot._git_tag_revision("git-aaaaaaaaaaaa"))
         self.assertIsNone(snapshot._git_tag_revision("release-aaaaaaaaaaaa"))
+
+    def test_unreadable_revision_diagnostics_expose_shape_without_values(self):
+        version_id = "12345678-1234-1234-1234-123456789abc"
+        message_secret = "deploy-secret-value-should-not-leak"
+        tag_secret = "gha-aaaaaaaaaaaa"
+        token_secret = "private-token-value-should-not-leak"
+
+        def open_api(request, timeout):
+            if "/workers/scripts/decision-events/deployments?" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "deployments": [
+                                    {
+                                        "versions": [
+                                            {
+                                                "version_id": version_id,
+                                                "percentage": 100,
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                        }
+                    ).encode()
+                )
+            if "/workers/workers/decision-events/versions/" in request.full_url:
+                return io.BytesIO(
+                    json.dumps(
+                        {
+                            "success": True,
+                            "result": {
+                                "annotations": {
+                                    "workers/message": message_secret,
+                                    "workers/tag": tag_secret,
+                                    "private/key": token_secret,
+                                },
+                                "metadata": {
+                                    "annotations": {"workers/tag": "git-short"}
+                                },
+                            },
+                        }
+                    ).encode()
+                )
+            raise AssertionError(
+                f"unexpected Cloudflare API request: {request.full_url}"
+            )
+
+        diagnostics = {}
+        worker = [{"name": "decision-events", "state": "in service"}]
+        with patch.object(snapshot, "urlopen", side_effect=open_api):
+            observed = snapshot.observe_workers(
+                worker, "0" * 32, "test-token", diagnostics=diagnostics
+            )
+
+        self.assertEqual(observed, {"decision-events": "unreadable"})
+        diagnostic = diagnostics["decision-events"]
+        self.assertIn("annotations=top-level+metadata", diagnostic)
+        self.assertIn("message=present-non-sha", diagnostic)
+        self.assertIn("tag=gha-12-hex+malformed-known-prefix", diagnostic)
+        self.assertNotIn(message_secret, diagnostic)
+        self.assertNotIn(tag_secret, diagnostic)
+        self.assertNotIn(token_secret, diagnostic)
+        self.assertNotIn("private/key", diagnostic)
+
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = pathlib.Path(directory) / "workers.json"
+            inventory.write_text(json.dumps({"workers": worker}))
+            output = pathlib.Path(directory) / "snapshot.json"
+            with (
+                patch.dict(
+                    snapshot.os.environ,
+                    {
+                        "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                        "CLOUDFLARE_API_TOKEN": "test-token",
+                    },
+                ),
+                patch.object(snapshot, "urlopen", side_effect=open_api),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                self.assertEqual(
+                    snapshot.main(
+                        [
+                            "--workers-json",
+                            str(inventory),
+                            "--main-rev",
+                            "a" * 40,
+                            "--output",
+                            str(output),
+                        ]
+                    ),
+                    0,
+                )
+            log = stdout.getvalue()
+            self.assertIn("unreadable metadata: decision-events:", log)
+            self.assertIn("tag=gha-12-hex+malformed-known-prefix", log)
+            self.assertNotIn(message_secret, log)
+            self.assertNotIn(tag_secret, log)
+            self.assertNotIn(token_secret, log)
+            self.assertNotIn("private/key", log)
+            self.assertNotIn("diagnostics", output.read_text())
 
     def test_snapshot_does_not_guess_from_split_deployment(self):
         workers = [
@@ -673,6 +819,86 @@ class SandboxVersionArgvTests(unittest.TestCase):
                 'BWS_URL="https://example.test/bws-v2.1.0.zip"\n'
             )
             self.assertEqual(census.sandbox_pins(pathlib.Path(tmp))["fleet"], "abc1234")
+
+
+class SnapshotBoundaryTests23977(unittest.TestCase):
+    """#23977: output write unguarded; observe_workers ValueError
+    tracebacked main on a nameless in-service Worker."""
+
+    def _run_main(self, workers, output):
+        with tempfile.TemporaryDirectory() as directory:
+            inventory = pathlib.Path(directory) / "workers.json"
+            inventory.write_text(json.dumps({"workers": workers}))
+            with patch.dict(
+                snapshot.os.environ,
+                {
+                    "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                    "CLOUDFLARE_API_TOKEN": "test-token",
+                },
+            ):
+                with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    with patch.object(snapshot, "urlopen") as request:
+                        rc = snapshot.main(
+                            [
+                                "--workers-json",
+                                str(inventory),
+                                "--main-rev",
+                                "a" * 40,
+                                "--output",
+                                str(output),
+                            ]
+                        )
+            return rc, stderr.getvalue(), request
+
+    def test_nameless_in_service_worker_named_error_not_traceback(self):
+        for worker in (
+            {"state": "in service"},
+            {"name": "", "state": "in service"},
+            {"name": 7, "state": "in service"},
+        ):
+            with tempfile.TemporaryDirectory() as directory:
+                output = pathlib.Path(directory) / "snapshot.json"
+                rc, stderr, request = self._run_main([worker], output)
+                self.assertEqual(rc, 1, worker)
+                self.assertIn("missing its name", stderr)
+                request.assert_not_called()
+                self.assertFalse(output.exists())
+
+    def test_output_directory_and_missing_parent_named_error(self):
+        worker = {"name": "one", "state": "in service"}
+
+        # Probe fails offline -> unreadable, still reaches the write.
+        def offline(request, timeout):
+            raise TimeoutError("offline")
+
+        with tempfile.TemporaryDirectory() as directory:
+            outdir = pathlib.Path(directory) / "outdir"
+            outdir.mkdir()
+            for output in (outdir, pathlib.Path(directory) / "nope" / "s.json"):
+                with tempfile.TemporaryDirectory() as inv_dir:
+                    inventory = pathlib.Path(inv_dir) / "workers.json"
+                    inventory.write_text(json.dumps({"workers": [worker]}))
+                    with patch.dict(
+                        snapshot.os.environ,
+                        {
+                            "CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+                            "CLOUDFLARE_API_TOKEN": "test-token",
+                        },
+                    ):
+                        with contextlib.redirect_stderr(io.StringIO()) as stderr:
+                            with patch.object(snapshot, "urlopen", side_effect=offline):
+                                rc = snapshot.main(
+                                    [
+                                        "--workers-json",
+                                        str(inventory),
+                                        "--main-rev",
+                                        "a" * 40,
+                                        "--output",
+                                        str(output),
+                                    ]
+                                )
+                    self.assertEqual(rc, 1, output)
+                    self.assertIn("cannot write snapshot output", stderr.getvalue())
 
 
 if __name__ == "__main__":

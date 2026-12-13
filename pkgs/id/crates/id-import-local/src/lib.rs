@@ -4,6 +4,8 @@
 //! crate performs no filesystem or network access and never retains file
 //! contents in the returned manifest.
 
+pub mod filing;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LocalTextCompanion<'a> {
     pub relative_path: &'a str,
@@ -58,13 +60,19 @@ pub fn local_intake_manifest(
 
     // Group by the actual bytes first. The digest is metadata and the common
     // group identifier, but equality never relies on collision resistance.
-    let mut groups: BTreeMap<[u8; 32], BTreeSet<Vec<u8>>> = BTreeMap::new();
-    for (_, bytes) in &normalized {
-        let digest = *blake3::hash(bytes).as_bytes();
-        groups.entry(digest).or_default().insert(bytes.to_vec());
-    }
+    // Borrow each payload and carry its digest forward instead of allocating
+    // byte-for-byte copies or hashing the same record again on lookup.
+    let mut groups: BTreeMap<[u8; 32], BTreeSet<&[u8]>> = BTreeMap::new();
+    let normalized: Vec<_> = normalized
+        .into_iter()
+        .map(|(relative_path, bytes)| {
+            let digest = *blake3::hash(bytes).as_bytes();
+            groups.entry(digest).or_default().insert(bytes);
+            (relative_path, digest, bytes)
+        })
+        .collect();
 
-    let mut group_ids: BTreeMap<([u8; 32], Vec<u8>), String> = BTreeMap::new();
+    let mut group_ids: BTreeMap<([u8; 32], &[u8]), String> = BTreeMap::new();
     for (digest, contents) in groups {
         let digest_hex = hex_digest(&digest);
         let collision = contents.len() > 1;
@@ -80,10 +88,9 @@ pub fn local_intake_manifest(
 
     Ok(normalized
         .into_iter()
-        .map(|(relative_path, bytes)| {
-            let digest = *blake3::hash(bytes).as_bytes();
+        .map(|(relative_path, digest, bytes)| {
             let duplicate_group = group_ids
-                .get(&(digest, bytes.to_vec()))
+                .get(&(digest, bytes))
                 .expect("every input's exact bytes were assigned a group")
                 .clone();
             ManifestEntry {
@@ -205,6 +212,33 @@ mod tests {
         let actual_groups: BTreeSet<BTreeSet<String>> = actual.into_values().collect();
         let expected_groups: BTreeSet<BTreeSet<String>> = expected.into_values().collect();
         assert_eq!(actual_groups, expected_groups);
+    }
+
+    #[test]
+    fn local_intake_manifest_groups_identical_bytes_from_separate_buffers() {
+        let first = vec![b'a'; 4096];
+        let second = first.clone();
+        let mut distinct = first.clone();
+        distinct[4095] = b'b';
+
+        let records = [
+            LocalTextCompanion {
+                relative_path: "a/receipt.txt",
+                bytes: &first,
+            },
+            LocalTextCompanion {
+                relative_path: "b/copy.txt",
+                bytes: &second,
+            },
+            LocalTextCompanion {
+                relative_path: "b/receipt.txt",
+                bytes: &distinct,
+            },
+        ];
+        let manifest = local_intake_manifest(&records).unwrap();
+        assert_eq!(manifest[0].duplicate_group, manifest[1].duplicate_group);
+        assert_ne!(manifest[0].duplicate_group, manifest[2].duplicate_group);
+        assert!(manifest.iter().all(|entry| entry.byte_length == 4096));
     }
 
     #[test]

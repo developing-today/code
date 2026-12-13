@@ -38,6 +38,35 @@ The disclosure contract is per policy. The existing local/remote design assigns 
 
 **Local host numerics.** An optional host capability can accept checked typed buffers with dtype, rank, dimensions and explicit packed byte order. Check dimensions and total bytes before allocation. faer suits larger decompositions, nalgebra supplies low-dimensional geometry, and ndarray supplies strided host-side arrays. A transpose or noncontiguous slice must be repacked for the guest ABI. Pin overflow, precision, unsupported-operation and cancellation behavior. Record numerical provenance and tolerance for general floating math. A replayable core that requires exact simulation state can use specified fixed-point operations or read a previously committed output. FastEmbed's defaults may download models; the existing Atlas embedder consumes caller-supplied runtime/model inputs and is the first adapter candidate. No new numerical dependency follows from this comparison. [faer](https://docs.rs/faer/latest/faer/) · [nalgebra](https://www.nalgebra.rs/docs/user_guide/points_and_transformations/) · [ndarray](https://docs.rs/ndarray/latest/ndarray/doc/ndarray_for_numpy_users/index.html) · [FastEmbed](https://docs.rs/fastembed/latest/fastembed/)
 
+## Explain one graph result offline
+
+[IDEA-0230 and issue #22290](https://github.com/developing-today/code/issues/22290)
+ask a reader to reconstruct why a result appeared, not just inspect who
+returned it. This is a design checkpoint, not an available explanation API.
+Start with one selected result and an explicitly authorized evidence set.
+Do not copy the search corpus or infer permission to follow another source.
+
+| Question | What the current code can establish | What the next slice must add |
+| --- | --- | --- |
+| Who returned the row? | The [fixed-route proof](https://github.com/developing-today/code/blob/main/pkgs/id/src/graph/federation/proof.rs) verifies the named responder against the signed request. It does not prove that a relay participated or that results are complete. | Preserve the request binding and distinguish a responder receipt from an author's signature. |
+| Which evidence supports the row? | The [result pack](https://github.com/developing-today/code/blob/main/pkgs/id/src/graph/federation/evidence.rs) bounds the disclosed closure, checks available projected edge relations and endpoints, and verifies hydrated content before committing it. It does not rerun a ranked search. | Select only the admitted assertion and necessary source references. Include the content profile and ID, the admitted event or causal cut, and the lens and index generation when they actually participated. Do not substitute a responder signature for missing source evidence. |
+| Why was it ranked here? | A returned descriptor, optional edge closure and receipt are not the authorized candidate set. They cannot establish the position of omitted candidates. | Recompute ranking only with an authorized, complete, pinned candidate fixture and the matching index and ranker versions. Otherwise label ranking unaudited. |
+
+A first fixture should use two synthetic notes and one admitted citation at a
+fixed causal cut. Select the citation once by object ID and once by a ranked
+hit. Open the exported descriptor evidence in a clean offline reader and
+compare the ID, source profile and assertion against the pinned source. A
+result with no visible match must stay empty. Missing evidence, a mismatched
+cut and a changed generation should each produce a distinct explanation
+status, not a successful partial result that looks verified.
+
+Test revocation between selection and a fresh evidence fetch. A disconnected
+reader cannot learn a new revocation, so any cached report must identify its
+last verified cut and must not claim fresh authority. An already authorized
+copy cannot be recalled. No denied label or neighboring note should appear in
+the evidence or the refusal. Keep cached visibility separate from proof of
+integrity.
+
 ## Merge policy by content class
 
 | Content                                                   | Current decision or candidate for evaluation                                                                                                                  | Independent oracle                                                                                                                                                         |
@@ -49,6 +78,23 @@ The disclosure contract is per policy. The existing local/remote design assigns 
 | Structured history with explicit conflicts                | Evaluate Automerge when a consumer specifically requires per-change collaborative history. Existing multi-value conflicts remain inspectable via its APIs.    | Two concurrent property writes retain alternative values and provenance. A CRDT actor ID alone cannot authorize either write.                                              |
 
 Use an event envelope binding the codec/version, document, mutation scope, payload digest and justified causal frontier for an adapter. Validate authorization before hydration/import. An opaque batch supports only whole-document authority unless the host can verify each operation's scope and provenance. Document revocation and concurrent-write semantics explicitly; model stale, causally later and genuinely concurrent writes on isolated peers, then reconcile against the approved policy. Never infer authorization from wall-clock timestamp or arrival order. A codec migration starts a new signed epoch with an immutable source checkpoint and semantic comparison. [Loro tree](https://www.loro.dev/docs/tutorial/tree) · [Loro versioning](https://loro.dev/docs/advanced/version_deep_dive) · [Yjs updates](https://docs.yjs.dev/api/document-updates) · [Yrs encodings](https://docs.rs/yrs/latest/yrs/) · [Automerge conflicts](https://automerge.org/docs/reference/documents/conflicts/) · [Local-first access control research](https://www.inkandswitch.com/keyhive/notebook/)
+
+### Verified CRDT fixtures
+
+These isolated Fleet runs cover specific conflict contracts, not a common
+workload or a production comparison. The B14 decision to defer adoption remains.
+
+| Content class and pin | Observed result | Important gap |
+| --- | --- | --- |
+| Shared text, Loro 1.13.3 | Both concurrent same-position inserts survived once through opposite delivery, duplicate replay and snapshot reopen. [Receipt](https://github.com/dezren39/fleet/actions/runs/48939860780/job/150521945875) | No Unicode splice, rich-text, or intention comparison. |
+| Movable outline, Loro 1.13.3 | Opposing offline moves converged to the same acyclic rooted tree and retained all original IDs and labels after replay and reopen. [Receipt](https://github.com/dezren39/fleet/actions/runs/48946910984/job/150544818674) | No sibling-order, delete-versus-move or reconnect policy evidence. |
+| External Yjs text, Yjs 13.6.27 and Yrs WASM (ywasm 0.28.2) | Both v1 update directions preserved two ASCII inserts, duplicates changed nothing, and each binding reopened from the other. [Receipt](https://github.com/dezren39/fleet/actions/runs/48952257297/job/150562053335) | No v2, Unicode offsets, marks, anchors, or transport evidence. |
+| Scalar metadata conflict, Automerge 3.5.0 | Reverse merge and reopen preserved both values. Explicit resolution persisted and left four changes in history. [Receipt](https://github.com/dezren39/fleet/actions/runs/48949588246/job/150553385217) | No performance, application conflict policy, or signed author proof. |
+
+The next acceptance step is a representative, authorized workload with
+documented conflict outcomes and a comparable event-log baseline. None of these
+fixtures establishes grants, revocation behavior, signed provenance, lossless
+codec migration, or suitability of a public graph deployment.
 
 ## Working order and proof
 

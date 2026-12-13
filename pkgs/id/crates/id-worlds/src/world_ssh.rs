@@ -30,10 +30,10 @@ use std::{
     fmt::Write as _,
     net::SocketAddr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures_lite::StreamExt;
@@ -130,6 +130,7 @@ fn display_exit_bytes(mode: DisplayMode, last_frame_rows: usize) -> String {
 }
 /// Input bytes dropped before the session tells the viewer about it.
 const INPUT_DROP_NOTICE_BYTES: usize = 1024;
+const INPUT_DROP_WARNING_INTERVAL: Duration = Duration::from_secs(1);
 /// Largest line the terminal presenter will accept for one form response.
 const MAX_FORM_RESPONSE_BYTES: usize = crate::world_caps::MAX_EVENT_BYTES;
 /// ALPN for SSH-over-iroh tunnels (F13.3): each bidirectional stream is one
@@ -360,8 +361,10 @@ impl Server for SshServer {
             login: None,
             input: None,
             viewport: None,
+            pending_resize: Arc::new(Mutex::new(None)),
             display: None,
             dropped_input: Arc::new(AtomicUsize::new(0)),
+            dropped_input_warnings: DroppedInputWarnings::default(),
             exec: None,
             exec_backlog: Arc::new(AtomicUsize::new(0)),
             options: self.options,
@@ -396,6 +399,9 @@ struct SshClient {
     login: Option<Login>,
     input: Option<mpsc::Sender<SshInputFrame>>,
     viewport: Option<(u32, u32)>,
+    /// The latest resize that could not be queued. The shell delivers it
+    /// after the older queued frames drain; later resizes replace this one.
+    pending_resize: Arc<Mutex<Option<(u32, u32)>>>,
     /// The raw `ID_DISPLAY` value the client negotiated before the shell
     /// opened (#14861 D3); validated when the shell is built.
     display: Option<String>,
@@ -404,6 +410,9 @@ struct SshClient {
     /// including after the shell opens, so the counter must be shared, not
     /// copied, when the shell is constructed.
     dropped_input: Arc<AtomicUsize>,
+    /// Rate-limited log aggregation is handler-local; user-visible notices
+    /// still use `dropped_input` so the byte count is not reset by logging.
+    dropped_input_warnings: DroppedInputWarnings,
     /// Bytes for the frame session on an exec channel, if one runs.
     exec: Option<mpsc::UnboundedSender<Vec<u8>>>,
     /// Bytes queued on `exec` and not yet read by the session.
@@ -412,9 +421,91 @@ struct SshClient {
     options: SshServeOptions,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum SshInputFrame {
     Bytes(Vec<u8>),
     Resize(u32, u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputQueueResult {
+    Queued,
+    Full,
+    Closed,
+}
+
+/// Try to queue a resize without blocking the russh event loop. Once a resize
+/// is pending, coalesce subsequent requests into its slot and reserve the next
+/// queue opportunity for the latest viewport.
+fn queue_resize(
+    input: &mpsc::Sender<SshInputFrame>,
+    pending: &Mutex<Option<(u32, u32)>>,
+    width: u32,
+    height: u32,
+) -> bool {
+    let mut pending = pending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if input.is_closed() {
+        *pending = None;
+        return false;
+    }
+    if pending.is_some() {
+        *pending = Some((width, height));
+        return true;
+    }
+
+    match input.try_send(SshInputFrame::Resize(width, height)) {
+        Ok(()) => true,
+        Err(mpsc::error::TrySendError::Full(_)) => {
+            *pending = Some((width, height));
+            true
+        }
+        Err(mpsc::error::TrySendError::Closed(_)) => false,
+    }
+}
+
+fn queue_input_bytes(
+    input: &mpsc::Sender<SshInputFrame>,
+    pending: &Mutex<Option<(u32, u32)>>,
+    bytes: &[u8],
+) -> InputQueueResult {
+    let pending_guard = pending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if input.is_closed() {
+        return InputQueueResult::Closed;
+    }
+    if pending_guard.is_some() {
+        return InputQueueResult::Full;
+    }
+
+    match input.try_send(SshInputFrame::Bytes(bytes.to_vec())) {
+        Ok(()) => InputQueueResult::Queued,
+        Err(mpsc::error::TrySendError::Full(_)) => InputQueueResult::Full,
+        Err(mpsc::error::TrySendError::Closed(_)) => InputQueueResult::Closed,
+    }
+}
+
+fn take_pending_resize(pending: &Mutex<Option<(u32, u32)>>) -> Option<SshInputFrame> {
+    pending
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+        .map(|(width, height)| SshInputFrame::Resize(width, height))
+}
+
+async fn recv_input_frame(
+    frames: &mut mpsc::Receiver<SshInputFrame>,
+    pending: &Mutex<Option<(u32, u32)>>,
+) -> Option<SshInputFrame> {
+    if frames.is_empty()
+        && let Some(resize) = take_pending_resize(pending)
+    {
+        return Some(resize);
+    }
+
+    frames.recv().await
 }
 
 impl Handler for SshClient {
@@ -602,8 +693,12 @@ impl Handler for SshClient {
         session: &mut Session,
     ) -> Result<(), russh::Error> {
         self.viewport = Some((col_width, row_height));
-        if let Some(input) = &self.input {
-            let _ = input.try_send(SshInputFrame::Resize(col_width, row_height));
+        if !self.login.as_ref().is_some_and(|login| login.explore) {
+            if let Some(input) = &self.input {
+                if !queue_resize(input, &self.pending_resize, col_width, row_height) {
+                    self.input = None;
+                }
+            }
         }
         session.channel_success(channel)
     }
@@ -683,6 +778,7 @@ impl Handler for SshClient {
             handle: session.handle(),
             channel,
             frames,
+            pending_resize: Arc::clone(&self.pending_resize),
             blobs: self.blobs.clone(),
             first: None,
             first_resize,
@@ -776,22 +872,21 @@ impl Handler for SshClient {
         };
         // Never wait for queue space: this handler runs on the same loop that
         // flushes the world's output, so waiting here could deadlock.
-        if let Err(error) = input.try_send(SshInputFrame::Bytes(data.to_vec())) {
-            match error {
-                mpsc::error::TrySendError::Full(_) => {
-                    // The handler shares the loop that flushes output, so it must
-                    // not wait for queue space. Count the loss on the counter
-                    // shared with the shell instead, and let the shell tell the
-                    // viewer once, instead of dropping silently.
-                    let total = record_dropped_input(&self.dropped_input, data.len());
-                    tracing::warn!(
-                        "world ssh input queue full; dropped {} bytes ({} total)",
-                        data.len(),
-                        total
-                    );
+        match queue_input_bytes(input, &self.pending_resize, data) {
+            InputQueueResult::Queued => {}
+            InputQueueResult::Full => {
+                // The handler shares the loop that flushes output, so it must
+                // not wait for queue space. Count every refused byte for the
+                // viewer; warning output is aggregated by time below.
+                record_dropped_input(&self.dropped_input, data.len());
+                if let Some(warning) = self
+                    .dropped_input_warnings
+                    .record(data.len(), Instant::now())
+                {
+                    log_dropped_input_warning(warning);
                 }
-                mpsc::error::TrySendError::Closed(_) => self.input = None,
             }
+            InputQueueResult::Closed => self.input = None,
         }
         Ok(())
     }
@@ -801,6 +896,9 @@ impl Handler for SshClient {
         _channel: ChannelId,
         _session: &mut Session,
     ) -> Result<(), russh::Error> {
+        if let Some(warning) = self.dropped_input_warnings.flush(Instant::now()) {
+            log_dropped_input_warning(warning);
+        }
         self.input = None;
         self.exec = None;
         Ok(())
@@ -811,6 +909,9 @@ impl Handler for SshClient {
         _channel: ChannelId,
         _session: &mut Session,
     ) -> Result<(), russh::Error> {
+        if let Some(warning) = self.dropped_input_warnings.flush(Instant::now()) {
+            log_dropped_input_warning(warning);
+        }
         self.input = None;
         self.exec = None;
         Ok(())
@@ -983,6 +1084,7 @@ struct SshIo {
     handle: Handle,
     channel: ChannelId,
     frames: mpsc::Receiver<SshInputFrame>,
+    pending_resize: Arc<Mutex<Option<(u32, u32)>>>,
     blobs: iroh_blobs::api::Store,
     first: Option<String>,
     first_resize: Option<(u32, u32)>,
@@ -1094,6 +1196,56 @@ fn dropped_input_notice(bytes: usize) -> Option<String> {
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DroppedInputWarning {
+    bytes: u128,
+    total_bytes: u128,
+}
+
+/// Accumulates queue-full bytes and emits at most one warning per interval.
+/// The final flush reports any remainder so emitted byte totals stay exact.
+#[derive(Debug, Default)]
+struct DroppedInputWarnings {
+    pending_bytes: u128,
+    total_bytes: u128,
+    last_warning_at: Option<Instant>,
+}
+
+impl DroppedInputWarnings {
+    fn record(&mut self, bytes: usize, now: Instant) -> Option<DroppedInputWarning> {
+        self.pending_bytes += bytes as u128;
+        self.total_bytes += bytes as u128;
+        let may_warn = match self.last_warning_at {
+            None => true,
+            Some(last) => now.saturating_duration_since(last) >= INPUT_DROP_WARNING_INTERVAL,
+        };
+        if may_warn { self.emit(now) } else { None }
+    }
+
+    fn flush(&mut self, now: Instant) -> Option<DroppedInputWarning> {
+        self.emit(now)
+    }
+
+    fn emit(&mut self, now: Instant) -> Option<DroppedInputWarning> {
+        if self.pending_bytes == 0 {
+            return None;
+        }
+        self.last_warning_at = Some(now);
+        Some(DroppedInputWarning {
+            bytes: std::mem::take(&mut self.pending_bytes),
+            total_bytes: self.total_bytes,
+        })
+    }
+}
+
+fn log_dropped_input_warning(warning: DroppedInputWarning) {
+    tracing::warn!(
+        "world ssh input queue full; dropped {} bytes ({} total; warning rate-limited)",
+        warning.bytes,
+        warning.total_bytes
+    );
+}
+
 /// Count bytes the input queue refused on the counter shared between the
 /// russh handler and the session I/O; returns the new total.
 fn record_dropped_input(counter: &AtomicUsize, bytes: usize) -> usize {
@@ -1149,6 +1301,10 @@ use form_io::{
 use form_prompt::{terminal_form_answer_frame, terminal_form_input_manifest, terminal_form_prompt};
 
 impl SshIo {
+    async fn recv_input(&mut self) -> Option<SshInputFrame> {
+        recv_input_frame(&mut self.frames, &self.pending_resize).await
+    }
+
     /// Remember every token that may still appear in a guest's stale view.
     fn remember_closed_form(&mut self) {
         let Some((form_id, current_token)) = self.active_form.as_ref().and_then(|form| {
@@ -1473,7 +1629,7 @@ impl SshIo {
             if !self.kitty.is_engaged() {
                 // A fallback drained its held tokens: read one legacy
                 // chunk so this call still returns the next input unit.
-                return match self.frames.recv().await {
+                return match self.recv_input().await {
                     Some(SshInputFrame::Bytes(bytes)) => KittyRead::Token(bytes),
                     Some(resize @ SshInputFrame::Resize(..)) => KittyRead::Resize(resize),
                     None => KittyRead::Closed,
@@ -1498,10 +1654,10 @@ impl SshIo {
             };
             let received = match wake {
                 Some(deadline) => tokio::select! {
-                    frame = self.frames.recv() => Some(frame),
+                    frame = self.recv_input() => Some(frame),
                     () = tokio::time::sleep_until(deadline) => None,
                 },
-                None => Some(self.frames.recv().await),
+                None => Some(self.recv_input().await),
             };
             match received {
                 Some(Some(SshInputFrame::Bytes(bytes))) => {
@@ -1639,7 +1795,7 @@ impl SessionIo for SshIo {
                     // Cancel-safe: the probe stays in place across the await, and
                     // bytes received in an earlier call are held in its demux.
                     let received = tokio::select! {
-                        frame = self.frames.recv() => Some(frame),
+                        frame = self.recv_input() => Some(frame),
                         () = tokio::time::sleep_until(deadline) => None,
                     };
                     match received {
@@ -1768,7 +1924,7 @@ impl SessionIo for SshIo {
                         | WorldCommand::Caps => {}
                     }
                 }
-                match self.frames.recv().await {
+                match self.recv_input().await {
                     Some(SshInputFrame::Bytes(bytes)) => {
                         self.commands.extend(self.lines.push(&bytes));
                     }
@@ -3619,6 +3775,118 @@ mod tests {
         assert_eq!(counter.load(Ordering::Relaxed), 0);
     }
 
+    #[tokio::test]
+    async fn a_full_ssh_input_queue_coalesces_and_delivers_the_latest_resize() {
+        let (input, mut frames) = mpsc::channel(2);
+        let pending_resize = Mutex::new(None);
+
+        assert_eq!(
+            queue_input_bytes(&input, &pending_resize, &[1]),
+            InputQueueResult::Queued
+        );
+        assert_eq!(
+            queue_input_bytes(&input, &pending_resize, &[2]),
+            InputQueueResult::Queued
+        );
+        assert!(queue_resize(&input, &pending_resize, 80, 24));
+        assert!(queue_resize(&input, &pending_resize, 120, 40));
+
+        // Oracle: already-queued bytes remain first, the newest viewport is
+        // delivered next, and later bytes resume after the resize.
+        // New bytes cannot take the reserved slot and starve that viewport.
+        assert_eq!(
+            recv_input_frame(&mut frames, &pending_resize).await,
+            Some(SshInputFrame::Bytes(vec![1]))
+        );
+        assert_eq!(
+            queue_input_bytes(&input, &pending_resize, &[3]),
+            InputQueueResult::Full
+        );
+        assert_eq!(
+            recv_input_frame(&mut frames, &pending_resize).await,
+            Some(SshInputFrame::Bytes(vec![2]))
+        );
+        assert_eq!(
+            recv_input_frame(&mut frames, &pending_resize).await,
+            Some(SshInputFrame::Resize(120, 40))
+        );
+
+        assert_eq!(
+            queue_input_bytes(&input, &pending_resize, &[3]),
+            InputQueueResult::Queued
+        );
+        assert_eq!(
+            recv_input_frame(&mut frames, &pending_resize).await,
+            Some(SshInputFrame::Bytes(vec![3]))
+        );
+    }
+
+    #[test]
+    fn dropped_input_warnings_rate_limit_a_flood_and_preserve_exact_totals() {
+        // Oracle: a 10,000-packet flood produces two aggregate batches at most,
+        // and both the warnings and viewer notice account for every byte.
+        let start = Instant::now();
+        let mut warnings = DroppedInputWarnings::default();
+        let counter = AtomicUsize::new(0);
+        let mut emitted = Vec::new();
+
+        for _ in 0..10_000 {
+            record_dropped_input(&counter, 16);
+            if let Some(warning) = warnings.record(16, start) {
+                emitted.push(warning);
+            }
+        }
+
+        assert_eq!(emitted.len(), 1, "the flood must not log once per packet");
+        if let Some(warning) = warnings.flush(start + INPUT_DROP_WARNING_INTERVAL) {
+            emitted.push(warning);
+        }
+        let logged_bytes = emitted.iter().map(|warning| warning.bytes).sum::<u128>();
+        assert_eq!(
+            logged_bytes, 160_000,
+            "warning batches preserve all lost bytes"
+        );
+        assert_eq!(emitted.last().unwrap().total_bytes, 160_000);
+        assert!(
+            emitted.len() <= 2,
+            "the close-time flush adds at most one log"
+        );
+
+        let (noticed_bytes, notice) = claim_dropped_input_notice(&counter).unwrap();
+        assert_eq!(
+            noticed_bytes, 160_000,
+            "the viewer notice keeps the exact total"
+        );
+        assert!(notice.contains("160000"));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn dropped_input_warning_batches_conserve_generated_packet_bytes(
+            packets in proptest::collection::vec(1usize..4096, 0..1000)
+        ) {
+            // Oracle: every generated refused byte appears in one warning batch.
+            let start = Instant::now();
+            let mut warnings = DroppedInputWarnings::default();
+            let mut emitted = Vec::new();
+            for bytes in &packets {
+                if let Some(warning) = warnings.record(*bytes, start) {
+                    emitted.push(warning);
+                }
+            }
+            if let Some(warning) = warnings.flush(start + INPUT_DROP_WARNING_INTERVAL) {
+                emitted.push(warning);
+            }
+
+            let expected = packets.iter().map(|bytes| *bytes as u128).sum::<u128>();
+            let logged = emitted.iter().map(|warning| warning.bytes).sum::<u128>();
+            proptest::prop_assert_eq!(logged, expected);
+            proptest::prop_assert_eq!(warnings.total_bytes, expected);
+            proptest::prop_assert_eq!(warnings.pending_bytes, 0);
+            proptest::prop_assert!(emitted.len() <= 2);
+        }
+    }
+
     #[test]
     fn explorer_notice_prepends_to_next_output_and_stays_quiet_below_threshold() {
         // Drive the shared counter exactly the way the russh handler does
@@ -4344,9 +4612,11 @@ mod tests {
         let mut form = crate::world_presentation::FormSurface {
             version: 1,
             form_id: "form-1".to_owned(),
+            revision: 1,
             presentation_token: Some("T0".to_owned()),
             title: "Profile".to_owned(),
             fields: vec![],
+            branches: vec![],
             actions: vec![],
         };
         assert!(!form_view_is_unchanged(None, &form));
@@ -4356,9 +4626,11 @@ mod tests {
             Some(&crate::world_presentation::FormSurface {
                 version: 1,
                 form_id: "form-1".to_owned(),
+                revision: 1,
                 presentation_token: Some("T0".to_owned()),
                 title: "Profile".to_owned(),
                 fields: vec![],
+                branches: vec![],
                 actions: vec![],
             }),
             &form
@@ -4478,6 +4750,7 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "ssh-form".to_owned(),
+            revision: 1,
             presentation_token: Some("0123456789abcdef0123456789abcdef".to_owned()),
             title: "Profile".to_owned(),
             fields: vec![
@@ -4494,6 +4767,7 @@ mod tests {
                     options: vec!["👩‍💻".to_owned()],
                 },
             ],
+            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".to_owned(),
