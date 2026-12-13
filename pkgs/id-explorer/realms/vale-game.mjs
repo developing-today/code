@@ -541,6 +541,7 @@ export function enterVale({root,world,mode,party,exit}) {
       panel();
     });
     for(const b of root.querySelectorAll("[data-step]")){
+      on(b,"contextmenu",e=>e.preventDefault());
       on(b,"pointerdown",e=>{
         if(e.button!==0||!v||v.player.battle)return;
         e.preventDefault();

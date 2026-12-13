@@ -175,6 +175,18 @@ function configureRiders() {
   const list=$("keys").children;
   for(let i=0;i<list.length;i++) list[i].hidden=i>=16?Boolean(state.ticks)||pair?.live:i>=4*seats;
 }
+// A long press is gameplay input. Keep browser menus on links (including
+// links inside the pad), text and form controls. The pad survives restores.
+const keyPad = $("keys");
+keyPad.addEventListener("contextmenu", event => {
+  if (event.target.closest("button[data-key]")) event.preventDefault();
+});
+keyPad.addEventListener("touchstart", event => {
+  // Only a successfully captured pointer has already sent its action.
+  // Leave click synthesis intact for tap-only controls and capture failure.
+  if (event.cancelable && event.target.closest("button[data-held]")) event.preventDefault();
+}, {passive:false});
+
 function controls(kind) {
   const keys = pad ? pad.keys.map(([key])=>key) : Object.hasOwn(buttons,id) ? buttons[id] : kind === "screen" ? screenKeys : [];
   $("keys").replaceChildren(...keys.map((key,i)=>{
@@ -182,7 +194,9 @@ function controls(kind) {
     b.dataset.key = key;
     b.textContent = pad?.keys[i][1] || touchLabels[id]?.[i] || controlLabels[key] || key;
     if (game?.family) b.dataset.bind=key.toUpperCase();
-    b.title = key === " " ? "Space" : key;
+    const shortcut = key === " " ? "Space" : key;
+    if (screenKeys.includes(key) || /^[a-z0-9]$/i.test(key)) b.setAttribute("aria-keyshortcuts",shortcut);
+    if (matchMedia("(hover: hover)").matches && !matchMedia("(any-pointer: coarse)").matches) b.title = shortcut;
     b.onclick = () => {
       if (id==="basalt-borough" && key==="retry" && !confirm("Start this district over? Earlier stars will stay.")) return;
       input(!pad && screenKeys.includes(key) ? encode(key) : key);

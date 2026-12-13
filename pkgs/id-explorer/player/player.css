@@ -761,11 +761,12 @@ body:has(#game-dialog[open]) {overflow:hidden}
 }
 
 /* Keep the pad and the board together when the phone rotates. */
-#keys button[data-hold] {
-  touch-action: none;
+#keys button[data-key] {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
+  user-select: none;
 }
+#keys button[data-hold] { touch-action: none; }
 #keys button[data-held] {
   border-color: #7dfbda;
   box-shadow: inset 0 0 14px #7dfbda40;
@@ -1020,7 +1021,6 @@ body:has(#game-dialog[open]) {overflow:hidden}
 }
 [data-midway="asteroids"] #keys button {
   touch-action: none;
-  -webkit-touch-callout: none;
   min-height: clamp(48px, 8dvh, 72px);
   font-size: clamp(14px, 3.8vw, 18px);
 }
