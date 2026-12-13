@@ -396,7 +396,9 @@ impl EventStore {
         let mut ids = Vec::new();
         let more = {
             let txn = self.db.begin_read().map_err(StoreError::from)?;
-            let bodies = txn.open_table(WRITER_SET_BODIES).map_err(StoreError::from)?;
+            let bodies = txn
+                .open_table(WRITER_SET_BODIES)
+                .map_err(StoreError::from)?;
             let mut rows = bodies.range((bound, Unbounded)).map_err(StoreError::from)?;
             for row in rows.by_ref().take(limit) {
                 let (key, _) = row.map_err(StoreError::from)?;
@@ -417,7 +419,11 @@ impl EventStore {
                 continue;
             }
             let expanded = self.expand_stored_writer_set(&id, resolution, false)?;
-            hits.push(DiscoveredWriterSet { event_id: id, set, expanded });
+            hits.push(DiscoveredWriterSet {
+                event_id: id,
+                set,
+                expanded,
+            });
         }
         Ok((hits, next))
     }
@@ -429,9 +435,11 @@ mod tests {
     use super::*;
     use crate::idset::project::{Scope, View, project};
     use crate::idset::{Entry, Excludes, encode_writer_body};
+    use id_core::membership::AuthId;
     use id_core::waiting::WaitingLimits;
     use id_store::chain::{ChainExt, sign};
     use id_store::event_types::Ingest;
+    use p2panda_auth::group::{GroupAction, GroupMember};
     use p2panda_core::SigningKey;
     use proptest::prelude::*;
     use std::collections::BTreeSet;
@@ -469,6 +477,47 @@ mod tests {
         .unwrap();
         assert!(matches!(
             store.ingest_with_body(&event.bytes, body, 0).unwrap(),
+            Ingest::Accepted { .. }
+        ));
+        event.id
+    }
+
+    fn ingest_group(
+        store: &mut EventStore,
+        key: &SigningKey,
+        seq: u32,
+        backlink: Option<Hash>,
+        after: Vec<Hash>,
+        group: Option<Hash>,
+        action: &GroupAction<AuthId, ()>,
+    ) -> Hash {
+        let body = id_core::membership::body::encode_body(action).unwrap();
+        let event = sign(
+            key,
+            seq,
+            backlink,
+            Some(&body),
+            ChainExt {
+                kind: "group.op".to_owned(),
+                group,
+                after,
+                tag: None,
+                document: None,
+                removes: None,
+                note: None,
+                link: None,
+                checkpoint: None,
+                rotation: None,
+                chat: None,
+                anchor: None,
+                thread: None,
+            },
+        )
+        .unwrap();
+        assert!(matches!(
+            store
+                .ingest_with_body(&event.bytes, Some(&body), 0)
+                .unwrap(),
             Ingest::Accepted { .. }
         ));
         event.id
@@ -543,6 +592,75 @@ mod tests {
     }
 
     #[test]
+    fn writer_set_group_expansion_uses_its_pinned_membership_frontier() {
+        // Oracle: a writer set observes the membership at its signed causal
+        // frontier; a later removal changes the current roster, not that set.
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
+        let owner = SigningKey::from_bytes(&[51; 32]);
+        let member = SigningKey::from_bytes(&[52; 32]);
+        let owner_author = *owner.verifying_key().as_bytes();
+        let member_author = *member.verifying_key().as_bytes();
+        let create = GroupAction::Create {
+            initial_members: vec![
+                (
+                    GroupMember::Individual(AuthId::Key(owner_author)),
+                    p2panda_auth::Access::manage(),
+                ),
+                (
+                    GroupMember::Individual(AuthId::Key(member_author)),
+                    p2panda_auth::Access::read(),
+                ),
+            ],
+        };
+        let group = ingest_group(&mut store, &owner, 0, None, Vec::new(), None, &create);
+        let set = WriterSet {
+            set_id: WriterSet::derive_set_id(&owner_author, "grouped"),
+            version: 1,
+            owner: owner_author,
+            scope: Some("grouped".to_owned()),
+            entries: vec![Entry::Group {
+                id: group,
+                role_min: crate::groups::Role::Read,
+                include_history: false,
+            }],
+            excludes: Excludes::default(),
+        };
+        let set_body = encode_writer_body(&set).unwrap();
+        let set_event = ingest(
+            &mut store,
+            &owner,
+            1,
+            Some(group),
+            vec![group],
+            crate::idset::WRITER_KIND,
+            Some(&set_body),
+        );
+        let remove = GroupAction::Remove {
+            member: GroupMember::Individual(AuthId::Key(member_author)),
+        };
+        let removed = ingest_group(
+            &mut store,
+            &owner,
+            2,
+            Some(set_event),
+            vec![set_event],
+            Some(group),
+            &remove,
+        );
+
+        let resolution = Hash::digest(b"membership-resolution");
+        let expanded = store
+            .expand_stored_writer_set(&set_event, &resolution, false)
+            .unwrap();
+        assert!(expanded.contains(&member_author));
+        let current = store
+            .group_members_snapshot(&group, vec![removed], &resolution)
+            .unwrap();
+        assert!(!current.members.contains_key(&member_author));
+    }
+
+    #[test]
     fn bounded_discovery_resumes_after_an_empty_filtered_page() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
@@ -557,20 +675,39 @@ mod tests {
                 scope: Some(scope.to_owned()),
                 entries: Vec::new(),
                 excludes: Excludes::default(),
-            }).unwrap();
-            let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::WRITER_KIND, Some(&body));
+            })
+            .unwrap();
+            let id = ingest(
+                &mut store,
+                &owner,
+                0,
+                None,
+                vec![],
+                crate::idset::WRITER_KIND,
+                Some(&body),
+            );
             ordered.push((id, scope));
         }
         ordered.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
         let resolution = Hash::digest(b"pager");
         let scope = Some(ordered[1].1);
         let one = NonZeroUsize::new(1).unwrap();
-        let (first, next) = store.discover_writer_sets_page(scope, &resolution, None, one).unwrap();
+        let (first, next) = store
+            .discover_writer_sets_page(scope, &resolution, None, one)
+            .unwrap();
         assert!(first.is_empty());
         assert_eq!(next, Some(ordered[0].0));
-        let (second, end) = store.discover_writer_sets_page(scope, &resolution, next.as_ref(), one).unwrap();
-        assert_eq!(second, store.discover_writer_sets(scope, &resolution).unwrap());
-        assert_eq!(second.iter().map(|row| row.event_id).collect::<Vec<_>>(), vec![ordered[1].0]);
+        let (second, end) = store
+            .discover_writer_sets_page(scope, &resolution, next.as_ref(), one)
+            .unwrap();
+        assert_eq!(
+            second,
+            store.discover_writer_sets(scope, &resolution).unwrap()
+        );
+        assert_eq!(
+            second.iter().map(|row| row.event_id).collect::<Vec<_>>(),
+            vec![ordered[1].0]
+        );
         assert_eq!(end, None);
     }
 
@@ -591,8 +728,24 @@ mod tests {
             frontier: vec![Hash::digest(b"frontier")],
         };
         let body = crate::idset::encode_view_body(&view).unwrap();
-        let id = ingest(&mut store, &owner, 0, None, vec![], crate::idset::VIEW_KIND, Some(&body));
-        let unrelated = ingest(&mut store, &owner, 1, Some(id), vec![], "didit.record", None);
+        let id = ingest(
+            &mut store,
+            &owner,
+            0,
+            None,
+            vec![],
+            crate::idset::VIEW_KIND,
+            Some(&body),
+        );
+        let unrelated = ingest(
+            &mut store,
+            &owner,
+            1,
+            Some(id),
+            vec![],
+            "didit.record",
+            None,
+        );
         drop(store);
 
         let store = EventStore::open(dir.path(), WaitingLimits::default(), 0).unwrap();
