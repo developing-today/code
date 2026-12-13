@@ -21,17 +21,19 @@ final class OfflineAssets {
         return ROOT + "?app=" + id + "&offline=1";
     }
 
+    static String pageId(String url, Set<String> catalog) {
+        if (url == null || !url.startsWith(ROOT)) return null;
+        Matcher target = PAGE.matcher(url.substring(ROOT.length()));
+        return target.matches() && catalog.contains(target.group(1)) ? target.group(1) : null;
+    }
+
     // Match full, encoded URLs, before stripping any components or decoding.
     // The browser cannot select an arbitrary path or open a script as a page.
     static String resolve(String url, boolean page, Set<String> catalog) {
         if (!page && ("https://appassets.androidplatform.net/" + TARGET).equals(url)) return TARGET;
         if (url == null || !url.startsWith(ROOT)) return null;
+        if (page) return pageId(url, catalog) == null ? null : PATH + "index.html";
         String file = url.substring(ROOT.length());
-        if (page) {
-            Matcher target = PAGE.matcher(file);
-            if (!target.matches() || !catalog.contains(target.group(1))) return null;
-            return PATH + "index.html";
-        }
         Matcher module = MODULE.matcher(file);
         if (module.matches() && catalog.contains(module.group(1))) return PATH + file;
         if (file.equals("catalog.json") || file.equals("player.css") || file.equals("styles.css")
