@@ -1,5 +1,6 @@
 // Fixed landmarks keep old saves and route hints meaningful. Only the
 // ground cover and the trees off the walking routes vary by realm.
+import { lotsites, plotVisual } from "./vale-plots.mjs";
 const width = 56, height = 40;
 const addresses = new Map();
 function district(zone, needs, places) {
@@ -11,6 +12,7 @@ function district(zone, needs, places) {
 }
 
 district("Hearthcross", null, [
+  ...lotsites,
   ["fire", "Campfire", 17,21], ["mira", "Mira", 15,21],
   ["pip", "Pip", 19,23], ["orin", "Orin", 17,18],
   ["market", "Bazaar", 12,18], ["workshop", "Workshop", 20,18],
@@ -180,7 +182,7 @@ export function land(view) {
       id, kind, x, y, label:name, level:levels[id], seed:hash(x,y,world),
       asleep:player.battle?.id !== id && !!(player.spent?.includes(id) ||
         (id === "warden" ? !player.found?.includes(id) : player.found?.includes(id))),
-      tamed:!!player.tamed?.includes(id),
+      tamed:!!player.tamed?.includes(id), ...plotVisual(view,id),
     });
     occupied.add(key(x,y));
     // Leave a margin around points of interest so tall trees cannot
@@ -221,10 +223,10 @@ export function land(view) {
     if (!Number.isInteger(friend.id) || friend.id === me) continue;
     const pos = landing(friend.position);
     if (!pos) continue;
-    objects.push({id:"peer"+friend.id,kind:"peer",...pos,seed:friend.id,
+    objects.push({id:"peer"+friend.id,kind:"peer",...pos,seed:friend.id,look:friend.look??0,
       label:"Hall #"+friend.id, blocking:false,interactive:true});
     occupied.add(key(pos.x,pos.y));
     shown++;
   }
-  return {world,me,width,height,ground,objects,spawn,pet:player.pet ?? null};
+  return {world,me,width,height,ground,objects,spawn,look:player.look??0,pet:player.pet ?? null};
 }

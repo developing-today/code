@@ -33,6 +33,7 @@ on:
     paths:
       - "pkgs/id-explorer/**"
       - "pkgs/id/apps/**"
+      - "pkgs/id/packages/id-sprites/**"
       - "pkgs/id/packages/id-portions/**"
       - "pkgs/id/packages/id-app-kit/**"
       - "pkgs/id/packages/id-live/**"
@@ -145,7 +146,8 @@ jobs:
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
           LIVE_WASM=built/try/live/driftline.wasm node --test test/live-room.test.mjs test/live-session.test.mjs
           for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
-            vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css; do
+            vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
+            vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
             cmp "realms/$file" "built/try/realms/$file"
           done
           node test/party-engine.mjs
@@ -198,6 +200,10 @@ jobs:
           set -euo pipefail
           python3 catalog.py --write
           for file in player/catalog.json realms/realm.wasm garden/rules.wasm \
+            sprites/index.html sprites/studio.mjs sprites/studio.css \
+            sprites/sdk.mjs sprites/url-reader.mjs sprites/picker.css sprites/kenney/catalog.json \
+            sprites/pilot.mjs sprites/account.mjs sprites/assets/catalog.json \
+            sprites/assets/tiny-town/town.png player/apps/sprite-studio-web.wasm \
             player/club/iroh-{worker.mjs,relays.mjs,web.mjs,web.wasm}; do
             test -s "built/try/$file" || { echo "::error::Missing Launchpad asset $file"; exit 1; }
           done

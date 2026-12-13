@@ -1,0 +1,768 @@
+import {kenneyCatalog} from '../../../../id-explorer/graph/kenney/catalog.mjs';
+import {matches,searchWords,createCatalog} from '../../../../id-explorer/graph/sdk.mjs';
+import {discussionURL} from '../../../../id-explorer/community/discussion.mjs';
+import {readShelf,keepDrawing,deleteDrawing} from './shelf.mjs';
+import {spriteLink,loadSprite,listSprites,publishSprite,referenceSprite,resolveCatalog} from '../../../../id-explorer/graph/sprites.mjs';
+import {art,palettes} from '../../../packages/id-sprites/web/art.mjs';
+import {Library,validate,readURL,hashOf,diff,fileBytes,encode,frameIndex,sliceSheet,compatible} from '../../../packages/id-sprites/web/assets.mjs';
+import {paint,paintAtlas,shade,effects,fromPixels,decodeImage} from '../../../packages/id-sprites/web/paint.mjs';
+import {graphPlan,coreGraph,graphReader} from '../../../packages/id-sprites/web/graph.mjs';
+import {openPack} from '../../../packages/id-sprites/tools/kenney/import-zip.mjs';
+
+const $ = id=>document.getElementById(id);
+const el = (tag,txt='')=>Object.assign(document.createElement(tag),{textContent:txt});
+const option=(id,text,value=text)=>$(id).add(new Option(text,value));
+const caption=s=>s.split('/').pop().replaceAll('-',' ').replace(/^./,s=>s.toUpperCase());
+const lib = new Library({decodeImage});
+const stock = [...art];
+const demoPath = location;
+const demoAssets = demoPath.pathname.endsWith('/try/sprites/') ? './assets/' : '../../../packages/id-sprites/tools/kenney/';
+const saved = new Map();
+const online=location.pathname==='/try/sprites/' &&
+  document.body.hasAttribute('data-launchpad');
+const initialLink=new URL(location.href).searchParams.get('sprite');
+const ancestry=new Map();
+let publishedId=null,parentId=null,selection=0,initialSelection=0;
+if(online)for(const id of ['galleryBtn','share','home'])$(id).hidden=false;
+const clone = obj=>structuredClone(obj);
+const defaultInk = '#ffc94c';
+let brush='Pen', ink=defaultInk, playing=false, epoch=0, frame=0;
+let base, sprite, sources, before=[], after=[], dirty=false, packs=[], pack, drag;
+
+function say(text,bad=false) {
+  const node=$('sharing').open ? $('sharingMsg') : $('gallery').open ? $('galleryMsg') :
+    $('load').open ? $('loadmsg') : $('send').open ? $('sendmsg') : $('status');
+  node.textContent=text;node.classList.toggle('error',bad);
+}
+function guard(fn) {
+  return async e=>{try{await fn(e);}catch(error){say(error.message,true);}};
+}
+const on=(id,fn)=>$(id).onclick=guard(fn);
+function freshName(s) {
+  const leaf=s.split('/').pop().replace(/[^a-zA-Z0-9._-]/g,'-').slice(0,100);
+  const name='user/'+(!leaf||leaf==='.'||leaf==='..'?'sprite':leaf);
+  if(!lib.entries.has(name))return name;
+  let i=2;while(lib.entries.has(name+'-'+i))i++;
+  return name+'-'+i;
+}
+function options(time=0) {
+  return {theme:$('theme').value,effect:$('effect').value,time,shift:+$('shift').value};
+}
+function resetLook() {
+  $('theme').value='grove';$('effect').value='natural';$('shift').value=0;$('degrees').textContent='0°';
+}
+function select(newBase, edited=newBase, indexes, parent=ancestry.get(newBase.name)??null, shared=false) {
+  if(dirty&&!confirm('Leave this edit? Save a copy first to keep it.'))return;
+  base=newBase; sprite=clone(edited);
+  parentId=parent;publishedId=shared?parent:null;
+  const implicit=selection===0;
+  if(selection++)address(publishedId);
+  pendingParent=null;
+  $('gallery').close();
+  showRevision(publishedId);
+  if(!implicit && online && !shared && !parent && stock.includes(newBase)){
+    cacheSelected(newBase,edited===newBase);
+  }
+  $('removeLocal').hidden=saved.get(base.name)!==base;
+  sources=indexes??sprite.frames.map((_,i)=>i);
+  frame=0;before=[];after=[];dirty=false;
+  resetLook();stop();refresh();
+  $('title').textContent=caption(sprite.name);
+  $('name').value=freshName(sprite.name);
+  $('hint').textContent=base.name+' · '+base.slot+' slot';
+  $('load').close();
+  for(const b of $('grid').querySelectorAll('button'))b.classList.toggle('active',b.title===base.name);
+  if(innerWidth<=670 && scrollY>150)$('title').scrollIntoView({block:'start'});
+  say('Ready');
+}
+let indexPromise, page=0, browsing=0, typing;
+const pageSize=24;
+function inventory(){
+  if(!indexPromise)indexPromise=kenneyCatalog().catch(err=>{indexPromise=null;throw err;});
+  return indexPromise;
+}
+function resetCatalog(){page=0;browse();}
+function browse(){
+  const token=++browsing;
+  const group=$('group').value,query=$('search').value.trim().toLowerCase();
+  const grid=$('grid');grid.replaceChildren();
+  const words=searchWords(query);
+  const search=arr=>arr.filter(s=>matches(s,words));
+  const rows=search(group==='packs'?packs:group==='saved'?[...saved.values()]:
+    stock.filter(s=>group==='all'||s.name.startsWith(group+'/')));
+  const include=online&&(group==='external'||group==='all');
+  $('pages').hidden=true;
+  $('count').textContent=rows.length+' '+(group==='packs'?'packs':'sprites');
+  $('caption').textContent=group==='packs'?'Open a pack page to download it. Import its ZIP to draw.':'Select artwork to start a new edit.';
+  if(include){
+    $('count').textContent='Searching…';
+    $('caption').textContent='Select a catalog item to open it and get its graph ID.';
+    if(rows.length)cards(rows.slice(0,pageSize));
+    inventory().then(entries=>{
+      if(token!==browsing)return;
+      const extra=words.length?search(entries):entries;
+      const total=rows.length+extra.length;
+      const n=Math.max(1,Math.ceil(total/pageSize));
+      page=Math.min(page,n-1);
+      const offset=page*pageSize;
+      $('count').textContent=total.toLocaleString()+' sprites';
+      $('pages').hidden=n<2;
+      $('catalogPrev').disabled=!page;$('catalogNext').disabled=page+1>=n;
+      $('pageNumber').textContent=(page+1).toLocaleString()+' / '+n.toLocaleString();
+      grid.replaceChildren();
+      const slice=rows.slice(offset,offset+pageSize);
+      const start=Math.max(0,offset-rows.length);
+      cards(slice.concat(extra.slice(start,start+pageSize-slice.length)));
+      grid.scrollTop=0;
+    }).catch(()=>{
+      if(token!==browsing)return;
+      grid.replaceChildren();cards(rows);
+      $('count').textContent=rows.length+' available';
+      $('caption').textContent='Remote catalog unavailable. Try again or use the included artwork.';
+    });
+  }else cards(rows);
+
+  function cards(items){
+    for(const s of items){
+      if(group==='packs'){
+        const a=el('a',s.title+(s.legacy?' · legacy':''));
+        a.href='https://kenney.nl/assets/'+encodeURIComponent(s.slug);
+        a.target='_blank';a.rel='noopener noreferrer';a.className='button pack';grid.append(a);continue;
+      }
+      const b=el('button'),pic=el(s.src?'img':'canvas');
+      b.title=s.name;b.setAttribute('aria-label',s.name);b.classList.toggle('active',s.name===base?.name);
+      if(s.src){
+        pic.alt='';pic.loading='lazy';pic.decoding='async';pic.referrerPolicy='no-referrer';
+        pic.onerror=()=>{pic.hidden=true;b.append(el('small','Retry on open'));};
+        pic.src=s.src;
+      }else paint(pic,s);
+      b.append(pic,el('span',s.title||caption(s.name)));
+      b.onclick=guard(async()=>{
+        if(!s.src){select(s);return;}
+        b.disabled=true;
+        const previous=selection;
+        $('caption').textContent='Opening '+s.name+'…';
+        try{
+          const {sprite:entry,id}=await resolveCatalog(s.name);
+          if(previous!==selection||token!==browsing)return;
+          select(entry,entry,undefined,id,true);
+          $('caption').textContent=s.name;
+        }catch(error){
+          if(token===browsing)$('caption').textContent=error.message;
+          throw error;
+        }finally{b.disabled=false;}
+      });
+      grid.append(b);
+    }
+    if(!items.length)grid.append(el('small',/^(sha256:)?[0-9a-f]{64}$/.test(query)?'Press Enter to look up this hash':'No matches'));
+  }
+}
+on('catalogPrev',()=>{if(page>0)page--;browse();});
+on('catalogNext',()=>{page++;browse();});
+function showRevision(id){
+  $('assetRef').hidden=!id;
+  $('assetID').value=id||'';
+  $('discuss').hidden=!id;
+  $('pilot').hidden=!id||!isPilot(sprite);
+  if(id){
+    $('discuss').href=discussionURL(id);
+    $('pilot').href=spriteLink(id,true);
+  }
+}
+on('copyID',async()=>{
+  $('assetID').select();
+  try{await navigator.clipboard.writeText($('assetID').value);say('Graph ID copied');}
+  catch{say('Select Copy on the highlighted ID.');}
+});
+let pendingParent=null, editGeneration=0;
+function cacheSelected(entry,untouched){
+  const at=selection,version=editGeneration;
+  pendingParent=referenceSprite(entry.name).then(id=>{
+    if(selection!==at)return;
+    parentId=id;
+    if(untouched&&version===editGeneration){
+      publishedId=id;showRevision(id);address(id);
+    }
+  }).catch(error=>{
+    if(selection===at)$('caption').textContent='Editing offline. '+error.message;
+  });
+}
+function snapshot(){return {sprite:clone(sprite),sources:[...sources],frame};}
+function invalidate(){
+  editGeneration++;
+  if(publishedId){publishedId=null;showRevision(null);address(null);}
+  dirty=true;
+}
+function checkpoint(){
+  before.push(snapshot());after=[];
+  if(before.length>Math.min(32,Math.floor(1600000/(sprite.width*sprite.height*sprite.frames.length))))before.shift();
+  invalidate();
+}
+function restore(from,to){
+  if(!from.length)return;
+  stop();to.push(snapshot());({sprite,sources,frame}=from.pop());invalidate();refresh();say('Edit restored');
+}
+function view(){
+  const {width,height}=sprite;
+  paint($('draw'),sprite,frame);
+  const onion=$('onion').ariaPressed==='true' && frame>0 && !playing;
+  $('ghost').hidden=!onion;if(onion)paint($('ghost'),sprite,frame-1);
+  $('lines').hidden=$('linesBtn').ariaPressed!=='true' || width>96 || height>96 || playing;
+  $('lines').style.backgroundSize=(100/width)+'% '+(100/height)+'%';
+  $('stage').style.aspectRatio=width+'/'+height;
+  $('stage').style.width='min(100%, '+Math.min(62,51*width/height)+'dvh)';
+  $('pos').textContent=(frame+1)+' / '+sprite.frames.length;
+  $('ms').value=sprite.frames[frame].ms;
+  for(const [i,b] of [...$('film').children].entries())b.classList.toggle('active',i===frame);
+  $('left').disabled=frame===0;$('right').disabled=frame===sprite.frames.length-1;
+}
+function refresh(){
+  $('film').replaceChildren();
+  sprite.frames.forEach(({ms},i)=>{
+    const b=el('button'),pic=el('canvas');
+    b.title='Frame '+(i+1);paint(pic,sprite,i);b.append(pic,el('span',ms+' ms'));
+    b.onclick=()=>{stop();frame=i;view();};$('film').append(b);
+  });
+  $('undo').disabled=!before.length;$('redo').disabled=!after.length;
+  $('del').disabled=sprite.frames.length===1;
+  $('dim').textContent=sprite.width+' × '+sprite.height+' px · '+sprite.frames.length+' frames';
+  $('length').textContent=sprite.frames.reduce((n,f)=>n+f.ms,0)+' ms';
+  $('swap').replaceChildren();option('swap','Current edit','');
+  for(const other of lib.entries.values())if(compatible(sprite,other))option('swap',other.name,other.name);
+  $('applySwap').disabled=true;
+  view();
+}
+function stop(){
+  playing=false;$('play').textContent='▶ Play';
+  if(sprite)view();
+}
+on('undo',()=>restore(before,after));on('redo',()=>restore(after,before));
+on('play',()=>{
+  if(playing){stop();return;}
+  playing=true;epoch=performance.now()-sprite.frames.slice(0,frame).reduce((sum,f)=>sum+f.ms,0);
+  $('play').textContent='Ⅱ Pause';view();
+});
+function edit(fn){
+  stop();checkpoint();fn();refresh();say('Editing');
+}
+function insert(blank){
+  if(sprite.frames.length>=120 || sprite.width*sprite.height*(sprite.frames.length+1)>600000)
+    throw Error('Frame limit reached');
+  edit(()=>{
+    const cel=clone(sprite.frames[frame]);
+    if(blank)cel.pixels.fill('');
+    sprite.frames.splice(frame+1,0,cel);sources.splice(frame+1,0,sources[frame]);frame++;
+  });
+}
+on('copy',()=>insert(false));on('blank',()=>insert(true));
+on('del',()=>edit(()=>{sprite.frames.splice(frame,1);sources.splice(frame,1);frame=Math.max(0,frame-1);}));
+function move(n){edit(()=>{for(const list of [sprite.frames,sources])[list[frame],list[frame+n]]=[list[frame+n],list[frame]];frame+=n;});}
+on('left',()=>move(-1));on('right',()=>move(1));
+$('ms').onchange=()=>{const v=Math.max(20,Math.min(10000,Math.round(+$('ms').value)));edit(()=>sprite.frames[frame].ms=v);};
+on('clear',()=>edit(()=>sprite.frames[frame].pixels.fill('')));
+on('mirror',()=>edit(()=>{
+  const {width:w}=sprite,p=sprite.frames[frame].pixels;
+  sprite.frames[frame].pixels=p.map((_,i)=>p[i-i%w+w-1-i%w]);
+}));
+for(const id of ['linesBtn','onion'])on(id,()=>{$(id).ariaPressed=String($(id).ariaPressed!=='true');view();});
+function tool(name){
+  brush=name;
+  for(const b of document.querySelectorAll('[data-tool]'))b.ariaPressed=String(b.dataset.tool===name);
+}
+for(const b of document.querySelectorAll('[data-tool]'))b.onclick=()=>tool(b.dataset.tool);
+function setInk(color){
+  if(!color){tool('Erase');return;}
+  ink=color;$('hex').textContent=color;$('color').value=color.slice(0,7);tool('Pen');
+  for(const b of $('palette').children)b.classList.toggle('active',b.title===color);
+}
+for(const color of palettes.grove) {
+  const b=el('button');b.style.background=color;b.title=color;
+  b.setAttribute('aria-label','Ink '+color);b.onclick=()=>setInk(color);$('palette').append(b);
+}
+$('color').oninput=()=>setInk($('color').value);
+function point(e){
+  const r=$('draw').getBoundingClientRect(),{width:w,height:h}=sprite;
+  const x=Math.max(0,Math.min(w-1,Math.floor((e.clientX-r.left)/r.width*w)));
+  const y=Math.max(0,Math.min(h-1,Math.floor((e.clientY-r.top)/r.height*h)));
+  $('xy').textContent=x+', '+y;
+  return {x,y};
+}
+const canvas=$('draw');
+canvas.onpointerdown=e=>{
+  if(drag || !e.isPrimary)return;
+  e.preventDefault();stop();
+  const {x,y}=point(e),w=sprite.width,i=y*w+x,p=sprite.frames[frame].pixels;
+  if(brush==='Pick'){setInk(p[i]);return;}
+  if(brush==='Fill'){
+    const target=p[i];if(target===ink)return;
+    edit(()=>{
+      const q=[i];p[i]=ink;
+      while(q.length){
+        const j=q.pop();
+        for(const k of [j-w,j+w,j%w?j-1:-1,j%w===w-1?-1:j+1]){
+          if(p[k]===target){p[k]=ink;q.push(k);}
+        }
+      }
+    });
+    return;
+  }
+  canvas.setPointerCapture(e.pointerId);checkpoint();
+  drag={x,y,id:e.pointerId};p[i]=brush==='Erase'?'':ink;view();
+};
+canvas.onpointermove=e=>{
+  const {x,y}=point(e);
+  if(!drag||drag.id!==e.pointerId)return;
+  const dx=x-drag.x,dy=y-drag.y,n=Math.max(Math.abs(dx),Math.abs(dy));
+  for(let step=1;step<=n;step++){
+    const i=Math.round(drag.y+dy*step/n)*sprite.width+Math.round(drag.x+dx*step/n);
+    sprite.frames[frame].pixels[i]=brush==='Erase'?'':ink;
+  }
+  drag.x=x;drag.y=y;view();
+};
+canvas.onlostpointercapture=()=>{drag=null;refresh();say('Editing');};
+document.addEventListener('keydown',e=>{
+  if(document.querySelector('dialog[open]') || /INPUT|SELECT/.test(e.target.tagName))return;
+  if(e.ctrlKey||e.metaKey){
+    if(['z','y'].includes(e.key)){e.preventDefault();$(e.shiftKey||e.key==='y'?'redo':'undo').click();}
+  }else if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();$('play').click();}
+});
+$('shift').oninput=()=>$('degrees').textContent=$('shift').value+'°';
+$('swap').onchange=()=>$('applySwap').disabled=!$('swap').value;
+on('applySwap',()=>{
+  if(!$('swap').value)return;
+  const s=lib.get($('swap').value);
+  if(!compatible(sprite,s))throw Error('Choose a compatible swap');
+  edit(()=>{sprite.frames=clone(s.frames);});
+});
+on('bake',()=>edit(()=>{
+  let t=0;
+  sprite.frames=sprite.frames.map(({ms},i)=>{
+    const pixels=fromPixels(shade(sprite,i,options(t)));t+=ms;return {ms,pixels};
+  });
+  resetLook();
+}));
+const temp=el('canvas'),ctx=$('preview').getContext('2d');
+ctx.imageSmoothingEnabled=false;
+function scene(time){
+  const target=$('swap').value ? lib.get($('swap').value):sprite;
+  const i=frameIndex(target,time), p=palettes[$('theme').value];
+  const rect=(x,y,w,h,c)=>{ctx.fillStyle=p[c];ctx.fillRect(x,y,w,h);};
+  rect(0,0,128,66,18);
+  for(let x=0;x<128;x+=2){
+    const y=Math.round(30+6*Math.sin(x/12)+3*Math.cos(x/5));
+    rect(x,y,2,66-y,14);
+    if(x%10===0)rect(x,(x*x+7)%22,1,1,21);
+  }
+  rect(0,51,128,15,15);rect(0,51,128,2,16);
+  for(let x=0;x<128;x+=5)rect(x,54+x*x%11,2,1,14);
+  function stamp(name,x,y,size){
+    const s=lib.entries.get(name);
+    if(s){paint(temp,s,frameIndex(s,time),{theme:$('theme').value});ctx.drawImage(temp,x,y,size,size);}
+  }
+  stamp('tree/pine',-5,5,48);stamp('tree/oak',88,9,44);
+  paint(temp,target,i,options(time));
+  if(['pattern','terrain','path'].includes(target.name.split('/')[0])){
+    for(let x=0;x<128;x+=32)for(let y=0;y<66;y+=32)ctx.drawImage(temp,x,y,32,32);
+  }else{
+    const scale=Math.min(56/target.width,48/target.height),w=Math.round(scale*target.width),h=Math.round(scale*target.height);
+    rect(48,54,32,3,14);ctx.drawImage(temp,64-Math.floor(w/2),56-h,w,h);
+  }
+}
+let last=-100;
+function animate(time){
+  if(time-last>=32){
+    if(playing){
+      const next=frameIndex(sprite,time-epoch);
+      if(next!==frame){frame=next;view();}
+    }
+    scene(time);last=time;
+  }
+  requestAnimationFrame(animate);
+}
+
+function exportSprite(){
+  return validate({...sprite,name:$('name').value.trim()});
+}
+function download(name,bytes,type='application/json'){
+  const a=el('a'), url=URL.createObjectURL(new Blob([bytes],{type}));
+  a.download=name.replaceAll('/','-');a.href=url;a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),15000);
+}
+function png(sheet) {
+  const count=sheet?sprite.frames.length:1;
+  const cols=Math.min(count,Math.floor(8192/sprite.width));
+  const c=el('canvas');c.width=cols*sprite.width;c.height=Math.ceil(count/cols)*sprite.height;
+  const ctx=c.getContext('2d');let time=0;
+  for(let i=0;i<count;i++){
+    paint(temp,sprite,sheet?i:frame,options(time));time+=sprite.frames[i].ms;
+    ctx.drawImage(temp,i%cols*sprite.width,Math.floor(i/cols)*sprite.height);
+  }
+  c.toBlob(blob=>download(sprite.name+(sheet?'-sheet':'-frame')+'.png',blob,'image/png'));
+}
+on('export',async()=>{
+  $('sendmsg').textContent='';$('hash').textContent='';
+  $('atlasGroup').replaceChildren();
+  option('atlasGroup','All originals','all');
+  if(base.tileset)option('atlasGroup',caption(base.tileset)+' · all 16 masks','tiles');
+  $('send').showModal();
+  $('hash').textContent='Base · '+base.name+' · sha256:'+await hashOf(base);
+});
+on('full',()=>{const s=exportSprite();download(s.name+'.json',encode(s));});
+on('patch',async()=>{
+  const p=await diff(base,sprite,sources);
+  const native=art.includes(base)&&p.frames.length<=10&&p.frames.every(f=>f.edits.every(e=>Number.isInteger(e[1])));
+  say(native?'IDSP1 · indexed inks, ready for the Roc editor':'IDSP1 · use this patch with its base in the web editor or generator');
+  download(sprite.name+'.idsp.json',JSON.stringify(p));
+});
+on('sheet',()=>png(true));on('still',()=>png(false));
+on('plan',async()=>{
+  const s=exportSprite();download(s.name+'.graph.json',JSON.stringify(await graphPlan(s.name,encode(s)),null,2));
+  say('Proposal downloaded. No graph was changed.');
+});
+function atlas(png) {
+  const tile=base.tileset;
+  const selected=$('atlasGroup').value==='tiles' && tile
+    ? art.filter(a=>a.tileset===tile).sort((a,b)=>a.mask-b.mask) : art;
+  const {layout,sheet}=paintAtlas(selected,$('theme').value,selected===art?32:4);
+  const label='id-'+(selected===art?'originals':tile)+'-'+layout.theme;
+  if(png)sheet.toBlob(blob=>download(label+'.png',blob,'image/png'));
+  else download(label+'.atlas.json',JSON.stringify({...layout,image:label+'.png'}));
+}
+on('atlasPng',()=>atlas(true));
+on('atlasMap',()=>atlas(false));
+on('pack',()=>download('id-originals.json',JSON.stringify(art)));
+on('save',async()=>{
+  const label=prompt('Save a local copy as',freshName(sprite.name));
+  if(!label)return;
+  const s=validate({...sprite,name:label.trim()});
+  if(lib.entries.has(s.name))throw Error('Choose a fresh name');
+  const item=JSON.parse(new TextDecoder().decode(encode(s)));
+  const at=selection,edit=editGeneration;
+  await pendingParent;
+  if(selection!==at||edit!==editGeneration)throw Error('Drawing changed. Please save again.');
+  await keepDrawing(item,parentId);
+  ancestry.set(item.name,parentId);
+  saved.set(item.name,await lib.add(item));dirty=false;
+  $('group').value='saved';$('search').value='';browse();refresh();say('Saved '+item.name);
+});
+on('new',()=>{
+  const scout=lib.get('hero/scout');
+  select(scout,{...scout,name:freshName('blank'),frames:[{ms:110,pixels:Array(576).fill('')}]},[0]);
+});
+on('basefile',()=>download(base.name+'.base.json',encode(base)));
+on('import',()=>{$('loadmsg').textContent='';$('load').showModal();});
+for(const b of document.querySelectorAll('[data-close]'))b.onclick=()=>b.closest('dialog').close();
+const pin=()=>$('pin').value.trim();
+async function loadBytes(key,filename='asset',nested=false){
+  const name=freshName(filename.replace(/\.[^.]+$/,''));
+  const isDoc=[123,32,10,13,9].includes(key[0]);
+  if(isDoc){
+    const data=JSON.parse(new TextDecoder().decode(key));
+    if(data.operations){
+      if(nested)throw Error('Nested graph proposals are unsupported');
+      const read=graphReader(data),payload=await read(data.operations[0].label);
+      return loadBytes(payload,filename.replace(/\.graph$/,''),true);
+    }
+    if(data.v==='IDSP1'){
+      const s=await lib.resolve({source:'bytes',key,pin:pin(),name});
+      select(lib.get(data.base),s,data.frames.map(f=>f.source));return;
+    }
+  }
+  const raw=await lib.resolve({source:'bytes',key,pin:pin(),slot:$('slot').value});
+  // Keep names from exported JSON, so a subsequent base-relative edit can be resolved.
+  const s=isDoc ? raw : {...raw,name};
+  const loaded=await lib.add(s);
+  select(loaded);
+}
+$('file').onchange=guard(async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(file)await loadBytes(await fileBytes(file),file.name);
+});
+function readRemote(url){
+  if(!demoPath.pathname.endsWith('/try/sprites/'))return readURL(url);
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker('./url-reader.mjs',{type:'module'});
+    const finish=(error,bytes)=>{
+      clearTimeout(timer);worker.terminate();
+      if(error)reject(Error(error));else resolve(bytes);
+    };
+    const timer=setTimeout(()=>finish('Download timed out. Try a local file.'),20000);
+    worker.onerror=()=>finish('URL reader unavailable. Try a local file.');
+    worker.onmessage=({data})=>finish(data.error,data.bytes);
+    worker.postMessage(url);
+  });
+}
+on('fetch',async()=>{
+  const url=$('url').value.trim(),start=selection;
+  const source=new URL(url);
+  if(source.protocol!=='https:' || source.username || source.password)
+    throw Error('Use HTTPS without credentials.');
+  $('fetch').disabled=true;
+  $('loadmsg').textContent='Downloading…';
+  try{
+    const bytes=await readRemote(url);
+    if(!$('load').open || selection!==start || $('url').value.trim()!==url)return;
+    await loadBytes(bytes,source.pathname.split('/').pop()||'download');
+    $('url').value='';
+  }catch(error){throw Error(error.message+' Check CORS access and the source hash.');}
+  finally{$('fetch').disabled=false;}
+});
+on('read',async()=>{
+  const reader=coreGraph({owner:$('owner').value.trim()});
+  await loadBytes(await reader.read($('key').value.trim()),'graph-asset');
+});
+on('slice',async()=>{
+  const w=+$('tw').value,h=+$('th').value;
+  if(!Number.isInteger(w)||!Number.isInteger(h)||w<1||h<1||sprite.width%w||sprite.height%h||
+    sprite.width*sprite.height/(w*h)>120)throw Error('Use an evenly divisible grid of up to 120 frames');
+  const rects=[];
+  for(let y=0;y<sprite.height;y+=h)for(let x=0;x<sprite.width;x+=w)rects.push({x,y,w,h});
+  const result=sliceSheet(sprite,rects,freshName('clip'),$('slot').value);
+  select(await lib.add(result));
+});
+function showPack(p){
+  pack=p;$('entries').replaceChildren();
+  pack.assets=pack.assets.filter(a=>/\.(png|gif|webp|jpe?g)$/i.test(a.name));
+  pack.assets.forEach((a,i)=>option('entries',a.name,i));
+  $('entries').onchange();say(pack.assets.length+' raster images');
+}
+$('zip').onchange=guard(async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  const slug=file.name.toLowerCase().replace(/\.zip$/,'').replace(/^kenney[_-]/,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+  say('Reading ZIP…');showPack(await openPack(file,slug||'local'));
+});
+$('folder').onchange=guard(async e=>{
+  const files=new Map([...e.target.files].map(f=>[f.webkitRelativePath.split('/').slice(1).join('/'),f]));
+  const manifest=JSON.parse(new TextDecoder().decode(await fileBytes(files.get('manifest.json'))));
+  if(!Array.isArray(manifest.assets)||manifest.assets.length>20000)throw Error('Invalid manifest');
+  showPack({assets:manifest.assets,read:path=>fileBytes(files.get(path))});
+});
+$('entries').onchange=()=>{
+  $('regions').replaceChildren();option('regions','Full sheet','');
+  pack.assets[+$('entries').value]?.frames?.forEach((r,i)=>option('regions',r.name,i));
+};
+on('use',async()=>{
+  const row=pack?.assets[+$('entries').value];if(!row)throw Error('Select a pack first');
+  const r=$('regions').value;
+  const s=await lib.fromPack(row,pack.read,r===''?undefined:row.frames[+r],$('slot').value);
+  if(r!=='')s.name+='/'+r;
+  select(await lib.add(s));
+});
+$('group').onchange=()=>{$('search').value='';resetCatalog();};
+$('search').oninput=()=>{
+  clearTimeout(typing);
+  typing=setTimeout(resetCatalog,40);
+};
+$('search').onkeydown=guard(async e=>{
+  if(e.key!=='Enter')return;
+  const value=$('search').value.trim();
+  if(!value)return;
+  const previous=selection;
+  const pin=/^(?:sha256:)?([a-f0-9]{64})$/i.exec(value)?.[1]?.toLowerCase();
+  if(pin || lib.entries.has(value) || !online || $('group').value==='saved'){
+    const entry=await lib.resolve(pin?'sha256:'+pin:value).catch(error=>{
+      if(!pin || !online || $('group').value==='saved')throw error;
+    });
+    if(selection!==previous)return;
+    if(entry){select(entry);return;}
+  }
+  const {sprite:entry,id}=await createCatalog().resolve(pin?'sha256:'+pin:value);
+  if(selection===previous)select(entry,entry,undefined,id,true);
+});
+// Publication is explicit. A linked drawing stays separate from local names,
+// so opening an untrusted link cannot shadow a built-in or a device save.
+const resumeKey='id.sprite-studio.signin';
+let filter={}, pageToken=0, cursor, earlier=[], pending=false;
+const isPilot=s=>compatible(lib.get('hero/pilot'),s);
+function showLink(id,s){
+  $('shareUrl').value=spriteLink(id);
+  $('receipt').hidden=false;
+  $('systemShare').hidden=!navigator.share;
+  $('tryPilot').hidden=!isPilot(s);
+  $('tryPilot').href=spriteLink(id,true);
+}
+function address(id){
+  if(!online)return;
+  const url=new URL(location.href);
+  if(id)url.searchParams.set('sprite',id);else url.searchParams.delete('sprite');
+  history.replaceState(null,'',url);
+}
+function openShare(name){
+  stop();
+  $('sharing').showModal();
+  $('publicName').value=name || (publishedId?sprite.name:freshName(sprite.name));
+  $('lineage').textContent=parentId?'Remixing '+parentId.slice(23,35)+'…':'Publish only artwork you have the right to share.';
+  $('sharingMsg').textContent='';$('publish').disabled=false;
+  $('signIn').hidden=true;$('receipt').hidden=true;
+  $('shareUrl').value='';
+  paint($('sharePreview'),sprite,frame);
+  if(publishedId)showLink(publishedId,sprite);
+}
+on('share',()=>openShare());
+$('publicName').oninput=()=>{$('receipt').hidden=true;$('sharingMsg').textContent='';};
+on('publish',async()=>{
+  if(pending)return;
+  const item={...sprite,name:$('publicName').value.trim()};
+  if(!item.name)throw Error('Enter a public name, such as user/sunset.');
+  pending=true;
+  $('publish').disabled=true;$('publicName').disabled=true;$('signIn').hidden=true;
+  $('sharing').querySelector('[data-close]').disabled=true;
+  say('Publishing…');
+  try{
+    await pendingParent;
+    const id=await publishSprite(item,parentId);
+    publishedId=parentId=id;
+    sprite.name=item.name;dirty=false;
+    address(id);
+    $('title').textContent=caption(item.name);
+    showRevision(id);
+    showLink(id,item);
+    say('Published. Anyone with the link can open these frames.');
+  }catch(error){
+    if(error.status!==401)throw error;
+    $('signIn').hidden=false;
+    say('Sign in, then choose Publish to share your drawing.');
+  }finally{
+    pending=false;
+    $('publish').disabled=false;$('publicName').disabled=false;
+    $('sharing').querySelector('[data-close]').disabled=false;
+  }
+});
+$('sharing').oncancel=e=>{if(pending)e.preventDefault();};
+on('signIn',async()=>{
+  const moduleUrl=new URL('./account.mjs',location.href);
+  const {accountDialog}=await import(moduleUrl.href);
+  // Sign-in may reload Launchpad. Restore this tab's work once and require a
+  // second, deliberate Publish. No drawing ever goes to the identity service.
+  try{
+    sessionStorage.setItem(resumeKey,JSON.stringify({base,...snapshot(),parentId,name:$('publicName').value,dirty}));
+  }catch{throw Error('Save this drawing and sign in from Launchpad. This tab cannot hold the sign-in draft.');}
+  $('modal').onclose=()=>sessionStorage.removeItem(resumeKey);
+  accountDialog();
+});
+on('copyLink',async()=>{
+  $('shareUrl').select();
+  try{await navigator.clipboard.writeText($('shareUrl').value);say('Link copied');}
+  catch{say('Select Copy on the highlighted link.');}
+});
+on('systemShare',async()=>{
+  try{await navigator.share({title:caption(sprite.name),url:$('shareUrl').value});}
+  catch(error){if(error.name!=='AbortError')throw error;}
+});
+async function gallery(pages){
+  const token=++pageToken;
+  $('more').disabled=$('backPage').disabled=true;
+  const grid=$('community');grid.replaceChildren();say('Loading the public gallery…');
+  const {items,next}=await listSprites(pages.at(-1),fetch,{origin:filter.sprite?'':'user',...filter});
+  if(token!==pageToken)return;
+  cursor=next;earlier=pages;
+  $('more').disabled=!cursor;$('backPage').disabled=!earlier.length;
+  say(items.length?'Choose artwork to open it.':'No public drawings here yet.');
+  const buttons=items.map(item=>{
+    const b=el('button','Loading…');b.disabled=true;b.title=item.object.label;
+    grid.append(b);return b;
+  });
+  // Limit parallel downloads on phones, while preserving graph event order.
+  let index=0;
+  async function loadNext(){
+    while(index<items.length && token===pageToken){
+      const i=index++,item=items[i],b=buttons[i];
+      try{
+        const s=await loadSprite(item.id,fetch,item);
+        if(token!==pageToken)return;
+        const pic=el('canvas');paint(pic,s);
+        b.replaceChildren(pic,el('span',s.name),el('small',s.slot+' · '+s.frames.length+' frames'));
+        const credit=el('small','By '+String(item.actor).slice(0,12)+'…');
+        credit.title=String(item.actor);b.append(credit);
+        b.disabled=false;
+        b.onclick=()=>{
+          select(s,s,undefined,item.id,true);
+          if(publishedId===item.id)$('hint').textContent=s.name+' · '+s.slot+' · '+credit.textContent;
+        };
+      }catch{b.textContent='Artwork unavailable';}
+    }
+  }
+  await Promise.all([loadNext(),loadNext(),loadNext()]);
+}
+function allPublic(){
+  filter={};$('filterText').value='';return gallery([]);
+}
+on('galleryBtn',()=>{stop();$('gallery').showModal();return allPublic();});
+on('allPublic',allPublic);
+$('findPublic').onsubmit=guard(e=>{
+  e.preventDefault();
+  const key=$('filterBy').value;
+  let value=$('filterText').value.trim();
+  if(key==='sha256')value=value.toLowerCase().replace(/^sha256:/,'');
+  filter={[key]:value};return gallery([]);
+});
+$('filterBy').onchange=()=>{
+  $('filterText').placeholder={q:'Search names',name:'user/sunrise',slot:'hero',sha256:'64 hex digits',sprite:'content/raw-blake3-256.…'}[$('filterBy').value];
+};
+$('gallery').onclose=()=>pageToken++;
+on('more',()=>gallery([...earlier,cursor]));
+on('backPage',()=>gallery(earlier.slice(0,-1)));
+on('removeLocal',async()=>{
+  const item=base;
+  if(saved.get(item.name)!==item || !confirm('Delete '+item.name+' from this device?'))return;
+  await deleteDrawing(item.name);
+  saved.delete(item.name);ancestry.delete(item.name);
+  lib.entries.delete(item.name);lib.pins.delete(await hashOf(item));
+  $('removeLocal').hidden=true;browse();refresh();
+  say('Device copy deleted. The open drawing is still editable.');
+});
+async function restoreLink(){
+  let draft;
+  try{
+    draft=sessionStorage.getItem(resumeKey);
+    sessionStorage.removeItem(resumeKey);
+  }catch{}
+  if(draft && !dirty){
+    const d=JSON.parse(draft);
+    select(validate(d.base),validate(d.sprite),d.sources,d.parentId);
+    dirty=d.dirty;frame=d.frame;refresh();openShare(d.name);
+  }else if(initialLink && !dirty && initialSelection===selection){
+    say('Opening shared artwork…');
+    const entry=await loadSprite(initialLink);
+    if(!dirty && initialSelection===selection)select(entry,entry,undefined,initialLink,true);
+  }
+}
+
+async function start(){
+  for(const theme of Object.keys(palettes))option('theme',caption(theme),theme);
+  for(const effect of effects)option('effect',caption(effect),effect);
+  if(demoPath.pathname.endsWith('/try/sprites/')){
+    $('owner').closest('details').hidden=true;
+    $('load').querySelector('p').textContent+=' Use Public gallery for graph artwork or select a file below.';
+  }else if(location.protocol==='file:')$('owner').closest('details').hidden=true;
+  if(online)option('group','Kenney images','external');
+  for(const g of new Set(art.map(s=>s.name.split('/')[0])))option('group',caption(g),g);
+  for(const slot of new Set(['custom',...art.map(s=>s.slot)]))option('slot',slot);
+  const scout=lib.get('hero/scout');
+  setInk(defaultInk);paint($('mark'),scout);select(scout);browse();requestAnimationFrame(animate);
+  initialSelection=selection;
+  const issues=[];
+  try{
+    for(const {artwork,parent} of await readShelf()){
+      saved.set(artwork.name,await lib.add(artwork));ancestry.set(artwork.name,parent);
+    }
+  }catch{issues.push('Local saves unavailable. Export to a file instead.');}
+  try{
+    packs=globalThis.studioPacks??(await (await fetch(demoAssets+'catalog.json')).json()).packs;
+    const png=globalThis.studioTown?Uint8Array.from(atob(globalThis.studioTown),c=>c.charCodeAt(0)):
+      new Uint8Array(await (await fetch(demoAssets+'tiny-town/town.png')).arrayBuffer());
+    const sheet=await decodeImage(png,'kenney/tiny-town','tile');
+    for(let i=0;i<132;i++){
+      const s=sliceSheet(sheet,[{x:i%12*16,y:Math.floor(i/12)*16,w:16,h:16}],
+        'kenney/tiny-town/tiles/tile_'+String(i).padStart(4,'0')+'.png','tile');
+      stock.push(s);lib.entries.set(s.name,s);
+    }
+    option('group','Tiny Town · Kenney CC0','kenney');
+    $('group').options[0].text=online?'All catalog artwork':'All artwork';
+    browse();
+  }catch{issues.push('Kenney sample unavailable');}
+  refresh();
+  if(online)await restoreLink();
+  if(issues.length)say(issues.join(' '),true);
+}
+guard(start)();

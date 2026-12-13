@@ -1,6 +1,9 @@
 // Lantern Vale · one deterministic ruleset for the Worker, solo and Iroh.
 // The caller binds the seat. Each accepted order owns precisely one revision.
 // Walking is local. Rewards depend on unlocked regions and recorded actions.
+import { bondOK, bondAction, bondDawn, bondGather } from "./vale-bonds.mjs";
+import { plotOK, plotAction } from "./vale-plots.mjs";
+import { validLook } from "./vale-look.mjs";
 import { place, spots } from "./vale-land.mjs";
 
 export const goods = {
@@ -81,7 +84,9 @@ export function createVale(world) {
 }
 const flagList = (arr, allowed) => Array.isArray(arr) && arr.length<=allowed.size &&
   new Set(arr).size===arr.length && arr.every(i=>allowed.has(i));
-const heroOK = p => p && [p.day,p.coin,p.hp,p.energy,p.xp,p.wins,p.clears,p.builds,p.help,p.contracts].every(n=>int(n,1e9)) &&
+const heroOK = p => p && bondOK(p) &&
+  (p.look===undefined || validLook(p.look)) &&
+  (p.request===undefined || (typeof p.request==="string" && own(goods,p.request))) && [p.day,p.coin,p.hp,p.energy,p.xp,p.wins,p.clears,p.builds,p.help,p.contracts].every(n=>int(n,1e9)) &&
   p.day>0 && p.hp>0 && p.hp<=80 && p.energy<=26 && p.bag && keys(goods).every(k=>int(p.bag[k])) &&
   flagList(p.gear,new Set(["axe","lens","coat"])) && flagList(p.tamed,new Set(["fox","owl"])) &&
   (p.pet===null||p.tamed.includes(p.pet)) && flagList(p.spent,sites) && flagList(p.found,sites) &&
@@ -94,6 +99,7 @@ export function validateVale(s,world,capacity=512) {
       keys(districts).every(k=>int(s.levels[k],3)) && keys(goods).every(k=>int(s.stock[k],40)) &&
       s.players!==null && typeof s.players==="object" && !Array.isArray(s.players) &&
       keys(s.players).every(id=>String(+id)===id && validId(+id,capacity) && heroOK(s.players[id])) &&
+      plotOK(s,capacity) &&
       Array.isArray(s.lots) && s.lots.length<=24 && new Set(s.lots.map(l=>l.seller)).size===s.lots.length &&
       new Set(s.lots.map(l=>l.id)).size===s.lots.length &&
       s.lots.every(l=>validId(l.id,s.rev)&&validId(l.seller,capacity)&&s.players[l.seller]&&own(goods,l.item)&&validId(l.price,99)) &&
@@ -105,8 +111,9 @@ export function projectVale(state,me) {
   require(validId(me,512),"Choose a hall.");
   const {world,rev,levels,stock,lots,news,players} = state;
   const neighbors=Object.keys(players).map(Number).filter(n=>n!==me)
-    .map(id=>({id,position:players[id].position,level:level(players[id]),builds:players[id].builds,pet:players[id].pet}));
-  return {world,me,rev,levels,stock,lots,news,neighbors,player:players[me]||player()};
+    .map(id=>({id,position:players[id].position,level:level(players[id]),builds:players[id].builds,pet:players[id].pet,
+      look:players[id].look??0,request:players[id].request??null}));
+  return {world,me,rev,levels,stock,lots,news,neighbors,plots:state.plots??{},player:players[me]||player()};
 }
 export function routeCode(world,p) {
   return [1,2,3].map((k,i)=>runes[(world*(1+i)+k+Math.floor(world/(i+2))+p.clears)%3]);
@@ -124,7 +131,7 @@ export function actVale(state,me,cmd) {
   require(validId(me,512) && typeof cmd==="string" && cmd.length<=80 &&
     /^[a-z0-9-]+( [a-z0-9-]+)*$/.test(cmd),"Unknown action.");
   const [op,id,arg]=cmd.split(" ");
-  const forms = {talk:1,gather:1,rest:1,build:1,bond:1,pet:1,chest:1,read:1,face:1,
+  const forms = {dress:1,reply:2,bring:2,errand:1,plan:2,supply:2,trim:2,tend:1,request:1,talk:1,gather:1,rest:1,build:1,bond:1,pet:1,chest:1,read:1,face:1,
     soothe:1,move:1,make:1,use:1,shop:2,gift:2,offer:2,take:1,cancel:1,contract:1,unlock:1};
   require(own(forms,op) && cmd.split(" ").length===forms[op]+1,"Unknown action.");
   const s={...state, rev:state.rev+1, players:{...state.players},stock:{...state.stock},
@@ -159,6 +166,27 @@ export function actVale(state,me,cmd) {
   const first = spot=>{visit(spot);require(!p.found.includes(spot),"Already discovered.");p.found.push(spot);};
   require(!p.battle || op==="move" || (op==="use"&&id!=="fish"),"Finish the encounter or retreat first.");
   switch (op) {
+    case "dress": {
+      require(String(+id)===id && validLook(+id),"Choose an outfit from the wardrobe.");
+      require(+id!==(p.look??0),"Already wearing this outfit.");
+      p.look=+id;
+      message="Look saved. Other explorers can see your new outfit.";
+      break;
+    }
+    case "request": {
+      require(id==="none"||own(goods,id),"Choose a supply from your bag.");
+      require((p.request??"none")!==id,"Already posted.");
+      if(id==="none")delete p.request;
+      else p.request=id;
+      message=id==="none"?"Request withdrawn.":"Asked your neighbors for 1 "+itemName(id)+".";
+      break;
+    }
+    case "reply": case "bring": case "errand":
+      message=bondAction({s,p,me,op,id,arg,ls,visit,pay,gain,news,require});
+      break;
+    case "plan": case "supply": case "trim": case "tend":
+      message=plotAction({s,p,me,op,id,arg,ls,visit,pay,gain,news,require});
+      break;
     case "talk": {
       require(own(jobs,id),"Unknown villager.");
       visit(id);
@@ -181,7 +209,7 @@ export function actVale(state,me,cmd) {
         :k==="fish"?1+Math.max(0,ls.bridge-1):k==="herb"?2+Number(p.pet==="fox")
         :2+Number(p.gear.includes("lens"));
       gain(k,count); p.xp+=1;
-      message="Found "+count+" "+itemName(k)+" · +1 XP.";
+      message="Found "+count+" "+itemName(k)+" · +1 XP."+bondGather(p,id);
       break;
     }
     case "rest": {
@@ -190,7 +218,7 @@ export function actVale(state,me,cmd) {
       require(p.spent.length || p.energy<stamina(p,ls) || p.hp<vitality(p,ls),"Explore or work before sleeping.");
       p.day++;p.spent=[];p.hp=vitality(p,ls);p.energy=stamina(p,ls);
       const harvest=Math.min(max-p.bag.herb,ls.garden);gain("herb",harvest);
-      message="Dawn · Day "+p.day+". Trails refreshed."+(harvest?" Harvested "+harvest+" mint.":"");
+      message="Dawn · Day "+p.day+". Trails refreshed."+(harvest?" Harvested "+harvest+" mint.":"")+bondDawn(p);
       break;
     }
     case "build": {
@@ -303,6 +331,7 @@ export function actVale(state,me,cmd) {
     case "gift": {
       require(/^[1-9]\d{0,2}$/.test(id)&&String(me)!==id&&s.players[id]&&own(goods,arg),"Choose another active explorer.");
       pay({[arg]:1});gain(arg,1,s.players[id]=structuredClone(s.players[id]));p.help++;
+      if(s.players[id].request===arg)delete s.players[id].request;
       message="Sent "+itemName(arg)+" to #"+id+".";news("sent "+itemName(arg)+" to #"+id+".");break;
     }
     case "offer": {

@@ -122,7 +122,7 @@ function button(label, click, name) {
   return el;
 }
 
-export function notebookEditor(surface, {current, instantiate, replace, showDraft}) {
+export function notebookEditor(surface, {current, instantiate, replace, showDraft, onOpen}) {
   let draft, result, pending = false, busy = false, revision = 0;
   const root = node("fieldset", undefined, "nb-editor");
   const tools = node("div", undefined, "row nb-tools");
@@ -281,6 +281,7 @@ export function notebookEditor(surface, {current, instantiate, replace, showDraf
     finally { root.disabled = busy = false; }
   }
   function editDocument(source) {
+    onOpen?.();
     draft=source;
     result={steps:result.steps,cells:[]};
     dirty();

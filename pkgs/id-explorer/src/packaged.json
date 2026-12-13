@@ -2336,6 +2336,23 @@
     "surface": "semantic"
   },
   {
+    "id": "sprite-studio",
+    "title": "Sprite Studio",
+    "version": "0.1.0",
+    "description": "Draw pixel sprites, edit timed frames and share a compact patch against named artwork.",
+    "service": false,
+    "permissions": [
+      "time.tick"
+    ],
+    "platforms": [
+      "Web",
+      "roc-world",
+      "roc-web-wasm",
+      "roc-stdio"
+    ],
+    "surface": "screen"
+  },
+  {
     "id": "ssh-viewer",
     "title": "SSH Viewer",
     "version": "0.1.0",

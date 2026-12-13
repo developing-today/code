@@ -1,6 +1,8 @@
 // Lantern Vale. Coordinates are pixels in a 32-unit cell. Art grows upward
 // from the feet, leaving ground around small objects visible to pathfinders.
 // The small atlas is built on demand and has a fixed size across all maps.
+import {drawLook} from "./vale-look.mjs";
+
 const ink = "#151d34", shade = "#262942", cream = "#fff0bd", gold = "#ffc458";
 const mint = "#84efcf", teal = "#28888d", blue = "#4966b0", plum = "#924989";
 const log = "#935435", bark = "#5d3641", pine = "#1d4650", plank = "#ce844d";
@@ -311,8 +313,15 @@ function windowPane(p,x,y) {
   p(x-1,y+7,8,1,plank);
 }
 
-function town(p,kind,level,phase) {
-  const colors=schemes[kind];
+const trims = {
+  jade: ["#14515b","#2d9c80","#82edc5"],
+  coral: ["#893449","#d2585d","#ff997b"],
+  violet: ["#49316f","#8963ac","#dd9afa"],
+  amber: ["#914525","#d97b2f","#ffdb5a"]
+};
+function town(p,kind,level,phase,trim) {
+  const painted=Object.hasOwn(trims,trim);
+  const colors=painted?trims[trim]:schemes[kind];
   base(p,30);
   if (!level) {
     // A marked building site. Each plot keeps its own pennant color.
@@ -415,6 +424,12 @@ function town(p,kind,level,phase) {
       p(20,25,12,3,shade);
     }
   }
+  if(painted){
+    const top=kind==="tower" ? -9-level*7 : kind==="garden" ? 2 : 3-level*3;
+    flag(p,4,top-10,colors[2],phase);
+    p(3,25,4,4,ink);p(4,25,2,3,colors[2]);
+    p(25,25,4,4,ink);p(26,25,2,3,colors[2]);
+  }
   // Rivets keep the upgrade level readable even when the plot is crowded.
   for (let i=0; i<level; i++) {
     p(15-level*2+i*4,28,4,3,ink);
@@ -472,8 +487,6 @@ function relic(p,kind,f) {
 // Actor parts are separate so feet, carried lights, heads and tails can
 // follow independent beats. The portrait color follows the coat in motion.
 const coats = {
-  hero: ["#264775","#2388a0","#62d6ca","#ffad38","#774632","#ffcb93"],
-  peer: ["#52438b","#8c64d1","#b3a4fc","#ff8777","#462e3e","#c48360"],
   mira: ["#54366f","#984b8f","#f18897","#ffda57","#6c3543","#f0ac87"],
   pip:  ["#255454","#469165","#99cd5b","#f07542","#91442e","#ec9a60"],
   orin: ["#843e33","#c16235","#f09c43","#7fbaca","#9ba1aa","#ad6a50"],
@@ -541,11 +554,6 @@ function walker(p, kind, f, facing, moving, blink) {
         p(x,5+y,5,4,ink); p(x+1,5+y,3,3,gold); p(x+1,5+y,2,1,cream);
       }
     }
-  } else {
-    p(7,0+y,5,6,ink); p(8,1+y,3,4,high);
-    p(20,0+y,5,6,ink); p(21,1+y,3,4,high);
-    p(13,4+y,6,2,dark); p(15,4+y,2,3,gold);
-    lamp(p,25,21+y-a,f);
   }
 }
 
@@ -693,16 +701,18 @@ export function sprite(ctx,kind,x,y,t=0,opts={}) {
     ctx.save();
     ctx.translate(x,y);
     const p=pixels(ctx);
-    if (Object.hasOwn(schemes,kind)) town(p,kind,Math.max(0,Math.min(3,level|0)),f);
+    if (Object.hasOwn(schemes,kind)) town(p,kind,Math.max(0,Math.min(3,level|0)),f,opts.trim);
     else if (kind==="chest" || kind==="waystone" || kind==="shrine" || kind==="fire") relic(p,kind,f);
     else {
-      const actor=Object.hasOwn(coats,kind);
+      const player=kind==="hero" || kind==="peer";
+      const actor=player || Object.hasOwn(coats,kind);
       base(p,actor ? 22 : 18);
       if (facing==="left") {
         ctx.translate(32,0);
         ctx.scale(-1,1);
       }
-      if (actor) walker(p,kind,f,facing,moving,blink);
+      if (player) drawLook(p,opts.look,f,facing,moving,blink,kind==="peer");
+      else if (actor) walker(p,kind,f,facing,moving,blink);
       else if (Object.hasOwn(beasts,kind)) creature(p,kind,f,asleep,blink,tamed,moving);
     }
     ctx.restore();

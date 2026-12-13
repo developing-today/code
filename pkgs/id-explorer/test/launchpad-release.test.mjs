@@ -36,6 +36,10 @@ test("oracle: the publisher refuses any missing or empty game and peer asset", (
     const shell = 'python3() { [[ "$*" == "catalog.py --write" ]]; }\n' +
       stepShell("Require the tested Launchpad assets");
     const paths = ["player/catalog.json", "realms/realm.wasm", "garden/rules.wasm",
+      "sprites/index.html", "sprites/studio.mjs", "sprites/studio.css",
+      "sprites/sdk.mjs", "sprites/url-reader.mjs", "sprites/picker.css", "sprites/kenney/catalog.json",
+      "sprites/pilot.mjs", "sprites/account.mjs", "sprites/assets/catalog.json",
+      "sprites/assets/tiny-town/town.png", "player/apps/sprite-studio-web.wasm",
       ...["worker.mjs", "relays.mjs", "web.mjs", "web.wasm"].map(file => "player/club/iroh-" + file)];
     const run = () => spawnSync("bash", ["-c", shell], {cwd: dir}).status;
     for (const path of paths) {

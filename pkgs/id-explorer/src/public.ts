@@ -1,10 +1,12 @@
 import { path as livePath, routeLive, serveLive } from "./live-room.mjs";
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
+import { progressPath, progressInternal, routeProgress, serveProgress } from "./progress.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
 import { circleResponse } from "./circles.mjs";
+import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { validClientId } from "./google.mjs";
@@ -40,6 +42,7 @@ export class PublicLaunchpad {
   admitGraph(actor: string) {
     const sql = this.state.storage.sql;
     sql.exec("CREATE TABLE IF NOT EXISTS graph_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER)");
+    sql.exec("CREATE INDEX IF NOT EXISTS graph_limits_window ON graph_limits(window_start)");
     const minute = Math.floor(Date.now() / 60000);
     sql.exec("DELETE FROM graph_limits WHERE window_start < ?", minute);
     return (
@@ -71,6 +74,10 @@ export class PublicLaunchpad {
     if (path === "/try/community/circles")
       return circleResponse(request, this.state.storage, await this.accounts.actor(request),
         (id: string) => this.admitGraph("circles:" + id));
+    if (path === progressInternal)
+      return serveProgress(this.state, this.env.STORE, request, () => this.admitGraph("progress"));
+    if (path === progressPath)
+      return routeProgress(request, this.env.STORE, await this.accounts.actor(request));
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
       return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
@@ -86,6 +93,10 @@ export class PublicLaunchpad {
     }
     if (path === "/try/store/auth") return this.accounts.handle(request);
     if (new URL(request.url).pathname === "/try/graph/api") {
+      if (new URL(request.url).searchParams.has("reference")) {
+        return graphResponse(request, this.env, null,
+          () => this.admitGraph("catalog:" + (request.headers.get("x-catalog-bucket") || "anonymous")));
+      }
       return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
     }
     // Explorer can invoke this object over its private binding after verifying
@@ -116,10 +127,13 @@ export default {
           version: 1,
           visibility: "public",
           endpoint: new URL("/try/graph/api", url).href,
-          rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections" },
+          rooms: { links: "links", chat: "chat", forum: "forum", collections: "connections", sprites: "sprites" },
           feeds: ["recent","forum","chat","links","connections","room","target"],
           feedPage: { max:50, cursors:["before","after"], signedIn:["mine"] },
           roomQueries: ["topics", "thread", "before", "after", "limit", "details", "target", "category", "images", "quoting"],
+          sprites: { editor: new URL("/try/sprites/", url).href, sdk: new URL("/try/sprites/sdk.mjs", url).href,
+            reference: new URL("/try/graph/api?room=sprites&reference=1", url).href,
+            filters: ["sprite", "name", "slot", "sha256", "q", "origin", "width", "height", "frames"], maxBytes: 1048576 },
           formats: ["id.graph-pack/v1", "id.graph-pack/v2"],
           activity: { schema:"id.public-action/v1", queries:["pull","actionsFor","verb","activity"] },
           modules: { embed:"/try/community/embed.mjs", objects:"/try/community/objects.mjs", replica:"/try/community/replica.mjs" },
@@ -127,6 +141,8 @@ export default {
         },
         { headers: { "Access-Control-Allow-Origin": "*" } },
       );
+    if (url.pathname === "/try/sprites/kenney.png")
+      return kenneyThumbnail(request, env);
     // Anonymous reads bypass the global catalog actor.
     if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
       return graphResponse(request, env);
@@ -134,7 +150,7 @@ export default {
       return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
       return routeRealm(request, env.STORE, null);
-    if (["/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if ([progressPath, "/try/community/circles", "/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -147,6 +163,14 @@ export default {
       if ((url.pathname === "/try/realms/api" || url.pathname === "/try/haven/api") && request.method === "GET") {
         const tag = request.headers.get("if-none-match");
         if (tag && tag.length <= 128) headers.set("if-none-match", tag);
+      }
+      if (url.pathname === "/try/graph/api" && url.searchParams.has("reference")) {
+        // Rebuild the private admission key at the trusted edge. Never store
+        // client IPs or accept the caller's forwarding headers.
+        const minute = Math.floor(Date.now()/60000);
+        const key = new TextEncoder().encode(minute + ":" + (request.headers.get("cf-connecting-ip") || "anonymous"));
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", key));
+        headers.set("x-catalog-bucket", Array.from(digest.slice(0,12), b=>b.toString(16).padStart(2,"0")).join(""));
       }
       return env.STORE.get(env.STORE.idFromName("catalog")).fetch(new Request(request, { headers }));
     }
@@ -201,7 +225,7 @@ export default {
           element(el) {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
-                '<a href="/try/reach/">Aurora Reach</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
+                '<a href="/try/reach/">Aurora Reach</a><a href="/try/sprites/">Sprite Studio</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
                 '<a href="/try/player/?app=phpbb">Forum</a>' +
                 '<a href="/try/graph/">Connections</a>' +
                 '<a href="/try/player/?app=irc&amp;room=links">Link discussions</a></nav>',
@@ -227,12 +251,14 @@ export default {
         });
       if (room === "live" && !hasOverride(url.searchParams))
         rewrite.on("body", { element(el) { el.setAttribute("data-live-cloud",""); } });
+      if (room === "sprites" && !hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-launchpad",""); } });
       if (room === "haven" && !hasOverride(url.searchParams))
         rewrite.on("body", { element(el) { el.setAttribute("data-haven-online",""); } });
       // Dedicated game layouts keep their own controls. Offer a clean
       // discussion link without exposing the current world, ticket or save.
       const discussionHost = new Map([
-        ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
+        ["sprites", "header"], ["reach", "#crew .settings"], ["tables", "header"], ["signal", "header"],
         ["realms", "footer"], ["haven", "footer"], ["crew", "footer"],
       ]).get(room);
       if ((discussionHost || room === "store") && !hasOverride(url.searchParams))
@@ -257,7 +283,7 @@ export default {
             el.append('<script type="module" src="/try/community/panel.mjs"></script>', { html: true });
           },
         });
-      if (["/try/store/", "/try/realms/", "/try/haven/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
+      if (["/try/store/", "/try/realms/", "/try/haven/", "/try/sprites/"].includes(url.pathname) && validClientId(env.GOOGLE_CLIENT_ID)) {
         // Only public sign-in pages may load Google, after the user opts in.
         const policy = result.headers.get("content-security-policy")!;
         result.headers.set("content-security-policy", policy

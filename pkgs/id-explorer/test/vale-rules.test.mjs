@@ -372,7 +372,7 @@ test("oracle: 512 public seats share 24 stalls without exposing other backpacks"
   assert.equal(new Set(view.neighbors.map(p => p.id)).size, 511);
   for (const p of view.neighbors) {
     assert.notEqual(p.id, view.me);
-    assert.deepEqual(Object.keys(p).sort(), ["builds","id","level","pet","position"]);
+    assert.deepEqual(Object.keys(p).sort(), ["builds","id","level","look","pet","position","request"]);
   }
   assert.equal("players" in view, false);
   assert.deepEqual(view.player, state.players[512]);
