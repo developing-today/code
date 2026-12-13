@@ -230,3 +230,37 @@ expect {
 
 expect timed_matches([18446744073709551615], Animation.TimedMode.Once, 18446744073709551615, 0, Bool.True) and
     timed_matches([18446744073709551615], Animation.TimedMode.Loop, 18446744073709551615, 0, Bool.False)
+
+expect {
+    area = { columns: 5, rows: 7 }
+    left = { x: 0, y: 0 }
+    right = { x: 4, y: 6 }
+    Grid.cardinal_distance(area, left, right, Grid.Edges.Stop) == Ok(10) and
+    Grid.cardinal_distance(area, right, left, Grid.Edges.Stop) == Ok(10) and
+    Grid.cardinal_distance(area, right, right, Grid.Edges.Stop) == Ok(0)
+}
+
+expect {
+    area = { columns: 5, rows: 7 }
+    left = { x: 0, y: 0 }
+    right = { x: 4, y: 6 }
+    Grid.cardinal_distance(area, left, right, Grid.Edges.Wrap) == Ok(2) and
+    Grid.cardinal_distance(area, right, left, Grid.Edges.Wrap) == Ok(2)
+}
+
+expect Grid.cardinal_distance({ columns: 0, rows: 7 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap) == Err(Outside) and
+    Grid.cardinal_distance({ columns: 1, rows: 7 }, { x: 1, y: 0 }, { x: 0, y: 6 }, Grid.Edges.Stop) == Err(Outside) and
+    Grid.cardinal_distance({ columns: 1, rows: 7 }, { x: 0, y: 0 }, { x: 0, y: 7 }, Grid.Edges.Wrap) == Err(Outside)
+
+expect {
+    area = { columns: 18446744073709551615, rows: 3 }
+    left = { x: 0, y: 0 }
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 1 }, Grid.Edges.Stop) ==
+    Ok(18446744073709551615) and
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 2 }, Grid.Edges.Stop) ==
+    Err(Overflow) and
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 2 }, Grid.Edges.Wrap) ==
+    Ok(2)
+}
+
+expect Grid.cardinal_distance({ columns: 1, rows: 6 }, { x: 0, y: 0 }, { x: 0, y: 3 }, Grid.Edges.Wrap) == Ok(3)

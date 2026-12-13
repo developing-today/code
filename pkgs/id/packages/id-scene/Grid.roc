@@ -63,6 +63,32 @@ Grid := {}.{
         }
     }
 
+    ## Shortest cardinal path length on an unobstructed grid. Wrapped axes
+    ## take their shorter arc. Refuse an invalid endpoint or oversized sum.
+    cardinal_distance : Board, Cell, Cell, Edges -> Try(U64, [Outside, Overflow])
+    cardinal_distance = |board, first, second, edges| {
+        if !contains(board, first) or !contains(board, second) {
+            Err(Outside)
+        } else {
+            dx = axis_distance(first.x, second.x, board.columns, edges)
+            dy = axis_distance(first.y, second.y, board.rows, edges)
+            if dy > 18446744073709551615 - dx { Err(Overflow) }
+            else { Ok(dx + dy) }
+        }
+    }
+
+    axis_distance : U64, U64, U64, Edges -> U64
+    axis_distance = |first, second, period, edges| {
+        gap = if first < second { second - first } else { first - second }
+        match edges {
+            Edges.Stop => gap
+            Edges.Wrap => {
+                across_seam = period - gap
+                if across_seam < gap { across_seam } else { gap }
+            }
+        }
+    }
+
     step : Board, Cell, Direction, Edges -> Try(Cell, [Outside, Boundary])
     step = |board, cell, direction, edges| {
         if !contains(board, cell) {
