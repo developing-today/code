@@ -153,7 +153,11 @@ export function installProgress(meta,{hosted,capture,replace}) {
   }
   async function request(fields) {
     const res = await fetch("/try/player/progress",{
-      method:"POST",mode:"same-origin",cache:"no-store",headers:{"content-type":"application/json"},
+      // The player document suppresses referrers. Firefox can send a null
+      // Origin on same-origin POSTs under that policy. Permit only the site
+      // origin on this fixed endpoint, never a game URL or invite token.
+      method:"POST",mode:"same-origin",redirect:"error",referrerPolicy:"origin",
+      cache:"no-store",headers:{"content-type":"application/json"},
       signal:AbortSignal.timeout(12000),
       body:JSON.stringify({owner,app:meta.id,version:meta.version,...fields}),
     });

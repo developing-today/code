@@ -31,6 +31,7 @@ async function exercise(browser, server, mf) {
       if (path === player + "progress") {
         assert.equal(req.method, "POST");
         assert.equal(req.headers.origin, origin);
+        if (req.headers.referer) assert.equal(req.headers.referer, origin + "/");
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         init.body = Buffer.concat(chunks).toString();
