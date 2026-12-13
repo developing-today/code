@@ -163,6 +163,8 @@ def main():
     if args.verb == "post":
         post_text = text_arg(args.text)
         post_to = [t.strip() for x in args.to for t in x.split(",") if t.strip()]
+        if args.instruction and args.reply_to is not None:
+            fail(2, "an instruction cannot be a reply (--reply-to takes messages only)")
         if args.instruction and not post_to:
             fail(
                 2, "an instruction needs --to (central and replies take messages only)"
