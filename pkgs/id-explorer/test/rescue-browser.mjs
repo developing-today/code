@@ -153,10 +153,38 @@ async function desktop() {
   phase="campaign victory";
   await state({status:"won",stage:3,total:plan.total,score:plan.score});
   await capture("victory");
+  phase="copy a challenge";
+  await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{value:{writeText:s=>window.lastCode=s}}));
+  await page.click("#copyRun");
+  const code=await page.evaluate(()=>window.lastCode);
+  const tokens=plan.cmds.flatMap((s,i)=>i%2?[s]:[...s]);
+  assert.equal(code,"LR1 0 "+tokens.join(" "));
   phase="next chart";
   await page.click("#nextVoyage");
   await state({status:"playing",stage:1,turn:0,seed:1,total:0,score:0});
   await fits();
+  phase="compare a rival";
+  await page.click("#logbook");
+  await page.fill("#opponent","LR1 0 a A");
+  await page.click("#startRace");
+  assert.match(await page.innerText("#raceNote"),/completed/);
+  await page.fill("#opponent",code);
+  await page.click("#startRace");
+  assert.ok((await page.innerText("#raceNote")).includes(String(plan.score)));
+  await page.click("#startRace");
+  await state(initial);
+  await page.reload();
+  await state(initial);
+  assert.match(await page.innerText("#rBest"),/Rival/);
+  await page.tap('[data-sail="a"]');
+  await page.tap("#rJump");
+  await page.tap('[data-sail="a"]');
+  await state({pos:79,jumps:3,total:1,score:150,fuel:21});
+  await page.tap('[data-find="rabbit"]');
+  await page.waitForFunction(()=>Number(document.querySelector("#rescue").dataset.turn)>2);
+  await page.keyboard.press("Escape");
+  await fits();
+  console.log("Rescue challenge passed replay validation, rival reload, directional jump and crew navigation");
   console.log("Rescue desktop passed all three stages, upgrades, victory and next seed",plan.total,"rescued,",plan.score,"points");
 }
 try {

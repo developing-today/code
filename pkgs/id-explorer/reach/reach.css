@@ -89,14 +89,14 @@ form .line { align-items: end; }
 #status { color: var(--mint); min-height: 2.8em; margin-top: .6rem; overflow-wrap: anywhere; }
 #share { width: 100%; }
 .swatches { justify-content: space-between; }
-[data-hull] { width: 44px; padding: 6px; display: grid; place-items: center; }
-[data-hull]::after { content: ""; width: 25px; height: 25px; border-radius: 50%; background: var(--hull); box-shadow: inset 0 -4px #0002; }
-[data-hull="0"] { --hull:#ff8664; }
-[data-hull="1"] { --hull:#4fe3d1; }
-[data-hull="2"] { --hull:#ffcf62; }
-[data-hull="3"] { --hull:#c49cff; }
-[data-hull="4"] { --hull:#8dcbff; }
-[data-hull="5"] { --hull:#fa90bf; }
+#sailing [data-hull] { width: 44px; padding: 6px; display: grid; place-items: center; }
+#sailing [data-hull]::after { content: ""; width: 25px; height: 25px; border-radius: 50%; background: var(--hull); box-shadow: inset 0 -4px #0002; }
+#sailing [data-hull="0"] { --hull:#ff8664; }
+#sailing [data-hull="1"] { --hull:#4fe3d1; }
+#sailing [data-hull="2"] { --hull:#ffcf62; }
+#sailing [data-hull="3"] { --hull:#c49cff; }
+#sailing [data-hull="4"] { --hull:#8dcbff; }
+#sailing [data-hull="5"] { --hull:#fa90bf; }
 
 /* The play surface fills the remaining height, with a fixed-size control deck. */
 main {
@@ -320,7 +320,7 @@ body.campaign {
   display:flex;align-items:center;justify-content:space-between;
 }
 #rescue h1,#rescue h2 {font-family:inherit;line-height:.98;font-weight:1000;letter-spacing:-.055em}
-#rescue h1 {font-style:italic;text-transform:uppercase;font-size:clamp(22px,3vw,35px);text-shadow:1px 3px #021e2c}
+#rescue h1 {word-spacing:.09em;font-style:italic;text-transform:uppercase;font-size:clamp(22px,3vw,35px);text-shadow:1px 3px #021e2c}
 #rescue em {color:var(--yellow)}
 .r-head {margin:0 0 18px}
 .r-head nav,.r-brand,.r-island,.r-points {gap:10px}
@@ -419,6 +419,7 @@ body.campaign {
 #rescueDialog .rescueStrip {display:flex;justify-content:center;margin-bottom:12px}
 #rescueDialog .rescueStrip canvas {width:75px;height:75px}
 #rescueDialog .quiet {background:#122d45;border:1px solid #43718b;color:#c0e3e9}
+#rescueDialog input {width:100%}
 #rescueDialog ol {padding-left:24px}
 #rescueDialog li {padding:8px;font-size:14px;border-bottom:1px solid #487283}
 @media(max-width:945px) {
@@ -462,6 +463,7 @@ body.campaign {
   .r-brand svg {width:30px}
   #rescue nav a span {display:none}
   #rescue nav a {font-size:10px}
+  #rescue h1 {font-size:clamp(14px,4.6vw,17px)}
   #crewList canvas {width:30px}
   #crewList small {font-size:9px}
 }

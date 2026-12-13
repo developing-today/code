@@ -74,7 +74,7 @@ function advance(r,cmd) {
 
 // A bounded beam keeps several approaches to each island. Prefer a
 // shorter way to the next goal, but retain escape and healing options.
-function plan(start,perfect=false) {
+function plan(start,perfect=false,quota=2) {
   let beam=[{r:start,route:""}];
   for(let depth=0;depth<start.fuel+10;depth++) {
     const children=new Map();
@@ -82,7 +82,7 @@ function plan(start,perfect=false) {
       const t=advance(r,cmd);
       if (r===t || t.status==="lost") continue;
       const left=animals.map(k=>t[k]).filter(n=>n!==absent);
-      const need=Math.max(0,(perfect?3:2)-t.saved);
+      const need=Math.max(0,(perfect?3:quota)-t.saved);
       const extras=perfect?[t.pearl,t.can].filter(n=>n!==absent):[];
       if(t.status!=="playing") {
         if(!need && !extras.length) return route+cmd;
@@ -178,4 +178,17 @@ for(let seed=0;seed<6;seed++) {
   assert.ok(expected.total>=6);
   console.log("Rescue route "+JSON.stringify({seed,cmds,score:expected.score,total:expected.total}));
 }
-console.log("Rescue oracle verified",moves,"actions,",saves,"checkpoint replays, 18 sectors and both loss conditions");
+// Can a player actually save every animal? Require nine survivors on
+// each chart, including each permutation of the perk locations.
+for(let seed=0;seed<6;seed++) {
+  start(seed);
+  for(let stage=1;stage<=3;stage++) {
+    for(const cmd of plan(expected,false,3)) move(cmd);
+    assert.equal(expected.total,stage*3);
+    if(stage<3) move("tank");
+  }
+  assert.equal(expected.status,"won");
+  checkpoint();
+  console.log("Rescue perfect",seed,expected.total,expected.score);
+}
+console.log("Rescue oracle verified",moves,"actions,",saves,"checkpoint replays, 36 sectors and both loss conditions");

@@ -232,7 +232,7 @@ const keywords = new Map([
   ["euchre-table","partnership trick taking"], ["quarry-four","alignment"],
   ["compass-flip","disc capture"], ["citadel-race","pawn race"],
   ["coral-casino","blackjack tournament"], ["summit-bluff","liars dice"],
-  ["aurora-reach","sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
+  ["aurora-reach","animal rescue kraken sailing ships boats multiplayer crew ocean beacons lighthouse shared world cloudflare iroh p2p touch keyboard"],
   ["harbor-auction","sealed bids"], ["garden","online collective million shared flowers gardening"],
   ["light-trails","arcade multiplayer local 2 3 4 players"],
   ["crown-crossing","board pawns"], ["lantern-boxes","dots boxes"],
@@ -593,9 +593,9 @@ function launchGuide(x) {
   if (presenter && x.degraded) panel.append(el("p",x.degraded));
   const rows = [];
   if (x.id==="aurora-reach") rows.push(
-    ["Play","Sail solo, join the public Cloudflare ocean or share a private Iroh invitation."],
-    ["Controls","Tap the sea or chart, hold the direction buttons or use WASD."],
-    ["First voyage","Reach the marked lighthouse to score. Light all 16 beacons in your sector."],
+    ["Play","Rescue castaways solo or choose Free sail for the public Cloudflare ocean and private Iroh crews."],
+    ["Controls","Tap an animal to steer. Jump over danger. Use WASD or the arrow keys."],
+    ["First voyage","Pick up two animals and return to the lighthouse. Each animal gives you a different perk."],
   );
   if (x.id==="garden") rows.push(["Play","Online only · changes are shared with other gardeners."]);
   if (board) rows.push(["Controls","Tap the board"+(["chess","checkers","reversi","connect-four"].includes(x.id)
