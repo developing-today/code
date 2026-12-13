@@ -147,3 +147,26 @@ expect {
     }
     reset and refused
 }
+
+
+expect {
+    ops = [Document("α", "quote: \"\n"), BoolProperty("node", "visible", Bool.True)]
+    match Graph.plan(ops) {
+        Err(_) => Bool.False
+        Ok(json) => {
+            size = List.len(Str.to_utf8(json))
+            Graph.plan_with_budget(ops, size) == Ok(json) and
+                Graph.plan_with_budget(ops, size - 1) == Err(RequestTooLarge)
+        }
+    }
+}
+
+expect {
+    empty = "{\"operations\":[]}"
+    size = List.len(Str.to_utf8(empty))
+    Graph.plan_with_budget([], size) == Ok(empty) and
+        Graph.plan_with_budget([], size - 1) == Err(RequestTooLarge) and
+        Graph.plan_with_budget([Document("long", "more than six bytes")], size + 6) == Err(RequestTooLarge)
+}
+
+expect Graph.plan_with_budget(List.repeat(BoolProperty("a", "visible", Bool.True), 1025), 0) == Err(TooManyOperations)

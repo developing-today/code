@@ -246,6 +246,7 @@ fn error_kind(error: &PortError) -> &'static str {
         PortError::UnsupportedCapability { .. } => "unsupported-capability",
         PortError::Conditional { .. } => "conditional",
         PortError::LimitExceeded { .. } => "limit-exceeded",
+        PortError::UnenforceableWritePolicy { .. } => "unenforceable-write-policy",
         PortError::VersionMismatch { .. } => "version-mismatch",
     }
 }
@@ -263,6 +264,19 @@ fn commit_observation(result: Result<CommitOutcome, PortError>) -> String {
         Ok(outcome) => outcome_name(outcome).to_string(),
         Err(error) => format!("refused:{}", error_kind(&error)),
     }
+}
+
+#[test]
+fn test_write_policy_refusal_is_distinct_from_an_unknown_commit() {
+    let refused = PortError::UnenforceableWritePolicy {
+        policy: "namespace-policy".to_owned(),
+        port: PortKind::RecordStore,
+    };
+    assert_eq!(
+        commit_observation(Err(refused)),
+        "refused:unenforceable-write-policy"
+    );
+    assert_eq!(commit_observation(Ok(CommitOutcome::Unknown)), "unknown");
 }
 
 fn get_observation(value: Option<Vec<u8>>) -> String {

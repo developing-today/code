@@ -1,4 +1,6 @@
 """Exercise the command line and consume generated artifacts with the pinned compiler."""
+import base64
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -6,6 +8,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,10 +42,11 @@ class Kit(unittest.TestCase):
     def test_build_refusals(self):
         # Oracle: invalid invocations fail before tool lookup and preserve all inputs.
         self.cli("new", "pad", "--target", "web")
-        for flags in [("--target", "all"), ("--target", "core"), ("--output",),
+        for flags in [("--target", "unknown"), ("--target", "core"), ("--output",),
                       ("--repl",), ("--replace=yes",), ("extra",)]:
             with self.subTest(flags=flags):
                 self.build(*flags, status=2)
+        self.assertIn("Available hosts: web", self.build("--target", "all"))
         self.assertIn("web", self.build("--target", "stdio"))
         self.assertIn("web", self.build("--target", "program"))
         self.assertIn("--template live", self.build("--target", "room"))
@@ -69,25 +73,130 @@ class Kit(unittest.TestCase):
         self.assertIn("output directory", self.build("--replace"))
         self.assertFalse((self.root / "pad.html").exists())
 
-    def test_failed_rebuild_preserves_output(self):
-        # Oracle: even a partial write followed by compiler failure leaves the
-        # original artifact intact. Simulate the host and compiler in a private PATH.
-        self.cli("new", "pad", "--target", "stdio")
+    def fake_toolchain(self):
         tag = (ROOT / "nix/roc-version").read_text().strip()
         tool = self.root / "roc"
         tool.write_text(f"""#!{sys.executable}
+import os
 from pathlib import Path
 import sys
+root = Path(__file__).parent
 if sys.argv[1] == "version":
     print("Roc compiler version {tag}")
+elif sys.argv[1] == "test":
+    with (root / "tests").open("a") as log:
+        log.write("test\\n")
 elif sys.argv[1] == "build":
+    host = Path.cwd().name
     output = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--output="))
-    Path(output).write_text("partial")
-    sys.exit(23)
+    if (root / "parallel").exists():
+        Path(output).write_text(str(os.getppid()))
+        if host == "program":
+            (root / ("ready-" + str(os.getppid()))).touch()
+    else:
+        Path(output).write_text(host)
+    if (root / ("fail-" + host)).exists():
+        sys.exit(23)
+    if host == "program" and (root / "race").exists():
+        (root / "out/pad.wasm").write_text("concurrent")
 """)
         tool.chmod(0o755)
         for name in ("bash", "zig"):
             (self.root / name).symlink_to(tool)
+
+    def test_build_all(self):
+        # Oracle: a complete build tests the core once and publishes exactly
+        # the usual host artifacts. Nothing changes on a later host failure.
+        self.cli("new", "pad")
+        self.fake_toolchain()
+        folder = self.root / "out"
+        folder.mkdir()
+        (folder / "keep").write_text("unrelated")
+        flags = ("--target", "all", "--output", "out")
+        self.assertIn("output directory", self.build("--target", "all", "--output", "out/keep"))
+        (folder / "pad.wasm").symlink_to("keep")
+        self.assertIn("regular file", self.build(*flags, "--replace"))
+        (folder / "pad.wasm").unlink()
+        self.assertFalse((self.root / "tests").exists())
+        self.build(*flags, status=0)
+        self.assertEqual((self.root / "tests").read_text(), "test\n")
+        self.assertEqual({p.name for p in folder.iterdir()}, {"pad", "pad.html", "pad.wasm", "keep"})
+        self.assertIn("data:text/javascript", (folder / "pad.html").read_text())
+        self.assertEqual((folder / "pad").read_text(), "stdio")
+        self.assertEqual((folder / "pad.wasm").read_text(), "program")
+        self.assertIn("--replace", self.build(*flags))
+        for name in ("pad", "pad.html", "pad.wasm"):
+            (folder / name).write_text("previous " + name)
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
+        for host in ("web", "stdio", "program"):
+            with self.subTest(host=host):
+                marker = self.root / ("fail-" + host)
+                marker.touch()
+                self.assertIn("exit 23", self.build(*flags, "--replace"))
+                self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
+                marker.unlink()
+        self.build(*flags, "--replace", status=0)
+        self.assertEqual((folder / "keep").read_text(), "unrelated")
+        self.assertEqual((folder / "pad.wasm").read_text(), "program")
+
+    def test_build_all_concurrent_output(self):
+        # Oracle: a late collision cannot overwrite another writer's file or
+        # leave the previously linked outputs behind.
+        self.cli("new", "pad")
+        self.fake_toolchain()
+        folder = self.root / "out"
+        folder.mkdir()
+        (self.root / "race").touch()
+        self.assertIn("pad.wasm", self.build("--target", "all", "--output", "out"))
+        self.assertEqual(list(folder.iterdir()), [folder / "pad.wasm"])
+        self.assertEqual((folder / "pad.wasm").read_text(), "concurrent")
+
+    @unittest.skipUnless(os.name == "posix", "directory locks require POSIX")
+    def test_parallel_rebuilds(self):
+        # Oracle: both compilers finish while publication is locked, then
+        # all three files belong to exactly one of the competing builders.
+        import fcntl
+        self.cli("new", "pad")
+        self.fake_toolchain()
+        (self.root / "parallel").touch()
+        folder = self.root / "pad/dist"
+        folder.mkdir()
+        names = {"pad", "pad.html", "pad.wasm"}
+        for name in names:
+            (folder / name).write_text("previous")
+        env = dict(os.environ, PATH=str(self.root), ROC="roc", ZIG="zig")
+        cmd = [sys.executable, str(TOOL), "build", "pad", "--target", "all", "--replace"]
+        with ExitStack() as processes:
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                jobs = [processes.enter_context(subprocess.Popen(
+                    cmd, cwd=self.root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True
+                )) for _ in range(2)]
+                deadline = time.monotonic() + 15
+                while not all((self.root / f"ready-{job.pid}").exists() for job in jobs):
+                    self.assertLess(time.monotonic(), deadline, "compilation was blocked by publication")
+                    self.assertTrue(all(job.poll() is None for job in jobs))
+                    time.sleep(0.02)
+                for name in names:
+                    self.assertEqual((folder / name).read_text(), "previous")
+            finally:
+                os.close(fd)
+            for job in jobs:
+                _, error = job.communicate(timeout=15)
+                self.assertEqual(job.returncode, 0, error)
+        self.assertEqual({p.name for p in folder.iterdir()}, names)
+        winner = (folder / "pad").read_text()
+        self.assertIn(winner, {str(job.pid) for job in jobs})
+        self.assertEqual((folder / "pad.wasm").read_text(), winner)
+        encoded = base64.b64encode(winner.encode()).decode()
+        self.assertIn(f'atob("{encoded}")', (folder / "pad.html").read_text())
+
+    def test_failed_rebuild_preserves_output(self):
+        # Oracle: a partial compiler write never replaces an existing executable.
+        self.cli("new", "pad", "--target", "stdio")
+        self.fake_toolchain()
+        (self.root / "fail-stdio").touch()
         folder = self.root / "out"
         folder.mkdir()
         output = folder / "notes"

@@ -8,6 +8,7 @@ import { routeRealm, serveRealm } from "./realms.mjs";
 import { circleResponse } from "./circles.mjs";
 import { kenneyThumbnail } from "../graph/kenney/worker.mjs";
 import { graphResponse } from "./graph.mjs";
+import { chatPath, chatInternal, routeChat, serveChat, notifyChat, closeReader } from "./chat-stream.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
@@ -59,8 +60,14 @@ export class PublicLaunchpad {
   async alarm() {
     await sweepPackages(this.state.storage, this.env.PACKAGES);
   }
+  // Only chat accepts hibernating sockets. Existing game actors use
+  // ordinary WebSocket listeners with their own input protocols.
+  webSocketMessage(socket: WebSocket) { closeReader(socket, 1008); }
+  webSocketError(socket: WebSocket) { closeReader(socket, 1011); }
+  webSocketClose(socket: WebSocket) { closeReader(socket); }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path === chatInternal) return serveChat(this.state,this.env.STORE,request);
     if (path === livePath) return serveLive(this,request,this.liveModule);
     if (path === reachPath) return serveReach(this,this.state,request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
@@ -97,7 +104,9 @@ export class PublicLaunchpad {
         return graphResponse(request, this.env, null,
           () => this.admitGraph("catalog:" + (request.headers.get("x-catalog-bucket") || "anonymous")));
       }
-      return graphResponse(request, this.env, await this.accounts.actor(request), (id: string) => this.admitGraph(id));
+      return graphResponse(request, this.env, await this.accounts.actor(request),
+        (id: string) => this.admitGraph(id),
+        (room: string) => this.state.waitUntil(notifyChat(this.env.STORE,room)));
     }
     // Explorer can invoke this object over its private binding after verifying
     // the owner. The public ingress constructs its own header allowlist.
@@ -112,6 +121,7 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === chatPath) return routeChat(request,env.STORE);
     if (url.pathname === livePath) return routeLive(request,env.STORE);
     if (url.pathname === reachPath) return routeReach(request,env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
@@ -253,6 +263,13 @@ export default {
             );
           },
         });
+      // Some browsers need an explicit same-origin socket URL in addition
+      // to 'self'. Keep peer selections and private Explorer disconnected.
+      if (room === "player" && ["irc", "chat"].includes(url.searchParams.get("app") ?? "") && !hasOverride(url.searchParams)) {
+        const policy = result.headers.get("content-security-policy")!;
+        const socket = (url.protocol === "https:" ? "wss://" : "ws://") + url.host + chatPath;
+        result.headers.set("content-security-policy", policy.replace("connect-src 'self'", "connect-src 'self' " + socket));
+      }
       if (room === "player" && !hasOverride(url.searchParams))
         rewrite.on("body", {
           element(el) {

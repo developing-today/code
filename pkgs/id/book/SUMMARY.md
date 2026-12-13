@@ -87,6 +87,7 @@
 
 - [Running a node: serve, worlds and the hosted edition](operations/services.md)
 - [Keep a transit stop board offline](operations/offline-transit.md)
+- [Take a selected date into a local meeting draft](operations/date-handoff.md)
 - [Backup, restore and data directories](operations/backup-and-restore.md)
 - [Troubleshooting](operations/troubleshooting.md)
 - [Deploying this book](operations/deploying-this-book.md)

@@ -342,6 +342,7 @@ function controls() {
   });
   addEventListener("keyup",e=>{ if(held && direction(e)===held) halt(); });
   for(const button of document.querySelectorAll("[data-key]")) {
+    button.oncontextmenu=e=>e.preventDefault();
     button.onpointerdown=e=>{
       if(!e.isPrimary || e.button!==0) return;
       button.setPointerCapture(e.pointerId);hold(button.dataset.key);

@@ -1462,6 +1462,26 @@ fn test_remove_policy_is_checked_even_for_entangled_removals() {
 }
 
 #[test]
+fn test_concurrent_managers_cannot_remove_an_admin() {
+    let g = id("g");
+    let p = project(&[
+        custom("g", 1, &[], Policy::default()),
+        add("a0", 1, g, 2, Role::Manage, &["g"]),
+        add("a1", 1, g, 3, Role::Manage, &["a0"]),
+        remove("x0", 2, g, 1, &["a1"]),
+        remove("x1", 3, g, 1, &["a1"]),
+    ]);
+
+    assert_eq!(outcome(&p, "x0"), Outcome::Refused(Refusal::NotAdmin));
+    assert_eq!(outcome(&p, "x1"), Outcome::Refused(Refusal::NotAdmin));
+    assert_eq!(
+        role_of(&p, g, 1),
+        Some(Role::Admin),
+        "the Admin remains in the projected roster, which is the authorization oracle"
+    );
+}
+
+#[test]
 fn test_remove_policy_rejects_a_disallowed_transfer_successor_kind() {
     let g = id("g");
     let policy = Policy {

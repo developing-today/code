@@ -15,12 +15,16 @@ const { outputFiles } = await build({
 });
 const packModule=(await build({entryPoints:["graph/pack.mjs"],format:"esm",bundle:true,write:false})).outputFiles[0].text;
 const origin = "https://id.test";
+// Exercise the shipped CSP. A placeholder head misses policies that can
+// block images even when the Worker returned a valid public raster.
+const playerHead = (await readFile("player/index.html","utf8")).split("</head>")[0]
+  .replace(/<link\b[^>]*>|<script\b[^>]*><\/script>/gi,"");
 async function assets(req) {
   const path = new URL(req.url).pathname;
   if (path === "/try/graph/pack.mjs") return new Response(packModule,{headers:{"content-type":"text/javascript"}});
   if (path === "/try/signal/") return new Response("<!doctype html><body><header>Signal</header></body>",
     {headers:{"content-type":"text/html"}});
-  if (path === "/try/player/") return new Response('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><main><div id="status"></div><aside data-public-room></aside></main></body></html>',
+  if (path === "/try/player/") return new Response(playerHead + '</head><body><main><div id="status"></div><aside data-public-room></aside></main></body></html>',
     {headers:{"content-type":"text/html"}});
   if (!/^\/try\/community\/[a-z-]+\.(css|mjs)$/.test(path)) return new Response(null,{status:404});
   return new Response(await readFile("."+path.slice(4)),{headers:{"content-type":path.endsWith("css") ? "text/css" : "text/javascript"}});
@@ -79,14 +83,45 @@ async function exercise(page) {
     await compose.getByText("Add category or image").click();
     await compose.getByLabel("Post category").fill("maps");
     const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+    // Pasting a picture creates a local preview and permits a picture-only
+    // message. Removing it restores validation and leaves no public write.
+    const message = compose.locator("textarea");
+    assert.ok(await message.evaluate(node=>node.required));
+    await message.evaluate((node,encoded)=>{
+      const data = new DataTransfer();
+      const bytes = Uint8Array.from(atob(encoded), c=>c.charCodeAt(0));
+      data.items.add(new File([bytes],"pasted.png",{type:"image/png"}));
+      node.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,cancelable:true,bubbles:true}));
+    },pixel.toString("base64"));
+    const thumbnail = compose.locator(".picture-preview canvas");
+    await thumbnail.waitFor({state:"attached"});
+    assert.equal(await message.evaluate(node=>node.required),false);
+    await compose.getByText("Remove image",{exact:true}).click();
+    assert.ok(await message.evaluate(node=>node.required));
+    assert.equal(await thumbnail.count(),0);
+    assert.equal(publicWrites.length,0);
     await compose.locator("[type=file]").setInputFiles({name:"local.png",mimeType:"image/png",buffer:pixel});
+    await thumbnail.waitFor({state:"attached"});
+    assert.equal(await message.evaluate(node=>node.required),false);
     await submit("Maps from chat");
+    assert.equal(await thumbnail.count(),0);
+    assert.ok(await message.evaluate(node=>node.required));
     assert.equal(publicWrites[0].target,target);
     assert.equal(JSON.stringify(publicWrites).includes("local.png"),false);
+    const raster = panel.locator("li img");
+    await raster.scrollIntoViewIfNeeded();
+    const src = await raster.evaluate(async img=>{ await img.decode(); return img.currentSrc; });
+    assert.ok(src.startsWith(origin+"/try/graph/api?image="));
+    // Simulate an intermittent failure on the first cross-app read. Retry
+    // must load the same graph object without republishing the message.
+    await page.route(url=>url.pathname==="/try/graph/api" && url.searchParams.has("image"),
+      route=>route.fulfill({status:503,body:"Unavailable"}),{times:1});
     await follow(panel.getByText("Read as forum"));
     await panel.getByText("Maps from chat",{exact:true}).waitFor();
     const original = await panel.locator("li").getAttribute("id");
-    await panel.locator("li img").evaluate(img=>img.decode());
+    await panel.getByRole("button",{name:"Retry picture"}).click();
+    assert.equal(await raster.evaluate(async img=>{ await img.decode(); return img.currentSrc; }),src);
+    assert.equal(publicWrites.length,1);
     await panel.getByText("Filter posts").click();
     await panel.getByLabel("Filter by category").fill("maps");
     await panel.getByLabel("With images").check();
@@ -135,6 +170,7 @@ async function exercise(page) {
     assert.ok(!page.url().includes("Orchard"));
     // Oracle: a one-shot or saved pull imports only the named public topic.
     await page.goto(player+"irc&room=links&target="+encodeURIComponent(target));
+    await panel.locator("li details.chat-more > summary").first().click();
     const graph=panel.locator("li details.object-tools").first();
     await graph.locator("summary").click();
     await graph.getByText("Load references").click();

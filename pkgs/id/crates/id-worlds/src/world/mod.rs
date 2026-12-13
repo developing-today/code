@@ -79,9 +79,9 @@ pub use admission_lease::{
 pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use coordinator::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
-    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, OwnerAssignment,
-    ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
+    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner,
+    ExportDispatchPermit, ExportReceipt, HandoffCompletion, HandoffStage, ImportReceipt,
+    ObserveOutcome, OwnerAssignment, ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;

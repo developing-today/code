@@ -105,20 +105,65 @@ Graph := {}.{
 
     ## Emit a single JSON request. No path, credentials or implicit execution.
     plan : List(Operation) -> Try(Str, [TooManyOperations, RequestTooLarge])
-    plan = |operations| {
+    plan = |operations| plan_with_budget(operations, 8388608)
+
+    ## A smaller application budget counts final UTF-8 bytes, including
+    ## escaping, commas and the outer envelope. It cannot raise the hard cap.
+    plan_with_budget : List(Operation), U64 -> Try(Str, [TooManyOperations, RequestTooLarge])
+    plan_with_budget = |operations, max_bytes| {
+        limit = if max_bytes < 8388608 { max_bytes } else { 8388608 }
+        prefix = "{\"operations\":["
+        suffix = "]}"
+        overhead = List.len(Str.to_utf8(prefix)) + List.len(Str.to_utf8(suffix))
         if List.len(operations) > 1024 {
             Err(TooManyOperations)
+        } else if limit < overhead {
+            Err(RequestTooLarge)
         } else {
-            body = Str.join_with(List.map(operations, encode_operation), ",")
-            bytes = Str.to_utf8("{\"operations\":[${body}]}")
-            if List.len(bytes) > 8388608 {
-                Err(RequestTooLarge)
-            } else {
-                match Str.from_utf8(bytes) {
-                    Ok(json) => Ok(json)
-                    Err(_) => Err(RequestTooLarge)
+            bounded = List.fold(operations, Ok({ remaining: limit - overhead, parts: [] }), |state, operation| match state {
+                Err(RequestTooLarge) => Err(RequestTooLarge)
+                Ok(acc) => {
+                    comma = if List.len(acc.parts) == 0 { 0 } else { 1 }
+                    if comma > acc.remaining or raw_fields_fit(operation, acc.remaining - comma) == Bool.False {
+                        Err(RequestTooLarge)
+                    } else {
+                        fragment = encode_operation(operation)
+                        size = List.len(Str.to_utf8(fragment))
+                        if size > acc.remaining - comma {
+                            Err(RequestTooLarge)
+                        } else {
+                            Ok({ remaining: acc.remaining - comma - size, parts: List.append(acc.parts, fragment) })
+                        }
+                    }
                 }
+            })
+            match bounded {
+                Ok(acc) => Ok(Str.join_with([prefix, Str.join_with(acc.parts, ","), suffix], ""))
+                Err(RequestTooLarge) => Err(RequestTooLarge)
             }
+        }
+    }
+
+    ## Quoting never shrinks these fields. Refuse a raw oversize operation
+    ## before creating its escaped JSON fragment.
+    raw_fields_fit : Operation, U64 -> Bool
+    raw_fields_fit = |operation, remaining| {
+        fields = match operation {
+            Document(label, text) => [label, text]
+            Link(source, relation, target, note, _) => [source, relation, target, note]
+            TextProperty(subject, key, value) => [subject, key, value]
+            IntProperty(subject, key, _) => [subject, key]
+            BoolProperty(subject, key, _) => [subject, key]
+        }
+        match List.fold(fields, Ok(remaining), |state, field| match state {
+            Err(TooLong) => Err(TooLong)
+            Ok(left) => {
+                size = List.len(Str.to_utf8(field))
+                if size > left { Err(TooLong) } else { Ok(left - size) }
+            }
+        }) {
+            Ok(_) => Bool.True
+            Err(TooLong) => Bool.False
         }
     }
 

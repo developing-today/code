@@ -286,7 +286,7 @@ async function referenceSprite(request,env) {
   return json({id:await inflight.get(name)});
 }
 
-async function publish(request,db,bucket,actor,url) {
+async function publish(request,db,bucket,actor,url,committed) {
   const type = request.headers.get("content-type")?.split(";")[0];
   const isPack=type==="application/octet-stream";
   check(isPack || type==="application/json","Expected a graph pack or JSON",415);
@@ -370,6 +370,7 @@ async function publish(request,db,bucket,actor,url) {
   const edges=relations(root,action.value,action.id);
   for (const edge of edges) add(edge.object);
   await saveBlobs(db,bucket,batch,blobs);
+  const eventIndex=batch.length;
   batch.push(db.prepare(`INSERT INTO events(room,id,actor,created,reply) VALUES(?,?,?,?,?)
     ON CONFLICT(room,id,actor) DO NOTHING`).bind(channel,root,actor,created,reply));
   if (context) batch.push(db.prepare(`INSERT OR IGNORE INTO post_context(seq,target,category,quote_id,image,preview)
@@ -381,7 +382,12 @@ async function publish(request,db,bucket,actor,url) {
   batch.push(db.prepare(`INSERT OR IGNORE INTO publication_refs(ref,seq)
     SELECT j.value,a.seq FROM publication_actions a,json_each(?) j WHERE a.id=?`)
     .bind(JSON.stringify(referenced),action.id));
-  await db.batch(batch);
+  const result=await db.batch(batch);
+  // The UNIQUE event insert is the idempotency boundary. Replaying a
+  // nonce returns the original receipt without waking all readers again.
+  if (!isPack && committed && result[eventIndex].meta.changes>0) {
+    try { committed(channel); } catch { console.warn("Public chat notice unavailable"); }
+  }
   return json(url.searchParams.get("details")==="1"?
     {id:root,action:action.id,image:action.value.image}:{id:root});
 }
@@ -857,7 +863,7 @@ async function read(db,bucket,p,viewer) {
   return json({parent,items:results.slice(0,limit).map(item),next:results.length>limit?results[limit-1].seq:null,viewer});
 }
 
-export async function graphResponse(request,env,actor=null,admit=null) {
+export async function graphResponse(request,env,actor=null,admit=null,committed=null) {
   try {
     const url=new URL(request.url), viewer=actor && !actor.guest?actor.id:null;
     const write=request.method==="POST";
@@ -888,7 +894,7 @@ export async function graphResponse(request,env,actor=null,admit=null) {
     check(env.GRAPH_BLOBS,"Public graph unavailable",503);
     await init(env.GRAPH);
     if (reference) return await referenceSprite(request,env);
-    if (write) return await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url);
+    if (write) return await publish(request,env.GRAPH,env.GRAPH_BLOBS,viewer,url,committed);
     const result = await read(env.GRAPH,env.GRAPH_BLOBS,url.searchParams,viewer);
     return actor || url.searchParams.has("image") ? result : anonymous(result);
   } catch (e) {

@@ -2112,6 +2112,41 @@ mod tests {
     }
 
     #[test]
+    fn legacy_worlds_open_while_pooled_slots_are_exhausted() {
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
+        let pooled = Sandbox {
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
+            engine,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::PooledHubV1,
+        };
+        let legacy = Sandbox::compile_with_profile(
+            &wasm,
+            SandboxLimits::default(),
+            RuntimeProfile::LegacyV1,
+        )
+        .unwrap();
+
+        let mut occupied = pooled.instantiate(1).unwrap();
+        assert!(pooled.instantiate(2).is_err());
+        let mut independent = legacy.instantiate(2).unwrap();
+        assert_eq!(independent.view().unwrap(), b"hello");
+        assert_eq!(occupied.view().unwrap(), b"hello");
+        assert!(pooled.instantiate(3).is_err());
+
+        drop(occupied);
+        let mut reopened = pooled.instantiate(3).unwrap();
+        assert_eq!(reopened.view().unwrap(), b"hello");
+        assert!(pooled.instantiate(4).is_err());
+        let mut second_independent = legacy.instantiate(4).unwrap();
+        assert_eq!(second_independent.view().unwrap(), b"hello");
+        assert_eq!(independent.view().unwrap(), b"hello");
+    }
+
+    #[test]
     fn pooled_memory_growth_respects_pool_and_store_ceilings() {
         // Oracle: growth succeeds through the lower of the per-store
         // limit and 16 MiB pool ceiling, then fails without growing.
