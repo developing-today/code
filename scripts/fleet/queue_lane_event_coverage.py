@@ -92,8 +92,8 @@ def build_report(
         "turso_database": parity.base.TURSO_DATABASE,
         "table": "lanes",
         "evidence_limits": (
-            "No lane event is consistent with pre-claim auto-registration before a no-result return; "
-            "it does not prove the history of any individual row."
+            "Missing event refs cannot distinguish pre-claim no-result registration from pruned "
+            "or otherwise absent history; they do not prove individual row origin."
         ),
         "event_coverage": classify_event_refs(d1_ids, turso_ids, event_refs),
     }
