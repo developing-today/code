@@ -111,8 +111,10 @@ pub fn read_world_tombstone(dir: &Path) -> Result<Option<WorldTombstoneRecord>> 
 /// Record an idempotent, durable deletion fence for `world_id`.
 ///
 /// The journal's stable lock is held while the tombstone is written, so a
-/// live writer or concurrent opener cannot pass the fence. Repeating deletion
-/// returns the existing record only when it still binds the same journal head.
+/// live writer or concurrent opener cannot pass the fence. For a partitioned
+/// world, pass its trusted jurisdiction so the immutable partition binding is
+/// checked under that same lock. Repeating deletion returns the existing
+/// record only when it still binds the same journal head.
 ///
 /// # Errors
 ///
@@ -121,11 +123,18 @@ pub fn read_world_tombstone(dir: &Path) -> Result<Option<WorldTombstoneRecord>> 
 pub fn record_world_tombstone(
     dir: &Path,
     world_id: &str,
+    jurisdiction: Option<&str>,
     deleted_at_secs: u64,
 ) -> Result<WorldTombstoneRecord> {
     let journal_path = dir.join("journal.jsonl");
-    let (_journal, entries) = FileJournal::open(&journal_path, world_id)
-        .with_context(|| format!("fencing world {world_id:?} for deletion"))?;
+    let opened = match jurisdiction {
+        Some(jurisdiction) => {
+            FileJournal::open_in_partition(&journal_path, world_id, jurisdiction)
+        }
+        None => FileJournal::open(&journal_path, world_id),
+    };
+    let (_journal, entries) =
+        opened.with_context(|| format!("fencing world {world_id:?} for deletion"))?;
     let journal_bytes = std::fs::read(&journal_path)
         .with_context(|| format!("reading journal at deletion for {world_id:?}"))?;
     let record = WorldTombstoneRecord {
@@ -7296,8 +7305,8 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         .unwrap();
         svc.world().shutdown().await.unwrap();
 
-        let first = record_world_tombstone(dir.path(), "w", 1_700_000_100).unwrap();
-        let repeated = record_world_tombstone(dir.path(), "w", 1_700_000_100).unwrap();
+        let first = record_world_tombstone(dir.path(), "w", None, 1_700_000_100).unwrap();
+        let repeated = record_world_tombstone(dir.path(), "w", None, 1_700_000_100).unwrap();
         assert_eq!(first, repeated, "repeating the tombstone is idempotent");
         assert!(first.journal_entries > 0);
         assert!(!first.journal_digest.is_empty());
