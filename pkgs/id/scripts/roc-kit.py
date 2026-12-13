@@ -12,7 +12,8 @@ import re
 import shutil
 import sys
 
-PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit")
+from roc_kit_catalog import PACKAGES, show
+
 HOSTS = {"web": "roc-web-wasm", "stdio": "roc-stdio", "program": "roc-world"}
 SLUG = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 
@@ -21,51 +22,19 @@ def parse_args():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     listing = commands.add_parser("list", help="search modules and signatures", allow_abbrev=False)
-    listing.add_argument("query", nargs="?", default="")
+    listing.add_argument("query", nargs="*", help="module, signature or qualified member")
+    listing.add_argument("--all", action="store_true", help="include source-only packages outside the portable kit")
     listing.add_argument("--json", action="store_true")
     scaffold = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
     scaffold.add_argument("destination", type=Path, help="new directory with a lower-kebab-case name")
     scaffold.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
     bundle = commands.add_parser("bundle", help="copy packages with their local dependencies", allow_abbrev=False)
     bundle.add_argument("destination", type=Path)
-    bundle.add_argument("--package", choices=PACKAGES, action="append", help="repeat to select several, defaults to all")
+    bundle.add_argument("--package", choices=PACKAGES, type=lambda name: name.removeprefix("id-"), action="append", help="e.g. runtime or id-runtime. Repeat to select several, defaults to all")
     args = parser.parse_args()
     if args.command == "new" and not SLUG.fullmatch(args.destination.name):
         parser.error("use a lower-kebab-case app directory, e.g. my-notes")
     return args
-
-
-def catalog(root):
-    """Index the kit's conventions: a module doc line and single-line signatures."""
-    for name in PACKAGES:
-        folder = root / "packages" / f"id-{name}"
-        manifest = (folder / "package.roc").read_text(encoding="utf-8")
-        exports = re.search(r"package\s*\[([^\]]+)\]", manifest)
-        if not exports:
-            raise ValueError(f"missing package exports in {folder}")
-        alias = "kit" if name == "app-kit" else name
-        for module in map(str.strip, exports[1].split(",")):
-            source = (folder / f"{module}.roc").read_text(encoding="utf-8")
-            summary = re.search(rf"^## (.+)\n{module} :=", source, re.M)
-            members = re.findall(r"^    ([a-z][a-z0-9_]* : .+)$", source, re.M)
-            if not summary or not members:
-                raise ValueError(f"missing module summary or signatures for {module}")
-            yield dict(package=f"id-{name}", module=module, summary=summary[1],
-                       path=f"packages/id-{name}/package.roc", alias=alias,
-                       signatures=members)
-
-
-def show(root, args):
-    matches = [r for r in catalog(root) if args.query.casefold() in
-               " ".join([r["package"], r["module"], r["summary"], *r["signatures"]]).casefold()]
-    if args.json:
-        print(json.dumps(matches, indent=2))
-    else:
-        for row in matches:
-            print(f"{row['package']}  import {row['alias']}.{row['module']}  {row['summary']}")
-            for member in row["signatures"]:
-                print(f"    {member}")
-    return 0 if matches else 1
 
 
 def relative(path, base):
@@ -140,6 +109,7 @@ def main():
     args = parse_args()
     root = Path(__file__).resolve().parents[1]
     if args.command == "list":
+        args.query = " ".join(args.query)
         return show(root, args)
     # Resolve the parent only. A dangling destination symlink must be refused.
     dest = args.destination.parent.resolve(strict=True) / args.destination.name

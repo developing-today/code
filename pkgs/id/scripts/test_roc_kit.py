@@ -80,7 +80,7 @@ class Kit(unittest.TestCase):
         self.cli("bundle", "only", "--package", "sync")
         self.assertEqual([p.name for p in (self.root / "only/packages").iterdir()], ["id-sync"])
         self.assertFalse((self.root / "only/examples").exists())
-        self.cli("bundle", "panel", "--package", "app-kit")
+        self.cli("bundle", "panel", "--package", "id-app-kit")
         self.assertTrue((self.root / "panel/packages/id-foundation/package.roc").is_file())
         self.assertTrue((self.root / "panel/examples/roc-world/Ui.roc").is_file())
         self.cli("bundle", "all")
