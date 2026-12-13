@@ -48,19 +48,30 @@ def measure(binary, root, count):
     with closing(sqlite3.connect(store / "graph.sqlite3")) as db, db:
         db.executemany("INSERT INTO objects(id,descriptor) VALUES(?,?)", records())
 
+    run("property", first, "weight", "42")
+    named = run("node", "bench", "Ada")
     report = {"popular_edges": count, "rare_edges": 1, "processes_per_query": 7}
-    for relation, expected in (("popular", first), ("rare", rare)):
-        pattern = f"MATCH (a)-[e:{relation}]->(b) RETURN e LIMIT 1"
+    cases = [
+        ("popular", ("match", "MATCH (a)-[e:popular]->(b) RETURN e LIMIT 1"), [{"e": first}]),
+        ("rare", ("match", "MATCH (a)-[e:rare]->(b) RETURN e LIMIT 1"), [{"e": rare}]),
+        ("property", ("match", "MATCH (a)-[e:popular]->(b) RETURN e, e.weight AS w LIMIT 1"),
+         [{"e": first, "w": 42}]),
+        ("namespace", ("match", "MATCH (n) WHERE n.nodeNamespace='bench' RETURN n"),
+         [{"n": named}]),
+        ("path", ("path", a, b, "--relation", "rare"),
+         {"nodes": [a, b], "edges": [rare], "length": 1}),
+    ]
+    for label, command, expected in cases:
         timings = []
         for _ in range(7):
             start = perf_counter()
-            answer = run("match", pattern)
+            answer = run(*command)
             timings.append(1000 * (perf_counter() - start))
-            # Oracle: the smallest BLAKE3 descriptor ID, computed while
-            # generating the fixture without reading the graph index.
-            if json.loads(answer) != [{"e": expected}]:
-                raise AssertionError(f"unexpected {relation} answer {answer!r}")
-        report[f"{relation}_median_ms"] = round(median(timings), 2)
+            # Oracle: independently minimized edge ID, explicitly inserted
+            # weight and node, and the sole rare edge between A and B.
+            if json.loads(answer) != expected:
+                raise AssertionError(f"unexpected {label} answer {answer!r}")
+        report[f"{label}_median_ms"] = round(median(timings), 2)
     print("Graph lookup measurement", json.dumps(report, sort_keys=True))
 
 

@@ -171,7 +171,10 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
       reason += " The round exceeded the resume limit.";
     }
     s.undo?.();
-    idle(reason);
+    // A same-game link may have arrived while the previous table was active.
+    // Offer the new invitation only after leaving, without auto-joining.
+    if (new URLSearchParams(location.hash.slice(1)).get("peer") !== incoming) showInvite();
+    else idle(reason);
     if (s.undo) paint();
   }
   function send(s,message) {
@@ -180,10 +183,29 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
   function invalid(s) {
     finish(s,"The games fell out of sync. Reload both pages and start a new table.");
   }
+  function roundResult(s) {
+    // The game lists its own seat labels in order (X/O, A/B, rose/teal…).
+    // A full board can be a draw even when the winner field is empty.
+    if (!s.turn) return "";
+    const result = s.app.records().app_result;
+    if (result?.result_kind !== "match" || !Array.isArray(result.players) || result.players.length !== 2) return "";
+    if (result.outcome === "draw") return "Draw.";
+    if (!result.players.includes(result.outcome)) return "";
+    return result.outcome === result.players[s.seat-1] ? "You won!" : "Your friend won.";
+  }
   function render(s) {
     paint();
     s.turn = turn(id,s.app,s.turn);
-    const desc = splitPads.has(id) ? (s.guest ? "Use the B controls or WASD." : "Use the A controls.") :
+    const result = roundResult(s);
+    if (result !== s.result) {
+      // Keep the resume notice or the history-limit warning during play.
+      // The score is authoritative even when a finished round was restored.
+      if (result) status.textContent = (s.resuming ? "Round restored · " : "") + result +
+        (s.guest ? " The host can restart for a rematch." : " Tap Restart for a rematch.");
+      else if (s.result) status.textContent = s.notice;
+      s.result = result;
+    }
+    const desc = result ? result : splitPads.has(id) ? (s.guest ? "Use the B controls or WASD." : "Use the A controls.") :
       reserved.has(id) ? "Your seat is reserved." :
       s.turn ? (s.turn === s.seat ? "Your turn." : "Friend’s turn.") : "Shared controls.";
     const caption = "P"+s.seat+" · "+s.friend+" · "+desc;
@@ -279,6 +301,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     return stamp(s.app) === round.stamp;
   }
   function order(s,seat,act) {
+    if (s.result && act.keys) return;
     if (!apply(s,seat,act)) return;
     record(s,seat,act);
     send(s,{t:"frame",seq:++s.seq,seat,act,stamp:stamp(s.app)});
@@ -369,7 +392,7 @@ export function installPair({id,game,version,name,instantiate,paint,busy,swap,ca
     input(text) {
       const s=active;
       if (!s?.undo) return false;
-      if (s.turn && s.turn!==s.seat) return true;
+      if (s.result || (s.turn && s.turn!==s.seat)) return true;
       const keys = (Array.isArray(text) ? text : [text]).map(k=>{
         if (typeof k !== "string") return "";
         if (game && id==="loomdeep" && /^[FMBGSPCJH?NOVD]{12}$/i.test(k)) return k.toUpperCase();

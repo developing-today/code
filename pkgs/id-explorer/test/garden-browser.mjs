@@ -10,7 +10,7 @@ export async function checkGarden(page,base) {
     plot, day:"2026-12-12", revision:0, planted:0, bloomed:0, nectar:0,
     cells:"0".repeat(1024), harvested:"0".repeat(1024),
   });
-  let throttle = true;
+  let throttle = true, beforeReply;
   const handle = async route => {
     const req = route.request(), url = new URL(req.url());
     calls.push(req.url());
@@ -22,6 +22,7 @@ export async function checkGarden(page,base) {
         return route.fulfill({status:429,headers:{"Retry-After":"1"},json:{}});
       }
       const {plot,moves} = move;
+      if (beforeReply) await beforeReply();
       const next = tendPlot(plots.get(plot) || fresh(plot),moves);
       plots.set(plot,next);
       return route.fulfill({json:{...next,guest:true}});
@@ -99,11 +100,37 @@ export async function checkGarden(page,base) {
     // Oracle: an explicit peer destination must never contact the public
     // game, even when it is empty and unusable.
     await page.waitForFunction(()=>document.querySelector(".bc-goal progress")?.value===1);
+    // Oracle: while Water is in flight, queue a harvest and another
+    // Water. Only Water may carry over when the first response already
+    // belongs to tomorrow. Yesterday's nectar may never be replayed.
+    let release;
+    const gate = new Promise(resolve=>{ release=resolve; });
+    beforeReply=async()=>{
+      beforeReply=null;
+      await gate;
+      plots.set(0,{...plots.get(0),day:"2026-12-13",harvested:"0".repeat(1024)});
+    };
+    await board.press("ArrowRight");
+    await board.press("5");
+    const water=page.waitForRequest(req=>req.method()==="POST" && req.url().includes("/garden/api"));
+    await board.press("Space");
+    await water;
+    try {
+      await board.press("6");
+      await board.press("Space");
+      await board.press("ArrowRight");
+      await board.press("5");
+      await board.press("Space");
+    } finally { release(); }
+    await revision(9);
+    assert.deepEqual(writes.at(-1),{plot:0,moves:[[2,5]],day:"2026-12-13"});
+    assert.equal(plots.get(0).nectar,1);
+    assert.equal(plots.get(0).harvested,"0".repeat(1024));
     const reads = calls.length;
     await page.goto(shared+"&peer=");
     await page.waitForSelector('body[data-state="unavailable"]');
     assert.equal(calls.length,reads);
-    console.log("Bloom Commons touch, retry, drag, nectar, world and destination checks OK");
+    console.log("Bloom Commons touch, retry, drag, nectar, world, delayed rollover and destination checks OK");
   } finally {
     await page.unroute(mask,handle);
     if (original) await page.setViewportSize(original);
