@@ -184,7 +184,11 @@ export function mesh({invite,onTicket=()=>{},onMessage=()=>{},onStatus=()=>{},on
     if (invite && !validTicket(invite)) return stop("Invalid Aurora Reach invite.");
     onStatus("Iroh · Opening relay");
     try {
-      worker=new Worker(new URL("./iroh.mjs",import.meta.url),{type:"module"});
+      const embedded=import.meta.reachWorker;
+      const src=embedded ? URL.createObjectURL(new Blob([embedded],{type:"text/javascript"}))
+        : new URL("./iroh.mjs",import.meta.url);
+      try { worker=new Worker(src,{type:"module"}); }
+      finally { if(embedded) URL.revokeObjectURL(src); }
       worker.onerror=()=>stop("Iroh could not start. Check your browser and connection.");
       worker.onmessage=({data})=>{
         if (stopped) return;

@@ -8,6 +8,8 @@ const $=id=>document.getElementById(id);
 const text=(id,value)=>{ if($(id).textContent!==String(value)) $(id).textContent=String(value); };
 const sea=$("sea"), chart=$("chart"), ctx=chart.getContext("2d");
 const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+// Populated only when packaging a local HTML file.
+const guest=import.meta.reachGuest;
 const saveKey="id.reach.v1";
 let game,r,water,color=0,camera,destination,held,again,courseAt=0,ticket="",visited=false;
 let ledgers=new Map(),others=[],lastChart=-1000,lastFrame=-1000;
@@ -145,7 +147,7 @@ function render(time) {
     target:{x:r.tx,y:r.ty}});
 }
 function link(privateCode) {
-  const url=new URL("./",location.href);
+  const url=new URL("./",guest ? "https://id-launchpad.developing-today.workers.dev/try/reach/" : location.href);
   const params=new URLSearchParams({meet:r.x+","+r.y});
   if(privateCode) params.set("invite",privateCode);
   url.hash=params;
@@ -223,8 +225,11 @@ function controls() {
     steer({x:(r.x&~63)+cellAt(e.clientX-b.left,b.width),y:(r.y&~63)+cellAt(e.clientY-b.top,b.height)});
   };
   const here=()=>location.hash.slice(1);
-  const clearLink=()=>history.replaceState(null,"",location.pathname);
-  $("cloud").onclick=()=>{ switchMode("cloud",null,meeting(here())); clearLink(); };
+  const clearLink=()=>{ if(!guest) history.replaceState(null,"",location.pathname); };
+  if(guest) $("cloud").textContent="Cloudflare ↗";
+  $("cloud").onclick=()=>{
+    if(guest) { window.open(link(),"_blank","noopener,noreferrer"); return; }
+    switchMode("cloud",null,meeting(here())); clearLink(); };
   $("offline").onclick=()=>{ switchMode("offline"); clearLink(); };
   $("host").onclick=()=>{ switchMode("host"); clearLink(); };
   $("join").onclick=()=>{
@@ -269,7 +274,8 @@ function controls() {
   addEventListener("pageshow",e=>{ if(e.persisted) switchMode("offline"); });
 }
 try {
-  game=await WebWasmApp.load("../player/apps/aurora-reach-web.wasm");
+  game=guest ? await WebWasmApp.instantiate(Uint8Array.from(atob(guest),c=>c.charCodeAt(0))) :
+    await WebWasmApp.load("../player/apps/aurora-reach-web.wasm");
   restore();
   read();
   switchMode("offline");
