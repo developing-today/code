@@ -57,3 +57,58 @@ Use **Reconcile** for drafts where diverging values need human resolution.
 See [consumer tests](tests/Consumer.roc) for imports, boundary cases and
 exhaustive combinations over small sets. Run `roc test packages/id-sync/tests/package.roc`
 from the ID root on a Fleet runner with the pinned compiler.
+
+## Merging replica histories
+
+Use `OrderedLog` for immutable operations where identity and display order
+differ. Start with an operation ID such as writer plus sequence and a strict
+total order such as logical clock, writer, sequence. Include tie breakers.
+
+```roc
+import sync.OrderedLog
+
+key = |event| event.id
+earlier = |a, b| if a.tick == b.tick { a.unique_rank < b.unique_rank } else { a.tick < b.tick }
+local = OrderedLog.normalize(decoded, key, earlier)
+incoming = OrderedLog.normalize(peer_a, key, earlier)
+updated = OrderedLog.merge(local, incoming, key, earlier)
+all = OrderedLog.merge_all([decoded, peer_a, peer_b], key, earlier)
+```
+
+- `normalize` takes one decoded history in any order. `merge_all` accepts
+  multiple unsorted histories, examines each operation once for identity
+  and sorts the unique entries only if needed.
+- `merge` expects two normalized histories. It indexes local IDs, filters
+  known entries from the incoming stream, then weaves the two sorted lists.
+  This takes linear expected work with ordinary hash distribution and linear
+  temporary storage.
+- `high_water(entries, writer, sequence)` indexes the largest observed
+  sequence by writer. Advance a recovered writer past any previous IDs
+  before accepting new writes. Gaps can exist, so use `Cursor` for
+  contiguous delivery.
+- The earliest input copy wins, including when malformed operations reuse
+  an ID with a different payload. Verify the source and reject such conflicts
+  upstream when required. Convergence under exchange assumes immutable IDs.
+  Apply byte and operation limits before decoding untrusted histories.
+
+See [Checklist](../../apps/checklist/core/App.roc) and
+[Shared Calendar](../../apps/cal-shared/core/App.roc) for examples that
+keep their snapshot and command formats. They opt into a 1 MiB JSON
+input budget through `RocJson.decode_bounded`. Larger saves are preserved
+unmodified and read-only. `encode_document` retains the whole local model
+for storage. The default 64 KiB limit for other callers and the nesting
+checks stay in place. Hosts may impose lower transport or storage limits.
+Discover the API with
+`python3 scripts/roc-kit.py list sync.OrderedLog` from `pkgs/id`.
+
+From `pkgs/id`, exercise both standalone browser guests against a separate
+reference implementation, including cold reopen and replay at several sizes.
+
+```sh
+bash examples/roc-web-wasm/build-apps.sh checklist cal-shared
+node examples/roc-web-wasm/test/ordered-log.mjs
+```
+
+Set `ID_LOG_BASELINE` to a directory containing both prior `*-web.wasm` files
+to run the same checks against them for smaller inputs. Timings are single
+samples for inspection and do not gate correctness.

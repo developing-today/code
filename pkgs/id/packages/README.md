@@ -11,7 +11,7 @@ app's host still owns I/O, time, permissions and durable storage.
 | [id-interaction](id-interaction/README.md) | Decode a form, navigate controls and reveal a selection in a large list | Form, Validate, Focus, Selection, Page |
 | [id-runtime](id-runtime/README.md) | Reject late results, coalesce edits, schedule work, undo changes | Request, Backoff, Debounce, Agenda, History |
 | [id-scene](id-scene/README.md) | Convert pointer coordinates, cull tiles and sample animations on a fixed clock | Viewport, Camera, Grid, StepClock, Animation |
-| [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile |
+| [id-sync](id-sync/README.md) | Track remote events, resume streams, replay writes and resolve edits | LogicalClock, Register, Cursor, Outbox, Reconcile, OrderedLog |
 | [id-live](id-live/README.md) | Schedule simulation and snapshot updates, capture short taps, order peer inputs and smooth motion | Frame, Controls, Sequence, Interpolate |
 | [id-app-kit](id-app-kit/README.md) | Reuse the same commands and results across semantic UI, text and JSON | Commands, Panel |
 

@@ -3,6 +3,7 @@ import sync.Register
 import sync.Cursor
 import sync.Outbox
 import sync.Reconcile
+import sync.OrderedLog
 
 Consumer := {}.{}
 
@@ -134,4 +135,61 @@ expect match Reconcile.field("a", "mine", "theirs") {
 expect match (Reconcile.field("a", "a", ""), Reconcile.field("a", "b", "a"), Reconcile.field("a", "b", "b")) {
     (Ok(""), Ok("b"), Ok("b")) => Bool.True
     _ => Bool.False
+}
+
+## Oracle: replay an unsorted series of inserts, refusing identities we have
+## already seen. This small model deliberately uses no sets or library sort.
+Event : { id : Str, at : U64, rank : U64 }
+
+event_key : Event -> Str
+event_key = |e| e.id
+
+earlier : Event, Event -> Bool
+earlier = |a, b| if a.at == b.at { a.rank < b.rank } else { a.at < b.at }
+
+reference_add : List(Event), Event -> List(Event)
+reference_add = |log, event| {
+    if List.any(log, |e| e.id == event.id) { log }
+    else {
+        prefix = List.keep_if(log, |e| earlier(e, event))
+        List.concat(List.append(prefix, event), List.drop_first(log, List.len(prefix)))
+    }
+}
+
+histories : List(List(Event))
+histories = {
+    a = { id: "one", at: 4.U64, rank: 1.U64 }
+    b = { id: "two", at: 4.U64, rank: 2.U64 }
+    c = { id: "three", at: 1.U64, rank: 3.U64 }
+    changed = { ..a, at: 0 }
+    [[], [a], [b], [c], [b, a], [a, c], [c, b], [a, b, a], [b, c, a], [a, changed], [changed, c, b, a]]
+}
+
+expect List.all(histories, |left| List.all(histories, |right| {
+    local = OrderedLog.normalize(left, event_key, earlier)
+    remote = OrderedLog.normalize(right, event_key, earlier)
+    expected = List.fold(List.concat(left, right), [], reference_add)
+    merged = OrderedLog.merge(local, remote, event_key, earlier)
+    merged == expected
+    and OrderedLog.merge_all([left, right], event_key, earlier) == expected
+    and OrderedLog.merge(merged, remote, event_key, earlier) == expected
+}))
+
+## Oracle: each of the alternating streams supplies exactly one parity.
+## Verify every position, the tail, and duplicate suppression on replay.
+expect {
+    offsets = List.map_with_index(List.repeat(0.U64, 4096), |_zero, i| i)
+    evens = List.map(offsets, |i| i * 2)
+    odds = List.map(offsets, |i| i * 2 + 1)
+    all = OrderedLog.merge(evens, odds, U64.to_str, |a, b| a < b)
+    all == List.map_with_index(List.repeat(0.U64, 8192), |_zero, i| i)
+    and OrderedLog.merge(all, odds, U64.to_str, |a, b| a < b) == all
+}
+
+## Maximum by writer is independent of delivery order or missing numbers.
+expect {
+    batch = [{ name: "a", id: 9.U64 }, { name: "b", id: 4 }, { name: "a", id: 2 }, { name: "b", id: 7 }]
+    maxima = OrderedLog.high_water(batch, |item| item.name, |item| item.id)
+    Dict.get(maxima, "a") == Ok(9) and Dict.get(maxima, "b") == Ok(7)
+    and Dict.get(maxima, "absent") == Err(KeyNotFound)
 }
