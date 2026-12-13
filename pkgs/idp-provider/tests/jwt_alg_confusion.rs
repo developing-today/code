@@ -66,6 +66,8 @@ fn valid_claims() -> serde_json::Value {
         "scope": "openid",
         "roles": ["owner"],
         "token_use": "access",
+        "client_id": "test-rp",
+        "jti": "alg-confusion-test-jti",
     })
 }
 
@@ -99,7 +101,10 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> Vec<u8> {
 #[test]
 fn genuine_rs256_token_verifies() {
     let f = fixture();
-    let token = f.signer.sign_jwt(&valid_claims()).expect("mint token");
+    let token = f
+        .signer
+        .sign_jwt_typed(&valid_claims(), "at+jwt")
+        .expect("mint token");
     let verified = f
         .verifier
         .verify_access_token(&token)
