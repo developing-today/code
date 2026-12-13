@@ -38,7 +38,7 @@ const server=createServer({keepAliveTimeout:120_000},async(req,res)=>{
     // Only the in-process clients receive a nonce. Never forward a supplied
     // URL, credential, or host name into another service.
     const actor=actors.get(req.headers["x-test-session"]);
-    if (!actor || !/^/try/haven/api?dock=[1-9][0-9]?$/.test(req.url) ||
+    if (!actor || !/^[/]try[/]haven[/]api[?]dock=[1-9][0-9]?$/.test(req.url) ||
         !["GET","POST"].includes(req.method) || req.headers["transfer-encoding"] ||
         Number(req.headers["content-length"]??0)>256) {
       res.writeHead(400).end();
@@ -151,8 +151,7 @@ try {
   const waiting=new Set();
   let release;
   const gate=new Promise(resolve=>{release=resolve;});
-  let timedOut=false;
-  const timeout=setTimeout(()=>{timedOut=true;release();},30_000);
+  const timeout=setTimeout(release,30_000);
   barrier=socket=>{
     waiting.add(socket);
     if (waiting.size===clients) release();
@@ -168,7 +167,6 @@ try {
     clearTimeout(timeout);
     barrier=null;
   }
-  assert.equal(timedOut,false,"not all sockets reached the poll barrier");
   report.simultaneousPolls=waiting.size;
   assert.equal(waiting.size,clients);
   assert.equal(connections,clients);
