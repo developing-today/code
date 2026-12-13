@@ -155,6 +155,7 @@
             <button type="button" id="cloud" aria-pressed="false">Cloudflare</button>
             <button type="button" id="host" aria-pressed="false">Host Iroh</button>
           </div>
+          <p id="oceanTrust"></p>
           <div id="status" role="status">Sailing solo.</div>
           <button id="share" type="button" hidden>Copy meeting link with coordinates</button>
           <label for="invite">Join an Iroh voyage</label>
@@ -176,6 +177,12 @@
               <button type="submit">Sail there</button>
             </div>
           </form>
+          <h3>Beacon Sprint · replay</h3>
+          <p>The pure simulation replays your controls at 240 ticks per second. It can check your route and count your lights. It cannot prove fair timing, who played or which shared lights the crew earned.</p>
+          <button type="button" id="saveRace" disabled>Download my last run</button>
+          <label for="loadRace">Check a replay and race its ghost</label>
+          <input id="loadRace" type="file" accept=".json,application/json">
+          <p role="status" id="raceCheck">A file contains the sector, steering and result. No crew links or player names.</p>
           <h3>Hull color</h3>
           <div class="swatches" role="group" aria-label="Hull color">
             <button data-hull="0" aria-label="Coral" aria-pressed="true"></button>
@@ -191,6 +198,10 @@
     <noscript>Turn on JavaScript to sail.</noscript>
     <main>
       <div class="horizon">
+        <div class="race-bar">
+          <button id="sprint" type="button" aria-describedby="raceGuide">Beacon Sprint</button>
+          <div id="heat" hidden><b id="personal">0</b>/16 · <strong id="remaining">60</strong>s</div>
+        </div>
         <canvas id="sea" tabindex="0" aria-label="Aurora Reach. Tap a destination or use the direction buttons." aria-describedby="guide">Sail toward the next beacon.</canvas>
       </div>
       <div class="readings">
@@ -208,7 +219,11 @@
           <strong id="lit">0</strong> / 16 lit
         </div>
       </div>
-      <div class="course">
+      <div class="course" id="sprintCard" hidden>
+        <div class="route"><span>Next light</span><strong id="sprintTarget"></strong></div>
+        <div id="sprintClock"></div>
+      </div>
+      <div class="course" id="courseCard">
         <div class="route">
           <span>Next beacon</span>
           <strong id="target">—</strong>
@@ -235,6 +250,7 @@
       <div class="advice">
         <p id="message" role="status">Preparing the sea chart…</p>
         <p id="guide">Tap the sea or chart to set a course. Hold the arrows or use WASD to sail.</p>
+        <p id="raceGuide">Beacon Sprint pauses your voyage. Tag 16 lights in a minute. Split up for the crew chart or beat your last run.</p>
       </div>
     </main>
     </div>

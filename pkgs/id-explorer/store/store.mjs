@@ -273,6 +273,63 @@ function offlineFile(x) {
   return ["ID-Everyday.html","ID-Tables.html","ID-Driftline.html"].includes(x.filename) ? x.filename : "";
 }
 
+// Reviewed browser routes only. A capability belongs to a particular mode,
+// never to a transport, a publisher's prose or an entire mixed-mode app.
+const modeNames = new Map([
+  ["pure","Pure rules"], ["replay","Replay checked"], ["local","Local play or work"],
+  ["host","Host ordered"], ["p2p","Peer to peer"], ["central","Centralized"],
+  ["mesh","Decentralized mesh"], ["hybrid","Hybrid"], ["effects","Impure · external effects"],
+]);
+const sessions = new Map();
+function review(id, version, launch, rows) {
+  sessions.set(id,{version,launch,rows:rows.map(([title,modes,scope])=>({title,tags:modes.split(" "),scope}))});
+}
+review("driftline","1","/try/live/",[
+  ["Solo","local pure replay","Your browser runs the rules. The replay file checks the exact result from the applied controls."],
+  ["Paired tabs or Iroh","host p2p pure replay hybrid","The inviting browser orders inputs and can check its recording. Guests see snapshots and trust the host’s clock, input choices and connection events."],
+  ["Cloudflare room","central effects","The server chooses the timing and inputs. Both pilots receive snapshots. Neither can independently check the complete run from those frames."],
+]);
+review("aurora-reach","0.3.0","/try/reach/",[
+  ["Last Rescue","local pure replay","The logbook runs a completed voyage’s commands again to recover its score."],
+  ["Wake Rush","local","Your browser runs the arcade game. A checkpoint lets you resume. It supplies no proof of the moves."],
+  ["Free sail · Beacon Sprint","local pure replay hybrid","Replay checks your own 240 Hz run. It covers neither other boats nor the shared lamps. The simulation rate says nothing about network frequency."],
+  ["Free sail · Cloudflare","central effects","Cloudflare stores shared lights and distributes nearby positions. Sailors can jump to a location. Trust the service and participants for public progress."],
+  ["Free sail · Iroh","p2p mesh effects","Crew members spread lights between neighbors without a single referee. Crews can split and lose in-memory progress. A peer’s report cannot prove a route."],
+]);
+review("garden","1","/try/player/?app=garden",[
+  ["Shared plots","central effects","Cloudflare decides harvest order, the daily reset and which edits persist. You see confirmed plots without the full sequence of players’ actions."],
+]);
+review("signal-loom","Bundled","/try/signal/",[
+  ["Puzzle","local pure","A board number reproduces the puzzle. A challenge link contains no solution or score."],
+  ["Drift Haven relay","central replay hybrid effects","Only when you post, the server replays up to 150 turns. Players rely on it for the board, ranking and awards."],
+]);
+for (const id of ["connect-four","tic-tac-toe","mancala","go","reversi","farkle","backgammon","light-trails","paddle-ball"]) {
+  review(id,"0.1.0","/try/player/?app="+id,[
+    ["Pair tabs or Iroh","host p2p pure replay hybrid","The host picks the seed and orders commands. Both browsers apply them and compare checksums. Resume checks a bounded round. A match cannot prove a fair seed or that the host accepted every input."],
+  ]);
+}
+for (const id of ["checklist","obsidian","notebook"]) {
+  review(id,"0.1.0","/try/player/?app="+id,[
+    ["Device copy","local","Work stays on this device until you choose to transfer it. A saved copy captures state without a complete edit log."],
+    ["Optional backup","central hybrid effects","Private graph links and hashes check the saved bytes. You rely on Cloudflare to retain the available revisions. Restoring one cannot establish authorship."],
+  ]);
+}
+for (const id of ["phpbb","irc"]) {
+  review(id,"0.1.0","/try/player/?app="+id,[
+    ["Public room","central effects","Posting writes to a shared service. You rely on the server for ordering, moderation and access to history. Local drafts stay separate."],
+  ]);
+}
+review("sprite-studio","0.1.0","/try/sprites/",[
+  ["Drawing and publishing","local hybrid effects","Draw on this device. Publishing writes a shared object. Identical bytes can be checked separately from who posted them or whether they remain available."],
+]);
+function sessionRows(x) {
+  const known = sessions.get(x.id);
+  return known && x.namespace==="id" && x.name===x.id && x.kind==="app" && !x.hidden &&
+    x.version===known.version && x.launch===known.launch && x.sha256===null ? known.rows : [];
+}
+const modeFilters = [...modeNames].map(([key,label])=>
+  [label,"@"+key,x=>sessionRows(x).some(row=>row.tags.includes(key))]);
+
 // Match the actual launch and download routes. A publisher can advertise
 // support for a platform without offering an in-browser session here.
 const availability = [
@@ -292,7 +349,11 @@ function platformOptions() {
   }
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort())
     platforms.append(new Option(host,"host:"+host));
-  menu.replaceChildren(new Option("All platforms",""),modes,platforms);
+  const reviews = el("optgroup");
+  reviews.label = "Session and trust";
+  for (const [label,value,test] of modeFilters)
+    if (data.listings.some(test)) reviews.append(new Option(label,value));
+  menu.replaceChildren(new Option("All platforms",""),modes,reviews,platforms);
   if ([...menu.options].some(option=>option.value===before)) menu.value = before;
 }
 
@@ -303,7 +364,8 @@ function matches(x, query) {
   const game = x.namespace === "id" && (midway.get(x.id) || classics.get(x.id));
   const index = [x.title,x.description,x.namespace,x.name,category(x),extra,
     offline && "offline "+offline, game ? "Midway touch keyboard "+(game.mode || "") : "",
-    ...x.required,...x.optional,...x.platforms,...aliases(x)].join(" ").toLowerCase();
+    ...x.required,...x.optional,...x.platforms,...aliases(x),
+    ...sessionRows(x).flatMap(row=>[row.title,...row.tags.map(key=>modeNames.get(key))])].join(" ").toLowerCase();
   return query.split(/\s+/).every(word=>index.includes(word));
 }
 const directory = $("#directory");
@@ -314,13 +376,15 @@ const categorySlug = label => label.toLowerCase().replace(/[^a-z0-9]+/g,"-");
 let addressTimer;
 function directoryAddress() {
   const url = new URL(location.href);
-  for (const key of ["apps","category","q"]) url.searchParams.delete(key);
+  for (const key of ["apps","category","q","mode"]) url.searchParams.delete(key);
   if (directory.open) {
     const group = $("#directory-category").value;
     const query = $("#directory-search").value.trim();
     url.searchParams.set("apps","1");
     if (group && group !== "copies") url.searchParams.set("category",categorySlug(group));
     if (query) url.searchParams.set("q",query);
+    const mode = $("#directory-mode").value;
+    if (mode) url.searchParams.set("mode",mode.slice(1));
   }
   if (url.href !== location.href) history.replaceState(null,"",url);
 }
@@ -366,8 +430,11 @@ function renderDirectory() {
   const group = $("#directory-category").value;
   $("#game-gallery").hidden=group!=="Games";
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
-  $("#directory-reset").disabled = !group && !query;
-  const rows = entries().filter(x=>(group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
+  const mode = $("#directory-mode").value;
+  const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
+  $("#directory-reset").disabled = !group && !query && !mode;
+  const rows = entries().filter(x=>(!accepts || accepts(x)) &&
+    (group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
     .sort((a,b)=>a.title.localeCompare(b.title));
   const list = $("#directory-list");
   $("#directory-count").textContent = rows.length === 1 ? "1 result" : rows.length+" results";
@@ -394,7 +461,7 @@ function renderDirectory() {
     label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
     row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
-    if (isGame(x) && direct && group === "Games") {
+    if (direct && ((isGame(x) && group === "Games") || mode)) {
       const info = el("a","Preview","directory-preview");
       info.setAttribute("aria-label","Preview "+x.title);
       info.href = roomLink("?id="+encodeURIComponent(x.id)+(community ? "&community=1" : ""),x.id);
@@ -403,7 +470,8 @@ function renderDirectory() {
         event.preventDefault();
         directory.close();
         tab = "all";
-        $("#search").value = $("#platform").value = "";
+        $("#search").value = "";
+        $("#platform").value = mode;
         browse(x.id);
         $("#title").tabIndex = -1;
         $("#title").focus({preventScroll:true});
@@ -420,10 +488,15 @@ function renderDirectory() {
   clearTimeout(addressTimer);
   addressTimer = setTimeout(directoryAddress,180);
 }
-function openDirectory(slug = "", query = "", state) {
+function openDirectory(slug = "", query = "", state, mode = "") {
   if (state) slug = categorySlug($("#directory-category").value);
   const search = $("#directory-search");
   if (!state) search.value = query.slice(0,search.maxLength);
+  const select = $("#directory-mode");
+  const before = state ? select.value : mode;
+  select.replaceChildren(new Option("All modes",""),...modeFilters
+    .filter(([, ,test])=>data.listings.some(test)).map(([label,value])=>new Option(label,value)));
+  if ([...select.options].some(option=>option.value===before)) select.value = before;
   const options = [...new Set(entries().map(category))].sort();
   scanCopies();
   const count = entries().filter(hasCopy).length;
@@ -444,7 +517,7 @@ $("#all-apps").onclick = ()=>openDirectory();
 $("#games").onclick = ()=>openDirectory("games");
 $("#directory-reset").onclick = ()=>{
   $("#directory-search").value = "";
-  $("#directory-category").value = "";
+  $("#directory-category").value = $("#directory-mode").value = "";
   renderDirectory();
   $("#directory-search").focus();
 };
@@ -452,7 +525,7 @@ directory.onclose = ()=>{
   clearTimeout(addressTimer);
   directoryAddress();
 };
-$("#directory-search").oninput = $("#directory-category").onchange = renderDirectory;
+$("#directory-search").oninput = $("#directory-category").onchange = $("#directory-mode").onchange = renderDirectory;
 $("#directory-close").onclick = ()=>directory.close();
 
 function filterPublisher(namespace) {
@@ -543,7 +616,7 @@ const starters = ["irc","phpbb","obsidian","checklist"];
 function browse(prefer = app.snapshot()) {
   scanCopies();
   const scope = $("#platform").value;
-  const available = availability.find(([,value])=>value===scope)?.[2] ??
+  const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
     (x=>!scope || x.platforms.includes(scope.slice(5)));
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
@@ -649,6 +722,23 @@ const otherHosts = {
   "roc-world":"Plaza world", "roc-stdio":"Terminal", "roc-html":"HTML",
   "roc-gemini":"Gemini", "roc-gopher":"Gopher", "roc-telnet":"Telnet", "roc-ssh":"SSH",
 };
+
+function modeGuide(x) {
+  const rows = sessionRows(x);
+  if (!rows.length) return;
+  const panel = el("details",null,"session-modes");
+  const filter = $("#platform").value;
+  panel.open = modeFilters.some(([,value,test])=>filter===value && test(x));
+  panel.append(el("summary","Who runs it and what can I check?"));
+  for (const {title,tags,scope} of rows) {
+    const row = el("section");
+    if (tags.some(tag=>"@"+tag===filter)) row.className = "matched-mode";
+    row.append(el("strong",title),el("small",tags.map(tag=>modeNames.get(tag)).join(" · ")),el("p",scope));
+    panel.append(row);
+  }
+  panel.append(el("p","Pure rules give the same result for the same starting state and inputs on the same build. A replay checks those recorded inputs. It cannot prove who played or whether any inputs were withheld. Impure steps read or change outside state.","mode-key"));
+  return panel;
+}
 
 function launchGuide(x) {
   const panel = el("section",null,"launch-guide");
@@ -807,6 +897,8 @@ function show() {
     }
   }
   body.append(actions);
+  const review = modeGuide(x);
+  if (review) body.append(review);
   const guide = el("details",null,"game-guide");
   if (isGame(x)) {
     guide.hidden = true;
@@ -923,7 +1015,7 @@ function show() {
   }
   if (x.degraded && !(x.namespace==="id" && x.kind==="platform")) body.append(el("p",x.degraded));
   info.append(el("h2","Session profile"),facts([
-    ["Intended for",x.audience],["Target users",x.capacity],["Mode",x.topology],["Shards",x.shards],
+    ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
   ]));
   if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
@@ -1189,7 +1281,7 @@ async function start() {
   } else if (accounts && data.actor.guest && params.get("signin")==="1") {
     accountDialog();
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
-    openDirectory(params.get("category") || "",params.get("q") || "");
+    openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
   // Refresh the counters in place, preserving the current form or selection.
   setInterval(async ()=>{

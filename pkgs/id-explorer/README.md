@@ -17,6 +17,14 @@ not a static site — Pages cannot host it.
 
 ## Live Roc sessions
 
+Read the [session and replay guide](live/README.md) to compare local
+simulation, guest and host roles, Cloudflare rooms and decentralized crews.
+The [Launchpad session filter](https://id-launchpad.developing-today.workers.dev/try/store/?apps=1&mode=replay)
+lists reviewed modes. For a larger shared ocean, open
+[Free Sail](https://id-launchpad.developing-today.workers.dev/try/reach/#free)
+and choose **Beacon Sprint**. Download your route in **Crew & ship** to
+check it on another device and race its ghost.
+
 [Driftline](https://id-launchpad.developing-today.workers.dev/try/live/) uses
 the same Roc simulation for every host. Steer with a drag, the arrow keys,
 WASD or a gamepad. Dash through rocks with Space, the on-screen button or A.
