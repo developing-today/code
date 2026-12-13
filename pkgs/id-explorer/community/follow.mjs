@@ -2,7 +2,7 @@
 // Only explicit follows persist. Reading an existing copy never pulls.
 import { digest } from "../graph/pack.mjs";
 import { discussionURL, graphId } from "./discussion.mjs";
-import { pullObject } from "./objects.mjs";
+import { pullObject, referencePack } from "./objects.mjs";
 import { createReplica } from "./replica.mjs";
 
 function el(tag, text, name) {
@@ -301,11 +301,27 @@ export function followTools({scope,guard,signal}) {
 function references(post, options, info) {
   const result = el("div",null,"object-list");
   const labels = new Map([[post.id,"Post"]]);
+  if (post.action) labels.set(post.action.id,"Action · "+post.action.value.verb);
+  const download = button("Download references",()=>{
+    try {
+      const bytes=referencePack(post);
+      const href=URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}));
+      const a=el("a");
+      a.href=href;
+      a.download="discussion-"+short(post.id)+".idgraph";
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(href),30000);
+      info.textContent="Reference pack prepared. Open it in Connections to inspect these relationships.";
+    } catch {
+      info.textContent="This selection refers to a collection or a further graph. Open it in Connections to export.";
+    }
+  });
+  result.append(download);
   const add = (id,label) => {
     if (graphId.test(id) && !labels.has(id)) labels.set(id,label);
   };
   const names = new Map([["reply","Reply to"],["quote","Quoted post"],["image","Image"],
-    ["comment","Discussion target"],["action","App action"]]);
+    ["comment","Discussion target"],["publishes","Publication"],["reference","App reference"]]);
   for (const {id,object} of post.edges || []) {
     if (object.kind === "link") {
       const outgoing = object.from === post.id;

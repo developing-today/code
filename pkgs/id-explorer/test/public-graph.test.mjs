@@ -6,8 +6,8 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 
-import { actionsFor, publishAction, pullBytes, pullObject } from "../community/objects.mjs";
-import { descriptor, digest, pack } from "../graph/pack.mjs";
+import { actionsFor, publishAction, pullBytes, pullObject, referencePack } from "../community/objects.mjs";
+import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -379,6 +379,10 @@ test("oracle: authenticated action → typed references → content, no unverifi
   assert.equal(record.action.value.verb,base.verb);
   assert.equal(record.image.id,upload.image);
   assert.equal(record.image.bytes,undefined);
+  const offline=unpack(referencePack(record));
+  assert.equal(offline.blobs.size,0);
+  for (const ref of [record,record.action,...record.refs,...record.edges])
+    assert.deepEqual(offline.objects.get(ref.id),ref.object);
   assert.deepEqual((await get({node:upload.action})).items.map(x=>x.object.relation),["publishes"]);
   assert.deepEqual((await get({node:upload.id,direction:"in",activity:1})).items.map(x=>x.object.from),[upload.action]);
   for(const edge of record.edges) assert.deepEqual((await get({id:edge.id})).object,edge.object);

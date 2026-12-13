@@ -1,7 +1,7 @@
 // Public app API. Each lookup names an exact descriptor. An object's sources
 // are data, never automatic download locations. Signed-in cookies are reserved
 // for an explicit publish, and never used to replicate a topic.
-import { descriptor, digest, unpack } from "../graph/pack.mjs";
+import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, relations, subjectOf, targets } from "./activity.mjs";
 import { graphId, normalizeTarget } from "./discussion.mjs";
 import { hasOverride } from "./target.mjs";
@@ -141,4 +141,18 @@ export async function actionsFor(id,{verb,after,before,limit=25,...options}={}) 
     check(row.id===a.id && targets(a.value).includes(id) && (!verb || a.value.verb===verb));
   }
   return page;
+}
+
+// Export the verified one-hop graph without fetching a quoted message,
+// attachment or arbitrary source. Nested packs and open graph fragments
+// must be resolved separately, never silently dropped from the export.
+export function referencePack(post) {
+  const objects=new Map();
+  for (const record of [post,post.action,...post.refs,...post.edges]) {
+    if (!record) continue;
+    if (record.object.kind==="pack") throw new Error("Open the collection in Connections to export it.");
+    check(descriptor(record.object)===record.id);
+    objects.set(record.id,record.object);
+  }
+  return pack({objects,blobs:new Map()},false);
 }
