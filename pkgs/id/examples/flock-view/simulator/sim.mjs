@@ -49,7 +49,7 @@ function startWorker() {
     worker.onmessage=({data})=>{
       const job=pending;
       pending=null;
-      if(job.version!==revision) {spare=data;return;}
+      if(job.cancelled) {spare=data;return;}
       spare=world.flocks;
       for (let i=0;i<data.length;i++) data[i].config=world.flocks[i].config;
       world.flocks=data;
@@ -73,7 +73,7 @@ function simulate(steps) {
       data.set(f.data);
       return {...f,data};
     });
-    pending={version:revision,steps};
+    pending={steps,cancelled:false};
     worker.postMessage({flocks,steps},flocks.map(f=>f.data.buffer));
     spare=[];
     return;
@@ -84,6 +84,7 @@ function simulate(steps) {
 }
 function run(value) {
   playing=value;
+  if(pending) pending.cancelled=true;
   revision++;
   lastFrame=performance.now();
   debt=0;
@@ -183,7 +184,8 @@ function controls() {
   coords();
   invalid=true;
 }
-function changed(refresh=false) {
+function changed(refresh=false,interrupt=true) {
+  if(interrupt && pending) pending.cancelled=true;
   revision++;
   invalid=true;
   if(refresh) controls();
@@ -356,7 +358,9 @@ sky.onpointermove=e=>{
   if(drag.start) config().start=p;
   else config().centers[center]=p;
   coords();
-  changed();
+  // Let the current step finish while a finger tracks a center. The
+  // next step uses the newest settings, even if the drag is continuous.
+  changed(false,false);
 };
 function release(e) {
   if(drag?.id!==e.pointerId) return;

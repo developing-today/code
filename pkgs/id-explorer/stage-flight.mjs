@@ -33,4 +33,3 @@ for(const f of ["index.html","sim.css","sim.mjs","landscape.mjs","engine.mjs","r
   await copyFile(join(sim,f),join(dest,f));
 }
 await writeFile(join(root,"flight.download"),html);
-

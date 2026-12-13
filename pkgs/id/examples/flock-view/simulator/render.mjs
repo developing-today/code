@@ -20,6 +20,12 @@ function accelerated(canvas) {
     uniform float tick, scale, pointSize;
     out float brightness;
     void main(){
+      if(pointSize>0.){
+        gl_Position=vec4(bird.xy / vec2(600.,-375.) + vec2(-1.,1.),0.,1.);
+        gl_PointSize=pointSize;
+        brightness=.88+.2*fract(float(gl_VertexID)*.618034);
+        return;
+      }
       float seed=fract(float(gl_InstanceID)*0.618034);
       float wave=sin(tick * (.22+.14*seed) + seed*45.);
       float flap=.77+.23*wave;
@@ -28,7 +34,7 @@ function accelerated(canvas) {
       vec2 perp=vec2(-v.y,v.x);
       int i=gl_VertexID;
       vec2 offset=vec2(0.);
-      if(pointSize==0.) {
+      {
         float side=i<6 ? 1. : -1.;
         if(i<12){
           int k=i%6;
@@ -42,7 +48,7 @@ function accelerated(canvas) {
       }
       vec2 p=bird.xy+(offset.x*v+offset.y*perp)*scale*(.71+.46*seed);
       gl_Position=vec4(p / vec2(600.,-375.) + vec2(-1.,1.),0.,1.);
-      gl_PointSize=max(1.,pointSize);
+      gl_PointSize=1.;
       brightness=.84+.22*seed+.08*wave;
     }`);
   compile(gl.FRAGMENT_SHADER,`#version 300 es
@@ -60,7 +66,6 @@ function accelerated(canvas) {
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0,4,gl.FLOAT,false,16,0);
-  gl.vertexAttribDivisor(0,1);
   return (flocks,size) => {
     gl.viewport(0,0,canvas.width,canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -72,7 +77,11 @@ function accelerated(canvas) {
       gl.uniform1f(tick,f.tick%65536);
       gl.uniform1f(pointSize,point?Math.max(1,canvas.width/800):0);
       gl.bufferData(gl.ARRAY_BUFFER,f.data,gl.STREAM_DRAW);
-      gl.drawArraysInstanced(point?gl.POINTS:gl.TRIANGLES,0,point?1:15,f.config.count);
+      // For dense flocks draw a single stream. Hundreds of thousands of
+      // single-point instances are prohibitively slow on software GL.
+      gl.vertexAttribDivisor(0,point?0:1);
+      if(point) gl.drawArrays(gl.POINTS,0,f.config.count);
+      else gl.drawArraysInstanced(gl.TRIANGLES,0,15,f.config.count);
     }
   };
 }
@@ -156,10 +165,12 @@ export function renderer(land,birds,sky,redraw) {
 
   function trails(f,total) {
     const n=Math.min(f.config.count, Math.ceil(650*f.config.count/total));
-    let h=past.get(f);
+    // The worker replaces the flock and transfers its buffer each tick.
+    // Settings retain their identity until a different flight is loaded.
+    let h=past.get(f.config);
     if(!h || h.n!==n || f.tick<h.tick) {
       h={n,frames:Array.from({length:11},()=>new Float32Array(n*2)),length:0,tick:-10,slot:0};
-      past.set(f,h);
+      past.set(f.config,h);
     }
     if(f.tick-h.tick>=3){
       h.tick=f.tick;
