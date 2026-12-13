@@ -47,7 +47,7 @@ pub struct RetryAfterMs {
 
 impl std::fmt::Display for RetryAfterMs {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "retry after {} milliseconds", self.0)
+        write!(formatter, "retry after {} milliseconds", self.remaining)
     }
 }
 
