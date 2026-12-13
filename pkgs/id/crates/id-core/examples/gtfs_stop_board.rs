@@ -111,12 +111,22 @@ fn escape_html(text: &str) -> String {
     escaped
 }
 
+fn feed_age(as_of: NaiveDate, range: Option<(NaiveDate, NaiveDate)>) -> (&'static str, &'static str) {
+    match range {
+        Some((start, _)) if as_of < start => ("before_feed_dates", "The feed dates had not started."),
+        Some((_, end)) if as_of > end => ("past_feed_dates", "The feed dates have ended. Use a current feed for travel."),
+        Some(_) => ("within_feed_dates", "The check date falls inside the feed dates."),
+        None => ("unknown", "The feed dates are unknown."),
+    }
+}
+
 fn html_board(
     stop: &str,
     day: NaiveDate,
     zone: Tz,
     range: Option<(NaiveDate, NaiveDate)>,
     within: bool,
+    as_of: Option<NaiveDate>,
     departures: &[Departure],
 ) -> Result<String, std::fmt::Error> {
     let mut out = String::from(concat!(
@@ -129,6 +139,10 @@ fn html_board(
     write!(out, "<p>Stop: {}. Service day: {day}. Time zone: {zone}.</p>", escape_html(stop))?;
     if let Some((start, end)) = range {
         write!(out, "<p>Feed dates: {start} through {end}.</p>")?;
+    }
+    if let Some(as_of) = as_of {
+        let (_, message) = feed_age(as_of, range);
+        write!(out, "<p>Feed checked as of {as_of}. {message}</p>")?;
     }
     if !within {
         out.push_str("<p>Outside or unknown feed coverage.</p>");
@@ -230,10 +244,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     if html {
         args.next();
     }
-    const USAGE: &str = "usage: gtfs_stop_board [--html] [--output NEW_FILE] DIR IANA_TZ YYYY-MM-DD STOP_ID, or [--html] [--output NEW_FILE] --favorite FILE DIR YYYY-MM-DD";
+    const USAGE: &str = "usage: gtfs_stop_board [--html] [--output NEW_FILE] [--as-of YYYY-MM-DD] DIR IANA_TZ YYYY-MM-DD STOP_ID, or [--html] [--output NEW_FILE] [--as-of YYYY-MM-DD] --favorite FILE DIR YYYY-MM-DD";
     let output = if args.peek().is_some_and(|arg| arg.as_os_str() == "--output") {
         args.next();
         Some(PathBuf::from(args.next().ok_or_else(|| invalid(USAGE))?))
+    } else {
+        None
+    };
+    let as_of = if args.peek().is_some_and(|arg| arg.as_os_str() == "--as-of") {
+        args.next();
+        let raw = argument(args.next().ok_or_else(|| invalid(USAGE))?)?;
+        Some(NaiveDate::parse_from_str(&raw, "%Y-%m-%d")?)
     } else {
         None
     };
@@ -241,8 +262,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         args.next();
         let [query, directory]: [std::ffi::OsString; 2] = args.take(3).collect::<Vec<_>>()
             .try_into().map_err(|_| invalid("usage: gtfs_stop_board --find-stop TEXT DIR"))?;
-        if html || output.is_some() {
-            return Err(invalid("--find-stop writes JSON to stdout and does not accept --html or --output").into());
+        if html || output.is_some() || as_of.is_some() {
+            return Err(invalid("--find-stop writes JSON to stdout and does not accept --html, --output, or --as-of").into());
         }
         let query = query.into_string().map_err(|_| invalid("stop search text must be UTF-8"))?;
         let matches = stop_search(&read_stop_directory(Path::new(&directory))?, &query)?;
@@ -251,6 +272,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     if args.peek().is_some_and(|arg| arg.as_os_str() == "--create-favorite") {
         const FAVORITE_USAGE: &str = "usage: gtfs_stop_board --output NEW_FILE --create-favorite DIR IANA_TZ STOP_ID";
+        if as_of.is_some() {
+            return Err(invalid(FAVORITE_USAGE).into());
+        }
         args.next();
         let [directory, zone, stop]: [std::ffi::OsString; 3] = args.take(4).collect::<Vec<_>>()
             .try_into().map_err(|_| invalid(FAVORITE_USAGE))?;
@@ -295,7 +319,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let within = matches!((start, end), (Some(a), Some(b)) if (a..=b).contains(&day));
     let rows = if within { schedule.next_departures(&stop, day, 3)? } else { Vec::new() };
     if html {
-        emit_board(&html_board(&stop, day, zone, start.zip(end), within, &rows)?, output.as_deref())?;
+        emit_board(&html_board(&stop, day, zone, start.zip(end), within, as_of, &rows)?, output.as_deref())?;
         return Ok(());
     }
     let departures: Vec<_> = rows.into_iter().map(|row| json!({
@@ -306,7 +330,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "departure_utc": row.departure_utc.to_rfc3339(),
         "departure_local": row.departure_utc.with_timezone(&zone).to_rfc3339(),
     })).collect();
-    let board = json!({
+    let mut board = json!({
         "kind": "scheduled",
         "feed_coverage": if within { "within_feed_dates" } else { "outside_or_unknown" },
         "feed_date_start": start.map(|date| date.to_string()),
@@ -316,6 +340,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         "stop_id": stop,
         "departures": departures,
     });
+    if let Some(as_of) = as_of {
+        board["feed_as_of"] = json!(as_of.to_string());
+        board["feed_as_of_status"] = json!(feed_age(as_of, start.zip(end)).0);
+    }
     emit_board(&board.to_string(), output.as_deref())?;
     Ok(())
 }
@@ -323,6 +351,17 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_check_date_distinguishes_expiry_and_a_feed_not_yet_in_effect() {
+        let date = |day| NaiveDate::from_ymd_opt(2024, 7, day).unwrap();
+        let range = Some((date(3), date(10)));
+        assert_eq!(feed_age(date(2), range).0, "before_feed_dates");
+        assert_eq!(feed_age(date(3), range).0, "within_feed_dates");
+        assert_eq!(feed_age(date(10), range).0, "within_feed_dates");
+        assert_eq!(feed_age(date(11), range).0, "past_feed_dates");
+        assert_eq!(feed_age(date(11), None).0, "unknown");
+    }
 
     #[test]
     fn documented_board_invocations_accept_exact_arguments_and_reject_trailing_ones() {
