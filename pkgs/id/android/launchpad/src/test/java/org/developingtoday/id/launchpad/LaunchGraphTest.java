@@ -91,6 +91,44 @@ public final class LaunchGraphTest {
         assertEquals(1, room.links.size());
     }
 
+    @Test public void incomingGraphLinksPreserveThePublicRequestAcrossFreshGraphs() throws Exception {
+        // Oracle: native Share -> fresh model returns the same object and scoped API request.
+        LaunchGraph original = new LaunchGraph(new JSONArray());
+        for (String room : new String[]{"chat", "forum", "project-updates", "connections"}) {
+            Node source = original.room(room);
+            JSONObject item = post(42);
+            if ("connections".equals(room)) item.getJSONObject("object").put("kind", "pack");
+            original.addPage(source, new JSONObject().put("items", new JSONArray().put(item)), false);
+            Node selected = source.links.values().iterator().next().target;
+            String link = Catalog.ORIGIN + selected.path;
+            for (String text : new String[]{link, link.replace("%2F", "/"), link.replace("%2F", "%2f")}) {
+                LaunchGraph fresh = new LaunchGraph(new JSONArray());
+                Node restored = fresh.destination(LaunchGraph.shared(text));
+                assertNotNull(restored);
+                assertEquals(selected.key, restored.key);
+                assertEquals(selected.request, restored.request);
+                assertEquals(selected.path, restored.path);
+                assertFalse(restored.loaded);
+            }
+        }
+        assertEquals("room:connections", LaunchGraph.shared(Catalog.ORIGIN + "/try/graph/"));
+    }
+
+    @Test public void shareInputCannotChooseAnotherEndpointOrRequestFileData() {
+        // Oracle: only complete IDs, known origins, exact routes and unambiguous fields.
+        String encoded = LaunchGraph.encode(id(12));
+        String link = Catalog.ORIGIN + "/try/player/?app=phpbb&room=books&thread=" + encoded;
+        String pack = Catalog.ORIGIN + "/try/graph/?pack=" + encoded;
+        for (String invalid : new String[]{null, "", link + "#friend", link + "&room=chat", link + "&peer=alice",
+                link.replace("phpbb", "notebook"), link.replace("books", "bad%26name"),
+                link.replace("https:", "http:"), link.replace("books", "connections"),
+                link.replace("/try/", "/try/../try/"), link.replace("thread=", "thread=%zz"),
+                link.substring(0, link.length() - 1), pack + "&full=1", pack + "&pack=" + encoded,
+                pack.replace(".dev/", ".dev.example/"), pack.replace(".dev/", ".dev@other.example/"),
+                pack.replace("/graph/", "/graph/api"), pack.replace("%2F", "%252F")})
+            assertNull(invalid, LaunchGraph.shared(invalid));
+    }
+
     private byte[] pack(int version, JSONObject objects, boolean full) throws Exception {
         byte[] magic = ("id.graph-pack/v" + version + "\n").getBytes(StandardCharsets.US_ASCII);
         byte[] json = new JSONObject().put("full", full).put("objects", objects).toString().getBytes(StandardCharsets.UTF_8);

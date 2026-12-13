@@ -167,7 +167,7 @@ public final class PlayerActivity extends Activity {
                         // Browser-only downloads, file transfers and public deal URLs
                         // have no destination in this local origin. Preserve local slots.
                         String css = "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
-                                + "#copy-actions>p+.row{display:none!important}\n";
+                                + "#copy-actions>p+.row,.nb-files>button:not(:first-child){display:none!important}\n";
                         content = new SequenceInputStream(content,
                                 new ByteArrayInputStream(css.getBytes(StandardCharsets.UTF_8)));
                     }

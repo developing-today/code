@@ -209,23 +209,36 @@ final class Catalog {
         }
     }
 
+    static URI publicLink(String text) {
+        if (text == null || text.length() > 4096) return null;
+        URI uri = URI.create(text.trim());
+        if (!"https".equals(uri.getScheme()) || !ORIGIN.equals("https://" + uri.getRawAuthority())
+                || uri.getRawFragment() != null) return null;
+        return uri;
+    }
+
+    static Map<String, String> parameters(URI uri) throws IOException {
+        Map<String, String> q = new HashMap<>();
+        if (uri.getRawQuery() == null) return q;
+        for (String item : uri.getRawQuery().split("&", -1)) {
+            String[] pair = item.split("=", 2);
+            if (pair.length != 2 || pair[1].isEmpty()) return null;
+            String value = URLDecoder.decode(pair[1], "UTF-8");
+            if (q.put(pair[0], Normalizer.normalize(value, Normalizer.Form.NFC)) != null) return null;
+        }
+        return q;
+    }
+
     // Recognize shared canonical links and existing NFC publisher / alias links.
     // Resolve against the local inventory. Shared text never starts a browser or a player.
     static Target shared(JSONObject catalog, String text) {
-        if (text == null || text.length() > 4096) return null;
         try {
-            URI uri = URI.create(text.trim());
-            if (!"https".equals(uri.getScheme()) || !ORIGIN.equals("https://" + uri.getRawAuthority())
-                    || uri.getRawFragment() != null || uri.getRawQuery() == null) return null;
+            URI uri = publicLink(text);
+            if (uri == null || uri.getRawQuery() == null) return null;
             boolean player = "/try/player/".equals(uri.getRawPath());
             if (!player && !"/try/store/".equals(uri.getRawPath())) return null;
-            Map<String, String> q = new HashMap<>();
-            for (String item : uri.getRawQuery().split("&", -1)) {
-                String[] pair = item.split("=", 2);
-                if (pair.length != 2 || pair[1].isEmpty()) return null;
-                String value = URLDecoder.decode(pair[1], "UTF-8");
-                if (q.put(pair[0], Normalizer.normalize(value, Normalizer.Form.NFC)) != null) return null;
-            }
+            Map<String, String> q = parameters(uri);
+            if (q == null) return null;
             String room = q.remove("room");
             String id = q.remove(player ? "app" : "id");
             String alias = player ? null : q.remove("alias");

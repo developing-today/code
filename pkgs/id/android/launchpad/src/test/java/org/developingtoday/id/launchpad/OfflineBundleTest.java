@@ -3,6 +3,7 @@ package org.developingtoday.id.launchpad;
 import org.junit.Test;
 
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
@@ -39,7 +40,7 @@ public final class OfflineBundleTest {
         assertTrue("Missing bundled asset " + path, Files.isRegularFile(file));
         if (path.endsWith(".css")) return;
         URI url = URI.create(OfflineAssets.ROOT).resolve("/" + path);
-        Matcher matches = (path.endsWith(".html") ? HTML : IMPORT).matcher(Files.readString(file));
+        Matcher matches = (path.endsWith(".html") ? HTML : IMPORT).matcher(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
         while (matches.find()) {
             URI child = url.resolve(matches.group(1));
             String expected = child.getPath().substring(1);
