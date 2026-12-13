@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Read-only digest check of explicitly mapped staged release artifacts.
 
-Usage: verify-release-artifacts.py MANIFEST PROFILE ARTIFACT=PATH [...]
+Usage: verify-release-artifacts.py [--receipt] MANIFEST PROFILE ARTIFACT=PATH [...]
 This checks the declared bytes, not signatures, dependency discovery, runtime
 compatibility or whether a release should be promoted. No manifest field is
-used as a filesystem path.
+used as a filesystem path. The optional receipt binds the exact manifest bytes;
+it does not authorize promotion, activation, or independent trust decisions.
 """
 import argparse
 from hashlib import sha256
@@ -35,7 +36,7 @@ def open_regular(path):
     return path.open("rb")
 
 
-def verify(manifest_path, profile, mappings):
+def readback(manifest_path, profile, mappings):
     with open_regular(manifest_path) as stream:
         raw = stream.read(MAX_MANIFEST + 1)
     if len(raw) > MAX_MANIFEST:
@@ -81,21 +82,30 @@ def verify(manifest_path, profile, mappings):
                 digest.update(block)
         if digest.hexdigest() != expected:
             raise ValueError(f"artifact digest mismatch: {name}")
-    return len(declared)
+    return len(declared), sha256(raw).hexdigest(), MAX_BYTES - remaining
+
+
+def verify(manifest_path, profile, mappings):
+    return readback(manifest_path, profile, mappings)[0]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--receipt", action="store_true", help="include the exact manifest digest and checked byte count")
     parser.add_argument("manifest")
     parser.add_argument("profile")
     parser.add_argument("mapping", nargs="+")
     args = parser.parse_args()
     try:
-        count = verify(args.manifest, args.profile, args.mapping)
+        count, manifest_digest, checked_bytes = readback(args.manifest, args.profile, args.mapping)
     except (OSError, ValueError) as exc:
         parser.exit(2, f"{exc}\n")
-    print(json.dumps({"artifact_count": count, "profile": args.profile,
-                      "scope": "declared_digest_readback_only", "promoted": False}))
+    result = {"artifact_count": count, "profile": args.profile,
+              "scope": "declared_digest_readback_only", "promoted": False}
+    if args.receipt:
+        result.update(receipt_format="id.release-artifact-readback.v1",
+                      manifest_sha256=manifest_digest, checked_bytes=checked_bytes)
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":
