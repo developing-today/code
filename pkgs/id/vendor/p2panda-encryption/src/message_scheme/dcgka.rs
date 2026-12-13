@@ -956,6 +956,7 @@ where
             let recipient_identity_key = PKI::identity_key(&y_i.pki, recipient)
                 .map_err(|err| DcgkaError::IdentityRegistry(err))?
                 .ok_or(DcgkaError::MissingIdentityKey(*recipient))?;
+            // hkdf-audit: legacy=recipient member-secret purpose is encoded in the salt; changing output needs protocol migration review
             let recipient_member_secret: [u8; RATCHET_KEY_SIZE] = hkdf(
                 b"update",
                 &{
@@ -978,6 +979,7 @@ where
             let sender_identity_key = PKI::identity_key(&y_i.pki, sender)
                 .map_err(|err| DcgkaError::IdentityRegistry(err))?
                 .ok_or(DcgkaError::MissingIdentityKey(*sender))?;
+            // hkdf-audit: legacy=sender member-secret purpose is encoded in the salt; changing output needs protocol migration review
             let sender_member_secret: [u8; RATCHET_KEY_SIZE] = hkdf(
                 b"update",
                 &{
@@ -1159,6 +1161,7 @@ where
             .ok_or(DcgkaError::MissingIdentityKey(*member))?;
         // Mix in the previous "outer" ratchet chain secret if it exists.
         let previous_outer_ratchet_key = y.ratchet.get(member);
+        // hkdf-audit: legacy=update-secret purpose is encoded in the salt; changing output needs protocol migration review
         let update_secret: [u8; RATCHET_KEY_SIZE] = hkdf(
             b"update",
             &{
@@ -1172,6 +1175,7 @@ where
             },
             None,
         )?;
+        // hkdf-audit: legacy=outer-chain purpose is encoded in the salt; changing output needs protocol migration review
         let next_outer_ratchet_key: [u8; RATCHET_KEY_SIZE] = hkdf(
             b"chain",
             &{
