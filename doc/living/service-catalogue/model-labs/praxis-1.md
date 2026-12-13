@@ -1,1 +1,0 @@
-../frontier-models/praxis-1.md

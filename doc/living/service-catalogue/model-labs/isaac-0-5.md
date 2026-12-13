@@ -1,1 +1,0 @@
-../frontier-models/isaac-0-5.md

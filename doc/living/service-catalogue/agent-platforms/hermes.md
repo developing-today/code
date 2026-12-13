@@ -1,1 +1,0 @@
-../persistent-agents/hermes.md
