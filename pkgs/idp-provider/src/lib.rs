@@ -85,6 +85,7 @@ pub mod rfc9221;
 pub mod saml;
 pub mod session;
 pub mod signing;
+pub mod binary_heap_queue;
 pub mod upstream;
 pub mod vecdeque_ring;
 pub mod verify;
