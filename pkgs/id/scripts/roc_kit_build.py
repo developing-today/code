@@ -11,6 +11,35 @@ def data_module(content):
     return "data:text/javascript;base64," + base64.b64encode(content.encode()).decode()
 
 
+def live_page(root, web, wasm):
+    """Inline the renderer, simulation and input adapter for offline solo play."""
+    shared = root / "examples/roc-web-wasm/web"
+    script = (web / "live.mjs").read_text(encoding="utf-8")
+    page = (web / "index.html").read_text(encoding="utf-8")
+    css = (web / "live.css").read_text(encoding="utf-8")
+    for specifier, module in {
+        "../runtime.mjs": shared / "runtime.mjs",
+        "./session.mjs": shared / "live-session.mjs",
+        "./controls.mjs": shared / "live-controls.mjs",
+        "./river.mjs": web / "river.mjs",
+    }.items():
+        source = module.read_text(encoding="utf-8")
+        script = script.replace(f'"{specifier}"', f'"{data_module(source)}"')
+    if 'const embedded = "";' not in script:
+        raise ValueError("live.mjs is missing the embedded Wasm binding")
+    script = script.replace('const embedded = "";',
+                            'const embedded = "' + base64.b64encode(wasm.read_bytes()).decode() + '";')
+    policy = """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src data: 'wasm-unsafe-eval'; style-src 'unsafe-inline'">"""
+    for key, value in {
+        '<link rel="stylesheet" href="./live.css">': policy + "<style>" + css + "</style>",
+        '<script type="module" src="./live.mjs"></script>': f'<script type="module" src="{data_module(script)}"></script>',
+    }.items():
+        if page.count(key) != 1:
+            raise ValueError("live HTML is missing a required binding: " + key)
+        page = page.replace(key, value)
+    return page
+
+
 def standalone(root, wasm):
     """Inline closed ES modules so the local page needs no server or network."""
     modules = root / "examples/roc-web-wasm/web"
@@ -37,13 +66,16 @@ def standalone(root, wasm):
 
 def build(root, args, hosts):
     app = args.project.resolve(strict=True)
-    target = args.target
+    room = args.target == "room"
+    target = "web" if room else args.target
     core, entry = app / "core/main.roc", app / target / "main.roc"
+    if room and not (entry.parent / "live.mjs").is_file():
+        raise ValueError("room requires a live web adapter. Create an app with new NAME --template live.")
     if not core.is_file() or not entry.is_file():
         available = [name for name in hosts if (app / name / "main.roc").is_file()]
         options = ", ".join(available) or "none"
         raise ValueError(f"expected core/main.roc and {target}/main.roc in {app}. Available hosts: {options}")
-    suffix = {"web": ".html", "program": ".wasm", "stdio": ""}[target]
+    suffix = {"web": ".html", "program": ".wasm", "stdio": "", "room": "-room.zip"}[args.target]
     dest = args.output or app / "dist" / (app.name + suffix)
     if not args.output and dest.parent.is_symlink():
         raise ValueError("the default output directory is a link. Choose an explicit --output.")
@@ -55,7 +87,9 @@ def build(root, args, hosts):
             raise ValueError(f"{dest} already exists. Use --replace to rebuild or choose --output.")
     if args.output and not dest.parent.is_dir():
         raise ValueError(f"output directory does not exist: {dest.parent}")
-    if dest.suffix == ".roc" or dest.resolve() in (entry.resolve(), core.resolve()):
+    if dest.suffix == ".roc" or dest.resolve() in (entry.resolve(), core.resolve()) or (
+            target == "web" and dest.resolve().parent == entry.parent.resolve() and
+            dest.suffix in (".mjs", ".css", ".html")):
         raise ValueError("choose an output outside the Roc source files")
     roc = shutil.which(os.environ.get("ROC", "roc"))
     tag = (root / "nix/roc-version").read_text().strip()
@@ -78,12 +112,16 @@ def build(root, args, hosts):
         flags = ["--target=x64musl"] if target == "stdio" else ["--target=wasm32", "--wasm-memory=8454144"]
         subprocess.run([roc, "build", "main.roc", *flags, f"--output={artifact}"],
                        cwd=entry.parent, check=True)
-        if target == "web":
-            html = standalone(root, artifact)
+        if room:
+            from roc_kit_room import room_archive
+            artifact = room_archive(root, entry.parent, artifact, live_page(root, entry.parent, artifact))
+        elif target == "web":
+            html = (live_page(root, entry.parent, artifact) if (entry.parent / "live.mjs").is_file()
+                    else standalone(root, artifact))
             artifact = artifact.with_suffix(".html")
             artifact.write_text(html, encoding="utf-8")
         if args.replace:
             artifact.replace(dest)
         else:
             os.link(artifact, dest)
-    print(f"Built {target} at {dest.absolute()}")
+    print(f"Built {args.target} at {dest.absolute()}")

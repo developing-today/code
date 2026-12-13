@@ -1130,6 +1130,8 @@ impl WorldActor {
         // the same prune reconcile_subscriptions applies on an
         // authority change.
         let active = &self.active_subs;
+        self.ticks
+            .retain(|ms, _| active.contains(&Subscription::Tick(*ms)));
         self.loc_watches
             .retain(|ms, _| active.contains(&Subscription::LocWatch(*ms)));
         self.denied_subs

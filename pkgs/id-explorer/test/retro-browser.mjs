@@ -120,6 +120,19 @@ export async function checkRetro(page,base) {
   assert.equal((await records()).score,0);
   assert.match(await page.textContent("#pause"),/Pause/);
   console.log("Verified live Roc steering, directional fire, thrust, clock, pause and two touch controls");
+  const originalSize=page.viewportSize();
+  try {
+    await page.setViewportSize({width:760,height:296});
+    await page.waitForFunction(()=>innerHeight===296);
+    for (const el of [art, ...await page.locator("#keys button").all()]) {
+      const rect=await el.boundingBox();
+      assert.ok(rect && rect.height>=44 && rect.x>=0 && rect.y>=0 &&
+        rect.x+rect.width<=761 && rect.y+rect.height<=297,
+        "Landscape arena and controls must fit with the Android toolbar: "+JSON.stringify(rect));
+    }
+  } finally {
+    await page.setViewportSize(originalSize);
+  }
   await open("space-invaders");
   const x=(await records()).ship_x;
   await tap("a");

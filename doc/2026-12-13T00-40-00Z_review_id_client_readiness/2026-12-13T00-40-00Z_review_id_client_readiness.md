@@ -15,6 +15,42 @@ task, see the result and recover from interruption. Different layouts
 and feature sets are expected. A visible control must lead to a working
 action or explain the capability it needs.
 
+## Cross-device recovery and sharing
+
+Use the following paths to verify a release. Each test starts with ordinary
+user controls and ends with something the next session can independently check.
+
+| Journey | Steps and expected result | Evidence |
+| --- | --- | --- |
+| Recover a notebook | Save a name, change a cell in two tabs and wait for the first save. The stale writer can save a copy. Open an earlier version and confirm that it leaves the current source intact. | [Browser checks](https://github.com/dezren39/fleet/actions/runs/49053159454) in Chromium, WebKit and Firefox. Up to 48 local documents with eight versions each. Other users of the same browser profile can see them. |
+| Take work to another device | Select **Export source**, transfer the file, then **Open .ipynb**. Review the source before running. A canceled picker or invalid file must leave the current cells intact. Use Android Back on a new unsaved draft and check the discard prompt. | [Android checks](https://github.com/developing-today-forks/fleet/actions/runs/49052627478) include 23 JVM tests and builds with and without player assets. Browser automation exercises the picker protocol. Verify OS file providers, backgrounding and process death on hardware. |
+| Join from the terminal | Put only the private invitation URI in a file. Run `id-tui-shell --ticket-file ./world.ticket`. Check the world and signed release on join and reconnect. A mismatched release must be refused. | [36 focused tests](https://github.com/dezren39/fleet/actions/runs/49052546303) cover invitation parsing, bounded input, terminal sessions, loopback connections and release validation. A forced relay path still needs a separate run. |
+| Share a group of files | Select visible files, tag them, then reselect them to send to a peer. Check each destination and hash. Stop between files and retry unconfirmed entries. A row hidden before its turn must stay unsent. | [Browser checks](https://github.com/dezren39/fleet/actions/runs/49053311724) use a running server for tagging and scripted transfer replies. [Six handler checks](https://github.com/dezren39/fleet/actions/runs/49053068639) include real Iroh endpoints for copy, conflicts, safe retry, replacement and denial. |
+
+The package and deployment are separate checkpoints. Android's offline
+player and an external browser own separate storage. Opening the online
+edition transfers the app ID only. Export local data before replacing a
+debug install if the signing keys differ.
+
+The [packaged check](https://github.com/dezren39/fleet/actions/runs/49054803444)
+used the merged [player and Android source](https://github.com/developing-today/code/tree/40bb8c0776900a82c8319d4f84103482817af124)
+with [150 modules compiled from source](https://github.com/dezren39/fleet/actions/runs/49052439011).
+All 276 staged tests passed without skips. Chromium launched each of the
+150 modules. Full-match checks completed Connect Four and Reversi. These
+tests establish launch and selected workflows. Other workflows still need
+individual task coverage.
+
+The [side-by-side build](https://github.com/dezren39/fleet/actions/runs/49055727917)
+keeps the standard install on the device. Choose **ID Launchpad (notebook)**
+for the second install. Both contain the same player files and all 150
+compiled modules. The release manifest and ordinary debug package retain
+the default ID. The separate app ID ends in `.slot.notebook`. No data
+moves between the two apps automatically.
+
+Side-by-side APK SHA-256 is `2370404814145b349b0340c3b00d9e62c2105db1a785da9644897a320e077034`.
+
+Standard debug APK SHA-256 is `164186e063445ae7d5b09c0f057c139c92dd626472b9d623460f3e09a5918c10`.
+
 ## What someone can do
 
 | Journey | Finding and change | Verification boundary |
@@ -137,15 +173,34 @@ public sign-in, TLS, the Cloudflare scheduler and physical storage. The
 connections span independent docks. This result cannot predict capacity
 in a single shared room.
 
+### Reusing the roster
+
+[The follow-up workload](https://github.com/dezren39/fleet/actions/runs/49052212940)
+compared responses on the same run after 2,048 independent gathers. Clients
+that already hold the same public view keep it and receive a fresh private
+projection. Older clients continue to get the full response. A changed
+roster or an expired activity badge also restores the full response.
+
+| Read after the burst | Bytes for 2,048 replies | p50 ms | p95 ms | p99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Matching cached view | 467,840 | 208.45 | 223.98 | 225.34 |
+| Full response | 9,674,176 | 277.24 | 315.01 | 326.73 |
+
+This saved 95.2% of response body bytes in the measured phase. The client
+checked both sets of results for agreement except for the changing refill
+countdown. The expanded workload covered 16,384 requests, including cold
+reconnects and expected stale writes. There were zero unexpected failures.
+It uses the same local 64-dock setup and exclusions as the earlier run.
+
 ## Release and platform gaps
 
 The reference manifest has 152 packaged entries, including two service routes
 (Atlas Notes and Meeting Planner) and 150 WebAssembly entries. The guest
 directory also includes platform examples and additional shortcuts. Count each entry only after its user task succeeds. The public [release comparison](https://github.com/dezren39/fleet/actions/runs/49046878427)
-at the time of review observed release `f0850add5d8a` and 148 modules.
+in the earlier baseline observed release `f0850add5d8a` and 148 modules.
 Aurora Reach and Sky Courier were absent from that module list. The comparison
 used the candidate source list and a filtered expectation. It was separate
-from compiling the release. Recheck the deployed revision whenever it changes.
+from compiling the release. At 8:22 p.m. Central on December 12 the public version check returned `cd3ffc5a5c9e`. [The release job](https://github.com/developing-today/code/actions/runs/49053489165) for the merged editor was queued. Verify the release by matching the SHA, catalog and built inventory.
 
 1. **Confirm a release before claiming parity.** Compare the generated roster,
    built module directory and published catalog at the same SHA. Require a
@@ -169,10 +224,12 @@ from compiling the release. Recheck the deployed revision whenever it changes.
    in `crates/id-sync/src/protocol.rs` collects and sorts matching rows. Keep
    legacy responses readable and add a versioned, cursor-based query with a
    byte budget below the 64 MiB client ceiling. Test ties, changes between
-   pages and cancellation. The portable graph query host in
-   `src/graph/federation/mod.rs` awaits one connection at a time with a
-   125-second per-request deadline. A concurrent service needs bounded
-   admission and a shared replay check before forwarding.
+   pages and cancellation. The [federated graph listener](https://github.com/developing-today/code/pull/24628)
+   admits up to eight concurrent requests with one replay set per host.
+   [Checks](https://github.com/dezren39/fleet/actions/runs/49054309017) cover stalled requests, duplicate IDs and the total deadline.
+   This overlaps network waits on one listener. Synchronous local queries
+   can still delay other handlers. Benchmark large scans and establish
+   per-tenant quotas before widening the limit.
 5. **Keep deployment boundaries explicit.** The hosted-worker configuration
    in `pkgs/id/hosted-worker` is local-only. Verify the session binding,
    tenancy, jurisdiction, refusal, revocation and restart paths before making
@@ -199,3 +256,10 @@ Each branch links to the exact source reviewed. The pull requests contain the me
 | [#24580](https://github.com/developing-today/code/pull/24580) | `fix/id-qa-mobile-rail-fd04` | [`857bcbf4c4b7`](https://github.com/developing-today/code/commit/857bcbf4c4b7f3c646f91f7adf2b297696da2d05) |
 | [#24600](https://github.com/developing-today/code/pull/24600) | `fix/id-qa-providers-fd04` | [`18917784b210`](https://github.com/developing-today/code/commit/18917784b21069185341245120ab58c860e8dd7f) |
 | [#24602](https://github.com/developing-today/code/pull/24602) | `fix/id-qa-namespace-fd04` | [`56fb090decb9`](https://github.com/developing-today/code/commit/56fb090decb975b876eb8157114a74bec438cba8) |
+| [#24612](https://github.com/developing-today/code/pull/24612) | `perf/id-haven-view-fd04` | [`6f223b4a8075`](https://github.com/developing-today/code/commit/6f223b4a8075420d32b030a169c9aabbcae091c2) |
+| [#24613](https://github.com/developing-today/code/pull/24613) | `fix/id-handheld-fd04` | [`b205892f4c40`](https://github.com/developing-today/code/commit/b205892f4c40366b2cb5bc55aa34801afec5e06c) |
+| [#24614](https://github.com/developing-today/code/pull/24614) | `feat/id-qa-tui-ticket-fd04` | [`8e13de7ac739`](https://github.com/developing-today/code/commit/8e13de7ac739135a749bcb5938aefc69bd3e388c) |
+| [#24616](https://github.com/developing-today/code/pull/24616) | `fix/id-qa-files-fd04` | [`6ed3b91f4884`](https://github.com/developing-today/code/commit/6ed3b91f48840977962e50da84ca63771a8efbe7) |
+| [#24618](https://github.com/developing-today/code/pull/24618) | `fix/id-recovery-dp22` | [`4269d764e07a`](https://github.com/developing-today/code/commit/4269d764e07a74d328b8247cce94f6ff41af6afb) |
+| [#24628](https://github.com/developing-today/code/pull/24628) | `perf/id-query-host-fd04p` | [`36463322d128`](https://github.com/developing-today/code/commit/36463322d1283db0be70caa7f5288de6eb68d0fd) |
+| [#24639](https://github.com/developing-today/code/pull/24639) | `fix/id-android-independent-builds-fd04` | [`e3c03747b1d9`](https://github.com/developing-today/code/commit/e3c03747b1d9a250a3519ebc753fb4421304faf1) |

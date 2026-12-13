@@ -393,6 +393,11 @@ fn parse_world_partition(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Keep the native world clock at one second unless the operator opts in.
+pub(crate) const DEFAULT_WORLD_MIN_TICK_MS: u64 = 1_000;
+/// Runtime and CLI callers share the per-subscription interval bounds.
+pub(crate) const WORLD_MIN_TICK_MS_RANGE: std::ops::RangeInclusive<u64> = 40..=60_000;
+
 /// The arguments of `id serve`, extracted from the `Command`
 /// variant into their own `Args` struct (#4751): clap's derive inlines
 /// a struct-style variant's argument construction into the parent
@@ -608,6 +613,18 @@ pub struct ServeArgs {
     /// others keep their full history. `0` never trims.
     #[arg(long, default_value_t = 1000, requires = "world")]
     pub world_checkpoint_every: u64,
+    /// Shortest allowed time.tick interval in milliseconds for all served worlds.
+    ///
+    /// Accepts 40 to 60000 inclusive. Faster subscriptions are refused.
+    /// The guest still needs permission to use time.tick.
+    #[arg(
+        long,
+        value_name = "MS",
+        default_value_t = DEFAULT_WORLD_MIN_TICK_MS,
+        requires = "world",
+        value_parser = clap::value_parser!(u64).range(WORLD_MIN_TICK_MS_RANGE)
+    )]
+    pub world_min_tick_ms: u64,
     /// Most worlds open at once; idle durable worlds close to make room.
     #[arg(long, default_value_t = 256, requires = "world")]
     pub world_max_open: usize,

@@ -273,6 +273,16 @@ pub enum ObservedAssetRefusal {
     AlphaCoverage,
 }
 
+/// Refusal of a separately observed unpadded sprite or tile grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TightImageGridRefusal {
+    UnsupportedSlot,
+    Geometry(AssetGeometryRefusal),
+    MissingGeometry,
+    ImageWidth,
+    ImageHeight,
+}
+
 impl AssetSlot {
     /// Compare all measured slot facts in one call: type and byte limits,
     /// then geometry and alpha coverage. Measure only after enforcing decode/allocation limits
@@ -301,6 +311,40 @@ impl AssetSlot {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Compare a tightly packed image with independently measured grid facts.
+    ///
+    /// This does not apply to padded, rotated, or irregular atlases. The host
+    /// must bound its decoder separately and supply the actual image dimensions.
+    ///
+    /// # Errors
+    /// Returns a slot, cell/grid, or full-image dimension mismatch.
+    pub fn check_tight_image_grid(
+        &self,
+        observed: ObservedAssetGeometry,
+        image_width: u32,
+        image_height: u32,
+    ) -> Result<(), TightImageGridRefusal> {
+        let (width, height) = match self.kind {
+            AssetKind::TilesetGrid => (observed.tile_width, observed.tile_height),
+            AssetKind::SpriteSheet => (observed.frame_width, observed.frame_height),
+            _ => return Err(TightImageGridRefusal::UnsupportedSlot),
+        };
+        self.check_media_geometry(observed)
+            .map_err(TightImageGridRefusal::Geometry)?;
+        let (Some(width), Some(height), Some(cols), Some(rows)) =
+            (width, height, observed.grid_cols, observed.grid_rows)
+        else {
+            return Err(TightImageGridRefusal::MissingGeometry);
+        };
+        if u64::from(width) * u64::from(cols) != u64::from(image_width) {
+            return Err(TightImageGridRefusal::ImageWidth);
+        }
+        if u64::from(height) * u64::from(rows) != u64::from(image_height) {
+            return Err(TightImageGridRefusal::ImageHeight);
+        }
+        Ok(())
     }
 
     /// Compare separately measured geometry to declared slot limits.
@@ -1495,6 +1539,41 @@ route = "/tic-tac-toe"
             slot.check_observed_media(over_budget),
             Err(ObservedAssetRefusal::Media(AssetMediaRefusal::DecodedBytes)),
         );
+    }
+
+    #[test]
+    fn tight_grid_matches_every_pixel_and_never_wraps_dimensions() {
+        let mut slot = parse_app_manifest(&asset_manifest(), "tic-tac-toe")
+            .unwrap().assets.unwrap().slots.remove(0);
+        let tiles = ObservedAssetGeometry {
+            tile_width: Some(16),
+            tile_height: Some(32),
+            grid_cols: Some(6),
+            grid_rows: Some(2),
+            ..ObservedAssetGeometry::default()
+        };
+        assert_eq!(slot.check_tight_image_grid(tiles, 96, 64), Ok(()));
+        assert_eq!(slot.check_tight_image_grid(tiles, 97, 64), Err(TightImageGridRefusal::ImageWidth));
+        assert_eq!(slot.check_tight_image_grid(tiles, 96, 63), Err(TightImageGridRefusal::ImageHeight));
+        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { grid_cols: Some(7), ..tiles }, 112, 64),
+            Err(TightImageGridRefusal::Geometry(AssetGeometryRefusal::GridColumns)));
+
+        slot.kind = AssetKind::SpriteSheet;
+        slot.tile_width = None;
+        slot.tile_height = None;
+        slot.grid_cols = None;
+        let frames = ObservedAssetGeometry {
+            frame_width: Some(32),
+            frame_height: Some(8),
+            ..tiles
+        };
+        assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Ok(()));
+        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: None, ..frames }, 192, 16),
+            Err(TightImageGridRefusal::MissingGeometry));
+        assert_eq!(slot.check_tight_image_grid(ObservedAssetGeometry { frame_width: Some(1 << 31), grid_cols: Some(2), ..frames }, 0, 16),
+            Err(TightImageGridRefusal::ImageWidth));
+        slot.kind = AssetKind::SingleImage;
+        assert_eq!(slot.check_tight_image_grid(frames, 192, 16), Err(TightImageGridRefusal::UnsupportedSlot));
     }
 
     #[test]

@@ -24,8 +24,21 @@ val seedCatalog by tasks.registering(Sync::class) {
 android {
     namespace = "org.developingtoday.id.launchpad"
     compileSdk = 35
+    // A CI debug keystore can differ from the one installed on a phone.
+    // Opt into a separate package without changing the release identity.
+    val slot = providers.gradleProperty("launchpadDebugSlot").orNull
+    if (slot != null) {
+        require(slot.matches(Regex("[a-z][a-z0-9]{0,15}"))) {
+            "launchpadDebugSlot must be 1-16 lowercase letters or digits and start with a letter"
+        }
+        buildTypes.getByName("debug") {
+            applicationIdSuffix = ".slot.$slot"
+            manifestPlaceholders["launchpadTitle"] = "ID Launchpad ($slot)"
+        }
+    }
     defaultConfig {
         applicationId = "org.developingtoday.id.launchpad"
+        manifestPlaceholders["launchpadTitle"] = "ID Launchpad"
         minSdk = 26
         targetSdk = 35
         versionCode = 2

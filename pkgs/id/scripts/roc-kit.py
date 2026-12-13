@@ -28,12 +28,15 @@ def parse_args():
     scaffold = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
     scaffold.add_argument("destination", type=Path, help="new directory with a lower-kebab-case name")
     scaffold.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
+    scaffold.add_argument("--template", choices=("editor", "live"), default="editor",
+                          help="one-line editor or a live two-pilot river game")
     bundle = commands.add_parser("bundle", help="copy packages with their local dependencies", allow_abbrev=False)
     bundle.add_argument("destination", type=Path)
     bundle.add_argument("--package", choices=PACKAGES, type=lambda name: name.removeprefix("id-"), action="append", help="e.g. runtime or id-runtime. Repeat to select several, defaults to all")
-    builder = commands.add_parser("build", help="test a core and build a standalone app", allow_abbrev=False)
+    builder = commands.add_parser("build", help="test a core and build an app", allow_abbrev=False)
     builder.add_argument("project", type=Path, help="app directory created by new, or an existing kit app")
-    builder.add_argument("--target", choices=HOSTS, default="web", help="web (offline HTML), stdio (Linux) or program (world Wasm)")
+    builder.add_argument("--target", choices=(*HOSTS, "room"), default="web",
+                         help="web (offline HTML), room (multiplayer Worker ZIP), stdio (Linux) or program (world Wasm)")
     builder.add_argument("--output", type=Path, help="new output path, defaults to PROJECT/dist/")
     builder.add_argument("--replace", action="store_true", help="replace an existing output after a successful build")
     args = parser.parse_args()
@@ -49,16 +52,24 @@ def relative(path, base):
     return rel if rel.startswith("../") else "./" + rel
 
 
-def scaffold(root, dest, target):
-    source = root / "examples/roc-kit-starter/core"
+def scaffold(root, dest, target, template):
+    live = template == "live"
+    source = root / ("examples/roc-kit-live/core" if live else "examples/roc-kit-starter/core")
     title = dest.name.replace("-", " ").title()
     app = (source / "App.roc").read_text(encoding="utf-8")
-    app = app.replace('"draft-pad"', f'"{dest.name}"').replace('"Draft Pad"', f'"{title}"')
+    slug, original = ("driftline", "Driftline") if live else ("draft-pad", "Draft Pad")
+    app = app.replace(f'"{slug}"', f'"{dest.name}"').replace(f'"{original}"', f'"{title}"')
     deps = (source / "main.roc").read_text(encoding="utf-8")
+    if live:
+        deps = deps.replace("../../../examples/roc-world", relative(root / "examples/roc-world", dest / "core"))
     files = {
         "core/App.roc": app,
         "core/main.roc": deps.replace("../../../packages", relative(root / "packages", dest / "core")),
     }
+    if live and target in ("all", "web"):
+        for name in ("index.html", "live.css", "live.mjs", "river.mjs"):
+            data = (source.parent / "web" / name).read_text(encoding="utf-8")
+            files["web/" + name] = data.replace("Driftline", title) if name == "index.html" else data
     for name, platform in HOSTS.items():
         if target not in ("all", name):
             continue
@@ -123,7 +134,7 @@ def main():
     # Resolve the parent only. A dangling destination symlink must be refused.
     dest = args.destination.parent.resolve(strict=True) / args.destination.name
     if args.command == "new":
-        files = scaffold(root, dest, args.target)
+        files = scaffold(root, dest, args.target, args.template)
     else:
         files = bundle(root, args.package)
     create(dest, files)
@@ -134,6 +145,8 @@ def main():
             print("Test with " + shlex.join(["roc", "test", str(args.destination / "core/main.roc")]))
         else:
             print("Build with " + shlex.join(["python3", sys.argv[0], "build", str(args.destination), "--target", host]))
+            if args.template == "live" and host == "web":
+                print("Add multiplayer with " + shlex.join(["python3", sys.argv[0], "build", str(args.destination), "--target", "room"]))
     return 0
 
 

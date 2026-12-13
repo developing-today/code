@@ -522,6 +522,8 @@ pub struct ServeOptions {
     /// Trim the journal behind a program snapshot every this many events
     /// (`0` never trims).
     pub world_checkpoint_every: u64,
+    /// Per-subscription interval floor for the world actor, in milliseconds.
+    pub world_min_tick_ms: u64,
     /// Most worlds open at once.
     pub world_max_open: usize,
     /// Most world sessions at once, across all worlds.
@@ -711,6 +713,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         world_mail_from,
         world_name,
         world_checkpoint_every,
+        world_min_tick_ms,
         world_max_open,
         world_max_sessions,
         world_max_per_account,
@@ -748,6 +751,14 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // Validate the effective options, not just Clap input: config/programmatic
     // callers must never split hosted control and serving storage roots.
     worlds::validate_partition_options(world, ephemeral, world_host, world_partition.as_deref())?;
+    ensure!(
+        world || world_min_tick_ms == crate::cli::DEFAULT_WORLD_MIN_TICK_MS,
+        "--world-min-tick-ms requires --world"
+    );
+    ensure!(
+        crate::cli::WORLD_MIN_TICK_MS_RANGE.contains(&world_min_tick_ms),
+        "--world-min-tick-ms must be between 40 and 60000 milliseconds"
+    );
     ensure!(
         world_member_read_replica_config.is_none() || (world && world_host && !ephemeral),
         "--world-member-read-replica-config requires durable --world --world-host"
@@ -1254,6 +1265,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             blobs: store_handle.clone(),
             docs: docs.clone(),
             checkpoint_every: world_checkpoint_every,
+            min_tick_ms: world_min_tick_ms,
             default_world: world_name.clone(),
             default_module: world_module.clone(),
             grant_on_use: world_cap_policy == "grant-on-use",

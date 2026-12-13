@@ -4,6 +4,23 @@
 let collection, garden, reach;
 let postcards;
 function sample(id) {
+  if (id === "driftline") return import("../live/river.mjs").then(({draw:river})=>({
+    count:3, mode:"Live · Solo or two pilots", label:"River slalom",
+    descriptions:["Collect the first gold on the river","Dash between the rocks","Finish together in the fast current"],
+    hint:"Drag or hold the arrows to steer. Dash through rocks with Space. Share five hearts and collect 2,600 points in 75 seconds.",
+    draw(index,width) {
+      const canvas=document.createElement("canvas");
+      canvas.width=width; canvas.height=Math.round(width*1.25);
+      const ctx=canvas.getContext("2d");
+      ctx.scale(width/640,width/640);
+      const pilots=[0,1].map(i=>({x:[225,346,190][index]+i*156,y:558+i*72,active:!i||index>0,dash:index===1?8:0,cool:0,hit:0}));
+      const items=Array.from({length:10},(_,i)=>({
+        id:i,kind:i%2?"rock":"mote",x:92+((i*3+index)%7)*76,y:40+Math.floor(i/2)*145,
+      }));
+      river(ctx,{phase:"running",score:0,tick:64+index*715,items,pilots},1000+index*800,{seat:1});
+      return canvas;
+    },
+  }));
   if (id === "aurora-reach") {
     reach ??= Promise.all([import("../reach/surf-world.mjs"),import("../reach/surf-scene.mjs")]);
     return reach.then(([{surfLayout},{drawSurf}])=>({
