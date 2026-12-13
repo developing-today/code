@@ -262,27 +262,34 @@ function pair({ticket,verifier,code}) {
   link.href="/try/store/?android="+ticket;
   link.className="primary";
   link.id="android-open";
-  add("p","After approving, close the tab to return here.");
+  add("p","After approving, close the tab to return here. If the code expires, go back to sign-in options and request another.");
   const modal=document.querySelector("#modal");
   let busy=false;
   async function check(manual) {
     if (busy || !pin.isConnected || !modal.open) return;
-    busy=true;
+    busy=back.disabled=true;
     try {
       const result=await auth({op:"android-finish",response:{verifier}});
       if (result.id) location.reload();
       else if (manual) error.textContent="Waiting for approval in your browser.";
     } catch (e) { error.textContent=e.message; }
-    finally { busy=false; }
+    finally { busy=back.disabled=false; }
   }
   const resume=()=>{ if (!document.hidden) check(false); };
-  document.addEventListener("visibilitychange",resume);
-  window.addEventListener("focus",resume);
-  modal.addEventListener("close",()=>{
+  function stop() {
     document.removeEventListener("visibilitychange",resume);
     window.removeEventListener("focus",resume);
-  },{once:true});
+    modal.removeEventListener("close",stop);
+  }
   button("android-finish","I approved this app",()=>check(true));
+  const back=button("android-back","Back to sign-in options",()=>{
+    if (busy) return;
+    stop();
+    accountDialog();
+  });
+  document.addEventListener("visibilitychange",resume);
+  window.addEventListener("focus",resume);
+  modal.addEventListener("close",stop,{once:true});
 }
 
 export function approveAndroid(ticket,owner) {
