@@ -188,6 +188,104 @@ impl RuntimeMemoSlot {
     }
 }
 
+/// Maximum records a private memo set can retain, independent of its byte budget.
+const MAX_MEMO_SET_ENTRIES: usize = 4096;
+
+/// A caller-owned in-memory memo set refused an operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeMemoSetError {
+    /// The set cannot store another distinct call.
+    EntryLimit,
+    /// Retained result bytes would exceed the configured budget.
+    ByteLimit,
+    /// A call or record failed the same checks as an individual memo slot.
+    Memo(RuntimeMemoSlotError),
+}
+
+/// Volatile memoization for several trusted calls in one caller-selected scope.
+/// Pushback is explicit: exhausting either limit does not evict unrelated results.
+/// The byte budget covers retained result payloads, not map or allocator overhead.
+/// This type neither grants authority nor establishes provenance.
+pub struct RuntimeMemoSet {
+    scope: [u8; 32],
+    max_entries: usize,
+    max_result_bytes: usize,
+    retained_bytes: usize,
+    entries: std::collections::BTreeMap<[u8; 32], (RuntimeMemoRecord, Box<[u8]>)>,
+}
+
+impl RuntimeMemoSet {
+    /// Open a bounded empty set. A zero entry limit admits no entries.
+    #[must_use]
+    pub fn new(scope: [u8; 32], max_entries: usize, max_result_bytes: usize) -> Self {
+        Self {
+            scope,
+            max_entries: max_entries.min(MAX_MEMO_SET_ENTRIES),
+            max_result_bytes,
+            retained_bytes: 0,
+            entries: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn key(&self, input: RuntimeMemoInput, entrypoint: &str) -> Result<RuntimeMemoKey, RuntimeMemoSetError> {
+        if input.visibility_scope != self.scope {
+            return Err(RuntimeMemoSetError::Memo(RuntimeMemoSlotError::WrongScope));
+        }
+        RuntimeMemoKey::derive(input, entrypoint)
+            .map_err(|err| RuntimeMemoSetError::Memo(RuntimeMemoSlotError::Memo(err)))
+    }
+
+    /// Retain or replace a trusted result without evicting another call.
+    ///
+    /// # Errors
+    /// Refuses the wrong scope, invalid entrypoint, or an over-budget insertion.
+    pub fn store_execution(
+        &mut self,
+        input: RuntimeMemoInput,
+        entrypoint: &str,
+        fuel_spent: u64,
+        bytes: &[u8],
+    ) -> Result<(), RuntimeMemoSetError> {
+        let key = self.key(input, entrypoint)?;
+        let old = self.entries.get(&key.bytes());
+        if old.is_none() && self.entries.len() >= self.max_entries {
+            return Err(RuntimeMemoSetError::EntryLimit);
+        }
+        let remaining_bytes = self.retained_bytes - old.map_or(0, |(_, result)| result.len());
+        if bytes.len() > self.max_result_bytes - remaining_bytes {
+            return Err(RuntimeMemoSetError::ByteLimit);
+        }
+        self.entries.insert(key.bytes(), (RuntimeMemoRecord::from_execution(key, fuel_spent, bytes), bytes.into()));
+        self.retained_bytes = remaining_bytes + bytes.len();
+        Ok(())
+    }
+
+    /// Borrow exactly one recorded result after checking the caller's fuel ceiling.
+    ///
+    /// # Errors
+    /// Refuses the wrong scope, invalid entrypoint, or incompatible record.
+    pub fn lookup(
+        &self, input: RuntimeMemoInput, entrypoint: &str, fuel_ceiling: u64,
+    ) -> Result<Option<&[u8]>, RuntimeMemoSetError> {
+        let key = self.key(input, entrypoint)?;
+        let Some((record, bytes)) = self.entries.get(&key.bytes()) else { return Ok(None); };
+        record.verify(key, fuel_ceiling, bytes)
+            .map_err(|err| RuntimeMemoSetError::Memo(RuntimeMemoSlotError::Memo(err)))?;
+        Ok(Some(bytes.as_ref()))
+    }
+
+    /// Remove the exact call, making both its slot and bytes available again.
+    ///
+    /// # Errors
+    /// Refuses the wrong scope or invalid entrypoint.
+    pub fn remove(&mut self, input: RuntimeMemoInput, entrypoint: &str) -> Result<bool, RuntimeMemoSetError> {
+        let key = self.key(input, entrypoint)?;
+        let Some((_, bytes)) = self.entries.remove(&key.bytes()) else { return Ok(false); };
+        self.retained_bytes -= bytes.len();
+        Ok(true)
+    }
+}
+
 fn result_hash(bytes: &[u8]) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(RESULT_DOMAIN);
@@ -271,5 +369,43 @@ mod tests {
         assert_eq!(slot.lookup(INPUT, "step", 1), Ok(Some(&b"next"[..])));
         slot.clear();
         assert_eq!(slot.lookup(INPUT, "step", 1), Ok(None));
+    }
+
+    #[test]
+    fn private_set_refuses_budget_exhaustion_without_eviction() {
+        let mut set = RuntimeMemoSet::new(INPUT.visibility_scope, 2, 6);
+        set.store_execution(INPUT, "view", 5, b"one").unwrap();
+        assert_eq!(set.store_execution(INPUT, "step", 5, b"four"), Err(RuntimeMemoSetError::ByteLimit));
+        set.store_execution(INPUT, "step", 5, b"two").unwrap();
+        assert_eq!(set.store_execution(INPUT, "status", 5, b""), Err(RuntimeMemoSetError::EntryLimit));
+        assert_eq!(set.store_execution(INPUT, "view", 5, b"four"), Err(RuntimeMemoSetError::ByteLimit));
+        assert_eq!(set.lookup(INPUT, "view", 5), Ok(Some(&b"one"[..])));
+        assert_eq!(set.lookup(INPUT, "step", 5), Ok(Some(&b"two"[..])));
+    }
+
+    #[test]
+    fn private_set_replacement_and_removal_free_exact_capacity() {
+        let mut set = RuntimeMemoSet::new(INPUT.visibility_scope, 2, 6);
+        set.store_execution(INPUT, "view", 5, b"one").unwrap();
+        set.store_execution(INPUT, "step", 5, b"two").unwrap();
+        set.store_execution(INPUT, "view", 5, b"x").unwrap();
+        set.store_execution(INPUT, "step", 5, b"12345").unwrap();
+        assert_eq!(set.remove(INPUT, "view"), Ok(true));
+        assert_eq!(set.remove(INPUT, "view"), Ok(false));
+        set.store_execution(INPUT, "status", 4, b"z").unwrap();
+        assert_eq!(set.lookup(INPUT, "view", 5), Ok(None));
+        assert_eq!(set.lookup(INPUT, "status", 4), Ok(Some(&b"z"[..])));
+    }
+
+    #[test]
+    fn private_set_checks_scope_and_fuel_without_changing_records() {
+        let mut set = RuntimeMemoSet::new(INPUT.visibility_scope, 4, 9);
+        set.store_execution(INPUT, "view", 10, b"abcdef").unwrap();
+        let outside = RuntimeMemoInput { visibility_scope: [8; 32], ..INPUT };
+        let scope_error = RuntimeMemoSetError::Memo(RuntimeMemoSlotError::WrongScope);
+        assert_eq!(set.remove(outside, "view"), Err(scope_error));
+        assert_eq!(set.lookup(outside, "view", 10), Err(scope_error));
+        assert_eq!(set.lookup(INPUT, "view", 9), Err(RuntimeMemoSetError::Memo(RuntimeMemoSlotError::Memo(RuntimeMemoError::FuelCeiling))));
+        assert_eq!(set.lookup(INPUT, "view", 10), Ok(Some(&b"abcdef"[..])));
     }
 }
