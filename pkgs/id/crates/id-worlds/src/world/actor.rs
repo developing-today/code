@@ -1102,21 +1102,8 @@ impl WorldActor {
                 }
                 let _ = reply.send(result);
             }
-            WorldCommand::ExportEntity {
-                handoff_id,
-                entity_ref,
-                source_region,
-                target_region,
-                prior_owner_epoch,
-                reply,
-            } => {
-                let result = self.export_entity(
-                    handoff_id,
-                    entity_ref,
-                    source_region,
-                    target_region,
-                    prior_owner_epoch,
-                );
+            WorldCommand::ExportEntity { dispatch, reply } => {
+                let result = self.export_entity(dispatch);
                 let _ = reply.send(result);
             }
             WorldCommand::HandoffWriteLease {
