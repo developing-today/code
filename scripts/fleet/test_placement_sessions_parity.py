@@ -117,6 +117,32 @@ class CompareSessionsTests(unittest.TestCase):
         self.assertEqual(report["comparison"]["d1_only_handles"], 1)
         self.assertEqual(report["comparison"]["turso_only_handles"], 1)
 
+    def test_snapshot_receipt_matches_count_and_privacy_oracles(self):
+        receipt = Path(__file__).resolve().parents[2] / "doc/evidence/2026-12-13_fleet-queue-placement-sessions-key-snapshot.json"
+        report = json.loads(receipt.read_text())
+        comparison = report["comparison"]
+
+        self.assertEqual(report["schema"], "fleet-placement-sessions-parity/v1")
+        self.assertTrue(report["read_only"])
+        self.assertEqual(
+            comparison["d1_count"],
+            comparison["common_handles"] + comparison["d1_only_handles"],
+        )
+        self.assertEqual(
+            comparison["turso_count"],
+            comparison["common_handles"] + comparison["turso_only_handles"],
+        )
+        for side in ("d1_only", "turso_only"):
+            buckets = comparison["one_sided_created_at"][side]
+            self.assertEqual(
+                sum(buckets["by_day"].values()) + buckets["invalid"],
+                comparison[f"{side}_handles"],
+            )
+        rendered = json.dumps(report)
+        self.assertNotIn('"handle":', rendered)
+        self.assertNotIn("fp-", rendered)
+        self.assertNotIn("token", rendered.lower())
+
     def test_duplicate_or_malformed_handles_fail_closed(self):
         with self.assertRaises(parity.ParityError):
             parity.compare_sessions(
