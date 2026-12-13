@@ -1892,7 +1892,7 @@ mod tests {
         );
         assert!(c.active_handoff(ENTITY).unwrap().export_dispatched);
 
-        let recovered = Coordinator::recover(
+        let mut recovered = Coordinator::recover(
             c.journal().to_vec(),
             7,
             [(
@@ -1909,6 +1909,7 @@ mod tests {
             recovered.cancel(HANDOFF, "operator", false),
             Err(CoordinatorError::ExportAlreadyCommitted)
         );
+        assert_eq!(recovered, c);
     }
 
     #[test]
