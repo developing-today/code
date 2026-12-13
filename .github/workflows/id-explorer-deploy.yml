@@ -142,7 +142,8 @@ jobs:
           node --experimental-transform-types --test test/*.test.mjs ../id/peer-explorer/view.test.ts
           nix-shell starter-tools.nix --run 'bash build-starter.sh'
           for file in party.mjs party-engine.mjs party.css journeys.mjs journeys.css \
-            vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css; do
+            vale-game.mjs vale-land.mjs vale-rules.mjs vale-peers.mjs vale-walk.mjs vale-art.mjs vale.css \
+            vale-look.mjs vale-look.css vale-bonds.mjs vale-plots.mjs vale-social.mjs vale-circuit.mjs; do
             cmp "realms/$file" "built/try/realms/$file"
           done
           node test/party-engine.mjs

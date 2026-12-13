@@ -7,7 +7,7 @@ import { land, place, spots } from "../realms/vale-land.mjs";
 
 const plaza = {x:15,y:22};
 const byGate = {
-  open: "fire mira pip orin market workshop garden inn tower shrine bridge wood1 wood2 wood3 stone1 stone2 herb1 herb2 fish1 fox slime chest1 waystone1",
+  open: "plot1 plot2 plot3 plot4 plot5 plot6 fire mira pip orin market workshop garden inn tower shrine bridge wood1 wood2 wood3 stone1 stone2 herb1 herb2 fish1 fox slime chest1 waystone1",
   bridge: "wood4 fish2 stone3 herb3 crystal1 crystal2 owl boar chest2 waystone2",
   tower: "crystal3 crystal4 herb4 fish3 wisp chest3 waystone3",
   shrine: "warden chest4 waystone4",
