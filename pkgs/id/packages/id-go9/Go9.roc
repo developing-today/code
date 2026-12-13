@@ -78,6 +78,21 @@ Go9 := {}.{
         }
     }
 
+    ## List legal stone placements for the current player, top row first.
+    ## Uses the same board rules as `apply` and never mutates its input.
+    ## Pass is not a placement. A board awaiting scoring has no placements.
+    legal_placements : State -> List(Position)
+    legal_placements = |state| match state.status {
+        Status.ScoringReady => []
+        Status.ToMove(turn) => List.fold_with_index(state.board, [], |positions, stone, cell_index|
+            if cell_index >= 81 or stone != 0 { positions }
+            else match placing(state, turn, cell_index) {
+                Ok(_) => List.append(positions, { x: cell_index % 9, y: cell_index / 9 })
+                Err(_) => positions
+            }
+        )
+    }
+
     replay : List(Action) -> Try(State, Rejection)
     replay = |actions| replay_from(start, actions, 0)
 }
@@ -447,4 +462,36 @@ expect match Go9.score(scoring_state(dead_fixture, dead_fixture.board), [{ x: 1,
 expect match Go9.score(scoring_state(dead_fixture, dead_fixture.board), [{ x: 0, y: 0 }, { x: 1, y: 0 }], 0) {
     Err(Go9.ScoreFailure.DuplicateDeadGroup) => Bool.True
     _ => Bool.False
+}
+
+has_offer = |available, col, row| List.any(available, |offer| offer.x == col and offer.y == row)
+
+expect {
+    options = Go9.legal_placements(Go9.start)
+    List.len(options) == 81 and
+        match (List.first(options), List.get(options, 9), List.get(options, 80)) {
+            (Ok(first), Ok(next_row), Ok(last)) =>
+                first.x == 0 and first.y == 0 and next_row.x == 0 and next_row.y == 1 and last.x == 8 and last.y == 8
+            _ => Bool.False
+        }
+}
+
+expect {
+    surrounded = Go9.legal_placements(fixture([], [1, 9]))
+    capture_options = Go9.legal_placements(fixture([1], [0, 8]))
+    !has_offer(surrounded, 0, 0) and !has_offer(surrounded, 1, 0) and
+        has_offer(capture_options, 0, 1)
+}
+
+expect match Go9.apply(ko_position, place(Go9.Player.Black, 1, 2)) {
+    Err(_) => Bool.False
+    Ok(taken_stone) => {
+        recapture_options = Go9.legal_placements(taken_stone.state)
+        !has_offer(recapture_options, 1, 1) and has_offer(recapture_options, 8, 8)
+    }
+}
+
+expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
+    Err(_) => Bool.False
+    Ok(legal_placements_finished_board) => List.is_empty(Go9.legal_placements(legal_placements_finished_board))
 }

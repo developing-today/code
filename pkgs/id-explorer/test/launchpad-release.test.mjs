@@ -128,12 +128,25 @@ test("oracle: Launchpad /version reports the complete source commit SHA", () => 
 
   assert.match(
     releaseStep,
-    /deploy -c wrangler\.launchpad\.jsonc --var "VERSION:\$\{GITHUB_SHA\}"/,
+    /--var "VERSION:\$\{GITHUB_SHA\}"/,
   );
   assert.doesNotMatch(releaseStep, /VERSION:\$\{GITHUB_SHA:0:12\}/);
   assert.match(
     publicWorker,
     /url\.pathname === "\/version"\) return Response\.json\(\{ version: env\.VERSION/,
+  );
+});
+
+test("oracle: automatic Launchpad versions expose the full source SHA to the drift census", () => {
+  const releaseStep = launchpadReleaseStep();
+
+  assert.match(
+    releaseStep,
+    /tag="git-\$\(printf '%s' "\$GITHUB_SHA" \| cut -c1-12\)"/,
+  );
+  assert.match(
+    releaseStep,
+    /deploy -c wrangler\.launchpad\.jsonc \\\n\s+--tag "\$tag" \\\n\s+--message "GitHub Actions release \$\{GITHUB_SHA\}"/,
   );
 });
 
