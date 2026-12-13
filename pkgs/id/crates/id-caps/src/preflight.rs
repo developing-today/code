@@ -1002,6 +1002,95 @@ mod tests {
     }
 
     #[test]
+    fn per_user_fs_http_notice_elevates_with_granted_hosts_only() {
+        use crate::cap_expr::{CapExpr, CapOfferSet, ParamVal};
+        use crate::world_caps::{CATALOG_ENTRIES, ProviderManifest, ProviderRegistry};
+
+        static ENTRIES: [ProviderManifest; 2] = [
+            ProviderManifest {
+                name: "fs.scoped",
+                ..CATALOG_ENTRIES[0]
+            },
+            ProviderManifest {
+                name: "http.fetch",
+                ..CATALOG_ENTRIES[0]
+            },
+        ];
+        let registry = ProviderRegistry::new(&ENTRIES);
+        let hosts = vec![
+            "api.weather.gov:443".to_owned(),
+            "maps.example.test".to_owned(),
+        ];
+        let offered = CapOfferSet::from_names(["fs.scoped", "http.fetch"])
+            .with_param("fs.scoped", "scope", ParamVal::Str("per-user".to_owned()))
+            .with_param("http.fetch", "allow", ParamVal::StrList(hosts.clone()));
+        let denied = BTreeSet::new();
+        let ctx = EvalContext {
+            registry: &registry,
+            host_ceiling: &offered,
+            client_offers: &offered,
+            user_denied: &denied,
+            release_digest: "compound-user-scope-test",
+        };
+        let mut doc = CapRequirementsDoc {
+            schema_version: 1,
+            required: CapExpr::AllOf(vec![
+                CapExpr::atom_with_params(
+                    "fs.scoped",
+                    BTreeMap::from([("scope".to_owned(), ParamVal::Str("per-user".to_owned()))]),
+                ),
+                CapExpr::atom_with_params(
+                    "http.fetch",
+                    BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
+                ),
+            ]),
+            optional: vec![],
+        };
+        let report = preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
+
+        // Oracle: only the actual narrowed per-user + HTTP grants receive the
+        // elevated code and the exact hosts retained in the effective grants.
+        assert!(report.passes());
+        assert_eq!(report.disclosures.len(), 1);
+        assert_eq!(
+            report.disclosures[0].code(),
+            "compound.exfiltration.user_fs_plus_http"
+        );
+        for host in &hosts {
+            assert!(report.disclosures[0].message().contains(host));
+        }
+
+        // The default per-world-user scope composes with HTTP without a
+        // cross-world personal-data elevation.
+        doc.required = CapExpr::AllOf(vec![
+            CapExpr::atom_with_params(
+                "fs.scoped",
+                BTreeMap::from([(
+                    "scope".to_owned(),
+                    ParamVal::Str("per-world-user".to_owned()),
+                )]),
+            ),
+            CapExpr::atom_with_params(
+                "http.fetch",
+                BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
+            ),
+        ]);
+        let standard =
+            preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
+        assert!(standard.passes());
+        assert_eq!(standard.disclosures.len(), 1);
+        assert_eq!(
+            standard.disclosures[0].code(),
+            "compound.exfiltration.scoped_fs_plus_http"
+        );
+        assert!(
+            !standard.disclosures[0]
+                .message()
+                .contains("api.weather.gov")
+        );
+    }
+
+    #[test]
     fn matching_sides_pass_with_no_disagreements() {
         let report = preflight(
             &declared(&["chat.say"], &["tls-server"]),
