@@ -27,7 +27,7 @@ export function taskForm(form,values) {
 // Escape inline Markdown (including raw HTML) before sharing task titles.
 export function taskMarkdown(tasks) {
   return tasks.map(({text,done})=>"- ["+(done?"x":" ")+"] "+
-    text.replace(/[\r\n]+/g," ").replace(/[\\`*_~<>!&|\[\]]/g,"\\$&")+"\n").join("");
+    text.replace(/[\r\n]+/g," ").replace(/[\\`*_~<>!&|()\[\]]/g,"\\$&")+"\n").join("");
 }
 
 const titleKey = text=>text.trim().normalize("NFC").toLowerCase().replace(/\s+/g," ");
@@ -43,7 +43,7 @@ export function taskPlan(source,tasks) {
     if (!line || /^#{1,6}(?:\s|$)/.test(line)) continue;
     const item = line.replace(/^(?:[-+*•]|\d+[.)])(?:\s+|$)/,"");
     const box = item.match(/^\[([ xX])\](?:\s+|$)/);
-    const text = box ? item.slice(box[0].length).replace(/\\([\\`*_~<>!&|\[\]])/g,"$1") : item;
+    const text = box ? item.slice(box[0].length).replace(/\\([\\`*_~<>!&|()\[\]])/g,"$1") : item;
     if (!text || text.length>1024 || /[\x00-\x1f\x7f]/.test(text))
       throw new SaveError("Check line "+(index+1)+". Use 1–1,024 characters without tabs or control characters.");
     const key = titleKey(text);

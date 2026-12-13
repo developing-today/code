@@ -110,8 +110,13 @@ async function exercise(browser, server) {
   }
   async function restore(page, selector, expected) {
     await page.click(selector);
-    await page.waitForFunction(state => document.querySelector("#records").textContent === state,
-      expected);
+    try {
+      await page.waitForFunction(state => document.querySelector("#records").textContent === state, expected);
+    } catch (error) {
+      console.error("Failed recovery", selector, await page.textContent("#auto-note"),
+        await page.textContent("#status"), await page.textContent("#records"), expected);
+      throw error;
+    }
   }
   async function freshAccount(page) {
     await status(page, /Back up this app/i);
