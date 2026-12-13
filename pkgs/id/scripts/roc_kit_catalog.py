@@ -4,7 +4,7 @@ import json
 import re
 import sys
 
-PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit")
+PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit", "live")
 
 
 def manifests(root, include_all):

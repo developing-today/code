@@ -100,7 +100,7 @@ elif sys.argv[1] == "build":
         rows = json.loads(self.cli("list", "--json"))
         groups = {row["package"] for row in rows}
         self.assertEqual(groups, {"id-" + n for n in
-                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync")})
+                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync", "live")})
         for name in groups:
             folder = ROOT / "packages" / name
             actual = [r["module"] for r in rows if r["package"] == name]
@@ -155,7 +155,7 @@ elif sys.argv[1] == "build":
         self.cli("bundle", "all")
         moved = (self.root / "all").rename(self.root / "moved")
         manifests = sorted(moved.glob("packages/*/tests/package.roc"))
-        self.assertEqual(len(manifests), 6)
+        self.assertEqual(len(manifests), 7)
         for manifest in manifests:
             with self.subTest(package=manifest.parent.parent.name):
                 self.roc(moved, str(manifest.relative_to(moved)))
