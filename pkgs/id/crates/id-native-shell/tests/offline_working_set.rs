@@ -101,3 +101,106 @@ fn shared_fixture_matches_live_and_offline_status_contract() {
     assert!(!output.contains("private metadata"));
     assert!(!output.contains("1000"));
 }
+
+#[test]
+fn native_readback_requires_exact_utf8_value_at_the_byte_limit() {
+    use id_native_shell::offline_working_set::Status;
+    use std::collections::BTreeMap;
+
+    let id = "é".repeat(128);
+    let request = Request {
+        ids: std::iter::once(id.clone())
+            .chain((1..64).map(|number| format!("absent-{number}")))
+            .collect(),
+        max_objects: 64,
+        max_bytes: 786_432,
+    };
+    let selection: Vec<_> = request
+        .ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| SelectedOutcome {
+            id: id.clone(),
+            status: if index == 0 {
+                SelectedStatus::Granted
+            } else {
+                SelectedStatus::Missing
+            },
+        })
+        .collect();
+
+    // The UTF-8 string and its JSON quotes occupy exactly the declared cap.
+    let exact_value = serde_json::Value::String("é".repeat((request.max_bytes - 2) / 2));
+    let live = BTreeMap::from([(id.clone(), exact_value)]);
+    let facts = observations_from_selected_response(&request, &selection, &live, &live).unwrap();
+    let ready = plan(&request, &facts, false).unwrap();
+    assert_eq!(ready.requested_objects, 64);
+    assert_eq!(ready.ready_objects, 1);
+    assert_eq!(ready.ready_bytes, request.max_bytes);
+    assert_eq!(ready.items[0].status, Status::Ready);
+    assert!(ready.items[1..].iter().all(|item| item.status == Status::Missing));
+
+    let stale_value = serde_json::Value::String("ö".repeat((request.max_bytes - 2) / 2));
+    let stale = BTreeMap::from([(id.clone(), stale_value)]);
+    let facts = observations_from_selected_response(&request, &selection, &live, &stale).unwrap();
+    let not_ready = plan(&request, &facts, false).unwrap();
+    assert_eq!(not_ready.items[0].status, Status::Missing);
+    assert_eq!(not_ready.ready_bytes, 0);
+
+    let oversized_value =
+        serde_json::Value::String("é".repeat((request.max_bytes - 2) / 2) + "a");
+    let oversized = BTreeMap::from([(id, oversized_value)]);
+    let facts =
+        observations_from_selected_response(&request, &selection, &oversized, &oversized).unwrap();
+    assert_eq!(facts[0].bytes, request.max_bytes + 1);
+    let not_ready = plan(&request, &facts, false).unwrap();
+    assert_eq!(not_ready.items[0].status, Status::OverBudget);
+    assert_eq!(not_ready.ready_objects, 0);
+    assert_eq!(not_ready.ready_bytes, 0);
+}
+
+#[test]
+fn native_selection_rejects_requests_beyond_portable_limits() {
+    use std::collections::BTreeMap;
+
+    for request in [
+        Request {
+            ids: (0..65).map(|i| format!("selected-{i}")).collect(),
+            max_objects: 64,
+            max_bytes: 786_432,
+        },
+        Request {
+            ids: vec!["é".repeat(128) + "a"],
+            max_objects: 64,
+            max_bytes: 786_432,
+        },
+        Request {
+            ids: vec!["selected".to_owned()],
+            max_objects: 65,
+            max_bytes: 786_432,
+        },
+        Request {
+            ids: vec!["selected".to_owned()],
+            max_objects: 64,
+            max_bytes: 786_433,
+        },
+    ] {
+        let selection: Vec<_> = request
+            .ids
+            .iter()
+            .map(|id| SelectedOutcome {
+                id: id.clone(),
+                status: SelectedStatus::Missing,
+            })
+            .collect();
+        assert!(
+            observations_from_selected_response(
+                &request,
+                &selection,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            )
+            .is_err()
+        );
+    }
+}
