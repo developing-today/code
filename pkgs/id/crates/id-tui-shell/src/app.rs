@@ -230,7 +230,9 @@ impl App {
         match key {
             Key::Up => self.room_offset = self.room_offset.saturating_sub(1),
             Key::Down => {
-                let last = present::selector_lines(&self.session).len().saturating_sub(1);
+                let last = present::selector_lines(&self.session)
+                    .len()
+                    .saturating_sub(1);
                 self.room_offset = self.room_offset.saturating_add(1).min(last);
             }
             Key::Enter | Key::Right => {

@@ -276,11 +276,18 @@ async fn run(
         messages_tx,
     )
     .await?;
+    // Fold every frame in order, but coalesce paints when there is a
+    // backlog. Flush before waiting for more input and during a flood.
+    let mut pending = 0;
     loop {
-        terminal.draw(|frame| app.draw(frame))?;
+        if pending >= 16 || messages.is_empty() {
+            terminal.draw(|frame| app.draw(frame))?;
+            pending = 0;
+        }
         let Some(message) = messages.recv().await else {
             return Ok(());
         };
+        pending += 1;
         let input = match message {
             Message::Connection(from, _) if from != generation => continue,
             Message::Connection(_, input) | Message::Key(input) => input,
@@ -372,7 +379,9 @@ async fn main() -> Result<()> {
         .spawn(move || {
             while let Ok(event) = event::read() {
                 if let Some(key) = term::key(&event)
-                    && keys_tx.blocking_send(Message::Key(Input::Key(key))).is_err()
+                    && keys_tx
+                        .blocking_send(Message::Key(Input::Key(key)))
+                        .is_err()
                 {
                     break;
                 }

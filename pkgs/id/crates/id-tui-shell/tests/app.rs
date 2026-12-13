@@ -298,3 +298,37 @@ fn live_history_stays_bounded_across_thousands_of_events() {
     assert_eq!(app.handle(Input::HostClosed), Some(Step::Reconnect));
     assert_eq!(app.join_frame().unwrap()["after"], json!(4096));
 }
+
+/// Oracle: the first visible record follows the selector, and the
+/// next host reply always resets it to the top of the new page.
+#[test]
+fn room_scrolling_reaches_records_below_the_fold_and_resets_on_reply() {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    let mut app = App::new(CAPABILITY);
+    let page = json!({
+        "type": "records", "sequence": 4, "records": {
+            "room/a": "A", "room/b": "B", "room/c": "C"
+        }, "next_after": null
+    });
+    host(&mut app, &page);
+    key(&mut app, Key::Tab);
+    let mut terminal = Terminal::new(TestBackend::new(36, 6)).unwrap();
+    let mut top = |app: &App| {
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer();
+        (1..=6)
+            .map(|x| buffer.cell((x, 1)).unwrap().symbol())
+            .collect::<String>()
+    };
+    assert_eq!(top(&app), "room/a");
+    for _ in 0..5 {
+        key(&mut app, Key::Down);
+    }
+    assert_eq!(top(&app), "room/c");
+    key(&mut app, Key::Up);
+    assert_eq!(top(&app), "room/b");
+    host(&mut app, &page);
+    assert_eq!(top(&app), "room/a");
+}

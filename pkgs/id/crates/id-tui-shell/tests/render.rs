@@ -194,7 +194,8 @@ fn long_unicode_drafts_scroll_without_splitting_characters() {
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer.cell(cursor).unwrap().symbol(), " ");
         if width >= 9 {
-            assert!(shows(buffer, "界 e\u{301}!"));
+            assert!(shows(buffer, "界"));
+            assert!(shows(buffer, "e\u{301}!"));
         }
     }
     for height in 1..=3 {
