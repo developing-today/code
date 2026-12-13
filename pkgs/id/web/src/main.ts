@@ -471,7 +471,12 @@ function initSettingsIdentity(): void {
     input.value = currentIdentity.name;
   }
 
-  // Show warning for long names (> 4 chars)
+  input.addEventListener("input", () => {
+    const status = document.getElementById("display-name-status");
+    if (status) status.textContent = "";
+  });
+
+  // Show warning for long names (> 8 chars)
   const warning = document.getElementById("display-name-warning");
   function updateWarning() {
     if (warning) {

@@ -26,7 +26,8 @@ export function fileListUrl(pager = window.location.search): string {
     const value = page.get(key);
     if (value) query.set(key, value);
   }
-  return query.size ? `/api/files?${query}` : "/api/files";
+  const search = query.toString();
+  return search ? `/api/files?${search}` : "/api/files";
 }
 
 /** Pager links from SSR have no href. Make them reachable with Tab and Enter. */
@@ -59,18 +60,21 @@ export function bindFileSearch(load: (url: string) => void): () => void {
   input?.addEventListener("search", schedule);
   deleted?.addEventListener("change", search);
   // The GET form's SSR hidden fields reflect only the initial page.
-  form?.addEventListener("formdata", (event) => {
+  function syncFormData(event: FormDataEvent): void {
+    const params = currentFileListParams();
     for (const key of ["search", "show_deleted"]) {
-      const value = currentFileListParams().get(key);
+      const value = params.get(key);
       if (value) event.formData.set(key, value);
       else event.formData.delete(key);
     }
-  });
+  }
+  form?.addEventListener("formdata", syncFormData);
   hydratePager();
   return () => {
     cancel();
     input?.removeEventListener("input", schedule);
     input?.removeEventListener("search", schedule);
     deleted?.removeEventListener("change", search);
+    form?.removeEventListener("formdata", syncFormData);
   };
 }

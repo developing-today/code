@@ -188,4 +188,3 @@ export async function updateDisplayName(
     return null;
   }
 }
-
