@@ -658,8 +658,49 @@ impl ProgramBundle {
             release_proof_signature: self.seal.release_proof_signature.clone(),
             module_signature: Some(self.seal.module_signature.clone()),
             publisher_trust: None,
+            capability_audit: None,
             policy: crate::world::InstallPolicy::Pinned,
         }
+    }
+
+    /// Build the world-local install record with capability evidence from a
+    /// scan of this exact bundle. The resulting audit is persisted with the
+    /// install event; it does not itself authorize admission or grants.
+    ///
+    /// # Errors
+    /// Refuses bundles without a requested-capability declaration, invalid
+    /// derived usage, or serialization failure.
+    pub fn provenance_with_capability_scan(
+        &self,
+        used: &id_caps::used_caps::UsedCaps,
+        analyzer: [u8; 32],
+    ) -> Result<crate::world::BundleProvenance, BundleError> {
+        use id_caps::cap_disclosure::{
+            BoundCapabilityScan, ReleaseAuditTarget, ReleaseCapabilityDisclosure,
+        };
+
+        let declaration = self.manifest.capability_release.as_ref().ok_or_else(|| {
+            BundleError::Manifest(
+                "capability scan requires a signed requested-capability declaration".to_owned(),
+            )
+        })?;
+        let target = ReleaseAuditTarget {
+            release: *blake3::hash(&self.manifest_bytes).as_bytes(),
+            program: *blake3::hash(&self.payload).as_bytes(),
+        };
+        let scan = BoundCapabilityScan {
+            target,
+            analyzer,
+            used,
+        };
+        let requested = declaration.requested.iter().cloned().collect();
+        let audit = ReleaseCapabilityDisclosure::from_bound_scan(target, requested, Some(scan))
+            .map_err(|error| BundleError::Manifest(format!("capability audit: {error:?}")))?;
+        let capability_audit = serde_json::to_value(audit)
+            .map_err(|error| BundleError::Manifest(error.to_string()))?;
+        let mut provenance = self.provenance();
+        provenance.capability_audit = Some(capability_audit);
+        Ok(provenance)
     }
 
     /// The F12.17 signature to present when installing the payload into a

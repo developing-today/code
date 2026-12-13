@@ -5235,6 +5235,125 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
+    #[tokio::test]
+    async fn bundle_install_persists_bound_capability_audit_in_the_install_event() {
+        use crate::program_bundle::{
+            CapabilityReleaseInputs, ProgramSpec, export_with_capability_release,
+        };
+        use crate::world::{JournalEntry, ModuleProvenance};
+        use iroh_blobs::store::mem::MemStore;
+
+        let wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+        let author = SigningKey::from_bytes(&[43; 32]);
+        let bundle = export_with_capability_release(
+            wasm,
+            ProgramSpec {
+                name: "counter",
+                version: 1,
+                licence: Some("MIT"),
+                description: None,
+                categories: &[],
+                http_fetch_sources: &[],
+                level: None,
+            },
+            CapabilityReleaseInputs {
+                requested: BTreeSet::from(["chat.say".to_owned()]),
+                optional: BTreeSet::new(),
+            },
+            &author,
+        )
+        .unwrap();
+        let used = id_caps::used_caps::UsedCaps::new(
+            BTreeSet::from(["chat.say".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let journal = CapturingJournal::default();
+        let world = WorldHandle::spawn_durable(
+            WorldCore::new("capability-audit", WorldLimits::default()).unwrap(),
+            Box::new(NoProgram),
+            Some(Box::new(journal.clone())),
+        );
+        let service = WorldService::new(world, Some("admin".to_owned()))
+            .with_blob_store(MemStore::new().into())
+            .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+        let undeclared = id_caps::used_caps::UsedCaps::new(
+            BTreeSet::from(["records.read".to_owned()]),
+            true,
+            BTreeSet::from(["Main.main".to_owned()]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        assert!(matches!(
+            service
+                .install_bundle_with_capability_scan(
+                    Some("admin"),
+                    &bundle.to_bytes(),
+                    5,
+                    &undeclared,
+                    [3; 32],
+                )
+                .await,
+            Err(crate::program_bundle::BundleInstallError::Bundle(error))
+                if error.check() == "manifest"
+        ));
+        assert!(
+            journal.entries().is_empty(),
+            "a rejected scan installs nothing"
+        );
+
+        service
+            .install_bundle_with_capability_scan(
+                Some("admin"),
+                &bundle.to_bytes(),
+                5,
+                &used,
+                [3; 32],
+            )
+            .await
+            .unwrap();
+
+        let provenance = journal
+            .entries()
+            .iter()
+            .find_map(|entry| match entry {
+                JournalEntry::Committed { event } => match &event.kind {
+                    WorldEventKind::ProgramInstalled {
+                        provenance: Some(ModuleProvenance::Bundle(provenance)),
+                        ..
+                    } => Some(provenance.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("the install event persists the bound capability audit");
+        let audit = provenance.capability_audit.as_ref().unwrap();
+        assert_eq!(
+            audit["release_blake3"],
+            blake3::hash(bundle.record().manifest.as_bytes())
+                .to_hex()
+                .to_string(),
+        );
+        assert_eq!(
+            audit["program_blake3"],
+            blake3::hash(bundle.payload()).to_hex().to_string(),
+        );
+        assert_eq!(
+            audit["disclosure"]["discovered_used"],
+            serde_json::json!({"state":"certified","caps":["chat.say"]}),
+        );
+        let restored: ModuleProvenance = serde_json::from_value(
+            serde_json::to_value(ModuleProvenance::Bundle(provenance.clone())).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(restored, ModuleProvenance::Bundle(provenance));
+    }
+
     /// #8546: a counter release line for the update tests. Version 2's
     /// payload is the same counter with a custom section appended, so it
     /// is a distinct module that takes version 1's state.
