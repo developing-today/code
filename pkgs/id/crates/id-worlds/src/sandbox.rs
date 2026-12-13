@@ -1019,8 +1019,6 @@ pub enum HibernationRefusalReason {
     GuestCallInProgress,
     /// Snapshot execution failed; the original instance is returned.
     SnapshotFailed(String),
-    /// Temporary red-test implementation; removed when hibernation is wired.
-    NotImplemented,
 }
 
 impl std::fmt::Display for HibernationRefusalReason {
@@ -1033,12 +1031,12 @@ impl std::fmt::Display for HibernationRefusalReason {
             }
             Self::GuestCallInProgress => f.write_str("guest call is still in progress"),
             Self::SnapshotFailed(reason) => write!(f, "guest snapshot failed: {reason}"),
-            Self::NotImplemented => f.write_str("pooled hibernation is not implemented"),
         }
     }
 }
 
 /// A hibernation refusal that retains the original live instance.
+#[must_use = "recover the still-live instance with into_world"]
 pub struct HibernationRefusal {
     world: WorldInstance,
     reason: HibernationRefusalReason,
@@ -1063,6 +1061,14 @@ impl HibernationRefusal {
         self.world
     }
 }
+
+impl std::fmt::Display for HibernationRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.reason)
+    }
+}
+
+impl std::error::Error for HibernationRefusal {}
 
 /// Guest and accounting state with no live Wasmtime `Store` or linear memory.
 /// It is an in-memory turn-boundary value, not a durable journal checkpoint.
@@ -1099,16 +1105,46 @@ impl HibernatedWorld {
     }
 
     /// Rebuild this guest in a fresh pooled slot and restore its state.
-    pub fn wake(self) -> std::result::Result<WorldInstance, HibernationWakeFailure> {
-        Err(HibernationWakeFailure {
-            hibernated: self,
-            reason: "pooled wake is not implemented".to_owned(),
-        })
+    ///
+    /// On a full pool or guest restore error, the failure returns the
+    /// hibernated value so the caller can retry without losing the snapshot.
+    pub fn wake(mut self) -> std::result::Result<WorldInstance, HibernationWakeFailure> {
+        let mut world = match self.runner.instantiate(self.seed) {
+            Ok(world) => world,
+            Err(error) => {
+                return Err(HibernationWakeFailure {
+                    hibernated: self,
+                    reason: error.to_string(),
+                });
+            }
+        };
+        world.metrics = self.metrics;
+        world.fuel_rate = self.fuel_rate.clone();
+        #[cfg(test)]
+        {
+            world.fuel_now = self.fuel_now;
+        }
+        world.burn_budget = std::sync::Arc::clone(&self.burn_budget);
+        world.charge_key.clone_from(&self.charge_key);
+        world.charge_config.clone_from(&self.charge_config);
+        world.account_registry.clone_from(&self.account_registry);
+        world.creator_account.clone_from(&self.creator_account);
+        world.caller_account.clone_from(&self.caller_account);
+
+        if let Err(error) = world.restore(&self.snapshot) {
+            let snapshot = std::mem::take(&mut self.snapshot);
+            return Err(HibernationWakeFailure {
+                hibernated: world.into_hibernated(snapshot),
+                reason: error.to_string(),
+            });
+        }
+        Ok(world)
     }
 }
 
 /// A failed wake retains the snapshot payload so the caller can retry or
 /// report the failure without losing the hibernated world.
+#[must_use = "retry or report the preserved hibernated world"]
 pub struct HibernationWakeFailure {
     hibernated: HibernatedWorld,
     reason: String,
@@ -1134,6 +1170,14 @@ impl HibernationWakeFailure {
         self.hibernated
     }
 }
+
+impl std::fmt::Display for HibernationWakeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "could not wake pooled guest: {}", self.reason)
+    }
+}
+
+impl std::error::Error for HibernationWakeFailure {}
 
 /// Fuel the store has spent since it was last set to `limit`. A call that
 /// exhausted its fuel leaves the store at zero, which reads as the full limit.
@@ -1573,11 +1617,67 @@ impl WorldInstance {
 
     /// Snapshot this instance and release its pooled Wasmtime store at a
     /// turn boundary. Refusal returns the still-owned live instance.
-    pub fn try_hibernate(self) -> std::result::Result<HibernatedWorld, HibernationRefusal> {
-        Err(HibernationRefusal {
-            world: self,
-            reason: HibernationRefusalReason::NotImplemented,
-        })
+    pub fn try_hibernate(mut self) -> std::result::Result<HibernatedWorld, HibernationRefusal> {
+        let refusal = |world, reason| HibernationRefusal { world, reason };
+        if self.runner.runtime_profile() != RuntimeProfile::PooledHubV1 {
+            return Err(refusal(self, HibernationRefusalReason::NotPooledHub));
+        }
+        if self.poisoned {
+            return Err(refusal(self, HibernationRefusalReason::Poisoned));
+        }
+        if lock_turn(&self.active_permit).is_some() {
+            return Err(refusal(self, HibernationRefusalReason::GuestCallInProgress));
+        }
+        if self.snapshot.is_none() || self.restore.is_none() {
+            return Err(refusal(self, HibernationRefusalReason::NoSnapshotRestore));
+        }
+        let snapshot = match WorldInstance::snapshot(&mut self) {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => return Err(refusal(self, HibernationRefusalReason::NoSnapshotRestore)),
+            Err(error) => {
+                return Err(refusal(
+                    self,
+                    HibernationRefusalReason::SnapshotFailed(error.to_string()),
+                ));
+            }
+        };
+        if lock_turn(&self.active_permit).is_some() {
+            return Err(refusal(self, HibernationRefusalReason::GuestCallInProgress));
+        }
+        Ok(self.into_hibernated(snapshot))
+    }
+
+    fn into_hibernated(self, snapshot: Vec<u8>) -> HibernatedWorld {
+        let WorldInstance {
+            runner,
+            seed,
+            metrics,
+            fuel_rate,
+            #[cfg(test)]
+            fuel_now,
+            burn_budget,
+            charge_key,
+            charge_config,
+            account_registry,
+            creator_account,
+            caller_account,
+            ..
+        } = self;
+        HibernatedWorld {
+            runner,
+            seed,
+            snapshot,
+            metrics,
+            fuel_rate,
+            #[cfg(test)]
+            fuel_now,
+            burn_budget,
+            charge_key,
+            charge_config,
+            account_registry,
+            creator_account,
+            caller_account,
+        }
     }
 
     /// The guest's serialized model, or `None` if it exports no
@@ -2264,6 +2364,25 @@ mod tests {
         };
 
         let mut live = runner.instantiate(7).unwrap();
+        let burn_budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
+        live.set_burn_budget(std::sync::Arc::clone(&burn_budget));
+        live.set_charge_key("world-hibernate".to_owned());
+        live.set_charge_config(crate::account_charge::WorldChargeConfig {
+            account: Some("owner-account".to_owned()),
+            ..Default::default()
+        });
+        let mut account_registry = crate::account_charge::WorldAccountRegistry::new();
+        account_registry.insert(
+            "world-hibernate",
+            crate::account_charge::WorldChargeConfig {
+                account: Some("registry-account".to_owned()),
+                ..Default::default()
+            },
+        );
+        live.set_account_registry(std::sync::Arc::new(account_registry));
+        live.set_creator_account(Some("creator-account".to_owned()));
+        live.caller_account = Some("caller-account".to_owned());
+        live.set_fuel_rate_budget(id_caps::account_quota::FuelRateBudget::new(20_000_000));
         live.update(1, &[7]).unwrap();
         let expected_view = live.view().unwrap();
         let hibernated = live.try_hibernate().unwrap();
@@ -2272,7 +2391,7 @@ mod tests {
         // guest is asleep, and wake cannot lose the snapshot if the slot is
         // temporarily occupied.
         let occupant = runner.instantiate(9).unwrap();
-        assert_eq!(occupant.view().unwrap(), 0_u32.to_le_bytes());
+        assert_eq!(occupant.view().unwrap(), vec![0; 4]);
         let failure = hibernated.wake().unwrap_err();
         let hibernated = failure.into_hibernated();
         drop(occupant);
@@ -2282,6 +2401,50 @@ mod tests {
         assert_eq!(resumed.metrics().get(GuestCall::Update).calls, 1);
         assert_eq!(resumed.metrics().get(GuestCall::Snapshot).calls, 1);
         assert_eq!(resumed.metrics().get(GuestCall::Restore).calls, 1);
+        assert!(std::sync::Arc::ptr_eq(resumed.burn_budget(), &burn_budget));
+        assert_eq!(resumed.charge_key, "world-hibernate");
+        assert_eq!(resumed.charge_config.account.as_deref(), Some("owner-account"));
+        assert_eq!(
+            resumed.account_registry.as_deref().unwrap().account_for("world-hibernate"),
+            Some("registry-account")
+        );
+        assert_eq!(resumed.creator_account.as_deref(), Some("creator-account"));
+        assert_eq!(resumed.caller_account.as_deref(), Some("caller-account"));
+        assert_eq!(
+            resumed.fuel_rate_budget().unwrap().total_charged(),
+            10_000_000
+        );
+    }
+
+    #[test]
+    fn hibernation_refusal_returns_the_live_legacy_or_unsnapshotable_world() {
+        let mut legacy = compile(ECHO, SandboxLimits::default())
+            .unwrap()
+            .instantiate(7)
+            .unwrap();
+        let refusal = legacy.try_hibernate().unwrap_err();
+        assert_eq!(refusal.reason(), &HibernationRefusalReason::NotPooledHub);
+        legacy = refusal.into_world();
+        assert_eq!(legacy.view().unwrap(), b"hello");
+
+        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
+        let wasm = wat::parse_str(ECHO).unwrap();
+        let module = Module::new(&engine, &wasm).unwrap();
+        let runner = Sandbox {
+            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
+            module,
+            engine,
+            limits: SandboxLimits::default(),
+            profile: RuntimeProfile::PooledHubV1,
+        };
+        let mut pooled = runner.instantiate(9).unwrap();
+        let refusal = pooled.try_hibernate().unwrap_err();
+        assert_eq!(refusal.reason(), &HibernationRefusalReason::NoSnapshotRestore);
+        pooled = refusal.into_world();
+        assert_eq!(pooled.view().unwrap(), b"hello");
+        assert!(runner.instantiate(11).is_err());
+        drop(pooled);
+        assert!(runner.instantiate(11).is_ok());
     }
 
     #[test]
