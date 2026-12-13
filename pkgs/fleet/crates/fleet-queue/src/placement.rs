@@ -1102,7 +1102,7 @@ fn complete_queued_session(
     let claim = status.get("claim").cloned().unwrap_or(Value::Null);
     match claim.get("state").and_then(Value::as_str) {
         Some("granted") => {}
-        Some("expired") => {
+        Some("expired") if rec.get("run_id").is_some_and(Value::is_null) => {
             rec["state"] = json!("expired");
             rec["note"] = json!("coordinator claim expired before dispatch");
             rec["updated_at"] = json!(now_iso());
@@ -3550,6 +3550,33 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn expired_claim_does_not_terminalize_session_with_a_run_id() {
+        let coord = SessionCoordinator {
+            status: Ok(json!({"found": true, "claim": {"state": "expired"}})),
+            confirms: RefCell::new(Vec::new()),
+            releases: RefCell::new(Vec::new()),
+        };
+        let mut store = json!({"blacksmith_dispatches": []});
+        let mut rec = queued_session_record();
+        rec["run_id"] = json!(4242);
+
+        complete_queued_session(
+            &mut store,
+            "fp_expired",
+            &mut rec,
+            &registry(),
+            &FakeGh::default(),
+            &coord,
+        );
+
+        assert_eq!(rec["state"], json!("queued"));
+        assert_eq!(rec["run_id"], json!(4242));
+        assert!(rec.get("note").is_none());
+        assert!(coord.confirms.borrow().is_empty());
+        assert!(coord.releases.borrow().is_empty());
     }
 
     #[test]
