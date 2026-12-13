@@ -102,6 +102,11 @@ async function exercise(browser, width) {
     for (const w of [width, width > 740 ? 540 : 1000, width]) {
       await page.setViewportSize({width:w, height:860});
       assert.equal(await page.isVisible("#step-listing"),true);
+      assert.ok(await page.locator(".tools nav button").evaluateAll(buttons=>buttons.every(button=>{
+        const range=document.createRange();
+        range.selectNodeContents(button);
+        return range.getClientRects().length===1 && button.scrollWidth<=button.clientWidth;
+      })),"Browse labels should stay whole at "+w);
       const arrows=await page.locator("#step-listing button").evaluateAll(buttons=>
         buttons.map(b=>getComputedStyle(b,"::before").content.replace(/["']/g,"")).join(""));
       assert.equal(arrows,w>740 ? "↑↓" : "←→");
