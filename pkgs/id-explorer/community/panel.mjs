@@ -861,7 +861,8 @@ function mount(room,embed) {
       !pending && !input.value && !title.value && !extra.dirty && list.scrollTop === 0);
   }
   updates = watchReads({
-    interval:chat ? 24000 : 30000, immediate:opening, signal, enabled:canRead,
+    interval:chat ? 24000 : 30000, minSpacing:chat ? 180 : 1000,
+    immediate:opening, signal, enabled:canRead,
     read:reader=>load(null,false,reader),
     onError:error=>{ if (canRead()) status.textContent = readError = error.message; },
   });

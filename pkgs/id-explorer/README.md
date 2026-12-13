@@ -72,14 +72,26 @@ Notes Wall tutorial explicitly because it lives outside the app directory.
 
 ## Public graph
 
-[Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=irc),
-[Forum](https://id-launchpad.developing-today.workers.dev/try/player/?app=phpbb)
+[Chat](https://id-launchpad.developing-today.workers.dev/try/player/?app=chat),
+[Forums](https://id-launchpad.developing-today.workers.dev/try/player/?app=forums)
 and [Connections](https://id-launchpad.developing-today.workers.dev/try/graph/)
 share a public graph. Read as a guest. Sign in at the store to post under
-your Launchpad ID. Use the **Public discussion** composer to publish. The
+your Launchpad ID. Send a message or publish a topic from the public composer. The
 app's local input and records stay local. Switch rooms with `?room=your-room`.
 For example, add `&room=books` to the chat link. Room names use 1–48 lower-case
 ASCII letters, numbers, underscores or hyphens and start with a letter or digit.
+
+In Chat, **Enter** sends and **Shift+Enter** inserts a line break. Messages
+appear oldest first, with new arrivals at the bottom. Scroll up to read
+history, then tap the new-message count to catch up. Under **More** you can
+open a post link, quote a message in Forums or inspect its graph references.
+
+**Live** means the public room is connected by WebSocket. The room actor
+sends a notification after a graph commit. Clients read the messages from
+the graph by sequence number, including any missed while disconnected.
+**Checking for messages** means Chat is using short HTTP polls. Closing
+the panel, hiding the page or losing connectivity pauses the live connection.
+Private groups, peer destinations and Forums keep their own readers.
 
 Choose **Topics** for original forum posts and **All posts** for recent activity.
 **View replies** opens a post with its direct children. Follow a reply to open
@@ -107,8 +119,11 @@ full address you post. Remove private parameters before sharing.
 - **Read as forum** and **Read as chat** switch views of the same target.
 - **Quote in forum** starts a topic citing a public post. **Quoted in Forum**
   takes you back from the comment to the topics that cite it.
-- **Add category or image** accepts a category and an uploaded PNG or JPEG
-  or an existing public image ID. **Filter posts** narrows the timeline.
+- **Add category or image** accepts PNG, JPEG and WebP files up to 8 MiB or
+  a public image ID. You can also paste a picture. Check its preview, then
+  send with or without a caption. Only the re-encoded picture is uploaded.
+  Drafts require you to reattach files after a reload. Tap a picture to open
+  it or **Retry picture** if it fails to load. **Filter posts** narrows the timeline.
 - **Groups** has its own composer and membership list. The host and all
   current members, including new members, can read prior messages. Group
   text and replies stay out of the public graph.
@@ -117,6 +132,10 @@ Native ID offers signed discussions at `/talk/threads?group=HEX`. Treat
 signed native messages as public to peers that sync the event log.
 See the [app integration guide](../../doc/2026-12-13T00-15-00Z_feature_linked_discussions/2026-12-13T00-15-00Z_feature_linked_discussions.md)
 for the shared target format, membership rules and verification steps.
+
+Run `node test/live-chat-browser.mjs` after staging the player. It exercises
+separate HTTPS browser sessions against an isolated Worker, D1 and R2.
+`test/chat-stream.test.mjs` checks socket admission and room isolation.
 
 ### Read API
 

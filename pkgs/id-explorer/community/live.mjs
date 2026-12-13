@@ -8,14 +8,14 @@ export function followChat({room, enabled, invalidate, badge, signal, socket = u
     badge.dataset.state = state;
     badge.textContent = text;
   }
-  function disconnect() {
+  function disconnect(keepFallback=false) {
     const old = channel;
     channel = null;
     live = false;
     clearTimeout(timer);
     clearTimeout(deadline);
-    clearInterval(fallback);
-    timer = fallback = deadline = undefined;
+    timer = deadline = undefined;
+    if (!keepFallback) { clearInterval(fallback); fallback=undefined; }
     old?.close();
   }
   function standby() {
@@ -26,7 +26,7 @@ export function followChat({room, enabled, invalidate, badge, signal, socket = u
     fallback ??= setInterval(()=>{ if (visible()) invalidate(); else sync(); }, 2400);
   }
   function retry() {
-    disconnect();
+    disconnect(visible());
     if (!visible()) return;
     standby();
     const delay = Math.min(30000, 1000 * 2 ** Math.min(failures++,5));
@@ -72,7 +72,7 @@ export function followChat({room, enabled, invalidate, badge, signal, socket = u
   window.addEventListener("online",wake,{signal});
   window.addEventListener("offline",sync,{signal});
   document.addEventListener("visibilitychange",()=>document.hidden ? sync() : wake(),{signal});
-  signal.addEventListener("abort",disconnect,{once:true});
+  signal.addEventListener("abort",()=>disconnect(),{once:true});
   sync();
   return {sync};
 }

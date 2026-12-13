@@ -175,6 +175,45 @@ async function exercise() {
   assert.deepEqual(fallback.writes,[]);
   assert.deepEqual(errors,[]);
   console.log("Verified HTTP fallback while composing");
+
+  // A room can advance by more than one D1 page during a disconnect.
+  // The foreground catches up without disrupting a reader in the middle.
+  const {cookie} = await signIn(mf);
+  async function emit(n) {
+    const response=await mf.dispatchFetch(origin+"/try/graph/api",{
+      method:"POST",headers:{origin,cookie,"content-type":"application/json"},
+      body:JSON.stringify({room:"scroll",text:"Update "+n,nonce:crypto.randomUUID()}),
+    });
+    assert.ok(response.ok,String(response.status));
+  }
+  await emit(0);
+  const archive=await client("chat&room=scroll");
+  await archive.rows.nth(0).waitFor();
+  const ctx=archive.page.context();
+  await ctx.setOffline(true);
+  await archive.panel.locator(".chat-connection[data-state=paused]").waitFor();
+  for (let n=1;n<=26;n++) await emit(n);
+  await ctx.setOffline(false);
+  await archive.ready();
+  await archive.rows.nth(26).waitFor();
+  assert.deepEqual(await archive.rows.locator("p").allTextContents(),
+    Array.from({length:27},(_,n)=>"Update "+n));
+  const log=archive.panel.getByRole("log");
+  await log.evaluate(el=>{el.scrollTop=75;el.dispatchEvent(new Event("scroll"));});
+  await emit(27);
+  const jump=archive.panel.locator(".chat-jump");
+  await jump.waitFor();
+  assert.equal(await log.evaluate(el=>el.scrollTop),75);
+  await jump.tap();
+  assert.ok(await log.evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight<3));
+  await archive.page.reload();
+  await archive.ready();
+  await archive.panel.getByText("Earlier messages",{exact:true}).tap();
+  await archive.rows.nth(27).waitFor();
+  assert.deepEqual(await archive.rows.locator("p").allTextContents(),
+    Array.from({length:28},(_,n)=>"Update "+n));
+  console.log("Verified gap-free 26-message catch-up, scroll anchoring, jump to latest and history paging");
+  assert.deepEqual(errors,[]);
 }
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
