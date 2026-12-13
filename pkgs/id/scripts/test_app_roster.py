@@ -247,7 +247,7 @@ class AppRosterTests(unittest.TestCase):
 
     def test_require_complete_is_bound_to_a_revision(self):
         with patch("app_roster.tracked_manifest_paths") as tracked, redirect_stderr(io.StringIO()):
-            for flags in (["--coverage", "--require-complete"], ["--matrix", "--app", "abc"],
+            for flags in (["--coverage", "--require-complete"], ["--check", "--app", "abc"],
                           ["--coverage", "--require-complete", "--at-revision", "a"*40],
                           ["--matrix", "--at-revision", "f" * 40],
                           ["--coverage", "--at-revision", "abc"], ["--coverage", "--app", "??"]):
