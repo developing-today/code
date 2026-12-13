@@ -1,0 +1,315 @@
+// A versioned, private working copy. Manual saves and the user's other
+// accounts never feed this store. Only the host can access the backup API.
+import { maxBytes } from "./saves.mjs";
+
+const utf8 = new TextEncoder();
+const $ = id => document.getElementById("auto-"+id);
+const conflict = "Another tab changed this autosave. Reload before saving again.";
+const switched = "Launchpad ID changed. Reload to use the new account.";
+
+export function progressPayload(value, limit) {
+  const { state, player, seats, seed, order, opponent } = value;
+  const seat = n => Number.isInteger(n) && n > 0 && n <= limit;
+  if (typeof state !== "string" || !state || state === "{}" || state.length > maxBytes ||
+      !seat(player) || !Array.isArray(seats) || seats.length > limit ||
+      new Set(seats).size !== seats.length || !seats.every(seat) ||
+      (seed !== undefined && (typeof seed !== "string" || !/^\d{1,16}$/.test(seed))) ||
+      (order !== undefined && (!Array.isArray(order) || order.length !== 4 ||
+        new Set(order).size !== 4 || !order.every(n=>Number.isInteger(n) && n>=0 && n<4))) ||
+      (opponent !== undefined && !["shared","easy","tactical"].includes(opponent)))
+    throw Error("Unsupported position");
+  const payload = JSON.stringify({state,player,seats,opponent,seed,order});
+  if (utf8.encode(payload).length > maxBytes) throw Error("Too large");
+  return payload;
+}
+
+// Compare and put in a single IndexedDB transaction. Nothing large passes
+// through synchronous Web Storage, even when many apps share the origin.
+async function openSlot(key) {
+  const db = await new Promise((resolve,reject)=>{
+    const request = indexedDB.open("id-player-progress",1);
+    request.onupgradeneeded = ()=>request.result.createObjectStore("working");
+    request.onsuccess = ()=>resolve(request.result);
+    request.onerror = request.onblocked = ()=>reject(Error("Storage unavailable"));
+  });
+  db.onversionchange = ()=>db.close();
+  return (revision, next) => new Promise((resolve,reject)=>{
+    const tx = db.transaction("working",next ? "readwrite" : "readonly");
+    const store = tx.objectStore("working");
+    const read = store.get(key);
+    let mismatch = false;
+    read.onsuccess = ()=>{
+      if (revision !== undefined && revision !== (read.result?.revision ?? 0)) {
+        mismatch = true;
+        tx.abort();
+      } else if (next) store.put(next,key);
+    };
+    tx.onabort = ()=>reject(Error(mismatch ? conflict : "Storage unavailable"));
+    tx.oncomplete = ()=>resolve(read.result);
+  });
+}
+
+async function account() {
+  const res = await fetch("/try/player/profile",{cache:"no-store",mode:"same-origin",signal:AbortSignal.timeout(6000)});
+  if (!res.ok) throw Error();
+  const {id} = await res.json();
+  if (id !== null && !/^u-[a-f0-9]{64}$/.test(id)) throw Error();
+  return id;
+}
+
+const when = time => new Date(time).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"});
+export function installProgress(meta,{hosted,limit,capture,replace}) {
+  const root = document.getElementById("autosave");
+  if (!root || meta.service || meta.permissions?.includes("schedule.at") ||
+      ["launchpad","lending"].includes(meta.id)) return;
+  root.hidden = false;
+  const cloud = $("cloud");
+  let owner, slot, row, previousSession = true, active = false;
+  let localTimer, cloudTimer, lastUpload = 0, retry = 0;
+  let ready = false, pending = false, pendingDisk = 0, busy = false, reading = false;
+  let stopped = "", warning = "", remote, dirty = false, changes = 0;
+  let saved = Promise.resolve();
+
+  function draw() {
+    const clash = remote && row?.copy && remote.head !== row.base;
+    const locked = !ready || !!stopped || busy || reading;
+    const note = stopped || warning || (!ready ? "Opening…" :
+      clash ? "Changed on another device" :
+      pendingDisk || pending ? "Saving on device…" :
+      !row.copy && remote?.head ? "Backup available" :
+      !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
+      row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
+      row.enabled && row.unsent ? "Saved on device · Backup pending" :
+      previousSession ? "Continue from "+when(row.copy.time) : "Saved on device");
+    if ($("note").textContent !== note) $("note").textContent = note;
+    $("resume").disabled = locked || !row?.copy;
+    $("previous").hidden = !row?.previous;
+    $("previous").disabled = locked;
+    $("forget").disabled = locked || !row?.copy;
+    $("private").hidden = !owner || !ready;
+    cloud.disabled = locked;
+    cloud.checked = !!row?.enabled;
+    $("keep").hidden = !(clash && row.enabled);
+    $("keep").disabled = $("refresh").disabled = $("clear").disabled = locked;
+    $("clear").hidden = !remote?.head;
+    for (const button of $("history").children) button.disabled = locked;
+  }
+  function stop(reason) {
+    stopped = reason;
+    clearTimeout(localTimer);
+    clearTimeout(cloudTimer);
+    draw();
+  }
+  function persist(fields) {
+    if (stopped) return;
+    const {revision} = row;
+    row = {...row,...fields,revision:revision+1};
+    pendingDisk++;
+    // Requests in one database are sequenced in creation order. Enqueue
+    // immediately so a pagehide flush can finish after the document exits.
+    saved = slot(revision,row).catch(error=>{
+      if (!stopped) stop(error.message === conflict ? conflict : "Device storage unavailable. Save manually.");
+    }).finally(()=>{pendingDisk--;draw();});
+    draw();
+  }
+  function newCopy(payload,time=Date.now()) {
+    const previous = previousSession && row.copy && row.copy.payload !== payload ? row.copy : row.previous;
+    previousSession = false;
+    return {copy:{payload,time}, previous};
+  }
+  function flush() {
+    clearTimeout(localTimer);
+    localTimer = null;
+    if (!ready || stopped || !pending) return;
+    pending = false;
+    try {
+      const payload = progressPayload(capture(),limit);
+      if (payload !== row.copy?.payload) {
+        persist({...newCopy(payload),unsent:true});
+        schedule();
+      }
+    } catch {
+      warning = "This position can’t be autosaved. Try a smaller save.";
+    }
+    draw();
+  }
+  // Timer paints alone never start a new session or replace a prior game.
+  // Once playing, sample ongoing simulation at most once every two seconds.
+  function changed(tick = false) {
+    if (stopped || (tick && !active)) return;
+    active = true;
+    changes++;
+    dirty = true;
+    pending = true;
+    if (!localTimer) localTimer = setTimeout(flush,tick ? 2000 : 400);
+  }
+  function schedule(delay = Math.max(600,10000-(Date.now()-lastUpload))) {
+    if (stopped || !row?.enabled || !row.unsent || !row.copy || busy || reading ||
+        (remote && row.base !== remote.head) || cloudTimer) return;
+    cloudTimer = setTimeout(()=>sync("write"),delay);
+  }
+  function history(data) {
+    remote = data;
+    $("history").replaceChildren(...remote.history.map(({id,savedAt,bytes},i)=>{
+      const button = document.createElement("button");
+      button.textContent = (i===0 ? "Latest" : "Version "+(i+1))+" · "+when(savedAt)+" · "+Math.ceil(bytes/1024)+" KB";
+      button.onclick = ()=>restore({id,time:savedAt});
+      return button;
+    }));
+  }
+  async function request(fields) {
+    const res = await fetch("/try/player/progress",{
+      method:"POST",mode:"same-origin",cache:"no-store",headers:{"content-type":"application/json"},
+      signal:AbortSignal.timeout(12000),
+      body:JSON.stringify({owner,app:meta.id,version:meta.version,...fields}),
+    });
+    if (res.status===401 || res.status===403) stop(switched);
+    if (!res.ok && res.status!==409) throw Error();
+    const data = await res.json();
+    if (fields.op==="read") {
+      if (!res.ok || data.id !== fields.id || typeof data.payload !== "string") throw Error();
+      return data.payload;
+    }
+    if (!Array.isArray(data.history) || data.history.length>3 || data.head!==(data.history[0]?.id ?? null))
+      throw Error();
+    history(data);
+    return res.ok;
+  }
+  async function sync(op,keep=false) {
+    clearTimeout(cloudTimer);
+    cloudTimer = null;
+    if (!owner || stopped || busy || reading || !ready) return;
+    if (op==="write" && (!row.enabled || !row.copy || !keep && !row.unsent)) return;
+    busy = true;
+    draw();
+    try {
+      await saved;
+      const {copy,base,revision} = row;
+      if (stopped) return;
+      await slot(revision);
+      if (op==="list") await request({op});
+      if (op==="clear" && await request({op,base:remote.head}))
+        persist({base:null,enabled:false,unsent:!!row.copy});
+      if (op==="write") {
+        lastUpload = Date.now();
+        if (await request({op,base:keep ? remote.head : base,payload:copy.payload}))
+          persist({base:remote.head,unsent:copy !== row.copy});
+      }
+      warning = "";
+      retry = 0;
+    } catch (error) {
+      if (error.message === conflict) stop(conflict);
+      else {
+        warning = "Backup unavailable. Check backups to retry.";
+        retry = Math.min(120000,retry ? retry*2 : 5000);
+      }
+    } finally {
+      busy = false;
+      draw();
+      schedule(retry || undefined);
+    }
+  }
+  async function restore(source) {
+    if (!source || busy || reading || stopped || !ready) return;
+    if ((dirty || source.id) && !confirm("Open this version in place of the current session?")) return;
+    flush();
+    reading = true;
+    draw();
+    const start = changes;
+    try {
+      await saved;
+      const payload = source.id ? await request({op:"read",id:source.id}) : source.payload;
+      const value = JSON.parse(payload);
+      progressPayload(value,limit);
+      await slot(row.revision);
+      // If the user edited during a slow fetch or while compiling the
+      // candidate, never throw away that input.
+      await replace(value,()=>!stopped && start===changes);
+      active = true;
+      dirty = false;
+      warning = "";
+      if (source !== row.copy) {
+        previousSession = true;
+        const current = newCopy(payload,source.time);
+        persist({...current,base:source.id ? remote.head : row.base,
+          unsent:!source.id || source.id!==remote.head, enabled:row.enabled});
+      }
+      previousSession = false;
+    } catch (error) {
+      if (error.message === conflict) stop(conflict);
+      else warning = "Could not open this version. Your session is unchanged.";
+    } finally {
+      reading = false;
+      draw();
+      schedule();
+    }
+  }
+  $("resume").onclick = ()=>restore(row.copy);
+  $("previous").onclick = ()=>restore(row.previous);
+  $("forget").onclick = ()=>{
+    if (!confirm("Clear both device autosaves? The open session and Cloudflare backups will stay.")) return;
+    active = pending = dirty = false;
+    warning = "";
+    persist({copy:null,previous:null,unsent:false,base:null});
+  };
+  $("clear").onclick = ()=>{
+    if (confirm("Delete all Cloudflare versions of this app for this ID and turn backup off?")) sync("clear");
+  };
+  $("keep").onclick = ()=>{
+    if (!confirm("Make this device’s autosave the newest backup? The oldest version may expire.")) return;
+    flush();
+    sync("write",true);
+  };
+  $("refresh").onclick = ()=>sync("list");
+  cloud.onchange = ()=>{
+    persist({enabled:cloud.checked});
+    if (row.enabled) sync("list");
+    else {
+      clearTimeout(cloudTimer);
+      cloudTimer = null;
+      warning = "";
+      draw();
+    }
+  };
+  window.addEventListener("online",()=>{if (row?.enabled) sync("list");});
+  window.addEventListener("pagehide",flush);
+  document.addEventListener("visibilitychange",()=>{
+    if (document.hidden) flush();
+    else if (hosted && ready && !stopped) account().then(id=>{
+      if (owner !== id) stop(switched);
+    }).catch(()=>{});
+  });
+  async function begin() {
+    // A profile outage must not expose the guest slot or attach a guest's
+    // changes to the next person who signs in.
+    let namespace = "device";
+    if (hosted) {
+      try {
+        owner = await account();
+        namespace = owner || "guest";
+      } catch { namespace = "unverified"; }
+    }
+    slot = await openSlot([namespace,meta.id,meta.version]);
+    row = await slot() ?? {revision:0,base:null,enabled:false,unsent:false};
+    ready = true;
+    $("description").textContent =
+      (owner ? "For this Launchpad ID. " : "Anyone using this browser profile can open device saves. ")+
+      "Continue opens your last autosave. Only committed changes are saved. "+
+      (namespace==="unverified" ? "Account unavailable. These offline saves stay separate." : "");
+    draw();
+    if (pending) flush();
+    if (owner && row.enabled) sync("list");
+  }
+  begin().catch(()=>stop("Device storage unavailable. Save manually."));
+  return {changed,flush,
+    manual() {
+      // Older slots may have been created by a different browser user.
+      // Never automatically upload a manual import or a derivative.
+      active = pending = false;
+      changes++;
+      if (row?.enabled) persist({enabled:false});
+      if (owner) warning = "Manual copy opened. Enable backup to include future edits.";
+      draw();
+    },
+  };
+}
