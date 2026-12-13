@@ -8,10 +8,18 @@ export const WORLD_BLOBS_BINDING_FOR_JURISDICTION = {
   fedramp: "WORLD_BLOBS_FEDRAMP",
 } as const satisfies Record<Jurisdiction, string>;
 
+export interface WorldBlobBucket extends R2BucketLike {
+  list(options: { prefix: string; cursor?: string }): Promise<{
+    objects: { key: string }[];
+    truncated: boolean;
+    cursor?: string;
+  }>;
+}
+
 export interface WorldBlobsEnv {
-  WORLD_BLOBS_US?: R2BucketLike;
-  WORLD_BLOBS_EU?: R2BucketLike;
-  WORLD_BLOBS_FEDRAMP?: R2BucketLike;
+  WORLD_BLOBS_US?: WorldBlobBucket;
+  WORLD_BLOBS_EU?: WorldBlobBucket;
+  WORLD_BLOBS_FEDRAMP?: WorldBlobBucket;
 }
 
 /** The immutable stored world identity; never pass a requester's jurisdiction. */
@@ -136,15 +144,15 @@ function timingSafeEqual(left: string, right: string): boolean {
 }
 
 /** Select the R2 bucket for the jurisdiction recorded on the world. */
-export function worldBlobsBindingFor(env: WorldBlobsEnv, world: WorldBlobOwner): R2BucketLike {
+export function worldBlobsBindingFor(env: WorldBlobsEnv, world: WorldBlobOwner): WorldBlobBucket {
   const jurisdiction = parseJurisdiction(world.jurisdiction);
   const binding = WORLD_BLOBS_BINDING_FOR_JURISDICTION[jurisdiction];
   const bucket = env[binding];
-  if (!bucket) {
+  if (!bucket || typeof bucket.list !== "function") {
     throw new FailClosed(
       503,
       "world_blobs_unavailable",
-      `no world blob bucket binding ${binding} is configured for jurisdiction ${jurisdiction}; failing closed`,
+      `world blob bucket binding ${binding} is not configured for jurisdiction ${jurisdiction}; failing closed`,
     );
   }
   return bucket;

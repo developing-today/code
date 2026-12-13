@@ -323,6 +323,7 @@ function fakeBucket() {
     get: async () => null,
     put: async () => {},
     delete: async () => {},
+    list: async () => ({ objects: [], truncated: false }),
   };
 }
 
