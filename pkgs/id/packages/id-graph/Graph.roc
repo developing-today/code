@@ -52,6 +52,32 @@ Graph := {}.{
         }
     }
 
+    GraphPage := { prior : U64, through : U64, frames : List(GraphFrame) }.{}
+    PageResult(row) := [PageDeltas({ next : U64, deltas : List(GraphDelta(row)) }), PageResetRequired].{}
+
+    ## Apply only to a page the host supplied for this query. The watermarks
+    ## describe a covered interval, not the number of visible rows. A filtered
+    ## empty interval can still advance; a reset requires a new projection.
+    decode_page : GraphQuery(row), U64, GraphPage -> Try(PageResult(row),
+        [CursorMismatch, InvertedPage, StalledPage, TooManyFrames, InvalidRow])
+    decode_page = |descriptor, saved, page| {
+        if page.prior != saved {
+            Err(CursorMismatch)
+        } else if page.through < page.prior {
+            Err(InvertedPage)
+        } else if List.len(page.frames) > 256 {
+            Err(TooManyFrames)
+        } else if page.through == page.prior and List.len(page.frames) != 0 {
+            Err(StalledPage)
+        } else {
+            match decode_batch(descriptor, page.frames) {
+                Ok(BatchDeltas(deltas)) => Ok(PageDeltas({ next: page.through, deltas: deltas }))
+                Ok(BatchResetRequired) => Ok(PageResetRequired)
+                Err(InvalidRow) => Err(InvalidRow)
+            }
+        }
+    }
+
     ## Pure proposals for id graph. The host checks IDs, object existence,
     ## field bounds and the caller's authority before applying any proposal.
     Operation := [
