@@ -138,3 +138,36 @@ expect match Animation.sample(3, 10, Animation.Mode.Loop, 31) {
     Ok(sample) => sample.frame == 0 and !sample.finished
     _ => Bool.False
 }
+
+grid_offsets : Grid.Board, List(Grid.Cell) -> List(U64)
+grid_offsets = |board, cells| List.map(cells, |cell| cell.y * board.columns + cell.x)
+
+expect {
+    corner = { x: 0, y: 0 }
+    rectangle = { columns: 3, rows: 2 }
+    match (
+        Grid.neighbors(rectangle, corner, Grid.Edges.Stop),
+        Grid.neighbors(rectangle, corner, Grid.Edges.Wrap),
+    ) {
+        (Ok(bounded), Ok(wrapped)) =>
+            grid_offsets(rectangle, bounded) == [1, 3] and grid_offsets(rectangle, wrapped) == [3, 1, 2]
+        _ => Bool.False
+    }
+}
+
+expect {
+    corner = { x: 0, y: 0 }
+    narrow = { columns: 1, rows: 2 }
+    match (
+        Grid.neighbors(narrow, corner, Grid.Edges.Wrap),
+        Grid.neighbors({ columns: 1, rows: 1 }, corner, Grid.Edges.Wrap),
+    ) {
+        (Ok(cells), Ok(alone)) => grid_offsets(narrow, cells) == [1] and List.is_empty(alone)
+        _ => Bool.False
+    }
+}
+
+expect match Grid.neighbors({ columns: 0, rows: 3 }, { x: 0, y: 0 }, Grid.Edges.Wrap) {
+    Err(Outside) => Bool.True
+    Ok(_) => Bool.False
+}
