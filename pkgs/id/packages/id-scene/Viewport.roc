@@ -39,10 +39,13 @@ Viewport := {}.{
         }
     }
 
-    ## Given a view from fit, find the top-left pixel of a logical cell.
+    ## Find the top-left pixel of a logical cell, refusing an unrepresentable coordinate.
     project : Fit, Point -> Try(Point, [Outside])
     project = |view, cell| {
         if view.scale == 0 or cell.x >= view.canvas.width or cell.y >= view.canvas.height {
+            Err(Outside)
+        } else if cell.x > (18446744073709551615 - view.left) / view.scale or
+            cell.y > (18446744073709551615 - view.top) / view.scale {
             Err(Outside)
         } else {
             Ok({ x: view.left + cell.x * view.scale, y: view.top + cell.y * view.scale })

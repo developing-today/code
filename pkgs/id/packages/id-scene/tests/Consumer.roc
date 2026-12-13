@@ -171,3 +171,30 @@ expect match Grid.neighbors({ columns: 0, rows: 3 }, { x: 0, y: 0 }, Grid.Edges.
     Err(Outside) => Bool.True
     Ok(_) => Bool.False
 }
+
+expect {
+    edge_fit = { canvas: { width: 2, height: 2 }, scale: 1, left: 18446744073709551614, top: 18446744073709551614 }
+    match Viewport.project(edge_fit, { x: 1, y: 1 }) {
+        Err(_) => Bool.False
+        Ok(pixel) => {
+            exact = pixel.x == 18446744073709551615 and pixel.y == 18446744073709551615
+            exact and match Viewport.pick(edge_fit, pixel) {
+                Ok(cell) => cell.x == 1 and cell.y == 1
+                Err(_) => Bool.False
+            }
+        }
+    }
+}
+
+expect {
+    large_scale = { canvas: { width: 3, height: 3 }, scale: 18446744073709551615, left: 0, top: 0 }
+    large_offset = { canvas: { width: 2, height: 2 }, scale: 2, left: 18446744073709551614, top: 18446744073709551614 }
+    match (
+        Viewport.project(large_scale, { x: 2, y: 0 }),
+        Viewport.project(large_offset, { x: 1, y: 0 }),
+        Viewport.project(large_offset, { x: 0, y: 1 }),
+    ) {
+        (Err(Outside), Err(Outside), Err(Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
