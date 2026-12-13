@@ -34,9 +34,14 @@ round_trip_coordinate = |offset| {
 expect round_trip_coordinate(0)
 
 expect {
-    valid = GoText.format_coordinate({ x: 7, y: 0 }) == Ok("H9") and
-        GoText.format_coordinate({ x: 8, y: 8 }) == Ok("J1") and
-        GoText.format_coordinate({ x: 0, y: 8 }) == Ok("A1")
+    valid = match (
+        GoText.format_coordinate({ x: 7, y: 0 }),
+        GoText.format_coordinate({ x: 8, y: 8 }),
+        GoText.format_coordinate({ x: 0, y: 8 }),
+    ) {
+        (Ok(h), Ok(j), Ok(a)) => h == "H9" and j == "J1" and a == "A1"
+        _ => Bool.False
+    }
     outside = match (
         GoText.format_coordinate({ x: 9, y: 0 }),
         GoText.format_coordinate({ x: 0, y: 18446744073709551615 }),
