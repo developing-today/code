@@ -1,5 +1,6 @@
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
+import { backupResponse } from "./app-backup.mjs";
 import { leagueResponse } from "./league.mjs";
 import { gardenResponse, gardenShard } from "./garden.mjs";
 import { routeRealm, serveRealm } from "./realms.mjs";
@@ -63,6 +64,10 @@ export class PublicLaunchpad {
       return routeHaven(request, this.env.STORE, actor);
     }
     if (path === "/try/garden/api") return gardenShard(request, this.state.storage, this.accounts, this.gardenModule);
+    if (path === "/try/player/backup")
+      return backupResponse(request, this.state.storage, this.accounts, (id: string) =>
+        this.admitGraph("backup:" + id),
+      );
     if (path === "/try/player/profile") {
       const actor = await this.accounts.actor(request);
       return Response.json({id:actor.guest ? null : actor.id}, {headers:{"cache-control":"private, no-store"}});
@@ -121,7 +126,7 @@ export default {
       return routeHaven(request, env.STORE, null);
     if (url.pathname === "/try/realms/api" && !request.headers.has("cookie"))
       return routeRealm(request, env.STORE, null);
-    if (["/try/haven/api", "/try/player/profile", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
+    if (["/try/haven/api", "/try/player/profile", "/try/player/backup", "/try/store/api", "/try/store/auth", "/try/graph/api", "/try/realms/api", "/try/league/api"].includes(url.pathname)) {
       const headers = new Headers();
       for (const key of ["content-type", "content-length", "cookie", "origin"]) {
         const value = request.headers.get(key);
@@ -142,7 +147,7 @@ export default {
       // The Everyday asset is also used by the private Explorer. Its full
       // workspace routes have no backing service on public Launchpad.
       const everyday = url.pathname === "/try/";
-      const demos = new Map([
+      const shortcuts = new Map([
         ["/files", "/try/player/?app=file-explorer"],
         ["/obsidian/editor", "/try/player/?app=obsidian"],
         ["/apps/graph", "/try/graph/"],
@@ -151,7 +156,7 @@ export default {
         element(el) {
           const href = el.getAttribute("href");
           if (!href || href.startsWith("#")) return;
-          const target = everyday ? (demos.get(href) ?? href) : href;
+          const target = everyday ? (shortcuts.get(href) ?? href) : href;
           const dest = new URL(target, url);
           if (dest.origin !== url.origin) return;
           if (dest.pathname === "/" && url.pathname !== "/try/store/") {
@@ -172,7 +177,7 @@ export default {
       if (everyday)
         rewrite.on("noscript", {
           element(el) {
-            el.setInnerContent("Enable JavaScript to use these browser demos.");
+            el.setInnerContent("Enable JavaScript to use these apps.");
           },
         });
       const path = url.pathname.slice(5).split("/").filter(Boolean);
@@ -183,7 +188,7 @@ export default {
             el.before(
               '<nav class="graph-links" aria-label="Public graph">' +
                 '<a href="/try/reach/">Aurora Reach</a><strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
-                '<a href="/try/player/?app=phpbb">Forum</a>' +
+                '<a href="/try/player/?app=phpbb">Forums</a>' +
                 '<a href="/try/graph/">Connections</a></nav>',
               { html: true },
             );
