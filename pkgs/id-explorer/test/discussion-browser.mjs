@@ -114,10 +114,10 @@ async function exercise(page) {
     await groups.locator("summary").first().click();
     await groups.getByLabel("Group name").fill("Orchard");
     await groups.getByText("Create group",{exact:true}).click();
-    await groups.getByLabel("Group message").fill("For our crew only");
+    await groups.getByRole("textbox",{name:"Group message",exact:true}).fill("For our crew only");
     await groups.getByText("Send to group",{exact:true}).click();
     await groups.getByText("Reply & view thread",{exact:true}).click();
-    await groups.getByLabel("Group message").fill("See you at five");
+    await groups.getByRole("textbox",{name:"Group message",exact:true}).fill("See you at five");
     await groups.getByText("Reply to group",{exact:true}).click();
     await groups.getByText("See you at five",{exact:true}).waitFor();
     assert.equal(publicWrites.length,3);
