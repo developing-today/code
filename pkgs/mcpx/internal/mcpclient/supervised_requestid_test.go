@@ -103,13 +103,17 @@ func TestSupervisorTracksChildRequestIDsAcrossOutputChunks(t *testing.T) {
 }
 
 func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
-	// Oracle: after one complete request reaches a persistent child, a new
-	// attachment receives that ID as its seed before it can send another.
+	// Oracle: after a server request and then a client request reach a persistent
+	// child, each successor attachment starts above both observed IDs.
 	dir := t.TempDir()
 	sock := SupervisorSocketPath(dir, "request-ids")
 	runDone := make(chan error, 1)
 	go func() {
-		runDone <- RunSupervisor(SupervisorOptions{SocketPath: sock, Command: "cat"})
+		runDone <- RunSupervisor(SupervisorOptions{
+			SocketPath: sock,
+			Command:    "sh",
+			Args:       []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; exec cat`},
+		})
 	}()
 	defer func() {
 		select {
@@ -133,7 +137,7 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 		}
 	}()
 
-	opts := SupervisedOptions{Name: "test", StateDir: dir, Command: "cat"}
+	opts := SupervisedOptions{Name: "test", StateDir: dir, Command: "sh", Args: []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; exec cat`}}
 	attach := func() *SupervisedTransport {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)
@@ -155,20 +159,30 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 		return nil
 	}
 	first := attach()
-	frame := []byte(`{"jsonrpc":"2.0","id":41,"method":"ping"}`)
-	if err := first.Send(context.Background(), frame); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := first.Recv(); err != nil || !bytes.Equal(got, frame) {
-		t.Fatalf("echo = %s, %v", got, err)
+	if got, err := first.Recv(); err != nil || !bytes.Contains(got, []byte(`"id":9001`)) {
+		t.Fatalf("child request = %s, %v", got, err)
 	}
 	if err := first.Close(); err != nil {
 		t.Fatal(err)
 	}
 	second := attach()
-	defer second.Close()
-	if got := second.initialRequestID(); got != 41 {
-		t.Fatalf("reattach request ID base = %d, want 41", got)
+	if got := second.initialRequestID(); got != 9001 {
+		t.Fatalf("reattach request ID base = %d, want 9001", got)
+	}
+	frame := []byte(`{"jsonrpc":"2.0","id":9002,"method":"ping"}`)
+	if err := second.Send(context.Background(), frame); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := second.Recv(); err != nil || !bytes.Equal(got, frame) {
+		t.Fatalf("echo = %s, %v", got, err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	third := attach()
+	defer third.Close()
+	if got := third.initialRequestID(); got != 9002 {
+		t.Fatalf("successor request ID base = %d, want 9002", got)
 	}
 }
 
