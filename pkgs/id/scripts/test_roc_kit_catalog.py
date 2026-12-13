@@ -41,6 +41,15 @@ class Catalog(unittest.TestCase):
         self.assertEqual(by_key["id-feed-reader", "App"]["path"], "packages/id-feed-reader/main.roc")
         self.assertIn(("id-runtime", "Agenda"), by_key)
         self.assertIn(("id-calendar-recurrence", "Agenda"), by_key)
+        sprites = ROOT / "packages/id-sprites"
+        if (sprites / "package.roc").is_file():
+            self.assertIn(("id-sprites", "Sprites"), by_key)
+            gallery = by_key["id-sprites", "Gallery"]
+            if not (sprites / "Gallery.roc").exists():
+                self.assertIn("ensure-gallery.sh", gallery["summary"])
+                self.assertEqual(gallery["signatures"], [])
+                self.assertIn("ensure-gallery.sh", self.search("--all", "sprites.Gallery").stdout)
+                self.assertFalse((sprites / "Gallery.roc").exists())
         for row in rows:
             self.assertTrue((ROOT / row["path"]).is_file(), row)
         self.assertIn("source only", self.search("--all", "Qr.to_svg").stdout)
