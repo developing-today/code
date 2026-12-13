@@ -225,6 +225,35 @@ footer {
   place-items: center;
   background: radial-gradient(ellipse at 50% 120%, #85f0c1, transparent 65%), linear-gradient(120deg, #264356, #20635c);
 }
+.app-heading {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 15px;
+  row-gap: 6px;
+}
+.app-heading .art {
+  grid-row: span 2;
+  width: 72px;
+  height: 72px;
+  font-size: 34px;
+  border-radius: 16px;
+}
+.specs {
+  border-top: 1px solid var(--border);
+}
+.specs summary {
+  padding: 12px 0;
+  color: var(--muted);
+}
+.spec-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.spec-grid .actions:empty {
+  display: none;
+}
 #detail > .art {
   height: clamp(190px, 21vw, 300px);
   font-size: clamp(70px, 10vw, 145px);
@@ -392,9 +421,6 @@ footer button {
   font-size: 13px;
   padding: 5px 9px;
 }
-#engine {
-  margin-left: auto;
-}
 dialog {
   background: var(--panel);
   color: inherit;
@@ -498,14 +524,26 @@ dialog::backdrop {
     margin-bottom: 14px;
   }
   #cards button {
-    flex: 0 0 228px;
-    grid-template-columns: 51px minmax(0, 1fr) auto;
-    gap: 8px;
-    padding: 7px;
+    flex: 0 0 205px;
+    grid-template-columns: 42px minmax(0, 1fr);
+    gap: 7px;
+    padding: 6px;
+  }
+  #cards button:is([data-id="irc"],[data-id="phpbb"],[data-id="obsidian"]) {
+    flex-basis: calc((100% - 16px) / 3);
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    text-align: center;
+    gap: 3px;
+  }
+  #cards button:is([data-id="irc"],[data-id="phpbb"],[data-id="obsidian"]) small,
+  #cards .star {
+    display: none;
   }
   #cards .art {
-    width: 51px;
-    height: 48px;
+    width: 42px;
+    height: 42px;
+    font-size: 24px;
   }
   #cards strong {
     font-size: 14px;
@@ -743,7 +781,15 @@ dialog::backdrop {
   margin: 8px 0;
 }
 .room {
-  margin: 16px 0 6px;
+  margin: 0;
+  border: 1px solid var(--border);
+  background: #101c2d;
+  padding: 14px;
+  border-radius: 14px;
+  gap: 10px;
+}
+.room small {
+  width: 100%;
 }
 .room label {
   font-size: 14px;

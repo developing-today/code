@@ -69,6 +69,7 @@ function updated(x) {
   return pin && (pin.version !== x.version || pin.digest !== x.sha256);
 }
 function onShelf(x) {
+  if (shelf === "device") return !x.hidden && hasCopy(x);
   if (shelf === "following") return !x.hidden && data.following.includes(x.namespace);
   if (shelf === "published") return data.namespaces.includes(x.namespace);
   return shelf === "updates" ? updated(x) : saved.has(x.id);
@@ -110,6 +111,7 @@ const send = command => app.update(1,command);
 const symbols = {
   irc:"M12 10h24q4 0 4 4v14q0 4-4 4H23l-10 7v-7h-1q-4 0-4-4V14q0-4 4-4Z M16 21h1m7 0h1m7 0h1",
   phpbb:"M8 10h26v18H19l-7 5v-5H8z M15 16h12m-12 6h7 M40 19v16h-4v5l-8-5h-5",
+  obsidian:"M13 8h21q4 0 4 4v26H14q-4 0-4-4V12q0-4 3-4Z M11 34q0-4 4-4h23 M17 8v22 M23 15h9 M23 21h6",
   chess:"M12 39h25l-2-5H14z M17 30l8-10-9 4-5-5 10-9V6l7 3q9 4 6 21 M21 15h1",
   graph:"M9 21a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M26 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M29 34a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M17 19l9-5m5 2 2 14m-4 2-13-9",
   timers:"M11 26a13 13 0 1 0 26 0a13 13 0 1 0-26 0 M20 7h8m-4 0v6m0 6v7l5 3m4-13 4-4",
@@ -218,8 +220,9 @@ const keywords = new Map([
   ["unit-price","shopping store groceries bargain compare packs price per ounce"],
   ["savings-goal","budget money expenses savings planner"],
   ["peers","compare merge backups differences p2panda willow signed transfer"],
-  ["irc","chat messaging messages channels rooms instant messenger"],
-  ["phpbb","forum forums discussions bulletin board threads topics"],
+  ["irc","irc chat relay messaging messages channels rooms instant messenger"],
+  ["obsidian","obsidian vault zk notes markdown backlinks linked notebook"],
+  ["phpbb","phpbb bb forum forums discussions bulletin board threads topics"],
   ["graph","connections graph sharing public collections"],
   ["sheets","spreadsheet formulas"], ["jira","tasks issues kanban"],
   ["instagram","photos pictures"], ["twitter","microblog feed"],
@@ -279,10 +282,20 @@ function directoryAddress() {
 }
 // Directory discovery looks at key names only. A copy stays in the
 // current browser profile even when the visitor signs out of Launchpad.
-function localCopies() {
-  const copies = new Set();
+const copies = new Set(), activity = new Set();
+const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
+const resumable = x=>x.namespace === "id" && !x.hidden && activity.has(x.id);
+const openLabel = x=>resumable(x) ? "Resume" : isGame(x) ? "Play" : "Open";
+function scanCopies() {
+  copies.clear();
+  activity.clear();
   try {
     for (const key of Object.keys(localStorage)) {
+      const current = /^id-activity\/v1\/([a-z0-9-]+)$/.exec(key);
+      if (current) {
+        activity.add(current[1]);
+        copies.add(current[1]);
+      }
       const match = /^(?:id\.everyday\.v1\.|id\.player-save\/v1\/)([a-z0-9-]+)$/.exec(key);
       if (match) copies.add(match[1]);
       const legacy = /^id-midway\/v1\/([a-z0-9-]+)$/.exec(key);
@@ -294,7 +307,6 @@ function localCopies() {
       }
     }
   } catch { /* Storage is optional. */ }
-  return copies;
 }
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
@@ -302,8 +314,6 @@ function renderDirectory() {
   $("#game-gallery").hidden=group!=="Games";
   $("#game-gallery").href=withTarget("/try/player/?app=midway");
   $("#directory-reset").disabled = !group && !query;
-  const copies = localCopies();
-  const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
   const rows = entries().filter(x=>(group === "copies" ? hasCopy(x) : !group || category(x) === group) && matches(x,query))
     .sort((a,b)=>a.title.localeCompare(b.title));
   const list = $("#directory-list");
@@ -329,7 +339,7 @@ function renderDirectory() {
     row.dataset.id = x.id;
     const label = el("span");
     label.append(el("strong",x.title),el("small",category(x)+" · "+(hasCopy(x) ? "Saved here" : short(x.namespace))));
-    row.append(artwork(x,true),label,el("span",direct ? (isGame(x) ? "Play" : "Open") : "Details","directory-action"));
+    row.append(artwork(x,true),label,el("span",direct ? openLabel(x) : "Details","directory-action"));
     item.append(row);
     if (isGame(x) && direct && group === "Games") {
       const info = el("a","Preview","directory-preview");
@@ -362,8 +372,8 @@ function openDirectory(slug = "", query = "", state) {
   const search = $("#directory-search");
   if (!state) search.value = query.slice(0,search.maxLength);
   const options = [...new Set(entries().map(category))].sort();
-  const copies = localCopies();
-  const count = entries().filter(x=>x.namespace === "id" && copies.has(x.id)).length;
+  scanCopies();
+  const count = entries().filter(hasCopy).length;
   $("#directory-category").replaceChildren(new Option("All categories",""),
     ...(count ? [new Option("Saved in this browser ("+count+")","copies")] : []),
     ...options.map(x=>new Option(x,x)));
@@ -463,34 +473,37 @@ function discussion(room) {
         row.append(post,el("small",short(item.actor)));
         list.append(row);
       }
-      if (!items.length) list.textContent = "No topics yet. Open Forum to start one.";
+      if (!items.length) list.textContent = "No topics yet. Open Forums to start one.";
     } catch {
-      list.textContent = "Topics unavailable. Open Forum or try again later.";
+      list.textContent = "Topics unavailable. Open Forums or try again later.";
     }
   },"recent-topics");
   preview.setAttribute("aria-controls","topics");
   preview.setAttribute("aria-expanded","false");
   bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
-    link("Forum ↗",player("phpbb")),preview);
+    link("Forums ↗",player("phpbb")),preview);
   box.append(bar,list);
   return box;
 }
 
+const starters = ["irc","phpbb","obsidian","checklist"];
 function browse(prefer = app.snapshot()) {
+  scanCopies();
   const query = $("#search").value.trim().toLowerCase();
   const library = $("#shelf");
   library.hidden = tab !== "saved";
   const signedIn = !data.actor.guest;
   for (const b of library.querySelectorAll("button")) {
-    b.hidden = !signedIn && b.dataset.shelf !== "saved";
+    b.hidden = !signedIn && !["saved","device"].includes(b.dataset.shelf);
     b.setAttribute("aria-pressed",String(b.dataset.shelf===shelf));
     if (b.dataset.shelf === "updates") b.textContent = "Updates · "+data.listings.filter(updated).length;
   }
-  $("#sync-label").textContent = !signedIn ? "Guest saves stay on this device." :
+  $("#sync-label").textContent = shelf === "device" ? "Apps with progress saved in this browser, even after you sign out." :
+    !signedIn ? "Guest bookmarks stay in this browser." :
     shelf === "following" ? "All releases from publishers you follow. Your follows are private to this ID." :
     shelf === "published" ? "Releases you can update under your ID or a group." :
     shelf === "updates" ? "Saved releases whose version or package changed." :
-    "New saves sync to this ID. App data stays on this device.";
+    "Bookmarks sync to this ID. Local progress stays in this browser.";
   const banner = $("#publisher");
   banner.hidden = !publisher;
   banner.replaceChildren();
@@ -499,13 +512,18 @@ function browse(prefer = app.snapshot()) {
       button("All publishers",()=>filterPublisher(""),"clear-publisher"));
     if (canShare()) banner.append(shareTools({publisher},"Publisher · "+short(publisher),"publisher"));
   }
+  // Only built-in apps get priority. Explicit links still choose the requested listing.
+  const priority = x=>{
+    const index = tab === "all" && !publisher && !x.hidden && x.namespace === "id" ? starters.indexOf(x.id) : -1;
+    return index < 0 ? Number(!!x.featured) : starters.length + 1 - index;
+  };
   visible = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
     (tab === "all" || (tab === "featured" && x.featured) || (tab === "platform" && x.kind === "platform") ||
        (tab === "saved" && onShelf(x))) &&
     (!$("#platform").value || x.platforms.includes($("#platform").value)) &&
     matches(x,query)
-  ).sort((a,b)=>Number(b.featured)-Number(a.featured));
+  ).sort((a,b)=>priority(b)-priority(a));
   send("clear");
   for (const x of visible) send("add\t" + x.id + "\t" + x.title.replace(/[\t\r\n]/g," "));
   if (visible.some(x=>x.id === prefer)) send("select\t"+prefer);
@@ -517,7 +535,8 @@ function browse(prefer = app.snapshot()) {
     const b = button("",()=>choose("select\t"+x.id));
     b.dataset.id = x.id;
     const label = el("span");
-    label.append(el("strong",x.title),el("small",short(x.namespace)+" / "+x.name));
+    const caption = x.namespace === "id" ? category(x) : short(x.namespace)+" / "+x.name;
+    label.append(el("strong",x.title),el("small",resumable(x) ? "Resume · "+caption : caption));
     b.append(artwork(x,true), label);
     if (updated(x)) b.append(el("span","New","star"));
     else if (x.featured) b.append(el("span","★","star"));
@@ -583,7 +602,7 @@ function launchGuide(x) {
   const offline = offlineFile(x);
   const presenter = builtIn && x.kind==="platform";
   const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
-    presenter ? "Browser example" : "Runs in this browser";
+    presenter ? "Browser platform" : "Runs in this browser";
   panel.append(el("strong",edition,"edition"));
   if (!builtIn) {
     panel.append(el("p",x.launch ? "Continue to "+new URL(x.launch).host+" to run this release." :
@@ -609,12 +628,8 @@ function launchGuide(x) {
   else if (portable.has(x.id)) rows.push(["Progress","Save & move · this browser or a file"]);
   else if (offline==="ID-Everyday.html") rows.push(["Progress","This browser or a JSON file"]);
   else if (offline==="ID-Tables.html") rows.push(["Export","CSV or JSON file"]);
-  else if (x.id!=="garden" && x.launch?.startsWith("/try/player/") && !x.optional.includes("schedule.at") &&
-           !["launchpad","lending"].includes(x.id)) {
-    rows.push(["Progress","Save here checks whether this session can be restored."]);
-  }
+  else if (resumable(x)) rows.push(["Progress","Resume your work in this browser."]);
   if (offline) rows.push(["Offline","Open "+offline+" in a browser after downloading."]);
-  else if (x.filename?.endsWith(".wasm")) rows.push(["Download","A module for a compatible host. Use Launch to run it here."]);
   if (rows.length) panel.append(facts(rows,"run-options"));
   if (pad) {
     const how = el("details");
@@ -641,7 +656,8 @@ function show() {
   if (!x) {
     let message = "No releases match these filters.";
     if (tab === "saved" && !data.listings.some(onShelf)) {
-      message = shelf === "following" ? "Choose Follow publisher on a listing to see their releases here." :
+      message = shelf === "device" ? "Apps and games with local saves will appear here." :
+        shelf === "following" ? "Choose Follow publisher on a listing to see their releases here." :
         shelf === "published" ? "Choose Publish to share your first release." :
         shelf === "updates" ? "No saved releases have changed." : "Choose + Library on any release to save it here.";
     }
@@ -656,11 +672,29 @@ function show() {
   const title = el("h1",x.title);
   title.id = "title";
   const body = el("div",null,"body");
+  const builtIn = x.namespace === "id";
+  const compact = builtIn && !isGame(x) && !x.image && x.id !== "flight";
+  const named = builtIn && (x.id === "irc" || x.id === "phpbb");
+  const roomPicker = named && !x.hidden && x.launch && canShare();
   const meta = el("div",null,"tags");
   if (x.hidden) meta.append(el("b","Hidden by admin"));
   if (x.featured) meta.append(el("b","★ Featured"));
-  for (const tag of [x.namespace === "id" ? category(x) : x.kind,x.version]) meta.append(el("span",tag));
-  body.append(meta,title,el("small",x.namespace+" / "+x.name,"path"),el("p",x.description,"desc"));
+  meta.append(el("span",builtIn ? category(x) : x.kind));
+  if (compact) {
+    const heading = el("div",null,"app-heading");
+    heading.append(artwork(x,true),meta,title);
+    body.append(heading);
+  } else body.append(meta,title);
+  if (!builtIn) {
+    meta.append(el("span",x.version));
+    body.append(el("small",x.namespace+" / "+x.name,"path"));
+  }
+  body.append(el("p",x.description,"desc"));
+  const specs = el("details",null,"specs");
+  const info = el("div",null,"spec-grid");
+  const tools = el("div",null,"actions");
+  specs.append(el("summary","Package & compatibility"),info);
+  if (builtIn) info.append(el("strong","Version "+x.version),tools);
   const actions = el("div",null,"actions");
   const shard = el("input");
   shard.type = "number"; shard.min = shard.value = "1"; shard.max = String(x.shards);
@@ -669,7 +703,8 @@ function show() {
     label.append(shard);
     actions.append(label);
   }
-  if (x.launch && !x.hidden) actions.append(button(isGame(x) ? "▶ Play" : x.namespace === "id" ? "▶  Launch" : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
+  if (x.launch && !x.hidden && !roomPicker) actions.append(button(
+    builtIn ? openLabel(x)+" "+x.title : "Open hosted app ↗",()=>launch(x,shard.valueAsNumber),"launch","primary"));
   if (!x.hidden && offlineFile(x)==="ID-Midway.html") {
     const collection = el("a","↓ Offline collection","game-download offline-file");
     collection.href = "/try/midway.download";
@@ -678,8 +713,10 @@ function show() {
   }
   const fileLabel = offlineFile(x)===x.filename ? "↓ Offline HTML" :
     x.namespace==="id" && x.filename?.endsWith(".wasm") ? "↓ WASM module" : "↓ Download";
-  if (x.filename && !x.hidden) actions.append(button(fileLabel,
-    ()=>download(x),"download",x.launch ? "" : "primary"));
+  if (x.filename && !x.hidden) {
+    const downloads = builtIn && x.launch && x.filename.endsWith(".wasm") ? tools : actions;
+    downloads.append(button(fileLabel,()=>download(x),"download",x.launch ? "" : "primary"));
+  }
   if (!x.launch && !data.actor.guest && !x.hidden) actions.append(button("Check in",()=>launch(x,shard.valueAsNumber),"launch"));
   if (!x.hidden) {
     const keep = !saved.has(x.id);
@@ -707,11 +744,14 @@ function show() {
   if (x.video && !x.hidden) body.append(link("Watch video ↗",x.video));
   const names = el("div",null,"tags");
   names.append(link("Publisher link","?"+new URLSearchParams({namespace:x.namespace,name:x.name})));
-  for (const name of aliases(x)) names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
+  for (const name of aliases(x)) {
+    if (builtIn && starters.includes(x.id) && name === x.id && name !== x.title.toLowerCase()) continue;
+    names.append(link("Default · "+name,"?"+new URLSearchParams({alias:name})));
+  }
   for (const a of names.querySelectorAll("a")) a.href = roomLink(a.href,x.id);
   if (!x.hidden && !publisher) {
     const count = entries().filter(row=>row.namespace === x.namespace).length;
-    actions.append(button("View publisher · "+count,()=>filterPublisher(x.namespace),"view-publisher"));
+    (builtIn ? tools : actions).append(button("View publisher · "+count,()=>filterPublisher(x.namespace),"view-publisher"));
   }
   if (!x.hidden && !data.actor.guest) {
     const following = data.following.includes(x.namespace);
@@ -719,9 +759,8 @@ function show() {
       op:"follow",owner:data.actor.id,id:x.id,namespace:x.namespace,following:!following,
     }),"follow");
     follow.setAttribute("aria-pressed",String(following));
-    actions.append(follow);
+    (builtIn ? tools : actions).append(follow);
   }
-  const named = x.id === "irc" || x.id === "phpbb";
   const room = rooms.get(x.id);
   const social = el("div",null,"social");
   if (!x.hidden && canShare() && (room == null || validRoom.test(room))) {
@@ -733,7 +772,7 @@ function show() {
       if (validRoom.test(channel)) social.append(discussion(channel));
     }
   }
-  if (canShare() && named) {
+  if (roomPicker) {
     const fallback = x.id === "irc" ? "chat" : "forum";
     const form = el("form",null,"room");
     const input = el("input");
@@ -746,23 +785,34 @@ function show() {
     input.title = "Use 1–48 lowercase letters, digits, hyphens or underscores. Start with a letter or digit.";
     const label = el("label","Public room");
     label.htmlFor = input.id;
-    const join = el("button","Join room");
+    let edited = false;
+    const join = button("Open "+x.title,async ()=>{
+      // A malformed incoming link must reach the player's safe fallback
+      // unchanged. Validate an edited room before changing the destination.
+      if (edited) {
+        if (!form.reportValidity()) return;
+        rooms.set(x.id,input.value);
+        show();
+      }
+      await launch(x,1);
+    },"launch","primary");
+    join.type = "button";
     form.append(label,input,join);
+    if (data.actor.guest) form.append(el("small","Anyone can read public rooms. Sign in to post."));
     form.onsubmit = e=>{
       e.preventDefault();
-      rooms.set(x.id,input.value);
-      show();
-      launch(x,1).catch(report);
+      join.click();
     };
     input.oninput = ()=>{
-      $("#launch").disabled = true;
+      edited = true;
       names.hidden = social.hidden = true;
     };
-    body.append(form);
+    body.insertBefore(form,actions);
   }
-  if (!x.hidden) body.append(launchGuide(x));
-  body.append(social,names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
-  body.append(el("h2","Compatibility"));
+  if (!x.hidden && !named) body.append(launchGuide(x));
+  body.append(social);
+  info.append(names,facts(statRows(x),"stats"),el("small","Unique launcher accounts. Sessions expire after 90 seconds without a check-in."));
+  info.append(el("h2","Compatibility"));
   const declared = x.namespace==="id" ? x.platforms.filter(name=>!["Web","roc-web-wasm"].includes(name)) : x.platforms;
   if (declared.length) {
     const list = el("div",null,"tags runtimes");
@@ -771,10 +821,10 @@ function show() {
       list.append(el("span",label));
     }
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
-      x.kind==="platform" ? "Target of this browser example" : "Additional targets listed by the app. The web edition opens here.";
-    body.append(el("p",caption),list);
+      x.kind==="platform" ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
+    info.append(el("p",caption),list);
   }
-  body.append(facts([
+  info.append(facts([
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ]));
@@ -789,18 +839,22 @@ function show() {
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
   if (x.degraded && !(x.namespace==="id" && x.kind==="platform")) body.append(el("p",x.degraded));
-  body.append(el("h2","Session profile"),facts([
+  info.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Mode",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
   ]));
-  if (x.shards > 1) body.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
-  if (x.sha256) body.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
+  if (x.shards > 1) info.append(el("p","Active by shard · "+(Object.entries(x.activeByShard).map(([n,k])=>"#"+n+" ("+k+")").join(", ") || "None active")));
+  if (x.sha256) info.append(el("small",x.filename+" · "+Number(x.size).toLocaleString()+" bytes · SHA-256 "+x.sha256,"path"));
+  body.append(specs);
   for (const page of x.pages) body.append(markdown(page));
   if (data.namespaces.includes(x.namespace)) body.append(button("Publish new version",()=>publish(x)));
-  if (data.actor.admin) body.append(curation(x));
-  const poster = artwork(x);
-  root.append(poster,body);
-  if (isGame(x)) showScreens(x,poster,meta,guide);
+  if (data.actor.admin) (builtIn ? info : body).append(curation(x));
+  if (compact) root.append(body);
+  else {
+    const poster = artwork(x);
+    root.append(poster,body);
+    if (isGame(x)) showScreens(x,poster,meta,guide);
+  }
 }
 
 async function refresh(id = app.snapshot()) {
@@ -893,6 +947,7 @@ async function launch(x,shard) {
   if (app.records()?.launch !== x.id) throw new Error("Select a release first.");
   const local = x.namespace === "id";
   const external = $("#external"), frame = $("#session");
+  $("#stop").textContent = local ? "Close" : "End session";
   $("#playing").textContent = x.title + (x.shards > 1 ? " · Shard "+shard : "");
   frame.hidden = !local;
   external.hidden = local;
@@ -966,7 +1021,6 @@ async function start() {
     try { await navigator.clipboard.writeText(data.actor.id); $("#copy").textContent = "Copied"; }
     catch { $("#identity").textContent = data.actor.id; }
   };
-  $("#engine").textContent = "Roc · WebAssembly";
   $("#manage").hidden = !data.actor.admin;
   $("#manage").onclick = groups;
   $("#publish").disabled = false;
@@ -1011,7 +1065,7 @@ async function start() {
     if (e.key === "Enter") $("#launch")?.click();
   });
   for (const host of [...new Set(data.listings.flatMap(x=>x.platforms))].sort()) $("#platform").add(new Option(host,host));
-  browse(id);
+  browse(id ?? (publisher ? undefined : "irc"));
   if (accounts && params.get("account")==="1") {
     if (data.actor.guest) accountDialog();
     else manageIDs(data.actor.id);
