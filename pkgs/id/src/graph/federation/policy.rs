@@ -56,10 +56,12 @@ fn check_id(id: &str) -> Result<()> {
 }
 
 pub(super) fn relations(query: &Value) -> Result<BTreeSet<String>> {
-    compile::fragments(query)?
-        .into_iter()
-        .map(|part| {
-            Ok(part["match"][0]["relation"]
+    // A whole query can compare variables on different hops. Only the
+    // explicitly requested split mode needs to partition the predicates.
+    compile::remote_hops(query)?
+        .iter()
+        .map(|hop| {
+            Ok(hop["relation"]
                 .as_str()
                 .context("expected exact relation")?
                 .to_owned())
@@ -299,6 +301,25 @@ mod tests {
                 .verifying_key()
                 .to_bytes(),
         )
+    }
+    #[test]
+    fn test_network_requires_exact_relations_and_id_projection() -> Result<()> {
+        // Oracle: each granted relation can constrain a path but cannot
+        // authorize global enumeration or returning a property value.
+        let scan = json!({"scan":"a","match":[],"return":["a"]});
+        let mut view = json!({"match":[{"from":"a","to":"b","edge":"e","relation":"r"}],
+            "return":["a","b","e"], "view":{"select":[{"var":"a","key":"label","as":"name"}]}});
+        for local in [&scan, &view] {
+            id_core::portable_graph::query::neighborhood(local)?;
+            assert!(relations(local).is_err());
+            assert!(compile::fragments(local).is_err());
+            assert!(compile::validate_rows(local, &[]).is_err());
+        }
+        view.as_object_mut()
+            .context("expected query object")?
+            .remove("view");
+        assert_eq!(relations(&view)?, BTreeSet::from(["r".to_owned()]));
+        Ok(())
     }
     #[test]
     fn test_relay_scope_and_previous_hop() -> Result<()> {

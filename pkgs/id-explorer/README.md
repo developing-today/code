@@ -212,13 +212,30 @@ Filter by **Friend links**, open a game and choose **Play with a friend**.
 Use **Pair tabs** in a single browser or **Host Iroh β** for another device.
 Share the link privately and have the other player select **Join**.
 This starts a new session. Leaving brings back your local position.
+On turn-based tables with a match result, both players see the outcome
+and the host can restart for a rematch. Dismiss an unused invitation to
+host your own table.
 Some games offer shared controls, others use separate seats. See
 [the invitation protocol](player/club/peers.md) for the relay limits.
 
 [Bloom Commons](https://id-launchpad.developing-today.workers.dev/try/player/?app=garden)
 is a shared online garden. Choose a plot with space, plant flowers, water
 the buds and collect nectar. Flowers stay where you plant them. Each one
-can be harvested once a day by the whole community. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
+can be harvested once a day by the whole community.
+
+Choose **Daily meetup** to join the same public plot as other visitors or
+**Start here** to follow a Bee Trail on your current plot. Each plot has
+16 patterns. Plant on the gold marks, water the buds and gather nectar.
+**Guide me** selects a tool and moves the cursor. Tap the tile or press
+Space to make the move. **Copy link** opens the same patch for a friend.
+Mint check marks show everyone's saved harvests. Each UTC midnight
+refreshes the patterns and nectar. **Free play** restores unrestricted
+gardening on the plot.
+
+The [two-player browser check](test/garden-trails-browser.mjs) runs against
+an isolated garden in Chromium, Firefox and WebKit. The [worker check](test/garden-worker.mjs)
+counts omitted JSON bytes on unchanged plot and map reads, excluding
+headers and compression. See [game worlds](../../doc/2026-12-12T21-40-00Z_design_id_game_worlds/2026-12-12T21-40-00Z_design_id_game_worlds.md)
 for the design and [browser checks](test/worlds-release.mjs) for the
 read-only release test.
 

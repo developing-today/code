@@ -27,16 +27,48 @@ fn projection(request: &Value) -> Result<Vec<&str>> {
         .collect()
 }
 
-/// Preserve each hop's orientation and expose only bindings and predicates
-/// involving that hop. Project all three IDs for joins and trail checks.
-pub(super) fn fragments(request: &Value) -> Result<Vec<Value>> {
+/// Apply the same disclosure boundary when planning, serving and checking
+/// answers. An unrestricted scan has no relation to authorize. Views can
+/// expose literals even if an operator has granted only ID projections.
+pub(super) fn remote_hops(request: &Value) -> Result<&[Value]> {
     query::neighborhood(request)?;
+    let hops = request["match"].as_array().context("missing pattern")?;
+    ensure!(
+        request.get("view").is_none() && request.get("scan").is_none() && !hops.is_empty(),
+        "federation requires a link pattern returning IDs only"
+    );
+    ensure!(
+        hops.iter().all(|hop| hop["relation"].is_string()),
+        "federation requires an exact relation per hop"
+    );
+    Ok(hops)
+}
+
+/// Conjunctions can be partitioned. Disjunctions and negations must stay
+/// intact, including when their children refer to different variables.
+fn conjuncts<'a>(expr: &'a Value, out: &mut Vec<&'a Value>) {
+    if let Some(children) = expr["and"].as_array() {
+        for child in children {
+            conjuncts(child, out);
+        }
+    } else {
+        out.push(expr);
+    }
+}
+
+/// Preserve each hop's orientation and expose only bindings and complete
+/// clauses involving that hop. Project each variable exactly once, even
+/// when the same variable is at both ends of a loop.
+pub(super) fn fragments(request: &Value) -> Result<Vec<Value>> {
+    let hops = remote_hops(request)?;
+    let mut clauses = Vec::new();
+    if let Some(expr) = request.get("filter") {
+        conjuncts(expr, &mut clauses);
+    }
+    let scope: Vec<_> = clauses.iter().map(|c| query::filter_variables(c)).collect();
+    let mut covered = vec![false; clauses.len()];
     let mut parts = Vec::new();
-    for hop in request["match"].as_array().context("missing pattern")? {
-        ensure!(
-            hop["relation"].is_string(),
-            "split queries require an exact relation per hop"
-        );
+    for hop in hops {
         let vars = columns(hop)?;
         let mut bind = Map::new();
         for name in vars {
@@ -50,20 +82,41 @@ pub(super) fn fragments(request: &Value) -> Result<Vec<Value>> {
             .flatten()
             .filter(|p| p["var"].as_str().is_some_and(|v| vars.contains(&v)))
             .collect();
-        let part = json!({
+        let output = if vars[0] == vars[2] {
+            &vars[..2]
+        } else {
+            &vars[..]
+        };
+        let mut part = json!({
             "match": [hop], "bind": bind, "where": filters,
-            "return": vars, "limit": 1000
+            "return": output, "limit": 1000
         });
+        let mut predicates = Vec::new();
+        for (index, names) in scope.iter().enumerate() {
+            if names.iter().all(|name| vars.contains(name)) {
+                covered[index] = true;
+                predicates.push(clauses[index]);
+            }
+        }
+        match predicates.as_slice() {
+            [] => {}
+            [one] => part["filter"] = (**one).clone(),
+            _ => part["filter"] = json!({"and":predicates}),
+        }
         query::neighborhood(&part)?;
         parts.push(part);
     }
+    ensure!(
+        covered.iter().all(|c| *c),
+        "a filter compares variables on separate hops, use a whole query without --split"
+    );
     Ok(parts)
 }
 
 /// Enforce one responder's requested projection, limit and all checkable
 /// constraints. The peer may be answering a full query or one fragment.
 pub(super) fn validate_rows(fragment: &Value, rows: &[Value]) -> Result<()> {
-    query::neighborhood(fragment)?;
+    remote_hops(fragment)?;
     ensure!(
         rows.len() as u64 <= fragment["limit"].as_u64().unwrap_or(100),
         "peer exceeded row limit"
@@ -264,6 +317,66 @@ mod tests {
         left.extend(right);
         assert_eq!(actual, json!([{"a":a,"c":c}]));
         assert_eq!(actual, query::query(&left, &request)?);
+        Ok(())
+    }
+
+    #[test]
+    fn test_predicates_stay_with_their_variables() -> Result<()> {
+        // Oracle: each branch sees exactly the clauses it can resolve.
+        // A comparison, OR or NOT spanning two hops must never disappear
+        // or be broken into stronger/weaker fragment predicates.
+        let a = json!({"op":"starts","left":{"var":"a","key":"label"},"right":"A"});
+        let c = json!({"op":"ge","left":{"var":"c","key":"score"},"right":90});
+        let shared = json!({"op":"exists","left":{"var":"b","key":"status"}});
+        let mut request = json!({
+            "match":[{"from":"a","edge":"e","to":"b","relation":"cites"},
+                     {"from":"b","edge":"s","to":"c","relation":"supports"}],
+            "filter":{"and":[{"or":[a,shared]},{"not":c},shared]},"return":["a","c"]
+        });
+        let parts = fragments(&request)?;
+        assert_eq!(
+            parts[0]["filter"],
+            json!({"and":[{"or":[a,shared]},shared]})
+        );
+        assert_eq!(parts[1]["filter"], json!({"and":[{"not":c},shared]}));
+        for filter in [
+            json!({"op":"eq","left":{"var":"a","key":"score"},"right":{"var":"c","key":"score"}}),
+            json!({"or":[a,c]}),
+            json!({"not":{"and":[a,c]}}),
+        ] {
+            request["filter"] = filter;
+            assert_eq!(super::super::policy::relations(&request)?.len(), 2);
+            assert!(fragments(&request).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn test_link_endpoint_becomes_self_loop_edge() -> Result<()> {
+        // Oracle: the pure full snapshot and the split join must return
+        // the same referenced loop. A different loop cannot satisfy e.
+        let mut objects = Objects::new();
+        let a = add(&mut objects, file(&cid(b"a"), 1, "A", &[], "text")?)?;
+        let b = add(&mut objects, file(&cid(b"b"), 1, "B", &[], "text")?)?;
+        let e = add(&mut objects, link(&b, "loop", &b, "", false)?)?;
+        add(&mut objects, link(&a, "loop", &a, "", false)?)?;
+        add(&mut objects, link(&a, "ref", &e, "", false)?)?;
+        let request = json!({
+            "match":[{"from":"a","edge":"p","to":"e","relation":"ref"},
+                     {"from":"b","edge":"e","to":"b","relation":"loop"}],
+            "return":["a","b","e"]
+        });
+        let parts = fragments(&request)?;
+        assert_eq!(parts[1]["return"], json!(["b", "e"]));
+        let mut rows = Vec::new();
+        for part in &parts {
+            let found: Vec<Value> = serde_json::from_value(query::query(&objects, part)?)?;
+            validate_rows(part, &found)?;
+            rows.push(found);
+        }
+        let actual = join(&request, &rows)?;
+        assert_eq!(actual, json!([{"a":a,"b":b,"e":e}]));
+        assert_eq!(actual, query::query(&objects, &request)?);
         Ok(())
     }
 

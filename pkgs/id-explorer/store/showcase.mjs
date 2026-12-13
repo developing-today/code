@@ -45,6 +45,7 @@ function sample(id) {
     garden ??= import("../player/club/garden.mjs");
     return garden.then(({ gardenPreview }) => ({
       count:3, mode:"Online together", label:"Garden preview",
+      hint:"Choose Daily meetup to join today’s plot. Plant on gold marks, water the buds and collect nectar to finish a Bee Trail together. Copy link invites a friend to the same patch.",
       draw(index,width) {
         const canvas = document.createElement("canvas");
         canvas.width = width;
