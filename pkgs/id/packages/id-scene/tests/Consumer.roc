@@ -294,7 +294,7 @@ expect match StepClock.observe(1, 2, StepClock.start_at(0), 18446744073709551615
     Err(_) => Bool.False
 }
 
-toward_cell = |board, origin, target, edges, x, y| match Grid.step_toward(board, origin, target, edges) {
+toward_cell = |step_area, origin, target, edges, x, y| match Grid.step_toward(step_area, origin, target, edges) {
     Ok(next) => next.x == x and next.y == y
     Err(_) => Bool.False
 }
