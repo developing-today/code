@@ -4,6 +4,50 @@ Source: `pkgs/id/examples/roc-text-counter/`, `pkgs/id/examples/roc-gemini/demo.
 
 Start with a guest that owns its state, describes its view, and does not assume which surface presents it. The host runs the guest; a shell presents the result and sends participant input. [Add a Roc guest app](add-a-guest.md) explains the ABI and build steps. [Platform development](platform-development.md) explains the other side: what an execution environment offers and how to check it before joining.
 
+## Build an editable app with the Roc kit
+
+From `pkgs/id`, use `python3 scripts/roc-kit.py` to find reusable modules and
+generate a working guest. Discovery and generation use the Python standard
+library. Build on a Linux x86-64 Fleet runner with the Roc version in
+`nix/roc-version` and Zig on the path.
+
+```sh
+python3 scripts/roc-kit.py list runtime.History.undo
+python3 scripts/roc-kit.py new examples/field-notes
+python3 scripts/roc-kit.py build examples/field-notes
+```
+
+Open `examples/field-notes/dist/field-notes.html` in a browser with
+WebAssembly enabled. Save two lines in succession, undo the second edit
+and reload. With browser storage available the first line returns. History
+is session-local. Export the current draft before moving to a different
+device. Import checks the app ID and restores the snapshot into a separate
+instance before replacing the current draft. The JSON file is unencrypted.
+
+Edit `core/App.roc` inside the generated project. It owns validation,
+history and the snapshot format. The guest supplies the field label,
+value and byte limit through `Panel.editable_records`. Use `Commands.read`
+to handle pasted text, help and reset in the same update loop. Send
+`set Pick up bread` on the terminal or type just `Pick up bread` in the
+browser's Draft field.
+
+| Goal | Command from `pkgs/id` |
+| --- | --- |
+| Rebuild the HTML after edits | `python3 scripts/roc-kit.py build examples/field-notes --replace` |
+| Build the Linux terminal executable | `python3 scripts/roc-kit.py build examples/field-notes --target stdio` |
+| Build the ID world module | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
+| Search beyond the six portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
+| Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit` |
+
+Each build tests the core before producing the requested output. Pass
+`--output FILE` to choose a path in an existing directory. By default,
+`new` creates all three adapters. Use `new DEST --target core` for just
+the model or name one adapter to limit the scaffold. Generated manifests
+use relative paths to this tree. The
+[package guide](https://github.com/developing-today/code/blob/main/pkgs/id/packages/README.md)
+shows how to consume an exported bundle on another platform. Modules
+marked `source only` in the catalog stay in the repository.
+
 ## Package the baseline without requesting a provider
 
 A packaged app's manifest declares identity and at least one interface. Start
