@@ -382,9 +382,9 @@ fn acquire_init_permit(turn: &GuestTurn, accounting: GuestInitAccounting, fuel_l
             .budget
             .acquire_charged(&accounting.key, &accounting.account, fuel_limit)
     };
-    let permit = if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
-        handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
-    }) {
+    let permit = if tokio::runtime::Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
+    {
         tokio::task::block_in_place(acquire)
     } else {
         acquire()
@@ -2304,7 +2304,10 @@ mod tests {
         wat: &str,
         key: &str,
         account: &str,
-    ) -> (HibernatedWorld, std::sync::Arc<crate::guest_burn::GuestBurnBudget>) {
+    ) -> (
+        HibernatedWorld,
+        std::sync::Arc<crate::guest_burn::GuestBurnBudget>,
+    ) {
         let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
         let wasm = wat::parse_str(wat).unwrap();
         let module = Module::new(&engine, &wasm).unwrap();
@@ -3014,9 +3017,15 @@ mod tests {
 
         let mut first = pooled.instantiate(7).unwrap();
         let second = clone.instantiate(9).unwrap();
-        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
+        first
+            .memory
+            .write(&mut first.store, 60_000, &[0xa5; 32])
+            .unwrap();
         let mut tail = [0xff; 32];
-        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
+        second
+            .memory
+            .read(&second.store, 60_000, &mut tail)
+            .unwrap();
         assert_eq!(tail, [0; 32]);
     }
 
