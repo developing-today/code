@@ -68,6 +68,17 @@ pub struct FilingReceipt {
     before: Option<LabeledEntry>,
 }
 
+/// Why a group of selected filings could not be confirmed together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FilingBatchConfirmError {
+    /// No entries were supplied.
+    Empty,
+    /// The same path and content revision was supplied twice.
+    Repeated { index: usize },
+    /// There are not enough local revision numbers for the full batch.
+    RevisionLimit,
+}
+
 /// Why a batch could not be undone without changing some other edit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FilingBatchUndoError {
@@ -102,15 +113,55 @@ impl LocalFilingBook {
     /// Returns no receipt or state change if the local revision counter is full.
     pub fn confirm(&mut self, entry: &ManifestEntry, label: FilingLabel) -> Option<FilingReceipt> {
         let revision = self.next_revision.checked_add(1)?;
+        Some(self.apply_confirmation(entry, label, revision))
+    }
+
+    /// Confirm all selected entries together, returning receipts in input order.
+    ///
+    /// # Errors
+    /// Refuses empty batches, duplicate intake revisions, and a full local
+    /// counter without altering any label. An index is zero-based.
+    pub fn confirm_batch(
+        &mut self,
+        entries: &[(&ManifestEntry, FilingLabel)],
+    ) -> Result<Vec<FilingReceipt>, FilingBatchConfirmError> {
+        if entries.is_empty() {
+            return Err(FilingBatchConfirmError::Empty);
+        }
+        let count = u64::try_from(entries.len()).map_err(|_| FilingBatchConfirmError::RevisionLimit)?;
+        self.next_revision.checked_add(count).ok_or(FilingBatchConfirmError::RevisionLimit)?;
+
+        let mut keys = BTreeSet::new();
+        for (index, (entry, _)) in entries.iter().enumerate() {
+            if !keys.insert((entry.relative_path.as_str(), entry.blake3_digest)) {
+                return Err(FilingBatchConfirmError::Repeated { index });
+            }
+        }
+
+        let mut receipts = Vec::with_capacity(entries.len());
+        for (entry, label) in entries {
+            // The entire revision range was checked before the first update.
+            let revision = self.next_revision + 1;
+            receipts.push(self.apply_confirmation(entry, label.clone(), revision));
+        }
+        Ok(receipts)
+    }
+
+    fn apply_confirmation(
+        &mut self,
+        entry: &ManifestEntry,
+        label: FilingLabel,
+        revision: u64,
+    ) -> FilingReceipt {
         let key = (entry.relative_path.clone(), entry.blake3_digest);
         let before = self.labels.insert(key.clone(), LabeledEntry { revision, label });
         self.next_revision = revision;
-        Some(FilingReceipt {
+        FilingReceipt {
             scope: self.scope,
             key,
             revision,
             before,
-        })
+        }
     }
 
     /// Undo only while this exact update is current, never a later edit.
@@ -419,5 +470,55 @@ mod tests {
         assert_eq!(book.undo_batch(&[]), Err(FilingBatchUndoError::Empty));
         assert_eq!(book.undo_batch(&[&receipt, &receipt]), Err(FilingBatchUndoError::Repeated { index: 1 }));
         assert_eq!(book.label_for(&paper), Some(&filed));
+    }
+
+    #[test]
+    fn batch_confirmation_supports_same_path_distinct_revisions_and_one_undo() {
+        let first = entry("paper.txt", b"first");
+        let second = entry("paper.txt", b"second");
+        let prior = FilingLabel::new("Old", "review").unwrap();
+        let next = FilingLabel::new("New", "filed").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+        book.confirm(&first, prior.clone()).unwrap();
+        let receipts = book.confirm_batch(&[(&first, next.clone()), (&second, next.clone())]).unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert_eq!(receipts[0].revision, 2);
+        assert_eq!(receipts[1].revision, 3);
+        assert_eq!(book.label_for(&first), Some(&next));
+        assert_eq!(book.label_for(&second), Some(&next));
+        let undo = receipts.iter().collect::<Vec<_>>();
+        assert_eq!(book.undo_batch(&undo), Ok(()));
+        assert_eq!(book.label_for(&first), Some(&prior));
+        assert!(book.label_for(&second).is_none());
+    }
+
+    #[test]
+    fn batch_confirmation_rejects_a_duplicate_before_allocating_a_revision() {
+        let revision = entry("paper.txt", b"original");
+        let label = FilingLabel::new("New", "filed").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+        assert!(matches!(book.confirm_batch(&[]), Err(FilingBatchConfirmError::Empty)));
+        assert!(matches!(
+            book.confirm_batch(&[(&revision, label.clone()), (&revision, label)]),
+            Err(FilingBatchConfirmError::Repeated { index: 1 })
+        ));
+        assert_eq!(book.next_revision, 0);
+        assert!(book.label_for(&revision).is_none());
+    }
+
+    #[test]
+    fn batch_confirmation_refuses_when_only_some_revisions_fit() {
+        let first = entry("one.txt", b"one");
+        let second = entry("two.txt", b"two");
+        let label = FilingLabel::new("New", "filed").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+        book.next_revision = u64::MAX - 1;
+        assert!(matches!(
+            book.confirm_batch(&[(&first, label.clone()), (&second, label)]),
+            Err(FilingBatchConfirmError::RevisionLimit)
+        ));
+        assert_eq!(book.next_revision, u64::MAX - 1);
+        assert!(book.label_for(&first).is_none());
+        assert!(book.label_for(&second).is_none());
     }
 }
