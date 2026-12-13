@@ -4,7 +4,7 @@
 //! input paths and blob digests but never reads or modifies files, grants
 //! access, or persists anything across a restart.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
 use crate::ManifestEntry;
@@ -68,6 +68,17 @@ pub struct FilingReceipt {
     before: Option<LabeledEntry>,
 }
 
+/// Why a batch could not be undone without changing some other edit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FilingBatchUndoError {
+    /// No receipt was supplied.
+    Empty,
+    /// The receipt's local scope or revision is not current.
+    NotCurrent { index: usize },
+    /// The same entry was supplied twice.
+    Repeated { index: usize },
+}
+
 #[derive(Debug)]
 pub struct LocalFilingBook {
     scope: [u8; 16],
@@ -105,17 +116,48 @@ impl LocalFilingBook {
     /// Undo only while this exact update is current, never a later edit.
     /// A repeated, foreign, or out-of-order receipt is a no-op.
     pub fn undo(&mut self, receipt: &FilingReceipt) -> bool {
-        if receipt.scope != self.scope
-            || !self.labels.get(&receipt.key).is_some_and(|row| row.revision == receipt.revision)
-        {
+        if !self.receipt_is_current(receipt) {
             return false;
         }
+        self.undo_current(receipt);
+        true
+    }
+
+    /// Undo one set of current confirmations together or change nothing.
+    ///
+    /// # Errors
+    /// Refuses empty batches, repeated entries, and stale or foreign receipts.
+    /// Reported indexes are zero-based in the supplied order.
+    pub fn undo_batch(&mut self, receipts: &[&FilingReceipt]) -> Result<(), FilingBatchUndoError> {
+        if receipts.is_empty() {
+            return Err(FilingBatchUndoError::Empty);
+        }
+        let mut keys = BTreeSet::new();
+        for (index, receipt) in receipts.iter().enumerate() {
+            if !self.receipt_is_current(receipt) {
+                return Err(FilingBatchUndoError::NotCurrent { index });
+            }
+            if !keys.insert(&receipt.key) {
+                return Err(FilingBatchUndoError::Repeated { index });
+            }
+        }
+        for receipt in receipts {
+            self.undo_current(receipt);
+        }
+        Ok(())
+    }
+
+    fn receipt_is_current(&self, receipt: &FilingReceipt) -> bool {
+        receipt.scope == self.scope
+            && self.labels.get(&receipt.key).is_some_and(|row| row.revision == receipt.revision)
+    }
+
+    fn undo_current(&mut self, receipt: &FilingReceipt) {
         if let Some(before) = &receipt.before {
             self.labels.insert(receipt.key.clone(), before.clone());
         } else {
             self.labels.remove(&receipt.key);
         }
-        true
     }
 
     /// Project only explicitly selected, currently filed revisions.
@@ -330,5 +372,52 @@ mod tests {
         assert_eq!(retried, expected);
         assert!(book.undo(&receipt));
         assert!(book.project_selected(&selected).is_empty());
+    }
+
+    #[test]
+    fn batch_undo_restores_each_prior_label_and_removes_new_entries() {
+        let first = entry("paper.txt", b"first");
+        let second = entry("paper.txt", b"second");
+        let prior = FilingLabel::new("Old", "reading").unwrap();
+        let filed = FilingLabel::new("New", "archive").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+        book.confirm(&first, prior.clone()).unwrap();
+        let update = book.confirm(&first, filed.clone()).unwrap();
+        let created = book.confirm(&second, filed).unwrap();
+        assert_eq!(book.undo_batch(&[&created, &update]), Ok(()));
+        assert_eq!(book.label_for(&first), Some(&prior));
+        assert!(book.label_for(&second).is_none());
+        assert_eq!(book.undo_batch(&[&created]), Err(FilingBatchUndoError::NotCurrent { index: 0 }));
+    }
+
+    #[test]
+    fn batch_undo_does_not_apply_a_valid_prefix_before_later_refusal() {
+        let first = entry("one.txt", b"one");
+        let second = entry("two.txt", b"two");
+        let filed = FilingLabel::new("Filed", "archive").unwrap();
+        let later = FilingLabel::new("Later", "review").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+        let one = book.confirm(&first, filed.clone()).unwrap();
+        let stale = book.confirm(&second, filed.clone()).unwrap();
+        book.confirm(&second, later.clone()).unwrap();
+        assert_eq!(book.undo_batch(&[&one, &stale]), Err(FilingBatchUndoError::NotCurrent { index: 1 }));
+        assert_eq!(book.label_for(&first), Some(&filed));
+        assert_eq!(book.label_for(&second), Some(&later));
+
+        let mut other = LocalFilingBook::new([2; 16]);
+        let foreign = other.confirm(&second, filed.clone()).unwrap();
+        assert_eq!(book.undo_batch(&[&one, &foreign]), Err(FilingBatchUndoError::NotCurrent { index: 1 }));
+        assert_eq!(book.label_for(&first), Some(&filed));
+    }
+
+    #[test]
+    fn batch_undo_refuses_empty_or_duplicate_receipts() {
+        let paper = entry("paper.txt", b"paper");
+        let filed = FilingLabel::new("Filed", "archive").unwrap();
+        let mut book = LocalFilingBook::new([1; 16]);
+        let receipt = book.confirm(&paper, filed.clone()).unwrap();
+        assert_eq!(book.undo_batch(&[]), Err(FilingBatchUndoError::Empty));
+        assert_eq!(book.undo_batch(&[&receipt, &receipt]), Err(FilingBatchUndoError::Repeated { index: 1 }));
+        assert_eq!(book.label_for(&paper), Some(&filed));
     }
 }
