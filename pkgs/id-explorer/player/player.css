@@ -970,6 +970,8 @@ body:has(#game-dialog[open]) {overflow:hidden}
 #surface.nb-surface { max-height: none; overflow: visible; }
 .nb-editor { margin: 0; padding: 0; min-width: 0; border: none; }
 .nb-editor .row { gap: .4rem; }
+.nb-editor .nb-start { margin-bottom: .3rem; }
+.nb-library input, .nb-library summary { box-sizing: border-box; }
 .nb-editor button, .nb-editor select { min-height: 44px; }
 .nb-editor p { color: var(--muted); margin: .75rem 0; }
 .nb-tools { position: sticky; top: 0; background: var(--surface); padding: .35rem 0; z-index: 1; }
@@ -991,3 +993,24 @@ body:has(#game-dialog[open]) {overflow:hidden}
   .nb-cell label { width: 100%; }
 }
 @media (max-height: 430px) { .nb-tools { position: static; } }
+
+/* Document actions stay above the calculation toolbar on narrow screens. */
+.nb-library { margin: 0 0 .7rem; padding: .6rem; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.nb-library .row { gap: .5rem; }
+.nb-library input { flex: 1 1 11rem; min-width: 0; max-width: 100%; font-size: 1rem; }
+.nb-library button, .nb-library input, .nb-library summary { min-height: 44px; }
+.nb-library summary { line-height: 1.5; padding: .65rem 0; overflow-wrap: anywhere; cursor: pointer; }
+.nb-library > details { margin: 0; }
+.nb-library > details > summary { color: var(--accent); font-weight: 650; }
+.nb-library input[type=search] { width: 100%; }
+.nb-storage { display: block; color: var(--muted); margin-top: .45rem; font-size: .85rem; overflow-wrap: anywhere; }
+.nb-results { max-height: 48vh; overflow: auto; }
+.nb-results article { padding: .65rem .25rem 0; border-bottom: 1px solid var(--border); }
+.nb-results .nb-open { flex: 1; color: var(--accent); text-align: left; }
+.nb-results button { max-width: 100%; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+.nb-results details button { display: block; width: 100%; margin-bottom: .4rem; }
+@media (max-width: 540px) {
+  .nb-library .row input { flex-basis: 100%; }
+  .nb-library > .row button { flex: 1; }
+}

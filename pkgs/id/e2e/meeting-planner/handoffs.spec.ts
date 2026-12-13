@@ -81,3 +81,65 @@ test("choose, cancel, revoke and retry across browser and fresh terminal process
   });
   expect(await readFile(source, "utf8")).toEqual(original);
 });
+
+test("revocation while another tab holds an open draft blocks stale confirmation", async ({ page, context }, info) => {
+  const source = info.outputPath("selection.json");
+  const journal = info.outputPath("drafts.db");
+  const original = JSON.stringify({ ...JSON.parse(await readFile(fixture, "utf8")), expires_at: "2099-03-08T12:00:00Z" });
+  await writeFile(source, original);
+  const ticket = cli("review", "--selection-file", source, "--issue", "--journal", journal).split("\n")[0].split(" ")[1];
+  await serve(both, journal, async base => {
+    const url = base + "/handoff?ticket=" + ticket + "&origin=America%2FChicago";
+    const sender = await context.newPage();
+    await Promise.all([sender.goto(url), page.goto(url)]);
+    await page.getByRole("listitem").filter({ hasText: "meeting-planner (" }).getByRole("link").click();
+    await expect(page.getByRole("button", { name: "Save initial draft" })).toBeVisible();
+    await sender.getByRole("button", { name: "Revoke handoff" }).click();
+    await expect(sender.getByText(/Handoff revoked/)).toBeVisible();
+    await page.getByRole("button", { name: "Save initial draft" }).click();
+    await expect(page.getByRole("alert")).toContainText("Unknown or revoked handoff.");
+    await expect(page.getByRole("status")).toHaveCount(0);
+  });
+  const remaining = execFileSync("python3", ["-c",
+    "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(db.execute('SELECT count(*) FROM date_drafts').fetchone()[0])",
+    journal], { encoding: "utf8", timeout: 10000 }).trim();
+  expect(remaining).toBe("0");
+  expect(await readFile(source, "utf8")).toEqual(original);
+});
+
+test("competing open destination tabs save exactly one durable draft", async ({ page, context }, info) => {
+  const source = info.outputPath("selection.json");
+  const journal = info.outputPath("drafts.db");
+  const original = JSON.stringify({ ...JSON.parse(await readFile(fixture, "utf8")), expires_at: "2099-03-08T12:00:00Z" });
+  await writeFile(source, original);
+  const ticket = cli("review", "--selection-file", source, "--issue", "--journal", journal).split("\n")[0].split(" ")[1];
+  const route = "/handoff?ticket=" + ticket + "&origin=America%2FChicago";
+  const other = await context.newPage();
+  let winner = "";
+  await serve(both, journal, async base => {
+    await Promise.all([page.goto(base + route), other.goto(base + route)]);
+    await Promise.all([
+      page.getByRole("listitem").filter({ hasText: "meeting-planner (" }).getByRole("link").click(),
+      other.getByRole("listitem").filter({ hasText: "meeting-planner-utc" }).getByRole("link").click(),
+    ]);
+    await Promise.all([page, other].map(tab => tab.getByRole("button", { name: "Save initial draft" }).click()));
+    const localSaved = await page.getByRole("status").count();
+    const utcSaved = await other.getByRole("status").count();
+    expect(localSaved + utcSaved).toBe(1);
+    winner = localSaved === 1 ? "meeting-planner" : "meeting-planner-utc";
+    await expect((localSaved === 1 ? other : page).getByRole("alert")).toContainText("already saved a different draft");
+  });
+  const row = execFileSync("python3", ["-c",
+    "import json,sqlite3,sys; db=sqlite3.connect(sys.argv[1]); print(json.dumps(db.execute('SELECT recipient, origin FROM date_drafts').fetchall()))",
+    journal], { encoding: "utf8", timeout: 10000 });
+  expect(JSON.parse(row)).toEqual([[winner, winner === "meeting-planner" ? "America/Chicago" : "UTC"]]);
+  await serve(both, journal, async base => {
+    await page.goto(base + route);
+    const link = page.getByRole("link", { name: "Open local draft" });
+    await expect(link).toHaveCount(1);
+    await link.click();
+    await expect(page.getByRole("status")).toContainText("Initial draft saved");
+    await expect(page.getByLabel("Starting time zone")).toHaveValue(winner === "meeting-planner" ? "America/Chicago" : "UTC");
+  });
+  expect(await readFile(source, "utf8")).toEqual(original);
+});
