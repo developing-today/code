@@ -187,9 +187,7 @@ fn parse_varspec(text: &str) -> Result<VarSpec, ParseError> {
     if name_part.is_empty()
         || name_part.starts_with('.')
         || name_part.ends_with('.')
-        || name_part
-            .chars()
-            .any(|c| !is_varchar(c) && c != '.')
+        || name_part.chars().any(|c| !is_varchar(c) && c != '.')
     {
         let bad = name_part
             .chars()
@@ -413,7 +411,10 @@ pub fn expand(template: &str, vars: &[(&str, &str)]) -> Result<String, ExpandErr
                             .vars
                             .iter()
                             .map(|spec| {
-                                Ok(encode_value(op, &apply_prefix(spec, lookup(vars, &spec.name)?)))
+                                Ok(encode_value(
+                                    op,
+                                    &apply_prefix(spec, lookup(vars, &spec.name)?),
+                                ))
                             })
                             .collect();
                         out.push_str(&parts?.join(","));
@@ -423,7 +424,10 @@ pub fn expand(template: &str, vars: &[(&str, &str)]) -> Result<String, ExpandErr
                             .vars
                             .iter()
                             .map(|spec| {
-                                Ok(encode_value(op, &apply_prefix(spec, lookup(vars, &spec.name)?)))
+                                Ok(encode_value(
+                                    op,
+                                    &apply_prefix(spec, lookup(vars, &spec.name)?),
+                                ))
                             })
                             .collect();
                         let joined = parts?.join(",");

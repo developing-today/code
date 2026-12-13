@@ -54,48 +54,48 @@ Document under test (RFC 6901 §5 example):
 }
 ```
 
-| Pointer (string form) | Fragment form | Expected result |
-| --- | --- | --- |
-| `` (empty) | `#` | the whole document |
-| `/foo` | `#/foo` | `["bar", "baz"]` |
-| `/foo/0` | `#/foo/0` | `"bar"` |
-| `/` | `#/` | `0` |
-| `/a~1b` | `#/a~1b` | `1` |
-| `/c%d` | `#/c%25d` | `2` |
-| `/e^f` | `#/e%5Ef` | `3` |
-| `/g\|h` | `#/g%7Ch` | `4` |
-| `/i\j` | `#/i%5Cj` | `5` |
-| `/k"l` | `#/k%22l` | `6` |
-| `/ ` | `#/%20` | `7` |
-| `/m~0n` | `#/m~0n` | `8` |
+| Pointer (string form) | Fragment form | Expected result    |
+| --------------------- | ------------- | ------------------ |
+| `` (empty)            | `#`           | the whole document |
+| `/foo`                | `#/foo`       | `["bar", "baz"]`   |
+| `/foo/0`              | `#/foo/0`     | `"bar"`            |
+| `/`                   | `#/`          | `0`                |
+| `/a~1b`               | `#/a~1b`      | `1`                |
+| `/c%d`                | `#/c%25d`     | `2`                |
+| `/e^f`                | `#/e%5Ef`     | `3`                |
+| `/g\|h`               | `#/g%7Ch`     | `4`                |
+| `/i\j`                | `#/i%5Cj`     | `5`                |
+| `/k"l`                | `#/k%22l`     | `6`                |
+| `/ `                  | `#/%20`       | `7`                |
+| `/m~0n`               | `#/m~0n`      | `8`                |
 
 Order-critical vectors (the point of this spec):
 
-| Pointer | Must resolve to | Must NOT resolve to |
-| --- | --- | --- |
-| `/m~01n` against `{"m~1n": "A", "m/n": "B"}` | `"A"` (token `~01` → `~1`) | `"B"` |
-| `/a~01b` against `{"a~1b": 1, "a/b": 2}` | `1` | `2` |
-| `/~0~1` against `{"~/": 3}` | `3` | error |
+| Pointer                                      | Must resolve to            | Must NOT resolve to |
+| -------------------------------------------- | -------------------------- | ------------------- |
+| `/m~01n` against `{"m~1n": "A", "m/n": "B"}` | `"A"` (token `~01` → `~1`) | `"B"`               |
+| `/a~01b` against `{"a~1b": 1, "a/b": 2}`     | `1`                        | `2`                 |
+| `/~0~1` against `{"~/": 3}`                  | `3`                        | error               |
 
 Malformed-pointer vectors — all must be errors, never silent coercions:
 
-| Pointer | Why it errors |
-| --- | --- |
-| `/a~2b` | `~` not followed by `0` or `1` (§3: the string is invalid) |
-| `/a~` | trailing `~` with no digit |
-| `foo` | non-empty pointer not starting with `/` |
-| `/foo/-` (read) | `-` names no existing element (§4) |
-| `/foo/01` | array index with a leading zero is not a valid index token for arrays (§4 ABNF: `0` or digits without leading zero) |
-| `/foo/3` against a 2-element array (read) | index out of bounds |
+| Pointer                                   | Why it errors                                                                                                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `/a~2b`                                   | `~` not followed by `0` or `1` (§3: the string is invalid)                                                          |
+| `/a~`                                     | trailing `~` with no digit                                                                                          |
+| `foo`                                     | non-empty pointer not starting with `/`                                                                             |
+| `/foo/-` (read)                           | `-` names no existing element (§4)                                                                                  |
+| `/foo/01`                                 | array index with a leading zero is not a valid index token for arrays (§4 ABNF: `0` or digits without leading zero) |
+| `/foo/3` against a 2-element array (read) | index out of bounds                                                                                                 |
 
 Append-semantics vectors (write operations, RFC 6902 `add`):
 
-| Operation | Document | Result |
-| --- | --- | --- |
-| add `/foo/-` = `"qux"` | `{"foo": ["bar", "baz"]}` | `{"foo": ["bar", "baz", "qux"]}` |
-| add `/foo/1` = `"qux"` | same | `{"foo": ["bar", "qux", "baz"]}` (insert, not replace) |
-| remove `/foo/-` | any | error |
-| replace `/foo/-` | any | error |
+| Operation              | Document                  | Result                                                 |
+| ---------------------- | ------------------------- | ------------------------------------------------------ |
+| add `/foo/-` = `"qux"` | `{"foo": ["bar", "baz"]}` | `{"foo": ["bar", "baz", "qux"]}`                       |
+| add `/foo/1` = `"qux"` | same                      | `{"foo": ["bar", "qux", "baz"]}` (insert, not replace) |
+| remove `/foo/-`        | any                       | error                                                  |
+| replace `/foo/-`       | any                       | error                                                  |
 
 ## 3. Property-based tests (the deliverable this issue asks for)
 

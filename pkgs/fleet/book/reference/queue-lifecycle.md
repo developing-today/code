@@ -608,7 +608,7 @@ usage: repo-queue lane-share [--from <date>] [--through <date>] [--days <n>] [--
 | `--through` | YYYY-MM-DD | today (UTC)   | Last day of the inclusive measurement range. Must be passed together with `--from`.                                          |
 | `--days`    | count      | 8             | Range length in days ending today (UTC) when `--from`/`--through` are absent: a full 7-day window plus the day it closes on. |
 | `--out`     | path       | unset         | Also write the printed document to this file — the daily producer's `lane-share.json`.                                       |
-| `--summary` | flag       | unset         | Print one readout-ready 7-day share line instead of the JSON document; `--out` still writes the JSON document.                 |
+| `--summary` | flag       | unset         | Print one readout-ready 7-day share line instead of the JSON document; `--out` still writes the JSON document.               |
 
 **Behaviour.** Calls the broker's `POST /lane-share-rows`
 (#1657), which starts from every terminal task in the range and

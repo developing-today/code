@@ -7,7 +7,7 @@
 //! bookkeeping). Flights are scripted segment lists on a
 //! microsecond clock, including reordered and tail-dropped cases.
 
-use idp_provider::rack_tlp::{Rack, Segment, Tlp, REO_WND_RESET_EPISODES};
+use idp_provider::rack_tlp::{REO_WND_RESET_EPISODES, Rack, Segment, Tlp};
 
 fn seg(seq: u64, xmit_time_us: u64, acked: bool) -> Segment {
     Segment {

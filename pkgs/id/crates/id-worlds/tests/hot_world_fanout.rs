@@ -147,3 +147,14 @@ async fn single_world_batched_fanout() -> Result<()> {
     }
     Ok(())
 }
+
+/// Repeat only the known slow 128-seat case; run on a Fleet runner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "manual 128-seat Fleet repeat, 30 seconds plus drain and recovery"]
+async fn single_world_128_repeat() -> Result<()> {
+    for attempt in 1..=3 {
+        println!("starting 128-seat repeat={attempt} rate=512");
+        tokio::time::timeout(Duration::from_secs(90), measure(128, 512)).await??;
+    }
+    Ok(())
+}

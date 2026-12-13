@@ -3,7 +3,7 @@
 //! #25111.
 
 use idp_provider::revocation_policy::{
-    http_status, LookupPath, RevocationService, RevokeOutcome, TokenKind,
+    LookupPath, RevocationService, RevokeOutcome, TokenKind, http_status,
 };
 
 fn service_with_access() -> RevocationService {

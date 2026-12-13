@@ -93,13 +93,11 @@ fn webhook_is_stateless_validation(webhook: &Value) -> bool {
         Some(Value::Array(rules)) if !rules.is_empty() => rules,
         _ => return false,
     };
-    rules.iter().all(|rule| {
-        match rule.get("operations") {
-            Some(Value::Array(ops)) if !ops.is_empty() => ops
-                .iter()
-                .all(|op| matches!(op.as_str(), Some("CREATE") | Some("UPDATE"))),
-            _ => false,
-        }
+    rules.iter().all(|rule| match rule.get("operations") {
+        Some(Value::Array(ops)) if !ops.is_empty() => ops
+            .iter()
+            .all(|op| matches!(op.as_str(), Some("CREATE") | Some("UPDATE"))),
+        _ => false,
     })
 }
 

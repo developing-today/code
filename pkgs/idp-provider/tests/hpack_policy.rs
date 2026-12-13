@@ -2,8 +2,8 @@
 //! Oracle: RFC 7541 (HPACK), as named in #25089.
 
 use idp_provider::hpack_policy::{
-    audit_header_block, classify_first_byte, entry_size, must_never_index, DynamicTable,
-    LiteralForm, PolicyError, ENTRY_OVERHEAD_OCTETS,
+    DynamicTable, ENTRY_OVERHEAD_OCTETS, LiteralForm, PolicyError, audit_header_block,
+    classify_first_byte, entry_size, must_never_index,
 };
 
 #[test]
@@ -43,14 +43,8 @@ fn first_byte_classification_matches_rfc7541_section6() {
         LiteralForm::DynamicTableSizeUpdate
     );
     // 0001xxxx — Literal, Never Indexed.
-    assert_eq!(
-        classify_first_byte(0x10),
-        LiteralForm::LiteralNeverIndexed
-    );
-    assert_eq!(
-        classify_first_byte(0x1F),
-        LiteralForm::LiteralNeverIndexed
-    );
+    assert_eq!(classify_first_byte(0x10), LiteralForm::LiteralNeverIndexed);
+    assert_eq!(classify_first_byte(0x1F), LiteralForm::LiteralNeverIndexed);
     // 0000xxxx — Literal, Without Indexing.
     assert_eq!(
         classify_first_byte(0x00),
@@ -87,10 +81,10 @@ fn sensitive_fields_pass_only_as_never_indexed() {
 #[test]
 fn audit_reports_every_violation_in_order() {
     let block = [
-        (":method", 0x82u8),        // indexed, fine
-        ("authorization", 0x47u8),  // incremental indexing: violation
-        ("cookie", 0x10u8),         // never indexed, fine
-        ("cookie", 0x00u8),         // without indexing: violation
+        (":method", 0x82u8),       // indexed, fine
+        ("authorization", 0x47u8), // incremental indexing: violation
+        ("cookie", 0x10u8),        // never indexed, fine
+        ("cookie", 0x00u8),        // without indexing: violation
     ];
     let errs = audit_header_block(&block);
     assert_eq!(errs.len(), 2);

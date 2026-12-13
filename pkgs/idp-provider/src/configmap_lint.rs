@@ -177,8 +177,7 @@ pub fn evaluate(doc: &Value) -> Vec<Finding> {
             }
         }
     }
-    findings.sort_by(|a, b| {
-        (&a.kind, &a.namespace, &a.name).cmp(&(&b.kind, &b.namespace, &b.name))
-    });
+    findings
+        .sort_by(|a, b| (&a.kind, &a.namespace, &a.name).cmp(&(&b.kind, &b.namespace, &b.name)));
     findings
 }

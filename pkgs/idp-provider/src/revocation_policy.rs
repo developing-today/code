@@ -86,7 +86,10 @@ pub enum RevokeOutcome {
     /// The token existed and is now revoked. `cascaded` lists the
     /// additional token values invalidated by the refresh-token
     /// cascade (§2.1), in registration order.
-    Revoked { path: LookupPath, cascaded: Vec<String> },
+    Revoked {
+        path: LookupPath,
+        cascaded: Vec<String>,
+    },
     /// The token is unknown or was already revoked. Per §2.2 this
     /// is indistinguishable from success on the wire (HTTP 200).
     UnknownOrAlreadyRevoked,
@@ -151,10 +154,7 @@ impl RevocationService {
     /// Whether `value` names a token that is currently active
     /// (registered and not revoked).
     pub fn is_active(&self, value: &str) -> bool {
-        self.tokens
-            .get(value)
-            .map(|r| !r.revoked)
-            .unwrap_or(false)
+        self.tokens.get(value).map(|r| !r.revoked).unwrap_or(false)
     }
 
     fn lookup(&self, value: &str, hint: Option<TokenKind>) -> Option<(TokenKind, LookupPath)> {
@@ -170,7 +170,11 @@ impl RevocationService {
     /// (already known to be present — see
     /// [`RevocationService::revoke_request`]) and the raw
     /// `token_type_hint` parameter, if any.
-    pub fn revoke(&mut self, value: &str, raw_hint: Option<&str>) -> Result<RevokeOutcome, RevokeError> {
+    pub fn revoke(
+        &mut self,
+        value: &str,
+        raw_hint: Option<&str>,
+    ) -> Result<RevokeOutcome, RevokeError> {
         let hint = raw_hint.and_then(TokenKind::from_hint);
         let (kind, path) = match self.lookup(value, hint) {
             Some(found) => found,

@@ -4,7 +4,7 @@
 //! must stay within the IEEE 754 safe range
 //! [-(2^53)+1, 2^53-1]; larger IDs travel as strings).
 
-use idp_provider::ijson_lint::{evaluate, Finding, Problem, MAX_SAFE_INTEGER};
+use idp_provider::ijson_lint::{Finding, MAX_SAFE_INTEGER, Problem, evaluate};
 
 fn problems(text: &str) -> Vec<Problem> {
     evaluate(text).into_iter().map(|f| f.problem).collect()
@@ -71,15 +71,11 @@ fn paired_surrogates_pass() {
 fn unsafe_integers_are_reported_with_the_literal() {
     assert_eq!(
         problems(r#"{"id": 9223372036854775807}"#),
-        vec![Problem::UnsafeInteger(
-            "9223372036854775807".to_string()
-        )]
+        vec![Problem::UnsafeInteger("9223372036854775807".to_string())]
     );
     assert_eq!(
         problems("-9007199254740992"),
-        vec![Problem::UnsafeInteger(
-            "-9007199254740992".to_string()
-        )]
+        vec![Problem::UnsafeInteger("-9007199254740992".to_string())]
     );
     // An integer too large for an i128 is unsafe by construction.
     assert_eq!(
@@ -116,7 +112,16 @@ fn big_ids_as_strings_pass() {
 
 #[test]
 fn malformed_input_is_a_finding_not_a_panic() {
-    for text in ["", "{", "{\"a\":}", "[1,", "\"unterminated", "tru", "{\"a\" 1}", "1 2"] {
+    for text in [
+        "",
+        "{",
+        "{\"a\":}",
+        "[1,",
+        "\"unterminated",
+        "tru",
+        "{\"a\" 1}",
+        "1 2",
+    ] {
         let findings = evaluate(text);
         assert!(
             findings
@@ -137,9 +142,6 @@ fn findings_carry_document_order_and_offsets() {
         Problem::UnsafeInteger("9007199254740993".to_string())
     );
     assert_eq!(findings[0].offset, 7);
-    assert_eq!(
-        findings[1].problem,
-        Problem::DuplicateKey("id".to_string())
-    );
+    assert_eq!(findings[1].problem, Problem::DuplicateKey("id".to_string()));
     assert!(findings[1].offset > findings[0].offset);
 }
