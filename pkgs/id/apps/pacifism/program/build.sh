@@ -11,7 +11,7 @@ WASM_OPT="${WASM_OPT:-wasm-opt}"
 if [ ! -f ../../../examples/roc-world/targets/wasm32/host.wasm ]; then
   (cd ../../../examples/roc-world && bash ./build-host.sh >/dev/null)
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=pacifism.wasm
+"$ROC" build main.roc --target=wasm32 --wasm-memory=10485760 --output=pacifism.wasm
 $WASM_OPT -Os --all-features pacifism.wasm -o pacifism.wasm.opt
 mv pacifism.wasm.opt pacifism.wasm
 $WASM_TOOLS strip pacifism.wasm -o pacifism.wasm.stripped

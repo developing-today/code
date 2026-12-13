@@ -11,7 +11,7 @@ out=sprite-studio.wasm
 if [[ ! -f "$platform/targets/wasm32/host.wasm" ]]; then
   (cd "$platform" && bash ./build-host.sh >/dev/null)
 fi
-"$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output="$out"
+"$ROC" build main.roc --target=wasm32 --wasm-memory=10485760 --output="$out"
 "${WASM_OPT:-wasm-opt}" -Os --all-features "$out" -o "$out.opt"
 "${WASM_TOOLS:-wasm-tools}" strip "$out.opt" -o "$out"
 rm "$out.opt"
