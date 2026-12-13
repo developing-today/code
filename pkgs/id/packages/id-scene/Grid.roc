@@ -123,6 +123,60 @@ Grid := {}.{
         }
     }
 
+    ## Move a fixed number of cardinal cells in constant time. Stop
+    ## rejects overshoot without moving; Wrap reduces a stride modulo
+    ## the selected axis. This does not inspect obstacles on the path.
+    step_by : Board, Cell, Direction, Edges, U64 -> Try(Cell, [Outside, Boundary])
+    step_by = |board, cell, direction, edges, count| {
+        if !contains(board, cell) {
+            Err(Outside)
+        } else {
+            match direction {
+                Direction.North => match advance_axis(cell.y, board.rows, Bool.False, edges, count) {
+                    Ok(y) => Ok({ ..cell, y })
+                    Err(Boundary) => Err(Boundary)
+                }
+                Direction.East => match advance_axis(cell.x, board.columns, Bool.True, edges, count) {
+                    Ok(x) => Ok({ ..cell, x })
+                    Err(Boundary) => Err(Boundary)
+                }
+                Direction.South => match advance_axis(cell.y, board.rows, Bool.True, edges, count) {
+                    Ok(y) => Ok({ ..cell, y })
+                    Err(Boundary) => Err(Boundary)
+                }
+                Direction.West => match advance_axis(cell.x, board.columns, Bool.False, edges, count) {
+                    Ok(x) => Ok({ ..cell, x })
+                    Err(Boundary) => Err(Boundary)
+                }
+            }
+        }
+    }
+
+    advance_axis : U64, U64, Bool, Edges, U64 -> Try(U64, [Boundary])
+    advance_axis = |coordinate, period, positive, edges, count| {
+        match edges {
+            Edges.Stop =>
+                if positive {
+                    if count > period - 1 - coordinate { Err(Boundary) }
+                    else { Ok(coordinate + count) }
+                } else {
+                    if count > coordinate { Err(Boundary) }
+                    else { Ok(coordinate - count) }
+                }
+            Edges.Wrap => {
+                stride = count % period
+                if positive {
+                    to_seam = period - coordinate
+                    if stride >= to_seam { Ok(stride - to_seam) }
+                    else { Ok(coordinate + stride) }
+                } else {
+                    if stride > coordinate { Ok(period - (stride - coordinate)) }
+                    else { Ok(coordinate - stride) }
+                }
+            }
+        }
+    }
+
     step : Board, Cell, Direction, Edges -> Try(Cell, [Outside, Boundary])
     step = |board, cell, direction, edges| {
         if !contains(board, cell) {
