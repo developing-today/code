@@ -1,6 +1,7 @@
-// Public Launchpad injects this module only into its hosted examples. The room
+// Public Launchpad injects this module only into its hosted apps. The room
 // lives outside the guest app. Its dedicated composer is the only write path.
 // App commands, local files, records and explicit peer targets never enter it.
+import { roomDrafts } from "./drafts.mjs";
 import { hasOverride } from "./target.mjs";
 
 const api = "/try/graph/api";
@@ -54,21 +55,25 @@ export function conversationURL(room, id, forum = room === "forum") {
   return "/try/player/?" + new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
 }
 
-async function request(room, filters, post) {
+async function request(room, filters, post, viewer) {
   if (room !== defaultRoom(new URL(location.href), document.body.dataset.graphRoom, navigator.onLine)) {
     throw new Error("Public room disconnected.");
   }
   const params = new URLSearchParams({room,...filters});
   const response = await fetch(post ? api : api+"?"+params, {
-    ...(post ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(post)} : {}),
+    ...(post ? {method:"POST",headers:{"Content-Type":"application/json","X-ID-Viewer":viewer},body:JSON.stringify(post)} : {}),
     cache:"no-store", redirect:"error", credentials:"same-origin", referrerPolicy:"no-referrer",
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Unable to reach the public room.");
+  if (!response.ok) {
+    const error = new Error(data.error || "Unable to reach the public room.");
+    error.accountChanged = post && (response.status===401 || response.status===409);
+    throw error;
+  }
   return data;
 }
 
-// The public room is the primary interface for social examples. Keep
+// The public room is the primary interface for Chat and Forums. Keep
 // local Roc inputs separate even if the guest finishes loading first.
 export function primaryRoom(url) {
   return ["irc","phpbb"].includes(url.searchParams.get("app")) && defaultRoom(url) !== null;
@@ -118,19 +123,27 @@ function mount(room) {
   if (!host.isConnected) (document.querySelector("main") || document.body).append(host);
   const primary = host.hasAttribute("data-public-room") && primaryRoom(new URL(location.href));
   if (primary) {
-    const local = document.getElementById("status");
-    local.before(host, element("h2","Local demo"));
+    const local = element("details",null,{id:"local-workspace"});
+    document.getElementById("status").before(host,local);
+    local.append(element("summary","On this device"),
+      element("p","This workspace stays in this browser profile. Nothing typed here is posted to the public room."));
+    for (const id of ["status","surface","controls","restart"]) {
+      const node=document.getElementById(id);
+      if (node) local.append(node);
+    }
     host.dataset.primary = "true";
   }
   const root = host.attachShadow({mode:"open"});
-  // Keep example shortcuts from consuming text typed in the composer.
+  // Keep app shortcuts from consuming text typed in the composer.
   root.addEventListener("keydown", event => event.stopPropagation());
   const panel = element("details");
   root.append(element("link",null,{rel:"stylesheet",href:"/try/community/panel.css"}),panel);
-  const summary = element("summary", room === "connections" ? "Browse public collections" : "Public discussion · #" + room);
+  const summary = element("summary",room === "connections" ? "Browse public collections" :
+    (primary ? "Public · #" : "Public discussion · #")+room);
   const status = element("p", "", {role:"status"});
   const list = element("ol", null, {"aria-label":"Newest posts first"});
   const forum = room === "forum" || (room !== "connections" && new URL(location.href).searchParams.get("app") === "phpbb");
+  panel.classList.add(forum ? "forum" : "chat");
   const initial = new URL(location.href).searchParams.get("thread");
   let thread = room !== "connections" && primary ? initial : null;
   let topics = forum;
@@ -138,23 +151,57 @@ function mount(room) {
   const home = button(forum ? "Topics" : "All messages", () => changeView(null,forum));
   const activity = button("All posts", () => changeView(null,false));
   const heading = element("h3", null, {class:"context"});
-  const drafts = new Map();
+  let drafts;
   const older = button("Older posts", () => load(next));
   if (room !== "connections") {
     const links = element("nav",null,{class:"tools","aria-label":"Public rooms"});
-    for (const [name, app] of [["Chat","irc"],["Forum","phpbb"]]) {
-      if (room !== name.toLowerCase()) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
+    if (primary) links.append(button("Change room",()=>{
+      const dialog=element("dialog",null,{"aria-label":"Open a public room"});
+      const form=element("form",null,{class:"switch-room"});
+      const name=element("input",null,{required:"",maxlength:48,autocapitalize:"none",autocomplete:"off",
+        "aria-label":"Room name",value:room,spellcheck:"false"});
+      const error=element("p","",{role:"alert"});
+      const actions=element("div",null,{class:"tools delivery"});
+      actions.append(button("Cancel",()=>dialog.close()),element("button","Open room",{type:"submit"}));
+      form.append(element("strong","Open a public room"),name,
+        element("p","Use lowercase letters, numbers, dashes or underscores. Anyone with the room name can read its posts."),
+        error,actions);
+      form.onsubmit=event=>{
+        event.preventDefault();
+        const value=name.value.trim().toLowerCase();
+        if (!validRoom.test(value) || value==="connections") {
+          error.textContent="Choose another name starting with a letter or number.";
+          return;
+        }
+        if (busy) return;
+        const url=new URL(location.href);
+        url.searchParams.set("room",value);
+        url.searchParams.delete("thread");
+        location.assign(url);
+      };
+      dialog.append(form);
+      dialog.onclose=()=>dialog.remove();
+      root.append(dialog);
+      dialog.showModal();
+      name.select();
+    }));
+    for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","phpbb","forum"]]) {
+      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
     }
     links.append(element("a","Connections",{href:"/try/graph/",target:"_blank",rel:"noopener"}));
     panel.append(summary,links);
+    links.classList.add("destinations");
   }
   const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1",target:"_blank",rel:"noopener"});
-  const composer = element("form");
+  login.className="login";
+  const composer = element("form", null, {autocomplete:"off","aria-label":"Post to #"+room});
+  const feedback = element("small", "", {class:"draft-state"});
+  const row = element("div", null, {class:"tools delivery"});
   const title = element("input", null, {maxlength:120, placeholder:"Topic title (optional)", "aria-label":"Topic title"});
   const input = element("textarea", null, {rows:2, required:"", maxlength:32768,
     "aria-label":"Message to everyone in #"+room, placeholder:"Write a public message…"});
   const send = element("button","Post publicly",{type:"submit"});
-  const reply = element("span");
+  const reply = element("span",null,{class:"reply-label"});
   const cancel = button("Cancel reply", () => {
     if (thread) changeView(null);
     else setReply();
@@ -175,6 +222,7 @@ function mount(room) {
     if (!input.value.split("\n").includes(link.href)) {
       input.value += (input.value && !input.value.endsWith("\n") ? "\n" : "") + link.href;
     }
+    edited();
     input.focus();
   });
   if (deal && source) {
@@ -183,13 +231,23 @@ function mount(room) {
     refreshDeal();
     composer.append(insert);
   }
-  composer.append(send);
+  const discard = button("Discard", () => {
+    if (!busy && confirm("Discard this unsent draft?")) {
+      title.value = input.value = "";
+      edited();
+      input.focus();
+    }
+  });
+  discard.hidden=true;
+  row.append(discard,send);
+  composer.append(row,feedback);
   login.hidden = composer.hidden = older.hidden = true;
-  const tools = element("div", null, {class:"tools"});
+  const tools = element("div", null, {class:"tools navigation"});
   tools.append(home,activity,refresh,login);
   if (!summary.isConnected) panel.append(summary);
-  panel.append(element("p",room === "connections" ? "Open a collection to review its ID before importing." : "Anyone can read these posts. Only messages you post here are shared."),
-    tools, heading, composer, status, list, older);
+  const guidance=element("p",room === "connections" ? "Open a collection to review its ID before importing." :
+    "Anyone can read this room. Only posts you send here are public.",{class:"guidance"});
+  panel.append(guidance, tools, heading, composer, status, list, older);
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
 
   function describeView() {
@@ -203,30 +261,66 @@ function mount(room) {
     activity.hidden = !forum;
     home.setAttribute("aria-pressed",String(!thread && topics));
     activity.setAttribute("aria-pressed",String(!thread && !topics));
-    heading.textContent = thread !== null ? "Conversation" : forum ? (topics ? "Topics" : "Latest activity") : "";
+    heading.textContent = thread !== null ? "Conversation" : "";
     list.setAttribute("aria-label", thread !== null ? "Original post and direct replies" : topics ? "Newest topics first" : "Newest posts first");
     older.textContent = thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
   }
   describeView();
 
-  // In-memory drafts belong to an exact reply target. Changing views must
-  // not silently turn a room message into a reply or vice versa.
-  function setReply(item, focus = true) {
-    if (replyTo !== item?.id) {
-      if (input.value || title.value) drafts.set(replyTo,{text:input.value,title:title.value,pending});
-      else drafts.delete(replyTo);
-      const draft = drafts.get(item?.id);
+  // The room draft, each reply and an interrupted delivery keep independent
+  // state. Restoring a draft never triggers a network write.
+  function describeDraft(note) {
+    const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
+    const bytes = new TextEncoder().encode(text).length;
+    discard.hidden = !title.value && !input.value;
+    feedback.textContent = [note,bytes>24576 ? bytes.toLocaleString()+" / 32,768 bytes" : ""].filter(Boolean).join(" · ");
+    feedback.classList.toggle("warning",bytes>32768 || note.includes("only in this tab"));
+  }
+  function persist() {
+    if (!drafts) return;
+    const note=drafts.write(replyTo,input.value,title.value,pending?.nonce);
+    describeDraft(note);
+  }
+  function edited() {
+    pending=undefined;
+    persist();
+  }
+  input.oninput = title.oninput = edited;
+  input.addEventListener("keydown",event=>{
+    if (event.key==="Enter" && !event.isComposing && (event.ctrlKey || event.metaKey) && !busy) {
+      event.preventDefault();
+      composer.requestSubmit();
+    }
+  });
+  function setReply(item, focus = true, restore = false) {
+    if (restore || replyTo !== item?.id) {
+      const draft = drafts?.read(item?.id);
       input.value = draft?.text ?? "";
       title.value = draft?.title ?? "";
-      pending = draft?.pending;
+      pending = draft?.nonce ? {room, replyTo:item?.id, nonce:draft.nonce,
+        text:postText(forum ? "forum" : room,title.value,input.value,item?.id)} : undefined;
+      replyTo = item?.id;
+      describeDraft(!input.value && !title.value ? "" :
+        pending ? "Delivery unconfirmed. Send again to retry." :
+        draft?.saved ? "Draft saved on this device" : "Draft only in this tab");
     }
-    replyTo = item?.id;
+    if (restore || item || focus) drafts?.select(replyTo);
     cancel.hidden = !item;
     title.hidden = !forum || !!item;
+    input.rows=forum && !item ? 3 : 2;
     input.placeholder = item ? "Write a public reply…" : forum ? "Start a public discussion…" : "Write a public message…";
     send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : "Post publicly";
     reply.textContent = item ? "Replying to " + short(item.actor) + " · " + item.id.slice(-9) : "";
     if (item && focus) input.focus();
+  }
+
+  function forgetAccount() {
+    const discarded = drafts?.clear();
+    drafts=undefined;
+    pending=undefined;
+    input.value = title.value = "";
+    setReply(null,false,true);
+    return discarded;
   }
 
   function changeView(target, showTopics = topics) {
@@ -235,6 +329,7 @@ function mount(room) {
     topics = showTopics;
     describeView();
     setReply(null,false);
+    drafts?.select();
     list.replaceChildren();
     next = null;
     older.hidden = composer.hidden = true;
@@ -311,6 +406,7 @@ function mount(room) {
       row.append(actions);
     }
     const identify = () => {
+      row.classList.toggle("mine",item.actor===viewer);
       author.textContent = item.actor === viewer ? "You" : short(item.actor);
       if (respond) respond.hidden = !viewer;
     };
@@ -321,7 +417,7 @@ function mount(room) {
 
   function lock(value) {
     busy = value;
-    insert.disabled = refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
+    discard.disabled = insert.disabled = refresh.disabled = home.disabled = activity.disabled = older.disabled = send.disabled = title.disabled = input.disabled = cancel.disabled = value;
     for (const button of list.querySelectorAll("button")) button.disabled = value;
   }
 
@@ -341,10 +437,12 @@ function mount(room) {
         const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);
         pending = postDraft(room, text, replyTo, pending);
         status.textContent = "Publishing…";
-        await request(room, null, pending);
+        persist();
+        await request(room, null, pending,viewer);
         pending = undefined;
-        drafts.delete(replyTo);
+        drafts?.select();
         input.value = title.value = "";
+        persist();
         if (replyTo && (thread || forum)) {
           thread = replyTo;
           composer.hidden = true;
@@ -367,15 +465,16 @@ function mount(room) {
       // A different tab can change the account between two room reads.
       // Drop both the active composer and drafts parked under other replies
       // before making the refreshed room interactive again.
-      const changed = viewer !== undefined && viewer !== page.viewer;
-      const discarded = changed && (input.value || title.value || pending || drafts.size);
-      if (changed) {
-        drafts.clear();
-        pending = undefined;
-        input.value = title.value = "";
-        setReply(null,false);
-      }
+      const first = viewer === undefined;
+      const changed = !first && viewer !== page.viewer;
+      const discarded = changed && forgetAccount();
       viewer = page.viewer;
+      if ((first || changed) && viewer && room!=="connections") {
+        drafts=roomDrafts(viewer,room,forum);
+        const active=drafts.active();
+        const saved=active && page.items.find(item=>item.id===active);
+        setReply(saved || page.parent || null,false,true);
+      }
       if (changed) for (const row of list.children) syncViewer.get(row)();
       const notice = discarded ? "Account changed. Unsent drafts were cleared." : "";
       login.hidden = !!viewer;
@@ -410,9 +509,17 @@ function mount(room) {
       browsingHistory = before != null;
       next = page.next;
       older.hidden = next == null;
-      status.textContent = notice || (posted ? "Posted publicly." : list.children.length ? "" : "No posts yet.");
+      status.textContent = notice || (posted ? "Posted publicly." : list.children.length ? "" :
+        viewer ? "No posts yet. Start the conversation." : "No posts yet.");
     } catch (error) {
       if (cursor && ticket !== poll) return;
+      if (error.accountChanged) {
+        forgetAccount();
+        viewer=null;
+        login.hidden=false;
+        composer.hidden=true;
+        for (const row of list.children) syncViewer.get(row)();
+      } else if (pending) describeDraft("Delivery unconfirmed. Send again to retry.");
       status.textContent = (posted ? "Posted publicly. Refresh to see your post. " : "") + error.message;
     } finally {
       if (!cursor) lock(false);
@@ -421,7 +528,7 @@ function mount(room) {
   }
   composer.onsubmit = event => {
     event.preventDefault();
-    load(undefined, true);
+    if (viewer && !composer.hidden) load(undefined, true);
   };
   panel.ontoggle = () => { if (panel.open) load(); };
   panel.open = primary || room === "chat" || room === "forum";
@@ -436,6 +543,19 @@ function mount(room) {
   }
   window.addEventListener("focus",resume);
   document.addEventListener("visibilitychange",resume);
+  // Recheck the publisher when coming back to an unfinished message.
+  // A page restored by the browser must not flash the previous user's text.
+  const concealDraft = () => {
+    if (viewer && (input.value || title.value)) composer.hidden=true;
+  };
+  window.addEventListener("pagehide",concealDraft);
+  window.addEventListener("pageshow",event=>{
+    if (event.persisted && panel.open) load();
+  });
+  document.addEventListener("visibilitychange",()=>{
+    if (document.hidden) concealDraft();
+    else if (!busy && viewer && panel.open && composer.hidden) load();
+  });
   // Only follow an active chat at the latest page. Never interrupt composition,
   // a selected reply, retries or someone reading the history.
   if (!forum && (room === "chat" || primary)) setInterval(() => {
