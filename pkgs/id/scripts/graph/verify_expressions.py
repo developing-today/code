@@ -64,6 +64,22 @@ def verify(binary, root):
     check(native("node", "team", "Alice") == ids[0], "native node ID drift")
     check(json.loads(native("snapshot"))["objects"] == preview["objects"], "snapshot drift")
 
+    # Oracle: Alice's direct payment to Carol closes a two-edge cycle
+    # through Carol's payment back to Alice. A single edge cannot close it.
+    route = {"nodes": [ids[0], ids[2], ids[0]], "edges": [ids[8], ids[7]], "length": 2}
+    search = {"from": "$0", "to": "$0", "relations": ["pays"]}
+    pure = json.loads(invoke("graph", "eval", data={"operations": ops, "path": search}))
+    check(pure["path"] == route, "wrong shortest payment cycle")
+    path_args = ["path", ids[0], ids[0], "--relation", "pays"]
+    check(json.loads(native(*path_args)) == route, "stored cycle differs from pure cycle")
+    check(json.loads(native(*path_args, "--max-hops", "1")) is None, "ignored path cutoff")
+    edge_cycle = json.loads(native("path", ids[5], ids[5]))
+    check(edge_cycle["edges"] == [ids[11], ids[12]], "missing cycle between payment links")
+    check(json.loads(native("path", ids[3], ids[0])) is None, "isolated Dave found a route")
+    check(json.loads(native("path", ids[0], ids[0], "--relation", "reviews"))["length"] == 1,
+          "self-loop is a one-step cycle")
+    native(*path_args, "--max-hops", "65", fail=True)
+
     def expect(pattern, expected):
         # Both execution modes must match the independent fixture oracle.
         pure = json.loads(invoke("graph", "eval", data={"operations": ops, "pattern": pattern}))
@@ -73,6 +89,8 @@ def verify(binary, root):
 
     expect(scan, preview["rows"])
     expect("MATCH (a)-[r:reviews]->(a) RETURN r", [{"r": ids[9]}])
+    expect("MATCH (x)-[r:backs]->(e), (a)-[e:pays]->(b) "
+           "RETURN e.amount AS amount, a.nodeName AS payer", [{"amount": 90, "payer": "Bob"}])
     expect("MATCH (a)-[e:pays]->(b)-[f:pays]->(c)-[g:pays]->(a) "
            "WHERE a.label='Alice' RETURN e,f,g", [{"e": ids[5], "f": ids[6], "g": ids[7]}])
     expect("MATCH (a)-[e:pays]->(b)-[f:pays]->(c), (e)-[x:backs]->(f)-[y:rebuts]->(e) "

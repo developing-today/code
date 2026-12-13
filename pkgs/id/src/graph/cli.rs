@@ -261,6 +261,29 @@ pub fn run(args: GraphArgs) -> Result<()> {
             let value = parse_json_without_duplicate_keys(&value)?;
             println!("{}", store.insert(property(&subject, &key, value)?)?);
         }
+        Cmd::Path {
+            from,
+            to,
+            relations,
+            direction,
+            max_hops,
+            also,
+        } => {
+            let request = super::PathQuery {
+                from,
+                to,
+                relations,
+                direction,
+                max_hops,
+            };
+            request.validate()?;
+            println!(
+                "{}",
+                with_stores(&store, also, |stores| GraphStore::path_union(
+                    stores, &request
+                ))?
+            );
+        }
         Cmd::Match { pattern, also } => {
             println!("{}", combined(&store, &syntax::parse(&pattern)?, also)?)
         }
@@ -288,6 +311,14 @@ pub fn run(args: GraphArgs) -> Result<()> {
 }
 
 fn combined(store: &GraphStore, query: &Value, also: Vec<std::path::PathBuf>) -> Result<Value> {
+    with_stores(store, also, |stores| GraphStore::query_union(stores, query))
+}
+
+fn with_stores(
+    store: &GraphStore,
+    also: Vec<std::path::PathBuf>,
+    read: impl FnOnce(&[&GraphStore]) -> Result<Value>,
+) -> Result<Value> {
     ensure!(also.len() <= 7, "expected at most seven additional stores");
     let other = also
         .iter()
@@ -296,5 +327,5 @@ fn combined(store: &GraphStore, query: &Value, also: Vec<std::path::PathBuf>) ->
     let all = std::iter::once(store)
         .chain(other.iter())
         .collect::<Vec<_>>();
-    GraphStore::query_union(&all, query)
+    read(&all)
 }

@@ -237,7 +237,7 @@ impl Request {
     }
 
     fn row_limit(&self) -> usize {
-        if self.view.is_some() {
+        if self.view.as_ref().is_some_and(|view| !streamable(view)) {
             MAX_WORK + 1
         } else {
             self.limit
@@ -597,6 +597,17 @@ impl<'a> Search<'a> {
         }
         Ok(())
     }
+}
+
+/// Can a validated projection consume only the first LIMIT matches?
+/// A row-wise projection cannot change multiplicity or input order.
+pub fn streamable(view: &Value) -> bool {
+    view["distinct"] != true
+        && view["skip"].as_u64().unwrap_or_default() == 0
+        && view["order"].as_array().is_none_or(Vec::is_empty)
+        && view["select"]
+            .as_array()
+            .is_some_and(|cols| cols.iter().all(|c| c.get("agg").is_none()))
 }
 
 /// Variables read by a predicate in a validated request. Split plans must

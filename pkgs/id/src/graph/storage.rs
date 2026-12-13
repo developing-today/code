@@ -29,7 +29,9 @@ const RELATION_IDS: &str = "SELECT id FROM objects
 fn page(request: &Value) -> Option<(&str, i64, i64)> {
     if request["match"].as_array()?.len() != 1
         || request.get("filter").is_some()
-        || request.get("view").is_some()
+        || request
+            .get("view")
+            .is_some_and(|v| !super::query::streamable(v))
         || request["match"][0]["from"] == request["match"][0]["to"]
         || request["bind"].as_object().is_some_and(|m| !m.is_empty())
         || request["where"].as_array().is_some_and(|m| !m.is_empty())
@@ -226,7 +228,7 @@ impl GraphStore {
             .and_then(|p| p["value"].as_str());
         let simple_scan = allow_page
             && scan.is_some()
-            && request.get("view").is_none()
+            && request.get("view").is_none_or(super::query::streamable)
             && request.get("filter").is_none()
             && request["where"].as_array().is_none_or(Vec::is_empty);
         // A restricted descriptor scan can use an ID or a node namespace.
@@ -242,8 +244,8 @@ impl GraphStore {
             }
             return Ok(scope);
         };
-        if allow_page && let Some((relation, kind, limit)) = page(request) {
-            for store in stores {
+        for store in stores {
+            if allow_page && let Some((relation, kind, limit)) = page(request) {
                 let mut stmt = store.db.prepare_cached(RELATION_PAGE)?;
                 let ids = stmt
                     .query_map(params![relation, kind, limit], |r| r.get(0))?
@@ -255,10 +257,8 @@ impl GraphStore {
                         store.dependencies(&ids, false, false, &[])?,
                     )?;
                 }
+                continue;
             }
-            return Ok(scope);
-        }
-        for store in stores {
             if indexed_scan {
                 let (sql, param) = if let Some(id) = anchor {
                     ("SELECT id FROM objects WHERE id=?1", id.to_owned())
@@ -825,6 +825,16 @@ mod tests {
         );
         let req = json!({"match":[{"from":"x","edge":"r","to":"y","relation":"popular"}],"return":["r"],"limit":1});
         assert_eq!(db.query(&req)?, json!([{"r":least}]));
+        drop(stmt);
+        db.insert(id_core::portable_graph::property(
+            &least,
+            "weight",
+            json!(42),
+        )?)?;
+        let view = super::super::syntax::parse(
+            "MATCH (x)-[r:popular]->(y) RETURN r,r.weight AS w,x.label AS source LIMIT 1",
+        )?;
+        assert_eq!(db.query(&view)?, json!([{"r":least,"w":42,"source":"A"}]));
         Ok(())
     }
 

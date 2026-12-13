@@ -115,6 +115,25 @@ pub enum GraphCommand {
         #[arg(long)]
         also: Vec<PathBuf>,
     },
+    /// Find a shortest path. Set both IDs equal to find a non-empty cycle.
+    Path {
+        /// Starting descriptor ID, including a link or property.
+        from: String,
+        /// Destination descriptor ID.
+        to: String,
+        /// Traverse only these relations. Repeat up to sixteen times.
+        #[arg(long = "relation")]
+        relations: Vec<String>,
+        /// Match the same directions as MATCH.
+        #[arg(long,default_value="out",value_parser=["out","in","either","undirected"])]
+        direction: String,
+        /// Upper bound on path length (1..64).
+        #[arg(long, default_value_t = 16)]
+        max_hops: usize,
+        /// Join another existing local collection, read-only. Repeat up to seven times.
+        #[arg(long)]
+        also: Vec<PathBuf>,
+    },
     /// Read a structured JSON graph query from stdin.
     Query {
         /// Join another existing local collection, read-only. Repeat up to seven times.

@@ -240,11 +240,14 @@ struct Evaluation {
     query: Option<Value>,
     #[serde(default)]
     pattern: Option<String>,
+    #[serde(default)]
+    path: Option<super::path::PathQuery>,
 }
 
 /// Apply proposals to the supplied snapshot without I/O. IDs in the input
 /// must already form a valid closed inventory. Supply a structured `query`
-/// or a MATCH `pattern` to read the proposed state after the batch succeeds.
+/// or a MATCH `pattern` for rows, or `path` for a shortest route. Path endpoints
+/// may name operations in this batch using the same `$0` reference syntax.
 pub fn evaluate(input: &Value) -> Result<Value> {
     ensure!(
         input.is_object() && canonical(input)?.len() <= MAX_HEADER,
@@ -255,11 +258,19 @@ pub fn evaluate(input: &Value) -> Result<Value> {
             || (input["pattern"].is_string() && input.get("query").is_none()),
         "supply a MATCH pattern or a structured query"
     );
+    ensure!(
+        input.get("path").is_none()
+            || (input["path"].is_object()
+                && input.get("query").is_none()
+                && input.get("pattern").is_none()),
+        "supply only one graph query, pattern or path"
+    );
     let Evaluation {
         objects,
         operations,
         query,
         pattern,
+        path,
     } = Evaluation::deserialize(input)?;
     let query = match pattern {
         Some(pattern) => Some(super::syntax::parse(&pattern)?),
@@ -270,7 +281,17 @@ pub fn evaluate(input: &Value) -> Result<Value> {
         .as_ref()
         .map(|request| query::query(&objects, request))
         .transpose()?;
+    let route = path
+        .map(|mut request| -> Result<Value> {
+            request.from = resolve(&request.from, &ids)?.to_owned();
+            request.to = resolve(&request.to, &ids)?.to_owned();
+            request.search(&objects)
+        })
+        .transpose()?;
     let mut result = json!({"objects":objects,"ids":ids});
+    if let Some(path) = route {
+        result["path"] = path;
+    }
     if let Some(rows) = rows {
         result["rows"] = rows;
     }

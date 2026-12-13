@@ -16,6 +16,10 @@ Validate every variable and expression before performing a read. Apply scalar te
 
 The sharing and federation contracts carry IDs. Never infer share roots from arbitrary property values or expand a remote read into a scan. A split filter is valid only when its entire expression can be evaluated at a responsible hop. Preserve full-pattern queries for predicates that require a single collection. Neither pure evaluation nor query syntax can grant a read capability.
 
+## Shortest paths and cycles
+
+A fixed MATCH gives the caller control over the shape and fields. Use a separate bounded breadth-first search when the length is unknown. The same search should run over pure app data and a store-backed adjacency provider. Only explicit links count as steps. If start and end are equal, look for the shortest non-empty cycle. Do not count turning around on a single undirected edge. Use a deterministic edge ID order to break ties and distinguish work exhaustion from an empty result. Preserve the identity of any traversed edge for subsequent property or evidence queries.
+
 ## Verification
 
 **Verified when** pure, native, federated and joined-store fixtures agree for supported cases. Check missing and repeated properties, numeric types, direction, cycles, link references, malformed input, stable ordering, cardinality and limits. Run the native graph and core suites, CLI and Iroh fixtures through Fleet.
