@@ -36,7 +36,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "style-src 'self'",
       // Keep all game pages same-origin. Only an explicitly launched
       // multiplayer worker needs n0's HTTPS latency checks and relay sockets.
-      ...(url.pathname === "/try/player/" ? ["worker-src 'self'"] : []),
+      ...(["/try/player/", "/try/realms/"].includes(url.pathname) ? ["worker-src 'self'"] : []),
       url.pathname === "/try/player/club/iroh-worker.mjs"
         ? "connect-src 'self' " + relayHosts.map((name: string) =>
           "https://" + name + "/ping wss://" + name + "/relay").join(" ")
