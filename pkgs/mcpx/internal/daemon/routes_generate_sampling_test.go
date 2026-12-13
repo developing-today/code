@@ -292,6 +292,9 @@ func TestScriptGeneratePluginModelTimeoutSettlesQuestion(t *testing.T) {
 	if ans.Action != elicit.Cancel {
 		t.Fatalf("settled action = %v, want cancel", ans.Action)
 	}
+	if ans.By != "expiry" {
+		t.Fatalf("settled by = %q, want expiry", ans.By)
+	}
 }
 
 func TestScriptGeneratePluginLoopGuard(t *testing.T) {
