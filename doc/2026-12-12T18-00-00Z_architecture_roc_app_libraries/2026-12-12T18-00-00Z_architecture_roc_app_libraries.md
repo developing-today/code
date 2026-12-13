@@ -24,3 +24,25 @@ Each package has externally imported expectations and edge cases that pass under
 repository compiler. A fresh consumer created by the tool resolves the requested imports.
 The same model can be driven by more than one adapter. Existing affected apps retain
 their own test oracles. Invalid tool invocations fail before changing the destination.
+
+---
+
+## 2026-12-13T01-00-00Z Update to the development loop
+
+A developer should be able to find a method by its actual import, build the
+generated app and open a single file on another device. The interactive host
+will embed the same runtime, semantic renderer and guest used by the repository.
+An optional panel entry describes a single field. Existing Everyday utilities
+can reuse the explorer field definitions. Keep the bare command path for any
+other kit app. Local storage is scoped by app ID and saves must pass a canonical
+round trip before they can replace a live model.
+
+Keep the original command API available for existing consumers. Use the safer
+reader at interactive boundaries and distinguish previous results from current
+errors. The guest remains responsible for validating inputs.
+
+**Verified when** a fresh scaffold compiles to web, native and world targets,
+the offline host handles editing and restoration in a browser at phone and
+desktop widths, and the existing utility guests reject pasted line joins
+without losing prior state. The catalog should find qualified members in
+both scopes and keep JSON consumable when a lookup fails.
