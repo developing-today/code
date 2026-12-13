@@ -7,7 +7,7 @@ function requireValue(ok,message='Kenney image unavailable',status=503){
   if(!ok)throw Object.assign(Error(message),{status});
 }
 async function readBytes(response,size){
-  requireValue(response.ok&&response.body);
+  requireValue(response.body);
   const reader=response.body.getReader();
   const bytes=new Uint8Array(size);
   let cursor=0;
@@ -31,6 +31,56 @@ async function gitHash(bytes){
   const sha=await crypto.subtle.digest('SHA-1',source);
   return Array.from(new Uint8Array(sha),x=>x.toString(16).padStart(2,'0')).join('');
 }
+// Keep only complete, authenticated bytes. A Worker isolate can reuse data
+// between requests but cannot share their in-flight I/O or response streams.
+// The allowlist is still consulted on every lookup, even for repeated artwork.
+const sources=new WeakMap();
+function cacheFor(send){
+  let cache=sources.get(send);
+  if(!cache)sources.set(send,cache={entries:new Map(),size:0});
+  return cache;
+}
+function retain(cache,sha,bytes){
+  // Concurrent misses can finish out of order. Charge each blob exactly once.
+  if(cache.entries.has(sha))return;
+  cache.entries.set(sha,bytes);
+  cache.size+=bytes.byteLength;
+  while(cache.entries.size>512||cache.size>4*1024*1024){
+    const oldest=cache.entries.keys().next().value;
+    cache.size-=cache.entries.get(oldest).byteLength;
+    cache.entries.delete(oldest);
+  }
+}
+async function download(path,size,send){
+  const suffix=path.split('/').map(encodeURIComponent).join('/');
+  // Both origins serve the same immutable tree. Each must pass the same byte
+  // checks. Never construct a request from a Location header or a public URL.
+  const urls=[
+    'https://raw.githubusercontent.com/shorepine/kenney/'+mirror+'/'+suffix,
+    'https://cdn.jsdelivr.net/gh/shorepine/kenney@'+mirror+'/'+suffix,
+  ];
+  for(const url of urls){
+    const stop=new AbortController();
+    const timer=setTimeout(()=>stop.abort(),6000);
+    try{
+      let response;
+      try{
+        // The 2026-10-01 Worker rejects redirect:'error' at construction.
+        // Manual plus an exact 200 check keeps redirects disabled. Only
+        // cache bytes ourselves after validating them against the Git tree.
+        response=await send(url,{credentials:'omit',redirect:'manual',cache:'no-store',signal:stop.signal});
+      }catch{continue;}
+      if(response.status===200&&!response.redirected){
+        try{return await readBytes(response,size);}
+        catch(error){if(error.status===413)throw error;}
+        continue; // The read timed out or the stream was interrupted.
+      }
+      await response.body?.cancel().catch(()=>{});
+      if(response.redirected||response.status<500&&![403,404,408,429].includes(response.status))break;
+    }finally{clearTimeout(timer);}
+  }
+  requireValue(false);
+}
 async function resolvePNG(name,env,send){
   requireValue(isKenney(name),'Expected a Kenney image name',404);
   // Route through the static asset binding. A missing deployment must never
@@ -44,18 +94,19 @@ async function resolvePNG(name,env,send){
   requireValue(nameOf(path)===name && !path.split('/').some(p=>!p||p==='.'||p==='..') &&
     /^[a-f0-9]{40}$/.test(sha),'Invalid Kenney entry');
   requireValue(Number.isSafeInteger(size)&&size>0&&size<=2097152,'Oversized image',413);
-  const url='https://raw.githubusercontent.com/shorepine/kenney/'+mirror+'/'+path.split('/').map(encodeURIComponent).join('/');
-  const stop=new AbortController();
-  const timer=setTimeout(()=>stop.abort(),12000);
-  let bytes;
-  try{
-    const response=await send(url,{credentials:'omit',redirect:'error',signal:stop.signal,
-      cf:{cacheEverything:true,cacheTtlByStatus:{'200-299':86400,'400-599':0}}});
-    bytes=await readBytes(response,size);
-  }finally{clearTimeout(timer);}
-  requireValue(await gitHash(bytes)===sha,'Kenney image failed integrity check');
+  const cache=cacheFor(send);
+  let bytes=cache.entries.get(sha);
+  if(bytes){
+    requireValue(bytes.byteLength===size,'Unexpected cached image size');
+    cache.entries.delete(sha);
+    cache.entries.set(sha,bytes);
+  }else{
+    bytes=await download(path,size,send);
+    requireValue(await gitHash(bytes)===sha,'Kenney image failed integrity check');
+  }
   const {width,height}=pngInfo(bytes);
   requireValue(width===w&&height===h,'Unexpected PNG dimensions',422);
+  retain(cache,sha,bytes);
   return {bytes,sha,width,height};
 }
 
@@ -77,7 +128,7 @@ export async function kenneyThumbnail(request,env,send=fetch){
   try{
     requireValue(query.getAll('name').length===1,'Expected a single name',400);
     const {bytes,sha}=await resolvePNG(query.get('name'),env,send);
-    return new Response(bytes,{headers:{
+    return new Response(bytes.slice(),{headers:{
       'content-type':'image/png','cache-control':'public, max-age=86400',
       'x-content-type-options':'nosniff','cross-origin-resource-policy':'same-origin',
       'content-security-policy':"default-src 'none'; sandbox",'etag':'"'+sha+'"',

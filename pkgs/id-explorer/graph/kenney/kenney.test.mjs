@@ -32,7 +32,7 @@ test('pinned Kenney metadata, PNG lookup, graph pixels and raw thumbnail agree',
   const request=new Request(new URL(card.src,'https://id.test'));
   const fetchPNG=(url,init)=>{
     assert.equal(init.credentials,'omit');
-    assert.equal(init.redirect,'error');
+    assert.equal(init.redirect,'manual');
     assert.equal(url,'https://raw.githubusercontent.com/shorepine/kenney/'+mirror+'/'+path.replaceAll(' ','%20'));
     return new Response(tile);
   };
@@ -47,6 +47,69 @@ test('pinned Kenney metadata, PNG lookup, graph pixels and raw thumbnail agree',
   for(const key of ['kenney/2d/not-in-the-catalog/foo.png','https://localhost/file.png',
     'kenney/2d/../image.png','kenney/2d/foo/bar.png?query=1']){
     await assert.rejects(kenneySprite(key,env,()=>assert.fail('untrusted URL reached network')),{status:404});
+  }
+});
+
+const expectedSha='a85eb10ebbf4ee0f01637c6e013c721118c3cb43';
+const entry=[path,expectedSha,16,16,tile.length];
+const env={STARTER:{fetch:()=>Response.json({[name]:entry})}};
+const request=new Request('https://id.test/try/sprites/kenney.png?name='+encodeURIComponent(name));
+
+test('oracle: a timed out or throttled primary can use the same pinned blob, then reuse only verified bytes',async()=>{
+  const suffix=path.replaceAll(' ','%20');
+  for(const status of [0,403,404,408,429,503]){
+    const seen=[];
+    const send=(url,init)=>{
+      seen.push([url,init.redirect,init.credentials,init.cache]);
+      if(seen.length===1){
+        if(!status)throw new TypeError('Network unavailable');
+        return new Response(null,{status});
+      }
+      return new Response(tile);
+    };
+    const preview=await kenneyThumbnail(request,env,send);
+    assert.deepEqual(Buffer.from(await preview.arrayBuffer()),tile);
+    assert.equal((await kenneySprite(name,env,send)).name,name);
+    assert.deepEqual(seen,[
+      ['https://raw.githubusercontent.com/shorepine/kenney/'+mirror+'/'+suffix,'manual','omit','no-store'],
+      ['https://cdn.jsdelivr.net/gh/shorepine/kenney@'+mirror+'/'+suffix,'manual','omit','no-store'],
+    ]);
+    // A cached blob cannot create an alias missing from the current allowlist.
+    const missing={STARTER:{fetch:()=>Response.json({})}};
+    assert.equal((await kenneyThumbnail(request,missing,send)).status,404);
+    assert.equal(seen.length,2);
+  }
+});
+
+test('oracle: redirects and partial responses cannot supply pixels or seed the cache',async()=>{
+  for(const status of [206,301,302,307,308]){
+    const calls=[];
+    const send=url=>{
+      calls.push(url);
+      return new Response(tile,{status:calls.length===1?status:200,headers:{location:'https://other.test/'}});
+    };
+    const denied=await kenneyThumbnail(request,env,send);
+    assert.equal(denied.status,503);
+    assert.equal(denied.headers.get('cache-control'),'no-store');
+    assert.equal(calls.length,1);
+    assert.deepEqual(Buffer.from(await (await kenneyThumbnail(request,env,send)).arrayBuffer()),tile);
+    assert.deepEqual(calls,[calls[0],calls[0]]);
+  }
+});
+
+test('oracle: the alternate mirror must match the same Git blob and size, and a retry may recover',async()=>{
+  for(const bad of [new Uint8Array(tile.length),tile.slice(0,-1),new Uint8Array(tile.length+1)]){
+    let calls=0;
+    const send=()=>{
+      calls++;
+      if(calls===1)return new Response(null,{status:503});
+      return new Response(calls===2?bad:tile);
+    };
+    const first=await kenneyThumbnail(request,env,send);
+    assert.equal(first.status,bad.length>tile.length?413:503);
+    assert.equal(first.headers.get('cache-control'),'no-store');
+    assert.equal((await kenneySprite(name,env,send)).name,name);
+    assert.equal(calls,3);
   }
 });
 

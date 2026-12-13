@@ -15,7 +15,7 @@ const origin = "https://id.test";
 const api = origin + "/try/graph/api";
 const bytes = data => new TextEncoder().encode(JSON.stringify(data));
 
-async function worker(t) {
+async function worker(t, bindings = {}) {
   const { outputFiles } = await build({
     entryPoints:["src/public.ts"], format:"esm", bundle:true,
     write:false, external:["cloudflare:*","node:*"],
@@ -26,6 +26,7 @@ async function worker(t) {
     compatibilityDate:"2026-10-01", compatibilityFlags:["nodejs_compat"],
     durableObjects:{ STORE:{className:"PublicLaunchpad", useSQLite:true} },
     d1Databases:{GRAPH:"sprite-test"}, r2Buckets:["PACKAGES","GRAPH_BLOBS"],
+    ...bindings,
   }]};
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   t.after(()=>mf.dispose());
@@ -235,4 +236,40 @@ test("oracle: only server catalog bytes can acquire catalog IDs, even when a pub
   assert.equal(child.actor,actor);
   assert.deepEqual(await matches({origin:"catalog"}),[expected]);
   assert.deepEqual(await matches({origin:"user"}),[remixed,signedCopy]);
+});
+
+// Exercise fetch in the actual Workers runtime. A Node fetch mock accepts
+// redirect:"error" even though the deployed compatibility date rejects it.
+test("oracle: a pinned preview and a first catalog reference agree in workerd", async t => {
+  const name="kenney/2d/1-bit-platformer-pack/tiles/transparent/tile_0001.png";
+  const path="2d/1-Bit Platformer Pack/Tiles/Transparent/tile_0001.png";
+  const sha="a85eb10ebbf4ee0f01637c6e013c721118c3cb43";
+  const tile=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQAQMAAAAlPW0iAAAABGdBTUEAALGPC/xhBQAAAAZQTFRFAAAA////pdmf3QAAAAF0Uk5TAEDm2GYAAAAaSURBVAjXY2BABcwHGFgUGFgXgBCQAeSiAgBI/AMZwP/FZAAAAABJRU5ErkJggg==","base64");
+  assert.equal(createHash("sha1").update("blob 130\0").update(tile).digest("hex"),sha);
+  const source="https://raw.githubusercontent.com/shorepine/kenney/3694c6879e487c108f55677be7dd2ca75b07cc3b/"+path.replaceAll(" ","%20");
+  const requests=[];
+  const mf=await worker(t,{
+    serviceBindings:{STARTER:req=>new URL(req.url).pathname==="/try/sprites/kenney/hash/48.json"
+      ? Response.json({[name]:[path,sha,16,16,tile.length]})
+      : new Response(null,{status:404})},
+    outboundService:req=>{
+      requests.push(req.url);
+      return new Response(tile,{headers:{"content-type":"image/png"}});
+    },
+  });
+  const url=origin+"/try/sprites/kenney.png?name="+encodeURIComponent(name);
+  const ref=()=>ok(mf.dispatchFetch(api+"?room=sprites&reference=1",{
+    method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({reference:name}),
+  }));
+  // Resolve through the Durable Object before any preview can warm its cache.
+  const {id}=await (await ref()).json();
+  assert.deepEqual(requests,[source]);
+  const sprite=await (await ok(mf.dispatchFetch(api+"?"+new URLSearchParams({blob:id})))).json();
+  assert.deepEqual([sprite.name,sprite.slot,sprite.width,sprite.height],[name,"tile",16,16]);
+  assert.deepEqual(new Set(sprite.frames[0].pixels),new Set(["","#ffffff"]));
+  assert.equal((await (await ref()).json()).id,id);
+  const preview=await ok(mf.dispatchFetch(url));
+  assert.equal(preview.headers.get("etag"),'"'+sha+'"');
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()),tile);
+  assert.ok(requests.length<=2 && requests.every(item=>item===source));
 });
