@@ -19,7 +19,10 @@ impl Reservations {
     /// After authorization and before forwarding, atomically reserve an ID
     /// for the entire host lifetime. Never hold the guard over an await.
     pub(super) fn reserve(&self, id: String) -> Result<()> {
-        let mut seen = self.0.lock().map_err(|_| anyhow!("replay set unavailable"))?;
+        let mut seen = self
+            .0
+            .lock()
+            .map_err(|_| anyhow!("replay set unavailable"))?;
         ensure!(seen.insert(id), "duplicate query");
         Ok(())
     }
