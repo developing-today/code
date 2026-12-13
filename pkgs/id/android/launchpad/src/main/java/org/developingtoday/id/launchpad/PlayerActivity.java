@@ -2,9 +2,14 @@ package org.developingtoday.id.launchpad;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.JsonReader;
 import android.view.Gravity;
@@ -39,6 +44,10 @@ import java.util.Set;
 public final class PlayerActivity extends Activity {
     private static final String APP = "offlineApp";
     private static volatile Set<String> installed;
+    private static final String TRAIL = "offlineTrail";
+    private final NotebookFiles files = new NotebookFiles(this);
+    private PlayerHistory history;
+    private Button browser;
     private WebView player;
 
     // Match the generated player manifest against files actually included in the APK.
@@ -89,7 +98,9 @@ public final class PlayerActivity extends Activity {
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        String id = getIntent().getStringExtra(APP);
+        history = new PlayerHistory(catalog(getAssets()), getIntent().getStringExtra(APP),
+                state == null ? null : state.getStringArrayList(TRAIL));
+        String id = history.current();
         if (!available(this, id)) {
             unavailable();
             return;
@@ -103,11 +114,19 @@ public final class PlayerActivity extends Activity {
         int spacing = Math.round(12 * getResources().getDisplayMetrics().density);
         bar.setPadding(spacing, 0, spacing, 0);
         TextView status = new TextView(this);
-        status.setText("Offline  ·  Saves on this device");
+        status.setText("Offline · Local saves");
         status.setTextColor(0xff70e1c2);
         status.setTextSize(14);
         bar.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        browser = new Button(this);
+        browser.setText("Browser");
+        browser.setAllCaps(false);
+        browser.setContentDescription("Open the current app online in your browser");
+        browser.setEnabled(false);
+        browser.setOnClickListener(v -> handoff());
+        bar.addView(browser);
         Button close = new Button(this);
+        close.setAllCaps(false);
         close.setText("Close");
         close.setOnClickListener(v -> finish());
         bar.addView(close);
@@ -134,6 +153,51 @@ public final class PlayerActivity extends Activity {
         player.setWebViewClient(new BundleClient(getAssets(), catalog(getAssets())));
         player.setNetworkAvailable(false);
         player.loadUrl(OfflineAssets.page(id));
+        if (Build.VERSION.SDK_INT >= 33)
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putStringArrayList(TRAIL, history.snapshot());
+        super.onSaveInstanceState(out);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() { back(); }
+
+    private void back() {
+        String previous = history.previous();
+        if (previous == null || player == null) finish();
+        else {
+            files.detach();
+            browser.setEnabled(false);
+            player.loadUrl(OfflineAssets.page(previous));
+        }
+    }
+
+    private void handoff() {
+        if (player == null) return;
+        String path = history.browserPath(player.getUrl());
+        if (path == null) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Open the online edition?")
+                .setMessage("Your browser uses its own ID and saves. Local progress stays here. "
+                        + "Use Back to return to the offline player.")
+                .setNegativeButton("Stay here", null)
+                .setPositiveButton("Open in browser", (dialog, which) -> {
+                    if (player == null || !path.equals(history.browserPath(player.getUrl()))) return;
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(Catalog.ORIGIN + path))
+                                .addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (ActivityNotFoundException | SecurityException missing) {
+                        Toast.makeText(this, "No browser is available.", Toast.LENGTH_LONG).show();
+                    }
+                }).show();
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (!files.result(request, result, data)) super.onActivityResult(request, result, data);
     }
 
     private void unavailable() {
@@ -152,6 +216,19 @@ public final class PlayerActivity extends Activity {
             this.ids = ids;
         }
 
+        @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            files.detach();
+            browser.setEnabled(false);
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            if (view != player || url == null || !url.equals(view.getUrl()) || !history.visit(url)) return;
+            // Keep app-only history in the shell, not the WebView's full URL list.
+            view.clearHistory();
+            browser.setEnabled(true);
+            files.attach(view, url);
+        }
+
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return !request.isForMainFrame() || !"GET".equals(request.getMethod())
                     || OfflineAssets.resolve(request.getUrl().toString(), true, ids) == null;
@@ -167,7 +244,8 @@ public final class PlayerActivity extends Activity {
                         // Browser-only downloads, file transfers and public deal URLs
                         // have no destination in this local origin. Preserve local slots.
                         String css = "\n#offline,.shelf-download,#deal,#copy-backup,#copy-actions>p,"
-                                + "#copy-actions>p+.row,.nb-files>button:not(:first-child){display:none!important}\n";
+                                + "#copy-actions>p+.row,body:not([data-notebook-files=ready]) "
+                                + ".nb-files>button:not(:first-child){display:none!important}\n";
                         content = new SequenceInputStream(content,
                                 new ByteArrayInputStream(css.getBytes(StandardCharsets.UTF_8)));
                     }
@@ -218,6 +296,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private void destroyPlayer() {
+        files.destroy();
         if (player == null) return;
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);
         player.destroy();
