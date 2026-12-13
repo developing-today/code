@@ -6,6 +6,7 @@ description = "A manually ticked Orbit Arcade wave for Plaza ABI v1"
 license = "MIT OR Apache-2.0"
 
 [workspace]
+resolver = "2"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
