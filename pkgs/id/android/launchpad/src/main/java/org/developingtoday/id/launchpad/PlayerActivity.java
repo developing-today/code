@@ -46,6 +46,9 @@ public final class PlayerActivity extends Activity {
     private static volatile Set<String> installed;
     private static final String TRAIL = "offlineTrail";
     private final NotebookFiles files = new NotebookFiles(this);
+    private final NotebookExit exit = new NotebookExit();
+    private boolean leaving;
+    private AlertDialog confirmation;
     private PlayerHistory history;
     private Button browser;
     private WebView player;
@@ -128,7 +131,7 @@ public final class PlayerActivity extends Activity {
         Button close = new Button(this);
         close.setAllCaps(false);
         close.setText("Close");
-        close.setOnClickListener(v -> finish());
+        close.setOnClickListener(v -> beforeLeaving(this::finish));
         bar.addView(close);
         root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
         try {
@@ -166,7 +169,60 @@ public final class PlayerActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() { back(); }
 
-    private void back() {
+    private void back() { beforeLeaving(this::previousApp); }
+
+    private void beforeLeaving(Runnable action) {
+        if (leaving || isFinishing() || isDestroyed()) return;
+        if (player == null || !NotebookDocument.accepts(player.getUrl())) {
+            action.run();
+            return;
+        }
+        leaving = true;
+        long token = exit.begin();
+        player.postDelayed(() -> checked(token, null, action), 900);
+        try {
+            player.evaluateJavascript(NotebookExit.CLEAN, result -> checked(token, result, action));
+        } catch (RuntimeException unavailable) {
+            checked(token, null, action);
+        }
+    }
+
+    private void checked(long token, String value, Runnable action) {
+        NotebookExit.Decision decision = exit.result(token, value);
+        if (decision == NotebookExit.Decision.IGNORE) return;
+        if (isDestroyed() || isFinishing() || player == null || !NotebookDocument.accepts(player.getUrl())) {
+            leaving = false;
+            return;
+        }
+        if (decision == NotebookExit.Decision.LEAVE) {
+            leaving = false;
+            action.run();
+            return;
+        }
+        confirmation = new AlertDialog.Builder(this)
+                .setTitle("Leave this notebook?")
+                .setMessage("Unsaved edits may be lost. Keep editing to save your work first.")
+                .setNegativeButton("Keep editing", null)
+                .setPositiveButton("Leave", (dialog, which) -> {
+                    if (dialog == confirmation && player != null && NotebookDocument.accepts(player.getUrl()))
+                        action.run();
+                })
+                .setOnDismissListener(dialog -> {
+                    if (dialog == confirmation) {
+                        confirmation = null;
+                        leaving = false;
+                    }
+                }).show();
+    }
+
+    private void cancelExit() {
+        exit.cancel();
+        if (confirmation != null) confirmation.dismiss();
+        confirmation = null;
+        leaving = false;
+    }
+
+    private void previousApp() {
         String previous = history.previous();
         if (previous == null || player == null) finish();
         else {
@@ -217,6 +273,7 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            cancelExit();
             files.detach();
             browser.setEnabled(false);
         }
@@ -230,8 +287,15 @@ public final class PlayerActivity extends Activity {
         }
 
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            return !request.isForMainFrame() || !"GET".equals(request.getMethod())
-                    || OfflineAssets.resolve(request.getUrl().toString(), true, ids) == null;
+            String url = request.getUrl().toString();
+            if (!request.isForMainFrame() || !"GET".equals(request.getMethod())
+                    || OfflineAssets.resolve(url, true, ids) == null) return true;
+            if (NotebookDocument.accepts(view.getUrl()) && !url.equals(view.getUrl())) {
+                // Defer the navigation while the current document is still visible.
+                beforeLeaving(() -> view.loadUrl(url));
+                return true;
+            }
+            return false;
         }
 
         @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -296,6 +360,7 @@ public final class PlayerActivity extends Activity {
     }
 
     private void destroyPlayer() {
+        cancelExit();
         files.destroy();
         if (player == null) return;
         if (player.getParent() instanceof ViewGroup) ((ViewGroup) player.getParent()).removeView(player);

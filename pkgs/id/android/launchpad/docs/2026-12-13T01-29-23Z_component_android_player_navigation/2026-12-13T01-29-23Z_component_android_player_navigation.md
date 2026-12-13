@@ -39,3 +39,13 @@ Verified when JVM tests show exact byte limits, valid Unicode round-trips,
 safe file names, payload and routing rejection, and successful builds with
 and without staged web assets. Device acceptance needs a real document
 provider to test cancel, permission loss, import and export.
+
+---
+
+## 2026-12-13T01-43-00Z Update: Preserving pending edits
+
+Before Back, Close or a switch to another local app, query only the
+Notebook surface's unsaved flag. Present a native choice when dirty,
+unavailable or timed out. An earlier callback must never affect another
+page. The navigation trail changes only after the user chooses to leave
+or an active surface reports clean.
