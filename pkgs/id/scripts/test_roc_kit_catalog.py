@@ -28,6 +28,13 @@ class Catalog(unittest.TestCase):
         self.assertTrue(rows[0]["bundled"])
         self.assertIn("text : Data -> Str", rows[0]["signatures"])
 
+    def test_sim_bitboard_export(self):
+        # Oracle: the portable catalog exposes the new package and its checked bit operations.
+        rows = json.loads(self.search("--json", "sim.BitBoard.set").stdout)
+        self.assertEqual([(row["package"], row["module"]) for row in rows], [("id-sim", "BitBoard")])
+        self.assertTrue(rows[0]["bundled"])
+        self.assertIn("set : Bits, U64 -> Try(Bits, [Outside])", rows[0]["signatures"])
+
     def test_repository_scope(self):
         # Oracle: a legacy module is discoverable only by explicit opt-in.
         self.search("Qr.to_svg", status=1)

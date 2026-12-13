@@ -4,7 +4,7 @@ import json
 import re
 import sys
 
-PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit", "live")
+PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "live", "sim", "app-kit")
 GENERATED = {("id-sprites", "Gallery"): "packages/id-sprites/ensure-gallery.sh"}
 
 
