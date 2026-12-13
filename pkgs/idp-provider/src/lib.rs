@@ -67,7 +67,6 @@
 
 pub mod account;
 pub mod audit;
-pub mod cargo_manifest_lint;
 pub mod conditional;
 pub mod cronjob_lint;
 pub mod doors;
@@ -83,6 +82,7 @@ pub mod passkeys;
 pub mod prepared_xacts;
 pub mod prom_lint;
 pub mod pushgateway;
+pub mod quic_v2;
 pub mod ratelimit;
 pub mod registry;
 pub mod rfc8701;
