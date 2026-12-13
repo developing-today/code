@@ -117,6 +117,12 @@ pilot_id = |model| match model.pilot {
     Err(_) => ""
 }
 
+restored_pilot : Try(Sprites.Asset, [Missing]), Str -> Try(Sprites.Asset, [Missing])
+restored_pilot = |fallback, name| match fallback {
+    Ok(base) => Ok(Sprites.skin(base, name))
+    Err(_) => fallback
+}
+
 change_pilot : Model -> Model
 change_pilot = |model| match model.pilot {
     Err(_) => model
@@ -511,10 +517,7 @@ restore = |text|
                     multiplier: u64_field(doc, "multiplier", 1),
                     kills: u64_field(doc, "kills", 0),
                     ticks: u64_field(doc, "ticks", 0),
-                    pilot: match fresh.pilot {
-                        Ok(base) => Ok(Sprites.skin(base, pilot_name))
-                        Err(_) => fresh.pilot
-                    },
+                    pilot: restored_pilot(fresh.pilot, pilot_name),
                     theme: if List.any(Sprites.themes, |name| name == palette_name) { palette_name } else { fresh.theme },
                 }
                 install_skin(restored, string_field(doc, "skin_patch"))

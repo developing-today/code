@@ -478,9 +478,34 @@ $('file').onchange=guard(async e=>{
   const file=e.target.files[0];e.target.value='';
   if(file)await loadBytes(await fileBytes(file),file.name);
 });
+function readRemote(url){
+  if(!demoPath.pathname.endsWith('/try/sprites/'))return readURL(url);
+  return new Promise((resolve,reject)=>{
+    const worker=new Worker('./url-reader.mjs',{type:'module'});
+    const finish=(error,bytes)=>{
+      clearTimeout(timer);worker.terminate();
+      if(error)reject(Error(error));else resolve(bytes);
+    };
+    const timer=setTimeout(()=>finish('Download timed out. Try a local file.'),20000);
+    worker.onerror=()=>finish('URL reader unavailable. Try a local file.');
+    worker.onmessage=({data})=>finish(data.error,data.bytes);
+    worker.postMessage(url);
+  });
+}
 on('fetch',async()=>{
-  const url=$('url').value.trim();
-  await loadBytes(await readURL(url),new URL(url).pathname.split('/').pop()||'download');
+  const url=$('url').value.trim(),start=selection;
+  const source=new URL(url);
+  if(source.protocol!=='https:' || source.username || source.password)
+    throw Error('Use HTTPS without credentials.');
+  $('fetch').disabled=true;
+  $('loadmsg').textContent='Downloading…';
+  try{
+    const bytes=await readRemote(url);
+    if(!$('load').open || selection!==start || $('url').value.trim()!==url)return;
+    await loadBytes(bytes,source.pathname.split('/').pop()||'download');
+    $('url').value='';
+  }catch(error){throw Error(error.message+' Check CORS access and the source hash.');}
+  finally{$('fetch').disabled=false;}
 });
 on('read',async()=>{
   const reader=coreGraph({owner:$('owner').value.trim()});
@@ -707,7 +732,7 @@ async function start(){
   for(const theme of Object.keys(palettes))option('theme',caption(theme),theme);
   for(const effect of effects)option('effect',caption(effect),effect);
   if(demoPath.pathname.endsWith('/try/sprites/')){
-    $('fetch').parentElement.hidden=true;$('owner').closest('details').hidden=true;
+    $('owner').closest('details').hidden=true;
     $('load').querySelector('p').textContent+=' Use Public gallery for graph artwork or select a file below.';
   }else if(location.protocol==='file:')$('owner').closest('details').hidden=true;
   if(online)option('group','Kenney images','external');

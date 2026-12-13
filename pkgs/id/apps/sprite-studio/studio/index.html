@@ -92,7 +92,8 @@
 <div class="row"><input id="tw" type="number" placeholder="Width" min="1" max="512" aria-label="Tile width"> × <input id="th" type="number" placeholder="Height" min="1" max="512" aria-label="Tile height"><button id="slice">Slice current</button></div>
 <label>Use image in a slot<select id="slot"></select></label>
 <input type="text" id="pin" placeholder="Optional SHA-256 of source bytes">
-<div class="row"><input class="grow" type="url" id="url" placeholder="https://…"><button id="fetch">Load URL</button></div>
+<div class="row"><input class="grow" type="url" id="url" aria-label="HTTPS image or sprite URL" autocomplete="off" placeholder="https://…"><button id="fetch">Load URL</button></div>
+<small>Use a direct HTTPS link up to 8 MiB. The source must allow CORS. Downloads stay private until you publish.</small>
 <details><summary>Read a public ID graph asset on this host</summary>
 <input type="text" id="owner" placeholder="Graph owner"><input type="text" id="key" placeholder="Name or sha256:…"><button id="read">Read graph</button></details>
 <details id="zipDetails"><summary>Open a Kenney ZIP or asset folder</summary><input id="zip" type="file" accept=".zip">

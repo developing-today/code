@@ -33,6 +33,9 @@ const sample = Buffer.from(
 assert.equal(createHash("sha1").update("blob 130\0").update(sample).digest("hex"),
   "a85eb10ebbf4ee0f01637c6e013c721118c3cb43");
 const errors = [];
+const importURL = "https://art.example.test/private.json";
+const importData = JSON.stringify({ name:"user/import",slot:"icon",width:1,height:1,
+  frames:[{ms:110,pixels:["#1acafe"]}] });
 let checkedThumbnail = false;
 async function serveThumbnail(route, dest) {
   const name = dest.searchParams.get("name");
@@ -80,6 +83,13 @@ async function openPage(url, mobile, identity) {
     const req = route.request();
     const dest = new URL(req.url());
     try {
+      if (dest.href === importURL) {
+        const headers=await req.allHeaders();
+        assert.equal(headers.cookie,undefined);
+        assert.equal(headers.referer,undefined);
+        return await route.fulfill({headers:{"access-control-allow-origin":home.origin},
+          contentType:"application/json",body:importData});
+      }
       assert.equal(dest.origin, home.origin);
       if (dest.pathname === "/try/store/auth") {
         assert.equal(req.method(), "POST");
@@ -696,6 +706,16 @@ async function checkSharing(page, patch) {
 }
 
 try {
+  const importer = await openPage(home,false,null);
+  await importer.click("#import");
+  await importer.fill("#url",importURL);
+  await importer.fill("#pin",digest(importData));
+  await importer.click("#fetch");
+  await importer.locator("#load").waitFor({state:"hidden"});
+  assert.match(await importer.textContent("#hint"),/user\/import/);
+  assert.equal(references.length,0);
+  assert.equal(published.length,0);
+  await importer.context().close();
   const stockId = await checkCatalog();
   const page = await openPage(home, true, actor);
   await checkKenney(page);
