@@ -1,6 +1,7 @@
 //! Read-only board for a trusted local four-table GTFS subset. No live data.
 //! cargo run -p id-core --example gtfs_stop_board -- [--html] DIR IANA_TZ YYYY-MM-DD STOP_ID
 //! Or pass [--html] --favorite FILE DIR YYYY-MM-DD to reopen a saved stop.
+//! Search a local stops.txt directory: --find-stop TEXT DIR (JSON to stdout).
 //! Insert --output FILE after --html (if present) to write a new board without replacing a file.
 //! The JSON file is {"format":"id.gtfs-stop-favorite.v1","stop_id":"S1","agency_timezone":"America/Chicago"}.
 
@@ -12,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
 use chrono_tz::Tz;
-use id_core::gtfs_schedule::{Departure, GtfsFeedLimits, parse_gtfs_tables};
+use id_core::gtfs_schedule::{Departure, GtfsFeedLimits, parse_gtfs_stops, parse_gtfs_tables};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -145,6 +146,39 @@ fn emit_board(board: &str, destination: Option<&Path>) -> io::Result<()> {
     Ok(())
 }
 
+const STOP_RESULT_LIMIT: usize = 20;
+
+fn stop_search(data: &[u8], query: &str) -> Result<serde_json::Value, Box<dyn Error>> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 128 || query.chars().any(char::is_control) {
+        return Err(invalid("stop search requires 1–128 UTF-8 bytes of text").into());
+    }
+    let key = query.to_lowercase();
+    let mut matches: Vec<_> = parse_gtfs_stops(data, LIMITS)?.into_iter().filter_map(|stop| {
+        let name = stop.name.to_lowercase();
+        let id = stop.id.to_lowercase();
+        let rank = if id == key { 0 } else if name == key { 1 }
+            else if id.contains(&key) || name.contains(&key) { 2 } else { return None };
+        Some((rank, stop))
+    }).collect();
+    matches.sort_unstable_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
+    let count = matches.len();
+    let stops: Vec<_> = matches.into_iter().take(STOP_RESULT_LIMIT).map(|(_, stop)| {
+        json!({ "stop_id": stop.id, "stop_name": stop.name })
+    }).collect();
+    Ok(json!({ "kind": "stop_directory", "match_count": count, "truncated": count > stops.len(), "stops": stops }))
+}
+
+fn read_stop_directory(directory: &Path) -> io::Result<Vec<u8>> {
+    let path = directory.join("stops.txt");
+    if !path.symlink_metadata()?.file_type().is_file() {
+        return Err(invalid("stops.txt must be a regular local file"));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)?.take(LIMITS.max_total_bytes as u64 + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let mut args = std::env::args_os().skip(1).peekable();
     let html = args.peek().is_some_and(|arg| arg.as_os_str() == "--html");
@@ -158,6 +192,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
+    if args.peek().is_some_and(|arg| arg.as_os_str() == "--find-stop") {
+        args.next();
+        let [query, directory]: [std::ffi::OsString; 2] = args.take(3).collect::<Vec<_>>()
+            .try_into().map_err(|_| invalid("usage: gtfs_stop_board --find-stop TEXT DIR"))?;
+        if html || output.is_some() {
+            return Err(invalid("--find-stop writes JSON to stdout and does not accept --html or --output").into());
+        }
+        let query = query.into_string().map_err(|_| invalid("stop search text must be UTF-8"))?;
+        let matches = stop_search(&read_stop_directory(Path::new(&directory))?, &query)?;
+        emit_board(&matches.to_string(), None)?;
+        return Ok(());
+    }
     let (directory, zone, day, stop) = if args.peek().is_some_and(|arg| arg.as_os_str() == "--favorite") {
         args.next();
         let [favorite, directory, day]: [std::ffi::OsString; 3] = args.take(4).collect::<Vec<_>>()
@@ -229,6 +275,40 @@ mod tests {
         assert_eq!(emit_board("different board", Some(&path)).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "first complete board\n");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn stop_directory_ranks_exact_matches_and_bounds_partial_results() {
+        let mut data = String::from("stop_name,stop_id\n\"Depot, North\",north\nDepot,depot\nDepot,different\n");
+        for i in (0..24).rev() {
+            writeln!(data, "Depot South,{i:02}").unwrap();
+        }
+        let report = stop_search(data.as_bytes(), " DePoT ").unwrap();
+        assert_eq!(report["match_count"], 27);
+        assert_eq!(report["truncated"], true);
+        let matches = report["stops"].as_array().unwrap();
+        assert_eq!(matches.len(), 20);
+        assert_eq!(matches[0]["stop_id"], "depot");
+        assert_eq!(matches[1]["stop_id"], "different");
+        assert_eq!(matches[2]["stop_id"], "00");
+        let north = stop_search(data.as_bytes(), "north").unwrap();
+        assert_eq!(north["stops"][0]["stop_name"], "Depot, North");
+        assert_eq!(stop_search(data.as_bytes(), "missing").unwrap()["match_count"], 0);
+    }
+
+    #[test]
+    fn stop_directory_refuses_malformed_duplicate_or_unbounded_inputs() {
+        assert!(stop_search(b"stop_id,stop_name\na,One\na,Two\n", "one").is_err());
+        assert!(stop_search(b"stop_id,name\na,One\n", "one").is_err());
+        assert!(stop_search(b"stop_id,stop_name\na,\n", "one").is_err());
+        assert!(stop_search(b"stop_id,stop_name\na,One\n", " ").is_err());
+        assert!(stop_search(b"stop_id,stop_name\na,One\n", &"x".repeat(129)).is_err());
+        let mut rows = String::from("stop_id,stop_name\n");
+        for i in 0..=LIMITS.max_rows_per_table {
+            writeln!(rows, "{i},One").unwrap();
+        }
+        assert!(stop_search(rows.as_bytes(), "one").is_err());
+        assert!(stop_search(&vec![b'x'; LIMITS.max_total_bytes + 1], "one").is_err());
     }
 
     #[test]
