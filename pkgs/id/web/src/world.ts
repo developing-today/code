@@ -1218,6 +1218,13 @@ function initWorld(): void {
       event.preventDefault();
       return;
     }
+    // An open transport alone is not an authorized guest session. Apply
+    // the same gate as typed input before even reading clipboard text.
+    if (!sessionJoined || socket?.readyState !== WebSocket.OPEN) {
+      setStatus("Join the world before pasting", "error");
+      event.preventDefault();
+      return;
+    }
     const text = event.clipboardData?.getData("text/plain");
     if (text === undefined || !text) return;
     if (new TextEncoder().encode(text).length > 4096) {
@@ -1225,10 +1232,8 @@ function initWorld(): void {
       event.preventDefault();
       return;
     }
-    if (socket?.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify({ type: "paste", text }));
-      event.preventDefault();
-    }
+    socket.send(JSON.stringify({ type: "paste", text }));
+    event.preventDefault();
   });
 
   // The resume unit: the token is worth sending only together with the
