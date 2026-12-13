@@ -98,8 +98,12 @@ public final class LaunchpadActivity extends Activity {
             restorePosition = state.getInt("position");
             pending = state.getString("target");
         } else if (Intent.ACTION_SEND.equals(getIntent().getAction())) {
-            String link = getIntent().getStringExtra(Intent.EXTRA_TEXT);
-            pending = link == null || link.length() > 4096 ? "" : link;
+            CharSequence text = getIntent().getCharSequenceExtra(Intent.EXTRA_TEXT);
+            String link = text == null || text.length() > 4096 ? "" : text.toString();
+            String key = LaunchGraph.shared(link);
+            if (key != null) {
+                startActivity(new Intent(this, GraphActivity.class).putExtra(GraphActivity.SHARED, key));
+            } else pending = link;
         } else {
             String id = getIntent().getStringExtra("listingId");
             if (Catalog.validId(id)) pending = Catalog.listingUrl(id);
