@@ -135,7 +135,12 @@ pub fn record_world_tombstone(
     );
     let opened = match jurisdiction {
         Some(jurisdiction) => {
-            FileJournal::open_in_partition(&journal_path, world_id, jurisdiction)
+            FileJournal::open_in_partition(
+                &journal_path,
+                world_id,
+                jurisdiction,
+                JournalAckMode::Sync,
+            )
         }
         None => FileJournal::open(&journal_path, world_id),
     };
