@@ -61,6 +61,15 @@ describe("batch lifecycle", () => {
     for (const box of document.querySelectorAll<HTMLInputElement>(".file-select")) box.click();
   };
 
+  it("adopts choices made before initialization and keeps them through the first socket refresh", () => {
+    checkAll();
+    const batch = bindFileBatch(vi.fn())!;
+    expect(document.querySelector("#bulk-count")?.textContent).toBe("2 selected");
+    document.querySelector("#file-list-content")!.innerHTML = boxes;
+    batch.refresh();
+    expect(document.querySelectorAll(".file-select:checked")).toHaveLength(2);
+  });
+
   it("rejects duplicate actions and stops before the next file", async () => {
     const refresh = vi.fn();
     const batch = bindFileBatch(refresh)!;

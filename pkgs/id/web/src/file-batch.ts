@@ -90,6 +90,13 @@ export function bindFileBatch(refreshTags: () => void) {
     for (const name of selected) if (!visible.has(name)) selected.delete(name);
     updateBar();
   };
+  // SSR checkboxes are interactive while the browser waits for identity
+  // registration. Adopt native choices once, before the socket refresh
+  // can replace those rows. Later refreshes trust only the selection set.
+  for (const box of list.querySelectorAll<HTMLInputElement>(".file-select:checked")) {
+    if (box.dataset.name) selected.add(box.dataset.name);
+  }
+  refresh();
   list.addEventListener("change", (event) => {
     const box = event.target;
     if (busy || !(box instanceof HTMLInputElement) || !box.matches(".file-select") || !box.dataset.name) return;

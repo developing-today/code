@@ -42,6 +42,14 @@ for (const width of [320, 1280]) {
       for (const name of names) {
         expect((await request.post("/api/new", { data: { name } })).ok()).toBe(true);
       }
+      // Make an early native checkbox change deterministic. The user can
+      // interact with the HTML before identity registration settles.
+      let resume!: () => void;
+      const registered = new Promise<void>((resolve) => { resume = resolve; });
+      await page.route("**/api/identity/register", async (route) => {
+        await registered;
+        await route.continue();
+      });
       await page.route("**/api/files/send", async (route) => {
         const { name } = route.request().postDataJSON();
         requests.push(name);
@@ -55,7 +63,12 @@ for (const width of [320, 1280]) {
       });
       await page.goto("/files");
       const box = (name: string) => page.locator(`.file-select[data-name="${name}"]`);
-      for (const name of names) await box(name).check();
+      try {
+        for (const name of names) await box(name).check();
+      } finally {
+        resume();
+      }
+      await expect(page.locator("#bulk-count")).toHaveText("2 selected");
       const send = page.getByRole("button", { name: "Send selected files to server" });
       await send.click();
       await expect(page.locator("#bulk-status")).toContainText("64-character");
