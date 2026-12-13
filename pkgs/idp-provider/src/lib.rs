@@ -68,6 +68,7 @@
 pub mod account;
 pub mod audit;
 pub mod conditional;
+pub mod cronjob_lint;
 pub mod doors;
 pub mod endpoint_routing;
 pub mod factors;
