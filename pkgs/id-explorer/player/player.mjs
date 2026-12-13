@@ -797,12 +797,14 @@ function progressHost(instantiate) {
   const allowed = !edition && !hasOverride(new URL(location.href).searchParams);
   return installProgress(meta,{
     hosted:allowed && document.body.hasAttribute("data-launchpad"),
-    limit:seatLimit,
-    capture:()=>({
-      state:app.snapshot(), player, seats:[...seated], opponent:table?.mode(),
-      seed:game && !$("deal").hidden ? new URL($("deal-url").value).searchParams.get("seed") : undefined,
-      order:scorebook?.seats(),
-    }),
+    capture() {
+      if (pair?.live) throw Error();
+      return {
+        state:app.snapshot(), player, seats:[...seated], opponent:table?.mode(),
+        seed:game && !$("deal").hidden ? new URL($("deal-url").value).searchParams.get("seed") : undefined,
+        order:scorebook?.seats(),
+      };
+    },
     async replace(value,unchanged) {
       if (restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
       const revision = notebook?.revision();
@@ -821,7 +823,8 @@ function progressHost(instantiate) {
           ({app,player,paused,awaitingStart} = next);
           seated.clear();
           for (const seat of next.seats) seated.add(seat);
-          controls(paint());
+          if (game) paint();
+          else controls(paint());
           $("seat").value = String(player);
         }
         try {

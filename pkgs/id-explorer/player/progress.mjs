@@ -1,27 +1,10 @@
 // A versioned, private working copy. Manual saves and the user's other
 // accounts never feed this store. Only the host can access the backup API.
-import { maxBytes } from "./saves.mjs";
+import { validProgress } from "./saves.mjs";
 
-const utf8 = new TextEncoder();
 const $ = id => document.getElementById("auto-"+id);
 const conflict = "Another tab changed this autosave. Reload before saving again.";
 const switched = "Launchpad ID changed. Reload to use the new account.";
-
-export function progressPayload(value, limit) {
-  const { state, player, seats, seed, order, opponent } = value;
-  const seat = n => Number.isInteger(n) && n > 0 && n <= limit;
-  if (typeof state !== "string" || !state || state === "{}" || state.length > maxBytes ||
-      !seat(player) || !Array.isArray(seats) || seats.length > limit ||
-      new Set(seats).size !== seats.length || !seats.every(seat) ||
-      (seed !== undefined && (typeof seed !== "string" || !/^\d{1,16}$/.test(seed))) ||
-      (order !== undefined && (!Array.isArray(order) || order.length !== 4 ||
-        new Set(order).size !== 4 || !order.every(n=>Number.isInteger(n) && n>=0 && n<4))) ||
-      (opponent !== undefined && !["shared","easy","tactical"].includes(opponent)))
-    throw Error("Unsupported position");
-  const payload = JSON.stringify({state,player,seats,opponent,seed,order});
-  if (utf8.encode(payload).length > maxBytes) throw Error("Too large");
-  return payload;
-}
 
 // Compare and put in a single IndexedDB transaction. Nothing large passes
 // through synchronous Web Storage, even when many apps share the origin.
@@ -58,7 +41,7 @@ async function account() {
 }
 
 const when = time => new Date(time).toLocaleString(undefined,{dateStyle:"short",timeStyle:"short"});
-export function installProgress(meta,{hosted,limit,capture,replace}) {
+export function installProgress(meta,{hosted,capture,replace}) {
   const root = document.getElementById("autosave");
   if (!root || meta.service || meta.permissions?.includes("schedule.at") ||
       ["launchpad","lending"].includes(meta.id)) return;
@@ -68,7 +51,7 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
   let localTimer, cloudTimer, lastUpload = 0, retry = 0;
   let ready = false, pending = false, pendingDisk = 0, busy = false, reading = false;
   let stopped = "", warning = "", remote, dirty = false, changes = 0;
-  let saved = Promise.resolve();
+  let saved = Promise.resolve(), manualOpened = false, parked;
 
   function draw() {
     const clash = remote && row?.copy && remote.head !== row.base;
@@ -103,7 +86,7 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
   function persist(fields) {
     if (stopped) return;
     const {revision} = row;
-    row = {...row,...fields,revision:revision+1};
+    row = {...row,...fields,revision:crypto.getRandomValues(new Uint32Array(4)).join("-")};
     pendingDisk++;
     // Requests in one database are sequenced in creation order. Enqueue
     // immediately so a pagehide flush can finish after the document exits.
@@ -120,10 +103,16 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
   function flush() {
     clearTimeout(localTimer);
     localTimer = null;
-    if (!ready || stopped || !pending) return;
+    if (stopped || !pending) return;
     pending = false;
     try {
-      const payload = progressPayload(capture(),limit);
+      const payload = parked ?? JSON.stringify(capture());
+      parked = undefined;
+      if (!validProgress(meta.id,payload)) throw Error();
+      // When the player joins a table before profile lookup completes,
+      // keep only the solo snapshot taken at the moment of the swap.
+      if (!ready) { parked = payload; pending = true; return; }
+      if (warning.startsWith("This position") || warning.startsWith("Could not open")) warning = "";
       if (payload !== row.copy?.payload) {
         persist({...newCopy(payload),unsent:true});
         schedule();
@@ -138,10 +127,14 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
   function changed(tick = false) {
     if (stopped || (tick && !active)) return;
     active = true;
-    changes++;
+    if (!tick) changes++;
+    parked = undefined;
     dirty = true;
     pending = true;
-    if (!localTimer) localTimer = setTimeout(flush,tick ? 2000 : 400);
+    if (!localTimer) {
+      localTimer = setTimeout(flush,tick ? 2000 : 400);
+      draw();
+    }
   }
   function schedule(delay = Math.max(600,10000-(Date.now()-lastUpload))) {
     if (stopped || !row?.enabled || !row.unsent || !row.copy || busy || reading ||
@@ -187,6 +180,7 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
       const {copy,base,revision} = row;
       if (stopped) return;
       await slot(revision);
+      if (stopped || (op==="write" && !row.enabled)) return;
       if (op==="list") await request({op});
       if (op==="clear" && await request({op,base:remote.head}))
         persist({base:null,enabled:false,unsent:!!row.copy});
@@ -219,8 +213,8 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
     try {
       await saved;
       const payload = source.id ? await request({op:"read",id:source.id}) : source.payload;
-      const value = JSON.parse(payload);
-      progressPayload(value,limit);
+      if (!validProgress(meta.id,payload)) throw Error();
+      const value = {player:1,seats:[],...JSON.parse(payload)};
       await slot(row.revision);
       // If the user edited during a slow fetch or while compiling the
       // candidate, never throw away that input.
@@ -262,6 +256,7 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
   };
   $("refresh").onclick = ()=>sync("list");
   cloud.onchange = ()=>{
+    warning = "";
     persist({enabled:cloud.checked});
     if (row.enabled) sync("list");
     else {
@@ -271,7 +266,12 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
       draw();
     }
   };
-  window.addEventListener("online",()=>{if (row?.enabled) sync("list");});
+  function reconnect() {
+    // If the write reached the server but the reply was lost, retry its
+    // exact base before listing. The server recognizes an identical replay.
+    if (row?.enabled) sync(row.unsent && row.copy && (!remote || row.base===remote.head) ? "write" : "list");
+  }
+  window.addEventListener("online",reconnect);
   window.addEventListener("pagehide",flush);
   document.addEventListener("visibilitychange",()=>{
     if (document.hidden) flush();
@@ -291,6 +291,7 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
     }
     slot = await openSlot([namespace,meta.id,meta.version]);
     row = await slot() ?? {revision:0,base:null,enabled:false,unsent:false};
+    if (manualOpened && row.enabled) persist({enabled:false});
     ready = true;
     $("description").textContent =
       (owner ? "For this Launchpad ID. " : "Anyone using this browser profile can open device saves. ")+
@@ -298,14 +299,16 @@ export function installProgress(meta,{hosted,limit,capture,replace}) {
       (namespace==="unverified" ? "Account unavailable. These offline saves stay separate." : "");
     draw();
     if (pending) flush();
-    if (owner && row.enabled) sync("list");
+    if (owner && row.enabled) reconnect();
   }
   begin().catch(()=>stop("Device storage unavailable. Save manually."));
   return {changed,flush,
     manual() {
       // Older slots may have been created by a different browser user.
       // Never automatically upload a manual import or a derivative.
+      manualOpened = true;
       active = pending = false;
+      parked = undefined;
       changes++;
       if (row?.enabled) persist({enabled:false});
       if (owner) warning = "Manual copy opened. Enable backup to include future edits.";

@@ -1,6 +1,6 @@
 import apps from "./packaged.json" with { type: "json" };
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
-import { maxBytes } from "../player/saves.mjs";
+import { maxBytes, validProgress } from "../player/saves.mjs";
 
 export const progressPath = "/try/player/progress";
 export const progressInternal = "/internal/player-progress";
@@ -27,26 +27,6 @@ export async function routeProgress(request, store, actor) {
   return store.get(tenant(store, actor.id)).fetch("https://progress.internal" + progressInternal, {
     method: "POST", headers: { "x-progress-owner": actor.id }, body: request.body,
   });
-}
-
-const fields = new Set(["state", "player", "seats", "opponent", "seed", "order"]);
-function validPayload(app, text) {
-  let data;
-  try { data = JSON.parse(text); } catch { return false; }
-  // The guest validates its own snapshot on restore. Midway games also
-  // produce non-JSON replay strings and pipe-delimited world snapshots.
-  if (typeof data?.state !== "string" || !data.state || data.state === "{}" ||
-      Object.keys(data).some(key => !fields.has(key))) return false;
-  const { player, seats, opponent, seed, order } = data;
-  const limit = app === "territory" ? 8 : 4;
-  const seat = n => Number.isInteger(n) && n >= 1 && n <= limit;
-  return (player === undefined || seat(player)) &&
-    (seats === undefined || (Array.isArray(seats) && seats.length <= limit &&
-      seats.every(seat) && new Set(seats).size === seats.length)) &&
-    (opponent === undefined || ["shared", "easy", "tactical"].includes(opponent)) &&
-    (seed === undefined || (typeof seed === "string" && /^\d{1,16}$/.test(seed))) &&
-    (order === undefined || (Array.isArray(order) && order.length === 4 &&
-      order.every(n => Number.isInteger(n) && n >= 0 && n < 4) && new Set(order).size === 4));
 }
 
 const file = (label, bytes) => ({
@@ -83,7 +63,7 @@ function traverse(command, row) {
       save.label !== "snapshot" || save.size !== row.bytes || save.hash !== row.hash)
     throw new Error("Wrong checkpoint");
   const payload = new TextDecoder("utf-8", { fatal: true }).decode(graph.blobs.get(save.hash));
-  if (!validPayload(command.app, payload)) throw new Error("Invalid payload");
+  if (!validProgress(command.app, payload)) throw new Error("Invalid payload");
   return payload;
 }
 
@@ -147,7 +127,7 @@ export async function serveProgress(state, store, request, admit) {
     if (typeof payload !== "string") return fail(400, "Missing checkpoint.");
     bytes = utf8.encode(payload);
     if (bytes.length > maxBytes) return fail(413, "Backups must fit in 512 KB.");
-    if (!validPayload(app, payload)) return fail(400, "Invalid checkpoint.");
+    if (!validProgress(app, payload)) return fail(400, "Invalid checkpoint.");
   }
   try {
     return state.storage.transactionSync(() => progress(state.storage.sql, command, bytes));

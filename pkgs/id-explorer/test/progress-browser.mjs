@@ -79,9 +79,10 @@ async function exercise(browser, server) {
   }));
 
   async function device(width) {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport:{width, height:820}, hasTouch:true, serviceWorkers:"block",
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(20000); // Automatic cloud writes are throttled for ten seconds.
     page.on("dialog", dialog => dialog.accept());
     page.on("pageerror", error => errors.push(error.message));
@@ -217,6 +218,22 @@ async function exercise(browser, server) {
   await open(phone, null);
   await restore(phone, "#auto-resume", batch);
   assert.match(await phone.textContent("#surface"), /GuestOnly/);
+  // A delayed editor must not overwrite the first tab's committed copy.
+  const delayed = await phone.context().newPage();
+  await open(delayed);
+  await restore(delayed, "#auto-resume", batch);
+  await command(phone, "add three Call library");
+  await status(phone, /Saved on device$/);
+  const final = await phone.textContent("#records");
+  await command(delayed, "add other Unexpected edit");
+  await status(delayed, /another tab/i);
+  await open(phone, null);
+  await restore(phone, "#auto-resume", final);
+  await phone.click("#auto-forget");
+  await status(phone, /On this device/);
+  await open(phone, null);
+  await status(phone, /On this device/);
+  assert.equal(await phone.isDisabled("#auto-resume"),true);
   assert.deepEqual(errors, []);
 }
 
