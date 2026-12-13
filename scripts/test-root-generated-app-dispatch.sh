@@ -22,7 +22,8 @@ chmod +x "$tmp/bin/just"
 export JUST_DISPATCH_LOG="$tmp/dispatch.log"
 
 check_dispatch() {
-  local recipe="$1" expected="$2"; shift 2
+  local recipe="$1" expected="$2"
+  shift 2
   : >"$JUST_DISPATCH_LOG"
   (cd "$root" && PATH="$tmp/bin:$PATH" "$just_bin" "$recipe" "$@")
   if ! grep -Fxq -- "$expected" "$JUST_DISPATCH_LOG"; then

@@ -14,6 +14,8 @@
 //!   reader without graphics can inspect every value.
 //! - `tree` with nested `tree-item` children (`label`, optional
 //!   `expanded`).
+//! - `audio-cue`: a native text fallback using only the authored `caption`.
+//! - `speech-utterance`: a native transcript using authored text and optional `speaker`.
 //!
 //! Every lowerer that has no native form for a kind gets the output of
 //! [`degrade`], which rewrites each `semantic/2` element into `semantic/1`
@@ -26,11 +28,11 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::lower_semantic::SemanticDocNode;
+use crate::lower_semantic::{SemanticDocNode, is_directional_formatting};
 
 /// Element kinds added by `semantic/2` in this slice.
 pub const SEMANTIC_V2_KINDS: &[&str] =
-    &["meter", "badge", "toast", "sparkline", "tree", "tree-item"];
+    &["meter", "badge", "toast", "sparkline", "tree", "tree-item", "audio-cue", "speech-utterance"];
 
 /// Accepted values of the `tone` attribute on `badge` and `toast`.
 pub const TONES: &[&str] = &["info", "success", "warning", "error"];
@@ -98,6 +100,8 @@ pub fn degrade(node: &SemanticDocNode, charset: Charset) -> SemanticDocNode {
             "badge" => text_element("strong", badge_line(attrs, text.as_deref(), children)),
             "toast" => text_element("alert", badge_line(attrs, text.as_deref(), children)),
             "sparkline" => degrade_sparkline(attrs, charset),
+            "audio-cue" => degrade_audio_cue(attrs),
+            "speech-utterance" => degrade_speech(attrs, text.as_deref()),
             "tree" => element(
                 "list",
                 title_attrs(attrs.get("label").or_else(|| attrs.get("title"))),
@@ -319,23 +323,29 @@ fn ramp_char(v: f64, lo: f64, hi: f64, charset: Charset) -> char {
     ramp[level]
 }
 
-/// Render `points` as one character per point on the [`Charset`]'s ramp.
-#[must_use]
-pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
-    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+fn glyphs_for_range(points: &[f64], lo: f64, hi: f64, charset: Charset) -> String {
     points
         .iter()
         .map(|&v| ramp_char(v, lo, hi, charset))
         .collect()
 }
 
+/// Render `points` as one character per point on the [`Charset`]'s ramp.
+#[must_use]
+pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
+    sparkline_summary(points).map_or_else(String::new, |(lo, hi, _)| {
+        glyphs_for_range(points, lo, hi, charset)
+    })
+}
+
 /// `min`, `max` and `last` of a non-empty series.
 #[must_use]
 pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
     let last = *points.last()?;
-    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = points.iter().fold(
+        (f64::INFINITY, f64::NEG_INFINITY),
+        |(lo, hi), &value| (lo.min(value), hi.max(value)),
+    );
     Some((lo, hi, last))
 }
 
@@ -373,7 +383,7 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
                 "text",
                 format!(
                     "{title}: {} (min {}, max {}, last {}{unit})",
-                    sparkline_glyphs(&points, charset),
+                    glyphs_for_range(&points, lo, hi, charset),
                     format_number(lo),
                     format_number(hi),
                     format_number(last),
@@ -382,6 +392,46 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
             text_element("pre", values),
         ],
     )
+}
+
+fn one_line_text(raw: &str) -> Option<String> {
+    let mut normalized = String::new();
+    let mut space = false;
+    for ch in raw.chars() {
+        if is_directional_formatting(ch) {
+            continue;
+        }
+        if ch.is_whitespace() || ch.is_control() {
+            space = !normalized.is_empty();
+            continue;
+        }
+        if space {
+            normalized.push(' ');
+            space = false;
+        }
+        normalized.push(ch);
+    }
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+// Keep authored text, not any media reference or playback metadata.
+fn degrade_audio_cue(attrs: &BTreeMap<String, String>) -> SemanticDocNode {
+    let caption = attrs
+        .get("caption")
+        .and_then(|value| one_line_text(value))
+        .unwrap_or_else(|| "Sound cue".to_owned());
+    text_element("text", format!("[{caption}]"))
+}
+
+fn degrade_speech(attrs: &BTreeMap<String, String>, text: Option<&str>) -> SemanticDocNode {
+    let Some(words) = text.and_then(one_line_text) else {
+        return text_element("text", "[Speech]".to_owned());
+    };
+    let line = match attrs.get("speaker").and_then(|name| one_line_text(name)) {
+        Some(name) => format!("{name}: {words}"),
+        None => words,
+    };
+    text_element("text", line)
 }
 
 fn tree_items(children: &[SemanticDocNode], charset: Charset) -> Vec<SemanticDocNode> {
@@ -410,9 +460,8 @@ fn degrade_tree_item(
 ) -> SemanticDocNode {
     let label = attrs
         .get("label")
-        .map(|l| l.trim().to_owned())
-        .filter(|l| !l.is_empty())
-        .or_else(|| text.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()))
+        .and_then(|label| one_line_text(label))
+        .or_else(|| text.and_then(one_line_text))
         .unwrap_or_else(|| "(item)".to_owned());
     let nested = tree_items(children, charset);
     let kids = if nested.is_empty() {
@@ -574,6 +623,24 @@ mod tests {
     }
 
     #[test]
+    fn sparkline_fallback_keeps_each_glyph_at_the_point_limit() {
+        let encoded = vec!["-2,6"; MAX_SPARKLINE_POINTS / 2].join(",");
+        let s = el(
+            "sparkline",
+            &[("title", "Load"), ("points", &encoded), ("unit", "ms")],
+            None,
+            vec![],
+        );
+        for (charset, pair) in [(Charset::Ascii, "_#"), (Charset::Unicode, "▁█")] {
+            let expected = format!(
+                "Load: {} (min -2, max 6, last 6 ms)",
+                pair.repeat(MAX_SPARKLINE_POINTS / 2)
+            );
+            assert!(text_of(&degrade(&s, charset)).starts_with(&expected));
+        }
+    }
+
+    #[test]
     fn sparkline_point_budget_is_exact_and_stops_reading_after_overflow() {
         let exact = vec!["1.25"; MAX_SPARKLINE_POINTS].join(",");
         assert_eq!(parse_points(&exact), Some(vec![1.25; MAX_SPARKLINE_POINTS]));
@@ -622,6 +689,96 @@ mod tests {
             SemanticDocNode::Text(_) => None,
         };
         assert_eq!(title.as_deref(), Some("Files"));
+    }
+
+    #[test]
+    fn native_tree_item_uses_a_single_readable_label_in_both_charsets() {
+        let item = el(
+            "tree-item",
+            &[("label", "  \u{2067}دليل\u{2069}\n\t  الملفات  ")],
+            Some("suppressed body"),
+            vec![el("tree-item", &[], Some(" child \t node "), vec![])],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade(&item, charset);
+            assert_eq!(text_of(&lowered), "دليل الملفاتchild node");
+            let mut observed = Vec::new();
+            kinds(&lowered, &mut observed);
+            assert_eq!(observed, ["item", "list", "item"]);
+        }
+    }
+
+    #[test]
+    fn native_tree_item_falls_back_from_a_non_rendering_label() {
+        let with_text = el("tree-item", &[("label", " \u{2067}\u{2069}\t")], Some(" Folder\nname "), vec![]);
+        let without_text = el("tree-item", &[("label", "\u{2067}\u{2069}")], Some("  \n "), vec![]);
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            assert_eq!(text_of(&degrade(&with_text, charset)), "Folder name");
+            assert_eq!(text_of(&degrade(&without_text, charset)), "(item)");
+        }
+    }
+
+    #[test]
+    fn audio_cue_retains_only_its_authored_caption_in_both_charsets() {
+        let cue = el(
+            "audio-cue",
+            &[
+                ("caption", "  Station\nbell \u{0007} rings  "),
+                ("src", "media-location"),
+                ("autoplay", "true"),
+            ],
+            Some("other text"),
+            vec![],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade_cow(&cue, charset);
+            assert_eq!(lowered.as_ref(), &text_element("text", "[Station bell rings]".to_owned()));
+            assert!(!contains_v2(lowered.as_ref()));
+        }
+    }
+
+    #[test]
+    fn audio_cue_without_an_authored_caption_uses_a_neutral_label() {
+        for attrs in [&[][..], &[("caption", "\n \u{0007}")][..]] {
+            let cue = el("audio-cue", attrs, None, vec![]);
+            assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[Sound cue]");
+        }
+    }
+
+    #[test]
+    fn speech_utterance_keeps_authored_words_without_synthesis_metadata() {
+        let speech = el(
+            "speech-utterance",
+            &[("speaker", " Station\tguide "), ("voice", "synthesis-id"), ("src", "media-location")],
+            Some("Boarding\nstarts \u{0007} now."),
+            vec![],
+        );
+        for charset in [Charset::Ascii, Charset::Unicode] {
+            let lowered = degrade_cow(&speech, charset);
+            assert_eq!(lowered.as_ref(), &text_element("text", "Station guide: Boarding starts now.".to_owned()));
+            assert!(!contains_v2(lowered.as_ref()));
+        }
+    }
+
+    #[test]
+    fn speech_utterance_handles_missing_label_or_missing_words() {
+        let unlabeled = el("speech-utterance", &[], Some("All aboard."), vec![]);
+        assert_eq!(text_of(&degrade(&unlabeled, Charset::Unicode)), "All aboard.");
+        let missing = el("speech-utterance", &[("speaker", "Guide")], Some("\n "), vec![]);
+        assert_eq!(text_of(&degrade(&missing, Charset::Unicode)), "[Speech]");
+    }
+
+    #[test]
+    fn native_media_text_keeps_rtl_words_without_directional_formatting_controls() {
+        let cue = el("audio-cue", &[("caption", "\u{2067}جرس\u{2069} المحطة")], None, vec![]);
+        let speech = el(
+            "speech-utterance",
+            &[("speaker", "\u{2067}المرشد\u{2069}")],
+            Some("\u{2067}أهلاً\u{2069} بكم"),
+            vec![],
+        );
+        assert_eq!(text_of(&degrade(&cue, Charset::Unicode)), "[جرس المحطة]");
+        assert_eq!(text_of(&degrade(&speech, Charset::Unicode)), "المرشد: أهلاً بكم");
     }
 
     #[test]

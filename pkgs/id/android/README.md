@@ -9,7 +9,7 @@ Use Android SDK 35, JDK 17 and Gradle 8.11.1 in this directory. Building just
 Launchpad requires no Rust toolchain, emulator or Android NDK.
 
 ```sh
-gradle :launchpad:testDebugUnitTest :launchpad:assembleDebug
+gradle :launchpad:testDebugUnitTest :launchpad:assembleRelease
 ```
 
 For the full offline edition, run `bash build-starter.sh` inside the
@@ -20,7 +20,7 @@ The module reads the generated catalog and only enables offline playback
 when both a catalog entry and its compiled module are present. Without
 that directory the smaller APK still opens online editions.
 
-Install `launchpad/build/outputs/apk/debug/launchpad-debug.apk` on Android
+Install the [signed release](#release-and-preview-installs) on Android
 8.0 or later. Open **ID Launchpad** and choose an app. The catalog starts
 with the same generated Roc inventory as Explorer, then refreshes the
 guest catalog from the public Launchpad. Refresh adds platforms, downloads
@@ -29,11 +29,11 @@ and publisher releases. Its last public snapshot remains available offline.
 - Search across titles, publisher IDs, platforms and capability names. Use
   **Graph** for related apps, **Share** to send a link through Android, or
   share a Launchpad listing to this app to open it without executing it.
-- **Launch** runs a compatible installed Roc app inside Launchpad. It
-  uses device-local storage and needs no network. **Live** opens the
-  network edition inside the app, including any hosted room. An app
-  without an installed module opens its hosted edition or its store
-  review page. External links and publisher downloads may use the browser.
+- **Live** opens the hosted edition inside Launchpad. It uses the same
+  identity and storage as Sprite Studio. For installed apps, **Offline**
+  opens the bundled player without a connection. Its saves stay in that
+  player. Public room links always use Live. Publisher downloads and
+  external links may use the browser.
 - **ID** opens your Launchpad account. To use Google or a passkey, start
   sign-in, remember the six digits, and tap **Continue in browser**.
   Verify your publisher ID and enter the code only in the tab you opened
@@ -44,30 +44,37 @@ and publisher releases. Its last public snapshot remains available offline.
   Public directory and graph requests remain anonymous. **Browser** in
   the live toolbar is optional. Online and installed saves stay separate.
 
-Choose **Launch** on Notebook to work without a browser. Use **Open
+Choose **Offline** on Notebook to work without a browser. Use **Open
 .ipynb** or **Export source** to exchange files through the system picker.
 The **Browser** button opens the corresponding online app. It leaves the
 local editor on the device. Back returns to the previous local app and
 prompts before leaving an unsaved notebook.
 
-### Installing two debug builds on one phone
+### Release and preview installs
 
-Android checks the signing key on updates. A new CI runner can use a
-different debug key. To keep the installed app and its data, choose a
-separate package name when building the new debug APK.
+The distribution package is `org.developingtoday.id.launchpad.app`.
+Fleet produces `launchpad/build/outputs/apk/release/launchpad-release-unsigned.apk`.
+Sign this file on the signing host using Android SDK `apksigner` and the
+existing Launchpad release key. Check the certificate SHA-256 fingerprint
+with `apksigner verify --verbose --print-certs ID-Launchpad.apk` before
+distribution. An update needs the same signing key and package with an
+increased version code. Keep the key and password out of runner caches,
+source control and build artifacts.
 
-```sh
-gradle -PlaunchpadDebugSlot=notebook :launchpad:testDebugUnitTest :launchpad:assembleDebug
-```
+Older debug previews use different keys and package IDs. **Keep the old
+installation and its app data** until you have linked its device ID or
+exported your files, then verified your saves in the new installation.
+Signing into the browser alone does not transfer a local WebView key.
+Offline saves remain with the player that created them.
 
-This produces **ID Launchpad (notebook)** in the normal debug output
-directory. The package ID ends in `.slot.notebook`. Pick a new slot for
-each additional independent install. Use 1–16 lowercase letters or digits,
-starting with a letter. Builds without this option and release APKs retain
-the original application ID and label. Each install has separate local
-saves. Export files from the old install before removing it.
+Developers can isolate a test installation with
+`-PlaunchpadDebugSlot=notebook :launchpad:assembleDebug`. The debug package
+then ends in `.slot.notebook`. Choose 1–16 lowercase letters or digits
+starting with a letter. All variants display **ID Launchpad**. Inspect
+the package ID to tell test builds apart. See the
+[release identity and save location design](../../../doc/2026-12-13T07-32-29Z_design_launchpad_android_identity/2026-12-13T07-32-29Z_design_launchpad_android_identity.md).
 
-To check a build, start offline, launch Asteroids, steer, thrust and fire.
+To check a build, start Asteroids with **Offline**, steer, thrust and fire.
 Rotate the display. Reconnect, refresh the catalog and open a shared room.
 Follow an app to Graph and back, then check the account shown after
 browser approval in both the hosted store and a live discussion.

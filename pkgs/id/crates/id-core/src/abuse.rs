@@ -61,6 +61,9 @@ pub type EndpointId = [u8; 32];
 /// The local node's identity, same representation as [`EndpointId`].
 pub type NodeId = [u8; 32];
 
+/// Keep operator-visible abuse counters for the most recent day.
+pub const ABUSE_COUNTER_RETENTION_MS: u64 = 24 * 60 * 60 * 1_000;
+
 /// A connection opened through the evaluator. Ids are unique per
 /// evaluator and never reused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

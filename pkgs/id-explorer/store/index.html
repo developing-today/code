@@ -14,7 +14,9 @@
       <div class="bar">
         <a class="logo" href="/try/store/"><b>ID</b> Launchpad</a>
         <a class="home" href="/">Workspace ↗</a>
-        <button type="button" data-activity-open aria-haspopup="dialog" hidden>Activity</button>
+        <button type="button" data-activity-open aria-haspopup="dialog" hidden>
+          Activity
+        </button>
         <button id="manage-ids" hidden>Linked IDs</button>
         <button id="account" hidden>Sign in</button>
         <button id="manage" hidden>Groups</button>
@@ -35,7 +37,10 @@
           placeholder="Search apps and games"
           aria-label="Search catalog"
         />
-        <select id="platform" aria-label="Availability, session mode or platform">
+        <select
+          id="platform"
+          aria-label="Availability, session mode or platform"
+        >
           <option value="">All platforms</option>
         </select>
       </div>
@@ -80,7 +85,11 @@
             </span>
             <span id="count" role="status"></span>
           </div>
-          <div id="cards" role="group" aria-label="Releases. Use arrow keys to browse, then Tab for details."></div>
+          <div
+            id="cards"
+            role="group"
+            aria-label="Releases. Use arrow keys to browse, then Tab for details."
+          ></div>
         </aside>
         <article id="detail" aria-live="polite"></article>
       </div>
@@ -111,7 +120,9 @@
         <small id="directory-count" role="status"></small>
         <button id="directory-reset">Reset</button>
       </div>
-      <a id="game-gallery" href="/try/player/?app=midway" hidden>Browse Midway games by genre →</a>
+      <a id="game-gallery" href="/try/player/?app=midway" hidden
+        >Browse Midway games by genre →</a
+      >
       <ul id="directory-list" aria-label="Available releases"></ul>
     </dialog>
     <dialog id="modal" aria-label="Publishing tools">

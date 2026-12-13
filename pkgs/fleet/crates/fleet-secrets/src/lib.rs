@@ -3589,10 +3589,7 @@ mod tests {
         // strictly above the shared fallback ceiling.
         assert_eq!(BWS_WRITE_ATTEMPT_TIMEOUT, BROKER_RETRY_BUDGET);
         assert!(BWS_WRITE_ATTEMPT_TIMEOUT > SUBPROCESS_ATTEMPT_TIMEOUT);
-        assert_eq!(
-            BwsStore::write_runner().timeout,
-            BWS_WRITE_ATTEMPT_TIMEOUT
-        );
+        assert_eq!(BwsStore::write_runner().timeout, BWS_WRITE_ATTEMPT_TIMEOUT);
     }
 
     #[test]

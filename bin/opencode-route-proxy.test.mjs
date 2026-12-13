@@ -277,6 +277,13 @@ const makeLeaf = (name, expectedKey) => {
         res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length });
         return res.end(audio);
       }
+      if (req.url.includes("/accounts/test/ai/run/")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        if (typeof body.audio === "string")
+          return res.end(JSON.stringify({ result: { text: `transcribed-by-${name}` } }));
+        if (typeof body.prompt === "string")
+          return res.end(JSON.stringify({ result: { audio: Buffer.from(`audio-by-${name}`).toString("base64") } }));
+      }
       if (body.stream) {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const chunk = (delta, usage) =>
@@ -836,6 +843,45 @@ globalThis.fetch = async (input, init = {}) => {
     log: () => log,
     fetchCalls,
   };
+};
+
+// Isolated Cloudflare Workers AI fixture. The descriptors and native model
+// IDs exist only in this temp config; the live model/pool policy is untouched.
+const configureCloudflareAudio = (p) => {
+  const configPath = path.join(path.dirname(p.dbPath), "opencode.jsonc");
+  let config = fs.readFileSync(configPath, "utf8");
+  const providerEnd = '  },\n  "model_designations": {';
+  assert.ok(config.includes(providerEnd), "fixture provider insertion point exists");
+  config = config.replace(providerEnd, `    "cloudflareA": {
+      "instanceOf": "leafA",
+      "options": { "endpoints": {
+        "transcribe": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" },
+        "speak": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" }
+      } },
+      "models": {
+        "whisper": { "id": "@cf/openai/whisper-large-v3-turbo" },
+        "melotts": { "id": "@cf/myshell-ai/melotts" }
+      }
+    },
+    "cloudflareB": {
+      "instanceOf": "leafB",
+      "options": { "endpoints": {
+        "transcribe": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" },
+        "speak": { "kind": "cloudflare-workers-ai", "path": "/accounts/test/ai/run/{model}" }
+      } },
+      "models": {
+        "whisper": { "id": "@cf/openai/whisper-large-v3-turbo" },
+        "melotts": { "id": "@cf/myshell-ai/melotts" }
+      }
+    },
+  },
+  "model_designations": {`);
+  const routeMarker = '      "t-transcribe": { "purpose": "transcribe"';
+  assert.ok(config.includes(routeMarker), "fixture route insertion point exists");
+  config = config.replace(routeMarker, `      "t-cf-transcribe": { "purpose": "transcribe", "selection": "ordered", "targets": ["cloudflareA/whisper", "cloudflareB/whisper"] },
+      "t-cf-speak": { "purpose": "speak", "selection": "ordered", "targets": ["cloudflareA/melotts", "cloudflareB/melotts"] },
+${routeMarker}`);
+  fs.writeFileSync(configPath, config);
 };
 
 const MSGS = [
@@ -3264,6 +3310,92 @@ test("audio leaf model: speech preserves JSON fields across failover", async () 
     assert.equal(payload.model, "opencode-route/t-speak");
     const rows = await waitForAttempts(p, 2);
     assert.deepEqual(rows.map((r) => [r.model_id, r.outcome]), [["m-a", "failure"], ["m-b", "success"]]);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI transcription maps native request and normalizes response", async () => {
+  // Oracle: a synthetic Cloudflare REST endpoint must receive the exact uploaded
+  // file bytes as Workers AI base64 input and return the OpenAI route text shape.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    const audio = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+    const boundary = "cloudflare-whisper";
+    const form = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: audio/wav\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="language"\r\n\r\nen\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-cf-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-A" });
+    assert.deepEqual(p.leafA.last.body, {
+      audio: audio.toString("base64"),
+      language: "en",
+    });
+    assert.match(p.leafA.last.url, /@cf\/openai\/whisper-large-v3-turbo$/);
+    assert.equal(p.leafA.last.headers["content-type"], "application/json");
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI MeloTTS maps prompt and returns MP3 bytes", async () => {
+  // Oracle: the route returns the binary audio represented by the synthetic
+  // Workers AI result, with the MP3 content type expected by speech clients.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    const res = await postPurpose(p, "/v1/audio/speech", {
+      model: "opencode-route/t-cf-speak",
+      input: "hello from the route",
+      voice: "alloy",
+      response_format: "mp3",
+    });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("content-type"), "audio/mpeg");
+    assert.equal(Buffer.from(await res.arrayBuffer()).toString(), "audio-by-LEAF-A");
+    assert.deepEqual(p.leafA.last.body, { prompt: "hello from the route" });
+    assert.match(p.leafA.last.url, /@cf\/myshell-ai\/melotts$/);
+  } finally {
+    await p.cleanup();
+  }
+});
+
+test("Cloudflare Workers AI retryable failure advances with audio preserved", async () => {
+  // Oracle: route_attempt records the failed Cloudflare door followed by the
+  // successful next door, and both receive identical audio bytes.
+  const p = await startProxy();
+  try {
+    configureCloudflareAudio(p);
+    p.leafA.mode = "rate";
+    const audio = Buffer.from(Array.from({ length: 512 }, (_, i) => (i * 29) % 256));
+    const boundary = "cloudflare-failover";
+    const form = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="clip.bin"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+      audio,
+      Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="model"\r\n\r\nopencode-route/t-cf-transcribe\r\n--${boundary}--\r\n`),
+    ]);
+    const res = await fetch(`${p.base}/v1/audio/transcriptions`, {
+      method: "POST",
+      headers: { "content-type": `multipart/form-data; boundary=${boundary}` },
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: "transcribed-by-LEAF-B" });
+    assert.equal(p.leafA.last.body.audio, audio.toString("base64"));
+    assert.equal(p.leafB.last.body.audio, audio.toString("base64"));
+    const rows = await waitForAttempts(p, 2);
+    assert.deepEqual(rows.map((r) => [r.provider_id, r.outcome]), [
+      ["cloudflareA", "failure"],
+      ["cloudflareB", "success"],
+    ]);
   } finally {
     await p.cleanup();
   }

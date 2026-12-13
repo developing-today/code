@@ -27,7 +27,7 @@ import { checkpoints, slots } from "./checkpoints.mjs";
 import { makeTiles } from "./tiles.mjs";
 import { connectActivity, decodeActivity } from "./activity.mjs";
 import { installSaves, portable, stageCopy } from "./saves.mjs";
-import { installProgress, progressOwner } from "./progress.mjs";
+import { installProgress, progressOwner, deviceOwner } from "./progress.mjs";
 import { renderSurface } from "./renderer.mjs";
 
 const $ = id => document.getElementById(id);
@@ -792,7 +792,7 @@ function gameShelf(instantiate) {
     for (const name of ["slot","save","resume"]) $(name).hidden=true;
     return;
   }
-  const bank = checkpoints(meta,()=>localStorage);
+  const bank = checkpoints(meta,manualStorage);
   const slot = $("slot"), save = $("save"), load = $("resume");
   for (const name of slots) slot.add(new Option(name,name));
   slot.value = slots.find(bank.exists) ?? "A";
@@ -817,6 +817,7 @@ function gameShelf(instantiate) {
   }
   slot.onchange = refresh;
   window.addEventListener("storage",()=>{ if (!slot.disabled) refresh(); });
+  window.addEventListener("id-saves-restored",e=>{ if (e.detail?.kind==="app" && !slot.disabled) refresh(); });
   refresh();
   async function checkpoint(writing) {
     if (pair?.live) return;
@@ -828,6 +829,7 @@ function gameShelf(instantiate) {
       if (writing) {
         const seed = $("deal").hidden ? undefined : new URL($("deal-url").value).searchParams.get("seed");
         const durable = await bank.save(name,app.snapshot(),seed,instantiate,scorebook.seats());
+        if (durable) progress?.checkpoint();
         status.textContent = durable ? "Saved to "+name+" in this browser." :
           "Storage unavailable. "+name+" is saved only until you leave this page.";
       } else {
@@ -887,12 +889,12 @@ function localProgress(instantiate) {
   const save = $("save-local"), load = $("load-local"), forget = $("forget-local");
   const notice = $("progress-note");
   let stored = null, transient = false;
-  try { stored = localStorage.getItem(slot); } catch { transient = true; }
+  try { stored = manualStorage().getItem(slot); } catch { transient = true; }
   // Serialize cooperating tabs. Re-read inside the lock after async guest validation.
-  const exclusive = fn => !transient && navigator.locks ? navigator.locks.request(slot, fn) : fn();
+  const exclusive = fn => !transient && navigator.locks ? navigator.locks.request(manualPrefix+slot, fn) : fn();
   function unchanged() {
     if (transient) return true;
-    const latest = localStorage.getItem(slot);
+    const latest = manualStorage().getItem(slot);
     if (stored === latest) return true;
     stored = latest;
     notice.textContent = "Another tab changed this save. Your session is unchanged. Restore the latest copy or try again to replace it.";
@@ -905,6 +907,16 @@ function localProgress(instantiate) {
   $("progress").hidden = false;
   busy(false);
   if (stored !== null) notice.textContent = "A save is available for this version.";
+  window.addEventListener("id-saves-restored",e=>{
+    if (e.detail?.kind!=="app" || save.disabled || transient || locked) return;
+    try {
+      const copy=manualStorage().getItem(slot);
+      if (copy===stored) return;
+      stored=copy;
+      busy(false);
+      notice.textContent="Checkpoint updated. Your open session is unchanged.";
+    } catch {}
+  });
 
   const validSeat = n=>Number.isInteger(n) && n >= 1 && n <= seatLimit;
   async function checkpoint(writing) {
@@ -944,8 +956,9 @@ function localProgress(instantiate) {
           if (stored && notebook && !confirm("Replace the saved notebook in this browser?")) return;
           if (!unchanged()) return;
           if (!transient) {
-            localStorage.setItem(slot,next);
+            manualStorage().setItem(slot,next);
             notebook?.saved();
+            progress?.checkpoint();
           }
           stored = next;
           notice.textContent = transient ? "Saved for this session only. Browser storage is unavailable." : "Progress saved in this browser.";
@@ -992,7 +1005,7 @@ function localProgress(instantiate) {
       await exclusive(()=>{
         if (!unchanged() || (notebook && !confirm("Remove the browser save? The open notebook stays here."))) return;
         if (!unchanged()) return;
-        if (!transient) localStorage.removeItem(slot);
+        if (!transient) manualStorage().removeItem(slot);
         stored = null;
         notice.textContent = "Save removed. The current session is still open.";
       });
@@ -1008,6 +1021,45 @@ const calculators=new Set(["bill-split","drive-time","focus-blocks","floor-pack"
   "paint-plan","power-cost","print-fit","reading-pace","sale-price","savings-goal",
   "shift-hours","trip-cost","unit-price"]);
 let activity, recoveryOwner, locked=false, lastCalculation="", scope="local";
+let device=false, manualPrefix="", notebookScope="";
+// Only the original device ID inherits legacy device checkpoints. A web
+// login and each linked ID get a separate set of manual and named saves.
+function manualStorage() {
+  if (locked) throw Error("Reopen the app after switching ID.");
+  return {
+    getItem(key) { return localStorage.getItem(manualPrefix+key); },
+    setItem(key,value) {
+      localStorage.setItem(manualPrefix+key,value);
+      globalThis.idSaveChanged?.("app",key);
+    },
+    removeItem(key) {
+      localStorage.removeItem(manualPrefix+key);
+      globalThis.idSaveChanged?.("app",key);
+    },
+  };
+}
+async function chooseStorage() {
+  if (edition || hasOverride(new URL(location.href).searchParams) ||
+      !document.body.hasAttribute("data-launchpad") || id==="launchpad") return;
+  recoveryOwner=await progressOwner();
+  device=await deviceOwner(recoveryOwner);
+  scope=device || recoveryOwner===null ? "local" : recoveryOwner || "unverified";
+  if (document.body.hasAttribute("data-private-saves") && !device) {
+    manualPrefix="id-owner/v1/"+scope+"/";
+    notebookScope="/"+scope;
+  }
+  if (document.body.hasAttribute("data-private-saves") && recoveryOwner) {
+    const note="Saves use this ID’s private backup settings. The local copy stays on this device.";
+    const explain=(selector,text)=>{
+      const target=document.querySelector(selector);
+      if (target) target.textContent=text;
+    };
+    explain("#manage-slots p","Choose A, B or C. Saving replaces only that slot. "+note);
+    explain("#progress small",note+" Each save replaces the last for this version.");
+    explain("#copies p",note+" Files may include earlier edits or deleted items. Public posts stay separate.");
+    explain("#recovery p","Your session reopens on this device."+(device ? " Link a second ID before clearing app data to keep access to private backups." : ""));
+  }
+}
 function capture() {
   const state=calculators.has(id) ? JSON.stringify([lastCalculation]) : app.snapshot();
   if (!state || state==="{}" || state==="null") throw new Error("No state available");
@@ -1043,22 +1095,19 @@ function watchOwner() {
   let checking;
   const check = ()=>{
     if (locked || document.hidden || checking) return;
-    checking = progressOwner().then(owner=>{
+    checking = progressOwner(true).then(owner=>{
       if (owner!==undefined && owner!==recoveryOwner) lockSession();
     }).finally(()=>{ checking=null; });
   };
   document.addEventListener("visibilitychange",check);
   window.addEventListener("focus",check);
+  window.addEventListener("online",check);
   window.addEventListener("pageshow",e=>{ if (e.persisted) check(); });
 }
 async function enableRecovery(instantiate,challenge) {
   if (id==="launchpad") return;
   const params=new URL(location.href).searchParams;
   const directed=hasOverride(params);
-  if (!directed && !edition && document.body.hasAttribute("data-launchpad")) {
-    recoveryOwner=await progressOwner();
-    scope=recoveryOwner===null ? "local" : recoveryOwner || "unverified";
-  }
   if (directed) {
     const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(params.toString()));
     scope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,"0")).join("");
@@ -1131,16 +1180,19 @@ async function enableRecovery(instantiate,challenge) {
   });
 }
 
-// Only the guest model and numeric seat metadata can cross this boundary.
-// The saved deal link comes from the player, never the current page URL.
+// Calculators require their one input, and timers and calendars require the
+// pending alarms. Reuse the validated activity codec only for these hosts.
 function progressHost(instantiate) {
   const allowed = !edition && !hasOverride(new URL(location.href).searchParams);
-  if (!allowed || calculators.has(id) || scope.includes(".deal-")) return;
+  const session=calculators.has(id) || meta.permissions?.includes("schedule.at") || id==="lending";
+  if (!allowed || scope.includes(".deal-") || (session && !document.body.hasAttribute("data-private-saves"))) return;
+  const snapshot=capture;
   return installProgress(meta,{
-    ownerAtOpen:recoveryOwner,lockSession,clearSession:()=>activity?.forget() ?? true,
+    ownerAtOpen:recoveryOwner,device,lockSession,clearSession:()=>activity?.forget() ?? true,
     hosted:allowed && document.body.hasAttribute("data-launchpad"),
     capture() {
       if (pair?.live) throw Error();
+      if (session) return {state:snapshot().data};
       return {
         state:app.snapshot(), player, seats:[...seated], opponent:table?.mode(),
         seed:game && !$("deal").hidden ? new URL($("deal-url").value).searchParams.get("seed") : undefined,
@@ -1149,6 +1201,7 @@ function progressHost(instantiate) {
     },
     async replace(value,unchanged) {
       if (restoring || pair?.live || notebook?.busy() || (notebook && !notebook.canReplace())) throw Error();
+      if (session) return activity.replace(value.state,unchanged);
       const revision = notebook?.revision();
       cancelHold();
       restoring = true;
@@ -1256,9 +1309,11 @@ async function start() {
   }
   const instantiate = () => WebWasmApp.instantiate(bytes,seed);
   app = await instantiate();
+  await chooseStorage();
   if (id==="checklist") checklistFactory = instantiate;
   if (id==="notebook") {
     notebook = notebookEditor(surface,{
+      scope:notebookScope,
       changed:()=>activity?.save(),
       onOpen:()=>progress?.manual(),
       current:()=>app, instantiate,
@@ -1289,6 +1344,7 @@ async function start() {
   if (!game) {
     if (!portable.has(id)) localProgress(instantiate);
     else installSaves(meta,{
+      storage:manualStorage, saved:()=>progress?.checkpoint(),
       current:()=>app, instantiate,
       replace(candidate) {
         const previous = app;
@@ -1403,7 +1459,7 @@ async function start() {
       surface.focus({preventScroll:true});
     };
   }
-  if (recoveryOwner!==undefined) watchOwner();
+  if (recoveryOwner!==undefined || document.body.hasAttribute("data-private-saves") && id!=="launchpad") watchOwner();
   progress=progressHost(instantiate);
   $("status").textContent = playable
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",

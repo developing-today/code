@@ -69,7 +69,7 @@ export async function localPilot(source) {
 export const pilotPacks={
   async list(query) {
     let saved;
-    try { saved=JSON.parse(localStorage.getItem('id.sprite-studio.packs.v1')); } catch {}
+    try { saved=JSON.parse((globalThis.idSaveStorage ?? localStorage).getItem('id.sprite-studio.packs.v1')); } catch {}
     const pins=new Set(Array.isArray(saved)?saved:[]);
     if(/^[a-z0-9_-]+$/.test(query))pins.add(query);
     if(!pins.size)return [];

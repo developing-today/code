@@ -21,11 +21,15 @@ class QueueConsumerInventoryTest(unittest.TestCase):
         # execution ledger is absent or the task is cancelled/failed.
         normalized = " ".join(REPORT.split())
         self.assertIn("## D1 lane-share live readback (2026-12-12)", normalized)
-        self.assertIn("fleet queue lane-share --from 2026-12-05 --through 2026-12-11", normalized)
+        self.assertIn(
+            "fleet queue lane-share --from 2026-12-05 --through 2026-12-11", normalized
+        )
         self.assertIn("761 terminal tasks", normalized)
         self.assertIn("0 OpenCode, 0 direct, 761 excluded", normalized)
         self.assertIn("673 unrecorded, 76 cancelled, and 12 failed", normalized)
-        self.assertIn("`monitor-digest.py` reference does not name a current file", normalized)
+        self.assertIn(
+            "`monitor-digest.py` reference does not name a current file", normalized
+        )
 
     def test_native_broker_route_matches_the_d1_gateway_constant(self):
         source = (

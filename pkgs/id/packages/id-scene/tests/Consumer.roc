@@ -68,6 +68,18 @@ round_trip = |offset| {
     }
 }
 
+expect Grid.cell_count({ columns: 7, rows: 5 }, 35) == Ok(35) and
+    Grid.cell_count({ columns: 7, rows: 5 }, 34) == Err(OverCellBudget) and
+    Grid.cell_count({ columns: 7, rows: 5 }, 0) == Err(OverCellBudget)
+
+expect Grid.cell_count({ columns: 0, rows: 5 }, 35) == Err(Empty) and
+    Grid.cell_count({ columns: 7, rows: 0 }, 35) == Err(Empty)
+
+expect Grid.cell_count({ columns: 18446744073709551615, rows: 1 }, 18446744073709551615) ==
+    Ok(18446744073709551615) and
+    Grid.cell_count({ columns: 18446744073709551615, rows: 2 }, 18446744073709551615) ==
+    Err(OverCellBudget)
+
 expect round_trip(0)
 
 expect match Grid.step(board, { x: 0, y: 7 }, Grid.Direction.West, Grid.Edges.Wrap) {
@@ -126,3 +138,218 @@ expect match Animation.sample(3, 10, Animation.Mode.Loop, 31) {
     Ok(sample) => sample.frame == 0 and !sample.finished
     _ => Bool.False
 }
+
+grid_offsets : Grid.Board, List(Grid.Cell) -> List(U64)
+grid_offsets = |grid_shape_for_offsets, cells| List.map(cells, |cell| cell.y * grid_shape_for_offsets.columns + cell.x)
+
+expect {
+    corner = { x: 0, y: 0 }
+    rectangle = { columns: 3, rows: 2 }
+    match (
+        Grid.neighbors(rectangle, corner, Grid.Edges.Stop),
+        Grid.neighbors(rectangle, corner, Grid.Edges.Wrap),
+    ) {
+        (Ok(bounded), Ok(wrapped)) =>
+            grid_offsets(rectangle, bounded) == [1, 3] and grid_offsets(rectangle, wrapped) == [3, 1, 2]
+        _ => Bool.False
+    }
+}
+
+expect {
+    corner = { x: 0, y: 0 }
+    narrow = { columns: 1, rows: 2 }
+    match (
+        Grid.neighbors(narrow, corner, Grid.Edges.Wrap),
+        Grid.neighbors({ columns: 1, rows: 1 }, corner, Grid.Edges.Wrap),
+    ) {
+        (Ok(cells), Ok(alone)) => grid_offsets(narrow, cells) == [1] and List.is_empty(alone)
+        _ => Bool.False
+    }
+}
+
+expect match Grid.neighbors({ columns: 0, rows: 3 }, { x: 0, y: 0 }, Grid.Edges.Wrap) {
+    Err(Outside) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect {
+    edge_fit = { canvas: { width: 2, height: 2 }, scale: 1, left: 18446744073709551614, top: 18446744073709551614 }
+    match Viewport.project(edge_fit, { x: 1, y: 1 }) {
+        Err(_) => Bool.False
+        Ok(pixel) => {
+            exact = pixel.x == 18446744073709551615 and pixel.y == 18446744073709551615
+            exact and match Viewport.pick(edge_fit, pixel) {
+                Ok(cell) => cell.x == 1 and cell.y == 1
+                Err(_) => Bool.False
+            }
+        }
+    }
+}
+
+expect {
+    large_scale = { canvas: { width: 3, height: 3 }, scale: 18446744073709551615, left: 0, top: 0 }
+    large_offset = { canvas: { width: 2, height: 2 }, scale: 2, left: 18446744073709551614, top: 18446744073709551614 }
+    match (
+        Viewport.project(large_scale, { x: 2, y: 0 }),
+        Viewport.project(large_offset, { x: 1, y: 0 }),
+        Viewport.project(large_offset, { x: 0, y: 1 }),
+    ) {
+        (Err(Outside), Err(Outside), Err(Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+timed_matches = |durations, mode, elapsed, frame, finished| match Animation.sample_timed(durations, mode, elapsed) {
+    Ok(sample) => sample.frame == frame and sample.finished == finished
+    Err(_) => Bool.False
+}
+
+expect timed_matches([3, 5, 2], Animation.TimedMode.Once, 2, 0, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 3, 1, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 8, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 10, 2, Bool.True)
+
+expect timed_matches([3, 5, 2], Animation.TimedMode.Loop, 18, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Loop, 20, 0, Bool.False)
+
+expect {
+    empty = match Animation.sample_timed([], Animation.TimedMode.Once, 0) {
+        Err(EmptyClip) => Bool.True
+        _ => Bool.False
+    }
+    zero = match Animation.sample_timed([3, 0], Animation.TimedMode.Loop, 0) {
+        Err(ZeroDuration) => Bool.True
+        _ => Bool.False
+    }
+    overflow = match Animation.sample_timed([18446744073709551615, 1], Animation.TimedMode.Loop, 0) {
+        Err(DurationOverflow) => Bool.True
+        _ => Bool.False
+    }
+    empty and zero and overflow
+}
+
+expect timed_matches([18446744073709551615], Animation.TimedMode.Once, 18446744073709551615, 0, Bool.True) and
+    timed_matches([18446744073709551615], Animation.TimedMode.Loop, 18446744073709551615, 0, Bool.False)
+
+expect {
+    area = { columns: 5, rows: 7 }
+    left = { x: 0, y: 0 }
+    right = { x: 4, y: 6 }
+    Grid.cardinal_distance(area, left, right, Grid.Edges.Stop) == Ok(10) and
+    Grid.cardinal_distance(area, right, left, Grid.Edges.Stop) == Ok(10) and
+    Grid.cardinal_distance(area, right, right, Grid.Edges.Stop) == Ok(0)
+}
+
+expect {
+    area = { columns: 5, rows: 7 }
+    left = { x: 0, y: 0 }
+    right = { x: 4, y: 6 }
+    Grid.cardinal_distance(area, left, right, Grid.Edges.Wrap) == Ok(2) and
+    Grid.cardinal_distance(area, right, left, Grid.Edges.Wrap) == Ok(2)
+}
+
+expect Grid.cardinal_distance({ columns: 0, rows: 7 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap) == Err(Outside) and
+    Grid.cardinal_distance({ columns: 1, rows: 7 }, { x: 1, y: 0 }, { x: 0, y: 6 }, Grid.Edges.Stop) == Err(Outside) and
+    Grid.cardinal_distance({ columns: 1, rows: 7 }, { x: 0, y: 0 }, { x: 0, y: 7 }, Grid.Edges.Wrap) == Err(Outside)
+
+expect {
+    area = { columns: 18446744073709551615, rows: 3 }
+    left = { x: 0, y: 0 }
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 1 }, Grid.Edges.Stop) ==
+    Ok(18446744073709551615) and
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 2 }, Grid.Edges.Stop) ==
+    Err(Overflow) and
+    Grid.cardinal_distance(area, left, { x: 18446744073709551614, y: 2 }, Grid.Edges.Wrap) ==
+    Ok(2)
+}
+
+expect Grid.cardinal_distance({ columns: 1, rows: 6 }, { x: 0, y: 0 }, { x: 0, y: 3 }, Grid.Edges.Wrap) == Ok(3)
+
+expect {
+    initial = StepClock.start_at(500)
+    match StepClock.observe(10, 3, initial, 517) {
+        Err(_) => Bool.False
+        Ok(first) => match StepClock.observe(10, 3, first.cursor, 523) {
+            Err(_) => Bool.False
+            Ok(second) =>
+                first.batch.steps == 1 and first.cursor.carry == 7 and
+                second.batch.steps == 1 and second.batch.dropped == 0 and
+                second.cursor.sampled_at == 523 and second.cursor.carry == 3
+        }
+    }
+}
+
+expect match StepClock.observe(10, 2, { sampled_at: 500, carry: 7 }, 499) {
+    Err(TimeWentBackwards) => Bool.True
+    _ => Bool.False
+}
+
+expect match StepClock.observe(10, 2, { sampled_at: 500, carry: 7 }, 500) {
+    Ok(result) => result.batch.steps == 0 and result.batch.dropped == 0 and result.cursor.carry == 7
+    Err(_) => Bool.False
+}
+
+expect match StepClock.observe(1, 2, StepClock.start_at(0), 18446744073709551615) {
+    Ok(result) => result.batch.steps == 2 and result.batch.dropped == 18446744073709551613 and result.cursor.carry == 0
+    Err(_) => Bool.False
+}
+
+toward_cell = |step_area, origin, target, edges, x, y| match Grid.step_toward(step_area, origin, target, edges) {
+    Ok(next) => next.x == x and next.y == y
+    Err(_) => Bool.False
+}
+
+expect toward_cell({ columns: 5, rows: 5 }, { x: 0, y: 0 }, { x: 3, y: 3 }, Grid.Edges.Stop, 1, 0) and
+    toward_cell({ columns: 5, rows: 5 }, { x: 3, y: 1 }, { x: 3, y: 3 }, Grid.Edges.Stop, 3, 2)
+
+expect toward_cell({ columns: 5, rows: 5 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Wrap, 4, 1) and
+    toward_cell({ columns: 5, rows: 5 }, { x: 3, y: 4 }, { x: 3, y: 0 }, Grid.Edges.Wrap, 3, 0)
+
+expect toward_cell({ columns: 6, rows: 1 }, { x: 0, y: 0 }, { x: 3, y: 0 }, Grid.Edges.Wrap, 1, 0) and
+    toward_cell({ columns: 6, rows: 1 }, { x: 3, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap, 2, 0) and
+    toward_cell({ columns: 1, rows: 1 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap, 0, 0)
+
+expect match Grid.step_toward({ columns: 5, rows: 5 }, { x: 0, y: 0 }, { x: 5, y: 0 }, Grid.Edges.Wrap) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+stride_cell = |stride_area, origin, direction, edges, count, x, y| match Grid.step_by(stride_area, origin, direction, edges, count) {
+    Ok(next) => next.x == x and next.y == y
+    Err(_) => Bool.False
+}
+
+expect stride_cell({ columns: 6, rows: 5 }, { x: 2, y: 1 }, Grid.Direction.East, Grid.Edges.Stop, 3, 5, 1) and
+    stride_cell({ columns: 6, rows: 5 }, { x: 2, y: 1 }, Grid.Direction.North, Grid.Edges.Stop, 1, 2, 0) and
+    stride_cell({ columns: 1, rows: 1 }, { x: 0, y: 0 }, Grid.Direction.South, Grid.Edges.Stop, 0, 0, 0)
+
+expect match Grid.step_by({ columns: 6, rows: 5 }, { x: 2, y: 1 }, Grid.Direction.East, Grid.Edges.Stop, 4) {
+    Err(Boundary) => Bool.True
+    _ => Bool.False
+}
+
+expect match Grid.step_by({ columns: 0, rows: 5 }, { x: 0, y: 0 }, Grid.Direction.West, Grid.Edges.Wrap, 0) {
+    Err(Outside) => Bool.True
+    _ => Bool.False
+}
+
+expect stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.West, Grid.Edges.Wrap, 12, 3, 4) and
+    stride_cell({ columns: 5, rows: 5 }, { x: 0, y: 4 }, Grid.Direction.South, Grid.Edges.Wrap, 12, 0, 1) and
+    stride_cell({ columns: 18446744073709551615, rows: 1 }, { x: 18446744073709551614, y: 0 }, Grid.Direction.East, Grid.Edges.Wrap, 18446744073709551614, 18446744073709551613, 0)
+
+
+expect Grid.obstacle_distance({ columns: 5, rows: 3 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Stop, [{ x: 2, y: 0 }, { x: 2, y: 1 }, { x: 2, y: 1 }], 15) == Ok(6)
+
+expect Grid.obstacle_distance({ columns: 5, rows: 3 }, { x: 0, y: 1 }, { x: 4, y: 1 }, Grid.Edges.Stop, [{ x: 2, y: 0 }, { x: 2, y: 1 }, { x: 2, y: 2 }], 15) == Err(NoPath)
+
+expect Grid.obstacle_distance({ columns: 5, rows: 1 }, { x: 0, y: 0 }, { x: 4, y: 0 }, Grid.Edges.Wrap, [{ x: 1, y: 0 }], 5) == Ok(1) and
+    Grid.obstacle_distance({ columns: 1, rows: 1 }, { x: 0, y: 0 }, { x: 0, y: 0 }, Grid.Edges.Wrap, [], 1) == Ok(0)
+
+expect Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [{ x: 0, y: 0 }], 2) == Err(Blocked) and
+    Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [{ x: 2, y: 0 }], 2) == Err(Outside)
+
+expect Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 2, y: 0 }, Grid.Edges.Stop, [], 2) == Err(Outside) and
+    Grid.obstacle_distance({ columns: 2, rows: 1 }, { x: 0, y: 0 }, { x: 1, y: 0 }, Grid.Edges.Stop, [], 1) == Err(OverCellBudget)
+
+expect Grid.obstacle_distance({ columns: 256, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Ok(255) and
+    Grid.obstacle_distance({ columns: 257, rows: 1 }, { x: 0, y: 0 }, { x: 255, y: 0 }, Grid.Edges.Stop, [], 257) == Err(OverCellBudget)

@@ -113,7 +113,7 @@ jobs:
       # workload-oracle integration targets are not reached by pkgs/id's
       # default-member test checks.
       - name: Test benchmark adapters and workload oracle
-        run: nix develop ./pkgs/id --command cargo test --manifest-path ./pkgs/id/benchmarks/Cargo.toml --tests
+        run: nix develop ./pkgs/id --command cargo test --locked --manifest-path ./pkgs/id/benchmarks/Cargo.toml --tests
 
       # The separate simulation workspace keeps engine dependencies out
       # of the ID CLI. Run parity checks on manual bench requests only.
@@ -132,7 +132,7 @@ jobs:
       - name: Test world-bench chat pacing
         if: ${{ inputs.transport_session_roundtrip }}
         working-directory: pkgs/id
-        run: nix develop --command cargo test --test world_bench_chat_pacing
+        run: nix develop --command cargo test --locked --test world_bench_chat_pacing
 
       - name: Build web assets for transport measurements
         if: ${{ inputs.transport_session_roundtrip }}
@@ -157,7 +157,7 @@ jobs:
           TRANSPORT_SESSION_ROUNDTRIP: ${{ inputs.transport_session_roundtrip }}
         run: |
           if [ "$TRANSPORT_SESSION_ROUNDTRIP" = "true" ]; then
-            nix develop --command cargo bench --bench world_bench --features web,ssh -- --only session_roundtrip 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
+            nix develop --command cargo bench --locked --bench world_bench --features web,ssh -- --only session_roundtrip 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
           else
             nix develop --command just bench 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
           fi
@@ -237,13 +237,13 @@ jobs:
 
       - name: Build the benchmark binary
         working-directory: pkgs/id
-        run: nix develop --command cargo bench --bench world_bench --no-run
+        run: nix develop --command cargo bench --locked --bench world_bench --no-run
 
       - name: Start the host and wait for its rendezvous file
         working-directory: pkgs/id
         run: |
           mkdir -p "$GITHUB_WORKSPACE/wan"
-          nohup nix develop --command cargo bench --bench world_bench -- --only session_roundtrip_wan_host > "$GITHUB_WORKSPACE/wan/host.log" 2>&1 &
+          nohup nix develop --command cargo bench --locked --bench world_bench -- --only session_roundtrip_wan_host > "$GITHUB_WORKSPACE/wan/host.log" 2>&1 &
           echo $! > "$GITHUB_WORKSPACE/wan/host.pid"
           for _ in $(seq 1 300); do
             [ -f "$ID_BENCH_WAN_RENDEZVOUS" ] && exit 0
@@ -314,7 +314,7 @@ jobs:
 
       - name: Build the benchmark binary
         working-directory: pkgs/id
-        run: nix develop --command cargo bench --bench world_bench --no-run
+        run: nix develop --command cargo bench --locked --bench world_bench --no-run
 
       - name: Fetch the host's rendezvous file
         env:
@@ -340,7 +340,7 @@ jobs:
         run: |
           {
             echo "client runner: $(uname -srm), $(nproc) CPUs"
-            nix develop --command cargo bench --bench world_bench -- --only session_roundtrip_wan_client
+            nix develop --command cargo bench --locked --bench world_bench -- --only session_roundtrip_wan_client
           } 2>&1 | tee "$GITHUB_WORKSPACE/wan/client-output.txt"
           grep '^bench ' "$GITHUB_WORKSPACE/wan/client-output.txt" >> "$GITHUB_STEP_SUMMARY"
 

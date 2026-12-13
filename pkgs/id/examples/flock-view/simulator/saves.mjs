@@ -122,7 +122,7 @@ function storageError(error) {
 function transaction(mode, action) {
   return new Promise((resolve, reject) => {
     let open, blocked = false;
-    try { open = indexedDB.open("id-flight-simulator", 1); }
+    try { open = indexedDB.open("id-flight-simulator"+(globalThis.idSaveSuffix||""), 1); }
     catch (error) { reject(storageError(error)); return; }
     open.onerror = () => reject(storageError(open.error));
     open.onblocked = () => {
@@ -152,6 +152,7 @@ export async function putSave(name, buffer) {
   if (typeof name !== "string" || !name.trim() || name.length > 128) throw new Error("Use a save name of 1–128 characters.");
   check(buffer instanceof ArrayBuffer && buffer.byteLength >= header && buffer.byteLength <= MAX_BYTES);
   await transaction("readwrite", store => store.put({ name, buffer, updated: Date.now() }));
+  globalThis.idSaveChanged?.("flight",name);
 }
 
 export async function getSave(name) {
@@ -177,4 +178,5 @@ export async function listSaves() {
 
 export async function deleteSave(name) {
   await transaction("readwrite", store => store.delete(name));
+  globalThis.idSaveChanged?.("flight",name,true);
 }

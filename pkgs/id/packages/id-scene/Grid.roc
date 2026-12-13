@@ -5,6 +5,19 @@ Grid := {}.{
     Direction := [North, East, South, West].{}
     Edges := [Stop, Wrap].{}
 
+    ## Number of dense cells only when a nonempty board fits a caller's
+    ## allocation budget. Dividing first avoids overflowing the U64 product.
+    cell_count : Board, U64 -> Try(U64, [Empty, OverCellBudget])
+    cell_count = |board, max_cells| {
+        if board.columns == 0 or board.rows == 0 {
+            Err(Empty)
+        } else if board.rows > max_cells / board.columns {
+            Err(OverCellBudget)
+        } else {
+            Ok(board.columns * board.rows)
+        }
+    }
+
     contains : Board, Cell -> Bool
     contains = |board, cell| cell.x < board.columns and cell.y < board.rows
 
@@ -27,6 +40,190 @@ Grid := {}.{
         } else {
             y = offset / board.columns
             if y >= board.rows { Err(Outside) } else { Ok({ x: offset % board.columns, y }) }
+        }
+    }
+
+    ## Distinct non-self neighbors in North, East, South, West order.
+    ## On wrapped narrow boards, the first direction to a cell wins.
+    neighbors : Board, Cell, Edges -> Try(List(Cell), [Outside])
+    neighbors = |board, center, edges| {
+        if !contains(board, center) {
+            Err(Outside)
+        } else {
+            directions = [Direction.North, Direction.East, Direction.South, Direction.West]
+            Ok(List.fold(directions, [], |found, direction| match step(board, center, direction, edges) {
+                Err(_) => found
+                Ok(next) =>
+                    if same_cell(next, center) or List.any(found, |prior| same_cell(prior, next)) {
+                        found
+                    } else {
+                        List.append(found, next)
+                    }
+            }))
+        }
+    }
+
+    ## Shortest cardinal path length on an unobstructed grid. Wrapped axes
+    ## take their shorter arc. Refuse an invalid endpoint or oversized sum.
+    cardinal_distance : Board, Cell, Cell, Edges -> Try(U64, [Outside, Overflow])
+    cardinal_distance = |board, first, second, edges| {
+        if !contains(board, first) or !contains(board, second) {
+            Err(Outside)
+        } else {
+            dx = axis_distance(first.x, second.x, board.columns, edges)
+            dy = axis_distance(first.y, second.y, board.rows, edges)
+            if dy > 18446744073709551615 - dx { Err(Overflow) }
+            else { Ok(dx + dy) }
+        }
+    }
+
+    axis_distance : U64, U64, U64, Edges -> U64
+    axis_distance = |first, second, period, edges| {
+        gap = if first < second { second - first } else { first - second }
+        match edges {
+            Edges.Stop => gap
+            Edges.Wrap => {
+                across_seam = period - gap
+                if across_seam < gap { across_seam } else { gap }
+            }
+        }
+    }
+
+    ## Move one cardinal cell toward a target on an unobstructed board.
+    ## Prefer the horizontal axis, and on equal wrapped arcs use the
+    ## direction that would be chosen without wrapping.
+    step_toward : Board, Cell, Cell, Edges -> Try(Cell, [Outside])
+    step_toward = |board, origin, target, edges| {
+        if !contains(board, origin) or !contains(board, target) {
+            Err(Outside)
+        } else if same_cell(origin, target) {
+            Ok(origin)
+        } else {
+            direction = if origin.x != target.x {
+                if toward_positive(origin.x, target.x, board.columns, edges) { Direction.East }
+                else { Direction.West }
+            } else {
+                if toward_positive(origin.y, target.y, board.rows, edges) { Direction.South }
+                else { Direction.North }
+            }
+            match step(board, origin, direction, edges) {
+                Ok(next) => Ok(next)
+                Err(_) => Err(Outside)
+            }
+        }
+    }
+
+    toward_positive : U64, U64, U64, Edges -> Bool
+    toward_positive = |origin, target, period, edges| {
+        positive = origin < target
+        gap = if positive { target - origin } else { origin - target }
+        match edges {
+            Edges.Stop => positive
+            Edges.Wrap => if period - gap < gap { !positive } else { positive }
+        }
+    }
+
+    ## Shortest cardinal distance around obstacles on a small board.
+    ## Limit the board and obstacle list to 256 entries each. Cells are
+    ## visited once, in the order returned by neighbors. Duplicate obstacles
+    ## have no effect; invalid coordinates are refused rather than ignored.
+    obstacle_distance : Board, Cell, Cell, Edges, List(Cell), U64 -> Try(U64, [Outside, OverCellBudget, Blocked, NoPath])
+    obstacle_distance = |area, origin, target, edges, obstacles, max_cells| {
+        budget = if max_cells < 256 { max_cells } else { 256 }
+        if !contains(area, origin) or !contains(area, target) {
+            Err(Outside)
+        } else {
+            match cell_count(area, budget) {
+                Err(Empty) => Err(Outside)
+                Err(OverCellBudget) => Err(OverCellBudget)
+                Ok(_) =>
+                    if List.len(obstacles) > 256 {
+                        Err(OverCellBudget)
+                    } else if List.any(obstacles, |obstacle| !contains(area, obstacle)) {
+                        Err(Outside)
+                    } else if List.any(obstacles, |obstacle| same_cell(obstacle, origin) or same_cell(obstacle, target)) {
+                        Err(Blocked)
+                    } else {
+                        match obstacle_layer(area, target, edges, [origin], List.append(obstacles, origin), 0) {
+                            Ok(distance) => Ok(distance)
+                            Err(NoPath) => Err(NoPath)
+                        }
+                    }
+            }
+        }
+    }
+
+    obstacle_layer : Board, Cell, Edges, List(Cell), List(Cell), U64 -> Try(U64, [NoPath])
+    obstacle_layer = |area, target, edges, frontier, excluded, distance| {
+        if List.len(frontier) == 0 {
+            Err(NoPath)
+        } else if List.any(frontier, |cell| same_cell(cell, target)) {
+            Ok(distance)
+        } else {
+            next_layer = List.fold(frontier, { next: [], seen: excluded }, |layer, cell| match neighbors(area, cell, edges) {
+                Err(Outside) => layer
+                Ok(adjacent) => List.fold(adjacent, layer, |wave, candidate|
+                    if List.any(wave.seen, |prior| same_cell(prior, candidate)) {
+                        wave
+                    } else {
+                        { next: List.append(wave.next, candidate), seen: List.append(wave.seen, candidate) }
+                    })
+            })
+            obstacle_layer(area, target, edges, next_layer.next, next_layer.seen, distance + 1)
+        }
+    }
+
+    ## Move a fixed number of cardinal cells in constant time. Stop
+    ## rejects overshoot without moving; Wrap reduces a stride modulo
+    ## the selected axis. This does not inspect obstacles on the path.
+    step_by : Board, Cell, Direction, Edges, U64 -> Try(Cell, [Outside, Boundary])
+    step_by = |board, cell, direction, edges, count| {
+        if !contains(board, cell) {
+            Err(Outside)
+        } else {
+            match direction {
+                Direction.North => match advance_axis(cell.y, board.rows, Bool.False, edges, count) {
+                    Ok(y) => Ok({ ..cell, y })
+                    Err(Boundary) => Err(Boundary)
+                }
+                Direction.East => match advance_axis(cell.x, board.columns, Bool.True, edges, count) {
+                    Ok(x) => Ok({ ..cell, x })
+                    Err(Boundary) => Err(Boundary)
+                }
+                Direction.South => match advance_axis(cell.y, board.rows, Bool.True, edges, count) {
+                    Ok(y) => Ok({ ..cell, y })
+                    Err(Boundary) => Err(Boundary)
+                }
+                Direction.West => match advance_axis(cell.x, board.columns, Bool.False, edges, count) {
+                    Ok(x) => Ok({ ..cell, x })
+                    Err(Boundary) => Err(Boundary)
+                }
+            }
+        }
+    }
+
+    advance_axis : U64, U64, Bool, Edges, U64 -> Try(U64, [Boundary])
+    advance_axis = |coordinate, period, positive, edges, count| {
+        match edges {
+            Edges.Stop =>
+                if positive {
+                    if count > period - 1 - coordinate { Err(Boundary) }
+                    else { Ok(coordinate + count) }
+                } else {
+                    if count > coordinate { Err(Boundary) }
+                    else { Ok(coordinate - count) }
+                }
+            Edges.Wrap => {
+                stride = count % period
+                if positive {
+                    to_seam = period - coordinate
+                    if stride >= to_seam { Ok(stride - to_seam) }
+                    else { Ok(coordinate + stride) }
+                } else {
+                    if stride > coordinate { Ok(period - (stride - coordinate)) }
+                    else { Ok(coordinate - stride) }
+                }
+            }
         }
     }
 
@@ -60,3 +257,6 @@ Grid := {}.{
         }
     }
 }
+
+same_cell : Grid.Cell, Grid.Cell -> Bool
+same_cell = |left, right| left.x == right.x and left.y == right.y

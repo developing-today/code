@@ -1,4 +1,4 @@
-// One opt-in identity per Launchpad WebView storage partition. Never export a
+// One device identity per Launchpad storage partition. Never export a
 // private key or send a credential before its IndexedDB transaction commits.
 import { hasOverride } from "../community/target.mjs";
 
@@ -7,10 +7,20 @@ const valid = value => typeof value==="string" && /^[0-9a-f]{64}$/.test(value);
 const storageError = "Cannot read or save an ID in this app. Check device storage or use browser approval.";
 
 function checkHost() {
-  if (window !== window.top || !isSecureContext || location.protocol !== "https:" ||
-      location.origin !== new URL(import.meta.url).origin || !/IDLaunchpadAndroid\//.test(navigator.userAgent) ||
+  if (!isSecureContext || location.protocol !== "https:" ||
+      location.origin !== new URL(import.meta.url).origin ||
       hasOverride(new URL(location.href).searchParams))
-    throw Error("Open Sign in from the ID button in Launchpad.");
+    throw Error("Use the public Launchpad in its own window.");
+  if (window!==window.top) {
+    // Reading top.location throws for a cross-origin embed. Only the
+    // first-party apps may participate in private saves inside Launchpad.
+    const parent=new URL(window.top.location.href);
+    if (window.parent!==window.top || parent.origin!==location.origin ||
+        !["/try/store/","/try/store/index.html"].includes(parent.pathname) ||
+        !document.body?.hasAttribute("data-private-saves") ||
+        hasOverride(parent.searchParams))
+      throw Error("Open the game directly in Launchpad.");
+  }
 }
 
 async function keyStore(mode,access) {
@@ -53,21 +63,38 @@ export async function createDeviceID() {
   checkHost();
   let pair;
   try { pair=await crypto.subtle.generateKey("Ed25519",false,["sign","verify"]); }
-  catch { throw Error("Update Android System WebView to create a device ID, or use browser approval."); }
+  catch { throw Error("Update your browser or Android System WebView to create a device ID."); }
   const id=hex(await crypto.subtle.exportKey("raw",pair.publicKey));
   // add, never put. Another sign-in screen may have won the creation race.
   await keyStore("readwrite",store=>store.add({id,privateKey:pair.privateKey},"primary"));
   return id;
 }
 
+// Loading, saving and sign-in may all race in different tabs. IndexedDB
+// arbitrates the winner. A broken or unreadable key must never be replaced.
+export async function ensureDeviceID() {
+  const current=await deviceID();
+  if (current) return current;
+  try { return await createDeviceID(); }
+  catch (error) {
+    const winner=await deviceID();
+    if (!winner) throw error;
+    return winner;
+  }
+}
+
 // Bind this device action to the displayed account, intended operation and
 // exact HTTPS origin. The separate external-signer form cannot supply bytes.
 export async function deviceResponse(id,challenge,step,owner) {
-  const purpose=step==="verify" ? "Confirm ID linking for "+owner :
+  const linking=step==="verify" || step==="second";
+  const purpose=step==="backup" ? "ID Launchpad private saves" :
+    step==="verify" ? "Confirm ID linking for "+owner :
     step==="second" ? "Link this ID for mutual access with "+owner : "ID Launchpad sign-in";
   const prefix=purpose+"\n"+location.origin+"\n";
-  if (!valid(id) || typeof challenge!=="string" || !challenge.startsWith(prefix) ||
-      !valid(challenge.slice(prefix.length)) || (step && !/^u-[0-9a-f]{64}$/.test(owner)) ||
+  if ((step!=="backup" && window!==window.top) || !valid(id) || typeof challenge!=="string" || !challenge.startsWith(prefix) ||
+      !valid(challenge.slice(prefix.length)) ||
+      (linking ? typeof owner!=="string" || !/^u-[0-9a-f]{64}$/.test(owner)
+        : owner!==undefined || (step!==undefined && step!=="backup")) ||
       (step==="verify" && owner!=="u-"+id) || (step==="second" && owner==="u-"+id))
     throw Error("Unexpected sign-in request. Close the dialog and try again.");
   const record=await saved();

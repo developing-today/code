@@ -14,17 +14,21 @@ button[data-activity-open] {
   border-radius: 10px;
   background: #123e37;
   color: #b9ffe7;
-  font: 650 0.9rem/1.4 system-ui, sans-serif;
+  font:
+    650 0.9rem / 1.4 system-ui,
+    sans-serif;
   cursor: pointer;
 }
 button[data-activity-open]:hover {
   background: #185649;
 }
-[data-activity-open][hidden], #activity [hidden] {
+[data-activity-open][hidden],
+#activity [hidden] {
   display: none !important;
 }
 
-#activity, #activity * {
+#activity,
+#activity * {
   box-sizing: border-box;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -47,7 +51,9 @@ button[data-activity-open]:hover {
   background: #101b29;
   box-shadow: 0 14px 80px #03081270;
   color: #f2f7fe;
-  font: 1rem/1.45 system-ui, sans-serif;
+  font:
+    1rem / 1.45 system-ui,
+    sans-serif;
   text-align: left;
 }
 #activity[open] {
@@ -58,7 +64,7 @@ button[data-activity-open]:hover {
 #activity::backdrop {
   background: #030912bb;
 }
-#activity :is(h2,h3,p,ol,form) {
+#activity :is(h2, h3, p, ol, form) {
   margin: 0;
   padding: 0;
   border: none;
@@ -71,14 +77,15 @@ button[data-activity-open]:hover {
 #activity h3 {
   font-size: 1rem;
 }
-#activity .activity-bar, #activity .activity-meta {
+#activity .activity-bar,
+#activity .activity-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 8px;
 }
-#activity :is(button,select,input) {
+#activity :is(button, select, input) {
   cursor: pointer;
   min-height: 40px;
   width: auto;
@@ -89,10 +96,12 @@ button[data-activity-open]:hover {
   color: inherit;
   background: #1a2a3e;
   padding: 8px 12px;
-  font: 600 0.9rem/1.35 system-ui, sans-serif;
+  font:
+    600 0.9rem / 1.35 system-ui,
+    sans-serif;
   box-shadow: none;
 }
-#activity :is(input,select) {
+#activity :is(input, select) {
   flex: 1 1 10rem;
   font-size: 1rem;
   background: #0b1421;
@@ -104,10 +113,11 @@ button[data-activity-open]:hover {
   opacity: 0.55;
   cursor: default;
 }
-#activity :is(button:enabled,select):hover {
+#activity :is(button:enabled, select):hover {
   border-color: var(--activity-accent);
 }
-#activity :focus-visible, [data-activity-open]:focus-visible {
+#activity :focus-visible,
+[data-activity-open]:focus-visible {
   outline: 3px solid #ffcf7e;
   outline-offset: 2px;
 }
@@ -115,11 +125,15 @@ button[data-activity-open]:hover {
   color: var(--activity-accent);
   text-underline-offset: 3px;
 }
-#activity #activity-status, #activity .activity-meta, #activity-list small {
+#activity #activity-status,
+#activity .activity-meta,
+#activity-list small {
   font-size: 0.85rem;
   color: var(--activity-muted);
 }
-#activity-recents:empty, #activity-list:empty, #activity-target:empty {
+#activity-recents:empty,
+#activity-list:empty,
+#activity-target:empty {
   display: none;
 }
 #activity-recents {
@@ -186,13 +200,15 @@ button[data-activity-open]:hover {
   color: var(--activity-accent);
   text-decoration: underline;
 }
-#activity-list :is(strong,.activity-subject,span[dir]), #activity-target {
+#activity-list :is(strong, .activity-subject, span[dir]),
+#activity-target {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-#activity-list :is(strong,.activity-subject), #activity-target {
+#activity-list :is(strong, .activity-subject),
+#activity-target {
   -webkit-line-clamp: 2;
 }
 #activity-list .activity-subject {
@@ -213,7 +229,7 @@ button[data-activity-open]:hover {
   #activity #activity-feed {
     flex-basis: 8rem;
   }
-  #activity :is(button,select,input) {
+  #activity :is(button, select, input) {
     padding-inline: 8px;
   }
 }

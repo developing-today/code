@@ -10,10 +10,10 @@ cd "$1"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 rev=3694c6879e487c108f55677be7dd2ca75b07cc3b
-fetch_metadata(){ curl --compressed --retry 2 --max-time 360 -fsSL "$1"; }
-fetch_metadata "https://raw.githubusercontent.com/shorepine/kenney/$rev/index.tsv" > "$tmp/index.tsv"
+fetch_metadata() { curl --compressed --retry 2 --max-time 360 -fsSL "$1"; }
+fetch_metadata "https://raw.githubusercontent.com/shorepine/kenney/$rev/index.tsv" >"$tmp/index.tsv"
 fetch_metadata "https://api.github.com/repos/shorepine/kenney/git/trees/$rev?recursive=1" |
-  jq -er 'if .truncated then error("incomplete metadata") else .tree[]|select(.type=="blob")|select(.path|test("^(2d|icons|ui)/.*\\.png$")) |[.path,.sha]|@tsv end' > "$tmp/hashes.tsv"
+  jq -er 'if .truncated then error("incomplete metadata") else .tree[]|select(.type=="blob")|select(.path|test("^(2d|icons|ui)/.*\\.png$")) |[.path,.sha]|@tsv end' >"$tmp/hashes.tsv"
 (
   cd "$tmp"
   sha256sum -c <<'PIN'

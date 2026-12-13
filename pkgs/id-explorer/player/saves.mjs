@@ -126,14 +126,14 @@ function download(output) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
 }
 
-export function installSaves(meta, {current, instantiate, replace}) {
+export function installSaves(meta, {current, instantiate, replace, storage=()=>localStorage, saved}) {
   if (!portable.has(meta.id)) return;
   const el = id => document.getElementById(id);
   const key = format + "/" + meta.id;
   const message = el("copy-status");
   const file = el("copy-file");
   const actions = el("copy-actions");
-  const slot = () => localStorage.getItem(key);
+  const slot = () => storage().getItem(key);
   function refresh() {
     let exists = false;
     try { exists = slot() !== null; } catch { /* File transfer still works. */ }
@@ -185,7 +185,8 @@ export function installSaves(meta, {current, instantiate, replace}) {
     if (slot() !== previous) throw new SaveError(moved);
     if (previous !== null && !confirm("Replace the saved copy for this app in this browser?")) return;
     if (slot() !== previous) throw new SaveError(moved);
-    localStorage.setItem(key, text);
+    storage().setItem(key, text);
+    saved?.();
     message.textContent = "Saved in this browser.";
   });
   action("copy-load", () => open(slot(), true));
@@ -197,7 +198,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
     const previous = slot();
     if (!confirm("Remove the saved copy? Download it first if you still need it. The open session will stay here.")) return;
     if (slot() !== previous) throw new SaveError(moved);
-    localStorage.removeItem(key);
+    storage().removeItem(key);
     message.textContent = "Saved copy removed.";
   });
   async function makeFile() {
@@ -230,6 +231,7 @@ export function installSaves(meta, {current, instantiate, replace}) {
     } finally { actions.disabled = false; }
   };
   window.addEventListener("storage", refresh);
+  window.addEventListener("id-saves-restored",e=>{ if (e.detail?.kind==="app") refresh(); });
   refresh();
   el("copies").hidden = false;
 }

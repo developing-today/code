@@ -7,6 +7,8 @@
 //!                                journal's ack mode (fsynced per append
 //!                                in the default mode)
 //! <dir>/modules/<blake3>.wasm    every module the world has installed
+//! <dir>/.world-tombstone.json  durable terminal fence; an open checks it
+//!                                while holding the journal lock
 //! ```
 //!
 //! A world is restored by rebuilding the core from the journal,
@@ -30,6 +32,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+
 use id_core::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection,
 };
@@ -68,6 +72,104 @@ pub use template::{
 /// tracked size through `compact`, and writes resume once the journal
 /// is back under the cap.
 pub const MAX_JOURNAL_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Durable tombstone sidecar in a world's directory. It remains beside the
+/// journal so the name cannot silently recreate the deleted identity.
+pub const WORLD_TOMBSTONE_FILE: &str = ".world-tombstone.json";
+
+/// Durable deletion fact bound to the exact journal head at deletion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldTombstoneRecord {
+    /// World identity whose writes and reopen are fenced.
+    pub world_id: String,
+    /// UTC Unix seconds when deletion was recorded.
+    pub deleted_at_secs: u64,
+    /// Number of journal entries at the deletion fence.
+    pub journal_entries: u64,
+    /// Lowercase BLAKE3 digest of the exact journal bytes at the fence.
+    pub journal_digest: String,
+}
+
+/// Read the durable deletion fact for `dir`, if one exists.
+///
+/// # Errors
+///
+/// The sidecar cannot be read or is malformed.
+pub fn read_world_tombstone(dir: &Path) -> Result<Option<WorldTombstoneRecord>> {
+    let path = dir.join(WORLD_TOMBSTONE_FILE);
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .with_context(|| format!("reading world tombstone {}", path.display()))
+            .map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            Err(error).with_context(|| format!("reading world tombstone {}", path.display()))
+        },
+    }
+}
+
+/// Record an idempotent, durable deletion fence for `world_id`.
+///
+/// The journal's stable lock is held while the tombstone is written, so a
+/// live writer or concurrent opener cannot pass the fence. For a partitioned
+/// world, pass its trusted jurisdiction so the immutable partition binding is
+/// checked under that same lock. Repeating deletion returns the existing
+/// record only when it still binds the same journal head.
+///
+/// # Errors
+///
+/// The journal is live/corrupt, its identity differs, the existing tombstone
+/// conflicts with the current head, or the durable sidecar write fails.
+pub fn record_world_tombstone(
+    dir: &Path,
+    world_id: &str,
+    jurisdiction: Option<&str>,
+    deleted_at_secs: u64,
+) -> Result<WorldTombstoneRecord> {
+    let journal_path = dir.join("journal.jsonl");
+    let metadata = std::fs::symlink_metadata(&journal_path)
+        .with_context(|| format!("checking world journal for deletion of {world_id:?}"))?;
+    ensure!(
+        metadata.file_type().is_file(),
+        "world journal for {world_id:?} is not a regular file"
+    );
+    let opened = match jurisdiction {
+        Some(jurisdiction) => {
+            FileJournal::open_in_partition(
+                &journal_path,
+                world_id,
+                jurisdiction,
+                JournalAckMode::Sync,
+            )
+        }
+        None => FileJournal::open(&journal_path, world_id),
+    };
+    let (_journal, entries) =
+        opened.with_context(|| format!("fencing world {world_id:?} for deletion"))?;
+    let journal_bytes = std::fs::read(&journal_path)
+        .with_context(|| format!("reading journal at deletion for {world_id:?}"))?;
+    let record = WorldTombstoneRecord {
+        world_id: world_id.to_owned(),
+        deleted_at_secs,
+        journal_entries: u64::try_from(entries.len()).unwrap_or(u64::MAX),
+        journal_digest: blake3::hash(&journal_bytes).to_hex().to_string(),
+    };
+    if let Some(existing) = read_world_tombstone(dir)? {
+        ensure!(
+            existing.world_id == record.world_id
+                && existing.journal_entries == record.journal_entries
+                && existing.journal_digest == record.journal_digest,
+            "world {world_id:?} already has a conflicting deletion tombstone"
+        );
+        return Ok(existing);
+    }
+    let path = dir.join(WORLD_TOMBSTONE_FILE);
+    let tmp = dir.join(format!("{WORLD_TOMBSTONE_FILE}.tmp"));
+    let bytes = serde_json::to_vec(&record)?;
+    id_core::durable_write::write_durable(&path, &tmp, &bytes)
+        .with_context(|| format!("durably recording deletion of world {world_id:?}"))?;
+    Ok(record)
+}
 
 /// Appends per sync in [`JournalAckMode::Batched`]: the journal issues
 /// one `sync_data` per this many appends (counted across `append` and
@@ -1495,6 +1597,20 @@ async fn open_world_inner(
     })
     .await
     .context("journal open task")??;
+    if let Some(tombstone) = read_world_tombstone(dir)? {
+        if tombstone.world_id != world_id {
+            bail!(
+                "world directory is tombstoned for identity {:?}, not {:?}",
+                tombstone.world_id,
+                world_id
+            );
+        }
+        bail!(
+            "world {:?} is tombstoned at journal entry {}",
+            tombstone.world_id,
+            tombstone.journal_entries
+        );
+    }
     let journal_entries = entries.len();
     #[cfg(feature = "sandbox-exec")]
     let mut function_tick_runtime = load_function_tick_runtime(dir, runtime.sandbox, &mut journal)?;
@@ -7222,6 +7338,65 @@ for arg in "$@"; do case "$arg" in --output=*) {cp} "$module" "${{arg#--output=}
         let me = view.accounts.iter().find(|a| a.name == "Ann").unwrap();
         assert_eq!(me.outgoing, Some(vec![bo]));
         assert_eq!(view.deliveries.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn live_journal_lock_refuses_a_tombstone_until_the_writer_drains() {
+        // Oracle: deletion cannot pass a live journal writer; after the
+        // writer drains, the same durable fence can be recorded.
+        let dir = TempDir::new().unwrap();
+        let (svc, _) = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await
+        .unwrap();
+        assert!(record_world_tombstone(dir.path(), "w", None, 1_700_000_100).is_err());
+        assert!(read_world_tombstone(dir.path()).unwrap().is_none());
+        svc.world().shutdown().await.unwrap();
+        assert!(record_world_tombstone(dir.path(), "w", None, 1_700_000_100).is_ok());
+    }
+
+    #[tokio::test]
+    async fn durable_tombstone_is_idempotent_and_blocks_reopen() {
+        let dir = TempDir::new().unwrap();
+        let (svc, _) = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await
+        .unwrap();
+        svc.world().shutdown().await.unwrap();
+
+        let first = record_world_tombstone(dir.path(), "w", None, 1_700_000_100).unwrap();
+        let repeated = record_world_tombstone(dir.path(), "w", None, 1_700_000_100).unwrap();
+        assert_eq!(first, repeated, "repeating the tombstone is idempotent");
+        assert!(first.journal_entries > 0);
+        assert!(!first.journal_digest.is_empty());
+
+        let reopened = open_world(
+            dir.path(),
+            "w",
+            WorldLimits::default(),
+            RuntimeLimits::default(),
+            service(None),
+        )
+        .await;
+        let error = match reopened {
+            Ok((service, _)) => {
+                service.world().shutdown().await.unwrap();
+                panic!("tombstoned world reopened")
+            }
+            Err(error) => format!("{error:#}"),
+        };
+        assert!(error.contains("tombstoned"), "{error}");
+        assert_eq!(read_world_tombstone(dir.path()).unwrap(), Some(first));
     }
 }
 

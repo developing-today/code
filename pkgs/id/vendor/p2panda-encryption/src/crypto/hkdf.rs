@@ -14,8 +14,10 @@ pub fn hkdf<const N: usize>(
     info: Option<&[u8]>,
 ) -> Result<[u8; N], HkdfError> {
     let salt = if salt.is_empty() { None } else { Some(salt) };
+    // hkdf-audit: legacy=public wrapper accepts caller-supplied protocol info; changing its API needs migration review
     let hk = Hkdf::<Sha256>::new(salt, ikm);
     let mut okm = [0u8; N];
+    // hkdf-audit: legacy=wrapper preserves its existing optional-info API pending protocol migration
     hk.expand(info.unwrap_or_default(), &mut okm)
         .map_err(|_| HkdfError::InvalidArguments)?;
     Ok(okm)
@@ -33,20 +35,25 @@ mod tests {
 
     #[test]
     fn key_material_len() {
+        // hkdf-audit: legacy=baseline test for the wrapper's existing empty-info behavior
         let result_1: [u8; 18] = hkdf(b"salt", b"ikm", None).unwrap();
         assert_eq!(result_1.len(), 18);
     }
 
     #[test]
     fn info_needs_to_match() {
+        // hkdf-audit: info=info
         let result_1: [u8; 18] = hkdf(b"salt", b"ikm", Some(b"info")).unwrap();
+        // hkdf-audit: info=info
         let result_2: [u8; 18] = hkdf(b"salt", b"ikm", Some(b"info")).unwrap();
+        // hkdf-audit: info=different info
         let result_3: [u8; 18] = hkdf(b"salt", b"ikm", Some(b"different info")).unwrap();
         assert_eq!(result_1, result_2);
         assert_ne!(result_2, result_3);
     }
 
     fn assert_rfc5869_vector<const N: usize>(salt: &[u8], ikm: &[u8], info: &[u8], expected: &str) {
+        // hkdf-audit: info=the RFC 5869 vector's input info
         let output = hkdf::<N>(salt, ikm, Some(info)).unwrap();
         assert_eq!(hex::encode(output), expected);
     }

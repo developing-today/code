@@ -26,7 +26,9 @@ class TursoExecD1RouteTest(unittest.TestCase):
         path.write_text("SELECT 1\n", encoding="utf-8")
         settings = Path(directory) / ".config" / "turso" / "settings.json"
         settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({"token": "platform-token-for-test"}), encoding="utf-8")
+        settings.write_text(
+            json.dumps({"token": "platform-token-for-test"}), encoding="utf-8"
+        )
         return path
 
     @staticmethod
@@ -66,7 +68,9 @@ class TursoExecD1RouteTest(unittest.TestCase):
             }
             with (
                 patch.dict(os.environ, env, clear=True),
-                patch.object(sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]),
+                patch.object(
+                    sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]
+                ),
                 patch.object(TURSO_EXEC, "req", side_effect=fake_req),
                 patch("subprocess.run") as subprocess_run,
                 contextlib.redirect_stdout(io.StringIO()),
@@ -89,7 +93,9 @@ class TursoExecD1RouteTest(unittest.TestCase):
             }
             with (
                 patch.dict(os.environ, env, clear=True),
-                patch.object(sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]),
+                patch.object(
+                    sys, "argv", ["turso-exec.py", "fleet-queue", str(sql_file)]
+                ),
                 patch.object(
                     TURSO_EXEC,
                     "req",
@@ -129,7 +135,10 @@ class TursoExecD1RouteTest(unittest.TestCase):
             ):
                 TURSO_EXEC.main()
 
-            self.assertIn("https://api.turso.tech/v1/organizations/dezren39/databases/other-db/auth/tokens", calls[0][1])
+            self.assertIn(
+                "https://api.turso.tech/v1/organizations/dezren39/databases/other-db/auth/tokens",
+                calls[0][1],
+            )
             self.assertEqual(
                 calls[1][1],
                 "https://other-db-dezren39.aws-us-east-1.turso.io/v2/pipeline",
@@ -143,10 +152,19 @@ class TursoExecD1RouteTest(unittest.TestCase):
                 patch.object(
                     sys,
                     "argv",
-                    ["turso-exec.py", "fleet-queue", "/missing/query.sql", "--unexpected"],
+                    [
+                        "turso-exec.py",
+                        "fleet-queue",
+                        "/missing/query.sql",
+                        "--unexpected",
+                    ],
                 ),
-                patch("builtins.open", side_effect=AssertionError("opened before parse")),
-                patch.object(Path, "read_text", side_effect=AssertionError("read before parse")),
+                patch(
+                    "builtins.open", side_effect=AssertionError("opened before parse")
+                ),
+                patch.object(
+                    Path, "read_text", side_effect=AssertionError("read before parse")
+                ),
                 patch.object(TURSO_EXEC, "req") as request,
                 patch("subprocess.run") as subprocess_run,
                 contextlib.redirect_stderr(io.StringIO()),
@@ -165,7 +183,9 @@ class TursoExecValidationTest(unittest.TestCase):
         path.write_text("SELECT 1\n", encoding="utf-8")
         settings = Path(directory) / ".config" / "turso" / "settings.json"
         settings.parent.mkdir(parents=True)
-        settings.write_text(json.dumps({"token": "platform-token-for-test"}), encoding="utf-8")
+        settings.write_text(
+            json.dumps({"token": "platform-token-for-test"}), encoding="utf-8"
+        )
         return path
 
     @staticmethod

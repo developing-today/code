@@ -7,6 +7,7 @@ publish = false
 description = "Compare mutation and membership queries across ID simulation stores"
 
 [workspace]
+resolver = "2"
 
 [dependencies]
 bevy_ecs = { version = "=0.19.1", default-features = false, features = ["std"] }

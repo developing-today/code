@@ -11,13 +11,13 @@
 # other machines pull instead of rebuilding. #14862's three-machine
 # chess/checkers demonstration reuses this artifact pattern.
 #
-# The `board-games` job builds the checkers and chess worlds (#14862)
-# the same way and runs their expects, including the seat and turn
-# enforcement tests of the multiplayer slice (#15111). It publishes both
-# modules in one SHA-named artifact and a separate job verifies that a
-# consumer can download them without rebuilding (#15112, slice 4).
+# The `board-games` job tests checkers, chess, Bridge, and the other
+# deterministic Roc games. It builds the checkers and chess worlds
+# (#14862), publishes both modules in one SHA-named artifact, and a
+# separate job verifies that a consumer can download them without
+# rebuilding (#15112, slice 4).
 #
-# Main tier only (CI policy: pushes to main + manual dispatch).
+# Main tier only: nightly schedule and manual dispatch (CI policy).
 
 name: id roc game
 
@@ -59,6 +59,8 @@ on:
       - "pkgs/id/scripts/term-parity-test.sh"
       - ".github/workflows/id-roc-game.yml"
       - ".github/tests/test_board_games_artifact_reuse.py"
+  schedule:
+    - cron: "17 7 * * *"
   workflow_dispatch:
     inputs:
       source_run_id:
@@ -74,10 +76,9 @@ permissions:
   contents: read
   actions: read
 
-# Push-to-main runs are keyed by run_id so every merged tree gets its
-# own completed run; manual dispatches share a per-ref group.
+# The nightly and manual run share one per-ref group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -208,6 +209,9 @@ jobs:
 
       - name: Chess tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/chess/program/main.roc
+
+      - name: Bridge tests
+        run: nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge/program/main.roc
 
       - name: Connect Four tests
         run: nix develop ./pkgs/id --command roc test pkgs/id/apps/connect-four/program/main.roc

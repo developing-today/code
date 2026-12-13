@@ -551,9 +551,7 @@ export function epicGraph(
 
   // Compute rankedBlocked with transitive downstream open work ranking
   const rankedBlocked = members
-    .filter(
-      (m) => m.ref !== epicRef && m.state === "open" && !isEpicChildDone(m) && !cyclicDependencyRefs.has(m.ref),
-    )
+    .filter((m) => m.ref !== epicRef && m.state === "open" && !isEpicChildDone(m) && !cyclicDependencyRefs.has(m.ref))
     .map((m) => {
       const blockers = unresolvedBlockersOf(m);
 

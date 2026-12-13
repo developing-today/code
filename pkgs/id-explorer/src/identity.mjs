@@ -17,6 +17,13 @@ const headers = {"cache-control":"no-store","x-content-type-options":"nosniff"};
 const reply = (data,status=200,extra={})=>Response.json(data,{status,headers:{...headers,...extra}});
 const guest = {id:"u-"+"0".repeat(64),admin:false,guest:true};
 
+async function verifyDevice(response,challenge) {
+  if (typeof response.id !== "string" || !/^[a-f0-9]{64}$/.test(response.id) ||
+      typeof response.signature !== "string" || !/^[a-f0-9]{128}$/.test(response.signature)) throw new Error();
+  const key = await crypto.subtle.importKey("raw",unhex(response.id),"Ed25519",false,["verify"]);
+  if (!await crypto.subtle.verify("Ed25519",key,unhex(response.signature),bytes(challenge))) throw new Error();
+}
+
 export class PublisherAccounts {
   constructor(storage,googleClientId) {
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
@@ -26,7 +33,10 @@ export class PublisherAccounts {
     this.sql("CREATE TABLE IF NOT EXISTS passkeys (credential TEXT PRIMARY KEY, publisher TEXT UNIQUE, pub BLOB, counter INTEGER)");
     this.sql("CREATE TABLE IF NOT EXISTS web_sessions (hash TEXT PRIMARY KEY, publisher TEXT, expires INTEGER)");
     this.sql("CREATE TABLE IF NOT EXISTS android_grants (ticket TEXT PRIMARY KEY, code TEXT, expires INTEGER, owner TEXT, session TEXT)");
-    for (const table of ["login_nonce","web_sessions","android_grants"]) {
+    this.sql(`CREATE TABLE IF NOT EXISTS android_id_links (
+      ticket TEXT PRIMARY KEY, code TEXT, expires INTEGER, app_hash TEXT, app_id TEXT,
+      device TEXT, browser_hash TEXT, browser_id TEXT, challenge TEXT)`);
+    for (const table of ["login_nonce","web_sessions","android_grants","android_id_links"]) {
       this.sql("CREATE INDEX IF NOT EXISTS "+table+"_expiry ON "+table+"(expires)");
     }
   }
@@ -53,6 +63,7 @@ export class PublisherAccounts {
       this.sql("DELETE FROM login_nonce WHERE expires<=?",now);
       this.sql("DELETE FROM web_sessions WHERE expires<=?",now);
       this.sql("DELETE FROM android_grants WHERE expires<=?",now);
+      this.sql("DELETE FROM android_id_links WHERE expires<=?",now);
       this.links.cleanup();
       const who = this.links.identity(session);
       const changed = ()=>reply({error:"Sign in again with your original ID to continue."},409);
@@ -105,6 +116,70 @@ export class PublisherAccounts {
         if (active?.root!==row.owner || active.id!==row.owner) return changed();
         this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
         return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
+      }
+      // Linking never mints a login cookie. Only the request ID crosses
+      // the browser intent. The browser reviews both IDs, proves its own
+      // again and returns control to the app for a separate device proof.
+      if (op==="android-link-start") {
+        if (!original() || typeof peer!=="string" || !/^u-[0-9a-f]{64}$/.test(peer) || peer===guest.id)
+          return changed();
+        if (this.sql("SELECT count(*) AS n FROM android_id_links")[0].n>=128)
+          return reply({error:"Please try again in a few minutes."},429);
+        const verifier=random(), requestId=await digest(verifier);
+        const code=String(crypto.getRandomValues(new Uint32Array(1))[0]%1000000).padStart(6,"0");
+        this.sql("INSERT INTO android_id_links(ticket,code,expires,app_hash,app_id,device) VALUES(?,?,?,?,?,?)",
+          requestId,code,now+180000,session,owner,peer);
+        return reply({ticket:requestId,verifier,code});
+      }
+      if (op==="android-purpose" || op==="android-link-review" || op==="android-link-approve") {
+        if (!original() || typeof ticket!=="string" || !/^[0-9a-f]{64}$/.test(ticket)) return changed();
+        const row=this.sql("SELECT * FROM android_id_links WHERE ticket=?",ticket)[0];
+        if (op==="android-purpose") return reply({link:!!row});
+        const expired=()=>reply({error:"Code incorrect or expired. Start again in the Android app."},401);
+        if (!row) return expired();
+        if (op==="android-link-review") {
+          if (!row.code || typeof response?.code!=="string" || !/^[0-9]{6}$/.test(response.code)) return expired();
+          if (row.code!==response.code) {
+            this.sql("DELETE FROM android_id_links WHERE ticket=?",ticket);
+            return expired();
+          }
+          // If the app is already signed in with a browser ID, that
+          // same account must prove itself in the external browser.
+          if (owner===row.device || (row.app_id!==row.device && row.app_id!==owner))
+            return reply({error:"Use the other account you want to link. Check the active ID on Android."},409);
+          this.sql("UPDATE android_id_links SET code=NULL, browser_hash=?, browser_id=? WHERE ticket=?",
+            session,owner,ticket);
+          return reply({device:row.device});
+        }
+        if (row.browser_hash!==session || row.browser_id!==owner || row.challenge ||
+            take(approval,"verified")!==owner) return changed();
+        const challenge="Link this ID for mutual access with "+owner+"\n"+origin+"\n"+random();
+        this.sql("UPDATE android_id_links SET challenge=? WHERE ticket=?",challenge,ticket);
+        return reply({approved:true});
+      }
+      if (op==="android-link-poll" || op==="android-link-connect") {
+        if (!original() || typeof response?.verifier!=="string" || !/^[0-9a-f]{64}$/.test(response.verifier))
+          return changed();
+        const key=await digest(response.verifier);
+        const row=this.sql("SELECT * FROM android_id_links WHERE ticket=? AND expires>?",key,Date.now())[0];
+        if (!row || row.app_hash!==session || row.app_id!==owner)
+          return reply({error:"This link request expired. Start again in the app."},401);
+        if (!row.challenge) return reply({pending:true},202);
+        const direct=(hash,id)=>{
+          const active=this.links.identity(hash);
+          return active?.root===id && active.id===id;
+        };
+        if (!direct(session,owner) || !direct(row.browser_hash,row.browser_id)) return changed();
+        if (op==="android-link-poll") return reply({peer:row.browser_id,challenge:row.challenge});
+        if (peer!==row.browser_id || response.id!==row.device.slice(2)) return changed();
+        await verifyDevice(response,row.challenge);
+        // Revalidate after WebCrypto and consume once, even for racing
+        // confirmations. Both existing sessions retain their active IDs.
+        if (!direct(session,owner) || !direct(row.browser_hash,row.browser_id) ||
+            !this.sql("DELETE FROM android_id_links WHERE ticket=? AND expires>? RETURNING ticket",key,Date.now()).length)
+          return changed();
+        if (!this.links.join(row.device,peer)) return reply({error:"Each ID can link to eight other IDs."},409);
+        return reply({id:owner});
       }
       if (op==="ids") {
         if (!who || who.id!==owner) return changed();
@@ -190,10 +265,7 @@ export class PublisherAccounts {
         }
         publisher = this.links.google(await digest("google:"+sub),()=>"u-"+random());
       } else if (flow === "key") {
-        if (!/^[a-f0-9]{64}$/.test(response.id) || typeof response.signature !== "string" ||
-            !/^[a-f0-9]{128}$/.test(response.signature)) throw new Error();
-        const key = await crypto.subtle.importKey("raw",unhex(response.id),"Ed25519",false,["verify"]);
-        if (!await crypto.subtle.verify("Ed25519",key,unhex(response.signature),bytes(pending.challenge))) throw new Error();
+        await verifyDevice(response,pending.challenge);
         publisher = "u-"+response.id;
       }
       if (!publisher || publisher === guest.id) throw new Error();

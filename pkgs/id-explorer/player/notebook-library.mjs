@@ -1,5 +1,5 @@
-// Named source documents have their own lifetime. Never load a document,
-// evaluate it or hand it to a network service on behalf of a returning user.
+// Named source documents have their own lifetime. A private backup can
+// restore a file to the shelf without opening or evaluating its source.
 const maxItems = 48;
 const retained = 8;
 const store = "notebooks";
@@ -7,9 +7,9 @@ const localHint = "On this device · Anyone using this browser profile can open 
 class ShelfError extends Error {}
 class Conflict extends ShelfError {}
 
-function connect() {
+function connect(scope) {
   return new Promise((resolve,reject)=>{
-    const request = indexedDB.open("id-notebooks/v1",1);
+    const request = indexedDB.open("id-notebooks/v1"+scope,1);
     request.onupgradeneeded = ()=>{
       const table = request.result.createObjectStore(store,{keyPath:"id"});
       table.createIndex("recent",["updated","id","title","revision"]);
@@ -22,8 +22,8 @@ function connect() {
 
 // Check the revision and mutate the document inside one transaction.
 // Tabs cannot both replace the same head. Resolve only after commit.
-async function access(mode, start) {
-  const db = await connect();
+async function access(scope, mode, start) {
+  const db = await connect(scope);
   try {
     return await new Promise((resolve,reject)=>{
       const tx = db.transaction(store,mode);
@@ -39,8 +39,8 @@ async function access(mode, start) {
   } finally { db.close(); }
 }
 
-function catalog() {
-  return access("readonly",(table,run,done)=>{
+function catalog(scope) {
+  return access(scope,"readonly",(table,run,done)=>{
     const rows=[];
     table.index("recent").openKeyCursor(null,"prev").onsuccess=run(cursor=>{
       if (!cursor) return done(rows);
@@ -76,9 +76,9 @@ export function nextDocument(doc, {id,title,source}, automatic, now) {
     versions:[version,...prior.slice(same || coalesce ? 1 : 0)].slice(0,retained)};
 }
 
-function write(expected,title,source,automatic) {
+function write(scope,expected,title,source,automatic) {
   const id=expected?.id ?? Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
-  return access("readwrite",(table,run,done)=>{
+  return access(scope,"readwrite",(table,run,done)=>{
     const put = prev=>{
       const next=nextDocument(prev,{id,title,source},automatic,Date.now());
       if (!prev) table.add(next);
@@ -107,7 +107,7 @@ function button(label,click) {
 }
 const when = value => new Date(value).toLocaleString(undefined,{dateStyle:"medium",timeStyle:"medium"});
 
-export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) {
+export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved,scope=""}) {
   let active=null, generation=0, change=0, timer, saving=false, queued=false, editing=false, blocked=false;
   let rows=[], request=0;
   const root=element("section",undefined,"nb-library");
@@ -133,7 +133,9 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
   const copy=button("Save a copy",()=>persist(false,true));
   const controls=element("div",undefined,"row");
   controls.append(title,save,copy);
-  list.append(summary,element("p",localHint+" Up to eight versions per notebook."),search,results);
+  const hint=document.body.hasAttribute("data-private-saves")
+    ? "Files stay on this device and use your Launchpad backup settings." : localHint;
+  list.append(summary,element("p",hint+" Up to eight versions per notebook."),search,results);
   root.append(controls,message,list);
 
   function status() {
@@ -172,7 +174,8 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
       let source;
       try { source=capture(); read(source); }
       catch (error) { throw new ShelfError(error.message); }
-      const target=await write(fork ? null : active,name,source,automatic);
+      const target=await write(scope,fork ? null : active,name,source,automatic);
+      globalThis.idSaveChanged?.("notebook",target.id);
       if (generation!==epoch) return;
       active=target;
       blocked=false;
@@ -208,7 +211,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
     if (busy() || saving) { message.textContent="Finish the current operation first."; return; }
     const epoch=generation, token=change;
     try {
-      const doc=await access("readonly",(table,run,done)=>current(table,run,row,done));
+      const doc=await access(scope,"readonly",(table,run,done)=>current(table,run,row,done));
       const version=doc.versions[index];
       const draft=read(version.source);
       if (epoch!==generation || token!==change || busy() || saving || !canReplace()) return;
@@ -230,7 +233,8 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
   async function remove(row) {
     if (busy() || saving || !confirm("Remove “"+row.title+"” and its saved versions from this device?")) return;
     try {
-      await access("readwrite",(table,run)=>current(table,run,row,()=>table.delete(row.id)));
+      await access(scope,"readwrite",(table,run)=>current(table,run,row,()=>table.delete(row.id)));
+      globalThis.idSaveChanged?.("notebook",row.id,true);
       if (active?.id===row.id) { reset(title.value); unsaved(); }
       message.textContent="Removed from this device. The editor is unchanged.";
       refresh();
@@ -250,7 +254,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
       versions.ontoggle=async()=>{
         if (!versions.open || versions.children.length>1) return;
         try {
-          const doc=await access("readonly",(table,run,done)=>current(table,run,row,done));
+          const doc=await access(scope,"readonly",(table,run,done)=>current(table,run,row,done));
           doc.versions.forEach((v,i)=>versions.append(button(
             (i===0 ? "Current" : "Open copy")+" · "+when(v.updated)+" · "+(v.automatic ? "Auto" : "Manual"),
             ()=>openVersion(row,i))));
@@ -264,7 +268,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
   async function refresh() {
     const token=++request;
     try {
-      const items=await catalog();
+      const items=await catalog(scope);
       if (token!==request) return;
       catalogError=null;
       rows=items;
@@ -284,6 +288,7 @@ export function mountLibrary({capture,read,open,canReplace,busy,unsaved,saved}) 
     else refresh();
   });
   window.addEventListener("pagehide",()=>persist(true));
+  window.addEventListener("id-saves-restored",e=>{ if (e.detail?.kind==="notebook") refresh(); });
   status();
   refresh();
   return {root,reset,dirty,save:()=>persist(),editing:()=>editing,name:()=>title.value.trim()};
