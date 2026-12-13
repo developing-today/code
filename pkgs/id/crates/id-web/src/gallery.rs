@@ -466,6 +466,11 @@ mod tests {
         );
         assert_eq!(headers[header::CACHE_CONTROL], BUNDLE_CACHE);
         assert_eq!(headers[header::ETAG], format!("\"{hash}\"").as_str());
+        assert_eq!(
+            headers[header::CONTENT_DISPOSITION],
+            format!("attachment; filename=\"id-bundle-{hash}.idbundle\"").as_str()
+        );
+        assert_eq!(headers["x-content-type-options"], "nosniff");
 
         let missing = "0".repeat(64);
         let (status, _, _) = get(&app, &format!("/api/gallery/bundles/{missing}")).await;
