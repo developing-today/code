@@ -244,3 +244,19 @@ test("oracle: publisher follows are private and independent of aliases, versions
   write(alice,{...follow,id:next.id,following:false});
   assert.deepEqual(reopen().read(alice).following,[]);
 });
+
+test("friendly aliases retain stable app IDs and respect catalog overrides", t => {
+  const db = catalogDb();
+  t.after(db.close);
+  const apps = ["irc", "phpbb", "obsidian"].map(id => ({ ...seeds[0], id, name: id }));
+  const catalog = new Catalog(db.sql, apps);
+  assert.deepEqual(catalog.read(alice).aliases, {
+    irc: "irc", phpbb: "phpbb", obsidian: "obsidian", chat: "irc", forums: "phpbb", vault: "obsidian",
+  });
+  db.transactionSync(() => catalog.write(admin, { op: "alias", alias: "chat", id: "" }));
+  db.transactionSync(() => catalog.write(admin, { op: "alias", alias: "forums", id: "irc" }));
+  const reopened = new Catalog(db.sql, apps).read(alice);
+  assert.equal(reopened.aliases.chat, undefined);
+  assert.equal(reopened.aliases.forums, "irc");
+  assert.equal(reopened.aliases.phpbb, "phpbb");
+});
