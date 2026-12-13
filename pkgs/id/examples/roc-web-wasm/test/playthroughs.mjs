@@ -1,0 +1,71 @@
+// Seed-zero playthroughs shared by the host oracles and the store preview builder.
+// A dot sends a tick with the interval requested by the game.
+const bends = Array.from({length:32}, (_, i) =>
+  (i < 4 || i >= 28 ? "d" : i >= 12 && i < 20 ? "a" : i % 16 === 9 ? "x" : "") + "."
+).join("");
+export const routes = [
+  ["orbit-sweep","aawddwddwaaw".repeat(2),"won",{p1:1132}],
+  ["ice-crown","uuu"+"x".repeat(16),"p3",{p1:11,p2:9}],
+  ["domino-docks","uuu"+"x".repeat(24),"p3",{p1:42,p2:28,p3:46,p4:33,turns:24}],
+  ["ribbon-rush","d".repeat(8)+"s".repeat(6)+"a".repeat(8)+"wwwdddd","won",{p1:781}],
+  ["tide-merge","aawwwaaxaw","won",{p1:771,slides:9}],
+  ["rune-caverns","d".repeat(10)+"s".repeat(6)+"a".repeat(10)+"s".repeat(6),"won",{seat:1,p1:474}],
+  ["burrow-bell","d".repeat(10)+"s".repeat(8)+"a".repeat(10)+"w".repeat(8),"won",{p1:441}],
+  ["volt-vault","ddwdddddxdddwddddd"+"dddwddddxddwdddddd"+"dwddddddxdddwddddd","won",{p1:776}],
+  ["comet-rally","awxdwxdwxawxawxdwx","won",{p1:730}],
+  ["quarry-four","uuu"+"xdxddxdddx".repeat(3)+"x","p1",{p1:136,p2:3,p3:3,p4:3,turns:13}],
+  ["citadel-race","uuu"+[1,0,0,0,0,0,2,0,0,0,2,0,2,3,0,0,0,0].map(k=>"d".repeat(k)+"x").join(""),"p1",{p1:59,p2:8,p3:0,p4:8,turns:18}],
+  // The guest picks legal practice moves for humans, explicit c steps
+  // for the three rivals. Check bounded termination on every host.
+  ...["brass-darts","vault-dice","lantern-lanes","compass-flip","euchre-table","harbor-auction","coral-casino","summit-bluff"]
+    .map(id=>[id,"?".repeat(640),null,{humans:1,difficulty:2}]),
+  ["morris-mill","xsxwdxssdxwxsaaxwddxwx","A",{"turns":7,"a_stones":3,"b_stones":3}],
+  ["pebble-sow","xaxdxdxaxxdx","A",{"turns":7,"a_score":9,"b_score":3}],
+  ["lantern-boxes","xxxdxxxxxxxxx","B",{"turns":12,"a_score":0,"b_score":4}],
+  ["crown-crossing","xwwdddxaaasxdddxwaaaf","A",{"turns":5,"a_pawns":4,"b_pawns":3}],
+  ["orchard-eights","xxxxx","won",{"turn":5,"hand":0,"rival":1,"score":123}],
+  ["pyramid-sun","xdxdxdxaaaaxaxazaxaxax","cleared",{"turn":6,"cleared":10,"score":130}],
+  ["pairs-parlor","xdssxwwxsaxddwxssxwwdxsaxaxddsxwxdsx","rose",{"turn":6,"rose":6,"teal":0}],
+  ["crest-tricks","xxxxxxxx","won",{"turn":8,"score":6,"rival":2}],
+  ["shutter-nine","aaaxzaaxzdxdddxzdddxddxzddxzaxz","blocked",{"score":44,"turns":6,"remaining":1}],
+  ["pig-picnic","xxxxzxxxzxzxxxx","p1",{"score":30,"p1":30,"p2":13,"rolls":12}],
+  ["summit-dice","xdxddddaa","summited",{"score":33,"peaks":3,"pitches":9,"steps":12}],
+  ["fleet-five","dxzbdxdxzzddxdxzdxz","delivered",{"score":15,"voyages":3,"ships":3}],
+  ["velvet-twenty-one","xxzxzxzxzxz","draw",{"chips":10,"rounds":5}],
+  ["moon-wheel","dxxxaxxax","won",{"chips":22,"rounds":6,"pocket":1}],
+  ["twin-banco","dxaxdxaxdxax","won",{"chips":12,"rounds":6}],
+  ["gilded-draw","xdzaazxxxxxxxxzdzdzx","won",{"chips":7,"rounds":5}],
+  ["honey-run","w.d.d.w.w.a.a.w.w....","harvested",{"honey":10,"ticks":12,"score":136}],
+  ["pinwheel-pier","s......x................x.","jackpot",{"rounds":3,"ticks":23,"score":16}],
+  ["rain-diver","s.s.s.x.s.s.s.x.s.s.x.s.s.s.","landed",{"depth":30,"gusts":1,"ticks":14,"score":415}],
+  ["paper-comet","dddddwddddwddsdddwddddwddddwddsdwddd","won",{"passes":3,"folds":0,"stars":3,"perches":4}],
+  ["crank-castle","a.x.dl.m.m.dl.x.aj.x.dl.dl.m.d.x.aj.j.m.dl.m.aj.j.x.","won",{"floors":5,"hooks":10,"beats":22}],
+  ["glimmer-otter","dddsddwddwwaawwxaadssdddwwdddd","won",{"pearls":3,"air":7,"steps":29}],
+  ["loomdeep", "tfzzzz", "draw", {day:48}],
+  ["night-ferryman", "xxwwwwwwdddddxssssssaaa.xxwwawwwwddddxss.ssssaaaaaaxwwwwwwdddx".replace(/[a-z]/g,(letter)=>letter+"."), "rescued", {ticks:62, rescued:5, trips:1}],
+  ["dockyard-dash", "wx"+".".repeat(17), "A", {ticks:17, a:14, b:13, a_hits:4, b_hits:4}],
+  ["glass-orchard", "xzdxzsxzdxzsxzdxz", "B", {plays:12, amber_score:2, blue_score:18}],
+  ["delta-works", "xsssdxaassxddddsx"+"z".repeat(11), "irrigated", {turn:15, works:4, ponds:2}],
+  ["tidal-abbey", "ddwwxssddwwddddss"+"wwssssddddxwwwwddddss"+"wwddddddxaassssddwwdd", "won", {room:3, bells:3, pearls:3, turns:59}],
+  ["cistern-keep", "dxsxaxwzxdxzxsxzxaxzxwxzxdxzxsxzxaxzzzzz", "survived", {night:12, rain:48, spilled:0, drawn:60}],
+  ["switchback", "w"+bends.repeat(2), "finished", {stars:15, row:64}],
+  ["faultline", "d".repeat(12)+"ssss"+"a".repeat(11)+"ssssawwwwwwww", "rescued", {saved:3, turns:40}],
+  ["lantern-karts", "wi"+".".repeat(45), "draw", {a:72, b:72}],
+  ["drift-salvage", "d........x.s....x.a........x.w....x.", "docked", {cargo:4, fuel:16}],
+  ["emberhold", "xxdddxxfbwxaaaxxsxaaxxfbfbawawdwpp", "survived", {day:24}],
+  ["bellhop-peak", "x....".repeat(3)+"ax..s..aw...s.", "won", {bells:5}],
+  ["prism-quay", "xwwx"+"xssdddddxwwwx"+"xwwxdddxssssxaaaaaxwwwx"+"xssxddddddwwwwxaaaasssxdddddwwx", "won", {flips:16}],
+  ["cairn", "zsxwxsxwdxsaxwdxsxwxsxwdxsax", "X", {x_score:11, o_score:8}],
+  ["tide-lines", "xsxwddxsxwxsxwddx", "X", {plays:7}],
+];
+
+// The practice tables choose a legal move from the current public
+// turn. Stop immediately on a result, just as the cross-host oracle does.
+export function* replayKeys(guest, tape) {
+  for (const key of tape) {
+    if (key!=="?") { yield key; continue; }
+    const frame=guest.records();
+    if (frame.app_result.outcome!=="in_progress") return;
+    yield frame.cpu ? "c" : "b";
+  }
+}

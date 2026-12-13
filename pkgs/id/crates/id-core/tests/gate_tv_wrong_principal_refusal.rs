@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),

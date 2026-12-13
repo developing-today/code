@@ -8,6 +8,7 @@ license = "MIT OR Apache-2.0"
 
 # Optional GUI experiment. Keep the desktop backend off the ID CLI dependency graph.
 [workspace]
+resolver = "2"
 
 [lib]
 name = "id_roc_web_guest"

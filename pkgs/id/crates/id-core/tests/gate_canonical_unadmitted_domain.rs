@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -57,10 +63,18 @@ fn unadmitted_domain_in_wire_bytes_refused_as_policy() {
         dir_alice(),
         ScopeBindingAuthorizer,
     );
-    let env = envelope(OTHER_DOMAIN, "alice", &key(11), TENANT_A, b"domain".to_vec());
+    let env = envelope(
+        OTHER_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        b"domain".to_vec(),
+    );
     let wire = env.canonical_bytes().unwrap();
 
-    let err = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap_err();
+    let err = gate
+        .admit_canonical(&wire, &ctx("alice", TENANT_A))
+        .unwrap_err();
     assert!(matches!(err, AdmissionRejection::Policy { .. }));
     assert_eq!(err.class(), "policy");
 }

@@ -1,7 +1,13 @@
 //! GatePolicy::default() wildcard domain admission oracle for SyncAdmission
 //! (P-ING-02, issue #10192).
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    dead_code,
+    unused_imports
+)]
 
 mod common;
 
@@ -152,7 +158,8 @@ fn default_wildcard_gate_policy_admits_valid_carrier() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        ).unwrap();
+        )
+        .unwrap();
     assert!(matches!(res, SyncAdmissionOutcome::Committed { .. }));
     assert!(store.event_by_id(&event.id).unwrap().is_some());
 }

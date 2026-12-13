@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -98,12 +98,28 @@ fn world_journal_admits_entries_across_advancing_policy_epochs() {
     let reauth = AllowReauth::new(1);
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), reauth.clone());
 
-    let e1 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(11)).unwrap());
-    let _ = admission.admit_append(&mut journal, op("wj-ep-1"), &e1, &ctx("alice", TENANT_A)).unwrap();
+    let e1 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(11)).unwrap(),
+    );
+    let _ = admission
+        .admit_append(&mut journal, op("wj-ep-1"), &e1, &ctx("alice", TENANT_A))
+        .unwrap();
 
     reauth.0.store(7, Ordering::SeqCst);
-    let e2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(12)).unwrap());
-    let _ = admission.admit_append(&mut journal, op("wj-ep-2"), &e2, &ctx("alice", TENANT_A)).unwrap();
+    let e2 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(12)).unwrap(),
+    );
+    let _ = admission
+        .admit_append(&mut journal, op("wj-ep-2"), &e2, &ctx("alice", TENANT_A))
+        .unwrap();
 
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-1").unwrap();

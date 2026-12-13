@@ -10,8 +10,16 @@ fn pack_round_trip_verify_and_atomic_import() {
         "bundle-79",
         "author-a",
         vec![
-            ("readme.txt".to_owned(), "text/plain".to_owned(), b"hello".to_vec()),
-            ("data/item.bin".to_owned(), "application/octet-stream".to_owned(), vec![1, 2, 3]),
+            (
+                "readme.txt".to_owned(),
+                "text/plain".to_owned(),
+                b"hello".to_vec(),
+            ),
+            (
+                "data/item.bin".to_owned(),
+                "application/octet-stream".to_owned(),
+                vec![1, 2, 3],
+            ),
         ],
     )
     .unwrap();
@@ -25,13 +33,20 @@ fn pack_round_trip_verify_and_atomic_import() {
     let mut store = BTreeMap::new();
     let imported = decoded.import_atomic_into(&mut store).unwrap();
     assert_eq!(imported, 2);
-    assert_eq!(store.get("readme.txt").map(Vec::as_slice), Some(b"hello".as_slice()));
+    assert_eq!(
+        store.get("readme.txt").map(Vec::as_slice),
+        Some(b"hello".as_slice())
+    );
 }
 
 #[test]
 fn rejects_unsafe_paths_duplicates_and_tampered_entries() {
     assert!(matches!(
-        IdBundleV1::pack("b", "a", vec![("../escape".to_owned(), "text/plain".to_owned(), vec![])]),
+        IdBundleV1::pack(
+            "b",
+            "a",
+            vec![("../escape".to_owned(), "text/plain".to_owned(), vec![])]
+        ),
         Err(IdBundleError::UnsafeEntryName(_))
     ));
     assert!(matches!(
@@ -49,9 +64,16 @@ fn rejects_unsafe_paths_duplicates_and_tampered_entries() {
     let mut bundle = IdBundleV1::pack(
         "b",
         "a",
-        vec![("ok.txt".to_owned(), "text/plain".to_owned(), b"clean".to_vec())],
+        vec![(
+            "ok.txt".to_owned(),
+            "text/plain".to_owned(),
+            b"clean".to_vec(),
+        )],
     )
     .unwrap();
     bundle.entries[0].bytes.push(b'!');
-    assert!(matches!(bundle.verify(), Err(IdBundleError::EntryDigestMismatch { .. })));
+    assert!(matches!(
+        bundle.verify(),
+        Err(IdBundleError::EntryDigestMismatch { .. })
+    ));
 }

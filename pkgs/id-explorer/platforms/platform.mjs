@@ -1,3 +1,4 @@
+import { withTarget } from "../community/target.mjs";
 import { WebWasmApp } from "../runtime.mjs";
 import { profiles } from "./profiles.mjs";
 
@@ -150,7 +151,7 @@ async function webGuest(p) {
     button("Step",()=>send("step"));
     button("Reset",()=>send(sample));
     const a = document.createElement("a");
-    a.href = "/try/player/?app=chip8";
+    a.href = withTarget("/try/player/?app=chip8");
     a.textContent = "Full debugger →";
     $("#actions").append(a);
   }
@@ -169,7 +170,9 @@ async function trail(p) {
   let ink = 0, steps = 0;
   const step = key => {
     if (key === 1) ink ^= 1;
-    bytes[22] = key | ink;
+    // Button X toggles the latched ink. Passing X through as well would
+    // force the pixel back to Apricot on the press that selected Mint.
+    bytes[22] = (key & ~1) | ink;
     instance.exports.update();
     for (let i=0; i<160*160; i++) {
       const color = (bytes[160+(i>>2)] >> (2*(i & 3))) & 3;
@@ -200,7 +203,7 @@ async function trail(p) {
 
 async function main() {
   if (!profile) throw new Error("Choose an available platform in Launchpad.");
-  if (profile.launch) return location.replace(profile.launch);
+  if (profile.launch) return location.replace(withTarget(profile.launch));
   document.title = $("#title").textContent = profile.title;
   $("#target").textContent = profile.target+" · Local session";
   $("#instructions").textContent = profile.instructions;

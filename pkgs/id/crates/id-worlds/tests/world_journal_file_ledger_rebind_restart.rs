@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -99,19 +99,51 @@ impl Reauthorizer for AllowReauth {
 fn world_journal_durable_ledger_refuses_rebind_after_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let jpath = tmp.path().join("world.journal");
-    let e1 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(10)));
-    let e2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(11)));
+    let e1 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(10)),
+    );
+    let e2 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(11)),
+    );
 
     {
         let (mut journal, _) = FileJournal::open(&jpath, "world-dur-rebind").unwrap();
-        let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-        let out = admission.admit_append(&mut journal, op("wj-dur-rebind-1"), &e1, &ctx("alice", TENANT_A)).unwrap();
-        assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+        let admission =
+            WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
+        let out = admission
+            .admit_append(
+                &mut journal,
+                op("wj-dur-rebind-1"),
+                &e1,
+                &ctx("alice", TENANT_A),
+            )
+            .unwrap();
+        assert!(matches!(
+            out,
+            WorldJournalAdmissionOutcome::Committed { .. }
+        ));
     }
 
     let (mut journal, _) = FileJournal::open(&jpath, "world-dur-rebind").unwrap();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-    assert!(admission.admit_append(&mut journal, op("wj-dur-rebind-1"), &e2, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(
+                &mut journal,
+                op("wj-dur-rebind-1"),
+                &e2,
+                &ctx("alice", TENANT_A)
+            )
+            .is_err()
+    );
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-dur-rebind").unwrap();
     // The Created header FileJournal::open writes for a new journal, plus

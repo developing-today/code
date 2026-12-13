@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -57,7 +63,13 @@ fn empty_signer_directory_allowed_for_tv_but_refused_for_admit() {
         StaticSignerDirectory::new(),
         ScopeBindingAuthorizer,
     );
-    let env = envelope(DOMAIN, "peer-1", &key(11), TENANT_A, b"tv-empty-dir".to_vec());
+    let env = envelope(
+        DOMAIN,
+        "peer-1",
+        &key(11),
+        TENANT_A,
+        b"tv-empty-dir".to_vec(),
+    );
 
     assert!(
         gate.admit_transport_verified(&env, &ctx("peer-1", TENANT_A))

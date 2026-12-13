@@ -43,7 +43,7 @@ elif name == 'nix':
     print(os.environ['PACKAGE'])
 elif name == 'nix-store':
     if sys.argv[1] == '--query':
-        print(os.environ['PACKAGE'])
+        print(os.environ.get('CLOSURE') or os.environ['PACKAGE'])
     elif not os.environ.get('EMPTY_EXPORT'):
         sys.stdout.buffer.write(b'closure-fixture')
 """
@@ -144,6 +144,34 @@ elif name == 'nix-store':
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(marker.read_text(), "existing work")
         self.assertFalse(self.log.exists())
+
+    def test_boundary_output_and_closure_refused_23840(self):
+        # Dangling symlink output: an existing entry, never replaced.
+        self.out.symlink_to(self.root / "missing-target")
+        result = self.run_script(*self.args())
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertTrue(self.out.is_symlink())
+        self.assertFalse(self.log.exists())
+        self.out.unlink()
+        # Padded output and --help junk are usage errors with no calls.
+        for args in (
+            ["--output-dir", f" {self.out} ", "--source-sha", SHA],
+            ["--help", "--nope"],
+        ):
+            result = self.run_script(*args)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertFalse(self.log.exists())
+        # Duplicate / option-like closure entries never reach --export.
+        for closure in (
+            f"{self.package}\n{self.package}",
+            f"{self.package}\n--help",
+            f"{self.package}\nrelative/path",
+        ):
+            result = self.run_script(*self.args(), CLOSURE=closure)
+            self.assertNotEqual(result.returncode, 0, closure)
+            self.assertFalse(self.out.exists())
+            self.assertNotIn("nix-store --export", self.log.read_text())
+            self.log.unlink()
 
 
 if __name__ == "__main__":

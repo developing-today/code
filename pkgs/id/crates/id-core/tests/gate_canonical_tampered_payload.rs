@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -61,7 +67,9 @@ fn tampered_payload_in_wire_bytes_refused_as_payload() {
     env.payload[0] ^= 0x80;
     let wire = env.canonical_bytes().unwrap();
 
-    let err = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap_err();
+    let err = gate
+        .admit_canonical(&wire, &ctx("alice", TENANT_A))
+        .unwrap_err();
     assert!(matches!(err, AdmissionRejection::Payload(_)));
     assert_eq!(err.class(), "payload");
 }

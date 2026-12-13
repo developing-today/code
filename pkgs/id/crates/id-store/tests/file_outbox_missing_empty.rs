@@ -7,7 +7,13 @@ use id_store::admission::{
     Annotation, FileOutboxJournal, HookId, OperationId, OutboxEvent, OutboxJournal, PendingDelivery,
 };
 
-fn sample_pending(event_id: &str, hook: &str, op: &str, attempts: u32, err: &str) -> PendingDelivery {
+fn sample_pending(
+    event_id: &str,
+    hook: &str,
+    op: &str,
+    attempts: u32,
+    err: &str,
+) -> PendingDelivery {
     let payload = b"outbox-payload".to_vec();
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload).unwrap();
     let envelope_id = EnvelopeId::from_content_id(
@@ -45,6 +51,9 @@ fn file_outbox_missing_file_returns_empty_without_creating_file() {
     assert_eq!(journal.path(), path.as_path());
     let pending = journal.pending().unwrap();
     assert!(pending.is_empty());
-    assert!(!path.exists(), "reading missing outbox must not create file");
+    assert!(
+        !path.exists(),
+        "reading missing outbox must not create file"
+    );
     let _ = sample_pending("ev-0", "hook-0", "op-0", 1, "none");
 }

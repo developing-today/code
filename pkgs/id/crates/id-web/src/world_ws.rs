@@ -28,7 +28,7 @@ use std::{
 };
 
 use id_directory::directory::Refusal;
-use id_directory::directory_auth::{Caller, Signed};
+use id_directory::directory_auth::{Caller, RetryAfterMs, Signed};
 use id_directory::directory_view::DirectoryAction;
 use id_sync::wire_frame::{FrameError, FrameKind, FrameV1};
 use id_worlds::world::JoinCapability;
@@ -890,26 +890,27 @@ pub(super) fn refusal_status(error: &anyhow::Error) -> StatusCode {
 }
 
 fn refusal_response(error: &anyhow::Error) -> Response {
-    // Structured refusal (#2244 P0-A): a rate-limit refusal carries the
-    // machine-readable reason and a bounded retry value, in the body
-    // and as a `Retry-After` header. The directory limiters behind
-    // this surface compute no bucket value of their own, so the abuse
-    // contract's floor (`RETRY_FLOOR_MS`) is what is emitted.
-    if matches!(
-        error.downcast_ref::<Refusal>(),
-        Some(Refusal::RateLimited(_))
-    ) {
-        let retry_ms = id_core::abuse::RETRY_FLOOR_MS;
-        return (
-            StatusCode::TOO_MANY_REQUESTS,
-            [(header::RETRY_AFTER, (retry_ms / 1_000).to_string())],
-            Json(serde_json::json!({
-                "error": format!("{error:#}"),
+    if let Some(Refusal::RateLimited(message)) = error.downcast_ref::<Refusal>() {
+        let body = match error.downcast_ref::<RetryAfterMs>() {
+            Some(RetryAfterMs { remaining }) => {
+                let retry_after = remaining.div_ceil(1_000).to_string();
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [(header::RETRY_AFTER, retry_after)],
+                    Json(serde_json::json!({
+                        "error": message,
+                        "reason": "rate_limited",
+                        "retry_after_ms": remaining,
+                    })),
+                )
+                    .into_response();
+            }
+            None => serde_json::json!({
+                "error": message,
                 "reason": "rate_limited",
-                "retry_after_ms": retry_ms,
-            })),
-        )
-            .into_response();
+            }),
+        };
+        return (StatusCode::TOO_MANY_REQUESTS, Json(body)).into_response();
     }
     (
         refusal_status(error),
@@ -1704,6 +1705,34 @@ mod tests {
 
     fn lobby() -> WorldHandle {
         WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn directory_rate_limit_reports_known_cooldown_and_omits_unknown_delay() {
+        let known = anyhow::Error::new(Refusal::RateLimited("wait".to_owned()))
+            .context(RetryAfterMs { remaining: 55_250 });
+        let response = refusal_response(&known);
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "56");
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "wait");
+        assert_eq!(body["reason"], "rate_limited");
+        assert_eq!(body["retry_after_ms"], 55_250);
+
+        let unknown = anyhow::Error::new(Refusal::RateLimited("capacity".to_owned()));
+        let response = refusal_response(&unknown);
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(!response.headers().contains_key(header::RETRY_AFTER));
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], "capacity");
+        assert_eq!(body["reason"], "rate_limited");
+        assert!(body.get("retry_after_ms").is_none());
     }
 
     fn app(world: Option<WorldHandle>, admin_token: Option<&str>) -> axum::Router {

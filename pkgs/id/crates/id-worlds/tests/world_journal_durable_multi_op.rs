@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -110,12 +110,21 @@ fn durable_eight_op_mixed_replay_across_restart() {
 
     let initial_len = {
         let (mut journal, initial) = FileJournal::open(&jpath, "world-8").unwrap();
-        let admission = WorldJournalAdmission::durable(dir.path(), gate_alice(), AllowReauth::new(1));
+        let admission =
+            WorldJournalAdmission::durable(dir.path(), gate_alice(), AllowReauth::new(1));
         for i in 0..4 {
             let out = admission
-                .admit_append(&mut journal, op(&format!("op-8-{i}")), &envs[i], &ctx("alice", TENANT_A))
+                .admit_append(
+                    &mut journal,
+                    op(&format!("op-8-{i}")),
+                    &envs[i],
+                    &ctx("alice", TENANT_A),
+                )
                 .unwrap();
-            assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+            assert!(matches!(
+                out,
+                WorldJournalAdmissionOutcome::Committed { .. }
+            ));
         }
         initial.len()
     };
@@ -124,15 +133,31 @@ fn durable_eight_op_mixed_replay_across_restart() {
     let restarted = WorldJournalAdmission::durable(dir.path(), gate_alice(), AllowReauth::new(2));
     for i in 0..4 {
         let out = restarted
-            .admit_append(&mut journal, op(&format!("op-8-{i}")), &envs[i], &ctx("alice", TENANT_A))
+            .admit_append(
+                &mut journal,
+                op(&format!("op-8-{i}")),
+                &envs[i],
+                &ctx("alice", TENANT_A),
+            )
             .unwrap();
-        assert!(matches!(out, WorldJournalAdmissionOutcome::AlreadyCommitted { .. }));
+        assert!(matches!(
+            out,
+            WorldJournalAdmissionOutcome::AlreadyCommitted { .. }
+        ));
     }
     for i in 4..8 {
         let out = restarted
-            .admit_append(&mut journal, op(&format!("op-8-{i}")), &envs[i], &ctx("alice", TENANT_A))
+            .admit_append(
+                &mut journal,
+                op(&format!("op-8-{i}")),
+                &envs[i],
+                &ctx("alice", TENANT_A),
+            )
             .unwrap();
-        assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
+        assert!(matches!(
+            out,
+            WorldJournalAdmissionOutcome::Committed { .. }
+        ));
     }
 
     drop(journal);

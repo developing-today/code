@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -138,10 +138,25 @@ fn world_journal_three_outbox_hooks_fail_then_recover_on_retry() {
         counts.push(c);
     }
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(5)));
-    let out = admission.admit_append(&mut journal, op("wj-all-fail-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(5)),
+    );
+    let out = admission
+        .admit_append(
+            &mut journal,
+            op("wj-all-fail-1"),
+            &env,
+            &ctx("alice", TENANT_A),
+        )
+        .unwrap();
     match out {
-        WorldJournalAdmissionOutcome::Committed { pending_outbox, .. } => assert_eq!(pending_outbox.len(), 3),
+        WorldJournalAdmissionOutcome::Committed { pending_outbox, .. } => {
+            assert_eq!(pending_outbox.len(), 3)
+        }
         other => panic!("expected Committed, got {other:?}"),
     }
 

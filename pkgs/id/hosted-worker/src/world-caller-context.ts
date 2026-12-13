@@ -5,6 +5,9 @@ import type { FrontDoorCaller } from "./front-door-auth.ts";
 import { parseBindingId, parseJurisdiction } from "./routing.ts";
 import { bytesToBase64Url } from "../../../hosted-primitives/src/encoding.ts";
 
+/** Internal header the hosted Rust world-session service verifies. */
+export const WORLD_CALLER_CONTEXT_HEADER = "x-id-world-caller-context";
+
 export interface WorldCallerContextConfig {
   /** Random operator-provisioned shared secret, never a caller credential. */
   secret: Uint8Array;

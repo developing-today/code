@@ -79,6 +79,23 @@ The conformance side is `shell-suite.v1.json`, which names six shells — termin
 
 The design chapters for the shells themselves, and for the agents that join worlds through the MCP bridge, are [Design: shells and client surfaces](shells-surfaces.md) and [Design: agents in worlds and the MCP bridge](agents-mcp.md).
 
+### Deprecation notices are not removal
+
+This is an acceptance design for [#22041](https://github.com/developing-today/code/issues/22041), not a shipped lifecycle or a live sunset. The [research gap](../research/research-gaps.md#7-deprecation) identifies the existing capability deprecation flag; it is not a dated notice. Start with a public, versioned developer endpoint, not a world or tenant's private data.
+
+- Record the exact versioned subject, publisher, announcement revision, effective UTC deprecation time, optional live-service sunset, and optional replacement/documentation references. Pin the notice to the subject and compare times as instants, not strings. A missing sunset means no announced shutdown; a sunset earlier than deprecation is invalid.
+- Project the same approved notice to discovery and an authoring diagnostic. Neither projection grants authority or changes the response's status or body. Unknown notice state is not a removal or denial. A replacement is a choice the caller makes, not an automatic redirect.
+- For the exact HTTP resource, render [RFC 9745 §2.1](https://www.rfc-editor.org/rfc/rfc9745.html#section-2.1) `Deprecation` as a Structured Field date and [RFC 8594 §3](https://www.rfc-editor.org/rfc/rfc8594.html#section-3) `Sunset` as an HTTP-date, only when present. A documentation link can explain migration. Do not stamp a warning on unrelated neighboring resources, infer dates from the boolean flag, or send a Sunset for the archive.
+
+Use this hypothetical pair in an integration fixture, not as a real announcement:
+
+```http
+Deprecation: @1798761600
+Sunset: Mon, 01 Mar 2027 00:00:00 GMT
+```
+
+Compare a deprecated version with and without the optional sunset, a wrong-order schedule, and an unaffected sibling version. Assert exact header bytes, no change to the underlying resource behavior, and the same subject and revision in the diagnostic. Deprecating a live interface does not prove a frozen compatibility shim exists; verify that separately with a pinned offline replay fixture. Retirement for a security flaw still needs an explicit decision; a clock, a zero-usage sample or a notice is not sufficient.
+
 ## What exists today
 
 Grounded in the code and contract surveys, not the design records:

@@ -25,3 +25,31 @@ export function browserTicketJoinPreflight(): BrowserTicketJoinPreflight {
     mayConnect: false,
   });
 }
+
+/** Build a disclosure for the ticket-entry surface without taking a ticket or transport. */
+export function renderBrowserTicketJoinDisclosure(doc: Document): HTMLElement {
+  const preflight = browserTicketJoinPreflight();
+  const region = doc.createElement("section");
+  region.setAttribute("aria-label", "Ticket join compatibility");
+
+  const heading = doc.createElement("h2");
+  heading.textContent = "Ticket join compatibility";
+  region.append(heading);
+
+  for (const standalone of [
+    preflight.nativeTransport,
+    preflight.browserTransport,
+    preflight.performanceDisclosure,
+  ]) {
+    const paragraph = doc.createElement("p");
+    paragraph.textContent = standalone;
+    region.append(paragraph);
+  }
+
+  const unavailable = doc.createElement("button");
+  unavailable.type = "button";
+  unavailable.disabled = !preflight.mayConnect;
+  unavailable.textContent = "Browser ticket join unavailable";
+  region.append(unavailable);
+  return region;
+}

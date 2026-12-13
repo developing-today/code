@@ -25,6 +25,13 @@ class TigerGraphTest(unittest.TestCase):
         self.objects[uid] = obj
         return uid
 
+    def test_overlong_bundle_path_fails_closed(self):
+        # Boundary (BE774): an overlong path is a plain ValueError before
+        # any collection or filesystem work, never OSError ENAMETOOLONG.
+        with self.assertRaises(ValueError):
+            tigergraph.export(self.collection, "x" * 4097)
+        self.collection.objects.assert_not_called()
+
     def test_typed_round_trip_and_incidence(self):
         # Oracle: canonical bytes recover each typed object, while fixed column
         # positions alone recover the two incidences of every directed link.
@@ -97,11 +104,58 @@ class TigerGraphTest(unittest.TestCase):
             tigergraph.export(self.collection, self.path)
         self.assertFalse(self.path.exists())
 
+    def test_path_argument_types(self):
+        # Oracle (#23427): non-path bundle arguments raise ValueError
+        # and leave no output directory behind.
+        for bad in (123, None, b"bundle", "", "bad\0path"):
+            with self.assertRaises(ValueError):
+                tigergraph.export(self.collection, bad)
+        self.assertFalse(self.path.exists())
+
+    def test_malformed_collection_fails_closed(self):
+        # Oracle (BE757): a malformed collection raises ValueError and
+        # leaves no bundle behind, never AttributeError.
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                tigergraph.export(bad, self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_malformed_objects_and_surrogate_path_fail_closed(self):
+        # Oracle (#23537): a non-dict objects() result and a surrogate
+        # bundle path raise ValueError, never AttributeError or
+        # UnicodeEncodeError, and leave no bundle behind.
+        for bad in ([], "x", None, 42):
+            self.collection.objects.return_value = bad
+            with self.assertRaises(ValueError):
+                tigergraph.export(self.collection, self.path)
+            self.assertFalse(self.path.exists())
+        self.collection.objects.return_value = {}
+        with self.assertRaises(ValueError):
+            tigergraph.export(self.collection, "bad\ud800path")
+        self.assertFalse(self.path.exists())
+
     def test_no_overwrite(self):
-        # Oracle: even a valid empty collection cannot replace existing output.
+        # Oracle (#23650): even a valid empty collection cannot replace
+        # existing output, and refusal is the fail-closed ValueError,
+        # never a leaked FileExistsError.
         self.assertEqual(tigergraph.export(self.collection, self.path), 0)
         sentinel = self.path / "objects.csv"
         sentinel.write_bytes(b"leave alone")
-        with self.assertRaises(FileExistsError):
+        with self.assertRaisesRegex(ValueError, "expected a new bundle directory"):
             tigergraph.export(self.collection, self.path)
         self.assertEqual(sentinel.read_bytes(), b"leave alone")
+
+    def test_misshapen_bundle_path_fails_closed(self):
+        # Oracle (#23650): existing file, missing parent and
+        # file-as-parent raise ValueError, never OSError subclasses,
+        # and pre-existing content is untouched.
+        blocker = self.path.parent / "blocker"
+        blocker.write_bytes(b"leave alone")
+        for bad in (blocker, self.path.parent / "missing" / "bundle",
+                    blocker / "bundle"):
+            with self.subTest(path=bad), self.assertRaisesRegex(
+                    ValueError, "expected a new bundle directory"):
+                tigergraph.export(self.collection, bad)
+        self.assertEqual(blocker.read_bytes(), b"leave alone")
+        self.assertFalse(self.path.exists())
+

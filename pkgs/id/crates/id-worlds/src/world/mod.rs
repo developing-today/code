@@ -36,6 +36,7 @@ pub(crate) mod audit;
 mod clock;
 mod coordinator;
 mod core;
+mod fanout;
 mod handle;
 mod handoff_operations;
 pub mod hotness;
@@ -78,12 +79,14 @@ pub use admission_lease::{
 pub use audit::{GrantsState, WorldAuditLog, export_otlp_json, replay_grants};
 pub use clock::{Clock, ManualClock, SystemClock};
 pub use coordinator::{
-    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner, ExportReceipt,
-    HandoffCompletion, HandoffStage, ImportReceipt, ObserveOutcome, OwnerAssignment,
-    ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
+    ActiveHandoff, Coordinator, CoordinatorError, EntityInTransit, EntityOwner,
+    ExportDispatchPermit, ExportReceipt, HandoffCompletion, HandoffStage, ImportReceipt,
+    ObserveOutcome, OwnerAssignment, ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 pub(crate) use core::AdminHistoryByteLedger;
 pub use core::WorldCore;
+pub(crate) use fanout::LiveEvent;
+pub(crate) use handle::ProjectedLive;
 pub use handle::WorldHandle;
 pub use handoff_operations::{
     ClientRoute, HandoffOperations, HandoffOpsEntry, HandoffOpsSnapshot, OperationKind, OpsError,
@@ -311,6 +314,27 @@ pub struct WorldEvent {
     pub participant_id: u64,
     /// Event payload.
     pub kind: WorldEventKind,
+}
+
+/// Stable identity for one browser form submission, pinned to the form
+/// revision that supplied its answers. Replays of the same identity can
+/// return the host's recorded acknowledgement without delivering twice.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FormSubmissionAttempt {
+    pub id: String,
+    pub revision: u32,
+}
+
+impl FormSubmissionAttempt {
+    pub(crate) fn is_valid(&self) -> bool {
+        self.revision > 0
+            && !self.id.is_empty()
+            && self.id.len() <= 64
+            && self
+                .id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+    }
 }
 
 /// Outcome of submitting a deferred result to a pending form.
@@ -1491,7 +1515,7 @@ pub fn is_capability_denied(error: &anyhow::Error) -> bool {
 }
 
 /// A durable change delivered to replication subscribers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum ReplicationUpdate {
     /// One entry appended and fsynced after the subscriber's snapshot.
     Append {
@@ -1500,8 +1524,12 @@ pub enum ReplicationUpdate {
         /// Exact serialized JSONL entry bytes, including its newline.
         entry: Vec<u8>,
     },
-    /// The journal was compacted or its header version changed.
-    Reset(JournalSnapshot),
+    /// The journal was compacted or its header version changed. The image
+    /// travels as a deferred source (#24004): the actor captures only the
+    /// pinned source in its serial command path, and each subscriber
+    /// materializes the bytes from its own clone of the source, off the
+    /// actor, when it serves the reset.
+    Reset(JournalSnapshotSource),
     /// A reset became necessary but the journal image could not be captured.
     ResetFailed,
 }
@@ -2186,6 +2214,14 @@ pub(crate) struct AdminEventHistory {
 /// through the journal/admin path.
 #[must_use]
 pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<WorldEvent> {
+    projected_event(scopes, event).map(std::borrow::Cow::into_owned)
+}
+
+// Unchanged payloads can stay shared. A redaction gets its own storage.
+fn projected_event(
+    scopes: WorldScopes,
+    event: &WorldEvent,
+) -> Option<std::borrow::Cow<'_, WorldEvent>> {
     match &event.kind {
         WorldEventKind::Chat(_) if !scopes.reads_chat() => None,
         WorldEventKind::System { .. } => None,
@@ -2196,9 +2232,9 @@ pub fn project_event_for(scopes: WorldScopes, event: &WorldEvent) -> Option<Worl
             if let WorldEventKind::ProgramInstalled { seed, .. } = &mut shown.kind {
                 *seed = 0;
             }
-            Some(shown)
+            Some(std::borrow::Cow::Owned(shown))
         }
-        _ => Some(event.clone()),
+        _ => Some(std::borrow::Cow::Borrowed(event)),
     }
 }
 

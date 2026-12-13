@@ -161,7 +161,12 @@ function initial() {
     field("origin").value = query.get("origin") || "UTC";
     field("zones").value = "";
     $("cancel").hidden = false;
-    $("cancel").onclick = () => location.replace(location.pathname);
+    $("cancel").onclick = () => {
+      // Discard only the draft. Keep any explicitly selected destination.
+      const next = new URL(location.href);
+      for (const field of ["date", "expires_at", "recipient", "origin"]) next.searchParams.delete(field);
+      location.replace(next.href);
+    };
   }
   if (form.checkValidity()) plan();
   else throw new Error("Choose a valid meeting date.");

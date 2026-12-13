@@ -65,6 +65,7 @@ mod tests {
         inbound: mpsc::Receiver<Inbound>,
         outbound: mpsc::Sender<String>,
         authenticated_caller_account: Option<String>,
+        authenticated_caller_jurisdiction: Option<String>,
     }
 
     impl SessionIo for ChannelIo {
@@ -77,6 +78,10 @@ mod tests {
 
         fn authenticated_caller_account(&self) -> Option<&str> {
             self.authenticated_caller_account.as_deref()
+        }
+
+        fn authenticated_caller_jurisdiction(&self) -> Option<&str> {
+            self.authenticated_caller_jurisdiction.as_deref()
         }
     }
 
@@ -108,13 +113,22 @@ mod tests {
         }
 
         fn connect_hub(hub: WorldHub, config: SessionConfig) -> Self {
-            Self::connect_hub_with_account(hub, config, None)
+            Self::connect_hub_with_context(hub, config, None, None)
         }
 
         fn connect_hub_with_account(
             hub: WorldHub,
             config: SessionConfig,
             authenticated_caller_account: Option<String>,
+        ) -> Self {
+            Self::connect_hub_with_context(hub, config, authenticated_caller_account, None)
+        }
+
+        fn connect_hub_with_context(
+            hub: WorldHub,
+            config: SessionConfig,
+            authenticated_caller_account: Option<String>,
+            authenticated_caller_jurisdiction: Option<String>,
         ) -> Self {
             let (to_server, inbound) = mpsc::channel(16);
             let (outbound, from_server) = mpsc::channel(64);
@@ -123,6 +137,7 @@ mod tests {
                     inbound,
                     outbound,
                     authenticated_caller_account,
+                    authenticated_caller_jurisdiction,
                 };
                 run_session_with(&hub, &mut io, config).await;
             });
@@ -411,6 +426,7 @@ mod tests {
                             "form": {
                                 "version": 1,
                                 "form_id": "session-form",
+                                "revision": 4,
                                 "title": "Profile",
                                 "fields": [{"kind":"text","id":"name","label":"Name","required":true,"max_length":32}],
                                 "actions": [
@@ -451,6 +467,7 @@ mod tests {
                     "kind": "form",
                     "version": 1,
                     "form_id": "session-form",
+                    "revision": 4,
                     "presentation_token": token,
                     "title": "Profile",
                     "fields": [{"kind":"text","id":"name","label":"Name","required":true,"max_length":32}],
@@ -465,7 +482,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_joined_form_result_frame_uses_session_auth_and_reaches_program() {
+    async fn lost_form_result_ack_retry_returns_one_recorded_response() {
         let mut core = WorldCore::new("lobby", WorldLimits::default()).unwrap();
         core.ledger.set_granted(BTreeSet::from([
             "form.present".to_owned(),
@@ -518,14 +535,55 @@ mod tests {
             "type": "form_result",
             "form_id": "session-form",
             "presentation_token": presentation_token,
+            "attempt_id": "attempt-0001",
+            "revision": 4,
             "action": "submit",
             "values": {"name": "Ada"},
         }))
         .await;
-        let ack = next_reply(&mut peer).await;
-        assert_eq!(ack["type"], "form_result_status");
-        assert_eq!(ack["ok"], true);
+        // The shell transport receives this status but the presenter loses it
+        // before it can settle the local attempt.
+        let _lost_ack = next_reply(&mut peer).await;
+        assert_eq!(results.lock().unwrap().len(), 1);
+        assert_eq!(results.lock().unwrap()[0]["attempt_id"], "attempt-0001");
+        assert_eq!(results.lock().unwrap()[0]["revision"], 4);
         assert_eq!(results.lock().unwrap()[0]["values"]["name"], "Ada");
+
+        // Simulate a lost acknowledgement: the presenter reloads and sends
+        // exactly the persisted attempt again. The host returns success from
+        // its durable receipt without delivering another form.result event.
+        peer.say(serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "attempt-0001",
+            "revision": 4,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }))
+        .await;
+        let retry = next_reply(&mut peer).await;
+        assert_eq!(retry["type"], "form_result_status");
+        assert_eq!(retry["ok"], true);
+        assert_eq!(retry["attempt_id"], "attempt-0001");
+        assert_eq!(retry["revision"], 4);
+        assert_eq!(results.lock().unwrap().len(), 1);
+
+        peer.say(serde_json::json!({
+            "type": "form_result",
+            "form_id": "session-form",
+            "presentation_token": "00000000000000000000000000000000",
+            "attempt_id": "attempt-0001",
+            "revision": 5,
+            "action": "submit",
+            "values": {"name": "Ada"},
+        }))
+        .await;
+        let conflict = next_reply(&mut peer).await;
+        assert_eq!(conflict["type"], "form_result_status");
+        assert_eq!(conflict["ok"], false);
+        assert_eq!(conflict["reason"], "attempt_id_conflict");
+        assert_eq!(results.lock().unwrap().len(), 1);
         peer.close().await;
     }
 
@@ -2478,6 +2536,22 @@ mod tests {
 
     proptest! {
         #[test]
+        fn partition_admission_requires_an_exact_authenticated_jurisdiction(
+            partition in "[a-z]{1,12}",
+            caller in proptest::option::of("[a-z]{1,12}"),
+        ) {
+            let admitted = crate::world_hub::caller_partition_matches(
+                Some(&partition),
+                caller.as_deref(),
+            );
+            prop_assert_eq!(admitted, caller.as_deref() == Some(partition.as_str()));
+            prop_assert!(crate::world_hub::caller_partition_matches(
+                None,
+                caller.as_deref(),
+            ));
+        }
+
+        #[test]
         fn duplicate_json_keys_are_rejected_at_any_nesting_depth(
             key in "[a-zA-Z_][a-zA-Z0-9_]{0,15}",
             depth in 0usize..8,
@@ -3228,6 +3302,73 @@ mod tests {
             WorldHub::new(dyn_opener, Some("admin".to_owned()), "lobby", limits),
             opener,
         )
+    }
+
+    #[tokio::test]
+    async fn partitioned_session_refuses_missing_or_foreign_caller_jurisdiction_uniformly() {
+        use crate::world_hub::{OpenFuture, WorldOpener};
+
+        struct PartitionedOpener(Arc<crate::world_hub::testing::MemoryOpener>);
+
+        impl WorldOpener for PartitionedOpener {
+            fn open<'a>(&'a self, name: &'a str, create: bool) -> OpenFuture<'a> {
+                self.0.open(name, create)
+            }
+
+            fn exists(&self, name: &str) -> bool {
+                self.0.exists(name)
+            }
+
+            fn list(&self) -> Vec<String> {
+                self.0.list()
+            }
+
+            fn partition(&self) -> Option<&str> {
+                Some("us")
+            }
+
+            fn durable(&self) -> bool {
+                self.0.durable()
+            }
+        }
+
+        let opener = Arc::new(PartitionedOpener(
+            crate::world_hub::testing::MemoryOpener::new(false),
+        ));
+        let hub = WorldHub::new(
+            opener,
+            Some("admin".to_owned()),
+            "lobby",
+            crate::world_hub::HubLimits::default(),
+        );
+        assert_eq!(hub.partition(), Some("us"));
+
+        async fn first_error(hub: &WorldHub, jurisdiction: Option<&str>) -> String {
+            let mut peer = Peer::connect_hub_with_context(
+                hub.clone(),
+                SessionConfig::default(),
+                None,
+                jurisdiction.map(str::to_owned),
+            );
+            peer.say(serde_json::json!({
+                "type": "join",
+                "world": "not-present",
+                "capability": "invalid",
+            }))
+            .await;
+            let response = peer.next().await.unwrap();
+            peer.close().await;
+            response["message"].as_str().unwrap().to_owned()
+        }
+
+        let anonymous = first_error(&hub, None).await;
+        let foreign = first_error(&hub, Some("eu")).await;
+        let unknown_world = first_error(&hub, Some("us")).await;
+
+        assert_eq!(anonymous, "unknown world");
+        assert_eq!(foreign, unknown_world);
+        assert_eq!(foreign, "unknown world");
+        assert_eq!(hub.open_count(), 0);
     }
 
     /// Invite `name` into `world` (creating it) and return the capability.

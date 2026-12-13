@@ -109,7 +109,8 @@ deploy_inputs_hash() {
     if [ -f "$SOPS" ]; then sha256sum "$SOPS"; else echo "sops:absent"; fi
     # The unit file is a deployment input only on fallback hosts; on a
     # managed host Nix owns it and its changes arrive via activation.
-    if [ "$MANAGED_UNIT" -eq 1 ]; then echo "unit:nix-managed";
+    if [ "$MANAGED_UNIT" -eq 1 ]; then
+      echo "unit:nix-managed"
     elif [ -f "$UNIT_SRC" ]; then sha256sum "$UNIT_SRC"; else echo "unit:absent"; fi
     if [ -f "$SECRETS_ENV" ]; then sha256sum "$SECRETS_ENV"; else echo "secrets:absent"; fi
   } | sha256sum | cut -d' ' -f1

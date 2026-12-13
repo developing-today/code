@@ -4,11 +4,27 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [PostgreSQL RLS multi-tenant audit](20261213070222_audit_postgresql-rls-multi-tenant/README.md) — #24669 audit: 66 tables, FORCE on none, zero policies, service_role-only access; gaps #24834/#24835/#24838.
+- [Loomdeep · Bell Hollow](2026-12-13T01-05-00Z_design_loomdeep_bell_hollow/2026-12-13T01-05-00Z_design_loomdeep_bell_hollow.md) — town life, mining adventures and persistent progression.
+- [Loomdeep · Guilds and deep camps](2026-12-12T23-05-00Z_design_loomdeep_guilds/2026-12-12T23-05-00Z_design_loomdeep_guilds.md) — shared projects, signal beacons and companion progression.
+
+- [Loomdeep · Lantern Trail](2026-12-12T22-04-00Z_design_loomdeep_lantern_trail/2026-12-12T22-04-00Z_design_loomdeep_lantern_trail.md) — immediate play, repeatable expeditions and accessible colony management.
+
+- [Loomdeep Realms](2026-12-12T21-08-00Z_design_loomdeep_realms/2026-12-12T21-08-00Z_design_loomdeep_realms.md) — persistent multiplayer expeditions on a sparse map with independent player orders.
+
+- [Loomdeep](2026-12-12T19-54-05Z_design_loomdeep/2026-12-12T19-54-05Z_design_loomdeep.md) — programmable settlements, shared memory and deterministic play on three Roc hosts.
+
+- [World journal format and rollback compatibility (#23876)](2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility/2026-12-12T13-14-57Z_design_world_journal_rollback_compatibility.md) — refuse incompatible headers before entry decoding; rollback across a journal-version boundary requires preserving the journal and restoring a compatible binary or pre-upgrade backup; lane oc-code-06.
 - [Browser ticket-join preflight (#22017)](2026-12-12T07-07-14Z_design_browser_ticket_preflight/2026-12-12T07-07-14Z_design_browser_ticket_preflight.md) — distinguish native Iroh availability, browser transport gap and unmeasured comparative performance; first slice is a pure tested preflight model.
 - [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
 
 ## Recent implementation records
 
+- [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
+
+- [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.
+- [Graph-native namespace delegation leases (#21508)](2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease/2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease.md) — signed `id.ns.delegation/v1` record, caller-clock renewal and component-prefix authorization contract; consumer-chain admission remains separate; lane oc-code-07.
+- [ID graph namespace binding leases, first slice (#21508)](2026-12-12T07-44-49Z_feature_id_namespace_binding_lease/2026-12-12T07-44-49Z_feature_id_namespace_binding_lease.md) — initial scope and verification plan for signed `id.ns.binding/v1` records; resolver wiring and other namespace record kinds remain open; lane oc-code-07.
 - [Typed-ID equipment lending, first slice (#22588)](2026-12-12T02-24-11Z_feature_typed-id-lending-slice/2026-12-12T02-24-11Z_feature_typed-id-lending-slice.md) — shared synthetic lending core with typed checkout/return on web and terminal; restart, offline conflict and optional hardware criteria stay open.
 - [Local admission for federation-scoped provider declarations (#22114)](2026-12-11T17-17-23Z_design_id_federated_provider_admission/2026-12-11T17-17-23Z_design_id_federated_provider_admission.md) — each registry explicitly configures a federation intent and independently admits its declarations; key rotation remains a new identity; lane oc-code-04.
 - [Residency inventory declaration consistency (#22075)](2026-12-11T16-00-00Z_design_residency_inventory_consistency/2026-12-11T16-00-00Z_design_residency_inventory_consistency.md) — reject recorded-and-absent resource class conflicts before scoped admission; lane any-n.
@@ -680,3 +696,5 @@ finish network setup, flash routers(update firmware, install os (r7-router or op
 
 - [AUDIT-7 merged-PR audit — code slice 20 (PRs #4065–#4570)](20261212_merged-pr-audit_audit7-lane4-code-slice20-4065-4570/20261212_merged-pr-audit_audit7-lane4-code-slice20-4065-4570.md) — 250 PRs compared with source issues and complete discussion; 233 complete, 5 completed later, 4 partial with tracked follow-ups, and 8 with no source issue; full captures and per-PR labels are preserved in the supplements.
 - [AUDIT-7 merged-PR audit — code slice 36 (PRs #18662–#19042)](20261212_merged-pr-audit_audit7-lane4-code-slice36-18662-19042/20261212_merged-pr-audit_audit7-lane4-code-slice36-18662-19042.md) — all 250 frozen PR IDs audited; 99 complete, 75 completed later, 63 partial, 12 without source issues, and one gap filed. Tracker receipts, per-PR ledger, label readbacks, and full captures are preserved in the supplements.
+
+- [Audit — PostgreSQL LISTEN/NOTIFY consumers: session-mode pooling & queue-usage alerts (#24134)](2026-12-12T15-45-00Z_audit_postgres-listen-notify/2026-12-12T15-45-00Z_audit_postgres-listen-notify.md) — no PostgreSQL LISTEN/NOTIFY consumers exist in developing-today/code: no pooling exposure, catch-up scan, or queue-usage alert owed; standing guard recorded for the first future listener PR. Audit: lane 0922-X; landed: lane 1007-X.

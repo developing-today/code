@@ -1,0 +1,21 @@
+[app]
+id = "dockyard-dash"
+name = "Dockyard Dash"
+version = "0.1.0"
+description = "Race two tugs through a crowded harbor. Steer your boat, haul in the tow and finish with the barge."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/dockyard-dash"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/dockyard-dash-web.wasm"
+purity = "impure"
+permissions = ["time.tick"]

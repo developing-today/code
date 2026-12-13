@@ -49,26 +49,90 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ISSUE_FIELDS = ("number", "state", "title", "updated_at", "html_url")
+
+
+class StoreOnce(argparse.Action):
+    """Store one declared option value, rejecting repeated occurrences
+    (#23976). Plain argparse is last-won, so a duplicated flag in a
+    unit/wrapper silently redirects reads, writes, or the mirror
+    target; the drift-census scripts already reject repeats. Seen
+    dests are tracked on the namespace because several options carry
+    non-None defaults, so a value check cannot detect the first use.
+    Also usable for boolean flags with nargs=0/const=True."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, "_store_once_seen", None)
+        if seen is None:
+            seen = set()
+            namespace._store_once_seen = seen
+        if self.dest in seen:
+            parser.error(f"{option_string or self.dest} may be specified only once")
+        seen.add(self.dest)
+        # argparse passes [] (not const) to a custom nargs=0 action,
+        # unlike store_true; a boolean flag must store its const.
+        setattr(namespace, self.dest, self.const if self.nargs == 0 else values)
 
 
 class FetchError(Exception):
     """A repo's issue fetch failed; carries a human-readable reason."""
 
 
-def parse_inventory(text: str) -> list[str]:
-    """Return the repos whose effective watch is `issues`.
+_NOW_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
-    The inventory is a maintained artifact with a fixed shape (see
-    generate.py): a top-level `overrides:` mapping and a `repos:` list
-    of flat entries. Overrides win over the per-repo watch value, the
-    same rule the generator applies when it emits the artifact.
+
+def validate_now(now: str) -> str:
+    """Strict UTC ISO-8601 run timestamp, never in the future (#23925).
+
+    The timestamp becomes the report filename and the persisted
+    last_run, so garbage or a future date corrupts the dated-report
+    series. A small skew allowance covers clock disagreement.
+    """
+    if not _NOW_RE.match(now):
+        raise FetchError(f"--now is not a UTC ISO-8601 timestamp: {now!r:.80}")
+    try:
+        parsed = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+    except ValueError as exc:
+        raise FetchError(f"--now is not a valid timestamp: {now!r:.80}") from exc
+    if parsed > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise FetchError(f"--now is in the future: {now}")
+    return now
+
+
+CLASSES = ("owned", "fork", "upstream-dependency", "archive-nested")
+WATCHES = ("issues", "inventory-only")
+
+
+def _validated_class_watch(where: str, key: str, value: str) -> str:
+    allowed = CLASSES if key == "class" else WATCHES
+    if value not in allowed:
+        raise FetchError(
+            f"inventory {where} {key} is not one of {allowed}: {value!r:.80}"
+        )
+    return value
+
+
+def parse_inventory_sections(text: str) -> tuple[dict, list[dict]]:
+    """Parse the fixed-shape inventory into (overrides, repos).
+
+    Override and per-repo class/watch values are validated against
+    the generator's CLASSES/WATCHES and duplicate override headers
+    or duplicate class/watch keys are rejected (#24104), as are
+    duplicate repos: entries (#24140): consumers
+    previously copied values verbatim, so a bogus override watch
+    silently unwatched a repo, a bogus class became pull-in's
+    `universe/<bogus>` mirror label, and a duplicated hand edit was
+    silently last-won — generate.parse_overrides already rejects
+    the duplicates on the emission side (#23976).
     """
     overrides: dict[str, dict] = {}
     repos: list[dict] = []
+    seen_repos: set[str] = set()
     section = None
     current: dict | None = None
     override_name: str | None = None
@@ -83,24 +147,68 @@ def parse_inventory(text: str) -> list[str]:
             m = re.match(r"^  ([\w.-]+/[\w.-]+):\s*$", raw)
             if m:
                 override_name = m.group(1)
-                overrides.setdefault(override_name, {})
+                # Case-variant duplicates (#24174): A/B duplicates
+                # a/b, same as the repos: rule (#24140).
+                if override_name.lower() in {k.lower() for k in overrides}:
+                    raise FetchError(
+                        f"duplicate inventory overrides entry: {override_name!r:.80}"
+                    )
+                overrides[override_name] = {}
                 continue
             m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
             if m and override_name:
-                overrides[override_name][m.group(1)] = m.group(2)
+                key = m.group(1)
+                if key in overrides[override_name]:
+                    raise FetchError(
+                        f"duplicate inventory overrides {key} for {override_name!r:.80}"
+                    )
+                overrides[override_name][key] = _validated_class_watch(
+                    f"overrides entry for {override_name}", key, m.group(2)
+                )
             continue
         if section == "repos":
             m = re.match(r"^  - name:\s*(\S+)\s*$", raw)
             if m:
+                # A duplicated repos: entry was silently
+                # double-watched / double-mirrored (#24140); GitHub
+                # names are case-insensitive, so A/B duplicates a/b.
+                if m.group(1).lower() in seen_repos:
+                    raise FetchError(
+                        f"duplicate inventory repo entry: {m.group(1)!r:.80}"
+                    )
+                seen_repos.add(m.group(1).lower())
                 current = {"name": m.group(1)}
                 repos.append(current)
                 continue
             m = re.match(r"^    (class|watch):\s*(\S+)\s*$", raw)
             if m and current is not None:
-                current[m.group(1)] = m.group(2)
+                key = m.group(1)
+                if key in current:
+                    raise FetchError(
+                        f"duplicate inventory {key} for repo {current['name']!r:.80}"
+                    )
+                current[key] = _validated_class_watch(
+                    f"repo {current['name']}", key, m.group(2)
+                )
+    return overrides, repos
+
+
+def parse_inventory(text: str) -> list[str]:
+    """Return the repos whose effective watch is `issues`.
+
+    The inventory is a maintained artifact with a fixed shape (see
+    generate.py): a top-level `overrides:` mapping and a `repos:` list
+    of flat entries. Overrides win over the per-repo watch value, the
+    same rule the generator applies when it emits the artifact.
+    """
+    overrides, repos = parse_inventory_sections(text)
+    # Case-mismatched override still applies (#24174).
+    overrides_by_lower = {k.lower(): v for k, v in overrides.items()}
     watched = []
     for repo in repos:
-        watch = overrides.get(repo["name"], {}).get("watch", repo.get("watch"))
+        watch = overrides_by_lower.get(repo["name"].lower(), {}).get(
+            "watch", repo.get("watch")
+        )
         if watch == "issues":
             watched.append(repo["name"])
     return watched
@@ -156,8 +264,13 @@ def fetch_issues_gh(repo: str) -> list[dict]:
     """
     try:
         out = subprocess.run(
-            ["gh", "api", "--paginate", "--slurp",
-             f"repos/{repo}/issues?state=all&per_page=100"],
+            [
+                "gh",
+                "api",
+                "--paginate",
+                "--slurp",
+                f"repos/{repo}/issues?state=all&per_page=100",
+            ],
             capture_output=True,
             text=True,
             timeout=300,
@@ -200,7 +313,15 @@ def load_fixture(path: Path) -> dict:
 def fetch_issues_fixture(repo: str, fixture: dict) -> list[dict]:
     if not isinstance(fixture, dict):
         raise FetchError("fixture is not a JSON object mapping repos to issue lists")
-    entry = fixture.get(repo)
+    # GitHub names are case-insensitive (#24221): an inventory
+    # spelling whose case differs from the fixture key must still
+    # find its entry. Case-variant duplicate keys are ambiguous —
+    # fail closed rather than silently picking one, mirroring
+    # lookup_prior_entry for persisted state.
+    matches = [k for k in fixture if isinstance(k, str) and k.lower() == repo.lower()]
+    if len(matches) > 1:
+        raise FetchError(f"fixture holds case-variant duplicate entries for {repo}")
+    entry = fixture[matches[0]] if matches else None
     if entry is None:
         raise FetchError(f"repo {repo} absent from fixture")
     if isinstance(entry, dict) and "error" in entry:
@@ -221,7 +342,16 @@ def diff_repo(prior: dict | None, current: list[dict]) -> dict:
     `prior` is the persisted {number-as-str: issue} mapping, or None
     when the repo has never been baselined.
     """
-    current_by_number = {str(i["number"]): i for i in current}
+    current_by_number = {}
+    for i in current:
+        key = str(i["number"])
+        if key in current_by_number:
+            # Duplicate numbers in one fetch (#24224): silently
+            # last-winning made counts disagree with persisted
+            # state and could fabricate/drop a transition. Fail
+            # closed; callers report per-repo and keep prior state.
+            raise FetchError(f"duplicate issue number #{key} in fetch")
+        current_by_number[key] = i
     if prior is None:
         return {
             "baseline": True,
@@ -280,6 +410,24 @@ def _valid_prior_entry(entry) -> bool:
     )
 
 
+def lookup_prior_entry(prior_repos: dict, repo: str):
+    """(prior_key, entry, ambiguous) for `repo` in persisted state.
+
+    GitHub names are case-insensitive (#24195): an inventory spelling
+    whose case changed since the state was written must still find
+    its prior entry, or the repo silently re-baselines and the
+    intervening delta is dropped. `ambiguous` is True when state
+    holds two case-variant keys for the same repo — callers fail
+    closed rather than silently picking one.
+    """
+    matches = [k for k in prior_repos if k.lower() == repo.lower()]
+    if len(matches) > 1:
+        return None, None, True
+    if not matches:
+        return None, None, False
+    return matches[0], prior_repos[matches[0]], False
+
+
 def run_check(
     inventory_text: str, state: dict, fetch, now: str
 ) -> tuple[dict, list[str], bool]:
@@ -289,6 +437,10 @@ def run_check(
     injected `fetch` callable, so tests drive it with fixtures.
     """
     repos = parse_inventory(inventory_text)
+    if not repos:
+        # A truncated/wrong inventory must not masquerade as a
+        # healthy vacuous check (#23925).
+        raise FetchError("inventory watches zero repos; refusing vacuous check")
     if not isinstance(state, dict):
         raise FetchError("persisted state is not a JSON object")
     prior_repos = state.get("repos", {})
@@ -299,7 +451,16 @@ def run_check(
     had_error = False
     total_delta = 0
     for repo in repos:
-        prior_entry = prior_repos.get(repo)
+        prior_key, prior_entry, ambiguous = lookup_prior_entry(prior_repos, repo)
+        if ambiguous:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(
+                "- ERROR: persisted state holds case-variant duplicate "
+                "entries for this repo; repo skipped, state left untouched"
+            )
+            lines.append("")
+            continue
         if prior_entry is not None and not _valid_prior_entry(prior_entry):
             had_error = True
             lines.append(f"## {repo}")
@@ -317,13 +478,24 @@ def run_check(
             lines.append(f"- ERROR: fetch failed: {exc}")
             lines.append("")
             continue
-        result = diff_repo(prior_entry["issues"] if prior_entry else None, issues)
+        try:
+            result = diff_repo(prior_entry["issues"] if prior_entry else None, issues)
+        except FetchError as exc:
+            had_error = True
+            lines.append(f"## {repo}")
+            lines.append(f"- ERROR: {exc}; repo skipped, state left untouched")
+            lines.append("")
+            continue
         entry = {
             "watermark": max((i["updated_at"] or "" for i in issues), default=None),
             "issues": result["state"],
         }
         if prior_entry and prior_entry.get("issues") == result["state"]:
             entry["watermark"] = prior_entry.get("watermark")
+        # Migrate a case-changed spelling (#24195): drop the stale
+        # case-variant key so state holds exactly one entry per repo.
+        if prior_key is not None and prior_key != repo:
+            new_repos.pop(prior_key, None)
         new_repos[repo] = entry
         lines.append(f"## {repo}")
         if result["baseline"]:
@@ -365,28 +537,66 @@ def run_check(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--inventory", default="doc/fleet/repo-universe.yaml")
-    parser.add_argument(
-        "--state-dir", default="~/.local/state/repo-universe-issue-checker"
+    parser = argparse.ArgumentParser(
+        description=__doc__.splitlines()[0], allow_abbrev=False
     )
-    parser.add_argument("--fixture", help="JSON fixture replacing GitHub fetches")
-    parser.add_argument("--now", help="ISO-8601 run timestamp (default: now, UTC)")
+    parser.add_argument(
+        "--inventory", default="doc/fleet/repo-universe.yaml", action=StoreOnce
+    )
+    parser.add_argument(
+        "--state-dir",
+        default="~/.local/state/repo-universe-issue-checker",
+        action=StoreOnce,
+    )
+    parser.add_argument(
+        "--fixture", help="JSON fixture replacing GitHub fetches", action=StoreOnce
+    )
+    parser.add_argument(
+        "--now",
+        help="ISO-8601 run timestamp (default: now, UTC)",
+        action=StoreOnce,
+    )
     args = parser.parse_args(argv)
 
-    now = args.now or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    state_dir = Path(args.state_dir).expanduser()
-    state_dir.mkdir(parents=True, exist_ok=True)
-    state_path = state_dir / "state.json"
-    state = (
-        json.loads(state_path.read_text())
-        if state_path.exists()
-        else {"version": 1, "repos": {}}
-    )
-    inventory_text = Path(args.inventory).read_text()
+    # Validate and read every input before any write (#23925): a bad
+    # --now, unreadable inventory/fixture, or corrupt state is a named
+    # exit-2 error, never a traceback and never a partial run.
+    try:
+        now = validate_now(
+            args.now
+            if args.now is not None
+            else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        )
+        inventory_text = Path(args.inventory).read_text()
+        fixture = load_fixture(Path(args.fixture)) if args.fixture else None
+        state_dir = Path(args.state_dir).expanduser()
+        state_path = state_dir / "state.json"
+        state = (
+            json.loads(state_path.read_text())
+            if state_path.exists()
+            else {"version": 1, "repos": {}}
+        )
+    except FetchError as exc:
+        print(f"error: {exc}; no report or state written", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as exc:
+        print(
+            f"error: cannot load inputs: {exc}; no report or state written",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # State dir under a regular file / unwritable (#24105): named
+        # exit-2 error, never a traceback.
+        print(
+            f"error: cannot create state dir: {exc}; no report or state written",
+            file=sys.stderr,
+        )
+        return 2
 
     if args.fixture:
-        fixture = load_fixture(Path(args.fixture))
         fetch = lambda repo: fetch_issues_fixture(repo, fixture)  # noqa: E731
     else:
         fetch = fetch_issues_gh
@@ -405,8 +615,19 @@ def main(argv: list[str] | None = None) -> int:
     while report_path.exists():
         suffix += 1
         report_path = state_dir / f"report-{date}-{suffix}.md"
-    report_path.write_text("\n".join(lines) + "\n")
-    state_path.write_text(json.dumps(new_state, indent=1, sort_keys=True) + "\n")
+    try:
+        report_path.write_text("\n".join(lines) + "\n")
+        state_path.write_text(json.dumps(new_state, indent=1, sort_keys=True) + "\n")
+    except OSError as exc:
+        # Unwritable/full state dir (#24105): named error, not a
+        # traceback. The report may already be written when the
+        # state write fails, so say state may be stale.
+        print(
+            f"error: cannot write report/state: {exc}; "
+            "report may exist but state was not updated",
+            file=sys.stderr,
+        )
+        return 2
     print(f"report: {report_path}")
     print(f"state: {state_path}")
     return 1 if had_error else 0

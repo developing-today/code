@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -105,12 +105,24 @@ fn world_journal_reusing_operation_id_with_different_signer_refused() {
     );
     let admission = WorldJournalAdmission::durable(tmp.path(), gate, AllowReauth::new(1));
     let payload = serde_json::to_vec(&sample_entry(8)).unwrap();
-    let ea = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, payload.clone());
+    let ea = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        payload.clone(),
+    );
     let eb = carrier(WORLD_JOURNAL_DOMAIN, "bob", &key(22), TENANT_A, payload);
 
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-rs-1"), &ea, &ctx("alice", TENANT_A)).unwrap(),
+        admission
+            .admit_append(&mut journal, op("wj-rs-1"), &ea, &ctx("alice", TENANT_A))
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
-    assert!(admission.admit_append(&mut journal, op("wj-rs-1"), &eb, &ctx("bob", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-rs-1"), &eb, &ctx("bob", TENANT_A))
+            .is_err()
+    );
 }

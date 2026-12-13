@@ -98,6 +98,34 @@ pub fn generate_cap_req(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result
     Ok(source)
 }
 
+/// Generate a closed result alias for requests with proven scalar outputs.
+///
+/// The explicit refusal constructor is a typed composer seam, not a wire
+/// decoder or a grant. Providers without result metadata remain unsupported.
+pub fn generate_cap_result(doc: &CapRequirementsDoc, purity: PurityLevel) -> Result<String> {
+    // Use the same declaration, scope and purity admission as the request side.
+    generate_cap_req(doc, purity)?;
+    let mut names = BTreeSet::new();
+    collect_requests(&doc.required, &mut names)?;
+    for clause in &doc.optional {
+        collect_requests(&clause.expr, &mut names)?;
+    }
+    let mut source = String::from("# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n");
+    for name in names {
+        let field = PROVIDER_REGISTRY.entries().iter()
+            .find(|entry| entry.name == name)
+            .and_then(|entry| entry.roc_success_u64_field())
+            .ok_or_else(|| anyhow::anyhow!("no typed result schema: {name}"))?;
+        source.push_str("    Got");
+        for byte in name.bytes() {
+            write!(source, "{byte:02X}")?;
+        }
+        writeln!(source, "({{ {field} : U64 }}),")?;
+    }
+    source.push_str("    Refused({ code : Str }),\n].{}\n");
+    Ok(source)
+}
+
 fn collect_requests<'a>(expr: &'a CapExpr, names: &mut BTreeSet<&'a str>) -> Result<()> {
     match expr {
         CapExpr::Atom { cap, params } => {
@@ -151,6 +179,19 @@ mod tests {
             required: CapExpr::AllOf(caps.iter().map(|cap| CapExpr::atom(*cap)).collect()),
             optional: vec![],
         }
+    }
+
+    #[test]
+    fn test_scalar_result_golden_and_unknown_schema_refusal() {
+        let input = doc(&["time.now", "random.u64"]);
+        assert_eq!(
+            generate_cap_result(&input, PurityLevel::UnscopedImpure).unwrap(),
+            "# Typed result declaration; not a wire decoder or grant.\nCapResult := [\n    Got72616E646F6D2E753634({ value : U64 }),\n    Got74696D652E6E6F77({ now : U64 }),\n    Refused({ code : Str }),\n].{}\n"
+        );
+        let unsupported = generate_cap_result(&doc(&["http.fetch"]), PurityLevel::UnscopedImpure)
+            .unwrap_err();
+        assert!(unsupported.to_string().contains("no typed result schema: http.fetch"));
+        assert!(generate_cap_result(&input, PurityLevel::L1Pure).is_err());
     }
 
     #[test]

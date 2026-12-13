@@ -1,7 +1,7 @@
 {
   "contract": "id-shell",
   "version": 1,
-  "revision": 26,
+  "revision": 27,
   "description": "The client-server frame protocol every id shell (terminal, web, native) speaks to a world host. Version 1 is the protocol behind the /id-world/1 ALPN. A shell sends only frames and fields named here; it ignores server frame types and fields it does not know. Additive changes bump `revision`; removing or changing a frame or field needs version 2 and a new ALPN. Event-producing frames must name their stable world-event contract here.",
   "max_frame_bytes": 1048576,
   "routing_fields": ["world"],
@@ -398,6 +398,8 @@
         "presentation_token": { "type": "hex", "max_bytes": 32 },
         "action": { "type": "string", "max_bytes": 64 },
         "values": "object",
+        "attempt_id": { "type": "string", "max_bytes": 64, "optional": true },
+        "revision": "u32?",
         "screen_revision": "u64?"
       }
     },
@@ -513,6 +515,8 @@
       "fields": {
         "form_id": "string",
         "ok": "bool",
+        "attempt_id": "string?",
+        "revision": "u32?",
         "presentation_token": "string?",
         "error": "string?",
         "reason": "string?"

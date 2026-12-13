@@ -365,8 +365,8 @@ mod tests {
     /// keep the raw codec, and round-trip byte-for-byte in both forms.
     #[test]
     fn spec_example_raw_blob_cid_parses_and_roundtrips() {
-        let cid = Cid::parse("bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4")
-            .unwrap();
+        let cid =
+            Cid::parse("bafkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4").unwrap();
         assert_eq!(cid.codec(), RAW_CODEC);
         assert_eq!(
             cid.to_string(),

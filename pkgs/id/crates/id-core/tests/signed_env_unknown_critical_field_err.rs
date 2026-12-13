@@ -48,5 +48,16 @@ fn body_from_value_rejects_unknown_critical_field() {
             field: "unexpected_ext".to_owned(),
         })
     );
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, Envelope::decode, signature_preimage);
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        ProfileDispatch::default,
+        Envelope::decode,
+        signature_preimage,
+    );
 }

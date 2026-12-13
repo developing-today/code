@@ -1,58 +1,128 @@
 //! Transport-level send helpers shared by the world session driver.
 
 use super::*;
+use crate::world::{SendTicket, SessionQueueMetrics};
 
-pub(super) async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl Serialize) -> bool {
-    match serde_json::to_string(frame) {
-        Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => {
-            let bytes = encoded.len() as u64;
-            let session_queue = io.outbound_metrics();
-            let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
-            let world_queue = meter.outbound_metrics();
-            let world_ticket = world_queue.enqueue(bytes);
-            let sent = io.send(encoded).await;
-            if sent {
-                meter.add_frame_bytes(bytes);
-                world_queue.deliver(world_ticket);
-                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                    metrics.deliver(ticket);
-                }
-            } else {
-                world_queue.refuse(world_ticket);
-                if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-                    metrics.refuse(ticket);
-                }
-            }
-            sent
+/// A cancelled session can drop a pending write before the transport
+/// returns a status. Release its in-flight bytes on every exit path.
+struct PendingSend {
+    queue: std::sync::Arc<SessionQueueMetrics>,
+    ticket: Option<SendTicket>,
+}
+
+impl PendingSend {
+    fn enqueue(queue: std::sync::Arc<SessionQueueMetrics>, bytes: u64) -> Self {
+        let ticket = Some(queue.enqueue(bytes));
+        Self { queue, ticket }
+    }
+
+    fn delivered(mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            self.queue.deliver(ticket);
         }
-        _ => false,
+    }
+}
+
+impl Drop for PendingSend {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            self.queue.refuse(ticket);
+        }
+    }
+}
+
+/// A single accounting and deadline path for owned, borrowed and binary frames.
+pub(super) enum Outbound<'a> {
+    Text(String),
+    Shared(&'a str),
+    Binary(Vec<u8>),
+}
+
+impl Outbound<'_> {
+    pub(super) async fn write<I: SessionIo>(self, io: &mut I) -> bool {
+        match self {
+            Self::Text(frame) => io.send(frame).await,
+            Self::Shared(frame) => io.send_shared(frame).await,
+            Self::Binary(frame) => io.send_bytes(frame).await,
+        }
+    }
+
+    async fn metered<I: SessionIo>(self, meter: &WorldMetrics, io: &mut I) -> bool {
+        let len = match &self {
+            Self::Text(frame) => frame.len(),
+            Self::Shared(frame) => frame.len(),
+            Self::Binary(frame) => frame.len(),
+        };
+        if len > MAX_FRAME_BYTES {
+            return false;
+        }
+        let bytes = len as u64;
+        let session = io
+            .outbound_metrics()
+            .map(|queue| PendingSend::enqueue(queue, bytes));
+        let world = PendingSend::enqueue(meter.outbound_metrics(), bytes);
+        let sent = self.write(io).await;
+        if sent {
+            meter.add_frame_bytes(bytes);
+            world.delivered();
+            if let Some(session) = session {
+                session.delivered();
+            }
+        }
+        sent
+    }
+}
+
+pub(super) async fn send_json<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    frame: &impl Serialize,
+) -> bool {
+    match serde_json::to_string(frame) {
+        Ok(encoded) => Outbound::Text(encoded).metered(meter, io).await,
+        Err(_) => false,
     }
 }
 
 /// Send one already-encoded binary frame, metered like [`send_json`].
-pub(super) async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<u8>) -> bool {
-    if frame.len() > MAX_FRAME_BYTES {
-        return false;
-    }
-    let bytes = frame.len() as u64;
-    let session_queue = io.outbound_metrics();
-    let session_ticket = session_queue.as_ref().map(|metrics| metrics.enqueue(bytes));
-    let world_queue = meter.outbound_metrics();
-    let world_ticket = world_queue.enqueue(bytes);
-    let sent = io.send_bytes(frame).await;
-    if sent {
-        meter.add_frame_bytes(bytes);
-        world_queue.deliver(world_ticket);
-        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-            metrics.deliver(ticket);
+pub(super) async fn send_binary<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    frame: Vec<u8>,
+) -> bool {
+    Outbound::Binary(frame).metered(meter, io).await
+}
+
+/// One encoding per visible, unchanged committed event. Never retain a
+/// large wire image in the ring. Such frames still pass the wire limit
+/// and the same queue accounting as any other text frame.
+pub(super) async fn send_live<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    projected: &crate::world::ProjectedLive,
+) -> bool {
+    const CACHE_LIMIT: usize = 16 * 1024;
+    let shown = projected.live();
+    let frame = ServerFrame::Event {
+        event: &shown.event,
+    };
+    let mut oversized = None;
+    let cached = shown.encoded.get_or_init(|| {
+        let text = serde_json::to_string(&frame).ok()?;
+        if text.len() > CACHE_LIMIT {
+            oversized = Some(text);
+            None
+        } else {
+            Some(text.into_boxed_str())
         }
+    });
+    if let Some(text) = cached {
+        Outbound::Shared(text).metered(meter, io).await
+    } else if let Some(text) = oversized {
+        Outbound::Text(text).metered(meter, io).await
     } else {
-        world_queue.refuse(world_ticket);
-        if let (Some(metrics), Some(ticket)) = (session_queue, session_ticket) {
-            metrics.refuse(ticket);
-        }
+        send_json(meter, io, &frame).await
     }
-    sent
 }
 
 /// Answer a chat the participant's abuse bucket refused (#20616) with
@@ -79,7 +149,11 @@ pub(super) async fn send_chat_refusal<I: SessionIo>(
     .await
 }
 
-pub(super) async fn send_error<I: SessionIo>(meter: &WorldMetrics, io: &mut I, message: &str) -> bool {
+pub(super) async fn send_error<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    message: &str,
+) -> bool {
     send_error_with_code(meter, io, None, message).await
 }
 

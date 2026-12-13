@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from collection import Collection, cid, encode
 import signed_names
+import verify_signed_names
 
 
 ALICE, BOB = "a" * 64, "b" * 64
@@ -88,6 +89,41 @@ class SignedNames(unittest.TestCase):
                             ("4102444800", True)):
             with self.subTest(expiry=expiry, now=now), self.assertRaises(ValueError):
                 signed_names._expiry(expiry, now)
+
+    def test_non_path_signer_verifier_and_key_file_are_value_errors(self):
+        # Boundary oracle (#23443): executable/key paths fail closed as
+        # ValueError, never TypeError from Path() or cwd for "".
+        with patch("signed_names._run") as call:
+            for bad in (None, 123, b"sign", [], "", "  "):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    signed_names.sign(self.collection, self.policy, ALICE,
+                                      "4102444800", bad, "seed")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    signed_names.sign(self.collection, self.policy, ALICE,
+                                      "4102444800", "sign", bad)
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    signed_names.lookup(self.collection, ALICE, self.pin,
+                                        "chat", bad)
+            call.assert_not_called()
+
+    def test_malformed_collection_is_a_value_error(self):
+        # Oracle (BE757): sign/lookup refuse a malformed collection up
+        # front with ValueError, never AttributeError.
+        import time
+        expires = str(int(time.time()) + 600)
+        for bad in (None, object()):
+            with self.assertRaises(ValueError):
+                signed_names.sign(bad, cid(b"x"), ALICE, expires, "signer", "key")
+            with self.assertRaises(ValueError):
+                signed_names.lookup(bad, ALICE, cid(b"x"), "chat", "verifier")
+    def test_verify_signed_names_argument_shapes(self):
+        # Oracle (BE757): verify() validates root/signer/verifier up front
+        # with ValueError, never TypeError from path arithmetic/subprocess.
+        for args in ((123, "s", "v"), (None, "s", "v"), (b"/tmp", "s", "v"),
+                     ("/tmp", 123, "v"), ("/tmp", "s", None),
+                     ("/tmp", "", "v"), ("/tmp", "s", "")):
+            with self.assertRaises(ValueError):
+                verify_signed_names.verify(*args)
 
     def test_references_cannot_impersonate_an_owner(self):
         path = self.root / "refs"

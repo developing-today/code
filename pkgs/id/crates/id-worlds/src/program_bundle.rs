@@ -99,10 +99,18 @@ pub const PLAZA_ABI_VERSION: u32 = 1;
 /// #22064): Roc source compiled for the plaza platform.
 pub const PLAZA_COMPILER_DIALECT: &str = "roc-v1";
 
+/// Guest ABI value returned by `plaza_compiler_dialect_version` for
+/// [`PLAZA_COMPILER_DIALECT`].
+pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
+
 /// The state codec of the pinned guest/library profile (IDEA-0010,
 /// #22064): `plaza_snapshot` bytes are UTF-8 text, per
 /// `examples/roc-world/ABI.md`.
 pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
+
+/// Guest ABI value returned by `plaza_state_codec_version` for
+/// [`PLAZA_STATE_CODEC`].
+pub const PLAZA_STATE_CODEC_VERSION: u32 = 1;
 
 /// A program's portable identity (D1): author key, per-author name, the
 /// author's version claim, and the content hash that is the fact.
@@ -1759,7 +1767,10 @@ mod tests {
         assert_eq!(pinned.manifest().profile, Some(GuestProfile::plaza_v1()));
         let decoded = ProgramBundle::decode(&pinned.to_bytes()).unwrap();
         assert_eq!(decoded.manifest().profile, Some(GuestProfile::plaza_v1()));
-        assert_eq!(decoded.record().verify().unwrap().profile, Some(GuestProfile::plaza_v1()));
+        assert_eq!(
+            decoded.record().verify().unwrap().profile,
+            Some(GuestProfile::plaza_v1())
+        );
 
         for foreign in [
             GuestProfile {
@@ -1771,8 +1782,8 @@ mod tests {
                 state_codec: PLAZA_STATE_CODEC.to_owned(),
             },
         ] {
-            let error = export_with_profile(PAYLOAD.to_vec(), spec("chess", 3), foreign, &key)
-                .unwrap_err();
+            let error =
+                export_with_profile(PAYLOAD.to_vec(), spec("chess", 3), foreign, &key).unwrap_err();
             assert_eq!(error.check(), "profile", "{error}");
         }
 

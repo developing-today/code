@@ -7,7 +7,13 @@ use id_store::admission::{
     Annotation, FileOutboxJournal, HookId, OperationId, OutboxEvent, OutboxJournal, PendingDelivery,
 };
 
-fn sample_pending(event_id: &str, hook: &str, op: &str, attempts: u32, err: &str) -> PendingDelivery {
+fn sample_pending(
+    event_id: &str,
+    hook: &str,
+    op: &str,
+    attempts: u32,
+    err: &str,
+) -> PendingDelivery {
     let payload = b"outbox-payload".to_vec();
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload).unwrap();
     let envelope_id = EnvelopeId::from_content_id(
@@ -45,6 +51,9 @@ fn file_outbox_unknown_record_kind_surfaces_error() {
 
     let journal = FileOutboxJournal::new(&path);
     let err = journal.pending().unwrap_err();
-    assert!(err.contains("unknown outbox record kind"), "unexpected error: {err}");
+    assert!(
+        err.contains("unknown outbox record kind"),
+        "unexpected error: {err}"
+    );
     let _ = sample_pending("ev-x", "hook-x", "op-x", 1, "e");
 }

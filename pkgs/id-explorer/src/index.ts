@@ -1,3 +1,5 @@
+import { publicFeed } from "./feed-bridge.mjs";
+import { path as reachPath, routeReach } from "./reach.mjs";
 import { sweepPackages } from "./r2.mjs";
 import { storeActor, storeResponse } from "./store.mjs";
 import { starterResponse, linkStarter } from "./starter";
@@ -191,7 +193,10 @@ async function verifyAccessJwt(token: string, teamDomain: string, aud: string): 
 // A single consistent catalog. Only this Worker can address the binding.
 // Construct a new request so the catalog never sees cookies or assertions.
 export class Launchpad {
-  constructor(private state: DurableObjectState, private env: Env) {}
+  constructor(
+    private state: DurableObjectState,
+    private env: Env,
+  ) {}
   async alarm() {
     await sweepPackages(this.state.storage, this.env.PACKAGES);
   }
@@ -244,31 +249,56 @@ export default {
     if (!identity) {
       return json({ error: "invalid cloudflare access identity" }, 403);
     }
+    if (pathname === "/try/graph/api") {
+      if (
+        identity.email !== undefined &&
+        identity.email.toLowerCase() !== ALLOWED_EMAIL &&
+        !(await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS))
+      )
+        return json({ error: "store membership required" }, 403);
+      return publicFeed(request, env.COMMUNITY);
+    }
+    // The same origin and membership checks apply to private Explorer.
+    // Only the public sector number is forwarded to the Launchpad binding.
+    if (pathname === reachPath) {
+      if (
+        identity.email !== undefined &&
+        identity.email.toLowerCase() !== ALLOWED_EMAIL &&
+        !(await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS))
+      )
+        return json({ error: "store membership required" }, 403);
+      if (!env.COMMUNITY) return json({ error: "public ocean unavailable" }, 503);
+      return routeReach(request, env.COMMUNITY);
+    }
     if (pathname === "/try/store" || pathname.startsWith("/try/store/")) {
       const actor = await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS);
       if (!actor) return json({ error: "store membership required" }, 403);
       if (pathname !== "/try/store/api") return starterResponse(request, env.STARTER);
       const headers = new Headers({
-        "x-publisher": actor.id, "x-curator": actor.admin ? "1" : "0",
+        "x-publisher": actor.id,
+        "x-curator": actor.admin ? "1" : "0",
         "content-type": request.headers.get("content-type") || "",
         origin: request.headers.get("origin") || "",
       });
       const length = request.headers.get("content-length");
-      if (length) headers.set("content-length",length);
+      if (length) headers.set("content-length", length);
       const community = new URL(request.url).searchParams.get("community") === "1";
-      if (community && (!actor.admin || !env.COMMUNITY)) return json({error:"Public catalog administration unavailable"},403);
-      if (community) headers.set("x-explorer-curator",actor.id);
+      if (community && (!actor.admin || !env.COMMUNITY))
+        return json({ error: "Public catalog administration unavailable" }, 403);
+      if (community) headers.set("x-explorer-curator", actor.id);
       const binding = community ? env.COMMUNITY! : env.STORE;
-      const response = await binding.get(binding.idFromName("catalog")).fetch(new Request(request,{headers}));
+      const response = await binding.get(binding.idFromName("catalog")).fetch(new Request(request, { headers }));
       if (!actor.admin || !env.COMMUNITY || request.method !== "GET") return response;
-      const result = new Response(response.body,response);
-      result.headers.set("X-Launchpad-Curation","enabled");
+      const result = new Response(response.body, response);
+      result.headers.set("X-Launchpad-Curation", "enabled");
       return result;
     }
     if (identity.email !== undefined && identity.email.toLowerCase() !== ALLOWED_EMAIL) {
       // Store members can open bundled apps, never the private container.
-      if ((pathname === "/try" || pathname.startsWith("/try/")) &&
-          await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS)) {
+      if (
+        (pathname === "/try" || pathname.startsWith("/try/")) &&
+        (await storeActor(identity.subject, identity.email, ALLOWED_EMAIL, env.STORE_MEMBERS))
+      ) {
         return starterResponse(request, env.STARTER);
       }
       return json({ error: "access identity is not authorized for this app" }, 403);

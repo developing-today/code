@@ -320,7 +320,11 @@ mod tests {
             Value::Text("no blobs".to_string()),
         )]));
         store.put_record("did:plc:subject", &plain).unwrap();
-        let mut with_blob = record(blob(Cid::for_blob_bytes(b"avatar"), Some("image/png"), None));
+        let mut with_blob = record(blob(
+            Cid::for_blob_bytes(b"avatar"),
+            Some("image/png"),
+            None,
+        ));
         with_blob.collection = "app.bsky.actor.profile".to_string();
         with_blob.rkey = "self".to_string();
         store.put_record("did:plc:subject", &with_blob).unwrap();

@@ -1,0 +1,21 @@
+[app]
+id = "pairs-parlor"
+name = "Pairs Parlor"
+version = "0.1.0"
+description = "Two players turn over matching calling cards in a velvet salon."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/pairs-parlor"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
+default_surface = "text"
+line_mode = true
+wasm_bundle = "web/pairs-parlor-web.wasm"
+purity = "pure"
+permissions = []

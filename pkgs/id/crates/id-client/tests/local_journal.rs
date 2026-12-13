@@ -322,9 +322,12 @@ async fn test_concurrent_saves_cannot_pass_the_same_stale_budget_measurement() {
     let budget = probe_used[2] + 1;
 
     let seq_dir = tempfile::tempdir().unwrap();
-    let sequential =
-        ClientJournal::open_with_storage_budget(seq_dir.path(), SigningKey::from_bytes(&key), budget)
-            .unwrap();
+    let sequential = ClientJournal::open_with_storage_budget(
+        seq_dir.path(),
+        SigningKey::from_bytes(&key),
+        budget,
+    )
+    .unwrap();
     let mut sequential_accepted = 0usize;
     let mut sequential_refused = 0usize;
     for _ in 0..barrier_saves + 8 {
@@ -347,8 +350,12 @@ async fn test_concurrent_saves_cannot_pass_the_same_stale_budget_measurement() {
     // released at once from a barrier.
     let race_dir = tempfile::tempdir().unwrap();
     let raced = Arc::new(
-        ClientJournal::open_with_storage_budget(race_dir.path(), SigningKey::from_bytes(&key), budget)
-            .unwrap(),
+        ClientJournal::open_with_storage_budget(
+            race_dir.path(),
+            SigningKey::from_bytes(&key),
+            budget,
+        )
+        .unwrap(),
     );
     let barrier = Arc::new(tokio::sync::Barrier::new(barrier_saves + 8));
     let mut handles = Vec::new();
@@ -660,6 +667,99 @@ async fn interrupted_remote_commit_keeps_destination_pending() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn interrupted_page_commit_keeps_destination_pending() {
+    // Match the event-count batch bound, then include one event from the next page.
+    const RANGE_BATCH_EVENTS: usize = 256;
+
+    let client_dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let journal =
+        ClientJournal::open(client_dir.path(), SigningKey::from_bytes(&[12; 32])).unwrap();
+    let remote_store = world(remote_dir.path());
+    // A remote event gives the acceptor an outgoing record at which to cut,
+    // after its first committed batch.
+    let remote_event = remote_store
+        .lock()
+        .await
+        .publish("text/plain", b"already on destination", &[])
+        .unwrap()
+        .id;
+    let mut mine = Vec::with_capacity(RANGE_BATCH_EVENTS + 1);
+    for index in 0..=RANGE_BATCH_EVENTS {
+        mine.push(
+            journal
+                .save("text/plain", format!("page event {index}").as_bytes())
+                .await
+                .unwrap(),
+        );
+    }
+
+    let server = endpoint().await;
+    let router = Router::builder(server.clone())
+        .accept(
+            ALPN,
+            EventSyncProtocol::new(remote_store.clone()).with_test_cut_after_commit(),
+        )
+        .spawn();
+    let client = endpoint().await;
+    let peer = endpoint().await;
+    let route = JournalRoute::Primary(loopback(&server));
+
+    let interrupted = journal
+        .reconnect_via(&client, route.clone(), &open_gate(), 20)
+        .await;
+    assert!(
+        interrupted.is_err(),
+        "the range cut returned a clean session"
+    );
+    let committed = {
+        let remote_store = remote_store.lock().await;
+        mine.iter()
+            .copied()
+            .filter(|id| remote_store.history(*id).is_ok())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        committed.len(),
+        RANGE_BATCH_EVENTS,
+        "the cut should preserve one full committed page and interrupt before the next"
+    );
+    let committed_id = committed[0];
+    assert!(remote_store.lock().await.history(committed_id).is_ok());
+    let server_pending = journal.unsynchronized_for(server.id()).await.unwrap();
+    assert_eq!(server_pending.len(), mine.len());
+    assert!(
+        committed.iter().all(|id| server_pending.contains(id)),
+        "every committed page event is still pending destination acknowledgement"
+    );
+    assert!(server_pending.contains(&committed_id));
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), mine);
+
+    let reconciled = journal
+        .reconnect_via(&client, route, &open_gate(), 20)
+        .await
+        .unwrap();
+    assert!(
+        reconciled.sync.clean,
+        "no clean reconciliation: {reconciled:?}"
+    );
+    assert!(journal.holds(remote_event).await);
+    assert!(
+        journal
+            .unsynchronized_for(server.id())
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(journal.unsynchronized_for(peer.id()).await.unwrap(), mine);
+
+    router.shutdown().await.unwrap();
+    client.close().await;
+    peer.close().await;
+    server.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn test_route_never_retries_a_policy_refusal_on_another_replica() {
     use id_events::event_sync::gate;
     use id_events::pull_policy::PullPolicy;
@@ -814,4 +914,59 @@ async fn test_no_designated_peer_keeps_offline_edits_local_across_restart() {
     assert!(reopened.holds(id).await);
     client.close().await;
     primary.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn test_a_save_that_would_cross_the_budget_is_refused_before_mutation() {
+    // Regression for #23571: the budget check used to look only at the
+    // bytes already held, so one save whose own event carried the
+    // journal across the budget was accepted; only a later save was
+    // refused. The budget now binds the projected post-save size.
+    let dir = tempfile::tempdir().unwrap();
+    let key = [13; 32];
+    let first = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        journal.save("text/plain", b"kept one").await.unwrap()
+    };
+    let content = b"one more event that must not fit";
+    // Project the second save from the store itself, then reopen with
+    // a budget one byte short of the projected post-save size: the
+    // bytes already held fit the budget, the save itself does not.
+    let projected = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        let events = journal.events();
+        let events = events.lock().await;
+        events
+            .publish_projected_bytes("text/plain", content, &[])
+            .unwrap()
+    };
+    assert!(
+        projected > content.len() as u64,
+        "the projection counts no event overhead: {projected}"
+    );
+    let used = test_dir_bytes(dir.path());
+    let budgeted = ClientJournal::open_with_storage_budget(
+        dir.path(),
+        SigningKey::from_bytes(&key),
+        used + projected - 1,
+    )
+    .unwrap();
+    let before = test_dir_bytes(dir.path());
+    let refused = budgeted.save("text/plain", content).await;
+    let error = refused.expect_err("a save that would cross the budget was accepted");
+    assert!(
+        error.to_string().contains("storage is full"),
+        "the refusal does not name storage exhaustion: {error}"
+    );
+    // The refusal happened before mutation: the directory is byte-for-
+    // byte what it was, and the earlier event is still the whole report.
+    assert_eq!(test_dir_bytes(dir.path()), before);
+    assert!(budgeted.holds(first).await);
+    assert_eq!(budgeted.unsynchronized().await.unwrap(), vec![first]);
+    drop(budgeted);
+
+    // A reopen sees the same journal: the kept event, nothing else.
+    let reopened = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+    assert!(reopened.holds(first).await);
+    assert_eq!(reopened.unsynchronized().await.unwrap(), vec![first]);
 }

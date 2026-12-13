@@ -592,7 +592,11 @@ pub(super) fn bench_blob_gc_partition(quick: bool) -> Result<()> {
         _ => anyhow::bail!("ID_BENCH_GC_REQUIRE_ALL must be 0 or 1"),
     };
     let (blobs, partition_ticks, gc_every, graces, link_mib) = if quick {
-        let graces = if require_all { vec![100] } else { vec![50, 100] };
+        let graces = if require_all {
+            vec![100]
+        } else {
+            vec![50, 100]
+        };
         (512, 200, 20, graces, 64)
     } else {
         (

@@ -45,5 +45,15 @@ fn signed_envelope_canonical_roundtrip_verifies_and_preserves_id() {
     let id1 = env.id(HashProfile::RawBlake3_256).unwrap();
     let id2 = decoded.id(HashProfile::RawBlake3_256).unwrap();
     assert_eq!(id1, id2);
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, Value::Null, EnvelopeError::BadKey, IdShapeError::DigestMismatch, EnvelopeId::from_content_id(*id1.content_id()), LogicalGraphId::new([0; 32]), ContentId::of_bytes(HashProfile::RawBlake3_256, b"x").unwrap());
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        EnvelopeError::BadKey,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id(*id1.content_id()),
+        LogicalGraphId::new([0; 32]),
+        ContentId::of_bytes(HashProfile::RawBlake3_256, b"x").unwrap(),
+    );
 }

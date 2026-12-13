@@ -1,0 +1,232 @@
+import scene.Viewport
+import scene.Camera
+import scene.Grid
+import scene.StepClock
+import scene.Animation
+
+Consumer := {}.{}
+
+# Oracle: integer fit, half-open margins and inverse projection on an odd surface.
+expect match Viewport.fit({ width: 4, height: 3 }, { width: 19, height: 13 }) {
+    Err(_) => Bool.False
+    Ok(view) => {
+        outside = match Viewport.pick(view, { x: 17, y: 0 }) {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+        inverse = match Viewport.project(view, { x: 3, y: 2 }) {
+            Err(_) => Bool.False
+            Ok(pixel) => match Viewport.pick(view, pixel) {
+                Err(_) => Bool.False
+                Ok(cell) => pixel.x == 13 and pixel.y == 8 and cell.x == 3 and cell.y == 2
+            }
+        }
+        view.scale == 4 and outside and inverse
+    }
+}
+
+expect match Viewport.fit({ width: 4, height: 3 }, { width: 3, height: 8 }) {
+    Err(TooSmall) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle: [71, 101) hits tiles 4..6. Clipping an adjacent object yields nothing.
+expect match Camera.tiles(Camera.follow(101, 30, 99), 16) {
+    Ok(span) => span.start == 4 and span.end == 7
+    _ => Bool.False
+}
+
+expect match Camera.clip(Camera.follow(12, 25, 3), { start: 12, end: 14 }) {
+    Err(Invisible) => Bool.True
+    _ => Bool.False
+}
+
+expect match Camera.tiles({ start: 3, end: 3 }, 16) {
+    Ok(span) => span.start == span.end
+    _ => Bool.False
+}
+
+board : Grid.Board
+board = { columns: 17, rows: 9 }
+
+# Oracle: exhaustive round trip for all dense indices on a rectangular board.
+round_trip : U64 -> Bool
+round_trip = |offset| {
+    if offset == 153 {
+        match Grid.at(board, offset) {
+            Err(Outside) => Bool.True
+            _ => Bool.False
+        }
+    } else {
+        match Grid.at(board, offset) {
+            Err(_) => Bool.False
+            Ok(cell) => match Grid.index(board, cell) {
+                Err(_) => Bool.False
+                Ok(value) => value == offset and round_trip(offset + 1)
+            }
+        }
+    }
+}
+
+expect Grid.cell_count({ columns: 7, rows: 5 }, 35) == Ok(35) and
+    Grid.cell_count({ columns: 7, rows: 5 }, 34) == Err(OverCellBudget) and
+    Grid.cell_count({ columns: 7, rows: 5 }, 0) == Err(OverCellBudget)
+
+expect Grid.cell_count({ columns: 0, rows: 5 }, 35) == Err(Empty) and
+    Grid.cell_count({ columns: 7, rows: 0 }, 35) == Err(Empty)
+
+expect Grid.cell_count({ columns: 18446744073709551615, rows: 1 }, 18446744073709551615) ==
+    Ok(18446744073709551615) and
+    Grid.cell_count({ columns: 18446744073709551615, rows: 2 }, 18446744073709551615) ==
+    Err(OverCellBudget)
+
+expect round_trip(0)
+
+expect match Grid.step(board, { x: 0, y: 7 }, Grid.Direction.West, Grid.Edges.Wrap) {
+    Ok(cell) => cell.x == 16 and cell.y == 7
+    _ => Bool.False
+}
+
+expect match Grid.step(board, { x: 0, y: 7 }, Grid.Direction.West, Grid.Edges.Stop) {
+    Err(Boundary) => Bool.True
+    _ => Bool.False
+}
+
+expect match Grid.index({ columns: 18446744073709551615, rows: 2 }, { x: 1, y: 1 }) {
+    Err(Overflow) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle: every elapsed unit is either simulated, explicitly dropped, or carried.
+conserved : U64 -> Bool
+conserved = |elapsed| match StepClock.advance(16, 3, 7, elapsed) {
+    Err(_) => Bool.False
+    Ok(batch) => {
+        total = (batch.steps + batch.dropped) * 16 + batch.carry
+        valid = total == elapsed + 7 and batch.steps <= 3 and batch.carry < 16
+        if elapsed == 0 { valid } else { valid and conserved(elapsed - 1) }
+    }
+}
+
+expect conserved(128)
+
+expect match StepClock.advance(16, 3, 7, 101) {
+    Ok(batch) => batch.steps == 3 and batch.dropped == 3 and batch.carry == 12
+    _ => Bool.False
+}
+
+expect match StepClock.advance(16, 3, 16, 1) {
+    Err(InvalidCarry) => Bool.True
+    _ => Bool.False
+}
+
+# Oracle: endpoints occur once per reversal, and a one-shot ends at duration * count.
+ping : U64, U64 -> Bool
+ping = |time, wanted| match Animation.sample(3, 10, Animation.Mode.PingPong, time) {
+    Ok(sample) => sample.frame == wanted and !sample.finished
+    _ => Bool.False
+}
+
+expect ping(0, 0) and ping(10, 1) and ping(20, 2) and ping(30, 1) and ping(40, 0)
+
+expect match Animation.sample(3, 10, Animation.Mode.Once, 30) {
+    Ok(sample) => sample.frame == 2 and sample.finished
+    _ => Bool.False
+}
+
+expect match Animation.sample(3, 10, Animation.Mode.Loop, 31) {
+    Ok(sample) => sample.frame == 0 and !sample.finished
+    _ => Bool.False
+}
+
+grid_offsets : Grid.Board, List(Grid.Cell) -> List(U64)
+grid_offsets = |grid_shape_for_offsets, cells| List.map(cells, |cell| cell.y * grid_shape_for_offsets.columns + cell.x)
+
+expect {
+    corner = { x: 0, y: 0 }
+    rectangle = { columns: 3, rows: 2 }
+    match (
+        Grid.neighbors(rectangle, corner, Grid.Edges.Stop),
+        Grid.neighbors(rectangle, corner, Grid.Edges.Wrap),
+    ) {
+        (Ok(bounded), Ok(wrapped)) =>
+            grid_offsets(rectangle, bounded) == [1, 3] and grid_offsets(rectangle, wrapped) == [3, 1, 2]
+        _ => Bool.False
+    }
+}
+
+expect {
+    corner = { x: 0, y: 0 }
+    narrow = { columns: 1, rows: 2 }
+    match (
+        Grid.neighbors(narrow, corner, Grid.Edges.Wrap),
+        Grid.neighbors({ columns: 1, rows: 1 }, corner, Grid.Edges.Wrap),
+    ) {
+        (Ok(cells), Ok(alone)) => grid_offsets(narrow, cells) == [1] and List.is_empty(alone)
+        _ => Bool.False
+    }
+}
+
+expect match Grid.neighbors({ columns: 0, rows: 3 }, { x: 0, y: 0 }, Grid.Edges.Wrap) {
+    Err(Outside) => Bool.True
+    Ok(_) => Bool.False
+}
+
+expect {
+    edge_fit = { canvas: { width: 2, height: 2 }, scale: 1, left: 18446744073709551614, top: 18446744073709551614 }
+    match Viewport.project(edge_fit, { x: 1, y: 1 }) {
+        Err(_) => Bool.False
+        Ok(pixel) => {
+            exact = pixel.x == 18446744073709551615 and pixel.y == 18446744073709551615
+            exact and match Viewport.pick(edge_fit, pixel) {
+                Ok(cell) => cell.x == 1 and cell.y == 1
+                Err(_) => Bool.False
+            }
+        }
+    }
+}
+
+expect {
+    large_scale = { canvas: { width: 3, height: 3 }, scale: 18446744073709551615, left: 0, top: 0 }
+    large_offset = { canvas: { width: 2, height: 2 }, scale: 2, left: 18446744073709551614, top: 18446744073709551614 }
+    match (
+        Viewport.project(large_scale, { x: 2, y: 0 }),
+        Viewport.project(large_offset, { x: 1, y: 0 }),
+        Viewport.project(large_offset, { x: 0, y: 1 }),
+    ) {
+        (Err(Outside), Err(Outside), Err(Outside)) => Bool.True
+        _ => Bool.False
+    }
+}
+
+timed_matches = |durations, mode, elapsed, frame, finished| match Animation.sample_timed(durations, mode, elapsed) {
+    Ok(sample) => sample.frame == frame and sample.finished == finished
+    Err(_) => Bool.False
+}
+
+expect timed_matches([3, 5, 2], Animation.TimedMode.Once, 2, 0, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 3, 1, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 8, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Once, 10, 2, Bool.True)
+
+expect timed_matches([3, 5, 2], Animation.TimedMode.Loop, 18, 2, Bool.False) and
+    timed_matches([3, 5, 2], Animation.TimedMode.Loop, 20, 0, Bool.False)
+
+expect {
+    empty = match Animation.sample_timed([], Animation.TimedMode.Once, 0) {
+        Err(EmptyClip) => Bool.True
+        _ => Bool.False
+    }
+    zero = match Animation.sample_timed([3, 0], Animation.TimedMode.Loop, 0) {
+        Err(ZeroDuration) => Bool.True
+        _ => Bool.False
+    }
+    overflow = match Animation.sample_timed([18446744073709551615, 1], Animation.TimedMode.Loop, 0) {
+        Err(DurationOverflow) => Bool.True
+        _ => Bool.False
+    }
+    empty and zero and overflow
+}
+
+expect timed_matches([18446744073709551615], Animation.TimedMode.Once, 18446744073709551615, 0, Bool.True) and
+    timed_matches([18446744073709551615], Animation.TimedMode.Loop, 18446744073709551615, 0, Bool.False)

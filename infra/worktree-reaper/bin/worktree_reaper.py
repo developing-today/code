@@ -371,7 +371,35 @@ def is_ancestor(primary, anc, desc_ref):
     return rc == 0
 
 
+def has_unproven_merge(primary, tip):
+    """Return whether tip contains a merge commit absent from every origin ref.
+
+    ``git cherry`` ignores merge commits, including conflict-resolution
+    content. Patch equivalence is therefore not a proof for a tip carrying
+    a merge result that has never reached origin.
+    """
+    rc, refs_out, _ = run_git(
+        primary,
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/remotes/origin",
+    )
+    if rc != 0:
+        return True
+    origin_refs = refs_out.decode("utf-8", "replace").splitlines()
+    if not origin_refs:
+        return True
+    # Exclude commits reachable from any origin ref in one rev-list walk;
+    # per-merge ancestry subprocesses would be expensive for long histories.
+    rc, out, _ = run_git(primary, "rev-list", "--merges", tip, "--not", *origin_refs)
+    if rc != 0:
+        return True
+    return bool(out.strip())
+
+
 def cherry_equivalent(primary, upstream_ref, tip):
+    if has_unproven_merge(primary, tip):
+        return False
     rc, out, _ = run_git(primary, "cherry", upstream_ref, tip)
     if rc != 0:
         return False

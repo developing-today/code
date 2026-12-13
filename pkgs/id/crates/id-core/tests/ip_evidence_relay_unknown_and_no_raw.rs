@@ -27,7 +27,10 @@ fn relay_observation_is_structurally_unknown_and_never_retains_raw_ip() {
     assert!(signals_for(&obs, &ForwardTrust::default(), &lookup).is_empty());
 
     let evidence = resolve_evidence(Some(&obs), &ForwardTrust::default(), &lookup);
-    assert_eq!(evidence, IpEvidence::Unknown(IpUnknownReason::RelayUnavailable));
+    assert_eq!(
+        evidence,
+        IpEvidence::Unknown(IpUnknownReason::RelayUnavailable)
+    );
 
     let retained = retain(
         evidence,

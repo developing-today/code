@@ -7,7 +7,13 @@ use id_store::admission::{
     Annotation, FileOutboxJournal, HookId, OperationId, OutboxEvent, OutboxJournal, PendingDelivery,
 };
 
-fn sample_pending(event_id: &str, hook: &str, op: &str, attempts: u32, err: &str) -> PendingDelivery {
+fn sample_pending(
+    event_id: &str,
+    hook: &str,
+    op: &str,
+    attempts: u32,
+    err: &str,
+) -> PendingDelivery {
     let payload = b"outbox-payload".to_vec();
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload).unwrap();
     let envelope_id = EnvelopeId::from_content_id(
@@ -41,10 +47,17 @@ fn sample_pending(event_id: &str, hook: &str, op: &str, attempts: u32, err: &str
 fn file_outbox_cleared_record_with_trailing_tokens_returns_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("trailing.outbox");
-    std::fs::write(&path, "adm-outbox-v1 kind=cleared evid=61 hook=62 extra=99\n").unwrap();
+    std::fs::write(
+        &path,
+        "adm-outbox-v1 kind=cleared evid=61 hook=62 extra=99\n",
+    )
+    .unwrap();
 
     let journal = FileOutboxJournal::new(&path);
     let err = journal.pending().unwrap_err();
-    assert!(err.contains("unexpected trailing tokens"), "unexpected error: {err}");
+    assert!(
+        err.contains("unexpected trailing tokens"),
+        "unexpected error: {err}"
+    );
     let _ = sample_pending("ev-x", "hook-x", "op-x", 1, "e");
 }

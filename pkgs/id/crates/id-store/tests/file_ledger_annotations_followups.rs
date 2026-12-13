@@ -38,12 +38,12 @@ fn file_ledger_preserves_annotations_and_prepare_cursor_across_reopen() {
 
     let mut entry = sample_entry(6, OpState::Admitted);
     entry.prepare_cursor = 2;
-    entry.annotations.push(
-        Annotation::new("hook.audit", "digest", vec![0x00, 0x0a, 0xff, 0x42]).unwrap(),
-    );
-    entry.annotations.push(
-        Annotation::new("hook.audit", "note", b"checked".to_vec()).unwrap(),
-    );
+    entry
+        .annotations
+        .push(Annotation::new("hook.audit", "digest", vec![0x00, 0x0a, 0xff, 0x42]).unwrap());
+    entry
+        .annotations
+        .push(Annotation::new("hook.audit", "note", b"checked".to_vec()).unwrap());
 
     let writer = FileOperationLedger::new(&path);
     writer.record(op.clone(), entry);

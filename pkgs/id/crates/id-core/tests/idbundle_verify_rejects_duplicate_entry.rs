@@ -10,7 +10,11 @@ fn verify_rejects_injected_duplicate_entry() {
     let mut bundle = IdBundleV1::pack(
         "b-dup",
         "alice",
-        vec![(String::from("notes/one.md"), String::from("text/markdown"), b"1".to_vec())],
+        vec![(
+            String::from("notes/one.md"),
+            String::from("text/markdown"),
+            b"1".to_vec(),
+        )],
     )
     .expect("pack");
     let dup = bundle.entries[0].clone();

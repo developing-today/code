@@ -44,5 +44,16 @@ fn envelope_sign_rejects_declared_vs_actual_payload_length_mismatch() {
         }
     );
     assert_eq!(err.class(), "payload_length");
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, Value::Null, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, signature_preimage);
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        ProfileDispatch::default,
+        signature_preimage,
+    );
 }

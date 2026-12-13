@@ -14,11 +14,14 @@ def _require(ok: bool) -> None:
 
 
 def _label(value) -> None:
-    _require(isinstance(value, str) and 1 <= len(value) <= 256 and value.isprintable())
+    # Exact spelling (#23646): padded labels are lookalike keys distinct
+    # from the unpadded name, so refuse leading/trailing whitespace.
+    _require(isinstance(value, str) and value == value.strip() and value
+             and 1 <= len(value) <= 256 and value.isprintable())
 
 
 def validate_policy(policy) -> None:
-    _require(isinstance(policy, dict))
+    _require(isinstance(policy, dict) and len(policy) <= 1024)
     for owner, layers in policy.items():
         _require(isinstance(owner, str) and _OWNER.fullmatch(owner) is not None)
         _require(isinstance(layers, list) and len(layers) <= 64)
@@ -28,13 +31,15 @@ def validate_policy(policy) -> None:
             _label(layer["layer"])
             _require(layer["layer"] not in seen)
             seen.add(layer["layer"])
-            _require(isinstance(layer["bindings"], dict))
+            _require(isinstance(layer["bindings"], dict) and len(layer["bindings"]) <= 4096)
             for name, target in layer["bindings"].items():
                 _label(name)
                 if isinstance(target, dict):
                     _require(target.keys() == {"app", "ids"} and target["app"] == "daily")
                     ids = target["ids"]
-                    _require(isinstance(ids, list) and 1 <= len(ids) <= 4096)
+                    _require(isinstance(ids, list) and 1 <= len(ids) <= 4096
+                             and all(isinstance(item, str) for item in ids)
+                             and len(set(ids)) == len(ids))
                 else:
                     ids = [target]
                 for item in ids:
@@ -47,6 +52,10 @@ def resolve(
     """Try this owner's ordered layers only on exact misses. Hidden hits stop lookup."""
     _require(isinstance(owner, str) and _OWNER.fullmatch(owner) is not None)
     _label(name)
+    _require(isinstance(visible, (set, frozenset)) and len(visible) <= 10000
+             and all(isinstance(item, str) and _OBJECT.fullmatch(item) is not None
+                     for item in visible))
+    _require(day is None or type(day) is date)
     validate_policy(policy)
     for layer in policy.get(owner, []):
         if name not in layer["bindings"]:

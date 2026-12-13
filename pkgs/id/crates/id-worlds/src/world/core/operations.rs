@@ -1926,12 +1926,12 @@ impl WorldCore {
 
     pub(super) fn restore_admin_history(
         &mut self,
-        events: Vec<WorldEvent>,
-        complete: bool,
+        mut events: Vec<WorldEvent>,
+        mut complete: bool,
         sequence: u64,
     ) -> Result<()> {
         ensure!(
-            events.len() <= self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS),
+            events.len() <= MAX_ADMIN_HISTORY_EVENTS,
             "checkpoint admin history exceeds its event bound"
         );
         ensure!(
@@ -1979,6 +1979,13 @@ impl WorldCore {
                     .is_some_and(|event| event.sequence == 1),
             "complete checkpoint admin history does not start at sequence 1"
         );
+
+        let retained_events = self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS);
+        let trim_count = events.len().saturating_sub(retained_events);
+        if trim_count > 0 {
+            events.drain(..trim_count);
+            complete = false;
+        }
         self.admin_history_ledger = AdminHistoryByteLedger::rebuild(&events);
         self.admin_history = events.into();
         self.admin_history_complete = complete;
@@ -2005,8 +2012,12 @@ impl WorldCore {
         token: &JoinCapability,
         event: &WorldEvent,
     ) -> Result<Option<WorldEvent>> {
+        Ok(project_event_for(self.projection_scopes(token)?, event))
+    }
+
+    pub(crate) fn projection_scopes(&self, token: &JoinCapability) -> Result<WorldScopes> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        Ok(project_event_for(self.viewer_scopes(participant_id), event))
+        Ok(self.viewer_scopes(participant_id))
     }
 
     pub(crate) fn viewer_scopes(&self, participant_id: u64) -> WorldScopes {

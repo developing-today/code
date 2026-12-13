@@ -11,6 +11,7 @@
 //   conductor.ts claim <driver> [--cadence-minutes <n>]
 //   conductor.ts release <driver>
 //   conductor.ts record-cycle <cycle.json>
+//   conductor.ts identity
 //
 // Resolution order is hosted-first: every command talks to the
 // fleet-conductor-hosted Worker (CONDUCTOR_URL overrides the base
@@ -31,13 +32,14 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveConductorClaimIdentity } from "./claim-identity.ts";
 
 const DEFAULT_URL = "https://fleet-conductor-hosted.developing-today.workers.dev";
 const LAPTOP_LOG = "~/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/conductor-log.md";
 
 function usage(): never {
   console.error(
-    "usage: conductor.ts driver | cycles [--limit <n>] | claim <driver> [--cadence-minutes <n>] | release <driver> | record-cycle <cycle.json>",
+    "usage: conductor.ts driver | cycles [--limit <n>] | claim <driver> [--cadence-minutes <n>] | release <driver> | record-cycle <cycle.json> | identity",
   );
   process.exit(2);
 }
@@ -84,6 +86,17 @@ async function laptopFallback(what: string): Promise<never> {
 
 async function main(): Promise<void> {
   const [cmd, ...rest] = process.argv.slice(2);
+  if (cmd === "identity") {
+    if (rest.length !== 0) usage();
+    try {
+      const identity = resolveConductorClaimIdentity(process.env.OPENCODE_SESSION_ID);
+      console.log(JSON.stringify(identity, null, 2));
+      return;
+    } catch (e) {
+      console.error(`conductor identity failed: ${String((e as Error)?.message ?? e)}`);
+      process.exit(2);
+    }
+  }
   const isRead = cmd === "driver" || cmd === "cycles";
   try {
     if (cmd === "driver") {

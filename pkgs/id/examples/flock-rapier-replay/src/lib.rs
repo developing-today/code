@@ -19,6 +19,9 @@ pub const TOTAL_TICKS: u32 = CHECKPOINT_TICK + REPLAY_TICKS;
 pub const MAX_POLICY_WIND: i32 = 8;
 pub const MAX_IMPULSE_COMPONENT: i32 = MAX_POLICY_WIND * 20;
 
+/// Byte budget for the pinned, same-build replay fixture, not a general format guarantee.
+const MAX_CHECKPOINT_BYTES: usize = 1024 * 1024;
+
 const POLICY_IMPULSE_SCALE: i32 = 16;
 const RESTING_BODY_WAKE_TICK: u32 = 220;
 const FLOOR_ID: u32 = 1;
@@ -242,7 +245,7 @@ impl Replay {
     }
 
     pub fn checkpoint(&self) -> Result<Vec<u8>, String> {
-        bincode::serde::encode_to_vec(
+        let bytes = bincode::serde::encode_to_vec(
             ReplayCheckpointRef {
                 format_version: self.format_version,
                 world: &self.world,
@@ -256,10 +259,13 @@ impl Replay {
             },
             bincode::config::standard(),
         )
-        .map_err(|error| format!("could not encode Rapier replay checkpoint: {error}"))
+        .map_err(|error| format!("could not encode Rapier replay checkpoint: {error}"))?;
+        check_checkpoint_size(&bytes)?;
+        Ok(bytes)
     }
 
     pub fn resume(bytes: &[u8]) -> Result<Self, String> {
+        check_checkpoint_size(bytes)?;
         let (checkpoint, consumed): (StoredReplayCheckpoint, usize) =
             bincode::serde::decode_from_slice(bytes, bincode::config::standard())
                 .map_err(|error| format!("could not decode Rapier replay checkpoint: {error}"))?;
@@ -373,6 +379,13 @@ impl Replay {
         }
         self.previous_sleeping_bodies = sleeping;
     }
+}
+
+fn check_checkpoint_size(bytes: &[u8]) -> Result<(), String> {
+    if bytes.len() > MAX_CHECKPOINT_BYTES {
+        return Err("Rapier replay checkpoint exceeds 1 MiB".into());
+    }
+    Ok(())
 }
 
 fn parse_flock1(text: &str) -> Result<Vec<PolicyRow>, String> {
@@ -602,6 +615,62 @@ mod tests {
             "FLOCK1 0 0 0 0 0 0 extra",
         ] {
             assert!(parse_flock1(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn checkpoint_budget_accepts_pinned_replay_and_refuses_oversized_input() -> Result<(), String> {
+        let mut replay = Replay::from_shared_policy(13)?;
+        for tick in [0, CHECKPOINT_TICK, RESTING_BODY_WAKE_TICK, TOTAL_TICKS] {
+            replay.run_to(tick)?;
+            let bytes = replay.checkpoint()?;
+            assert!(bytes.len() <= MAX_CHECKPOINT_BYTES);
+            assert_eq!(Replay::resume(&bytes)?.tick(), tick);
+            println!("checkpoint tick {tick}: {} bytes", bytes.len());
+        }
+        let oversized = vec![0; MAX_CHECKPOINT_BYTES + 1];
+        assert_eq!(
+            Replay::resume(&oversized).err().as_deref(),
+            Some("Rapier replay checkpoint exceeds 1 MiB"),
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn resume_around_wake_impulse_matches_every_suffix_tick() {
+        // Test the action cursor on both sides of the same scheduled impulse.
+        // A final-only check can miss a transient duplicate contact or sleep event.
+        let cuts = [RESTING_BODY_WAKE_TICK - 1, RESTING_BODY_WAKE_TICK,
+            RESTING_BODY_WAKE_TICK + 1];
+        let mut uninterrupted = Replay::from_shared_policy(7).unwrap();
+        let mut timeline = vec![(uninterrupted.body_states(), Vec::new())];
+        for _ in 0..TOTAL_TICKS {
+            uninterrupted.step().unwrap();
+            timeline.push((uninterrupted.body_states(), uninterrupted.application_events().to_vec()));
+        }
+        assert!(uninterrupted.application_events().iter().any(|event| {
+            event.kind == EventKind::BodyWoke && event.first == RESTING_BODY_ID
+                && event.tick == RESTING_BODY_WAKE_TICK
+        }));
+
+        for cut in cuts {
+            let mut source = Replay::from_shared_policy(7).unwrap();
+            source.run_to(cut).unwrap();
+            let checkpoint = source.checkpoint().unwrap();
+            drop(source);
+            let mut resumed = Replay::resume(&checkpoint).unwrap();
+            for tick in cut..=TOTAL_TICKS {
+                let (bodies, events) = &timeline[tick as usize];
+                assert_eq!(&resumed.body_states(), bodies, "body drift after cut {cut}, tick {tick}");
+                assert_eq!(resumed.application_events(), events.as_slice(),
+                    "contact or sleep drift after cut {cut}, tick {tick}");
+                assert_eq!(resumed.tick(), tick);
+                if tick < TOTAL_TICKS {
+                    resumed.step().unwrap();
+                }
+            }
+            assert_eq!(resumed.checkpoint().unwrap(), uninterrupted.checkpoint().unwrap());
+            eprintln!("RAPIER_SUFFIX_CUT_OK cut={cut} compared_ticks={}", TOTAL_TICKS - cut + 1);
         }
     }
 

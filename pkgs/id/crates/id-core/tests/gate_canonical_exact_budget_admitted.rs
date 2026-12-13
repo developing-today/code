@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -60,6 +66,8 @@ fn payload_at_exact_budget_boundary_is_admitted() {
     let env = envelope(DOMAIN, "alice", &key(11), TENANT_A, vec![b'x'; 8]);
     let wire = env.canonical_bytes().unwrap();
 
-    let receipt = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
+    let receipt = gate
+        .admit_canonical(&wire, &ctx("alice", TENANT_A))
+        .unwrap();
     assert_eq!(receipt.payload_length(), 8);
 }

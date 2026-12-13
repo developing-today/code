@@ -1,9 +1,18 @@
 import { decodeEvent, DOMAIN_TAG } from "../hosted-worker/src/event.ts";
-import { produceExportSets } from "../hosted-worker/src/export.ts";
+import { exportSetsToWire, produceExportSets } from "../hosted-worker/src/export.ts";
 import { decodeCanonical, encodeCanonical, type CborValue } from "../../hosted-primitives/src/canonical-cbor.ts";
 
 export const MAX_BYTES = 8 * 1024 * 1024;
-export type Change = { id: string; author: string; kind: string; seq: number; file?: Uint8Array };
+export const MAX_CHANGES = 2000;
+export type Change = {
+  id: string;
+  author: string;
+  kind: string;
+  seq: number;
+  bytes: Uint8Array;
+  fileHash?: string;
+  file?: Uint8Array;
+};
 export type Snapshot = Map<string, Change>;
 
 function bytes(input: unknown): Uint8Array {
@@ -18,7 +27,7 @@ function bytes(input: unknown): Uint8Array {
 export async function inspect(input: unknown): Promise<Snapshot> {
   if (!input || typeof input !== "object" || !("objects" in input) || !("blobs" in input)
       || !Array.isArray(input.objects) || !Array.isArray(input.blobs)
-      || input.objects.length > 2000 || input.blobs.length > input.objects.length) {
+      || input.objects.length > MAX_CHANGES || input.blobs.length > input.objects.length) {
     throw Error("Expected a small bridge export");
   }
   const changes: Snapshot = new Map();
@@ -34,7 +43,7 @@ export async function inspect(input: unknown): Promise<Snapshot> {
     if (changes.has(event.id) || byHash.has(row.hash) || row.signer !== event.authorHex
         || row.signature !== event.signatureHex) throw Error("Invalid event record");
     const { id, authorHex: author, kind, seq } = event;
-    const change = { id, author, kind, seq };
+    const change = { id, author, kind, seq, bytes: event.bytes };
     changes.set(id, change);
     byHash.set(row.hash, change);
     held.push({ id, author, seq, bytes: event.bytes });
@@ -54,7 +63,10 @@ export async function inspect(input: unknown): Promise<Snapshot> {
     if (!change || !original || !Array.isArray(refs)
         || refs.length !== row.blob_refs.length || !row.blob_refs.every((v, i) => refs[i] === v)
         || change.author !== row.signer || original.signature !== row.signature) throw Error("Invalid citation");
-    if (row.blob_refs.length) change.file = files.get(row.blob_refs[0]);
+    if (row.blob_refs.length) {
+      change.fileHash = row.blob_refs[0];
+      change.file = files.get(row.blob_refs[0]);
+    }
   }
   return changes;
 }
@@ -84,12 +96,44 @@ export function readView(data: Uint8Array): string[] {
   });
 }
 
-export function compare(a: Snapshot, b: Snapshot | null, prefix: string[]) {
+export type Location = "All" | "A only" | "B only" | "Both";
+export function compare(a: Snapshot, b: Snapshot | null, prefix: string[], location: Location = "All") {
   return Array.from(new Map([...a, ...(b ?? [])]).values())
     .filter(change => {
       const path = [change.kind, change.author, change.id];
       return prefix.every((part, i) => path[i] === part);
     })
     .map(change => ({ ...change, location: !b ? "A" : a.has(change.id)
-      ? b.has(change.id) ? "Both" : "A only" : "B only" }));
+      ? b.has(change.id) ? "Both" : "A only" : "B only" }))
+    .filter(change => location === "All" || location === change.location);
+}
+
+
+/** Build only the visible selection. No account state or unrelated files. */
+export async function transfer(rows: Change[]): Promise<Uint8Array> {
+  if (!rows.length || rows.length > MAX_CHANGES) throw Error("Choose 1 to 2,000 changes.");
+  const slots = new Set<string>();
+  const files = new Map<string, Uint8Array>();
+  for (const change of rows) {
+    const slot = change.author + "/" + change.seq;
+    if (slots.has(slot)) throw Error("A signing key has conflicting changes. Select one change at a time.");
+    slots.add(slot);
+    if (change.fileHash && change.file) files.set(change.fileHash, change.file);
+  }
+  const refs = [...files.keys()].map(hash => ({ hash }));
+  const sets = await produceExportSets(rows, refs, async hash => files.get(hash) ?? null);
+  const wire = exportSetsToWire(sets);
+  const encoded = new TextEncoder().encode(JSON.stringify(wire));
+  if (encoded.byteLength > MAX_BYTES) throw Error("This copy exceeds 8 MiB. Choose fewer changes.");
+
+  // Enforce read-after-write parity with the same verifier the recipient runs.
+  const reopened = await inspect(wire);
+  for (const row of rows) {
+    const verified = reopened.get(row.id);
+    if (!verified || verified.author !== row.author || verified.seq !== row.seq
+        || verified.kind !== row.kind || verified.fileHash !== row.fileHash) {
+      throw Error("Could not verify the selected changes.");
+    }
+  }
+  return encoded;
 }

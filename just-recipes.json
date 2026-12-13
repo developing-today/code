@@ -3356,6 +3356,23 @@
       "namepath": "chown",
       "shebang": true
     },
+    "crash-gate": {
+      "attributes": [
+        {
+          "group": "id"
+        }
+      ],
+      "body": [["just --justfile pkgs/id/justfile crash-gate"]],
+      "dependencies": [],
+      "doc": "Run the identity module crash-safety gate through its module justfile.",
+      "name": "crash-gate",
+      "parameters": [],
+      "priors": 0,
+      "private": false,
+      "quiet": false,
+      "namepath": "crash-gate",
+      "shebang": false
+    },
     "default": {
       "attributes": [],
       "body": [],
@@ -3842,6 +3859,56 @@
       "private": false,
       "quiet": false,
       "namepath": "switch",
+      "shebang": false
+    },
+    "test-shard-sandbox": {
+      "attributes": [
+        {
+          "group": "id"
+        }
+      ],
+      "body": [
+        ["just --justfile pkgs/id/justfile test-shard-sandbox ", [["variable", "SHARD"]], " ", [["variable", "COUNT"]]]
+      ],
+      "dependencies": [],
+      "doc": "Run one identity test shard through its module justfile.",
+      "name": "test-shard-sandbox",
+      "parameters": [
+        {
+          "default": null,
+          "export": false,
+          "flag": false,
+          "help": null,
+          "kind": "singular",
+          "long": null,
+          "max": null,
+          "min": null,
+          "multiple": false,
+          "name": "SHARD",
+          "pattern": null,
+          "short": null,
+          "value": null
+        },
+        {
+          "default": null,
+          "export": false,
+          "flag": false,
+          "help": null,
+          "kind": "singular",
+          "long": null,
+          "max": null,
+          "min": null,
+          "multiple": false,
+          "name": "COUNT",
+          "pattern": null,
+          "short": null,
+          "value": null
+        }
+      ],
+      "priors": 0,
+      "private": false,
+      "quiet": false,
+      "namepath": "test-shard-sandbox",
       "shebang": false
     },
     "treefmt": {

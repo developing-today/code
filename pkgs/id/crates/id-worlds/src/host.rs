@@ -2305,6 +2305,11 @@ impl Supervisor {
 #[path = "host_parity_tests.rs"]
 mod parity_tests;
 
+#[cfg(all(test, feature = "sandbox-exec"))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[path = "host_recovery_tests.rs"]
+mod host_recovery_tests;
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {

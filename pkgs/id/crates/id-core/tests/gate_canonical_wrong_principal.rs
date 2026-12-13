@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -60,7 +66,9 @@ fn wrong_principal_in_context_refused_as_signer_binding() {
     let env = envelope(DOMAIN, "alice", &key(11), TENANT_A, b"principal".to_vec());
     let wire = env.canonical_bytes().unwrap();
 
-    let err = gate.admit_canonical(&wire, &ctx("bob", TENANT_A)).unwrap_err();
+    let err = gate
+        .admit_canonical(&wire, &ctx("bob", TENANT_A))
+        .unwrap_err();
     assert!(matches!(err, AdmissionRejection::SignerBinding { .. }));
     assert_eq!(err.class(), "signer_binding");
 }

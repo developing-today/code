@@ -382,6 +382,89 @@ mod tests {
         assert_eq!(ALPN, b"/id-range-sync/1");
     }
 
+    /// Oracle: the signed message, image link and cross-target quote are
+    /// identical at both ends of two production Iroh range-sync sessions.
+    /// Only the initial group is shared before the first connection.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_discussion_iroh_round_trip() {
+        use crate::local_events::DiscussionDraft;
+
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let (a, b, group) = LocalEvents::discussion_pair(dir_a.path(), dir_b.path());
+        let a = Arc::new(Mutex::new(a));
+        let b = Arc::new(Mutex::new(b));
+        let server = endpoint().await;
+        let router = Router::builder(server.clone())
+            .accept(ALPN, EventSyncProtocol::new(a.clone()))
+            .spawn();
+        let client = endpoint().await;
+        let draft = DiscussionDraft {
+            target: "https://example.org/field-book#heron".into(),
+            text: "Photo from the north bank".into(),
+            category: Some("field-notes".into()),
+            image: Some(format!("content/raw-blake3-256.{}", "ab".repeat(32))),
+            reply_to: None,
+            quote: None,
+        };
+        let first = a.lock().await.send_discussion(group, draft).unwrap();
+        assert!(b.lock().await.discussions(group).unwrap().is_empty());
+        sync_with_peer(&client, loopback(&server), &b, &open_gate())
+            .await
+            .unwrap();
+        let received = b.lock().await.discussions(group).unwrap();
+        assert_eq!(received.as_slice(), std::slice::from_ref(&first));
+
+        let quote = DiscussionDraft {
+            target: "id:app/forum".into(),
+            text: "Add this sighting to the trip report".into(),
+            category: None,
+            image: None,
+            reply_to: None,
+            quote: Some(first.id),
+        };
+        let second = b.lock().await.send_discussion(group, quote).unwrap();
+        sync_with_peer(&client, loopback(&server), &b, &open_gate())
+            .await
+            .unwrap();
+        // The accepting side applies asynchronously after the dialler returns.
+        let expected = [first, second];
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while a.lock().await.discussions(group).unwrap() != expected {
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("accepting peer did not receive the signed quote");
+        assert_eq!(b.lock().await.discussions(group).unwrap(), expected);
+        // Oracle: two Iroh replicas independently derive the same portable
+        // topic and pack. Filtering never pulls in the quoted source's text.
+        let area = crate::local_events::DiscussionPost::graph_area(
+            group,
+            Some("id:app/forum"),
+            None,
+            None,
+        )
+        .unwrap();
+        let mut packs = Vec::new();
+        for peer in [&a, &b] {
+            let (objects, before) = peer
+                .lock()
+                .await
+                .discussion_graph(group, &area, None, 20, true)
+                .unwrap();
+            assert_eq!(before, None);
+            let json = serde_json::to_string(&objects).unwrap();
+            assert!(json.contains(&expected[1].draft.text));
+            assert!(!json.contains(&expected[0].draft.text));
+            packs.push(id_core::portable_graph::reference_pack(&objects).unwrap());
+        }
+        assert_eq!(packs[0], packs[1]);
+        router.shutdown().await.unwrap();
+        client.close().await;
+        server.close().await;
+    }
+
     /// The #792 acceptance test: a document revision published (saved) on node A is
     /// discoverable from node B's history after one sync session, where B serves the
     /// protocol exactly as `serve` registers it and A dials with the production helper.

@@ -16,12 +16,18 @@ fn input_class_ranks_and_cap_source_mapping() {
     assert_eq!(InputClass::PhaseRecords.rank(), 5);
 
     assert_eq!(CapSource::Pure.input_class(), None);
-    assert_eq!(CapSource::WorldLocal.input_class(), Some(InputClass::Journal));
+    assert_eq!(
+        CapSource::WorldLocal.input_class(),
+        Some(InputClass::Journal)
+    );
     assert_eq!(
         CapSource::ClientDevice.input_class(),
         Some(InputClass::ExternalCaptures)
     );
-    assert_eq!(CapSource::OtherApp.input_class(), Some(InputClass::PhaseRecords));
+    assert_eq!(
+        CapSource::OtherApp.input_class(),
+        Some(InputClass::PhaseRecords)
+    );
     assert_eq!(source_of("Screen"), CapSource::Pure);
     assert_eq!(source_of("totally.unknown.cap"), CapSource::Unknown);
 }

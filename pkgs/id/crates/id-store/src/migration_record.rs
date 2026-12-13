@@ -131,7 +131,10 @@ impl fmt::Display for MigrationRecordError {
         match self {
             Self::EmptyField(field) => write!(f, "migration record field {field} is empty"),
             Self::DigestMismatch(field) => {
-                write!(f, "migration record {field} digest does not match its bytes")
+                write!(
+                    f,
+                    "migration record {field} digest does not match its bytes"
+                )
             }
             Self::NoProperties => write!(f, "migration record names no properties"),
             Self::DuplicateProperty(name) => {
@@ -393,16 +396,14 @@ mod tests {
             PropertyRecord {
                 name: "date_timezone".to_string(),
                 outcome: PropertyOutcome::Lost,
-                evidence: "v2 dates are naive; the +02:00 offset is dropped by design"
-                    .to_string(),
+                evidence: "v2 dates are naive; the +02:00 offset is dropped by design".to_string(),
                 source_value_digest: None,
                 result_value_digest: None,
             },
             PropertyRecord {
                 name: "custom_embed".to_string(),
                 outcome: PropertyOutcome::Unsupported,
-                evidence: "v2 has no embed block; the property cannot be represented"
-                    .to_string(),
+                evidence: "v2 has no embed block; the property cannot be represented".to_string(),
                 source_value_digest: None,
                 result_value_digest: None,
             },
@@ -532,7 +533,10 @@ mod tests {
             comparison.differences[0].left,
             Some(PropertyOutcome::Preserved)
         );
-        assert_eq!(comparison.differences[0].right, Some(PropertyOutcome::Unknown));
+        assert_eq!(
+            comparison.differences[0].right,
+            Some(PropertyOutcome::Unknown)
+        );
     }
 
     /// Oracle: the retained-bytes invariant — mutating the retained

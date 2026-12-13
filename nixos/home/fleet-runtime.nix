@@ -82,7 +82,7 @@ in
             "QUEUE_BROKER_BACKEND=turso"
           ];
         };
-        Install.WantedBy = [ "multi-user.target" ];
+        Install.WantedBy = [ "default.target" ];
       };
 
       # Keep the existing activation policy: the secrets broker unit

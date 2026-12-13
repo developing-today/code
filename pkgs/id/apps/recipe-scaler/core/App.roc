@@ -1,6 +1,5 @@
-import lib.Ui
-import lib.Line
-import lib.RocJson
+import kit.Commands
+import kit.Panel
 import shared.Portions
 
 App := {}.{
@@ -36,48 +35,29 @@ wants = |_model| "{}"
 view : Model -> Str
 view = |model| layout(model, 80, 24)
 
+panel : Model -> Panel.Data
+panel = |model| { app_id, title, lines: lines(model), message: model.message, ok: model.ok }
+
 layout : Model, U64, U64 -> Str
-layout = |model, _w, _h| {
-    body = List.concat([Ui.heading(1, title)], List.map(lines(model), |line| Ui.text(line)))
-    root = Ui.document([Ui.page(title, List.append(body, Ui.text(model.message)))])
-    Ui.render_json(Ui.doc(title, root, [
-        Ui.action("example", "example", "Try an example"),
-        Ui.action("reset", "reset", "Start over"),
-    ]))
-}
+layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
 
 stdio_view : Model -> Str
-stdio_view = |model| Line.format_lines(List.concat([title], List.append(lines(model), model.message)))
+stdio_view = |model| Panel.text(panel(model))
 
 records : Model -> Str
-records = |model| match RocJson.encode(RocJson.Object([
-    { key: "app_id", value: RocJson.String(app_id) },
-    { key: "message", value: RocJson.String(model.message) },
-    { key: "ok", value: RocJson.Bool(model.ok) },
-    { key: "lines", value: RocJson.Array(List.map(lines(model), |line| RocJson.String(line))) },
-])) {
-    Ok(text) => text
-    Err(_) => "{}"
-}
+records = |model| Panel.records(panel(model))
 
 arg : List(Str), U64 -> Str
-arg = |args, index| List.get(args, index) ?? ""
+arg = |args, index| Commands.arg(args, index)
 
 update : Model, U64, Str -> Model
-update = |model, _pid, raw| {
-    if List.len(Str.to_utf8(raw)) > 160 {
-        { ..model, ok: Bool.False, message: "That line is too long." }
-    } else {
-        text = Str.trim(Line.sanitize(raw))
-        if text == "reset" {
-            init(0)
-        } else if text == "example" {
-            example(model)
-        } else {
-            words = List.keep_if(Str.split_on(text, " "), |word| word != "")
-            apply(model, words)
-        }
-    }
+update = |model, _pid, raw| match Commands.read(raw, 160) {
+    TooLong => { ..model, ok: Bool.False, message: "Use at most 160 UTF-8 bytes. Enter help for an example." }
+    Multiline => { ..model, ok: Bool.False, message: Commands.multiline_message }
+    Help => { ..model, ok: Bool.True, message: help }
+    Reset => init(0)
+    Example => example(model)
+    Submit(words) => apply(model, words)
 }
 
 Ingredient : { label : Str, amount : U64 }
@@ -85,12 +65,20 @@ Model : { base : U64, target : U64, items : List(Ingredient), message : Str, ok 
 
 title = "Recipe Scaler"
 app_id = "recipe-scaler"
+help = "Use scale 4 6 1.5 cups flour to add or replace an ingredient. Use servings 4 8 to rescale everything or remove cups flour to delete that ingredient."
 
 init : U64 -> Model
 init = |_seed| { base: 1, target: 1, items: [], message: "Try scale 4 6 1.5 cups flour to turn four servings into six.", ok: Bool.True }
 
+## Never change the cook's serving counts or ingredients to show an example.
 example : Model -> Model
-example = |model| apply(model, ["scale", "4", "6", "1.5", "cups", "flour"])
+example = |model| {
+    if List.is_empty(model.items) and model.base == 1 and model.target == 1 {
+        apply(model, ["scale", "4", "6", "1.5", "cups", "flour"])
+    } else {
+        { ..model, ok: Bool.True, message: "Your recipe is unchanged. For example, scale 4 6 1.5 cups flour turns 1.5 cups into 2.25 cups." }
+    }
+}
 
 apply : Model, List(Str) -> Model
 apply = |model, words| {
@@ -106,7 +94,7 @@ apply = |model, words| {
             { ..model, items, ok: Bool.True, message: "Ingredient removed." }
         }
     } else if command != "scale" and command != "servings" {
-        { ..model, ok: Bool.False, message: "Try scale 4 6 1.5 cups flour." }
+        { ..model, ok: Bool.False, message: help }
     } else if base < 1 or base > 1000 or target < 1 or target > 1000 {
         { ..model, ok: Bool.False, message: "Enter whole serving counts from 1 to 1000." }
     } else if command == "servings" {
@@ -200,3 +188,12 @@ expect {
 }
 expect Str.contains(records(example(init(0))), "2.25 cups flour")
 expect Str.contains(view(example(init(0))), "Recipe Scaler")
+
+## Oracle: requesting an example preserves custom counts and named ingredients.
+expect {
+    counts = update(init(0), 1, "servings 2 3")
+    recipe = update(counts, 1, "scale 2 3 4 eggs")
+    shown = update(recipe, 1, "example")
+    snapshot(update(counts, 1, "example")) == snapshot(counts) and
+        snapshot(shown) == snapshot(recipe) and lines(shown) == ["For 3 servings", "6 eggs"]
+}

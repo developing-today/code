@@ -1,0 +1,287 @@
+//! Pure v1 schema lenses for reversible top-level JSON field renames.
+//! This does not select a schema, verify signatures, or write graph records.
+
+use serde_json::Value;
+
+const MAX_FIELD_BYTES: usize = 128;
+const RENAME_DOMAIN: &[u8] = b"id.schema-lens.rename.v1\0";
+
+/// Refusal from a top-level rename declaration or projection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameError {
+    /// A field name is empty, too long, or contains controls.
+    InvalidField,
+    /// Both sides name the same field.
+    IdenticalFields,
+    /// A root JSON object is required.
+    NotAnObject,
+    /// The field for this direction does not exist.
+    MissingSource,
+    /// Applying the lens would overwrite an existing field.
+    DestinationExists,
+}
+
+/// A reversible top-level field rename. Field identities are exact UTF-8.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameLens {
+    old: String,
+    new: String,
+}
+
+impl RenameLens {
+    /// # Errors
+    /// Refuses invalid names and identical source and destination.
+    pub fn new(old: &str, new: &str) -> Result<Self, RenameError> {
+        if !valid_field(old) || !valid_field(new) {
+            return Err(RenameError::InvalidField);
+        }
+        if old == new {
+            return Err(RenameError::IdenticalFields);
+        }
+        Ok(Self { old: old.to_owned(), new: new.to_owned() })
+    }
+
+    /// Ordered BLAKE3 identity of the declaration, not its input.
+    #[must_use]
+    pub fn lens_hash(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(RENAME_DOMAIN);
+        for field in [&self.old, &self.new] {
+            hasher.update(&(field.len() as u64).to_be_bytes());
+            hasher.update(field.as_bytes());
+        }
+        *hasher.finalize().as_bytes()
+    }
+
+    /// Read an old object as the new shape without touching its source bytes.
+    ///
+    /// # Errors
+    /// Refuses non-objects, missing source fields and collisions.
+    pub fn project(&self, input: &Value) -> Result<Value, RenameError> {
+        rename(input, &self.old, &self.new)
+    }
+
+    /// Apply a projected edit back into the old shape without writing it.
+    ///
+    /// # Errors
+    /// Refuses non-objects, missing source fields and collisions.
+    pub fn reverse(&self, input: &Value) -> Result<Value, RenameError> {
+        rename(input, &self.new, &self.old)
+    }
+}
+
+fn valid_field(field: &str) -> bool {
+    !field.is_empty() && field.len() <= MAX_FIELD_BYTES && !field.chars().any(char::is_control)
+}
+
+const MAX_RENAME_STEPS: usize = 32;
+const CHAIN_DOMAIN: &[u8] = b"id.schema-lens.rename-chain.v1\0";
+
+/// Why a chain cannot be built or applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenameChainError {
+    /// A chain must have between one and 32 steps.
+    InvalidLength,
+    /// The input is not a JSON object.
+    NotAnObject,
+    /// A step refused. Its index always refers to the declared forward order.
+    Step { index: usize, reason: RenameError },
+}
+
+/// Ordered composition of reversible root-field renames.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenameChain {
+    steps: Vec<RenameLens>,
+}
+
+impl RenameChain {
+    /// # Errors
+    /// Refuses empty chains and chains with more than 32 steps.
+    pub fn new(steps: Vec<RenameLens>) -> Result<Self, RenameChainError> {
+        if steps.is_empty() || steps.len() > MAX_RENAME_STEPS {
+            return Err(RenameChainError::InvalidLength);
+        }
+        Ok(Self { steps })
+    }
+
+    /// Content identity of the exact ordered chain, separate from a single lens.
+    #[must_use]
+    pub fn chain_hash(&self) -> [u8; 32] {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(CHAIN_DOMAIN);
+        hasher.update(&(self.steps.len() as u64).to_be_bytes());
+        for lens in &self.steps {
+            hasher.update(&lens.lens_hash());
+        }
+        *hasher.finalize().as_bytes()
+    }
+
+    /// Apply the declared order to a new object.
+    ///
+    /// # Errors
+    /// Refuses non-objects and names the first rejected step. Input is unchanged.
+    pub fn project(&self, input: &Value) -> Result<Value, RenameChainError> {
+        apply_chain(input, self.steps.iter().enumerate(), false)
+    }
+
+    /// Undo a projection in reverse order, retaining edits to renamed values.
+    ///
+    /// # Errors
+    /// Refuses non-objects and names the first rejected step. Input is unchanged.
+    pub fn reverse(&self, input: &Value) -> Result<Value, RenameChainError> {
+        apply_chain(input, self.steps.iter().enumerate().rev(), true)
+    }
+}
+
+fn apply_chain<'a>(
+    input: &Value,
+    steps: impl Iterator<Item = (usize, &'a RenameLens)>,
+    reverse: bool,
+) -> Result<Value, RenameChainError> {
+    // Clone once. A failure drops only this intermediate view.
+    let mut output = input.as_object().ok_or(RenameChainError::NotAnObject)?.clone();
+    for (index, lens) in steps {
+        let (from, to) = if reverse { (&lens.new, &lens.old) } else { (&lens.old, &lens.new) };
+        rename_fields(&mut output, from, to)
+            .map_err(|reason| RenameChainError::Step { index, reason })?;
+    }
+    Ok(Value::Object(output))
+}
+
+fn rename(input: &Value, from: &str, to: &str) -> Result<Value, RenameError> {
+    let fields = input.as_object().ok_or(RenameError::NotAnObject)?;
+    if !fields.contains_key(from) {
+        return Err(RenameError::MissingSource);
+    }
+    if fields.contains_key(to) {
+        return Err(RenameError::DestinationExists);
+    }
+    let mut output = fields.clone();
+    rename_fields(&mut output, from, to)?;
+    Ok(Value::Object(output))
+}
+
+fn rename_fields(
+    fields: &mut serde_json::Map<String, Value>,
+    from: &str,
+    to: &str,
+) -> Result<(), RenameError> {
+    if !fields.contains_key(from) {
+        return Err(RenameError::MissingSource);
+    }
+    if fields.contains_key(to) {
+        return Err(RenameError::DestinationExists);
+    }
+    let field = fields.remove(from).ok_or(RenameError::MissingSource)?;
+    fields.insert(to.to_owned(), field);
+    Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn projections_round_trip_opaque_fields_and_keep_source_bytes() {
+        let wire = br#"{ "title": [null, {"x":true}], "revision": 7, "unknown": {"title":"nested"} }"#;
+        let original: Value = serde_json::from_slice(wire).unwrap();
+        let lens = RenameLens::new("title", "heading").unwrap();
+        let projected = lens.project(&original).unwrap();
+        assert_eq!(projected, json!({"heading":[null, {"x":true}], "revision":7, "unknown":{"title":"nested"}}));
+        assert_eq!(lens.reverse(&projected), Ok(original.clone()));
+        assert_eq!(original, serde_json::from_slice::<Value>(wire).unwrap());
+        assert!(original.get("heading").is_none());
+    }
+
+    #[test]
+    fn projected_edit_reverses_without_discarding_unknown_fields() {
+        let lens = RenameLens::new("名前", "title").unwrap();
+        let original = json!({"名前":"Old text","local":{"unrelated":true}});
+        let mut view = lens.project(&original).unwrap();
+        view["title"] = json!("Edited text");
+        assert_eq!(lens.reverse(&view), Ok(json!({"名前":"Edited text","local":{"unrelated":true}})));
+        assert_eq!(original["名前"], "Old text");
+    }
+
+    #[test]
+    fn collisions_and_missing_sources_are_refused_on_both_sides() {
+        let lens = RenameLens::new("old", "new").unwrap();
+        let both = json!({"old":null, "new":null});
+        assert_eq!(lens.project(&both), Err(RenameError::DestinationExists));
+        assert_eq!(lens.reverse(&both), Err(RenameError::DestinationExists));
+        assert_eq!(both, json!({"old":null, "new":null}));
+        assert_eq!(lens.project(&json!({"other":1})), Err(RenameError::MissingSource));
+        assert_eq!(lens.reverse(&json!({"old":1})), Err(RenameError::MissingSource));
+        assert_eq!(lens.project(&json!([])), Err(RenameError::NotAnObject));
+    }
+
+    #[test]
+    fn hash_is_stable_and_distinguishes_order_and_field_framing() {
+        let hash = RenameLens::new("a", "bc").unwrap().lens_hash();
+        assert_eq!(hash, RenameLens::new("a", "bc").unwrap().lens_hash());
+        assert_ne!(hash, RenameLens::new("bc", "a").unwrap().lens_hash());
+        assert_ne!(hash, RenameLens::new("ab", "c").unwrap().lens_hash());
+    }
+
+    #[test]
+    fn field_length_is_a_utf8_byte_budget() {
+        assert!(RenameLens::new(&"é".repeat(64), "x").is_ok());
+        assert_eq!(RenameLens::new(&"é".repeat(65), "x"), Err(RenameError::InvalidField));
+        assert_eq!(RenameLens::new("", "x"), Err(RenameError::InvalidField));
+        assert_eq!(RenameLens::new("line\nbreak", "x"), Err(RenameError::InvalidField));
+        assert_eq!(RenameLens::new("x", "x"), Err(RenameError::IdenticalFields));
+    }
+
+    fn sample_chain() -> RenameChain {
+        RenameChain::new(vec![
+            RenameLens::new("a", "b").unwrap(),
+            RenameLens::new("b", "c").unwrap(),
+        ]).unwrap()
+    }
+
+    #[test]
+    fn chain_reverses_in_opposite_order_and_keeps_edited_values() {
+        let chain = sample_chain();
+        let original = json!({"a":1, "unknown":{"a":2}});
+        let mut projected = chain.project(&original).unwrap();
+        assert_eq!(projected, json!({"c":1, "unknown":{"a":2}}));
+        assert_eq!(chain.reverse(&projected), Ok(original.clone()));
+        projected["c"] = json!(3);
+        assert_eq!(chain.reverse(&projected), Ok(json!({"a":3, "unknown":{"a":2}})));
+        assert_eq!(original["a"], 1);
+    }
+
+    #[test]
+    fn chain_refusals_identify_the_declared_step_without_mutating_input() {
+        let chain = sample_chain();
+        let original = json!({"a":1, "c":2});
+        assert_eq!(chain.project(&original), Err(RenameChainError::Step {
+            index: 1, reason: RenameError::DestinationExists,
+        }));
+        assert_eq!(chain.reverse(&original), Err(RenameChainError::Step {
+            index: 0, reason: RenameError::DestinationExists,
+        }));
+        assert_eq!(chain.project(&json!([])), Err(RenameChainError::NotAnObject));
+        assert_eq!(original, json!({"a":1, "c":2}));
+    }
+
+    #[test]
+    fn chain_identity_commits_to_step_order_and_has_its_own_domain() {
+        let a = RenameLens::new("a", "b").unwrap();
+        let b = RenameLens::new("b", "c").unwrap();
+        let chain = sample_chain();
+        assert_eq!(chain.chain_hash(), sample_chain().chain_hash());
+        assert_ne!(chain.chain_hash(), RenameChain::new(vec![b, a.clone()]).unwrap().chain_hash());
+        assert_ne!(a.lens_hash(), RenameChain::new(vec![a]).unwrap().chain_hash());
+    }
+
+    #[test]
+    fn chain_length_is_bounded() {
+        let lens = RenameLens::new("a", "b").unwrap();
+        assert_eq!(RenameChain::new(Vec::new()), Err(RenameChainError::InvalidLength));
+        assert!(RenameChain::new(vec![lens.clone(); 32]).is_ok());
+        assert_eq!(RenameChain::new(vec![lens; 33]), Err(RenameChainError::InvalidLength));
+    }
+}

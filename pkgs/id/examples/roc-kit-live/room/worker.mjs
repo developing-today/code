@@ -1,0 +1,50 @@
+import { path, routeLive, serveLive } from "./live-room.mjs";
+import game from "./public/try/live/game.wasm";
+import { relayHosts } from "./public/try/player/club/iroh-relays.mjs";
+
+const appId = "__KIT_APP_ID__";
+const home = "/try/live/";
+const relays = relayHosts.map(host => `https://${host}/ping wss://${host}/relay`).join(" ");
+
+export class GameRoom {
+  fetch(request) {
+    return serveLive(this, request, game);
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === path) return routeLive(request, env.ROOMS, appId);
+    if (!["GET", "HEAD"].includes(request.method)) {
+      return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+    }
+    if (["/", "/try", "/try/", "/try/live", "/try/live/index.html"].includes(url.pathname)) {
+      return Response.redirect(new URL(home, url), 308);
+    }
+    // Never forward invite parameters, credentials or cookies to static assets.
+    url.search = "";
+    const result = await env.ASSETS.fetch(new Request(url, { method: request.method }));
+    const headers = new Headers(result.headers);
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("Referrer-Policy", "no-referrer");
+    headers.set("X-Content-Type-Options", "nosniff");
+    if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
+    if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
+    if (result.ok && url.pathname === "/try/live/solo.download") {
+      headers.set("Content-Disposition", `attachment; filename="${appId}.html"`);
+      headers.set("Content-Type", "application/octet-stream");
+    }
+    const page = url.pathname === home;
+    const worker = url.pathname === "/try/player/club/iroh-worker.mjs";
+    const socket = (url.protocol === "https:" ? "wss://" : "ws://") + url.host + path;
+    headers.set("Content-Security-Policy", [
+      "default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'",
+      "img-src 'self'", "form-action 'none'", "base-uri 'none'", "frame-src 'none'",
+      page ? "worker-src 'self'" : "worker-src 'none'",
+      page ? "frame-ancestors 'self'" : "frame-ancestors 'none'",
+      "connect-src 'self'" + (worker ? " " + relays : page ? " " + socket : ""),
+    ].join("; "));
+    return new Response(result.body, { status: result.status, headers });
+  },
+};

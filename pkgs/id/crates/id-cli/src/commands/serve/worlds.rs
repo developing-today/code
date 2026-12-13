@@ -880,6 +880,7 @@ pub(super) struct ServeWorlds {
     pub(super) blobs: iroh_blobs::api::Store,
     pub(super) docs: Docs,
     pub(super) checkpoint_every: u64,
+    pub(super) min_tick_ms: u64,
     pub(super) default_world: String,
     pub(super) default_module: Option<PathBuf>,
     pub(super) grant_on_use: bool,
@@ -970,6 +971,11 @@ pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) ->
     let Ok(dir) = serving_world_dir(root, name, partition) else {
         return false;
     };
+    // The sidecar is terminal lifecycle state. Malformed tombstones fail
+    // closed too: discovery cannot make a deleted or ambiguous world visible.
+    if !matches!(id_worlds::world_store::read_world_tombstone(&dir), Ok(None)) {
+        return false;
+    }
     match partition {
         None => dir.join("journal.jsonl").is_file(),
         Some(partition) => id_worlds::world_store::world_bound_to_partition(&dir, name, partition),
@@ -1020,6 +1026,7 @@ impl ServeWorlds {
 
         let limits = WorldLimits {
             checkpoint_every: self.checkpoint_every,
+            min_tick_ms: self.min_tick_ms,
             grant_on_use: self.grant_on_use,
             server_caps: self.server_caps.clone(),
             http_fetch_hosts: self.http_fetch_hosts.clone(),

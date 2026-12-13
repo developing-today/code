@@ -104,6 +104,20 @@ async function bootWorld(search: string): Promise<{ root: HTMLElement; session: 
   const session = FakeSocket.all.at(-1) as FakeSocket;
   session.open();
   expect(session.sent("join")).toHaveLength(1);
+  // Oracle: an open socket has sent a join request, but cannot carry
+  // typed or pasted input until the server acknowledges the session.
+  keydown(root, { key: "a" });
+  const paste = new Event("paste", { bubbles: true, cancelable: true });
+  const readClipboard = vi.fn(() => "private");
+  Object.defineProperty(paste, "clipboardData", { value: { getData: readClipboard } });
+  root.querySelector("[data-world-view]")!.dispatchEvent(paste);
+  expect(readClipboard).not.toHaveBeenCalled();
+  expect(session.sent("paste")).toHaveLength(0);
+  expect(session.sent("input")).toHaveLength(0);
+  session.deliver({
+    type: "snapshot",
+    snapshot: { world_id: "lobby", current_sequence: 0, participants: [] },
+  });
   return { root, session };
 }
 

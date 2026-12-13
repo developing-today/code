@@ -35,7 +35,17 @@ fn grant_crud_revoke_and_cross_tenant_denial() {
     broker.register_tenant(2, "domain-main");
     broker.register_tenant(3, "domain-foreign");
 
-    broker.grant("alice", 1, [BucketOp::Put, BucketOp::Get, BucketOp::Head, BucketOp::List, BucketOp::Delete]);
+    broker.grant(
+        "alice",
+        1,
+        [
+            BucketOp::Put,
+            BucketOp::Get,
+            BucketOp::Head,
+            BucketOp::List,
+            BucketOp::Delete,
+        ],
+    );
 
     let req_t1 = BrokerRequest::new(1, "alice");
     let req_t2 = BrokerRequest::new(2, "alice");

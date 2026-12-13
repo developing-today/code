@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -57,10 +63,18 @@ fn canonical_wire_bytes_mint_exact_receipt_matching_admit() {
         dir_alice(),
         ScopeBindingAuthorizer,
     );
-    let env = envelope(DOMAIN, "alice", &key(11), TENANT_A, b"canonical-ok".to_vec());
+    let env = envelope(
+        DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        b"canonical-ok".to_vec(),
+    );
     let wire = env.canonical_bytes().unwrap();
 
-    let from_wire = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
+    let from_wire = gate
+        .admit_canonical(&wire, &ctx("alice", TENANT_A))
+        .unwrap();
     let from_struct = gate.admit(&env, &ctx("alice", TENANT_A)).unwrap();
 
     assert_eq!(from_wire, from_struct);

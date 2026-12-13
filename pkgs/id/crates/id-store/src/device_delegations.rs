@@ -237,7 +237,10 @@ mod tests {
     fn account_signed_add_authorises_the_device() {
         let mut set = DeviceSet::new(ACCOUNT);
         assert!(!set.is_authorised(LAPTOP));
-        assert_eq!(set.apply(&add("e1", LAPTOP, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e1", LAPTOP, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         assert!(set.is_authorised(LAPTOP));
         assert_eq!(set.device_count(), 1);
     }
@@ -255,7 +258,10 @@ mod tests {
         );
         assert!(!set.is_authorised(LAPTOP));
 
-        assert_eq!(set.apply(&add("e2", LAPTOP, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e2", LAPTOP, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         assert_eq!(
             set.apply(&revoke("e3", LAPTOP, "someone-else")),
             DelegationOutcome::RejectedForeignSigner
@@ -270,7 +276,10 @@ mod tests {
     #[test]
     fn revoke_ends_authorisation_and_readd_restores_it() {
         let mut set = DeviceSet::new(ACCOUNT);
-        assert_eq!(set.apply(&add("e1", LAPTOP, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e1", LAPTOP, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         assert_eq!(
             set.apply(&revoke("e2", LAPTOP, ACCOUNT)),
             DelegationOutcome::Revoked
@@ -278,7 +287,10 @@ mod tests {
         assert!(!set.is_authorised(LAPTOP));
         assert_eq!(set.device_count(), 0);
 
-        assert_eq!(set.apply(&add("e3", LAPTOP, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e3", LAPTOP, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         assert!(set.is_authorised(LAPTOP));
     }
 
@@ -301,14 +313,20 @@ mod tests {
     #[test]
     fn device_count_counts_devices_not_delegation_events() {
         let mut set = DeviceSet::new(ACCOUNT);
-        assert_eq!(set.apply(&add("e1", LAPTOP, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e1", LAPTOP, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         assert_eq!(
             set.apply(&add("e2", LAPTOP, ACCOUNT)),
             DelegationOutcome::AlreadyAuthorised
         );
         assert_eq!(set.device_count(), 1);
 
-        assert_eq!(set.apply(&add("e3", PHONE, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e3", PHONE, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         assert_eq!(set.device_count(), 2);
     }
 
@@ -332,8 +350,14 @@ mod tests {
     #[test]
     fn removing_the_account_removes_its_devices() {
         let mut set = DeviceSet::new(ACCOUNT);
-        assert_eq!(set.apply(&add("e1", LAPTOP, ACCOUNT)), DelegationOutcome::Added);
-        assert_eq!(set.apply(&add("e2", PHONE, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e1", LAPTOP, ACCOUNT)),
+            DelegationOutcome::Added
+        );
+        assert_eq!(
+            set.apply(&add("e2", PHONE, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         set.remove_account();
         assert!(!set.is_authorised(LAPTOP));
         assert!(!set.is_authorised(PHONE));
@@ -362,13 +386,19 @@ mod tests {
     fn delegation_and_set_round_trip_through_serde() {
         let delegation = add("e1", LAPTOP, ACCOUNT);
         let json = serde_json::to_string(&delegation).expect("serialise");
-        assert!(json.contains("\"kind\":\"add\""), "kind serialises as add: {json}");
+        assert!(
+            json.contains("\"kind\":\"add\""),
+            "kind serialises as add: {json}"
+        );
         let back: DeviceDelegation = serde_json::from_str(&json).expect("deserialise");
         assert_eq!(back, delegation);
 
         let mut set = DeviceSet::new(ACCOUNT);
         assert_eq!(set.apply(&back), DelegationOutcome::Added);
-        assert_eq!(set.apply(&add("e2", PHONE, ACCOUNT)), DelegationOutcome::Added);
+        assert_eq!(
+            set.apply(&add("e2", PHONE, ACCOUNT)),
+            DelegationOutcome::Added
+        );
         let json = serde_json::to_string(&set).expect("serialise");
         let back: DeviceSet = serde_json::from_str(&json).expect("deserialise");
         assert_eq!(back, set);

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -123,7 +123,9 @@ fn world_journal_optional_subject_and_graph_produce_distinct_envelope_ids() {
 
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
     assert!(matches!(
-        admission.admit_append(&mut journal, op("wj-sg-1"), &e1, &ctx("alice", TENANT_A)).unwrap(),
+        admission
+            .admit_append(&mut journal, op("wj-sg-1"), &e1, &ctx("alice", TENANT_A))
+            .unwrap(),
         WorldJournalAdmissionOutcome::Committed { .. }
     ));
 }

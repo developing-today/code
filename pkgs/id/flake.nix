@@ -868,6 +868,7 @@
                 checkCommand = ''
                   cargo test --no-default-features --features sandbox,world --lib sandbox
                   cargo test --test toolchain_pin
+                  cargo test -p id-worlds --features sandbox-exec --lib host::host_recovery_tests -- --ignored --nocapture
                 '';
                 extraNativeBuildInputs = [
                   pkgs.binaryen
@@ -1149,7 +1150,11 @@
                 buildPhase = ''
                   # Vendored upstream crates: do not reformat code we do not
                   # own (#702), matching the vendor/** exclude in treefmt.toml.
+                  # Byte-preserved fixture snapshots: their manifest pins
+                  # SHA-256s of the copied bytes (#23588) — reformatting
+                  # them would corrupt the fixture by design.
                   find . -name '*.rs' -not -path '*/target/*' -not -path './vendor/*' \
+                    -not -path './preservation/*' \
                     -exec rustfmt --check --edition 2024 {} +
                 '';
                 installPhase = ''

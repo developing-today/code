@@ -231,10 +231,19 @@ fn test_generation_advances_on_reclassification() {
         }
         .authority_generation()
     };
-    let before = HashMap::from([(graph(1), QuerySensitivity::S0), (graph(2), QuerySensitivity::S1)]);
-    let reordered = HashMap::from([(graph(2), QuerySensitivity::S1), (graph(1), QuerySensitivity::S0)]);
+    let before = HashMap::from([
+        (graph(1), QuerySensitivity::S0),
+        (graph(2), QuerySensitivity::S1),
+    ]);
+    let reordered = HashMap::from([
+        (graph(2), QuerySensitivity::S1),
+        (graph(1), QuerySensitivity::S0),
+    ]);
     assert_eq!(generation(&before), generation(&reordered));
-    let reclassified = HashMap::from([(graph(1), QuerySensitivity::S3), (graph(2), QuerySensitivity::S1)]);
+    let reclassified = HashMap::from([
+        (graph(1), QuerySensitivity::S3),
+        (graph(2), QuerySensitivity::S1),
+    ]);
     assert_ne!(generation(&before), generation(&reclassified));
     let added = HashMap::from([
         (graph(1), QuerySensitivity::S0),

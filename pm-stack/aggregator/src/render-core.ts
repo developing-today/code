@@ -989,10 +989,17 @@ export interface ActionFormOpts {
   disabledReason?: string;
 }
 
-/** Stable DOM id for one card, from its object ref (#1444 fragments
- *  patch sections; #1443's in-place feedback finds cards by ref). */
-export function cardDomId(objectRef: string): string {
-  return `card-${objectRef.replace(/[^a-zA-Z0-9]+/g, "-")}`;
+/** DOM identity belongs to a semantic render occurrence, not the action
+ * object. Section + ancestor refs stay stable across sorting, while the
+ * same object in another section/path must not be stolen by a morph.
+ * Fixed-width UTF-16 encoding is injective (including punctuation and
+ * lone surrogates) and uses only selector-safe characters. Never use
+ * this ID as an action/comment objectRef. */
+export function cardDomId(objectRef: string, occurrence: readonly string[]): string {
+  return `card-${JSON.stringify([occurrence, objectRef])
+    .split("")
+    .map((unit) => unit.charCodeAt(0).toString(16).padStart(4, "0"))
+    .join("")}`;
 }
 
 /** The card's action history (#1445): every recorded action with its

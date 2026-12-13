@@ -44,7 +44,7 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot};
 
 use id_core::connectivity::connect;
 use id_core::frames::{read_frame, write_frame};
@@ -697,6 +697,22 @@ pub struct SessionAdmissions {
     pub admitted: Vec<EventId>,
 }
 
+/// The writer owns the replica until the index commits, even if the
+/// peer disconnects or the stream timeout fires while the write runs.
+#[derive(Debug)]
+pub(super) struct PendingSession {
+    pub(super) admissions: SessionAdmissions,
+    pub(super) replica: OwnedMutexGuard<Replica>,
+    pub(super) committed: oneshot::Sender<()>,
+}
+
+#[derive(Clone)]
+enum SessionSink {
+    Observe(Arc<dyn Fn(SessionAdmissions) + Send + Sync>),
+    Queue(mpsc::Sender<SessionAdmissions>),
+    Persist(mpsc::Sender<PendingSession>),
+}
+
 /// Accepts federation exchanges over iroh. Register with
 /// `Router::builder(..).accept(EXCHANGE_ALPN, ExchangeProtocol::new(replica))`.
 /// The replica is shared with the node's owner, which produces and
@@ -704,7 +720,7 @@ pub struct SessionAdmissions {
 #[derive(Clone)]
 pub struct ExchangeProtocol {
     replica: Arc<Mutex<Replica>>,
-    observer: Option<Arc<dyn Fn(SessionAdmissions) + Send + Sync>>,
+    sink: Option<SessionSink>,
 }
 
 impl ExchangeProtocol {
@@ -713,7 +729,7 @@ impl ExchangeProtocol {
     pub const fn new(replica: Arc<Mutex<Replica>>) -> Self {
         Self {
             replica,
-            observer: None,
+            sink: None,
         }
     }
 
@@ -729,7 +745,43 @@ impl ExchangeProtocol {
     ) -> Self {
         Self {
             replica,
-            observer: Some(observer),
+            sink: Some(SessionSink::Observe(observer)),
+        }
+    }
+
+    /// Reserve a bounded queue slot before touching the replica.
+    pub(super) fn queued(
+        replica: Arc<Mutex<Replica>>,
+        sender: mpsc::Sender<SessionAdmissions>,
+    ) -> Self {
+        Self {
+            replica,
+            sink: Some(SessionSink::Queue(sender)),
+        }
+    }
+
+    /// Require a durable receipt before replying to the initiator.
+    pub(super) fn durable(
+        replica: Arc<Mutex<Replica>>,
+        sender: mpsc::Sender<PendingSession>,
+    ) -> Self {
+        Self {
+            replica,
+            sink: Some(SessionSink::Persist(sender)),
+        }
+    }
+
+    /// Check under the replica lock. On failure the writer closes
+    /// its receiver before releasing the last uncommitted replica.
+    fn check_writer(&self) -> Result<()> {
+        match &self.sink {
+            Some(SessionSink::Persist(sender)) if sender.is_closed() => {
+                anyhow::bail!("the session writer stopped")
+            }
+            Some(SessionSink::Queue(sender)) if sender.is_closed() => {
+                anyhow::bail!("the session receiver stopped")
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -740,7 +792,7 @@ impl std::fmt::Debug for ExchangeProtocol {
         // protocol is its replica and whether it reports.
         f.debug_struct("ExchangeProtocol")
             .field("replica", &self.replica)
-            .field("observer", &self.observer.is_some())
+            .field("observer", &self.sink.is_some())
             .finish()
     }
 }
@@ -770,6 +822,7 @@ impl ExchangeProtocol {
         // replica for the length of the session timeout (#12636).
         let (own_inventory, own_summary, reply) = {
             let replica = self.replica.lock().await;
+            self.check_writer()?;
             let own_inventory = replica.inventory();
             let own_summary: BTreeMap<ObjectId, Digest32> = own_inventory.summary();
             let own_refused: BTreeSet<EventId> = replica.refused().keys().copied().collect();
@@ -797,8 +850,20 @@ impl ExchangeProtocol {
         // this replica admitted from elsewhere meanwhile.
         let remote_inventory =
             assemble_inventory(&own_inventory, &own_summary, &hello_summary, &transfer.ids);
-        let (server, admitted) = {
-            let mut replica = self.replica.lock().await;
+        // A slow manual consumer applies backpressure outside the
+        // replica lock. No await separates mutation from handoff.
+        let permit = match &self.sink {
+            Some(SessionSink::Queue(sender)) => Some(
+                sender
+                    .reserve()
+                    .await
+                    .context("the session receiver stopped")?,
+            ),
+            _ => None,
+        };
+        let (server, admitted, replica) = {
+            let mut replica = Arc::clone(&self.replica).lock_owned().await;
+            self.check_writer()?;
             // The responder's offer is computed before the initiator's
             // versions are admitted, in the same critical section, so
             // nothing this session receives can change what it offers —
@@ -844,17 +909,37 @@ impl ExchangeProtocol {
                     versions,
                 },
                 admitted,
+                replica,
             )
         };
-        // The session's admissions are final and the replica lock
-        // is released: report them before the reply is written, so
-        // a storing responder persists them as part of this session.
-        if let Some(observer) = &self.observer {
-            observer(SessionAdmissions {
-                initiator: hello.name.clone(),
-                now: hello.now,
-                admitted,
-            });
+        let admissions = SessionAdmissions {
+            initiator: hello.name,
+            now: hello.now,
+            admitted,
+        };
+        if let Some(permit) = permit {
+            permit.send(admissions);
+            drop(replica);
+        } else if let Some(SessionSink::Persist(sender)) = &self.sink
+            && !admissions.admitted.is_empty()
+        {
+            // Each outstanding write owns this unique lock, so a
+            // one-slot queue always has room. The writer drops the
+            // receipt on failure, never acknowledging a partial write.
+            let (committed, receipt) = oneshot::channel();
+            sender
+                .try_send(PendingSession {
+                    admissions,
+                    replica,
+                    committed,
+                })
+                .map_err(|_| anyhow::anyhow!("session writer unavailable"))?;
+            receipt.await.context("session write failed")?;
+        } else {
+            drop(replica);
+            if let Some(SessionSink::Observe(observer)) = &self.sink {
+                observer(admissions);
+            }
         }
         write_frame(send, &serde_json::to_vec(&server)?).await?;
         send.finish().context("finishing the transfer reply")?;

@@ -48,6 +48,10 @@ fn uncertified_profile_is_never_pure_and_modes_distinguish() {
         certified: false,
     };
     assert!(!uncertified.is_pure());
-    assert!(!CapabilityProfile::empty_pure().upsert(&uncertified).certified);
+    assert!(
+        !CapabilityProfile::empty_pure()
+            .upsert(&uncertified)
+            .certified
+    );
     assert_ne!(CompositionMode::Embed, CompositionMode::Integrate);
 }

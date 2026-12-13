@@ -81,7 +81,10 @@ impl ConformanceReport {
     #[must_use]
     pub const fn all_passed(&self) -> bool {
         let rows = self.results.as_slice();
-        if self.total == 0 || self.failed != 0 || self.passed != self.total || rows.len() != self.total
+        if self.total == 0
+            || self.failed != 0
+            || self.passed != self.total
+            || rows.len() != self.total
         {
             return false;
         }
@@ -93,6 +96,26 @@ impl ConformanceReport {
             index += 1;
         }
         true
+    }
+
+    /// True only if this passing report covers the caller's independently
+    /// declared matrix exactly once, with no missing, duplicate, or extra cases.
+    ///
+    /// The matrix is a list of (suite, stable case ID) pairs. Order is not
+    /// significant. This is a coverage check, not a report signature check.
+    #[must_use]
+    pub fn passes_exact_cases(&self, expected: &[(ConformanceSuite, &str)]) -> bool {
+        if !self.all_passed()
+            || expected.len() != self.total
+            || expected.iter().any(|(_, id)| id.is_empty())
+        {
+            return false;
+        }
+        let expected: BTreeSet<_> = expected.iter().copied().collect();
+        let executed: BTreeSet<_> = self.results.iter()
+            .map(|row| (row.suite, row.id.as_str()))
+            .collect();
+        expected.len() == self.total && executed.len() == self.total && expected == executed
     }
 
     /// Filter case results belonging to a specific [`ConformanceSuite`].
@@ -1085,6 +1108,37 @@ mod tests {
             let decoded: ConformanceReport = serde_json::from_str(&json).unwrap();
             assert!(!decoded.all_passed());
         }
+    }
+
+    #[test]
+    fn exact_matrix_requires_distinct_expected_cases_and_no_substitution() {
+        let expected = [
+            (ConformanceSuite::DeclarationMatrix, "declaration.format"),
+            (ConformanceSuite::C3SpecializationHonesty, "c3.disclosure"),
+        ];
+        let mut report = ConformanceReport {
+            platform: "fixture".to_owned(),
+            total: 2,
+            passed: 2,
+            failed: 0,
+            results: expected.iter().rev().map(|(suite, id)| ConformanceCaseResult {
+                id: (*id).to_owned(),
+                suite: *suite,
+                passed: true,
+                detail: String::new(),
+            }).collect(),
+        };
+        assert!(report.passes_exact_cases(&expected));
+        assert!(!report.passes_exact_cases(&[expected[0], expected[0]]));
+        assert!(!report.passes_exact_cases(&expected[..1]));
+
+        report.results[0].suite = ConformanceSuite::DeclarationMatrix;
+        assert!(report.all_passed());
+        assert!(!report.passes_exact_cases(&expected));
+
+        report.results[0] = report.results[1].clone();
+        assert!(report.all_passed());
+        assert!(!report.passes_exact_cases(&expected));
     }
 
     #[test]

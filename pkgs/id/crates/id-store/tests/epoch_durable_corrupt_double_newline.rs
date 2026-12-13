@@ -28,7 +28,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn signed_env(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -80,9 +86,15 @@ impl Reauthorizer for AllowReauth {
 fn double_newline_epoch_record_reported_as_corrupt() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("policy-epoch");
-    std::fs::write(&path, "42
+    std::fs::write(
+        &path, "42
 
-").unwrap();
+",
+    )
+    .unwrap();
     let src = FilePolicyEpochSource::new(&path);
-    assert!(matches!(src.current_epoch(), Err(PolicyEpochError::Corrupt { .. })));
+    assert!(matches!(
+        src.current_epoch(),
+        Err(PolicyEpochError::Corrupt { .. })
+    ));
 }

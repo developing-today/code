@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,7 +92,9 @@ impl Reauthorizer for AllowReauth {
 
 struct CondOut(HookId, Arc<AtomicBool>, Arc<AtomicUsize>);
 impl OutboxHook for CondOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
             Err("down".to_string())
@@ -120,17 +122,51 @@ fn world_journal_three_hook_partial_outbox_retries_only_middle_hook() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o1").unwrap(), f1, c1.clone())));
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o2").unwrap(), f2.clone(), c2.clone())));
-    pipeline.register_outbox(Arc::new(CondOut(HookId::new("o3").unwrap(), f3, c3.clone())));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o1").unwrap(),
+        f1,
+        c1.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o2").unwrap(),
+        f2.clone(),
+        c2.clone(),
+    )));
+    pipeline.register_outbox(Arc::new(CondOut(
+        HookId::new("o3").unwrap(),
+        f3,
+        c3.clone(),
+    )));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(3)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(3)).unwrap(),
+    );
 
-    let _ = admission.admit_append(&mut journal, op("wj-p3-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 0, 1));
+    let _ = admission
+        .admit_append(&mut journal, op("wj-p3-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert_eq!(
+        (
+            c1.load(Ordering::SeqCst),
+            c2.load(Ordering::SeqCst),
+            c3.load(Ordering::SeqCst)
+        ),
+        (1, 0, 1)
+    );
 
     f2.store(false, Ordering::SeqCst);
     let remaining = admission.pipeline().retry_outbox().unwrap();
     assert!(remaining.is_empty());
-    assert_eq!((c1.load(Ordering::SeqCst), c2.load(Ordering::SeqCst), c3.load(Ordering::SeqCst)), (1, 1, 1));
+    assert_eq!(
+        (
+            c1.load(Ordering::SeqCst),
+            c2.load(Ordering::SeqCst),
+            c3.load(Ordering::SeqCst)
+        ),
+        (1, 1, 1)
+    );
 }

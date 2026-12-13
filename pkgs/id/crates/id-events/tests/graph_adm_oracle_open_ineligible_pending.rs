@@ -31,7 +31,10 @@ fn open_mode_queues_non_member_as_pending() {
     };
 
     let outcome = adm.submit(sub, policy).expect("submit succeeds");
-    assert_eq!(outcome, AdmissionOutcome::Pending(PendingId::from("sub-guest")));
+    assert_eq!(
+        outcome,
+        AdmissionOutcome::Pending(PendingId::from("sub-guest"))
+    );
     assert!(adm.accepted().is_empty());
     assert!(adm.pending().contains_key(&PendingId::from("sub-guest")));
 }

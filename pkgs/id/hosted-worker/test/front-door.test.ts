@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import worker from "../src/worker.ts";
+import { WORLD_CALLER_CONTEXT_HEADER } from "../src/world-caller-context.ts";
 import { HDR_BINDING, HDR_JURISDICTION, HDR_ROUTED, UserDO } from "../src/user-do.ts";
 import { authTranscript, bodyHashHex } from "../src/bridge-auth.ts";
 import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
@@ -1021,4 +1022,229 @@ test("the front door fails closed on a malformed tenant state (#15538)", async (
   assert.equal(response.status, 503);
   assert.equal(((await response.json()) as { error: string }).error, "invalid_tenancy_registry_record");
   assert.equal(calls.stub, 0);
+});
+
+const WORLD_CALLER_CONTEXT_SECRET = "0123456789abcdef0123456789abcdef";
+const WORLD_CALLER_CONTEXT_ISSUER = "https://hosted.example";
+const WORLD_CALLER_CONTEXT_AUDIENCE = "world-service";
+const SPOOFED_BINDING_ID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+async function assertWorldCallerContext(request: Request): Promise<void> {
+  const token = request.headers.get(WORLD_CALLER_CONTEXT_HEADER);
+  assert.ok(token, "the service receives a server-minted caller context");
+  const [headerPart, claimsPart, signaturePart, ...rest] = token.split(".");
+  assert.equal(rest.length, 0);
+  assert.ok(headerPart && claimsPart && signaturePart);
+  assert.deepEqual(JSON.parse(Buffer.from(headerPart, "base64url").toString()), {
+    alg: "HS256",
+    typ: "id-world-caller+jwt",
+  });
+  const claims = JSON.parse(Buffer.from(claimsPart, "base64url").toString()) as Record<string, unknown>;
+  assert.equal(claims.iss, WORLD_CALLER_CONTEXT_ISSUER);
+  assert.equal(claims.aud, WORLD_CALLER_CONTEXT_AUDIENCE);
+  assert.equal(claims.sub, A);
+  assert.equal(claims.jurisdiction, "us", "the registry/caller record wins over query values");
+  assert.equal(typeof claims.iat, "number");
+  assert.equal(claims.exp, (claims.iat as number) + 30);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(WORLD_CALLER_CONTEXT_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const signature = Buffer.from(signaturePart, "base64url");
+  const signingInput = new TextEncoder().encode(`${headerPart}.${claimsPart}`);
+  assert.equal(await crypto.subtle.verify("HMAC", key, signature, signingInput), true);
+}
+
+test("world WebSocket and HTTPS fallback forward only a server-signed active caller context", async () => {
+  const forwarded: Request[] = [];
+  const service = {
+    async fetch(request: Request): Promise<Response> {
+      forwarded.push(request.clone());
+      return new Response("world service");
+    },
+  };
+  const { env, calls } = makeEnv();
+  const worldEnv = Object.assign(env, {
+    WORLD_SESSION_SERVICE: service,
+    WORLD_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE,
+  });
+
+  const websocket = await worker.fetch(
+    front(`/ws/world?session=ws-1&jurisdiction=eu&bindingId=${SPOOFED_BINDING_ID}&callerContext=forged`, {
+      headers: { upgrade: "websocket", [WORLD_CALLER_CONTEXT_HEADER]: "forged-token" },
+    }),
+    worldEnv,
+  );
+  assert.equal(websocket.status, 200);
+  assert.equal(await websocket.text(), "world service");
+
+  const batch = await worker.fetch(
+    front(`/id/session/http-1?session=batch&jurisdiction=fedramp&binding_id=${SPOOFED_BINDING_ID}`, {
+      method: "POST",
+      headers: { [WORLD_CALLER_CONTEXT_HEADER]: "forged-token" },
+      body: "batch-frame",
+    }),
+    worldEnv,
+  );
+  assert.equal(batch.status, 200);
+  assert.equal(await batch.text(), "world service");
+
+  const stream = await worker.fetch(
+    front(`/id/session/http-1/stream?session=stream&jurisdiction=eu`, { method: "GET" }),
+    worldEnv,
+  );
+  assert.equal(stream.status, 200);
+  assert.equal(await stream.text(), "world service");
+  assert.equal(calls.stub, 0, "world session requests never fall through to the tenant UserDO");
+  assert.equal(forwarded.length, 3);
+
+  for (const request of forwarded) {
+    assert.equal(request.headers.get("authorization"), null, "the bearer is consumed at the front door");
+    assert.equal(request.headers.get("x-binding-id"), null);
+    assert.equal(request.headers.get("x-jurisdiction"), null);
+    const query = new URL(request.url).searchParams;
+    assert.equal(query.has("jurisdiction"), false);
+    assert.equal(query.has("bindingId"), false);
+    assert.equal(query.has("binding_id"), false);
+    assert.equal(query.has("callerContext"), false);
+    await assertWorldCallerContext(request);
+  }
+  assert.equal(forwarded[0].headers.get("upgrade"), "websocket");
+  assert.equal(new URL(forwarded[0].url).searchParams.get("session"), "ws-1");
+  assert.equal(await forwarded[1].text(), "batch-frame");
+  assert.equal(new URL(forwarded[1].url).searchParams.get("session"), "batch");
+  assert.equal(new URL(forwarded[2].url).searchParams.get("session"), "stream");
+});
+
+test("world session routes fail closed when service or caller-context config is absent", async () => {
+  const noService = makeEnv();
+  const unavailable = await worker.fetch(front("/ws/world", { headers: { upgrade: "websocket" } }), noService.env);
+  assert.equal(unavailable.status, 503);
+  assert.equal(noService.calls.stub, 0);
+
+  let forwarded = 0;
+  const noContext = makeEnv();
+  const env = Object.assign(noContext.env, {
+    WORLD_SESSION_SERVICE: {
+      async fetch(_request: Request): Promise<Response> {
+        forwarded += 1;
+        return new Response("should not run");
+      },
+    },
+  });
+  const response = await worker.fetch(front("/id/session/http-2", { method: "POST", body: "batch" }), env);
+  assert.equal(response.status, 503);
+  assert.equal(forwarded, 0);
+  assert.equal(noContext.calls.stub, 0);
+});
+
+test("a suspended tenant cannot use the world WebSocket write channel", async () => {
+  let forwarded = 0;
+  const { env, calls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: "suspended",
+      tenant_jurisdiction: "us",
+    })),
+  );
+  const worldEnv = Object.assign(env, {
+    WORLD_SESSION_SERVICE: {
+      async fetch(_request: Request): Promise<Response> {
+        forwarded += 1;
+        return new Response("should not run");
+      },
+    },
+    WORLD_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE,
+  });
+  const response = await worker.fetch(front("/ws/world", { headers: { upgrade: "websocket" } }), worldEnv);
+  assert.equal(response.status, 403);
+  assert.equal(forwarded, 0);
+  assert.equal(calls.stub, 0);
+});
+
+test("world session service is not reached for an inactive binding", async () => {
+  let forwarded = 0;
+  const { env, calls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "inactive",
+      account_state: "active",
+      tenant_jurisdiction: "us",
+    })),
+  );
+  const worldEnv = Object.assign(env, {
+    WORLD_SESSION_SERVICE: {
+      async fetch(_request: Request): Promise<Response> {
+        forwarded += 1;
+        return new Response("should not run");
+      },
+    },
+    WORLD_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE,
+  });
+  const response = await worker.fetch(front("/ws/world", { headers: { upgrade: "websocket" } }), worldEnv);
+  assert.equal(response.status, 403);
+  assert.equal(forwarded, 0);
+  assert.equal(calls.stub, 0);
+});
+
+function lifecycleWorldEnv(tenantState: string) {
+  const forwarded: string[] = [];
+  const { env, calls } = makeEnv(
+    {},
+    registryDb((bindingId) => ({
+      binding_id: bindingId,
+      binding_status: "active",
+      account_state: "active",
+      tenant_state: tenantState,
+      tenant_jurisdiction: "us",
+    })),
+  );
+  const worldEnv = Object.assign(env, {
+    WORLD_SESSION_SERVICE: {
+      async fetch(request: Request): Promise<Response> {
+        forwarded.push(`${request.method} ${new URL(request.url).pathname}`);
+        return new Response("world service");
+      },
+    },
+    WORLD_CALLER_CONTEXT_SECRET: WORLD_CALLER_CONTEXT_SECRET,
+    WORLD_CALLER_CONTEXT_ISSUER: WORLD_CALLER_CONTEXT_ISSUER,
+    WORLD_CALLER_CONTEXT_AUDIENCE: WORLD_CALLER_CONTEXT_AUDIENCE,
+  });
+  return { worldEnv, calls, forwarded };
+}
+
+test("HTTPS world session fallback keeps lifecycle reads open but gates mutations", async () => {
+  for (const tenantState of ["suspended", "export_only"]) {
+    const { worldEnv, calls, forwarded } = lifecycleWorldEnv(tenantState);
+    for (const method of ["POST", "DELETE"] as const) {
+      const response = await worker.fetch(
+        front(`/id/session/${tenantState}`, { method, body: method === "POST" ? "batch" : undefined }),
+        worldEnv,
+      );
+      assert.equal(response.status, 403, `${tenantState} blocks ${method}`);
+    }
+    const stream = await worker.fetch(front(`/id/session/${tenantState}/stream`), worldEnv);
+    assert.equal(stream.status, 200, `${tenantState} preserves read-only SSE`);
+    assert.deepEqual(forwarded, [`GET /id/session/${tenantState}/stream`]);
+    assert.equal(calls.stub, 0);
+  }
+
+  const deleting = lifecycleWorldEnv("deleted");
+  const refused = await worker.fetch(front("/id/session/deleted/stream"), deleting.worldEnv);
+  assert.equal(refused.status, 403, "deleting tenants refuse even fallback reads");
+  assert.deepEqual(deleting.forwarded, []);
+  assert.equal(deleting.calls.stub, 0);
 });

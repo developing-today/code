@@ -72,6 +72,14 @@ export function createNavigation(deps: NavigationDeps): Navigation {
       const target = document.querySelector(targetSelector);
       if (target) {
         target.innerHTML = html;
+        // Only a committed file-list request may update the shareable URL.
+        // Opening a file and returning via browser Back restores this page.
+        if (targetSelector === "#file-list-content" && window.location.pathname === "/files") {
+          const query = new URL(url, window.location.href).search;
+          if (query !== window.location.search) {
+            window.history.replaceState(window.history.state, "", `/files${query}${window.location.hash}`);
+          }
+        }
         deps.onPartialSwapped(targetSelector);
       }
     } catch (err) {

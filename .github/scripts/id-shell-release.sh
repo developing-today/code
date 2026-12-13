@@ -41,7 +41,9 @@ if [[ ${1:-} == "--plan" ]]; then
   plan_only=1
   shift
 elif [[ ${1:-} == -* ]]; then
-  echo "id-shell-release: unknown argument $1" >&2
+  # %q on caller-controlled values: a newline-bearing argument/env
+  # value echoed raw forges a PASS verdict line (#24163, cf. #23863).
+  printf 'id-shell-release: unknown argument %q\n' "$1" >&2
   usage
 fi
 if [[ $plan_only == 1 ]]; then
@@ -51,7 +53,7 @@ else
 fi
 for arg in "$@"; do
   if [[ $arg == -* ]]; then
-    echo "id-shell-release: unknown argument $arg" >&2
+    printf 'id-shell-release: unknown argument %q\n' "$arg" >&2
     usage
   fi
 done
@@ -59,8 +61,28 @@ app=$1
 platform=$2
 outdir=${3:-}
 [[ $plan_only == 1 || -n $outdir ]] || usage
+# OUTDIR is first touched by mkdir after gate+build; a file/FIFO there
+# must refuse before any subprocess (#23766).
+if [[ $plan_only == 0 && (-e $outdir || -L $outdir) && ! -d $outdir ]]; then
+  printf 'id-shell-release: OUTDIR exists and is not a directory: %q\n' "$outdir" >&2
+  exit 2
+fi
+# GRADLE_VERSION is interpolated into a path and a download URL; only a
+# bounded dotted-numeric version may reach either (#23766).
+if [[ -n ${GRADLE_VERSION:-} && ! $GRADLE_VERSION =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+  printf 'id-shell-release: GRADLE_VERSION must be a dotted numeric version: %q\n' "$GRADLE_VERSION" >&2
+  exit 2
+fi
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+# Resolve symlinks before anchoring (#23967): dirname of the
+# invocation path is the symlink's tree, not this script's tree, so a
+# symlinked invocation would certify the wrong tree.
+script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
+if [[ -z $script_path ]]; then
+  printf 'id-shell-release: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$script_path")/../.." && pwd)"
 idroot="$root/pkgs/id"
 
 # Supported (app, platform) pairs and what gates them. A pair is added
@@ -107,11 +129,15 @@ id-android-shell/android)
   manifest="$idroot/crates/id-android-remote/Cargo.toml"
   ;;
 *)
-  echo "id-shell-release: unsupported app/platform: $app/$platform" >&2
+  printf 'id-shell-release: unsupported app/platform: %q/%q\n' "$app" "$platform" >&2
   exit 2
   ;;
 esac
 
+[[ -f $manifest ]] || {
+  echo "id-shell-release: manifest is not a regular file: $manifest" >&2
+  exit 1
+}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 [[ -n $version ]] || {
   echo "id-shell-release: no version in $manifest" >&2
@@ -120,6 +146,10 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 if [[ $kind == apk ]]; then
   # The APK names its own version; it must be the one the tag carries.
   gradle_app="$idroot/android/app/build.gradle.kts"
+  [[ -f $gradle_app ]] || {
+    echo "id-shell-release: gradle file is not a regular file: $gradle_app" >&2
+    exit 1
+  }
   apk_version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' "$gradle_app" | head -n 1)
   [[ $apk_version == "$version" ]] || {
     echo "id-shell-release: $gradle_app versionName '$apk_version' differs from $manifest version '$version'" >&2

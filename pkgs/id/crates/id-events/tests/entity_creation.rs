@@ -16,8 +16,8 @@ use std::collections::BTreeSet;
 use id_core::graph::append_list::AdmissionOutcome;
 use id_core::graph::attribute::{AdmissionRule, AppendMode};
 use id_events::entity_creation::{
-    Capability, EntityCreator, EntitySchema, EntitySubmission, SchemaError, SchemaRegistry,
-    ENTITY_CREATE_SCOPE,
+    Capability, ENTITY_CREATE_SCOPE, EntityCreator, EntitySchema, EntitySubmission, SchemaError,
+    SchemaRegistry,
 };
 use id_events::graph_admission::{AdmissionError, AdmissionPolicy};
 
@@ -93,7 +93,9 @@ fn type_scoped_capability_admits_only_its_type() {
     other.entity_type = "place".to_owned();
     other.id = "entity-2".to_owned();
     other.idempotency_key = "key-2".to_owned();
-    let error = creator.create_entity(other, &scoped, policy(7)).unwrap_err();
+    let error = creator
+        .create_entity(other, &scoped, policy(7))
+        .unwrap_err();
     assert_eq!(error.class(), "capability_refused");
     assert_eq!(creator.accepted().len(), 1);
 }
@@ -122,12 +124,10 @@ fn schema_invalid_entity_is_refused_at_validation_with_taxonomy_class() {
         .unwrap_err();
     assert_eq!(
         error,
-        id_events::entity_creation::EntityCreateError::Schema(
-            SchemaError::MissingRequiredField {
-                entity_type: "person".to_owned(),
-                field: "name".to_owned(),
-            }
-        )
+        id_events::entity_creation::EntityCreateError::Schema(SchemaError::MissingRequiredField {
+            entity_type: "person".to_owned(),
+            field: "name".to_owned(),
+        })
     );
     assert_eq!(error.class(), "missing_required_field");
     // Never reached admission: nothing accepted, nothing pending, and
@@ -159,11 +159,7 @@ fn unknown_schema_and_unsupported_version_use_their_taxonomy_classes() {
     unsupported.schema_version = 99;
     unsupported.idempotency_key = "key-99".to_owned();
     let error = creator
-        .create_entity(
-            unsupported,
-            &capability(&[ENTITY_CREATE_SCOPE]),
-            policy(7),
-        )
+        .create_entity(unsupported, &capability(&[ENTITY_CREATE_SCOPE]), policy(7))
         .unwrap_err();
     assert_eq!(error.class(), "unsupported_version");
     assert!(creator.accepted().is_empty());

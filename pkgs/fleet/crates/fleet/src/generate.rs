@@ -147,6 +147,12 @@ pub enum Algorithm {
     /// [`generate`] refuses this algorithm because the alphabet does
     /// not travel in a [`GenerateRequest`].
     GraphemePassword { len: usize },
+    /// A passphrase of `words` words sampled uniformly from the
+    /// pinned EFF large wordlist (GEN-02, #21758). Produced by
+    /// [`generate_passphrase`], which owns the policy;
+    /// [`generate`] refuses this algorithm because the policy does
+    /// not travel in a [`GenerateRequest`].
+    Passphrase { words: usize },
     /// An RFC 9562 UUIDv4 identifier (GEN-03, #18849). Produced by
     /// [`generate_uuid4`], which owns the construction;
     /// [`generate`] refuses this algorithm because the entry point
@@ -171,6 +177,7 @@ impl Algorithm {
             Algorithm::RandomBytes { .. } => "random-bytes",
             Algorithm::AsciiPassword { .. } => "ascii-password",
             Algorithm::GraphemePassword { .. } => "grapheme-password",
+            Algorithm::Passphrase { .. } => "passphrase",
             Algorithm::Uuid4 => "uuid4",
             Algorithm::TokenUrlsafe => "token-urlsafe",
         }
@@ -182,6 +189,7 @@ impl Algorithm {
             Algorithm::RandomBytes { .. } => false,
             Algorithm::AsciiPassword { .. } => false,
             Algorithm::GraphemePassword { .. } => false,
+            Algorithm::Passphrase { .. } => false,
             Algorithm::Uuid4 => false,
             Algorithm::TokenUrlsafe => false,
         }
@@ -196,6 +204,7 @@ impl Algorithm {
             ) => true,
             (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
             (Algorithm::GraphemePassword { .. }, Format::Raw) => true,
+            (Algorithm::Passphrase { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
             (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
             _ => false,
@@ -840,6 +849,7 @@ pub struct GeneratedArtifact {
     effective_entropy_bits: f64,
     password_profile: Option<&'static str>,
     password_constraints: Option<PasswordConstraintReceipt>,
+    passphrase: Option<PassphraseReceipt>,
     material: Material,
 }
 
@@ -848,6 +858,12 @@ struct PasswordConstraintReceipt {
     required_classes: Vec<String>,
     fallback_used: bool,
     rejection_attempts: usize,
+}
+
+#[derive(Debug)]
+struct PassphraseReceipt {
+    word_count: usize,
+    separator: String,
 }
 
 impl GeneratedArtifact {
@@ -931,6 +947,13 @@ impl GeneratedArtifact {
             receipt["constraint_rejection_attempts"] =
                 serde_json::json!(constraints.rejection_attempts);
         }
+        if let Some(passphrase) = &self.passphrase {
+            receipt["passphrase_word_count"] = serde_json::json!(passphrase.word_count);
+            receipt["passphrase_separator"] = serde_json::json!(passphrase.separator);
+            receipt["wordlist"] = serde_json::json!(EFF_LARGE_WORDLIST_NAME);
+            receipt["wordlist_word_count"] = serde_json::json!(EFF_LARGE_WORDLIST_WORD_COUNT);
+            receipt["wordlist_sha256"] = serde_json::json!(EFF_LARGE_WORDLIST_SHA256);
+        }
         receipt
     }
 }
@@ -976,6 +999,11 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                 "grapheme passwords carry an alphabet; use generate_grapheme_password",
             ));
         }
+        Algorithm::Passphrase { .. } => {
+            return Err(GenerateError::UnsupportedCapability(
+                "passphrases carry a policy; use generate_passphrase",
+            ));
+        }
         Algorithm::Uuid4 => {
             return Err(GenerateError::UnsupportedCapability(
                 "uuid4 generation is parameter-free; use generate_uuid4",
@@ -1015,9 +1043,11 @@ pub fn generate(
 
     let len = match request.algorithm {
         Algorithm::RandomBytes { len } => len,
-        // check() refuses password policies, Uuid4 and TokenUrlsafe before this point.
+        // check() refuses password policies, passphrases, Uuid4 and
+        // TokenUrlsafe before this point.
         Algorithm::AsciiPassword { .. }
         | Algorithm::GraphemePassword { .. }
+        | Algorithm::Passphrase { .. }
         | Algorithm::Uuid4
         | Algorithm::TokenUrlsafe => {
             unreachable!("checked above")
@@ -1055,6 +1085,7 @@ pub fn generate(
         locator: request.locator.clone(),
         effective_entropy_bits: (len as f64) * 8.0,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material,
     })
@@ -1383,6 +1414,140 @@ fn write_output_file(path: &Path, bytes: &[u8], mode: u32) -> Result<(), Generat
     }
 }
 
+/// A POSIX ustar archive sink for one public artifact and its separate
+/// secret, written to a single byte stream.
+///
+/// The archive carries exactly three entries, in order:
+///
+/// - `receipt.json` (mode 0644): a JSON object holding both artifacts'
+///   material-free [`GeneratedArtifact::receipt`] values under `public`
+///   and `secret` keys.
+/// - `public.bin` (mode 0644): the public artifact's material bytes.
+/// - `secret.bin` (mode 0600): the secret artifact's material bytes.
+///
+/// Public and secret material therefore stay separated inside one
+/// archive the same way [`FilePairSink`] separates them on disk: by
+/// entry name and by the entry permission mode a standard tar reader
+/// reports. The secret bytes pass through the same
+/// [`OutputPolicy::reveal_secret`] gate as every other sink: without an
+/// explicit reveal the archive is refused before any byte is written.
+/// Headers are deterministic (zero mtime, uid and gid, no owner names),
+/// so the same pair of artifacts always archives to the same bytes.
+/// The format is written directly — no compression and no external
+/// archive crate — and entry data is never buffered beyond the
+/// caller's own material slices.
+pub struct ArchiveSink<W> {
+    writer: W,
+}
+
+impl<W: Write> ArchiveSink<W> {
+    /// Wrap a byte writer that receives the archive stream.
+    pub fn new(writer: W) -> Self {
+        Self { writer }
+    }
+
+    /// Return the wrapped writer after archiving.
+    pub fn into_inner(self) -> W {
+        self.writer
+    }
+
+    /// Write the public and secret artifacts as one ustar archive.
+    ///
+    /// The caller must explicitly allow revealing secret material.
+    /// Classification and policy are both checked before any byte
+    /// reaches the writer, so a refused archive leaves it untouched.
+    pub fn materialize_archive(
+        &mut self,
+        public: &GeneratedArtifact,
+        secret: &GeneratedArtifact,
+        policy: OutputPolicy,
+    ) -> Result<(), GenerateError> {
+        if public.classification() != Classification::Public {
+            return Err(GenerateError::SinkDenied(
+                "public output requires public material",
+            ));
+        }
+        if secret.classification() != Classification::Secret {
+            return Err(GenerateError::SinkDenied(
+                "secret output requires secret material",
+            ));
+        }
+        let public_bytes = material_bytes(public, policy)?;
+        let secret_bytes = material_bytes(secret, policy)?;
+        let receipts = serde_json::json!({
+            "public": public.receipt(),
+            "secret": secret.receipt(),
+        });
+        let receipt_bytes = serde_json::to_vec(&receipts)
+            .map_err(|_| GenerateError::SinkFailure("unable to serialize archive receipt"))?;
+        write_archive_entry(&mut self.writer, "receipt.json", 0o644, &receipt_bytes)?;
+        write_archive_entry(&mut self.writer, "public.bin", 0o644, public_bytes)?;
+        write_archive_entry(&mut self.writer, "secret.bin", 0o600, secret_bytes)?;
+        self.writer
+            .write_all(&[0u8; 1024])
+            .map_err(|_| GenerateError::SinkFailure("unable to write archive material"))
+    }
+}
+
+/// Write one ustar entry: a 512-byte header, the data, and zero
+/// padding up to the next 512-byte boundary.
+fn write_archive_entry<W: Write>(
+    writer: &mut W,
+    name: &str,
+    mode: u32,
+    data: &[u8],
+) -> Result<(), GenerateError> {
+    let header = archive_header(name, mode, data.len() as u64)?;
+    writer
+        .write_all(&header)
+        .and_then(|()| writer.write_all(data))
+        .map_err(|_| GenerateError::SinkFailure("unable to write archive material"))?;
+    let padding = (512 - data.len() % 512) % 512;
+    if padding > 0 {
+        writer
+            .write_all(&[0u8; 512][..padding])
+            .map_err(|_| GenerateError::SinkFailure("unable to write archive material"))?;
+    }
+    Ok(())
+}
+
+/// Build one deterministic POSIX ustar header. Entry names are the
+/// fixed names of [`ArchiveSink`], always far below the 100-byte
+/// ustar name field; the size field holds 11 octal digits, far above
+/// the largest artifact this module can generate.
+fn archive_header(name: &str, mode: u32, size: u64) -> Result<[u8; 512], GenerateError> {
+    let mut header = [0u8; 512];
+    let name_bytes = name.as_bytes();
+    if name_bytes.len() > 100 {
+        return Err(GenerateError::SinkDenied("archive entry name is too long"));
+    }
+    header[..name_bytes.len()].copy_from_slice(name_bytes);
+    // Octal fields are zero-padded ASCII with a NUL terminator, per
+    // the ustar layout; the checksum field is spaces while summing.
+    fn write_octal(header: &mut [u8; 512], offset: usize, width: usize, value: u64) {
+        let text = format!("{:0width$o}", value, width = width - 1);
+        header[offset..offset + width - 1].copy_from_slice(text.as_bytes());
+        header[offset + width - 1] = 0;
+    }
+    write_octal(&mut header, 100, 8, u64::from(mode));
+    write_octal(&mut header, 108, 8, 0);
+    write_octal(&mut header, 116, 8, 0);
+    write_octal(&mut header, 124, 12, size);
+    write_octal(&mut header, 136, 12, 0);
+    header[148..156].fill(b' ');
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    write_octal(&mut header, 329, 8, 0);
+    write_octal(&mut header, 337, 8, 0);
+    let checksum: u64 = header.iter().map(|byte| u64::from(*byte)).sum();
+    let text = format!("{checksum:06o}");
+    header[148..154].copy_from_slice(text.as_bytes());
+    header[154] = 0;
+    header[155] = b' ';
+    Ok(header)
+}
+
 // ---------------------------------------------------------------------
 // GEN-02 slice 1 (#18658): uniform ASCII password policy sampler.
 //
@@ -1678,6 +1843,7 @@ pub fn generate_password(
         locator: policy.locator.clone(),
         effective_entropy_bits,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
@@ -1899,6 +2065,7 @@ pub fn generate_grapheme_password(
             locator: policy.locator.clone(),
             effective_entropy_bits,
             password_profile: None,
+            passphrase: None,
             password_constraints: None,
             material: Material::Secret(SecretBytes(Zeroizing::new(
                 std::mem::take(&mut *password).into_bytes(),
@@ -2172,6 +2339,7 @@ fn constrained_artifact(
         locator: policy.locator.clone(),
         effective_entropy_bits,
         password_profile: None,
+        passphrase: None,
         password_constraints: Some(PasswordConstraintReceipt {
             required_classes: class_names.to_vec(),
             fallback_used,
@@ -2179,6 +2347,187 @@ fn constrained_artifact(
         }),
         material: Material::Secret(SecretBytes(Zeroizing::new(
             std::mem::take(&mut *password).into_bytes(),
+        ))),
+    })
+}
+
+// ---------------------------------------------------------------------
+// GEN-02 passphrase slice (#21758): passphrases sampled uniformly
+// from the pinned EFF large wordlist.
+//
+// The wordlist is vendored byte-for-byte from the EFF's canonical
+// download (https://www.eff.org/files/2016/07/18/eff_large_wordlist.txt)
+// at `src/generate/eff_large_wordlist.txt` and pinned two ways: its
+// SHA-256 must equal [`EFF_LARGE_WORDLIST_SHA256`], and every line's
+// dice key must be the exact base-6 sequence 11111..=66666 in order.
+// Either check failing refuses generation before any entropy is
+// drawn, so a corrupted or swapped list can never silently change
+// the sample space. Each word is drawn with the same unbiased
+// rejection sampler as the grapheme generators, so a passphrase of
+// `n` words carries exactly `n * log2(7776)` bits of entropy.
+
+/// Stable wordlist identifier recorded in receipts.
+pub const EFF_LARGE_WORDLIST_NAME: &str = "eff-large-wordlist-1.0";
+
+/// Number of words in the pinned EFF large wordlist: 6^5.
+pub const EFF_LARGE_WORDLIST_WORD_COUNT: usize = 7776;
+
+/// SHA-256 of the pinned wordlist file's bytes, as vendored.
+pub const EFF_LARGE_WORDLIST_SHA256: &str =
+    "addd35536511597a02fa0a9ff1e5284677b8883b83e986e43f15a3db996b903e";
+
+const EFF_LARGE_WORDLIST_TEXT: &str = include_str!("generate/eff_large_wordlist.txt");
+
+/// Default number of words in a generated passphrase. Six words
+/// carry ~77.5 bits, above the module's 70-bit default floor.
+pub const DEFAULT_PASSPHRASE_WORDS: usize = 6;
+
+/// Maximum number of words in a generated passphrase.
+pub const MAX_PASSPHRASE_WORDS: usize = 64;
+
+/// Default separator joining passphrase words.
+pub const DEFAULT_PASSPHRASE_SEPARATOR: &str = "-";
+
+/// A passphrase policy: how many words to draw from the pinned EFF
+/// large wordlist, and how to join them. The wordlist itself is not
+/// a policy input — it is pinned by the module — so every caller
+/// samples the same space and receipts stay comparable.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PassphrasePolicy {
+    /// Number of words in the generated passphrase.
+    pub words: usize,
+    /// Separator inserted between words. May be empty; must not
+    /// contain control characters.
+    pub separator: String,
+    /// Optional non-secret display name or path, copied to the receipt.
+    pub locator: Option<String>,
+    /// Optional entropy floor override. `None` uses the default
+    /// [`DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS`] floor.
+    pub entropy_floor_bits: Option<u32>,
+}
+
+impl Default for PassphrasePolicy {
+    fn default() -> Self {
+        PassphrasePolicy {
+            words: DEFAULT_PASSPHRASE_WORDS,
+            separator: DEFAULT_PASSPHRASE_SEPARATOR.to_string(),
+            locator: None,
+            entropy_floor_bits: None,
+        }
+    }
+}
+
+/// Verify the pin and return the wordlist words in dice order.
+///
+/// The checksum runs over the vendored bytes on every call: 7,776
+/// short lines hash in well under a millisecond, and re-verifying
+/// per call means no caller can observe an unverified list.
+fn eff_large_wordlist() -> Result<Vec<&'static str>, GenerateError> {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(EFF_LARGE_WORDLIST_TEXT.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        hex.push_str(&format!("{byte:02x}"));
+    }
+    if hex != EFF_LARGE_WORDLIST_SHA256 {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "pinned EFF wordlist checksum does not match its pin",
+        ));
+    }
+    let mut words = Vec::with_capacity(EFF_LARGE_WORDLIST_WORD_COUNT);
+    for (index, line) in EFF_LARGE_WORDLIST_TEXT.lines().enumerate() {
+        let (key, word) = line
+            .split_once('\t')
+            .ok_or(GenerateError::PolicyUnsatisfiable(
+                "pinned EFF wordlist line is malformed",
+            ))?;
+        // The dice key for this position: five base-6 digits, each
+        // one higher than the numeric digit, most significant first.
+        let mut remainder = index;
+        let mut expected = [0u8; 5];
+        for slot in expected.iter_mut().rev() {
+            *slot = b'1' + u8::try_from(remainder % 6).expect("base-6 digit fits in u8");
+            remainder /= 6;
+        }
+        if key.as_bytes() != expected || word.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "pinned EFF wordlist sequence does not match its pin",
+            ));
+        }
+        words.push(word);
+    }
+    if words.len() != EFF_LARGE_WORDLIST_WORD_COUNT {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "pinned EFF wordlist word count does not match its pin",
+        ));
+    }
+    Ok(words)
+}
+
+/// Generate a passphrase from the pinned EFF large wordlist.
+///
+/// Each word is an independent uniform draw over all 7,776 entries,
+/// so the effective entropy is exactly `words * log2(7776)` bits.
+/// Validation of the policy and the wordlist pin happens before any
+/// entropy is drawn; an entropy failure returns no artifact.
+pub fn generate_passphrase(
+    policy: &PassphrasePolicy,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    if policy.words == 0 {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "passphrase must contain at least one word",
+        ));
+    }
+    if policy.words > MAX_PASSPHRASE_WORDS {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "passphrase word count exceeds the passphrase limit",
+        ));
+    }
+    if policy.separator.chars().any(char::is_control) {
+        return Err(GenerateError::InvalidRequest(
+            "passphrase separator contains a control character",
+        ));
+    }
+    let words = eff_large_wordlist()?;
+    let effective_entropy_bits = (policy.words as f64) * (words.len() as f64).log2();
+    let entropy_floor_bits = policy
+        .entropy_floor_bits
+        .unwrap_or(DEFAULT_PASSWORD_ENTROPY_FLOOR_BITS);
+    if effective_entropy_bits < f64::from(entropy_floor_bits) {
+        return Err(GenerateError::PolicyUnsatisfiable(
+            "effective entropy is below the policy floor",
+        ));
+    }
+    let mut passphrase = Zeroizing::new(String::new());
+    for position in 0..policy.words {
+        if position > 0 {
+            passphrase.push_str(&policy.separator);
+        }
+        let index = draw_uniform_index(words.len(), entropy)?;
+        passphrase.push_str(words[index]);
+    }
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::Passphrase {
+            words: policy.words,
+        },
+        format: Format::Raw,
+        locator: policy.locator.clone(),
+        effective_entropy_bits,
+        password_profile: None,
+        password_constraints: None,
+        passphrase: Some(PassphraseReceipt {
+            word_count: policy.words,
+            separator: policy.separator.clone(),
+        }),
+        material: Material::Secret(SecretBytes(Zeroizing::new(
+            std::mem::take(&mut *passphrase).into_bytes(),
         ))),
     })
 }
@@ -2238,6 +2587,7 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
         locator: None,
         effective_entropy_bits: 122.0,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material: Material::Public(text.into_bytes()),
     })
@@ -2334,6 +2684,7 @@ pub fn generate_token_urlsafe(
         locator: None,
         effective_entropy_bits: TOKEN_URLSAFE_ENTROPY_BITS as f64,
         password_profile: None,
+        passphrase: None,
         password_constraints: None,
         material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
     })
@@ -2980,6 +3331,230 @@ mod tests {
         ));
         assert!(!public_path.exists(), "denied output created a public file");
         assert!(!secret_path.exists(), "denied output created a secret file");
+    }
+
+    /// Parse one ustar entry at `offset` in an archive-sink test stream,
+    /// verifying the header checksum and magic against the ustar layout.
+    /// Returns (name, mode, data, next_offset).
+    fn parse_archive_entry(stream: &[u8], offset: usize) -> (String, u32, Vec<u8>, usize) {
+        let header = &stream[offset..offset + 512];
+        let name_end = header[..100].iter().position(|b| *b == 0).unwrap();
+        let name = String::from_utf8(header[..name_end].to_vec()).unwrap();
+        let parse_octal = |field: &[u8]| {
+            let text: String = field
+                .iter()
+                .take_while(|b| **b != 0 && **b != b' ')
+                .map(|b| *b as char)
+                .collect();
+            u64::from_str_radix(text.trim(), 8).unwrap()
+        };
+        let mode = parse_octal(&header[100..108]) as u32;
+        let size = parse_octal(&header[124..136]) as usize;
+        // Oracle: the stored checksum is the sum of the header bytes
+        // with the checksum field itself counted as spaces.
+        let stored = parse_octal(&header[148..156]);
+        let computed: u64 = header
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                if (148..156).contains(&i) {
+                    u64::from(b' ')
+                } else {
+                    u64::from(*b)
+                }
+            })
+            .sum();
+        assert_eq!(stored, computed, "ustar checksum oracle");
+        assert_eq!(&header[257..263], b"ustar\0", "ustar magic oracle");
+        let data = stream[offset + 512..offset + 512 + size].to_vec();
+        let next = offset + 512 + size.div_ceil(512) * 512;
+        (name, mode, data, next)
+    }
+
+    fn archive_test_pair() -> (GeneratedArtifact, GeneratedArtifact) {
+        let mut public_entropy = CountingEntropy::new(0x10);
+        let public = generate(
+            &GenerateRequest {
+                classification: Classification::Public,
+                ..GenerateRequest::secret_random_bytes(16)
+            },
+            &mut public_entropy,
+            None,
+        )
+        .unwrap();
+        let mut secret_entropy = CountingEntropy::new(0x80);
+        let secret = generate(
+            &GenerateRequest::secret_random_bytes(24),
+            &mut secret_entropy,
+            None,
+        )
+        .unwrap();
+        (public, secret)
+    }
+
+    /// Oracle: the archive holds exactly a material-free receipt entry
+    /// (0644), the public material entry (0644) and the secret material
+    /// entry (0600), in that order, followed by the zero end blocks;
+    /// parsing the entries back recovers both materials byte-exactly.
+    #[test]
+    fn archive_sink_separates_public_and_secret_entries() {
+        let (public, secret) = archive_test_pair();
+        let mut sink = ArchiveSink::new(Vec::new());
+        sink.materialize_archive(
+            &public,
+            &secret,
+            OutputPolicy {
+                reveal_secret: true,
+            },
+        )
+        .unwrap();
+        let stream = sink.into_inner();
+        assert_eq!(stream.len() % 512, 0, "archive is block aligned");
+
+        let (name, mode, data, next) = parse_archive_entry(&stream, 0);
+        assert_eq!(name, "receipt.json");
+        assert_eq!(mode, 0o644, "receipt entry mode oracle");
+        let receipts: serde_json::Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(receipts["public"], public.receipt());
+        assert_eq!(receipts["secret"], secret.receipt());
+        let receipt_text = String::from_utf8(data).unwrap();
+        assert_no_material(&receipt_text, secret.secret().unwrap().expose());
+        assert_no_material(&receipt_text, public.public().unwrap());
+
+        let (name, mode, data, next) = parse_archive_entry(&stream, next);
+        assert_eq!(name, "public.bin");
+        assert_eq!(mode, 0o644, "public entry mode oracle");
+        assert_eq!(data, public.public().unwrap());
+
+        let (name, mode, data, next) = parse_archive_entry(&stream, next);
+        assert_eq!(name, "secret.bin");
+        assert_eq!(mode, 0o600, "secret entry mode oracle");
+        assert_eq!(data, secret.secret().unwrap().expose());
+
+        assert_eq!(stream.len() - next, 1024, "two zero end blocks");
+        assert!(stream[next..].iter().all(|b| *b == 0));
+    }
+
+    /// Oracle: a denied secret reveal — or a misclassified pair —
+    /// writes no archive bytes at all.
+    #[test]
+    fn archive_sink_refuses_without_reveal_or_on_misclassification() {
+        let (public, secret) = archive_test_pair();
+
+        let mut denied = ArchiveSink::new(Vec::new());
+        assert!(matches!(
+            denied.materialize_archive(&public, &secret, OutputPolicy::default()),
+            Err(GenerateError::SinkDenied(_))
+        ));
+        assert!(denied.into_inner().is_empty(), "denied archive wrote bytes");
+
+        let mut swapped = ArchiveSink::new(Vec::new());
+        assert!(matches!(
+            swapped.materialize_archive(
+                &secret,
+                &public,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            ),
+            Err(GenerateError::SinkDenied(
+                "public output requires public material"
+            ))
+        ));
+        assert!(swapped.into_inner().is_empty());
+
+        let mut wrong_secret = ArchiveSink::new(Vec::new());
+        assert!(matches!(
+            wrong_secret.materialize_archive(
+                &public,
+                &public,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            ),
+            Err(GenerateError::SinkDenied(
+                "secret output requires secret material"
+            ))
+        ));
+        assert!(wrong_secret.into_inner().is_empty());
+    }
+
+    /// Oracle: writer failures surface only the static archive reason,
+    /// never the writer's own message.
+    #[test]
+    fn archive_sink_redacts_writer_errors() {
+        struct FailingWriter;
+        impl Write for FailingWriter {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("sensitive-writer-message"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let (public, secret) = archive_test_pair();
+        let error = ArchiveSink::new(FailingWriter)
+            .materialize_archive(
+                &public,
+                &secret,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            )
+            .unwrap_err();
+        assert_eq!(
+            error,
+            GenerateError::SinkFailure("unable to write archive material")
+        );
+        assert!(!error.to_string().contains("sensitive-writer-message"));
+        assert!(!format!("{error:?}").contains("sensitive-writer-message"));
+    }
+
+    proptest! {
+        // Oracle: for arbitrary material lengths — including lengths
+        // crossing the 512-byte block boundary — parsing the archive
+        // entries back recovers both materials byte-exactly, with the
+        // secret entry at mode 0600 and the public entry at 0644.
+        #[test]
+        fn archive_sink_binary_round_trip(
+            public_len in 16usize..600,
+            secret_len in 16usize..600,
+        ) {
+            let mut public_entropy = CountingEntropy::new(0x10);
+            let public = generate(
+                &GenerateRequest {
+                    classification: Classification::Public,
+                    ..GenerateRequest::secret_random_bytes(public_len)
+                },
+                &mut public_entropy,
+                None,
+            )
+            .unwrap();
+            let mut secret_entropy = CountingEntropy::new(0x80);
+            let secret = generate(
+                &GenerateRequest::secret_random_bytes(secret_len),
+                &mut secret_entropy,
+                None,
+            )
+            .unwrap();
+            let mut sink = ArchiveSink::new(Vec::new());
+            sink.materialize_archive(
+                &public,
+                &secret,
+                OutputPolicy {
+                    reveal_secret: true,
+                },
+            )
+            .unwrap();
+            let stream = sink.into_inner();
+            let (_, _, _, next) = parse_archive_entry(&stream, 0);
+            let (_, mode, data, next) = parse_archive_entry(&stream, next);
+            prop_assert_eq!(mode, 0o644);
+            prop_assert_eq!(data, public.public().unwrap());
+            let (_, mode, data, _) = parse_archive_entry(&stream, next);
+            prop_assert_eq!(mode, 0o600);
+            prop_assert_eq!(data, secret.secret().unwrap().expose());
+        }
     }
 
     /// Oracle: stdout contains exactly the selected material bytes; receipts
@@ -4851,5 +5426,83 @@ mod tests {
             IdEncoding::Base36Lower.decode("0_"),
             Err(IdEncodingError::InvalidDigit)
         );
+    }
+
+    #[test]
+    fn pinned_eff_wordlist_matches_its_pin() {
+        // Oracle: the EFF large wordlist's published shape — 7,776
+        // words in dice order, opening on "abacus", closing on
+        // "zoom" — plus the module's SHA-256 pin, both re-verified
+        // by eff_large_wordlist() itself.
+        let words = eff_large_wordlist().expect("the vendored wordlist matches its pin");
+        assert_eq!(words.len(), EFF_LARGE_WORDLIST_WORD_COUNT);
+        assert_eq!(words.first(), Some(&"abacus"));
+        assert_eq!(words.last(), Some(&"zoom"));
+        assert_eq!(EFF_LARGE_WORDLIST_SHA256.len(), 64);
+    }
+
+    #[test]
+    fn passphrase_draws_each_word_uniformly_from_the_pinned_list() {
+        // Oracle: an all-zero entropy stream draws index 0 for every
+        // word, so the default policy must render the first wordlist
+        // word ("abacus") six times, joined by the default separator,
+        // with entropy exactly 6 * log2(7776).
+        let artifact = generate_passphrase(&PassphrasePolicy::default(), &mut ConstantEntropy(0))
+            .expect("the default policy satisfies its default entropy floor");
+        assert_eq!(
+            password_string(&artifact),
+            "abacus-abacus-abacus-abacus-abacus-abacus"
+        );
+        assert_eq!(artifact.algorithm(), Algorithm::Passphrase { words: 6 });
+        assert_eq!(artifact.classification(), Classification::Secret);
+        let expected_entropy = 6.0 * (EFF_LARGE_WORDLIST_WORD_COUNT as f64).log2();
+        assert!((artifact.effective_entropy_bits() - expected_entropy).abs() < 1e-9);
+        let receipt = artifact.receipt();
+        assert_eq!(receipt["algorithm"], "passphrase");
+        assert_eq!(receipt["passphrase_word_count"], 6);
+        assert_eq!(receipt["passphrase_separator"], "-");
+        assert_eq!(receipt["wordlist"], EFF_LARGE_WORDLIST_NAME);
+        assert_eq!(receipt["wordlist_word_count"], 7776);
+        assert_eq!(receipt["wordlist_sha256"], EFF_LARGE_WORDLIST_SHA256);
+    }
+
+    #[test]
+    fn passphrase_refusals_draw_no_entropy() {
+        // Oracle: CountingEntropy's draw count — every refusal below
+        // (no words, too many words, a control-character separator,
+        // and five words at ~64.6 bits against the 70-bit default
+        // floor) happens before the first draw.
+        let policies = [
+            PassphrasePolicy {
+                words: 0,
+                ..PassphrasePolicy::default()
+            },
+            PassphrasePolicy {
+                words: MAX_PASSPHRASE_WORDS + 1,
+                ..PassphrasePolicy::default()
+            },
+            PassphrasePolicy {
+                separator: "\n".to_string(),
+                ..PassphrasePolicy::default()
+            },
+            PassphrasePolicy {
+                words: 5,
+                ..PassphrasePolicy::default()
+            },
+        ];
+        for policy in policies {
+            let mut entropy = CountingEntropy::new(0x2a);
+            assert!(generate_passphrase(&policy, &mut entropy).is_err());
+            assert_eq!(entropy.draws, 0);
+        }
+    }
+
+    #[test]
+    fn passphrase_entropy_failure_returns_no_artifact() {
+        // Oracle: FailingEntropy always fails, so generation must
+        // surface EntropyUnavailable rather than a partial artifact.
+        let mut entropy = FailingEntropy { draws: 0 };
+        let result = generate_passphrase(&PassphrasePolicy::default(), &mut entropy);
+        assert_eq!(result.unwrap_err(), GenerateError::EntropyUnavailable);
     }
 }

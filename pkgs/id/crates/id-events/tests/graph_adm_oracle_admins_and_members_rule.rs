@@ -40,7 +40,8 @@ fn admins_and_members_vs_owner_only_eligibility() {
         signature_valid: true,
     };
     assert_eq!(
-        adm.submit(admin_sub, both_policy.clone()).expect("admin ok"),
+        adm.submit(admin_sub, both_policy.clone())
+            .expect("admin ok"),
         AdmissionOutcome::Accepted
     );
     assert_eq!(

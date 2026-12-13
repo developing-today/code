@@ -548,6 +548,24 @@ pub const BROKER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// per-attempt ceiling, in one obvious place.
 pub const SUBPROCESS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Per-invocation ceiling on a single `bws` call on the WRITE
+/// path ([`BwsStore`]: the pre-write `secret list`, the replace
+/// `secret delete`, the `secret create`, and the read-back
+/// `secret list` + `secret get` — all four run on the store's one
+/// runner). A write is not a fallback tier in a chain: there is
+/// no next source to fail over to, so the fast-fail discipline of
+/// [`SUBPROCESS_ATTEMPT_TIMEOUT`] buys nothing here — and its
+/// 10 s bound sits below the service's real latency on a slow
+/// network. Measured 2026-12-12: a healthy `bws secret list`
+/// took ~14 s from this seat, so every `fleet secrets set` died
+/// at its pre-write existence check with `bws secret list:
+/// timed out after 10s`, while the same list run directly
+/// completed fine. The write ceiling matches the codebase's long
+/// budget ([`BROKER_RETRY_BUDGET`]): long enough to ride out a
+/// slow-but-healthy service, still a hard bound — a genuinely
+/// wedged child is killed, never waited on forever.
+pub const BWS_WRITE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// Ceiling on the `--version` probe [`program_runs`] runs against
 /// a candidate program. A healthy candidate answers instantly, so
 /// the probe gets a shorter bound than a real invocation: a wedged
@@ -2143,9 +2161,17 @@ impl BwsStore {
     /// config does not (the [`OpSource`] env-first pattern).
     pub const PROJECT_ID_ENV: &'static str = "FLEET_BWS_PROJECT_ID";
 
+    /// The runner the write path runs on: the token runner with
+    /// the write ceiling ([`BWS_WRITE_ATTEMPT_TIMEOUT`]), not the
+    /// shared fallback ceiling — see the constant for the
+    /// slow-service measurement that forced the split.
+    fn write_runner() -> BwsTokenRunner {
+        BwsTokenRunner::from_environment().with_timeout(BWS_WRITE_ATTEMPT_TIMEOUT)
+    }
+
     pub fn new(project_id: String) -> BwsStore {
         BwsStore {
-            runner: Box::new(BwsTokenRunner::from_environment()),
+            runner: Box::new(Self::write_runner()),
             project_id,
         }
     }
@@ -3550,6 +3576,20 @@ mod tests {
                 other => Err(format!("unexpected args: {other:?}")),
             }
         }
+    }
+
+    #[test]
+    fn bws_store_runner_carries_the_write_attempt_timeout() {
+        // Oracle: the 2026-12-12 defect report — `fleet secrets
+        // set` died at its pre-write `bws secret list` because
+        // the store's runner inherited the 10 s
+        // SUBPROCESS_ATTEMPT_TIMEOUT while a healthy list takes
+        // ~14 s on this seat's network. The store's runner must
+        // carry the write ceiling (the broker-budget 120 s),
+        // strictly above the shared fallback ceiling.
+        assert_eq!(BWS_WRITE_ATTEMPT_TIMEOUT, BROKER_RETRY_BUDGET);
+        assert!(BWS_WRITE_ATTEMPT_TIMEOUT > SUBPROCESS_ATTEMPT_TIMEOUT);
+        assert_eq!(BwsStore::write_runner().timeout, BWS_WRITE_ATTEMPT_TIMEOUT);
     }
 
     #[test]

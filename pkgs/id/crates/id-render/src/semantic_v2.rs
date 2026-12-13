@@ -173,8 +173,14 @@ pub fn parse_number(raw: Option<&String>) -> Option<f64> {
 /// numbers, at least one and at most [`MAX_SPARKLINE_POINTS`].
 #[must_use]
 pub fn parse_points(raw: &str) -> Option<Vec<f64>> {
-    let points: Option<Vec<f64>> = raw
-        .split(',')
+    parse_point_fields(raw.split(','))
+}
+
+fn parse_point_fields<'a>(fields: impl Iterator<Item = &'a str>) -> Option<Vec<f64>> {
+    // One surplus field distinguishes an exact-limit series from overflow.
+    // Do not parse or allocate entries for the rest of an over-limit series.
+    let points: Option<Vec<f64>> = fields
+        .take(MAX_SPARKLINE_POINTS + 1)
         .map(|p| p.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
         .collect();
     points.filter(|p| !p.is_empty() && p.len() <= MAX_SPARKLINE_POINTS)
@@ -184,6 +190,9 @@ pub fn parse_points(raw: &str) -> Option<Vec<f64>> {
 /// values with at most three decimals.
 #[must_use]
 pub fn format_number(v: f64) -> String {
+    if v.is_finite() && v.abs() >= 1e21 {
+        return format!("{v:e}");
+    }
     let rounded = (v * 1000.0).round() / 1000.0;
     let mut s = format!("{rounded:.3}");
     while s.ends_with('0') {
@@ -206,6 +215,17 @@ pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)>
     (max > min).then(|| (min, value.clamp(min, max), max))
 }
 
+// Finite endpoints of opposite sign can have an infinite difference.
+// Halve all three inputs only in that case, preserving the normal fast path.
+fn finite_range_fraction(value: f64, min: f64, max: f64) -> f64 {
+    let span = max - min;
+    if span.is_finite() {
+        (value - min) / span
+    } else {
+        (value * 0.5 - min * 0.5) / (max * 0.5 - min * 0.5)
+    }
+}
+
 /// Whole percent of `value` between `min` and `max`, rounded down.
 #[must_use]
 #[allow(
@@ -214,7 +234,7 @@ pub fn meter_values(attrs: &BTreeMap<String, String>) -> Option<(f64, f64, f64)>
     reason = "the ratio is clamped to 0..=1 before scaling, so the result fits in 0..=100"
 )]
 pub fn meter_percent(min: f64, value: f64, max: f64) -> u8 {
-    let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let ratio = finite_range_fraction(value, min, max).clamp(0.0, 1.0);
     (ratio * 100.0).floor() as u8
 }
 
@@ -225,7 +245,7 @@ pub fn meter_percent(min: f64, value: f64, max: f64) -> u8 {
     reason = "cell counts are tiny and the ratio is clamped to 0..=1"
 )]
 fn meter_bar(min: f64, value: f64, max: f64, charset: Charset) -> String {
-    let ratio = ((value - min) / (max - min)).clamp(0.0, 1.0);
+    let ratio = finite_range_fraction(value, min, max).clamp(0.0, 1.0);
     let filled = ((ratio * METER_BAR_CELLS as f64).round() as usize).min(METER_BAR_CELLS);
     let (on, off) = match charset {
         Charset::Unicode => ('█', '░'),
@@ -295,27 +315,33 @@ fn ramp_char(v: f64, lo: f64, hi: f64, charset: Charset) -> char {
     if hi <= lo {
         return ramp[ramp.len() / 2];
     }
-    let level = (((v - lo) / (hi - lo)) * 7.0).round().clamp(0.0, 7.0) as usize;
+    let level = (finite_range_fraction(v, lo, hi) * 7.0).round().clamp(0.0, 7.0) as usize;
     ramp[level]
 }
 
-/// Render `points` as one character per point on the [`Charset`]'s ramp.
-#[must_use]
-pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
-    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+fn glyphs_for_range(points: &[f64], lo: f64, hi: f64, charset: Charset) -> String {
     points
         .iter()
         .map(|&v| ramp_char(v, lo, hi, charset))
         .collect()
 }
 
+/// Render `points` as one character per point on the [`Charset`]'s ramp.
+#[must_use]
+pub fn sparkline_glyphs(points: &[f64], charset: Charset) -> String {
+    sparkline_summary(points).map_or_else(String::new, |(lo, hi, _)| {
+        glyphs_for_range(points, lo, hi, charset)
+    })
+}
+
 /// `min`, `max` and `last` of a non-empty series.
 #[must_use]
 pub fn sparkline_summary(points: &[f64]) -> Option<(f64, f64, f64)> {
     let last = *points.last()?;
-    let lo = points.iter().copied().fold(f64::INFINITY, f64::min);
-    let hi = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = points.iter().fold(
+        (f64::INFINITY, f64::NEG_INFINITY),
+        |(lo, hi), &value| (lo.min(value), hi.max(value)),
+    );
     Some((lo, hi, last))
 }
 
@@ -353,7 +379,7 @@ fn degrade_sparkline(attrs: &BTreeMap<String, String>, charset: Charset) -> Sema
                 "text",
                 format!(
                     "{title}: {} (min {}, max {}, last {}{unit})",
-                    sparkline_glyphs(&points, charset),
+                    glyphs_for_range(&points, lo, hi, charset),
                     format_number(lo),
                     format_number(hi),
                     format_number(last),
@@ -450,6 +476,17 @@ mod tests {
     }
 
     #[test]
+    fn finite_extreme_ranges_keep_meter_and_sparkline_output() {
+        let large = 1e308;
+        assert_eq!(format_number(large), "1e308");
+        assert_eq!(format_number(-large), "-1e308");
+        assert_eq!(meter_percent(-large, 0.0, large), 50);
+        assert_eq!(meter_percent(-large, large, large), 100);
+        assert_eq!(meter_bar(-large, 0.0, large, Charset::Ascii), "[#####-----]");
+        assert_eq!(sparkline_glyphs(&[-large, 0.0, large], Charset::Unicode), "▁▅█");
+    }
+
+    #[test]
     fn meter_degrades_to_one_text_line_in_both_charsets() {
         let m = el(
             "meter",
@@ -540,6 +577,36 @@ mod tests {
         let a = text_of(&degrade(&s, Charset::Ascii));
         assert!(a.is_ascii(), "{a}");
         assert!(a.contains("_-.#"), "{a}");
+    }
+
+    #[test]
+    fn sparkline_fallback_keeps_each_glyph_at_the_point_limit() {
+        let encoded = vec!["-2,6"; MAX_SPARKLINE_POINTS / 2].join(",");
+        let s = el(
+            "sparkline",
+            &[("title", "Load"), ("points", &encoded), ("unit", "ms")],
+            None,
+            vec![],
+        );
+        for (charset, pair) in [(Charset::Ascii, "_#"), (Charset::Unicode, "▁█")] {
+            let expected = format!(
+                "Load: {} (min -2, max 6, last 6 ms)",
+                pair.repeat(MAX_SPARKLINE_POINTS / 2)
+            );
+            assert!(text_of(&degrade(&s, charset)).starts_with(&expected));
+        }
+    }
+
+    #[test]
+    fn sparkline_point_budget_is_exact_and_stops_reading_after_overflow() {
+        let exact = vec!["1.25"; MAX_SPARKLINE_POINTS].join(",");
+        assert_eq!(parse_points(&exact), Some(vec![1.25; MAX_SPARKLINE_POINTS]));
+        assert_eq!(parse_points(&format!("{exact},2")), None);
+
+        let mut seen = 0;
+        let many = std::iter::repeat_n("1.25", MAX_SPARKLINE_POINTS * 10).inspect(|_| seen += 1);
+        assert_eq!(parse_point_fields(many), None);
+        assert_eq!(seen, MAX_SPARKLINE_POINTS + 1);
     }
 
     #[test]

@@ -38,5 +38,16 @@ fn envelope_sign_rejects_unsupported_signature_suite() {
     let err = Envelope::sign(body, payload, &key).unwrap_err();
     assert_eq!(err, EnvelopeError::UnsupportedSuite("rsa-pss".to_owned()));
     assert_eq!(err.class(), "unsupported");
-    let _ = (BODY_VERSION, MAX_LABEL_BYTES, SIGNATURE_DOMAIN_PREFIX, Value::Null, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, signature_preimage);
+    let _ = (
+        BODY_VERSION,
+        MAX_LABEL_BYTES,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        ProfileDispatch::default,
+        signature_preimage,
+    );
 }

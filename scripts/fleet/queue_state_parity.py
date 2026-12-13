@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Read-only row-count comparison for the fleet-queue D1 and Turso stores.
+
+Usage: queue_state_parity.py
+Exact CLI contract: no flags or positionals; unexpected arguments are a
+usage error before Fleet secret lookup, network access, or filesystem writes.
+It resolves `cloudflare.api-token-day-to-day` and
+`turso.fleet-queue-rw-token` by name through `fleet secrets`, captures both
+values in memory, and issues only `SELECT` queries. Output is JSON counts and
+deltas only; no row contents or credentials are emitted.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
+
+D1_ACCOUNT_ID = "234b866b99ce2b142d7963d8d139cbfa"
+D1_DATABASE_ID = "c17186b0-e27f-4b0b-9429-54c1ecf2f4fb"
+D1_QUERY_URL = (
+    "https://api.cloudflare.com/client/v4/accounts/"
+    f"{D1_ACCOUNT_ID}/d1/database/{D1_DATABASE_ID}/query"
+)
+TURSO_DATABASE = "fleet-queue"
+TURSO_ORG = "dezren39"
+TURSO_PIPELINE_URL = (
+    f"https://{TURSO_DATABASE}-{TURSO_ORG}.aws-us-east-1.turso.io/v2/pipeline"
+)
+D1_TOKEN_SECRET = "cloudflare.api-token-day-to-day"
+TURSO_TOKEN_SECRET = "turso.fleet-queue-rw-token"
+INTERNAL_TABLES = {"d1_migrations", "sqlite_sequence", "_cf_KV"}
+COUNT_QUERY_CHUNK = 4
+IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class ParityError(RuntimeError):
+    """A safe, value-free report failure."""
+
+
+def compare_counts(
+    d1_counts: dict[str, int], turso_counts: dict[str, int]
+) -> list[dict[str, object]]:
+    """Compare two table→row-count maps; the oracle is signed count delta."""
+    out: list[dict[str, object]] = []
+    for table in sorted(set(d1_counts) | set(turso_counts)):
+        d1_count = d1_counts.get(table)
+        turso_count = turso_counts.get(table)
+        if d1_count is None:
+            delta, status = None, "turso-only"
+        elif turso_count is None:
+            delta, status = None, "d1-only"
+        else:
+            delta = d1_count - turso_count
+            status = (
+                "equal" if delta == 0 else "d1-ahead" if delta > 0 else "turso-ahead"
+            )
+        out.append(
+            {
+                "table": table,
+                "d1_count": d1_count,
+                "turso_count": turso_count,
+                "delta": delta,
+                "status": status,
+            }
+        )
+    return out
+
+
+def application_tables(names: list[str]) -> list[str]:
+    """Keep user tables, rejecting identifiers the count SQL cannot safely quote."""
+    return sorted(
+        name
+        for name in set(names)
+        if isinstance(name, str)
+        and IDENTIFIER.fullmatch(name)
+        and not name.startswith(("sqlite_", "__turso_internal_"))
+        and name not in INTERNAL_TABLES
+    )
+
+
+def count_queries(names: list[str], chunk_size: int = COUNT_QUERY_CHUNK) -> list[str]:
+    """Build bounded read-only count queries for trusted SQLite names.
+
+    Cloudflare D1 limits compound SELECT terms more tightly than SQLite's
+    default, so split the application table inventory into small unions.
+    """
+    tables = application_tables(names)
+    if not tables:
+        raise ParityError("database has no application tables to compare")
+    if chunk_size < 1 or chunk_size > COUNT_QUERY_CHUNK:
+        raise ParityError("count query chunk size is outside the safe bound")
+    queries = []
+    for offset in range(0, len(tables), chunk_size):
+        group = tables[offset : offset + chunk_size]
+        queries.append(
+            " UNION ALL ".join(
+                f"SELECT '{name}' AS table_name, COUNT(*) AS row_count FROM \"{name}\""
+                for name in group
+            )
+        )
+    return queries
+
+
+def _d1_results(body: dict[str, object]) -> list[dict[str, object]]:
+    if body.get("success") is not True:
+        raise ParityError(
+            "D1 query failed; check the D1 credential and database access"
+        )
+    result = body.get("result")
+    if not isinstance(result, list) or not result or not isinstance(result[0], dict):
+        raise ParityError("D1 query returned no result set")
+    rows = result[0].get("results")
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ParityError("D1 query returned a malformed row set")
+    return rows
+
+
+def _turso_rows(body: dict[str, object]) -> list[list[object]]:
+    results = body.get("results")
+    if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+        raise ParityError("Turso query returned no result set")
+    first = results[0]
+    if first.get("type") == "error":
+        raise ParityError(
+            "Turso query failed; check the read-only credential and database access"
+        )
+    response = first.get("response")
+    result = response.get("result") if isinstance(response, dict) else None
+    rows = result.get("rows") if isinstance(result, dict) else None
+    if not isinstance(rows, list):
+        raise ParityError("Turso query returned a malformed row set")
+    out: list[list[object]] = []
+    for row in rows:
+        if not isinstance(row, list):
+            raise ParityError("Turso query returned a malformed row")
+        out.append(
+            [cell.get("value") if isinstance(cell, dict) else None for cell in row]
+        )
+    return out
+
+
+def _post_json(url: str, token: str, payload: dict[str, object]) -> dict[str, object]:
+    request = Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=30) as response:
+            data = json.loads(response.read())
+    except HTTPError as exc:
+        raise ParityError(
+            f"read-only query to {urlparse(url).hostname} returned HTTP {exc.code}"
+        ) from None
+    except (URLError, TimeoutError, json.JSONDecodeError):
+        raise ParityError(
+            f"read-only query to {urlparse(url).hostname} transport or JSON response failed"
+        ) from None
+    if not isinstance(data, dict):
+        raise ParityError("read-only query returned a non-object response")
+    return data
+
+
+def _fetch_secret(name: str) -> str:
+    """Resolve a named secret without putting its value in argv or logs."""
+    try:
+        result = subprocess.run(
+            ["fleet", "secrets", "get", name],
+            capture_output=True,
+            check=False,
+            text=True,
+        )
+    except OSError:
+        raise ParityError(f"Fleet secret resolver is unavailable for {name}") from None
+    value = result.stdout.strip()
+    if result.returncode != 0 or not value:
+        raise ParityError(f"required Fleet secret is unavailable: {name}")
+    return value
+
+
+def _read_d1(
+    sql: str, token: str, post: Callable = _post_json
+) -> list[dict[str, object]]:
+    body = post(D1_QUERY_URL, token, {"sql": sql, "params": []})
+    return _d1_results(body)
+
+
+def _read_turso(
+    sql: str, token: str, post: Callable = _post_json
+) -> list[list[object]]:
+    body = post(
+        TURSO_PIPELINE_URL,
+        token,
+        {"requests": [{"type": "execute", "stmt": {"sql": sql}}, {"type": "close"}]},
+    )
+    return _turso_rows(body)
+
+
+def _names_from_d1(rows: list[dict[str, object]]) -> list[str]:
+    return application_tables(
+        [row.get("name") for row in rows if isinstance(row.get("name"), str)]
+    )
+
+
+def _names_from_turso(rows: list[list[object]]) -> list[str]:
+    return application_tables(
+        [row[0] for row in rows if row and isinstance(row[0], str)]
+    )
+
+
+def _counts_from_d1(rows: list[dict[str, object]]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in rows:
+        name, count = row.get("table_name"), row.get("row_count")
+        if (
+            isinstance(name, str)
+            and isinstance(count, int)
+            and not isinstance(count, bool)
+        ):
+            out[name] = count
+        else:
+            raise ParityError("D1 count query returned a malformed table/count row")
+    return out
+
+
+def _counts_from_turso(rows: list[list[object]]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for row in rows:
+        if len(row) != 2 or not isinstance(row[0], str):
+            raise ParityError("Turso count query returned a malformed table/count row")
+        try:
+            count = int(row[1])
+        except (TypeError, ValueError):
+            raise ParityError(
+                "Turso count query returned a non-integer count"
+            ) from None
+        out[row[0]] = count
+    return out
+
+
+def build_report(
+    secret_get: Callable[[str], str] = _fetch_secret,
+    post: Callable = _post_json,
+    checked_at: str | None = None,
+) -> dict[str, object]:
+    """Read table lists and counts from D1 and the frozen Turso comparison DB."""
+    d1_token = secret_get(D1_TOKEN_SECRET)
+    turso_token = secret_get(TURSO_TOKEN_SECRET)
+
+    schema_sql = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+    d1_names = _names_from_d1(_read_d1(schema_sql, d1_token, post))
+    turso_names_rows = _read_turso(schema_sql, turso_token, post)
+    turso_names = _names_from_turso(turso_names_rows)
+
+    d1_counts: dict[str, int] = {}
+    for sql in count_queries(d1_names):
+        d1_counts.update(_counts_from_d1(_read_d1(sql, d1_token, post)))
+    turso_counts: dict[str, int] = {}
+    for sql in count_queries(turso_names):
+        turso_counts.update(_counts_from_turso(_read_turso(sql, turso_token, post)))
+    comparison = compare_counts(d1_counts, turso_counts)
+    summary: dict[str, int] = {}
+    for item in comparison:
+        status = str(item["status"])
+        summary[status] = summary.get(status, 0) + 1
+    return {
+        "checked_at": checked_at
+        or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "read_only": True,
+        "d1_database_id": D1_DATABASE_ID,
+        "turso_database": TURSO_DATABASE,
+        "interpretation": "Counts only; differences are evidence for an operator decision, never an instruction to copy or delete rows.",
+        "d1_tables": len(d1_names),
+        "turso_tables": len(turso_names),
+        "count_query_chunk": COUNT_QUERY_CHUNK,
+        "comparison": comparison,
+        "summary": summary,
+    }
+
+
+def main(
+    argv: list[str] | None = None,
+    *,
+    secret_get: Callable[[str], str] = _fetch_secret,
+    post: Callable = _post_json,
+    stdout=None,
+    stderr=None,
+) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    stdout = sys.stdout if stdout is None else stdout
+    stderr = sys.stderr if stderr is None else stderr
+    if argv:
+        stderr.write("usage: queue_state_parity.py (no arguments)\n")
+        return 2
+    try:
+        report = build_report(secret_get=secret_get, post=post)
+    except ParityError as exc:
+        stderr.write(f"queue_state_parity: {exc}\n")
+        return 1
+    stdout.write(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

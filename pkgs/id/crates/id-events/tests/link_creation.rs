@@ -18,8 +18,8 @@ use id_core::graph::append_list::AdmissionOutcome;
 use id_core::graph::attribute::{AdmissionRule, AppendMode};
 use id_events::graph_admission::{AdmissionError, AdmissionPolicy};
 use id_events::link_creation::{
-    Capability, Endpoint, LinkCreateError, LinkCreator, LinkSchema, LinkSchemaError,
-    LinkSchemaRegistry, LinkSubmission, LINK_CREATE_SCOPE,
+    Capability, Endpoint, LINK_CREATE_SCOPE, LinkCreateError, LinkCreator, LinkSchema,
+    LinkSchemaError, LinkSchemaRegistry, LinkSubmission,
 };
 
 fn registry() -> LinkSchemaRegistry {

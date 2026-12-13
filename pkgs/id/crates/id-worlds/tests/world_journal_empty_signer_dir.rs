@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -101,9 +101,19 @@ fn world_journal_empty_signer_directory_refuses_all_envelopes() {
         ScopeBindingAuthorizer,
     );
     let admission = WorldJournalAdmission::durable(tmp.path(), gate, AllowReauth::new(1));
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(6)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(6)).unwrap(),
+    );
 
-    assert!(admission.admit_append(&mut journal, op("wj-edir-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-edir-1"), &env, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-1").unwrap();
     assert_eq!(entries.len(), initial.len());

@@ -32,7 +32,9 @@ fn invalid_signature_is_refused_without_state_change() {
         signature_valid: false,
     };
 
-    let err = adm.submit(sub, open_admin_policy()).expect_err("must refuse");
+    let err = adm
+        .submit(sub, open_admin_policy())
+        .expect_err("must refuse");
     assert_eq!(err, AdmissionError::InvalidSignature);
     assert!(adm.accepted().is_empty());
     assert!(adm.pending().is_empty());

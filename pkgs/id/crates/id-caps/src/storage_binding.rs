@@ -106,7 +106,9 @@ impl StoreBackend {
 
     /// Parses a backend name.
     pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|backend| backend.as_str() == name)
+        Self::ALL
+            .into_iter()
+            .find(|backend| backend.as_str() == name)
     }
 }
 
@@ -130,11 +132,7 @@ pub enum StoreDurability {
 
 impl StoreDurability {
     /// Every level, in increasing order.
-    pub const ALL: [Self; 3] = [
-        Self::Ephemeral,
-        Self::SyncLocal,
-        Self::ReplicatedQuorum,
-    ];
+    pub const ALL: [Self; 3] = [Self::Ephemeral, Self::SyncLocal, Self::ReplicatedQuorum];
 
     /// The level's name as the plane document spells it.
     pub const fn as_str(self) -> &'static str {
@@ -184,8 +182,9 @@ fn footprint(spec: &NeedSpec) -> Option<u64> {
         NeedSpec::BlobQuota {
             max_total_bytes, ..
         } => Some(*max_total_bytes),
-        NeedSpec::KvScoped { max_bytes, .. }
-        | NeedSpec::EphemeralSessionScratch { max_bytes } => Some(*max_bytes),
+        NeedSpec::KvScoped { max_bytes, .. } | NeedSpec::EphemeralSessionScratch { max_bytes } => {
+            Some(*max_bytes)
+        }
     }
 }
 
@@ -329,11 +328,7 @@ impl BindingReport {
     /// fall short without blocking launch.
     pub fn is_launch_ready(&self, needs: &StorageNeeds) -> bool {
         needs.needs.iter().all(|(name, need)| {
-            !need.required
-                || matches!(
-                    self.outcomes.get(name),
-                    Some(BindingOutcome::Bound { .. })
-                )
+            !need.required || matches!(self.outcomes.get(name), Some(BindingOutcome::Bound { .. }))
         })
     }
 
@@ -366,7 +361,10 @@ pub fn bind_storage_needs(needs: &StorageNeeds, plane: &StoragePlane) -> Binding
     let mut consumed: BTreeMap<&str, u64> = BTreeMap::new();
     for (name, need) in &needs.needs {
         let Some(store_name) = plane.bindings.get(name) else {
-            outcomes.insert(name.clone(), BindingOutcome::Shortfall(vec![Shortfall::NoBinding]));
+            outcomes.insert(
+                name.clone(),
+                BindingOutcome::Shortfall(vec![Shortfall::NoBinding]),
+            );
             continue;
         };
         // Plane parsing refuses a binding to an undeclared store, so
@@ -556,7 +554,10 @@ impl fmt::Display for StorageBindingError {
             }
             Self::EmptyKinds { store } => write!(f, "store {store} offers no kinds"),
             Self::UnknownStore { need, store } => {
-                write!(f, "binding for need {need} names undeclared store {store:?}")
+                write!(
+                    f,
+                    "binding for need {need} names undeclared store {store:?}"
+                )
             }
         }
     }
@@ -648,13 +649,16 @@ fn parse_store(name: &str, entry: &toml::Table) -> Result<StorageStore, StorageB
     let durability = match entry.get("durability") {
         None => return Err(fields.missing("durability")),
         Some(toml::Value::String(level)) => StoreDurability::parse(level).ok_or_else(|| {
-            fields.invalid("durability", "one of ephemeral, sync_local, replicated_quorum")
+            fields.invalid(
+                "durability",
+                "one of ephemeral, sync_local, replicated_quorum",
+            )
         })?,
         Some(_) => {
             return Err(fields.invalid(
                 "durability",
                 "one of ephemeral, sync_local, replicated_quorum",
-            ))
+            ));
         }
     };
     Ok(StorageStore {
@@ -728,12 +732,11 @@ impl StoreFields<'_> {
             let toml::Value::String(kind_name) = item else {
                 return Err(self.invalid("kinds", "an array of kind names"));
             };
-            let kind = NeedKind::parse(kind_name).ok_or_else(|| {
-                StorageBindingError::UnknownKind {
+            let kind =
+                NeedKind::parse(kind_name).ok_or_else(|| StorageBindingError::UnknownKind {
                     store: self.store.to_owned(),
                     kind: kind_name.clone(),
-                }
-            })?;
+                })?;
             if !kinds.insert(kind) {
                 return Err(StorageBindingError::DuplicateKind {
                     store: self.store.to_owned(),
@@ -1140,8 +1143,10 @@ beta = "small"
             StorageBindingError::EmptyKinds { .. }
         ));
         assert!(matches!(
-            storage_plane_from_toml(&store("kinds = [\"kv_scoped\"]\ndurability = \"sync_local\"\n"))
-                .unwrap_err(),
+            storage_plane_from_toml(&store(
+                "kinds = [\"kv_scoped\"]\ndurability = \"sync_local\"\n"
+            ))
+            .unwrap_err(),
             StorageBindingError::MissingField {
                 field: "backend",
                 ..

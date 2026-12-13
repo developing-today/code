@@ -165,8 +165,8 @@ def _event_defects(line_no, event):
                 "object (quota snapshot before the change)",
             }
         )
-    refs = extract_refs(event.get("change"))
-    if event.get("match_requires_ref", True) and not refs:
+    prs, shas = extract_refs(event.get("change"))
+    if event.get("match_requires_ref", True) and not (prs or shas):
         defects.append(
             {
                 "line": line_no,
@@ -231,7 +231,9 @@ def _markdown_events(lines):
                 match.group(0) for match in ref_pattern.finditer(reference_text)
             ]
             change = "; ".join(references) if references else "none"
-            match_requires_ref = bool(references)
+            # A config-change entry without a reference is still a change
+            # event and must fail validation; only no-change entries skip it.
+            match_requires_ref = True
         rationale = fields.get("Rationale", fields.get("Balance judgment", "")).strip()
         expected = fields.get("Expected effect", "").strip()
         review_by = fields.get("Review-by", "").strip()
@@ -401,7 +403,17 @@ def check(ledger_path, changes_path):
 
     by_pr = {}
     by_sha = {}
+    malformed_changes = []
     for idx, entry in enumerate(changes):
+        if not isinstance(entry, dict):
+            malformed_changes.append(
+                {
+                    "entry": idx + 1,
+                    "kind": "malformed_change",
+                    "detail": "changes entry must be an object",
+                }
+            )
+            continue
         if entry.get("pr") is not None:
             by_pr.setdefault(entry["pr"], idx)
         if entry.get("sha"):
@@ -415,7 +427,7 @@ def check(ledger_path, changes_path):
         "matched": 0,
         "matches": [],
         "unmatched": [],
-        "defects": [],
+        "defects": malformed_changes,
         "outside_window_events": [],
     }
 
@@ -498,7 +510,11 @@ def check(ledger_path, changes_path):
         {"change": changes[index], "ledger_events": matches_by_change[index]}
         for index in sorted(matches_by_change)
     ]
-    report["unmatched"] = [c for i, c in enumerate(changes) if i not in matched_keys]
+    report["unmatched"] = [
+        c
+        for i, c in enumerate(changes)
+        if isinstance(c, dict) and i not in matched_keys
+    ]
     report["exit_code"] = (
         0 if (not report["unmatched"] and not report["defects"]) else 1
     )

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -112,7 +112,11 @@ fn world_journal_refuses_payload_length_mismatch() {
     };
     let mut env = Envelope::sign(body, payload, &key(11)).unwrap();
     env.body.payload_length += 5;
-    assert!(admission.admit_append(&mut journal, op("wj-len-1"), &env, &ctx("alice", TENANT_A)).is_err());
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-len-1"), &env, &ctx("alice", TENANT_A))
+            .is_err()
+    );
 
     drop(journal);
     let (_, entries) = FileJournal::open(&jpath, "world-1").unwrap();

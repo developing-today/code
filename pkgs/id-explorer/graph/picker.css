@@ -1,0 +1,262 @@
+/* Loaded on demand. All rules stay inside the picker so a host can have
+   its own dialog, key and canvas layouts. */
+dialog.id-skins {
+  color-scheme: dark;
+  --skin-dim: #adbdcd;
+  --skin-line: #394d61;
+  --skin-lit: #93f2d2;
+  --skin-paper: #122032;
+  background: var(--skin-paper);
+  color: #f3f9ff;
+  box-sizing: border-box;
+  width: min(94vw, 44rem);
+  max-width: none;
+  max-height: 92vh;
+  max-height: 92dvh;
+  border: 1px solid #475e74;
+  border-radius: 1.25rem;
+  box-shadow: 0 1.5rem 7rem #0009;
+  padding: clamp(0.8rem, 3.5vw, 1.4rem);
+  margin: auto;
+  font:
+    500 0.94rem / 1.4 system-ui,
+    sans-serif;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+dialog.id-skins[open] {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(6.5rem, 1fr) auto auto;
+  gap: 0.85rem;
+}
+dialog.id-skins::backdrop {
+  background: #060b15c4;
+  backdrop-filter: blur(5px);
+}
+.id-skins * {
+  box-sizing: border-box;
+}
+.id-skins [hidden] {
+  display: none !important;
+}
+.id-skins .skin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+  position: static;
+  width: auto;
+  background: none;
+  border: 0;
+}
+.id-skins footer.skin-row {
+  border-top: 1px solid var(--skin-line);
+  padding-top: 0.85rem;
+}
+.id-skins .skin-sub {
+  color: var(--skin-lit);
+  font:
+    600 0.8rem / 1.5 ui-monospace,
+    monospace;
+}
+.id-skins h2 {
+  margin: 0;
+  letter-spacing: -0.04em;
+  font:
+    740 clamp(1.35rem, 4.5vw, 1.8rem) / 1.3 system-ui,
+    sans-serif;
+  color: inherit;
+}
+.id-skins .skin-heading {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.id-skins button,
+.id-skins .skin-search,
+.id-skins .skin-draw {
+  background: #1e3247;
+  border: 1px solid var(--skin-line);
+  border-radius: 0.72rem;
+  padding: 0.53rem 0.78rem;
+  min-height: 2.75rem;
+  min-width: 0;
+  font:
+    600 0.9rem / 1.25 system-ui,
+    sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.id-skins button:enabled:hover {
+  border-color: var(--skin-lit);
+}
+.id-skins button:focus-visible,
+.id-skins .skin-search:focus-visible,
+.id-skins a:focus-visible {
+  outline: 3px solid #ffd487;
+  outline-offset: 1px;
+}
+.id-skins button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.id-skins .skin-draw {
+  display: flex;
+  align-items: center;
+  margin-right: auto;
+  color: var(--skin-lit);
+  padding-inline: 0;
+  background: none;
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.23em;
+}
+.id-skins .skin-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+  background: #0b1726;
+  padding: 0.25rem;
+  border-radius: 1rem;
+}
+.id-skins .skin-tabs button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--skin-dim);
+  padding: 0.5rem 0.25rem;
+}
+.id-skins .skin-tabs [aria-pressed="true"] {
+  background: #273f55;
+  color: #fff;
+}
+.id-skins .skin-tabs.with-packs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 32rem) {
+  .id-skins .skin-tabs.with-packs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.id-skins .skin-search {
+  width: 100%;
+  font-size: 1rem;
+  font-weight: 450;
+  background: #0c1828;
+  cursor: text;
+}
+.id-skins .skin-search::placeholder {
+  color: #a2b2c5;
+}
+.id-skins .skin-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: 46vh;
+  max-height: 46dvh;
+}
+.id-skins .skin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(6.9rem, 100%), 1fr));
+  gap: 0.55rem;
+  padding: 0.3rem;
+  align-items: stretch;
+}
+.id-skins .skin-card {
+  padding: 0.65rem 0.35rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 0.38rem;
+  background: linear-gradient(175deg, #213951, #172b40);
+  overflow-wrap: anywhere;
+  scroll-margin: 0.5rem;
+}
+.id-skins .skin-card[aria-pressed="true"] {
+  background: linear-gradient(175deg, #1e5655, #173848);
+  border-color: var(--skin-lit);
+  box-shadow: 0 0 0 2px var(--skin-lit);
+}
+.id-skins .skin-card canvas {
+  display: block;
+  width: min(100%, 4.5rem);
+  height: 4.5rem;
+  background: none;
+  image-rendering: pixelated;
+  object-fit: contain;
+  border: 0;
+  pointer-events: none;
+}
+.id-skins .skin-card strong,
+.id-skins .skin-card small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.id-skins .skin-card small {
+  color: var(--skin-dim);
+  font-size: 0.75rem;
+}
+.id-skins .skin-badge {
+  font:
+    650 0.71rem / 1.2 system-ui,
+    sans-serif;
+  color: var(--skin-lit);
+}
+.id-skins .skin-use {
+  background: var(--skin-lit);
+  color: #0d2a2a;
+  border-color: transparent;
+}
+.id-skins .skin-pages {
+  flex-wrap: nowrap;
+}
+.id-skins .skin-status {
+  flex: 1;
+  text-align: center;
+  font-size: 0.85rem;
+  color: var(--skin-dim);
+  overflow-wrap: anywhere;
+  max-height: 4rem;
+  overflow: auto;
+}
+@media (max-width: 31rem) {
+  .id-skins footer.skin-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.38rem;
+  }
+  .id-skins .skin-draw {
+    justify-self: center;
+    margin: 0;
+    min-height: 2rem;
+    grid-column: 1 / -1;
+  }
+  .id-skins .skin-tabs button,
+  .id-skins .skin-pages button {
+    font-size: 0.8rem;
+    padding-inline: 0.32rem;
+  }
+  .id-skins .skin-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  dialog.id-skins[open] {
+    gap: 0.58rem;
+  }
+}
+@media (max-height: 32rem) {
+  dialog.id-skins[open] {
+    grid-template-rows: auto;
+  }
+  .id-skins .skin-results {
+    overflow: visible;
+    max-height: none;
+  }
+}

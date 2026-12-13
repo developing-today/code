@@ -321,12 +321,12 @@ fn location(resp: &reqwest::Response) -> String {
         .to_string()
 }
 
-/// The session cookie pair (`idp_account_session=<token>`) from a
+/// The session cookie pair (`__Host-idp_account_session=<token>`) from a
 /// login response's Set-Cookie header, if a session was established.
 fn session_cookie(resp: &reqwest::Response) -> Option<String> {
     let raw = resp.headers().get(header::SET_COOKIE)?.to_str().ok()?;
     let pair = raw.split(';').next()?.trim();
-    pair.starts_with("idp_account_session=")
+    pair.starts_with("__Host-idp_account_session=")
         .then(|| pair.to_string())
 }
 

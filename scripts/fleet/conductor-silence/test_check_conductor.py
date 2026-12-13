@@ -485,5 +485,50 @@ class DispatchEvidenceTests(unittest.TestCase):
                 self.assertEqual(result["actions"], [{"action": "none", "issue": None}])
 
 
+class ArgumentBoundaryTests(unittest.TestCase):
+    """#23851: nan/inf/non-positive thresholds and malformed
+    fixtures are usage errors, never an ok verdict."""
+
+    def run_main(self, argv):
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            try:
+                return check_conductor.main(argv), out.getvalue()
+            except SystemExit as err:
+                return err.code, out.getvalue()
+
+    def fixture_path(self, payload):
+        fh = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        fh.write(payload if isinstance(payload, str) else json.dumps(payload))
+        fh.close()
+        return fh.name
+
+    def test_nonfinite_or_nonpositive_threshold_is_usage_error(self):
+        path = self.fixture_path({"cycles": [LAST_CYCLE], "tracking": None})
+        for bad in ("nan", "inf", "-inf", "0", "-5"):
+            code, _ = self.run_main(
+                ["--fixture", path, "--now", NOW, "--threshold-hours", bad]
+            )
+            self.assertEqual(code, 2, bad)
+
+    def test_malformed_fixture_and_empty_values_are_usage_errors(self):
+        for payload in ("[]", "{", '{"cycles": "soon"}', '{"cycles": [42]}'):
+            code, _ = self.run_main(
+                ["--fixture", self.fixture_path(payload), "--now", NOW]
+            )
+            self.assertEqual(code, 2, payload)
+        path = self.fixture_path({"cycles": [LAST_CYCLE]})
+        for argv in (
+            ["--fixture", path, "--now", ""],
+            ["--fixture", "", "--now", NOW],
+            ["--log-file", "", "--now", NOW],
+            ["--door-url", "", "--now", NOW],
+        ):
+            code, _ = self.run_main(argv)
+            self.assertEqual(code, 2, argv)
+
+
 if __name__ == "__main__":
     unittest.main()

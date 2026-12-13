@@ -24,6 +24,106 @@ url="${PM_DISPATCH_URL:-https://dispatch.security.cab/v1/tasks}"
 : "${OIDC_TOKEN:?post-task: OIDC_TOKEN is required}"
 : "${PAYLOAD:?post-task: PAYLOAD is required}"
 
+# Fail closed on malformed env before any request (#23900): a
+# whitespace-only/padded/newline-bearing token is not present, it is
+# a forged Authorization header; a garbage payload or retry knob
+# must not reach curl/sleep. Never echo the token value.
+malformed() {
+  echo "::error::pm-dispatch-queue: $1" >&2
+  exit 2
+}
+if [[ ! $OIDC_TOKEN =~ ^[!-~]+$ ]]; then
+  malformed "OIDC_TOKEN is malformed (contains whitespace/control characters)"
+fi
+if [[ ! $url =~ ^https://[^/[:space:][:cntrl:]] ]] || [[ ! $url =~ ^[!-~]+$ ]]; then
+  malformed "PM_DISPATCH_URL must be a whitespace/control-free https:// URL"
+fi
+# The payload must be one JSON object with no duplicate keys at any
+# level: jq (retry-safety checks below) is last-wins, so a duplicated
+# dedupe_key could pass here while a first-wins server sees the
+# empty first value and the retry stops being idempotent.
+if ! printf '%s' "$PAYLOAD" | python3 -c '
+import json, sys
+# Explicit bounds (#23934): size, nesting depth, and node count are
+# capped by name here, not left to parser recursion limits. The byte
+# cap sits above the single-env-string exec limit, so no legitimate
+# task packet (a flat repo/title/prompt/issue object) is affected;
+# the depth/node caps are reachable within that limit and are what
+# a hostile payload actually trips. The walk is iterative.
+MAX_BYTES = 1048576
+MAX_DEPTH = 100
+MAX_NODES = 10000
+raw = sys.stdin.buffer.read(MAX_BYTES + 1)
+if len(raw) > MAX_BYTES:
+    sys.exit(1)
+# String-aware depth pre-scan, so over-deep nesting is refused by
+# the named cap before the recursive JSON parser ever sees it.
+depth = 0
+in_string = False
+escaped = False
+for byte in raw:
+    ch = chr(byte)
+    if in_string:
+        if escaped:
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == chr(34):
+            in_string = False
+        continue
+    if ch == chr(34):
+        in_string = True
+    elif ch in "{[":
+        depth += 1
+        if depth > MAX_DEPTH:
+            sys.exit(1)
+    elif ch in "}]":
+        depth -= 1
+def no_dupes(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError(f"duplicate key: {k}")
+        obj[k] = v
+    return obj
+try:
+    payload = json.loads(raw.decode("utf-8"), object_pairs_hook=no_dupes,
+                         parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+except Exception:
+    sys.exit(1)
+if not isinstance(payload, dict):
+    sys.exit(1)
+nodes = 0
+stack = [(payload, 1)]
+while stack:
+    value, depth = stack.pop()
+    nodes += 1
+    if nodes > MAX_NODES or depth > MAX_DEPTH:
+        sys.exit(1)
+    if isinstance(value, dict):
+        stack.extend((v, depth + 1) for v in value.values())
+    elif isinstance(value, list):
+        stack.extend((v, depth + 1) for v in value)
+sys.exit(0)
+'; then
+  malformed "PAYLOAD must be a JSON object with no duplicate keys, at most 1 MiB, nesting depth at most 100, at most 10000 nodes"
+fi
+case "${RETRYABLE:-false}" in
+true | false) ;;
+*) malformed "RETRYABLE must be exactly true or false" ;;
+esac
+if [[ ! ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^[0-9]+$ ]] ||
+  [[ ${PM_DISPATCH_MAX_ATTEMPTS:-3} =~ ^0+$ ]]; then
+  malformed "PM_DISPATCH_MAX_ATTEMPTS must be a positive integer"
+fi
+if [[ ! ${PM_DISPATCH_RETRY_DELAY:-10} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+  malformed "PM_DISPATCH_RETRY_DELAY must be a non-negative number"
+fi
+if [[ ! ${PM_DISPATCH_MAX_TIME:-60} =~ ^[0-9]+(\.[0-9]+)?$ ]] ||
+  [[ ${PM_DISPATCH_MAX_TIME:-60} =~ ^0+(\.0+)?$ ]]; then
+  malformed "PM_DISPATCH_MAX_TIME must be a positive number"
+fi
+
 max_attempts=1
 if [ "${RETRYABLE:-false}" = "true" ]; then
   if ! printf '%s' "$PAYLOAD" | jq -e '(.dedupe_key | type == "string") and (.dedupe_key | length > 0)' >/dev/null; then
