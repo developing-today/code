@@ -7,7 +7,7 @@ Commands := {}.{
     ## only whole-line actions. The app owns verb matching and argument count.
     parse : Str, U64 -> [TooLong, Reset, Example, Submit(List(Str))]
     parse = |raw, limit| {
-        if List.len(Str.to_utf8(raw)) > limit {
+        if Str.count_utf8_bytes(raw) > limit {
             TooLong
         } else {
             text = Str.trim(Line.sanitize(raw))

@@ -14,27 +14,31 @@ Duration := {}.{
         if Str.count_utf8_bytes(text) > 26 {
             Err(InvalidDuration)
         } else {
-            parts = Str.split_on(text, ":")
-            hours = List.get(parts, 0) ?? ""
-            minutes = List.get(parts, 1) ?? ""
-            seconds = List.get(parts, 2) ?? ""
-            if List.len(parts) != 3 or Str.count_utf8_bytes(minutes) != 2 or Str.count_utf8_bytes(seconds) != 2 {
-                Err(InvalidDuration)
-            } else {
-                m = Decimal.parse(minutes, 0) ?? 60
-                s = Decimal.parse(seconds, 0) ?? 60
-                if m >= 60 or s >= 60 {
-                    Err(InvalidDuration)
-                } else {
-                    tail = m * 60 + s
-                    match Decimal.parse(hours, 0) {
-                        Err(Overflow) => Err(Overflow)
-                        Err(_) => Err(InvalidDuration)
-                        Ok(h) => {
-                            if h > (18446744073709551615 - tail) / 3600 { Err(Overflow) }
-                            else { Ok(h * 3600 + tail) }
-                        }
-                    }
+            match Str.split_on(text, ":") {
+                [hours, minutes, seconds] => from_parts(hours, minutes, seconds)
+                _ => Err(InvalidDuration)
+            }
+        }
+    }
+}
+
+from_parts : Str, Str, Str -> Try(U64, [InvalidDuration, Overflow])
+from_parts = |hours, minutes, seconds| {
+    if Str.count_utf8_bytes(minutes) != 2 or Str.count_utf8_bytes(seconds) != 2 {
+        Err(InvalidDuration)
+    } else {
+        m = Decimal.parse(minutes, 0) ?? 60
+        s = Decimal.parse(seconds, 0) ?? 60
+        if m >= 60 or s >= 60 {
+            Err(InvalidDuration)
+        } else {
+            tail = m * 60 + s
+            match Decimal.parse(hours, 0) {
+                Err(Overflow) => Err(Overflow)
+                Err(_) => Err(InvalidDuration)
+                Ok(h) => {
+                    if h > (18446744073709551615 - tail) / 3600 { Err(Overflow) }
+                    else { Ok(h * 3600 + tail) }
                 }
             }
         }

@@ -7,20 +7,12 @@ Decimal := {}.{
         } else if Str.count_utf8_bytes(text) == 0 or Str.count_utf8_bytes(text) > 64 {
             Err(InvalidNumber)
         } else {
-            parts = Str.split_on(text, ".")
-            whole = List.get(parts, 0) ?? ""
-            fraction = List.get(parts, 1) ?? ""
-            n = Str.count_utf8_bytes(fraction)
-            if List.len(parts) > 2 or whole == "" or (List.len(parts) == 2 and n == 0) {
-                Err(InvalidNumber)
-            } else if n > places {
-                Err(Precision)
-            } else {
-                digits = Str.join_with([whole, fraction, zeros(places - n)], "")
-                parsed = List.fold(Str.to_utf8(digits), { value: 0, valid: Bool.True, overflow: Bool.False }, accumulate)
-                if !parsed.valid { Err(InvalidNumber) }
-                else if parsed.overflow { Err(Overflow) }
-                else { Ok(parsed.value) }
+            match Str.split_on(text, ".") {
+                [whole] => scaled(whole, "", places)
+                [whole, fraction] => {
+                    if fraction == "" { Err(InvalidNumber) } else { scaled(whole, fraction, places) }
+                }
+                _ => Err(InvalidNumber)
             }
         }
     }
@@ -41,6 +33,22 @@ Decimal := {}.{
             right = Str.from_utf8_lossy(List.drop_first(bytes, point))
             Ok(Str.join_with([left, right], "."))
         }
+    }
+}
+
+scaled : Str, Str, U64 -> Try(U64, [InvalidScale, InvalidNumber, Precision, Overflow])
+scaled = |whole, fraction, places| {
+    n = Str.count_utf8_bytes(fraction)
+    if whole == "" {
+        Err(InvalidNumber)
+    } else if n > places {
+        Err(Precision)
+    } else {
+        digits = Str.join_with([whole, fraction, zeros(places - n)], "")
+        parsed = List.fold(Str.to_utf8(digits), { value: 0, valid: Bool.True, overflow: Bool.False }, accumulate)
+        if !parsed.valid { Err(InvalidNumber) }
+        else if parsed.overflow { Err(Overflow) }
+        else { Ok(parsed.value) }
     }
 }
 

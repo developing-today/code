@@ -23,6 +23,8 @@ expect Decimal.parse("4.2", 2) == Ok(420)
 expect Decimal.parse("184467440737095516.16", 2) == Err(Overflow)
 expect Decimal.parse("1.00", 1) == Err(Precision)
 expect Decimal.parse("1.2.3", 2) == Err(InvalidNumber)
+expect Decimal.parse("1.", 2) == Err(InvalidNumber)
+expect Decimal.parse(".1", 2) == Err(InvalidNumber)
 expect Decimal.parse("-5", 0) == Err(InvalidNumber)
 expect Decimal.format(1, 20) == Err(InvalidScale)
 expect List.all(boundaries, |value| Duration.parse(Duration.format(value)) == Ok(value))
@@ -53,12 +55,25 @@ expect match Summary.collect([3, 8, 1, 2]) {
         left = Summary.combine(Summary.one(3), Summary.one(8))
         right = Summary.combine(Summary.one(1), Summary.one(2))
         combined = Summary.combine(left ?? Summary.one(0), right ?? Summary.one(0))
-        combined == Ok(stats) and stats.low == 1 and stats.high == 8 and stats.count == 4 and stats.total == 14 and Summary.mean(stats) == Ok(4)
+        match combined {
+            Err(_) => Bool.False
+            Ok(part) =>
+                part.low == stats.low and part.high == stats.high and
+                part.count == stats.count and part.total == stats.total and
+                stats.low == 1 and stats.high == 8 and stats.count == 4 and
+                stats.total == 14 and Summary.mean(stats) == Ok(4)
+        }
     }
     Err(_) => Bool.False
 }
-expect Summary.collect([]) == Err(Empty)
-expect Summary.collect([largest, 1]) == Err(Overflow)
+expect match Summary.collect([]) {
+    Err(Empty) => Bool.True
+    _ => Bool.False
+}
+expect match Summary.collect([largest, 1]) {
+    Err(Overflow) => Bool.True
+    _ => Bool.False
+}
 
 ## Oracle: command and line fixtures preserve UTF-8, count bytes and retain blank lines.
 expect Tokens.arg(Tokens.words(" one   two "), 1) == "two"
@@ -67,7 +82,16 @@ expect match Tokens.command("  add   café ", 14, 1) {
     Ok(cmd) => cmd.name == "add" and cmd.args == ["café"]
     Err(_) => Bool.False
 }
-expect Tokens.command("é", 1, 0) == Err(TooLong)
-expect Tokens.command("a b", 3, 0) == Err(TooManyArguments)
-expect Tokens.command("   ", 3, 0) == Err(EmptyCommand)
+expect match Tokens.command("é", 1, 0) {
+    Err(TooLong) => Bool.True
+    _ => Bool.False
+}
+expect match Tokens.command("a b", 3, 0) {
+    Err(TooManyArguments) => Bool.True
+    _ => Bool.False
+}
+expect match Tokens.command("   ", 3, 0) {
+    Err(EmptyCommand) => Bool.True
+    _ => Bool.False
+}
 expect Tokens.lines("a\r\nb\rc\n\nd") == ["a", "b", "c", "", "d"]
