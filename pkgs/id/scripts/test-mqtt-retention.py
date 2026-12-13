@@ -71,6 +71,22 @@ def main() -> None:
                 control = mqtt("mosquitto_sub", "-t", wants_topic, "-C", "1", "-W", "2", "-F", "%t %r %p")
                 if control.stdout.strip() != f"{wants_topic} 1 {WANTS}":
                     raise RuntimeError("positive control did not receive retained wants")
+                # An empty retained publication removes only that topic's
+                # retained value. Check a new subscriber, not a live echo.
+                mqtt("mosquitto_pub", "-t", manifest_topic, "-n", "-q", "1", "-r")
+                cleared = mqtt("mosquitto_sub", "-t", manifest_topic, "-C", "1", "-W", "2", check=False)
+                if cleared.returncode == 0 or cleared.stdout or "Timed out" not in cleared.stderr:
+                    raise RuntimeError("cleared manifest was still offered to a late subscriber")
+                unchanged = mqtt("mosquitto_sub", "-t", wants_topic, "-C", "1", "-W", "2", "-F", "%t %r %p")
+                if unchanged.stdout.strip() != f"{wants_topic} 1 {WANTS}":
+                    raise RuntimeError("clearing a manifest changed the neighboring retained record")
+
+                replacement = '{"protocol":"id.device.v1","fixture":"replacement"}'
+                mqtt("mosquitto_pub", "-t", manifest_topic, "-m", replacement, "-q", "1", "-r")
+                fresh = mqtt("mosquitto_sub", "-t", manifest_topic, "-C", "1", "-W", "2", "-F", "%t %r %p")
+                if fresh.stdout.strip() != f"{manifest_topic} 1 {replacement}":
+                    raise RuntimeError("late subscriber did not receive the replacement manifest")
+                print("ID_MQTT_LOOPBACK_MANIFEST_CLEAR_OK")
                 print("ID_MQTT_LOOPBACK_RETENTION_OK")
             finally:
                 if broker.poll() is None:
