@@ -90,3 +90,15 @@ See [Checklist](../../apps/checklist/core/App.roc) and
 [Shared Calendar](../../apps/cal-shared/core/App.roc) for examples that
 keep their snapshot and command formats. Discover the API with
 `python3 scripts/roc-kit.py list sync.OrderedLog` from `pkgs/id`.
+
+From `pkgs/id`, exercise both standalone browser guests against a separate
+reference implementation, including cold reopen and replay at several sizes.
+
+```sh
+bash examples/roc-web-wasm/build-apps.sh checklist cal-shared
+node examples/roc-web-wasm/test/ordered-log.mjs
+```
+
+Set `ID_LOG_BASELINE` to a directory containing both prior `*-web.wasm` files
+to run the same checks against them for smaller inputs. Timings are single
+samples for inspection and do not gate correctness.
