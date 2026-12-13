@@ -382,8 +382,22 @@ pub fn report_json(rows: &[LedgerRow], from: &str, through: &str) -> Value {
 /// One-line rolling share for the morning readout and stewardship log.
 /// The range ends on `through`, even when that day has no terminal rows.
 pub fn summary_line(rows: &[LedgerRow], through: &str) -> String {
-    let _ = (rows, through);
-    String::new()
+    let mut tally = Tally::default();
+    for row in rows
+        .iter()
+        .filter(|row| in_window(through, &row.completed_on))
+    {
+        tally.add(row);
+    }
+
+    let share = tally
+        .executed_share()
+        .map(|share| format!("{:.1}%", share * 100.0))
+        .unwrap_or_else(|| "unmeasured".to_string());
+    format!(
+        "Lane share (7d through {through}): {share} ({} opencode / {} direct executed; {} excluded)",
+        tally.opencode, tally.direct, tally.excluded
+    )
 }
 
 fn in_window(end: &str, date: &str) -> bool {
@@ -429,7 +443,7 @@ mod tests {
     #[test]
     fn lane_share_summary_line_reports_current_window_and_no_data() {
         let rows = vec![
-            oc("code", "2026-10-29"), // outside the 7-day window
+            oc("code", "2026-10-28"), // outside the 7-day window
             oc("code", "2026-11-01"),
             oc("code", "2026-11-01"),
             oc("code", "2026-11-01"),
