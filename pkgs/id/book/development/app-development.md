@@ -36,7 +36,7 @@ browser's Draft field.
 | Rebuild the HTML after edits | `python3 scripts/roc-kit.py build examples/field-notes --replace` |
 | Build the Linux terminal executable | `python3 scripts/roc-kit.py build examples/field-notes --target stdio` |
 | Build the ID world module | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
-| Search beyond the six portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
+| Search beyond the seven portable packages | `python3 scripts/roc-kit.py list --all --json Qr.to_svg` |
 | Export a package and its local dependencies | `python3 scripts/roc-kit.py bundle portable --package id-app-kit` |
 
 Each build tests the core before producing the requested output. Pass
@@ -47,6 +47,73 @@ use relative paths to this tree. The
 [package guide](https://github.com/developing-today/code/blob/main/pkgs/id/packages/README.md)
 shows how to consume an exported bundle on another platform. Modules
 marked `source only` in the catalog stay in the repository.
+
+## Run a live app
+
+Use the Driftline template for a simulation that keeps moving between
+inputs. Build all three hosts from `pkgs/id` on the same Fleet runner.
+
+```sh
+python3 scripts/roc-kit.py new examples/fast-lane --template live
+python3 scripts/roc-kit.py build examples/fast-lane
+python3 scripts/roc-kit.py build examples/fast-lane --target program
+python3 scripts/roc-kit.py build examples/fast-lane --target stdio
+printf 'frame 2 32 5\nframe 0 32 1\n' | examples/fast-lane/dist/fast-lane
+```
+
+**Browser.** Open `examples/fast-lane/dist/fast-lane.html` for offline solo
+play. Steer with arrows, WASD, a gamepad or a drag. Dash with Space, the
+controller's A button or **Dash**. Hosted Driftline also offers a second
+seat. The inviting browser runs the simulation for paired tabs and Iroh
+peers. A Cloudflare Durable Object runs it for a cloud room. Both pilots
+send controls and share one score. Generating a project leaves that
+hosting setup unchanged.
+
+**Terminal.** The line adapter steps on demand. The first `frame` above
+steers pilot one right for five ticks, then the second releases the
+controls for one tick. Each command takes two masks and a step count
+from 1 to 5. Driftline reserves 32 for an absent seat. Use `restart`
+to repeat a run.
+
+**Native world.** With `ID_WORLD_ADMIN_TOKEN` set and an `id` build that
+includes `sandbox-exec`, allow the guest's requested 40 ms interval and
+grant its clock capability.
+
+```sh
+id serve --world --world-module examples/fast-lane/dist/fast-lane.wasm \
+  --world-min-tick-ms 40 --world-cap time.tick
+```
+
+Send `hold MASK` as participant input, refreshing it every 100 ms. Add
+left (1), right (2), up (4), down (8) and dash (16). For example,
+`hold 18` steers right and dashes. Send `hold 0` to coast or `leave` to
+release the seat. Silence parks a pilot after ten ticks. Once a run ends
+and both seats clear, send `again`. The [server timer setting](../reference/cli-serve.md#run-a-live-world)
+defaults to 1000 ms and applies across the process.
+
+Keep game rules in `core/App.roc`. For a custom host, the
+[id-live guide](../../packages/id-live/README.md) covers fixed steps,
+input edges, sequence numbers and interpolation between snapshots.
+
+### Package a multiplayer room
+
+The `room` target needs Node 22, the sibling `pkgs/id-explorer` checkout
+with its npm dependencies installed, and network access for the pinned,
+digest-checked Iroh browser package. The default `web` build stays offline
+and does not need these dependencies. From `pkgs/id`, after creating
+`fast-lane` above, build a separate service for that game.
+
+```sh
+python3 scripts/roc-kit.py build examples/fast-lane --target room
+unzip examples/fast-lane/dist/fast-lane-room.zip -d /tmp/fast-lane
+../id-explorer/node_modules/.bin/wrangler dev --local --config /tmp/fast-lane/wrangler.jsonc
+```
+
+Open the local address, choose **Cloud room** and join the copied link in
+another browser profile. [The ZIP guide](../../examples/roc-kit-live/room/README.md)
+also covers pairing, the offline copy and the scope of each invitation.
+The compiled guest's `app_id` names the service and scopes rooms. Use a
+unique lower-kebab-case ID up to 55 characters. Building never deploys it.
 
 ## Package the baseline without requesting a provider
 

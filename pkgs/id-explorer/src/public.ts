@@ -1,3 +1,4 @@
+import { path as livePath, routeLive, serveLive } from "./live-room.mjs";
 import { path as reachPath, routeReach, serveReach } from "./reach.mjs";
 import { routeHaven, serveHaven } from "./haven.mjs";
 import { progressPath, progressInternal, routeProgress, serveProgress } from "./progress.mjs";
@@ -27,6 +28,7 @@ interface Env {
 
 export class PublicLaunchpad {
   accounts: PublisherAccounts;
+  liveModule?: WebAssembly.Module;
   realmModule?: WebAssembly.Module;
   gardenModule?: WebAssembly.Module;
   constructor(
@@ -59,6 +61,7 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const path = new URL(request.url).pathname;
+    if (path === livePath) return serveLive(this,request,this.liveModule);
     if (path === reachPath) return serveReach(this,this.state,request);
     if (path.startsWith("/internal/drift-haven/")) return serveHaven(this.state, this.env.STORE, request);
     if (path === "/try/haven/api") {
@@ -109,6 +112,7 @@ export class PublicLaunchpad {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === livePath) return routeLive(request,env.STORE);
     if (url.pathname === reachPath) return routeReach(request,env.STORE);
     if (url.pathname === "/try/garden/api") return gardenResponse(request, env.STORE);
     if (url.pathname === "/try/player/profile") {
@@ -245,6 +249,8 @@ export default {
             el.setAttribute("data-league", "1");
           },
         });
+      if (room === "live" && !hasOverride(url.searchParams))
+        rewrite.on("body", { element(el) { el.setAttribute("data-live-cloud",""); } });
       if (room === "sprites" && !hasOverride(url.searchParams))
         rewrite.on("body", { element(el) { el.setAttribute("data-launchpad",""); } });
       if (room === "haven" && !hasOverride(url.searchParams))
@@ -270,7 +276,7 @@ export default {
           },
         });
       }
-      if (room !== "store" && !discussionHost)
+      if (room !== "store" && room !== "live" && !discussionHost)
         rewrite.on("body", {
           element(el) {
             if (room && room !== "player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room", room);

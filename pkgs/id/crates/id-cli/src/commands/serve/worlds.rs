@@ -880,6 +880,7 @@ pub(super) struct ServeWorlds {
     pub(super) blobs: iroh_blobs::api::Store,
     pub(super) docs: Docs,
     pub(super) checkpoint_every: u64,
+    pub(super) min_tick_ms: u64,
     pub(super) default_world: String,
     pub(super) default_module: Option<PathBuf>,
     pub(super) grant_on_use: bool,
@@ -1020,6 +1021,7 @@ impl ServeWorlds {
 
         let limits = WorldLimits {
             checkpoint_every: self.checkpoint_every,
+            min_tick_ms: self.min_tick_ms,
             grant_on_use: self.grant_on_use,
             server_caps: self.server_caps.clone(),
             http_fetch_hosts: self.http_fetch_hosts.clone(),

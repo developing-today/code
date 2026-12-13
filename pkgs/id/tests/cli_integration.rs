@@ -601,6 +601,32 @@ mod cli_tests {
         assert!(stdout.contains("id"));
     }
 
+    /// Oracle: an out-of-policy tick interval is a usage error. The real
+    /// binary rejects it before opening any world data or module.
+    #[test]
+    fn test_serve_world_min_tick_ms_rejected_before_startup() {
+        let tmp = TempDir::new().unwrap();
+        let output = run_cmd(
+            &[
+                "--data-dir",
+                "node",
+                "serve",
+                "--world",
+                "--world-admin-token",
+                "fixture",
+                "--world-module",
+                "absent.wasm",
+                "--world-min-tick-ms",
+                "39",
+            ],
+            tmp.path(),
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(stderr.contains("--world-min-tick-ms"), "{stderr}");
+        assert!(!tmp.path().join("node").exists());
+    }
+
     /// Item 9-7 of the #796 verification-debt inventory: `--world-source-only`
     /// startup must refuse when no Roc compiler is configured.
     ///

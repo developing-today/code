@@ -4,7 +4,8 @@ import json
 import re
 import sys
 
-PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit")
+PACKAGES = ("foundation", "interaction", "runtime", "scene", "sync", "app-kit", "live")
+GENERATED = {("id-sprites", "Gallery"): "packages/id-sprites/ensure-gallery.sh"}
 
 
 def manifests(root, include_all):
@@ -24,6 +25,10 @@ def manifests(root, include_all):
 
 
 def package_alias(folder):
+    # The sprite guide uses "sprites". Its isolated test's "kit" alias is
+    # already taken by id-app-kit in a combined application.
+    if folder.name == "id-sprites":
+        return "sprites"
     # Prefer an alias already exercised by the package's public consumer.
     consumer = folder / "tests/package.roc"
     if consumer.is_file():
@@ -47,7 +52,17 @@ def catalog(root, include_all=False):
                 continue
             if not re.fullmatch(r"[A-Z][A-Za-z0-9_]*", module):
                 raise ValueError(f"invalid module name {module!r} in {path}")
-            source = (folder / f"{module}.roc").read_text(encoding="utf-8")
+            module_path = folder / f"{module}.roc"
+            generator = GENERATED.get((folder.name, module))
+            if generator and not module_path.exists() and (root / generator).is_file():
+                # Read-only discovery must work before the first build. Preserve
+                # the exported name without inferring a generated signature.
+                yield dict(package=folder.name, module=module,
+                           summary=f"{module} is generated. Run bash {generator} from pkgs/id.",
+                           path=path.relative_to(root).as_posix(), alias=alias,
+                           signatures=[], bundled=bundled)
+                continue
+            source = module_path.read_text(encoding="utf-8")
             # Layout, Qr and Pdf also define other types with their own methods.
             # Index only the named module, excluding fields and private helpers.
             block = re.search(rf"^{module} := {{}}\.{{\n(.*?)^}}", source, re.M | re.S)

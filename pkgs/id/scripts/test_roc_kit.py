@@ -45,6 +45,8 @@ class Kit(unittest.TestCase):
                 self.build(*flags, status=2)
         self.assertIn("web", self.build("--target", "stdio"))
         self.assertIn("web", self.build("--target", "program"))
+        self.assertIn("--template live", self.build("--target", "room"))
+        self.assertIn("output", self.build("--replace", "--output", "pad/web/main.mjs"))
         original = self.root / "saved.html"
         original.write_text("previous")
         (self.root / "linked").symlink_to(original)
@@ -100,7 +102,7 @@ elif sys.argv[1] == "build":
         rows = json.loads(self.cli("list", "--json"))
         groups = {row["package"] for row in rows}
         self.assertEqual(groups, {"id-" + n for n in
-                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync")})
+                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync", "live")})
         for name in groups:
             folder = ROOT / "packages" / name
             actual = [r["module"] for r in rows if r["package"] == name]
@@ -144,6 +146,21 @@ elif sys.argv[1] == "build":
             if target == "all":
                 self.roc(dest, "core/main.roc")
 
+    def test_live_starter(self):
+        # Oracle: the app ID, title, local dependencies and browser adapter
+        # all follow a fresh project, including outside the examples tree.
+        self.cli("new", "rapid", "--template", "invalid", status=2)
+        self.assertFalse((self.root / "rapid").exists())
+        self.assertIn("--target room", self.cli("new", "rapid", "--template", "live"))
+        dest = self.root / "rapid"
+        self.assertIn('app_id = "rapid"', (dest / "core/App.roc").read_text())
+        self.assertIn("<title>Rapid</title>", (dest / "web/index.html").read_text())
+        for name in ("live.css", "live.mjs", "river.mjs"):
+            self.assertTrue((dest / "web" / name).is_file())
+        self.roc(dest, "core/main.roc")
+        self.cli("new", "clock", "--target", "core", "--template", "live")
+        self.assertFalse((self.root / "clock/web").exists())
+
     def test_bundle(self):
         # Oracle: an isolated consumer resolves every import after relocation.
         self.cli("bundle", "only", "--package", "sync")
@@ -155,7 +172,7 @@ elif sys.argv[1] == "build":
         self.cli("bundle", "all")
         moved = (self.root / "all").rename(self.root / "moved")
         manifests = sorted(moved.glob("packages/*/tests/package.roc"))
-        self.assertEqual(len(manifests), 6)
+        self.assertEqual(len(manifests), 7)
         for manifest in manifests:
             with self.subTest(package=manifest.parent.parent.name):
                 self.roc(moved, str(manifest.relative_to(moved)))
