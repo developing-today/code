@@ -100,7 +100,8 @@ try {
   await a.setViewportSize({width:1240,height:850});
   await click("Move c_base up");
   await click("Run all");
-  await a.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).cells[1].id==="c_base");
+  // Draft mode clears prior records until the replacement guest finishes.
+  await a.waitForFunction(()=>JSON.parse(document.querySelector("#records").textContent).cells?.[1]?.id==="c_base");
   await click("+ Code");
   await a.locator(".nb-cell textarea").last().fill("1 / 0");
   await click("Run all");
