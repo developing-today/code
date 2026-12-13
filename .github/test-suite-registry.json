@@ -2523,6 +2523,20 @@
       "notes": "Current workflow YAML has workflow_dispatch plus push/pull_request path filters for external-comms; the registry records configuration, not an automatic coverage claim."
     },
     {
+      "id": "pm-stack.external-comms.force-rls",
+      "paths": ["pm-stack/external-comms/test-force-rls.sh"],
+      "invocation": "bash pm-stack/external-comms/test-force-rls.sh",
+      "venue": {
+        "workflow": ".github/workflows/pm-stack-tests.yml",
+        "job_step": "Test external-comms FORCE RLS migration",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [24669, 24834],
+      "notes": "Disposable PostgreSQL 16 oracle verifies unsafe-owner refusal, FORCE catalog state, owner and BYPASSRLS service writes, and data-preserving rollback; the Turso table remains outside PostgreSQL RLS."
+    },
+    {
       "id": "pm-stack.scheduled-history.collect",
       "paths": ["pm-stack/scheduled-history/**"],
       "invocation": "python3 pm-stack/scheduled-history/test_collect.py",
