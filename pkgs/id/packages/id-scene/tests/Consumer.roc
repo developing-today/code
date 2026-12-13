@@ -68,6 +68,18 @@ round_trip = |offset| {
     }
 }
 
+expect Grid.cell_count({ columns: 7, rows: 5 }, 35) == Ok(35) and
+    Grid.cell_count({ columns: 7, rows: 5 }, 34) == Err(OverCellBudget) and
+    Grid.cell_count({ columns: 7, rows: 5 }, 0) == Err(OverCellBudget)
+
+expect Grid.cell_count({ columns: 0, rows: 5 }, 35) == Err(Empty) and
+    Grid.cell_count({ columns: 7, rows: 0 }, 35) == Err(Empty)
+
+expect Grid.cell_count({ columns: 18446744073709551615, rows: 1 }, 18446744073709551615) ==
+    Ok(18446744073709551615) and
+    Grid.cell_count({ columns: 18446744073709551615, rows: 2 }, 18446744073709551615) ==
+    Err(OverCellBudget)
+
 expect round_trip(0)
 
 expect match Grid.step(board, { x: 0, y: 7 }, Grid.Direction.West, Grid.Edges.Wrap) {
