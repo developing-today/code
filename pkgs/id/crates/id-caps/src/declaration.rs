@@ -1830,6 +1830,39 @@ mod tests {
         assert_eq!(registry.fetch_by_digest(&live).unwrap().state, LifecycleState::Tombstoned);
     }
 
+    proptest::proptest! {
+        /// Oracle: once a host session is closed, its identity cannot make a
+        /// later provider declaration live; a fresh session ID can.
+        #[test]
+        fn prop_closed_session_id_cannot_reactivate_provider(session_nonce in 1_u64..u64::MAX) {
+            let session = format!("host-session-{session_nonce}");
+            let provider = key(41);
+            let mut registry = DeclarationRegistry::new();
+
+            let mut first = declaration(&provider, "session-reuse.provider", 1);
+            first.ttl_class = TtlClass::Session;
+            let signed_first = SignedManifest::sign(first, &provider);
+            let first_digest = registry.file_signed(&signed_first, 200).expect("first manifest files");
+            registry.admit(&first_digest, "registry", 200).expect("first manifest admits");
+            registry.mark_live_for_session(&first_digest, &session).expect("first session activates");
+            prop_assert_eq!(registry.end_session(&session), 1);
+            prop_assert_eq!(registry.fetch_by_digest(&first_digest).unwrap().state, LifecycleState::Stale);
+
+            let mut second = declaration(&provider, "session-reuse.provider", 2);
+            second.ttl_class = TtlClass::Session;
+            let signed_second = SignedManifest::sign(second, &provider);
+            let second_digest = registry.file_signed(&signed_second, 200).expect("replacement manifest files");
+            registry.admit(&second_digest, "registry", 200).expect("replacement manifest admits");
+
+            prop_assert!(
+                registry.mark_live_for_session(&second_digest, &session).is_err(),
+                "a closed host session ID must never be reused"
+            );
+            prop_assert_eq!(registry.fetch_by_digest(&second_digest).unwrap().state, LifecycleState::Admitted);
+            prop_assert!(registry.mark_live_for_session(&second_digest, &format!("{session}-next")).is_ok());
+        }
+    }
+
     #[test]
     fn tracked_heartbeat_renews_only_before_the_deadline() {
         let provider = key(24);
