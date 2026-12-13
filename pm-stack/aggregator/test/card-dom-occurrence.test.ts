@@ -38,8 +38,13 @@ describe("occurrence-scoped card DOM ids", () => {
 
   test("tier-item occurrences differ between queues without changing action refs", () => {
     const item: TierItem = {
-      id: "goal:A/B", kind: "task", title: "Shared item", source: "tracked",
-      reason: "Needs attention", since: "2026-12-12T12:00:00Z", lastSeenAt: "2026-12-12T12:00:00Z",
+      id: "goal:A/B",
+      kind: "task",
+      title: "Shared item",
+      source: "tracked",
+      reason: "Needs attention",
+      since: "2026-12-12T12:00:00Z",
+      lastSeenAt: "2026-12-12T12:00:00Z",
     };
     const view = attentionView([], []);
     view.drewExtra = [item];
@@ -58,13 +63,20 @@ describe("occurrence-scoped card DOM ids", () => {
       const view = attentionView([entry], [entry, entry]);
       view.orchestrator = [entry];
       const action: DashAction = {
-        id: "action:A", clientToken: "token:A", kind: "triage", verb,
-        objectRef: "session:A", state: "new", createdAt: new Date().toISOString(),
+        id: "action:A",
+        clientToken: "token:A",
+        kind: "triage",
+        verb,
+        objectRef: "session:A",
+        state: "new",
+        createdAt: new Date().toISOString(),
         author: { kind: "drew", id: "drew", label: "Drew" },
-        payload: verb === "snooze" ? { until: new Date(Date.now() + 86_400_000).toISOString() } : { reason: "Duplicate" },
+        payload:
+          verb === "snooze" ? { until: new Date(Date.now() + 86_400_000).toISOString() } : { reason: "Duplicate" },
       };
       const { queues } = attentionSections(view, [], undefined, {
-        ...actionSurface, actionsByObject: new Map([[action.objectRef, [action]]]),
+        ...actionSurface,
+        actionsByObject: new Map([[action.objectRef, [action]]]),
       });
       // Oracle: one strip occurrence per suppressed object, not per queue entry.
       expect(queues.match(/class="card stripcard"/g)).toHaveLength(1);

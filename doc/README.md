@@ -19,6 +19,7 @@ This page says where each kind of document lives in this repository and how it c
 - [Issue #21492 design spikes](2026-12-11T16-00-16Z_design_id-21492-feature-spikes/2026-12-11T16-00-16Z_design_id-21492-feature-spikes.md) — bounded decisions and verification gates for the five-tier authoring gradient, `IDBUNDLE` delta sync, and Croquet-style input reflection; the Inspector and Glk/Quetzal runtime criteria remain open.
 
 ## Recent implementation records
+
 - [Sprite Studio and shared Roc artwork](2026-12-13T00-05-22Z_feature_sprite_studio/2026-12-13T00-05-22Z_feature_sprite_studio.md) — named animation, player skins and editable assets.
 
 - [Password KDF call-site audit (#23709)](2026-12-12T16-08-42Z_audit_password-kdf-sites/2026-12-12T16-08-42Z_audit_password-kdf-sites.md) — password hashing and passphrase wrapping use Argon2id; HKDF-SHA256 sites derive keys, not password hashes; lane agent-next-25-local.

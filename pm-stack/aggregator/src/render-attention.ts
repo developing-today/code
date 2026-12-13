@@ -679,7 +679,9 @@ export function attentionSections(
     const cs = partition(objectRef, e.title ?? e.sessionId, act?.actionsByObject?.get(objectRef));
     if (cs.suppressed) continue;
     drewCardsList.push({
-      html: bulkPickHtml(objectRef, e.title ?? e.sessionId, act) + sessionCard(e, children, 0, counts, sessionAct, ["attention", "drew", "session"]),
+      html:
+        bulkPickHtml(objectRef, e.title ?? e.sessionId, act) +
+        sessionCard(e, children, 0, counts, sessionAct, ["attention", "drew", "session"]),
       sinceMs: Date.parse(e.lastActivityAt ?? "") || 0,
       seenMs: Date.parse(e.lastActivityAt ?? "") || 0,
       rank: 5,
@@ -717,7 +719,8 @@ export function attentionSections(
     const cs = partition(objectRef, e.title ?? e.sessionId, act?.actionsByObject?.get(objectRef));
     if (cs.suppressed) continue;
     orchCardsList.push(
-      bulkPickHtml(objectRef, e.title ?? e.sessionId, act) + sessionCard(e, children, 0, counts, sessionAct, ["attention", "orchestrator", "session"]),
+      bulkPickHtml(objectRef, e.title ?? e.sessionId, act) +
+        sessionCard(e, children, 0, counts, sessionAct, ["attention", "orchestrator", "session"]),
     );
   }
   for (const item of view.orchestratorExtra) {

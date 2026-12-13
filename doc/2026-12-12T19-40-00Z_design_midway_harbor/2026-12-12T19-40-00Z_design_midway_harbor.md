@@ -10,14 +10,14 @@ The browser can add artwork without changing game rules. Keep every essential cu
 
 The [player](https://id-launchpad.developing-today.workers.dev/try/player/?app=night-ferryman) serves one game at a time. The [offline download](https://id-launchpad.developing-today.workers.dev/try/midway.download) embeds fifteen. Open the downloaded HTML in a browser with WebAssembly enabled. If browser storage is disabled, a checkpoint survives only within the open page. Save and Load are local to the current device.
 
-| Game | First moves | Mode | Series |
-| --- | --- | --- | --- |
-| [Night Ferryman](../../pkgs/id/apps/night-ferryman/README.md) | Tap Ferry on two separate beats. Row north through the gap to the left of the island. | Solo, 500 ms per beat | [Arcade](https://github.com/developing-today/code/issues/23598) |
-| [Dockyard Dash](../../pkgs/id/apps/dockyard-dash/README.md) | Start with W, then turn left on the second beat. Replay with the winch to see the barge clear the piling. | Two simultaneous players, 600 ms per beat | [Races](https://github.com/developing-today/code/issues/23599) |
-| [Cistern Keep](../../pkgs/id/apps/cistern-keep/README.md) | Open three gates before committing the first night. Compare the flow forecast with the next double draw. | Solo | [Settlements](https://github.com/developing-today/code/issues/23600) |
-| [Glass Orchard](../../pkgs/id/apps/glass-orchard/README.md) | Amber plays X. Blue plays Z on the same cell, covering Amber’s first fruit. | Hotseat or paired seats in a shared world | [Boards](https://github.com/developing-today/code/issues/23601) |
-| [Tidal Abbey](../../pkgs/id/apps/tidal-abbey/README.md) | Move right twice, up twice and ring the first bell. Backtrack to find the new causeway. | Solo | [Adventures](https://github.com/developing-today/code/issues/23602) |
-| [Delta Works](../../pkgs/id/apps/delta-works/README.md) | Dig at the starting cursor. Build a bank to guard the village before the dam opens. | Solo | [Simulation](https://github.com/developing-today/code/issues/23605) |
+| Game                                                          | First moves                                                                                               | Mode                                      | Series                                                               |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------- |
+| [Night Ferryman](../../pkgs/id/apps/night-ferryman/README.md) | Tap Ferry on two separate beats. Row north through the gap to the left of the island.                     | Solo, 500 ms per beat                     | [Arcade](https://github.com/developing-today/code/issues/23598)      |
+| [Dockyard Dash](../../pkgs/id/apps/dockyard-dash/README.md)   | Start with W, then turn left on the second beat. Replay with the winch to see the barge clear the piling. | Two simultaneous players, 600 ms per beat | [Races](https://github.com/developing-today/code/issues/23599)       |
+| [Cistern Keep](../../pkgs/id/apps/cistern-keep/README.md)     | Open three gates before committing the first night. Compare the flow forecast with the next double draw.  | Solo                                      | [Settlements](https://github.com/developing-today/code/issues/23600) |
+| [Glass Orchard](../../pkgs/id/apps/glass-orchard/README.md)   | Amber plays X. Blue plays Z on the same cell, covering Amber’s first fruit.                               | Hotseat or paired seats in a shared world | [Boards](https://github.com/developing-today/code/issues/23601)      |
+| [Tidal Abbey](../../pkgs/id/apps/tidal-abbey/README.md)       | Move right twice, up twice and ring the first bell. Backtrack to find the new causeway.                   | Solo                                      | [Adventures](https://github.com/developing-today/code/issues/23602)  |
+| [Delta Works](../../pkgs/id/apps/delta-works/README.md)       | Dig at the starting cursor. Build a bank to guard the village before the dam opens.                       | Solo                                      | [Simulation](https://github.com/developing-today/code/issues/23605)  |
 
 ## Host contract
 

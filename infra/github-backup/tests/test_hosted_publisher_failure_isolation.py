@@ -34,9 +34,7 @@ class PublisherFailureIsolationTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         steps = re.split(r"(?m)^      - name: ", workflow)
         install = next(
-            step
-            for step in steps
-            if step.startswith("Install rclone for R2 bundles\n")
+            step for step in steps if step.startswith("Install rclone for R2 bundles\n")
         )
         upload = next(
             step for step in steps if step.startswith("Upload verified R2 bundles\n")
@@ -62,11 +60,7 @@ class PublisherFailureIsolationTests(unittest.TestCase):
         # failure does not matter when root/install are ready; an empty root
         # does matter and skips upload.
         def upload_runs(*, cancelled, root, install_outcome):
-            return (
-                not cancelled
-                and root != ""
-                and install_outcome == "success"
-            )
+            return not cancelled and root != "" and install_outcome == "success"
 
         self.assertTrue(
             upload_runs(cancelled=False, root="/tmp/backup", install_outcome="success")
@@ -75,9 +69,7 @@ class PublisherFailureIsolationTests(unittest.TestCase):
             upload_runs(cancelled=False, root="", install_outcome="success")
         )
         self.assertFalse(
-            upload_runs(
-                cancelled=False, root="/tmp/backup", install_outcome="failure"
-            )
+            upload_runs(cancelled=False, root="/tmp/backup", install_outcome="failure")
         )
 
 

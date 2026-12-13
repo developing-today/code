@@ -60,8 +60,8 @@ Set the optional `GRAPH_HISTORY` variable to a JSON **string** containing
 
 ```json
 [
-  {"binding":"GRAPH_LOG_01","through":1000000,"format":"preview-v1"},
-  {"binding":"GRAPH_LOG_02","through":2000000,"format":"preview-v1"}
+  { "binding": "GRAPH_LOG_01", "through": 1000000, "format": "preview-v1" },
+  { "binding": "GRAPH_LOG_02", "through": 2000000, "format": "preview-v1" }
 ]
 ```
 

@@ -23,7 +23,7 @@ decode binary patches.
   scan reached `[ DONE ]` with no script parse errors. The workflow was
   cancelled during post-command cleanup after the command output was captured.
 - Runner runtime: Godot logged `Unable to load fontconfig, system font support
-  is disabled.` The project import completed, but desktop system-font
+is disabled.` The project import completed, but desktop system-font
   rendering was not verified.
 - Export templates: matching 4.7.2 templates were absent. Linux export reported
   missing `linux_debug.x86_64` and `linux_release.x86_64`; Web export reported

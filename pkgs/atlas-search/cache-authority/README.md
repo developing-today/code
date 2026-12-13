@@ -8,9 +8,9 @@ Use one private Atlas service installation for one hosted tenant. Provision its 
 
 The [ID tenancy schema](../../id/hosted-worker/tenancy/migrations/0001_tenancy_baseline.sql) already describes account state, active bindings and tenant lifecycle. Neither its schema version nor a peer's policy version gives the epoch of an Atlas search grant. The [test](test/authority.test.ts) adds **fixture-only** relations in a temporary D1 database.
 
-| Required projection | Publisher responsibility |
-| --- | --- |
-| `atlas_search_epoch(tenant_id, policy_epoch)` | Exactly one current monotonic nonnegative safe integer per tenant. Never reuse a generation, including after restore. |
+| Required projection                                                                                 | Publisher responsibility                                                                                                                                                 |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `atlas_search_epoch(tenant_id, policy_epoch)`                                                       | Exactly one current monotonic nonnegative safe integer per tenant. Never reuse a generation, including after restore.                                                    |
 | `atlas_search_grant(tenant_id, caller_kind, caller_id, ceiling, corpora, policy_epoch, revoked_at)` | Exactly one live grant per allowed tuple in the current generation. Serialize the sorted distinct corpus IDs as compact JSON. An empty list represents the whole corpus. |
 
 The #9083 policy owner must publish the epoch and the complete set of current grants atomically with each policy change, including account suspension, reactivation, rebind, scope change and role revocation. An old grant never becomes current simply because the epoch advanced. A missing publication denies the search. The fixture demonstrates the required shape. An authoritative publisher and deployed D1 binding are outstanding.

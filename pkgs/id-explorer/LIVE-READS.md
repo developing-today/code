@@ -10,7 +10,7 @@ queue. Every watch retains its own credentials, results and lifetime.
 ```js
 import { readJson, retryAfter, watchReads } from "/try/community/refresh.mjs";
 
-export function showFeed({element, url, render, showFailure, isEditing}) {
+export function showFeed({ element, url, render, showFailure, isEditing }) {
   const lifetime = new AbortController();
   const refresh = watchReads({
     immediate: true,
@@ -18,7 +18,7 @@ export function showFeed({element, url, render, showFailure, isEditing}) {
     signal: lifetime.signal,
     enabled: () => element.isConnected && !element.hidden && !isEditing(),
     async read(signal) {
-      const response = await fetch(url, {signal, cache:"no-store", mode:"same-origin"});
+      const response = await fetch(url, { signal, cache: "no-store", mode: "same-origin" });
       const result = await readJson(response);
       if (!response.ok) {
         throw Object.assign(new Error(result.error || "Feed unavailable"), {
@@ -60,18 +60,18 @@ purchases, saves or other mutations.
 
 ## Host policy
 
-* The browser pool permits four active reads and 4,096 subscriptions per
+- The browser pool permits four active reads and 4,096 subscriptions per
   realm. Registration beyond that limit throws a RangeError. Mount active
   views only. Use explicit pagination for long lists.
-* One indexed deadline queue holds at most one entry per watch. A shared
+- One indexed deadline queue holds at most one entry per watch. A shared
   timer wakes due work in deadline order, with FIFO ties. Each active read
   gets a timeout, 15 seconds by default. One watch never overlaps itself.
-* Intervals start after completion with up to 20% jitter. Hidden, offline
+- Intervals start after completion with up to 20% jitter. Hidden, offline
   and page-cache transitions abort automatic reads. Resume spreads them
   over up to five seconds. Failure doubles the interval up to five minutes
   or the normal interval, whichever is longer. A longer server Retry-After
   delay survives reconnects. Success resets the delay.
-* For headless hosts import `createReadPool`, pass `concurrency` and
+- For headless hosts import `createReadPool`, pass `concurrency` and
   `capacity`, and call `pool.watch(options)`. Use `pool.pause(true)` on
   disconnect and `pool.pause(false)` on return. The optional `now`,
   `random`, `schedule` and `clear` hooks support virtual clocks.

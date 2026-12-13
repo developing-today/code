@@ -120,10 +120,7 @@ function todayHealthStrip(health: HealthView | null, quota: QuotaView, quotaUnav
       : quota.gatherer?.ok === false
         ? "unknown"
         : "ok";
-  const quotaStatus = [
-    quotaErrors ? `quota errors ${quotaErrors}` : "",
-    quotaStale ? `quota stale ${quotaStale}` : "",
-  ]
+  const quotaStatus = [quotaErrors ? `quota errors ${quotaErrors}` : "", quotaStale ? `quota stale ${quotaStale}` : ""]
     .filter(Boolean)
     .join(" · ");
   const quotaText = quotaUnknown
