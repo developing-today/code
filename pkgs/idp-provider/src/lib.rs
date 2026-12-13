@@ -86,6 +86,7 @@ pub mod histogram_rule_lint;
 pub mod hpack_policy;
 pub mod identities;
 pub mod ijson_lint;
+pub mod ixdtf;
 pub mod json_patch;
 pub mod jwks_verify;
 pub mod jws_b64;
