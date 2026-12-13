@@ -63,6 +63,22 @@ final class GoogleExchange {
                 .put("response", new JSONObject().put("id", token)), Login::new);
     }
 
+    static final class Rejected extends IOException {
+        Rejected(String code) {
+            super(messageFor(code));
+        }
+    }
+
+    static String messageFor(String code) {
+        switch (code) {
+            case "google_client": return "Google couldn’t match this Android app to Launchpad. Use Google in your browser.";
+            case "google_keys": return "Google’s verification service is temporarily unavailable. Retry in a minute.";
+            case "google_time":
+            case "google_nonce": return "Your Google sign-in is out of date. Retry to start a fresh sign-in.";
+            default: return "Launchpad couldn’t verify this sign-in. Try again or use Google in your browser.";
+        }
+    }
+
     private interface Reply<T> {
         T parse(JSONObject body, String header) throws JSONException;
     }
@@ -83,8 +99,10 @@ final class GoogleExchange {
             try (OutputStream stream = request.getOutputStream()) {
                 stream.write(payload);
             }
-            if (request.getResponseCode() != 200) throw new IOException("Sign-in unavailable");
-            try (InputStream stream = request.getInputStream()) {
+            int status = request.getResponseCode();
+            if (status != 200 && status < 400) throw new IOException("Sign-in unavailable");
+            try (InputStream stream = status == 200 ? request.getInputStream() : request.getErrorStream()) {
+                if (stream == null) throw new IOException("Missing reply");
                 ByteArrayOutputStream result = new ByteArrayOutputStream();
                 byte[] chunk = new byte[1024];
                 int n;
@@ -92,7 +110,10 @@ final class GoogleExchange {
                     if (result.size() + n > 8192) throw new IOException("Invalid reply");
                     result.write(chunk, 0, n);
                 }
-                return reply.parse(new JSONObject(result.toString("UTF-8")), request.getHeaderField("Set-Cookie"));
+                JSONObject body = new JSONObject(result.toString("UTF-8"));
+                // Map provider errors locally. Never echo exception strings, credentials or server bodies.
+                if (status != 200) throw new Rejected(body.optString("code", ""));
+                return reply.parse(body, request.getHeaderField("Set-Cookie"));
             }
         } finally {
             request.disconnect();

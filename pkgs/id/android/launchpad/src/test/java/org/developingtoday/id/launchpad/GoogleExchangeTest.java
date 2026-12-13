@@ -34,6 +34,13 @@ public class GoogleExchangeTest {
         assertThrows(JSONException.class, () -> new GoogleExchange.Challenge(body));
     }
 
+    @Test public void providerErrorsAreSafeAndActionable() {
+        assertTrue(GoogleExchange.messageFor("google_client").contains("browser"));
+        assertTrue(GoogleExchange.messageFor("google_nonce").contains("fresh"));
+        assertTrue(GoogleExchange.messageFor("google_keys").contains("minute"));
+        assertFalse(GoogleExchange.messageFor("sensitive-data").contains("sensitive-data"));
+    }
+
     @Test public void onlyInstallAnExactHostSession() throws Exception {
         JSONObject body = new JSONObject().put("id", "u-" + HEX);
         assertEquals(COOKIE, new GoogleExchange.Login(body, COOKIE).cookie);

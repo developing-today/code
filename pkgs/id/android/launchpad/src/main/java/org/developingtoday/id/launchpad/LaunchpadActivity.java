@@ -20,6 +20,8 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -52,7 +54,8 @@ public final class LaunchpadActivity extends Activity {
     private String filter = "All", status = "Loading…", pending;
     private EditText query;
     private TextView summary, message;
-    private Button refresh, account, google;
+    private Button refresh, account;
+    private ImageButton google;
     private ListView results;
     private Dialog dialog;
     private Catalog.Target selected;
@@ -80,10 +83,17 @@ public final class LaunchpadActivity extends Activity {
         account = button("Sign in", () -> hosted(Catalog.STORE + "?account=1"), true);
         bar.addView(account);
         root.addView(bar);
-        google = button("Sign in with Google", () -> HostedActivity.google(this), false);
-        google.setTextColor(0xff1f1f1f);
-        google.setBackground(card(0xffffffff));
-        root.addView(google, margin(8));
+        // Google's unmodified Android + Web light button, 3x.
+        google = new ImageButton(this);
+        google.setContentDescription("Sign in with Google");
+        google.setImageResource(R.drawable.google_sign_in);
+        google.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        google.setBackgroundResource(android.R.drawable.list_selector_background);
+        google.setPadding(0, 0, 0, 0);
+        google.setOnClickListener(v -> HostedActivity.google(this));
+        LinearLayout.LayoutParams googleRow = new LinearLayout.LayoutParams(MATCH_PARENT, dp(48));
+        googleRow.topMargin = dp(6);
+        root.addView(google, googleRow);
 
         query = new EditText(this);
         query.setSingleLine(true);

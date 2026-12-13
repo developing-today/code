@@ -82,6 +82,8 @@ final class GoogleSignIn {
                                     String token = GoogleIdTokenCredential.createFrom(credential.getData()).getIdToken();
                                     GoogleExchange.Login login = GoogleExchange.finish(challenge, token);
                                     activity.runOnUiThread(() -> install(signal, login));
+                                } catch (GoogleExchange.Rejected error) {
+                                    failed(signal, error.getMessage());
                                 } catch (Exception error) {
                                     failed(signal, "Launchpad couldn’t verify this Google sign-in. Try a fresh sign-in or use Google in your browser.");
                                 }
@@ -90,7 +92,10 @@ final class GoogleSignIn {
 
                         @Override public void onError(GetCredentialException error) {
                             if (!active(signal)) return;
-                            if (error instanceof GetCredentialCancellationException) cancel();
+                            if (error instanceof GetCredentialCancellationException) {
+                                cancel();
+                                Toast.makeText(activity, "Google sign-in closed. You can still use a browser or device ID.", Toast.LENGTH_LONG).show();
+                            }
                             else failed(signal, "The Android account picker is unavailable. Use Google in your browser to sign in to this app.");
                         }
                     });
