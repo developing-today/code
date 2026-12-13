@@ -3,7 +3,8 @@
 // App commands, local files, records and explicit peer targets never enter it.
 import { followTools, objectTools, startFollowing } from "./follow.mjs";
 import { groupPanel } from "./circles.mjs";
-import { graphId, readContext, normalizeTarget } from "./discussion.mjs";
+import { graphId, readContext, conversationURL, normalizeTarget } from "./discussion.mjs";
+export { conversationURL };
 import { addLinks, attachments, enrich, filters as makeFilters, linkTools, preview, targetInfo } from "./linked.mjs";
 import { hasOverride } from "./target.mjs";
 
@@ -51,16 +52,6 @@ function short(id) {
   return id.length > 22 ? id.slice(0,7) + "…" + id.slice(-9) : id;
 }
 
-const validPost = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
-
-// Build share links from allowlisted fields. Never include local state,
-// destination settings or other query parameters from a containing app.
-export function conversationURL(room, id, forum = room === "forum", target) {
-  if (!validRoom.test(room) || !validPost.test(id)) throw new Error("Invalid conversation.");
-  const params = new URLSearchParams({app:forum ? "phpbb" : "irc",room,thread:id});
-  if (room === "links" && target) params.set("target",normalizeTarget(target));
-  return "/try/player/?" + params;
-}
 
 async function roomRequest(guard, signal, room, filters, post) {
   if (!guard()) {
@@ -219,7 +210,9 @@ function mount(room,embed) {
   composer.append(send);
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools"});
-  tools.append(home,activity,refresh,login);
+  tools.append(home,activity,refresh,element("a","Recent activity",{
+    href:"/try/store/#activity/room/"+room,target:"_blank",rel:"noopener noreferrer",
+  }),login);
   if (!summary.isConnected) panel.append(summary);
   panel.append(element("p",room === "connections" ? "Open a collection to review its ID before importing." : "Anyone can read these posts. Only messages you post here are shared."),
     tools, heading, composer, status, list, older);
@@ -454,7 +447,7 @@ function mount(room,embed) {
     if (!cursor) lock(true);
     let posted = false;
     try {
-      if (thread !== null && !validPost.test(thread)) throw new Error("Invalid post link. Return to the room to browse.");
+      if (thread !== null && !graphId.test(thread)) throw new Error("Invalid post link. Return to the room to browse.");
       await resolveContext();
       if (publish) {
         const text = postText(forum ? "forum" : room,title.value,input.value,replyTo);

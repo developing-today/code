@@ -2,7 +2,7 @@
 // are data, never automatic download locations. Signed-in cookies are reserved
 // for an explicit publish, and never used to replicate a topic.
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
-import { activity, appVerb, relations, subjectOf, targets } from "./activity.mjs";
+import { activity, appVerb, relations, subjectOf, targets } from "./action-record.mjs";
 import { graphId, normalizeTarget } from "./discussion.mjs";
 import { hasOverride } from "./target.mjs";
 

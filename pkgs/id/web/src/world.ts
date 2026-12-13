@@ -2,6 +2,7 @@
 
 import { createFormPresenter, type FormPresenter, type FormSurface } from "./world-form";
 import { renderCapabilityGrants } from "./capability-grants";
+import { renderBrowserTicketJoinDisclosure } from "./world-ticket-preflight";
 import {
   advanceHostViewCursor,
   parseGrantPageResponse,
@@ -188,6 +189,12 @@ function initWorld(): void {
     !inviteOutput
   )
     return;
+
+  // Explain the browser/native ticket boundary at the join entry point.
+  // This disclosure is informational and its unavailable control stays
+  // disabled; it never intercepts or changes the existing capability join.
+  const joinSurface = root.querySelector<HTMLElement>('[aria-label="Join world"]');
+  joinSurface?.prepend(renderBrowserTicketJoinDisclosure(document));
 
   // The live channel this page's app bound, rendered by the server
   // as a data attribute on the root element (#2325); the historical
