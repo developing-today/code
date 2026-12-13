@@ -75,6 +75,31 @@ Reversi := {}.{
         Status.Draw => Err(Failure.Finished)
     }
 
+    Policy := [Greedy, CornerAware].{}
+
+    ## Choose a legal move for the active side, never an explicit pass.
+    ## Greedy maximizes immediate flips. CornerAware first favors corners
+    ## and deprioritizes moves beside empty corners, then maximizes flips.
+    ## Equal values keep the first row-major candidate.
+    suggest : State, Policy -> Try(Move, Failure)
+    suggest = |state, policy| match state.status {
+        Status.ToMove(current) => {
+            options = legal(state, current)
+            best = List.fold(options, Err(Failure.NoCapture), |previous, position| {
+                weight = weight_move(state.board, color(current), position, policy)
+                match previous {
+                    Err(_) => Ok({ position: position, weight: weight })
+                    Ok(chosen) => if weight > chosen.weight { Ok({ position: position, weight: weight }) } else { previous }
+                }
+            })
+            match best {
+                Err(reason) => Err(reason)
+                Ok(chosen) => Ok({ player: current, position: chosen.position })
+            }
+        }
+        _ => Err(Failure.Finished)
+    }
+
     replay : List(Move) -> Try(State, Rejection)
     replay = |moves| replay_at(start, moves, 0)
 }
@@ -341,5 +366,101 @@ expect match auto_book(Reversi.start, [], 60) {
             }
             finished and state.ply > 30 and state.ply == List.len(moves) and totals.black + totals.white == state.ply + 4
         }
+    }
+}
+
+
+corners : List(Reversi.Position)
+corners = [{ x: 0, y: 0 }, { x: 7, y: 0 }, { x: 0, y: 7 }, { x: 7, y: 7 }]
+
+weight_move : List(U64), U64, Reversi.Position, Reversi.Policy -> I64
+weight_move = |board, own, position, policy| {
+    flips = List.len(all_captures(board, own, position)).to_i64_wrap()
+    match policy {
+        Reversi.Policy.Greedy => flips
+        Reversi.Policy.CornerAware =>
+            if List.any(corners, |corner| corner.x == position.x and corner.y == position.y) {
+                flips + 128
+            } else if List.any(corners, |corner| {
+                dx = position.x - corner.x
+                dy = position.y - corner.y
+                cell(board, corner) == 0 and dx >= -1 and dx <= 1 and dy >= -1 and dy <= 1
+            }) {
+                flips - 128
+            } else { flips }
+    }
+}
+
+policy_board : List(U64)
+policy_board = [
+    0,2,1,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,2,2,2,1,0,0,
+]
+
+expect match (Reversi.suggest(Reversi.start, Reversi.Policy.Greedy), Reversi.suggest(Reversi.start, Reversi.Policy.CornerAware)) {
+    (Ok(greedy_open), Ok(positional_open)) =>
+        color(greedy_open.player) == 1 and color(positional_open.player) == 1 and
+        greedy_open.position.x == 3 and greedy_open.position.y == 2 and
+        positional_open.position.x == 3 and positional_open.position.y == 2
+    _ => Bool.False
+}
+
+expect {
+    choose_board = { board: policy_board, ply: 0, status: Reversi.Status.ToMove(Reversi.Player.Black) }
+    match (Reversi.suggest(choose_board, Reversi.Policy.Greedy), Reversi.suggest(choose_board, Reversi.Policy.CornerAware)) {
+        (Ok(greedy_choice), Ok(corner_choice)) =>
+            greedy_choice.position.x == 1 and greedy_choice.position.y == 7 and corner_choice.position.x == 0 and corner_choice.position.y == 0 and
+                match (Reversi.play(choose_board, greedy_choice), Reversi.play(choose_board, corner_choice)) {
+                    (Ok(greedy_play), Ok(corner_play)) => greedy_play.flipped == 3 and corner_play.flipped == 1
+                    _ => Bool.False
+                }
+        _ => Bool.False
+    }
+}
+
+expect {
+    automatic_pass_state = { board: pass_board, ply: 58, status: Reversi.Status.ToMove(Reversi.Player.Black) }
+    match Reversi.suggest(automatic_pass_state, Reversi.Policy.CornerAware) {
+        Err(_) => Bool.False
+        Ok(initial_move) => match Reversi.play(automatic_pass_state, initial_move) {
+            Err(_) => Bool.False
+            Ok(after_move) => match Reversi.suggest(after_move.state, Reversi.Policy.CornerAware) {
+                Err(_) => Bool.False
+                Ok(next_move) => after_move.opponent_passed and color(next_move.player) == 1 and
+                    next_move.position.x == 0 and next_move.position.y == 7
+            }
+        }
+    }
+}
+
+expect match Reversi.suggest({ ..Reversi.start, status: Reversi.Status.Draw }, Reversi.Policy.Greedy) {
+    Err(Reversi.Failure.Finished) => Bool.True
+    _ => Bool.False
+}
+
+empty_corner_choice : List(U64)
+empty_corner_choice = [
+    0,0,2,2,1,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,2,1,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,
+]
+
+expect {
+    corner_risk = { board: empty_corner_choice, ply: 0, status: Reversi.Status.ToMove(Reversi.Player.Black) }
+    match (Reversi.suggest(corner_risk, Reversi.Policy.Greedy), Reversi.suggest(corner_risk, Reversi.Policy.CornerAware)) {
+        (Ok(near_empty), Ok(away_from_corner)) => near_empty.position.x == 1 and near_empty.position.y == 0 and
+            away_from_corner.position.x == 2 and away_from_corner.position.y == 3
+        _ => Bool.False
     }
 }
