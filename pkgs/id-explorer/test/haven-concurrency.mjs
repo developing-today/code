@@ -151,7 +151,8 @@ try {
   const waiting=new Set();
   let release;
   const gate=new Promise(resolve=>{release=resolve;});
-  const timeout=setTimeout(release,30_000);
+  let timedOut=false;
+  const timeout=setTimeout(()=>{timedOut=true;release();},30_000);
   barrier=socket=>{
     waiting.add(socket);
     if (waiting.size===clients) release();
@@ -167,6 +168,7 @@ try {
     clearTimeout(timeout);
     barrier=null;
   }
+  assert.equal(timedOut,false,"not all sockets reached the poll barrier");
   report.simultaneousPolls=waiting.size;
   assert.equal(waiting.size,clients);
   assert.equal(connections,clients);
