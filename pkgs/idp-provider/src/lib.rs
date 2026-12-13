@@ -97,6 +97,7 @@ pub mod registry;
 pub mod rfc8701;
 pub mod rfc9205;
 pub mod rfc9221;
+pub mod sack_scoreboard;
 pub mod saml;
 pub mod session;
 pub mod signing;
