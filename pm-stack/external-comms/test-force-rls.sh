@@ -48,8 +48,11 @@ fi
 psql_test() {
   docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U postgres -d external_comms_test "$@"
 }
+psql_service() {
+  docker exec -i "$container" psql -X -v ON_ERROR_STOP=1 -U service_role -d external_comms_test "$@"
+}
 
-psql_test -c 'CREATE ROLE service_role BYPASSRLS LOGIN; CREATE SCHEMA agent;'
+psql_test -c 'CREATE ROLE service_role BYPASSRLS LOGIN; CREATE SCHEMA agent; GRANT USAGE ON SCHEMA agent TO service_role;'
 psql_test <"$base"
 psql_test -c 'CREATE ROLE external_comms_owner LOGIN NOSUPERUSER NOBYPASSRLS; ALTER TABLE agent.external_comms OWNER TO external_comms_owner;'
 
@@ -73,9 +76,14 @@ if [[ $state != "true:true" ]]; then
   exit 1
 fi
 
-after_force="$(psql_test -Atc "INSERT INTO agent.external_comms (id, sent_at, identity, channel, destination, kind, approval_basis, summary) VALUES ('force-check', now(), 'fleet:test', 'github', 'o/r', 'issue', 'per-item approval', 'owner path remains available') RETURNING id")"
-if [[ $after_force != "force-check" ]]; then
-  echo "table owner could not write after FORCE RLS: $after_force" >&2
+owner_write="$(psql_test -Atc "INSERT INTO agent.external_comms (id, sent_at, identity, channel, destination, kind, approval_basis, summary) VALUES ('owner-check', now(), 'fleet:test', 'github', 'o/r', 'issue', 'per-item approval', 'owner path remains available') RETURNING id")"
+if [[ $owner_write != "owner-check" ]]; then
+  echo "table owner could not write after FORCE RLS: $owner_write" >&2
+  exit 1
+fi
+service_write="$(psql_service -Atc "INSERT INTO agent.external_comms (id, sent_at, identity, channel, destination, kind, approval_basis, summary) VALUES ('service-check', now(), 'fleet:test', 'github', 'o/r', 'issue', 'per-item approval', 'BYPASSRLS service path remains available') RETURNING id")"
+if [[ $service_write != "service-check" ]]; then
+  echo "BYPASSRLS service role could not write after FORCE RLS: $service_write" >&2
   exit 1
 fi
 
@@ -85,10 +93,10 @@ if [[ $state != "true:false" ]]; then
   echo "down migration did not restore owner bypass without disabling RLS: $state" >&2
   exit 1
 fi
-rows="$(psql_test -Atc "SELECT count(*) FROM agent.external_comms WHERE id = 'force-check'")"
-if [[ $rows != "1" ]]; then
+rows="$(psql_test -Atc "SELECT count(*) FROM agent.external_comms WHERE id IN ('owner-check', 'service-check')")"
+if [[ $rows != "2" ]]; then
   echo "down migration changed external-comms data: $rows rows remain" >&2
   exit 1
 fi
 
-echo "ok - external-comms FORCE RLS preflight, application, owner write and rollback"
+echo "ok - external-comms FORCE RLS preflight, application, owner and service writes, and rollback"
