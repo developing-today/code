@@ -1074,9 +1074,10 @@ pub fn decide(
 /// queued carries its claim handle and job. Once the coordinator
 /// grants the claim, dispatch the stored job on the granted surface,
 /// confirm the slot, and move the record off `queued`. A failed
-/// dispatch releases the slot and fails the session. Best-effort: an
-/// unreachable coordinator or a claim that is not granted leaves the
-/// record queued for the next status call.
+/// dispatch releases the slot and fails the session. An explicit
+/// coordinator expiry before dispatch terminalizes the local session;
+/// an unreachable coordinator or any other non-granted claim leaves
+/// the record queued for the next status call.
 fn complete_queued_session(
     store: &mut Value,
     handle: &str,
@@ -1099,8 +1100,15 @@ fn complete_queued_session(
         return;
     };
     let claim = status.get("claim").cloned().unwrap_or(Value::Null);
-    if claim.get("state").and_then(Value::as_str) != Some("granted") {
-        return;
+    match claim.get("state").and_then(Value::as_str) {
+        Some("granted") => {}
+        Some("expired") => {
+            rec["state"] = json!("expired");
+            rec["note"] = json!("coordinator claim expired before dispatch");
+            rec["updated_at"] = json!(now_iso());
+            return;
+        }
+        _ => return,
     }
     let Some(mut job) = rec.get("job").and_then(Job::from_json) else {
         return;
@@ -3473,7 +3481,9 @@ mod tests {
         }
 
         fn confirm(&self, handle: &str, run_id: Option<i64>) -> Result<Value, String> {
-            self.confirms.borrow_mut().push((handle.to_string(), run_id));
+            self.confirms
+                .borrow_mut()
+                .push((handle.to_string(), run_id));
             Ok(json!({"confirmed": true}))
         }
 
@@ -3525,11 +3535,21 @@ mod tests {
         assert_eq!(rec["state"], json!("expired"));
         assert_eq!(rec["run_id"], Value::Null);
         assert_eq!(rec["claim_handle"], json!("cq_expired"));
-        assert!(rec["note"].as_str().unwrap().contains("claim expired before dispatch"));
+        assert!(
+            rec["note"]
+                .as_str()
+                .unwrap()
+                .contains("claim expired before dispatch")
+        );
         assert!(!rec["updated_at"].as_str().unwrap().is_empty());
         assert!(coord.confirms.borrow().is_empty());
         assert!(coord.releases.borrow().is_empty());
-        assert!(store["blacksmith_dispatches"].as_array().unwrap().is_empty());
+        assert!(
+            store["blacksmith_dispatches"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
