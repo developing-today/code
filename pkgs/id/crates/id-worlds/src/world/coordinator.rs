@@ -146,6 +146,10 @@ pub struct ActiveHandoff {
     pub payload_schema: String,
     /// Current stage.
     pub stage: HandoffStage,
+    /// True once the coordinator journaled the point immediately before
+    /// dispatching a source export request. Cancellation is refused from
+    /// this boundary until the request is observed or reconciled.
+    pub export_dispatched: bool,
     /// Payload digest, known once the export is observed.
     pub payload_digest: Option<String>,
     /// Unix milliseconds the handoff was requested.
@@ -639,6 +643,32 @@ impl Coordinator {
         Ok(())
     }
 
+    /// Journal the dispatch boundary before sending the export request to
+    /// the source actor. Cancellation after this point is refused even if the
+    /// source receipt has not arrived yet: a queued request may still commit.
+    /// The caller must invoke this before enqueueing `WorldHandle::export_entity`.
+    pub fn mark_export_dispatched(&mut self, handoff_id: &str) -> Result<(), CoordinatorError> {
+        let active = self
+            .active_by_id(handoff_id)
+            .ok_or_else(|| CoordinatorError::UnknownHandoff(handoff_id.to_string()))?;
+        if active.stage != HandoffStage::Started {
+            return Err(CoordinatorError::InvalidTransition(
+                "export dispatch must precede export observation",
+            ));
+        }
+        if active.export_dispatched {
+            return Ok(());
+        }
+        self.journal
+            .push(CoordinatorJournalEntry::HandoffExportDispatched {
+                handoff_id: handoff_id.to_string(),
+            });
+        self.active_by_id_mut(handoff_id)
+            .ok_or_else(|| CoordinatorError::UnknownHandoff(handoff_id.to_string()))?
+            .export_dispatched = true;
+        Ok(())
+    }
+
     /// Verify the source's export receipt and append
     /// `HandoffExportObserved` (design §3 step 3). Retrying with the
     /// identical receipt is a no-op success; a receipt that disagrees
@@ -793,11 +823,13 @@ impl Coordinator {
         Ok(completion)
     }
 
-    /// Cancel a handoff before the source export commits (design §3
+    /// Cancel a handoff before export dispatch begins (design §3
     /// step 6 / §5). The caller must prove no export exists
     /// (`source_export_exists == false`, from querying the source by
-    /// `handoff_id`); once an export is committed or cannot be proven
-    /// absent, cancellation is refused — there is no rollback.
+    /// `handoff_id`). The caller also must journal
+    /// [`Coordinator::mark_export_dispatched`] before sending any source
+    /// request; cancellation is refused from that boundary because a
+    /// delayed request may still commit.
     pub fn cancel(
         &mut self,
         handoff_id: &str,
@@ -807,7 +839,8 @@ impl Coordinator {
         let active = self
             .active_by_id(handoff_id)
             .ok_or_else(|| CoordinatorError::UnknownHandoff(handoff_id.to_string()))?;
-        if source_export_exists || active.stage != HandoffStage::Started {
+        if source_export_exists || active.stage != HandoffStage::Started || active.export_dispatched
+        {
             return Err(CoordinatorError::ExportAlreadyCommitted);
         }
         let entity_ref = active.entity_ref.clone();
@@ -939,6 +972,7 @@ impl Coordinator {
                     program_module_hash: program_module_hash.clone(),
                     payload_schema: payload_schema.clone(),
                     stage: HandoffStage::Started,
+                    export_dispatched: false,
                     payload_digest: None,
                     requested_at: *requested_at,
                     last_progress_at: *requested_at,
@@ -997,6 +1031,16 @@ impl Coordinator {
                     )));
                 }
                 self.apply_started(entry);
+                Ok(())
+            }
+            CoordinatorJournalEntry::HandoffExportDispatched { handoff_id } => {
+                let active = self.replay_active_mut(handoff_id)?;
+                if active.stage != HandoffStage::Started || active.export_dispatched {
+                    return Err(CoordinatorError::Integrity(format!(
+                        "export dispatch recorded out of order for handoff {handoff_id}"
+                    )));
+                }
+                active.export_dispatched = true;
                 Ok(())
             }
             CoordinatorJournalEntry::HandoffExportObserved {
@@ -1076,9 +1120,12 @@ impl Coordinator {
                 ..
             } => {
                 let active = self.replay_active(handoff_id)?;
-                if active.stage != HandoffStage::Started || active.entity_ref != *entity_ref {
+                if active.stage != HandoffStage::Started
+                    || active.export_dispatched
+                    || active.entity_ref != *entity_ref
+                {
                     return Err(CoordinatorError::Integrity(format!(
-                        "cancellation after export for handoff {handoff_id}"
+                        "cancellation after export dispatch for handoff {handoff_id}"
                     )));
                 }
                 self.active.remove(entity_ref);
@@ -1796,6 +1843,42 @@ mod tests {
             ObserveOutcome::AlreadyRecorded
         );
         assert_eq!(c.journal().len(), 3);
+    }
+
+    #[test]
+    fn cancel_refuses_after_export_dispatch_begins_and_replays_that_fence() {
+        let mut c = started();
+        c.mark_export_dispatched(HANDOFF).unwrap();
+        let journal_len = c.journal().len();
+
+        assert_eq!(
+            c.cancel(HANDOFF, "operator", false),
+            Err(CoordinatorError::ExportAlreadyCommitted)
+        );
+        assert_eq!(c.journal().len(), journal_len);
+        assert_eq!(
+            c.active_handoff(ENTITY).unwrap().stage,
+            HandoffStage::Started
+        );
+        assert!(c.active_handoff(ENTITY).unwrap().export_dispatched);
+
+        let recovered = Coordinator::recover(
+            c.journal().to_vec(),
+            7,
+            [(
+                ENTITY.to_string(),
+                EntityOwner {
+                    region: "region-a".to_string(),
+                    owner_epoch: 3,
+                },
+            )],
+        )
+        .unwrap();
+        assert_eq!(recovered, c);
+        assert_eq!(
+            recovered.cancel(HANDOFF, "operator", false),
+            Err(CoordinatorError::ExportAlreadyCommitted)
+        );
     }
 
     #[test]

@@ -55,6 +55,13 @@ pub enum CoordinatorJournalEntry {
         /// visibility only; ordering comes from journal order).
         requested_at: u64,
     },
+    /// The coordinator serialized the beginning of source export dispatch.
+    /// Once this is journaled, cancellation refuses even before the source
+    /// receipt arrives, closing the in-flight request race.
+    HandoffExportDispatched {
+        /// Handoff ID.
+        handoff_id: String,
+    },
     /// The coordinator verified the source's durable, applied export
     /// receipt for this handoff.
     HandoffExportObserved {
