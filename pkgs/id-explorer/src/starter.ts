@@ -9,7 +9,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   const url = new URL(request.url);
 
   if (
-    ["/try", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/tables", "/try/reach", "/try/realms", "/try/platforms"].includes(
+    ["/try", "/try/reach", "/try/haven", "/try/crew", "/try/signal", "/try/flight", "/try/peers", "/try/store", "/try/graph", "/try/player", "/try/tables", "/try/realms", "/try/platforms"].includes(
       url.pathname,
     )
   ) {
@@ -19,7 +19,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   url.search = "";
   const store = url.pathname.startsWith("/try/store/");
   const embedded =
-    ["/try/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/", "/try/tables/", "/try/realms/", "/try/reach/"].includes(url.pathname) ||
+    ["/try/", "/try/reach/", "/try/haven/", "/try/crew/", "/try/signal/", "/try/peers/", "/try/flight/", "/try/graph/", "/try/player/", "/try/tables/", "/try/realms/"].includes(url.pathname) ||
     ["/try/realms/expedition", "/try/realms/expedition.html"].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
     url.pathname.startsWith("/try/platforms/");
@@ -53,8 +53,12 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
   // Static host MIME tables differ on .mjs across releases.
   if (result.ok && url.pathname.endsWith(".wasm")) headers.set("Content-Type", "application/wasm");
   if (result.ok && url.pathname.endsWith(".mjs")) headers.set("Content-Type", "text/javascript");
-  if (result.ok && ["/try/everyday.download", "/try/midway.download", "/try/tables.download"].includes(url.pathname)) {
-    const name = url.pathname === "/try/midway.download" ? "Midway" : url.pathname === "/try/tables.download" ? "Tables" : "Everyday";
+  const downloads: Record<string,string> = {
+    "/try/everyday.download":"Everyday", "/try/midway.download":"Midway", "/try/tables.download":"Tables",
+    "/try/haven.download":"Sky-Courier", "/try/signal.download":"Signal-Loom", "/try/crew.download":"Crew-Calls",
+  };
+  const name = downloads[url.pathname];
+  if (result.ok && name) {
     headers.set("Content-Disposition", `attachment; filename="ID-${name}.html"`);
     headers.set("Content-Type", "application/octet-stream");
   }

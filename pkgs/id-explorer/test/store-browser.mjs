@@ -199,7 +199,8 @@ async function exercise(browser, width) {
     for (const id of games) {
       const entry = catalog.find(x=>x.id===id);
       assert.ok(entry.title && entry.description.length >= 20,id+" store copy");
-      assert.equal(entry.launch,id==="aurora-reach" ? "/try/reach/" : "/try/player/?app="+id);
+      const routes = {"aurora-reach":"/try/reach/", "sky-courier":"/try/haven/", "signal-loom":"/try/signal/"};
+      assert.equal(entry.launch,routes[id] ?? "/try/player/?app="+id);
       if (id==="aurora-reach") {
         assert.equal(entry.topology,"global");
         assert.equal(entry.shards,1);
@@ -210,7 +211,7 @@ async function exercise(browser, width) {
       await reel.waitFor();
       assert.equal(await page.innerText("#title"),entry.title);
       assert.match(await page.innerText("#launch"),/Play/);
-      assert.equal(await page.locator(".game-download").count(),["garden","aurora-reach"].includes(id) ? 0 : 1);
+      assert.equal(await page.locator(".game-download").count(),id==="garden" || routes[id] ? 0 : 1);
       const samples = await reel.evaluate(node=>{
         const next = node.querySelector('[aria-label="Next screenshot"]');
         const sample = document.createElement("canvas");
@@ -247,6 +248,8 @@ async function exercise(browser, width) {
     for (const [id,selector] of [
       ["sale-price","#sale-price .primary"],["trip-cost","#trip-cost .primary"],
       ["shift-hours","#shift-hours .primary"],["paint-plan","#paint-plan .primary"],
+      ["table-workshop","#sample"],["sky-courier","[data-command=\"buy 0\"]"],
+      ["signal-loom","#board .tile:first-child"],["crew-calls","#title"],
       ["floor-pack","#floor-pack .primary"],
       ["drive-time","#drive-time .primary"],
       ["power-cost","#power-cost .primary"],
@@ -254,7 +257,6 @@ async function exercise(browser, width) {
       ["reading-pace","#reading-pace .primary"],
       ["print-fit","#print-fit .primary"],
       ["aurora-reach","#sea"],
-      ["table-workshop","#sample"],
     ]) {
       await page.locator("#directory[open]").waitFor();
       await command("ping",'#directory-list button[data-id="'+id+'"]');
