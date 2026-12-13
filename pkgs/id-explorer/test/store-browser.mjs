@@ -581,6 +581,15 @@ async function exercise(browser, width) {
     await page.goto(home+"?id=irc&room=weekend&unknown=omit#draft");
     await page.click("#share-room");
     assert.equal(await page.evaluate(()=>window.copied),home+"?id=irc&room=weekend");
+    const activity = page.locator(".room a");
+    assert.equal(await activity.getAttribute("href"),"/try/store/#activity/room/weekend");
+    await page.fill("#room","bad room");
+    assert.equal(await activity.isVisible(),false);
+    assert.equal(await activity.getAttribute("href"),null);
+    await page.fill("#room","book-club");
+    assert.equal(await activity.getAttribute("href"),"/try/store/#activity/room/book-club");
+    assert.ok(await page.locator("#launch").isEnabled());
+    await checkView("room");
     await page.goto(home+"?id=chess");
     const chat = page.locator(".conversation a").first();
     await chat.waitFor();

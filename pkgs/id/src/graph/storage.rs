@@ -202,10 +202,7 @@ impl GraphStore {
         if let [store] = stores {
             return store.query(request);
         }
-        // Validate, but do not prune to each store's local neighborhood.
-        // A later hop may be in a store without the first hop's bound ID.
-        let _ = super::query::neighborhood(request)?;
-        super::query::query(&Self::candidates(stores, request, true)?, request)
+        Self::evaluate(stores, request)
     }
 
     // Only called after the same request has passed the pure query parser.
@@ -303,6 +300,15 @@ impl GraphStore {
                 extend_scope(&mut scope, &mut remaining, objects)?;
             }
         }
+        Self::with_assertions(stores, request, scope, remaining)
+    }
+
+    fn with_assertions(
+        stores: &[&Self],
+        request: &Value,
+        mut scope: Objects,
+        mut remaining: usize,
+    ) -> Result<Objects> {
         // Join assertions after collecting all edges. A third store may
         // hold the only assertion about a node shared by the first two.
         let keys = super::query::property_keys(request)?;
@@ -345,31 +351,51 @@ impl GraphStore {
 
     /// Query a bounded snapshot without changing it.
     pub fn query(&self, request: &Value) -> Result<Value> {
-        let Some(scope) = super::query::neighborhood(request)? else {
-            return super::query::query(&Self::candidates(&[self], request, true)?, request);
+        Self::evaluate(&[self], request)
+    }
+
+    fn evaluate(stores: &[&Self], request: &Value) -> Result<Value> {
+        let Some(scope) = super::query::neighborhood(request)?.filter(|s| s.hops > 0) else {
+            return super::query::query(&Self::candidates(stores, request, true)?, request);
         };
-        if scope.hops == 0 {
-            return super::query::query(&Self::candidates(&[self], request, true)?, request);
-        }
-        // The grammar guarantees a connected pattern. After n expansions
-        // every possible binding lies in this neighborhood. Include the
-        // edge ID in the frontier so links to links are traversable.
-        let mut incident = self.db.prepare(
-            "SELECT id, json_extract(CAST(descriptor AS TEXT), '$.from'),
-                        json_extract(CAST(descriptor AS TEXT), '$.to')
-             FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
-             AND id=?1
+        // Every matched edge must belong to one of the named relations,
+        // unless the pattern has a wildcard. Bind all names and reuse the
+        // same parameter slots for both endpoint seeks and the link ID.
+        let relations = request["match"]
+            .as_array()
+            .context("expected graph hops")?
+            .iter()
+            .map(|hop| hop["relation"].as_str())
+            .collect::<Option<BTreeSet<_>>>()
+            .unwrap_or_default();
+        let filter = if relations.is_empty() {
+            String::new()
+        } else {
+            let slots = (2..=relations.len() + 1)
+                .map(|i| format!("?{i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(" AND json_extract(CAST(descriptor AS TEXT), '$.relation') IN ({slots})")
+        };
+        let select = "SELECT id, json_extract(CAST(descriptor AS TEXT), '$.from'),
+                        json_extract(CAST(descriptor AS TEXT), '$.to') FROM objects";
+        let link = "WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'";
+        let sql = format!(
+            "{select} {link} AND id=?1{filter}
              UNION ALL
-             SELECT id, json_extract(CAST(descriptor AS TEXT), '$.from'),
-                        json_extract(CAST(descriptor AS TEXT), '$.to')
-             FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
-             AND json_extract(CAST(descriptor AS TEXT), '$.from')=?1
+             {select} INDEXED BY graph_from {link}
+             AND json_extract(CAST(descriptor AS TEXT), '$.from')=?1{filter}
              UNION ALL
-             SELECT id, json_extract(CAST(descriptor AS TEXT), '$.from'),
-                        json_extract(CAST(descriptor AS TEXT), '$.to')
-             FROM objects WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link'
-             AND json_extract(CAST(descriptor AS TEXT), '$.to')=?1",
-        )?;
+             {select} INDEXED BY graph_to {link}
+             AND json_extract(CAST(descriptor AS TEXT), '$.to')=?1{filter}"
+        );
+        // Expand one frontier across every authorized store per hop. A
+        // later hop or a property can exist only in a different store.
+        let mut queries = stores
+            .iter()
+            .map(|s| s.db.prepare(&sql))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let mut roots = vec![Vec::new(); stores.len()];
         let mut seen = BTreeSet::new();
         let mut edges = BTreeSet::new();
         let mut frontier = vec![scope.anchor];
@@ -380,20 +406,38 @@ impl GraphStore {
                 if !seen.insert(id.clone()) {
                     continue;
                 }
-                let mut rows = incident.query([id])?;
-                while let Some(row) = rows.next()? {
-                    visits += 1;
-                    ensure!(visits <= 100_000, "graph neighborhood work limit");
-                    let edge: String = row.get(0)?;
-                    if edges.insert(edge.clone()) {
-                        next.extend([edge, row.get(1)?, row.get(2)?]);
+                for (incident, local) in queries.iter_mut().zip(&mut roots) {
+                    let params = std::iter::once(id.as_str()).chain(relations.iter().copied());
+                    let mut rows = incident.query(rusqlite::params_from_iter(params))?;
+                    while let Some(row) = rows.next()? {
+                        visits += 1;
+                        ensure!(visits <= 100_000, "graph neighborhood work limit");
+                        let edge: String = row.get(0)?;
+                        if edges.insert(edge.clone()) {
+                            local.push(edge.clone());
+                            // Link IDs are first-class endpoints too.
+                            next.extend([edge, row.get(1)?, row.get(2)?]);
+                        }
                     }
                 }
             }
             frontier = next;
+            if frontier.is_empty() {
+                break;
+            }
         }
-        let roots: Vec<_> = edges.into_iter().collect();
-        let objects = self.dependencies(&roots, false, false, &scope.keys)?;
+        let mut objects = Objects::new();
+        let mut remaining = MAX_READ;
+        for (store, ids) in stores.iter().zip(roots) {
+            if !ids.is_empty() {
+                extend_scope(
+                    &mut objects,
+                    &mut remaining,
+                    store.dependencies(&ids, false, false, &[])?,
+                )?;
+            }
+        }
+        let objects = Self::with_assertions(stores, request, objects, remaining)?;
         super::query::query(&objects, request)
     }
 
@@ -835,6 +879,13 @@ mod tests {
             "MATCH (x)-[r:popular]->(y) RETURN r,r.weight AS w,x.label AS source LIMIT 1",
         )?;
         assert_eq!(db.query(&view)?, json!([{"r":least,"w":42,"source":"A"}]));
+        // A bound hub exceeds the visit limit unless we seek by relation.
+        let rare = db.insert(link(&a, "rare", &b, "", false)?)?;
+        for bind in [json!({"x":a}), json!({"y":b}), json!({"r":rare})] {
+            let query = json!({"match":[{"from":"x","edge":"r","to":"y","relation":"rare"}],
+                "bind":bind,"return":["r"]});
+            assert_eq!(db.query(&query)?, json!([{"r":rare}]));
+        }
         Ok(())
     }
 

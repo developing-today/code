@@ -176,7 +176,7 @@ function controls(kind) {
     return b;
   }));
   if (id==="obsidian" || notebook) $("line").hidden=true;
-  const note = notebook ? "Ctrl or ⌘ + Enter runs all cells. Save here keeps a copy on this device." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
+  const note = notebook ? "Ctrl/⌘ + Enter runs all cells. Ctrl/⌘ + S saves a named notebook. Save here keeps one separate checkpoint." : table ? boardHints[id] : Object.hasOwn(hints,id) ? hints[id] :
     Object.hasOwn(examples,id) ? "Try “" + examples[id] + "”." :
     keys.length ? "Tap a control or focus the app to use your keyboard." : "";
   if (id !== "chip8") $("hint").textContent = pad?.hint || (table ? note : classic?.hint) || note;
@@ -445,7 +445,7 @@ function paint(preserve = false) {
       notebookSource=undefined;
     }
     surface.dataset.kind="semantic";
-    $("records").textContent=app.recordsRaw();
+    if (!notebook.pending()) $("records").textContent=app.recordsRaw();
     return "semantic";
   }
   if ((id==="checklist" && renderChecklist(surface,app,input,preserve,scope)) ||
@@ -948,6 +948,7 @@ async function start() {
     notebook = notebookEditor(surface,{
       changed:()=>activity?.save(),
       current:()=>app, instantiate,
+      showDraft() { $("records").textContent=JSON.stringify({status:"Draft · Run all for results."}); },
       replace(candidate) {
         $("records").textContent=candidate.recordsRaw();
         app=candidate;
@@ -993,8 +994,11 @@ async function start() {
   $("restart").textContent = playable ? "Restart" : "Start over";
   $("restart").disabled = false;
   $("restart").onclick = ()=>{
-    if(pair?.restart() || (notebook && !notebook.canReplace()))return;
-    if (!activity || activity.reset()) location.reload();
+    if (pair?.restart() || notebook?.busy()) return;
+    if (!activity || activity.reset()) {
+      notebook?.discard();
+      location.reload();
+    }
   };
   if (wantsPlayers(app.wants())) {
     $("seats").hidden = false;
@@ -1074,7 +1078,7 @@ async function start() {
     ? [modeOf(id,playable),intervals.length || game?.caps?.includes("time.tick") ? "Live" : "Turn-based",
        (playable.family==="casino" || id==="craps") ? "Fictional chips only" : "",
        challenge && !$("deal").hidden && String(seed)===challenge ? "Fixed deal" : "",notes].filter(Boolean).join(" · ")
-    : notebook ? "Roclet expressions · Python is unavailable" : notes;
+    : notebook ? "Notes and calculations · Runs Roclet locally, without a Python kernel." : notes;
   document.body.dataset.state = "ready";
   if (playable && !edition) {
     pair=installPair({id,game,version:meta.version,name:()=>profile.name(),instantiate,paint,

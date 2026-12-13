@@ -475,7 +475,9 @@ for (const form of titles.keys()) {
   current = form;
   defaults.set(form.id,formData());
 }
-window.addEventListener("hashchange", () => select(location.hash.slice(1)));
+window.addEventListener("hashchange", () => {
+  if (location.hash !== "#activity") select(location.hash.slice(1));
+});
 window.addEventListener("storage", event=>{
   refreshSaved();
   if (event.key===null || event.key===autosaveKey(current.id)) checkChange();

@@ -2,7 +2,48 @@
 
 Two halls share an underground machine. Feed your workers, excavate new floors, and change the instructions under a rival's feet.
 
-## Start with Lantern Trail
+## Bell Hollow · mining adventure and town building
+
+[Play Bell Hollow](https://id-launchpad.developing-today.workers.dev/try/realms/hollow.html) or [download the offline edition](https://id-launchpad.developing-today.workers.dev/try/hollow.download). One town can explore all three modes. This is a solo game with its own local saves. No programming or account required.
+
+### Your first two trips
+
+1. Start with **Expedition**. Hold **↓ Dig** to gather two stone and one copper. Tap **Return** to bring them home.
+2. Spend them on a **Storehouse** for six more spaces in your pack, or speak with Nella and Bram for your first quest rewards. The two choices use the same materials.
+3. Pick a resident and ask about their job. **Track this request** points you toward the next missing material while you mine. Return with the supplies, speak to the resident again and choose **Make delivery**. A new request follows each delivery.
+4. Use **Cozy** to explore without a clock or damage. Dig down the center to find the first heart. Each heart opens a fresh layer. Save a crystal and two copper to build your bell tower.
+5. Try **Rush** for double mine coins. Make it back in 90 seconds. A rescue in Rush or Expedition keeps half of each stack, rounded up. Nothing in your town is at risk.
+
+### Moving through the caves
+
+| Control | Action |
+| --- | --- |
+| Left or right, A or D | Run, or drill through a wall in your path |
+| Up or W | Jump, then hold to use the jet boots |
+| Down or S | Mine underfoot |
+| Space or Drill | Mine ahead without walking |
+| Tap or drag | Dig a specific nearby block |
+| 1 or Pulse | Clear a pocket of rock, including nearby hot vents |
+| 2 or Flare | Illuminate the cavern and stun creatures for eight seconds |
+| 3 or Tonic | Restore two health and 35 lamp energy |
+| Escape or P | Pause |
+| R or Return | Bank your haul and leave the mine |
+
+Bedrock cannot be mined. Look left or right for gaps in a shelf. Bounce on a creature to earn coins. Glowcaps restore lamp energy. Packed too much stone? Open **Pack** to turn a spare into coins. Excess ore is sold automatically. Inventory in town pays more for rarities. Hearts and coins don’t take up pack space.
+
+### Building a settlement
+
+Choose any lot. Tap a finished building to upgrade it, move it, or swap with another lot. Buildings keep their ranks. The storehouse expands your pack, the clinic increases health and the garden improves lamp capacity. On each return with three materials or a heart, the smithy produces pulses and the inn and bell tower pay extra coins. Most buildings and equipment have three ranks. Keep upgrading the bell tower with the hearts you bring back. The income bonus stops increasing at rank five.
+
+**Workshop** upgrades the drill and jet boots and lets you make supplies. The six plots, stock, gear and resident relationships are shared across modes within one town. **Saves** switches between three towns or downloads a backup. Export on one device and load the file on another. Save files include the current mine. The browser and downloaded versions can have separate storage.
+
+### Implementation and verification
+
+The [Roc town](hollow/main.roc) quotes prices and handles progression, requests, purchases, placement and returning cargo. The [mine](../../../id-explorer/realms/mine-engine.mjs) uses seeded levels, fixed simulation steps and terrain collision. The renderer never advances the simulation. Each save joins the canonical town checkpoint to one active mine, or to the town view between trips. Saves are for personal play and grant no credit in shared realms.
+
+In the Fleet starter shell, use `roc test ../id/apps/loomdeep/hollow/main.roc` and `bash ../id/apps/loomdeep/hollow/build.sh` from `pkgs/id-explorer`. Run `node test/hollow-town.mjs` and `node test/hollow-mine.mjs`. After staging with `build-starter.sh`, run `node test/hollow-saves.mjs` and `node test/realms-browser.mjs` in the Fleet browser shell. The browser checks include the downloaded single-file game with the network disabled.
+
+## Lantern Trail · turn-based expeditions
 
 [Play Lantern Trail](https://id-launchpad.developing-today.workers.dev/try/realms/expedition.html) in a browser. No sign-in or programming knowledge is needed. Every job is a single day, and time only moves when you choose.
 

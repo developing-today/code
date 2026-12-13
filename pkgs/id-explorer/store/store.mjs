@@ -530,7 +530,7 @@ function discussion(room) {
   preview.setAttribute("aria-controls","topics");
   preview.setAttribute("aria-expanded","false");
   bar.append(el("strong","Public discussion"),link("Chat ↗",player("irc")),
-    link("Forums ↗",player("phpbb")),preview);
+    link("Forums ↗",player("phpbb")),link("Activity ↗","/try/store/#activity/room/"+room),preview);
   box.append(bar,list);
   return box;
 }
@@ -863,7 +863,14 @@ function show() {
       await launch(x,1);
     },"launch","primary");
     join.type = "button";
-    form.append(label,input,join);
+    const recent = link("Room activity ↗","#");
+    const updateRecent = ()=>{
+      recent.hidden = !validRoom.test(input.value);
+      if (recent.hidden) recent.removeAttribute("href");
+      else recent.href = "/try/store/#activity/room/"+input.value;
+    };
+    updateRecent();
+    form.append(label,input,join,recent);
     if (data.actor.guest) form.append(el("small","Anyone can read public rooms. Sign in to post."));
     form.onsubmit = e=>{
       e.preventDefault();
@@ -871,6 +878,7 @@ function show() {
     };
     input.oninput = ()=>{
       edited = true;
+      updateRecent();
       names.hidden = social.hidden = true;
     };
     body.insertBefore(form,actions);
