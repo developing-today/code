@@ -493,5 +493,5 @@ expect match Go9.apply(ko_position, place(Go9.Player.Black, 1, 2)) {
 
 expect match Go9.replay([Go9.Action.Pass(Go9.Player.Black), Go9.Action.Pass(Go9.Player.White)]) {
     Err(_) => Bool.False
-    Ok(scoring_state) => List.is_empty(Go9.legal_placements(scoring_state))
+    Ok(legal_placements_finished_board) => List.is_empty(Go9.legal_placements(legal_placements_finished_board))
 }
