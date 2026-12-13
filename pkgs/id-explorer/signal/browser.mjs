@@ -20,6 +20,8 @@ try {
     await page.route("**/*",async route=>{
       const req=route.request();
       const url=new URL(req.url());
+    if (req.method()==="GET" && url.href===new URL("../haven/address.mjs",base).href)
+      return route.fulfill({contentType:"text/javascript",body:await readFile(new URL("../haven/address.mjs",import.meta.url))});
       const file=url.pathname.slice("/try/signal/".length);
       if (!url.href.startsWith(base) || req.method()!=="GET" || !types.has(file)) {
         errors.push("Unexpected network request");
@@ -81,7 +83,7 @@ try {
       await page.screenshot({path:process.env.STORE_SCREENSHOTS+"/signal-"+width+".png",fullPage:true});
     await page.tap("#today");
     assert.ok(Number(await page.innerText("#number"))>=22);
-    await page.goto(base+"?board=-8&dock=21");
+    await page.goto(base+"?board=-8&dock=65");
     await grid.first().waitFor();
     assert.equal(await page.innerText("#best"),"3");
     assert.equal(await page.getAttribute("#home","href"),"/try/haven/?dock=1");

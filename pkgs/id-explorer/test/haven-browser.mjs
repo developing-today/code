@@ -236,12 +236,23 @@ async function together(a,b,reader) {
   await picture(a,"dock-phone");
   assert.match(await a.getAttribute("#chat","href"),/room=haven-7/);
   assert.match(await a.getAttribute("#planner","href"),/dock=7/);
-  await a.selectOption("#number","11");
+  // The signed-in route must preserve the validator. An unchanged refresh
+  // must leave focus and all current controls intact.
+  const [idle]=await Promise.all([
+    a.waitForResponse(r=>r.url().includes("/try/haven/api")),a.click("#refresh"),
+  ]);
+  assert.equal(idle.status(),304);
+  await a.waitForFunction(()=>!document.querySelector("#status").textContent);
+  await a.selectOption("#number","64");
   await a.locator("#join").waitFor();
   assert.equal(await a.locator("#visit1").count(),0);
-  await reader.goto(home+"?dock=7");
+  assert.match(await a.getAttribute("#planner","href"),/dock=64/);
+  assert.match(await a.getAttribute("#relay-board","href"),/dock=64/);
+  const [visitor]=await Promise.all([
+    reader.waitForResponse(r=>r.url().includes("/try/haven/api")),reader.goto(home+"?dock=7"),
+  ]);
   await reader.locator("#login-dock").waitFor();
-  const publicView=await refresh(reader);
+  const publicView=await visitor.json();
   assert.equal(publicView.me,null);
   assert.equal(publicView.members.length,2);
   assert.doesNotMatch(JSON.stringify(publicView),/owner|u-[a-f0-9]{64}|stock|energy/);
