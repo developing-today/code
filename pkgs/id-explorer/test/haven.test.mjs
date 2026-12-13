@@ -241,3 +241,115 @@ test("seeded mixed actions conserve each good including active offers, except fo
     assert.deepEqual(holdings,total,"turn "+i);
   }
 });
+
+// Oracle: only a matching private revision can cross another member's
+// commits. Every accepted command consumes a single charge at most once.
+test("independent gathering is seat-bound, single-use and private across restarts",async t=>{
+  const db=catalogDb(), second=catalogDb(), now=1_800_000_000_000;
+  t.after(db.close);
+  t.after(second.close);
+  const read=(id,tag)=>dockFrame(db,id,null,now,tag);
+  const send=(id,order,status)=>assert.equal(dockFrame(db,id,order,now).status,status);
+  const gather={op:"gather",good:1,version:2};
+  send(alice,{...join,version:0},200);
+  send(bob,{...join,version:1},200);
+  const own=read(alice), tag=own.headers.get("etag");
+  const a=await own.json(), b=await read(bob).json();
+  const order={...gather,seatRevision:a.me.seatRevision};
+  const sibling={...gather,seatRevision:b.me.seatRevision};
+  assert.ok(order.seatRevision && sibling.seatRevision!==order.seatRevision);
+  assert.doesNotMatch(JSON.stringify(a.members),/seatRevision|seatChangedAt/);
+  assert.doesNotMatch(JSON.stringify(await read("").json()),/seatRevision|seatChangedAt/);
+  assert.equal(read(alice,tag).status,304);
+  send(alice,sibling,409);
+  send(bob,order,409);
+  send("visitor",order,403);
+  send(alice,{...order,version:0},409);
+  send(alice,{...order,version:3},409);
+  send(alice,{...order,seatRevision:crypto.randomUUID()},409);
+  send(alice,{...order,seatRevision:null},400);
+  send(alice,{...order,seatRevision:""},400);
+  send(alice,{...order,owner:bob},400);
+  for (const op of ["gift","trade","donate","offer","join","leave"])
+    send(alice,{...order,op},400);
+  assert.equal(read(alice,tag).status,304);
+  assert.equal(dockFrame(second,alice,{...join,version:0},now).status,200);
+  assert.equal(dockFrame(second,bob,{...join,version:1},now).status,200);
+  assert.equal(dockFrame(second,alice,order,now).status,409);
+  send(bob,sibling,200);
+  send(alice,gather,409);
+  send(alice,{op:"donate",version:2,good:0},409);
+  const newer=read(alice,tag);
+  assert.equal(newer.status,200);
+  assert.equal((await newer.json()).me.seatRevision,order.seatRevision);
+  send(alice,order,200);
+  send(alice,order,409);
+  send(alice,{...order,version:4,good:2},409);
+  assert.equal(dockFrame({...db},alice,order,now).status,409);
+  const committed=await read(alice).json();
+  assert.notEqual(committed.me.seatRevision,order.seatRevision);
+  assert.equal(committed.version,4);
+  assert.equal(committed.me.energy,5);
+  assert.deepEqual(committed.me.stock,[1,2,1]);
+  assert.deepEqual(await dockFrame({...db},alice,null,now).json(),committed);
+});
+
+test("incoming gifts, stamps, trades, legacy commands and rejoining invalidate prior gathers",async t=>{
+  const h=dock(t);
+  await h.act(alice,join);
+  await h.act(bob,join);
+  const stale=async()=>{
+    const old=await h.read(alice);
+    return {op:"gather",good:2,version:old.version,seatRevision:old.me.seatRevision};
+  };
+  for (const action of [{op:"gift",to:1,good:0},{op:"stamp",to:1,kind:1},{op:"trade",to:1}]) {
+    if (action.op==="trade") await h.act(alice,{op:"offer",give:0,want:1});
+    const saved=await stale();
+    await h.act(bob,action);
+    await h.act(alice,saved,409);
+  }
+  const prior=await stale();
+  await h.act(alice,{op:"gather",good:0});
+  await h.act(alice,prior,409);
+  const pending=await stale();
+  await h.act(bob,{op:"leave"});
+  await h.act(alice,pending,409);
+  const departed=await stale();
+  await h.act(alice,{op:"leave"});
+  h.tick(10*minute);
+  await h.act(alice,join);
+  await h.act(alice,departed,409);
+  assert.deepEqual((await h.read(alice)).me.stock,[1,1,1]);
+});
+
+test("legacy rows upgrade on commit only and a failed spend leaves its revision usable",async t=>{
+  const db=catalogDb(), now=1_800_000_000_000;
+  t.after(db.close);
+  const cold=(id,order)=>dockFrame({...db},id,order,now);
+  cold(alice,{...join,version:0});
+  cold(bob,{...join,version:1});
+  const stored=()=>db.sql.exec("SELECT body FROM haven WHERE id=1").toArray()[0].body;
+  const state=JSON.parse(stored());
+  for (const p of state.members) {delete p.seatRevision;delete p.seatChangedAt;}
+  const legacy=JSON.stringify(state);
+  db.sql.exec("UPDATE haven SET body=? WHERE id=1",legacy);
+  assert.equal((await cold(alice,null).json()).me.seatRevision,undefined);
+  assert.equal(stored(),legacy);
+  const gather={op:"gather",good:2,version:2};
+  assert.equal(cold(alice,{...gather,seatRevision:crypto.randomUUID()}).status,409);
+  assert.equal(stored(),legacy);
+  const current=await cold(alice,gather).json();
+  const revision=(await cold(bob,null).json()).me.seatRevision;
+  assert.ok(current.me.seatRevision && revision);
+  const order={...gather,version:3,seatRevision:revision};
+  const exec=db.sql.exec, before=stored();
+  db.sql.exec=(query,...args)=>{
+    if (query.startsWith("INSERT")) throw Error("simulated disk failure");
+    return exec(query,...args);
+  };
+  assert.throws(()=>cold(bob,order),/disk failure/);
+  db.sql.exec=exec;
+  assert.equal(stored(),before);
+  assert.equal(cold(bob,order).status,200);
+  assert.equal(cold(bob,order).status,409);
+});
