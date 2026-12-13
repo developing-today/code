@@ -165,7 +165,7 @@ impl WorldProtocol {
         local_node: NodeId,
         budgets: BudgetPolicy,
     ) -> Self {
-        Self::build(hub, local_node, budgets, None)
+        Self::build(hub, local_node, AbusePolicy::default(), budgets, None)
     }
 
     /// Like [`WorldProtocol::with_local_node`], with the operator block
@@ -180,17 +180,23 @@ impl WorldProtocol {
         local_node: NodeId,
         blocks: Arc<dyn BlockList>,
     ) -> Self {
-        Self::build(hub, local_node, BudgetPolicy::default(), Some(blocks))
+        Self::build(
+            hub,
+            local_node,
+            AbusePolicy::default(),
+            BudgetPolicy::default(),
+            Some(blocks),
+        )
     }
 
     fn build(
         hub: impl Into<WorldHub>,
         local_node: NodeId,
+        policy: AbusePolicy,
         budgets: BudgetPolicy,
         blocks: Option<Arc<dyn BlockList>>,
     ) -> Self {
-        let mut evaluator =
-            AbuseEvaluator::with_budgets(AbusePolicy::default(), local_node, budgets);
+        let mut evaluator = AbuseEvaluator::with_budgets(policy, local_node, budgets);
         if let Some(blocks) = blocks {
             evaluator = evaluator.with_block_list(blocks);
         }
@@ -2411,10 +2417,15 @@ mod tests {
     }
 
     async fn host(admin: Option<&str>) -> Host {
+        host_with_policy(admin, AbusePolicy::default()).await
+    }
+
+    async fn host_with_policy(admin: Option<&str>, policy: AbusePolicy) -> Host {
         let ep = endpoint().await;
         let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
         let service = WorldService::new(world.clone(), admin.map(str::to_owned));
-        let protocol = WorldProtocol::new(service);
+        let protocol =
+            WorldProtocol::build(service, [0; 32], policy, BudgetPolicy::default(), None);
         let router = Router::builder(ep.clone())
             .accept(WORLD_ALPN, protocol.clone())
             .spawn();
@@ -2600,6 +2611,119 @@ mod tests {
                 .frames,
             2
         );
+    }
+
+    #[tokio::test]
+    async fn throttled_world_event_is_not_delivered_after_live_revocation() {
+        if crate::test_transport::skip_if_no_udp_loopback(
+            "world_net::tests::throttled_world_event_is_not_delivered_after_live_revocation",
+        ) {
+            return;
+        }
+        use crate::abuse::BucketLimits;
+
+        let limits = BucketLimits {
+            frames_per_sec: 1,
+            frame_burst: 1,
+            bytes_per_sec: 1_000,
+            byte_burst: 4_096,
+        };
+        let host = host_with_policy(
+            Some("admin"),
+            AbusePolicy {
+                authorized: limits,
+                pre_authorization: limits,
+                ..AbusePolicy::default()
+            },
+        )
+        .await;
+        let inviter_endpoint = endpoint().await;
+        let mut inviter = WorldClient::connect(&inviter_endpoint, host.addr.clone())
+            .await
+            .unwrap();
+        inviter
+            .send_json(&serde_json::json!({
+                "type": "invite",
+                "admin_token": "admin",
+                "display_name": "Guest"
+            }))
+            .await
+            .unwrap();
+        let invite = next(&mut inviter).await.unwrap();
+        let capability = invite["capability"].as_str().unwrap().to_owned();
+        inviter.close();
+        inviter_endpoint.close().await;
+
+        let client_endpoint = endpoint().await;
+        let remote: AbuseEndpointId = *client_endpoint.id().as_bytes();
+        let mut client = WorldClient::connect(&client_endpoint, host.addr.clone())
+            .await
+            .unwrap();
+        client.send_json(&join(&capability, None)).await.unwrap();
+        assert_eq!(next(&mut client).await.unwrap()["type"], "snapshot");
+        let token = crate::world::JoinCapability::from_wire(capability);
+        let participant = host.world.participant_id(token.clone()).await.unwrap();
+        let sequence = host
+            .world
+            .snapshot(token.clone())
+            .await
+            .unwrap()
+            .current_sequence;
+
+        // Deterministically empty the peer's outbound token bucket after the
+        // join snapshot. The chat event below must then wait for refill.
+        {
+            let mut abuse = host.protocol.abuse.lock().unwrap();
+            let now = abuse_now_ms();
+            for _ in 0..4 {
+                if crate::frames::charge_frame_budgeted(
+                    &mut abuse,
+                    remote,
+                    true,
+                    1,
+                    Direction::Outbound,
+                    now,
+                )
+                .is_err()
+                {
+                    break;
+                }
+            }
+        }
+        client
+            .send_json(&serde_json::json!({"type": "chat", "text": "private pending frame"}))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if host
+                    .world
+                    .snapshot(token.clone())
+                    .await
+                    .unwrap()
+                    .current_sequence
+                    > sequence
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the chat event should be committed before revocation");
+        assert!(host.world.revoke(participant).await.unwrap());
+
+        let inbound = tokio::time::timeout(Duration::from_secs(2), client.recv_json())
+            .await
+            .expect("a revoked throttled stream must close without delivering the pending event");
+        assert!(
+            inbound.is_err() || inbound.unwrap().is_none(),
+            "no private event may arrive after revocation"
+        );
+
+        client.close();
+        client_endpoint.close().await;
+        host.router.shutdown().await.unwrap();
     }
 
     #[tokio::test]
