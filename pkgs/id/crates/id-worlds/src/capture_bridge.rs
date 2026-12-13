@@ -812,59 +812,63 @@ fn decompress_body(bytes: &[u8], commit: &SegmentCommit) -> Result<Vec<Vec<u8>>,
     let limit = (BODY_HEADER_LEN as u64)
         .saturating_add(u64::from(commit.frame_count) * (4 + MAX_FRAME_BYTES as u64))
         .min(MAX_SEGMENT_BODY_BYTES);
-    let mut body = Vec::new();
-    ZlibDecoder::new(bytes)
-        .take(limit + 1)
-        .read_to_end(&mut body)
-        .map_err(|_e| CaptureError::Mismatch("segment body does not decompress"))?;
-    if body.len() as u64 > limit {
-        return Err(CaptureError::Mismatch(
-            "segment body exceeds its declared bound",
-        ));
-    }
-    let mut pos = 0;
-    let first_seq = u64::from_le_bytes(
-        take_slice(&body, &mut pos, 8)?
-            .try_into()
-            .map_err(|_e| CaptureError::Mismatch("segment body is truncated"))?,
-    );
-    let count = u32::from_le_bytes(
-        take_slice(&body, &mut pos, 4)?
-            .try_into()
-            .map_err(|_e| CaptureError::Mismatch("segment body is truncated"))?,
-    );
+    let mut body = ZlibDecoder::new(bytes).take(limit + 1);
+    let mut first = [0u8; 8];
+    let mut count = [0u8; 4];
+    read_segment_bytes(&mut body, &mut first)?;
+    read_segment_bytes(&mut body, &mut count)?;
+    let first_seq = u64::from_le_bytes(first);
+    let count = u32::from_le_bytes(count);
     if first_seq != commit.first_seq || count != commit.frame_count {
         return Err(CaptureError::Mismatch(
             "segment body range differs from commit",
         ));
     }
+
     let mut frames = Vec::with_capacity(count as usize);
     for _ in 0..count {
-        let len = u32::from_le_bytes(
-            take_slice(&body, &mut pos, 4)?
-                .try_into()
-                .map_err(|_e| CaptureError::Mismatch("segment body is truncated"))?,
-        ) as usize;
+        let mut encoded_len = [0u8; 4];
+        read_segment_bytes(&mut body, &mut encoded_len)?;
+        let len = u32::from_le_bytes(encoded_len) as usize;
         if len > MAX_FRAME_BYTES {
             return Err(CaptureError::Mismatch(
                 "segment frame exceeds the frame limit",
             ));
         }
-        frames.push(take_slice(&body, &mut pos, len)?.to_vec());
+        // Reserve the final byte for an EOF check. Read the payload directly
+        // into its returned buffer instead of retaining a second full body.
+        if len as u64 >= body.limit() {
+            return Err(CaptureError::Mismatch(
+                "segment body exceeds its declared bound",
+            ));
+        }
+        let mut frame = vec![0; len];
+        read_segment_bytes(&mut body, &mut frame)?;
+        frames.push(frame);
     }
-    if pos != body.len() {
-        return Err(CaptureError::Mismatch("segment body has trailing bytes"));
+
+    let mut trailing = [0u8; 1];
+    loop {
+        match body.read(&mut trailing) {
+            Ok(0) => return Ok(frames),
+            Ok(_) if body.limit() == 0 => {
+                return Err(CaptureError::Mismatch("segment body exceeds its declared bound"));
+            }
+            Ok(_) => return Err(CaptureError::Mismatch("segment body has trailing bytes")),
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return Err(CaptureError::Mismatch("segment body does not decompress")),
+        }
     }
-    Ok(frames)
 }
 
-fn take_slice<'a>(body: &'a [u8], pos: &mut usize, n: usize) -> Result<&'a [u8], CaptureError> {
-    let slice = pos
-        .checked_add(n)
-        .and_then(|end| body.get(*pos..end))
-        .ok_or(CaptureError::Mismatch("segment body is truncated"))?;
-    *pos += n;
-    Ok(slice)
+fn read_segment_bytes(reader: &mut impl Read, bytes: &mut [u8]) -> Result<(), CaptureError> {
+    reader.read_exact(bytes).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::UnexpectedEof {
+            CaptureError::Mismatch("segment body is truncated")
+        } else {
+            CaptureError::Mismatch("segment body does not decompress")
+        }
+    })
 }
 
 /// A replayed segment: its commitment and the exact frames it sealed.
