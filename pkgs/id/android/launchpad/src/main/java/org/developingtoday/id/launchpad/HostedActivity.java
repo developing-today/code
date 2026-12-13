@@ -48,6 +48,14 @@ public final class HostedActivity extends Activity {
     private ValueCallback<Uri[]> pending;
     private boolean picking, multiple;
     private String current;
+    private Button account;
+    private GoogleSignIn signIn;
+    private static final String ACCOUNT = Catalog.STORE + "?account=1";
+
+    static void google(Context context) {
+        start(context, new Intent(context, HostedActivity.class)
+                .putExtra(PAGE, ACCOUNT).putExtra("google", true));
+    }
 
     public static boolean open(Context context, String url) {
         if (!HostedLinks.page(url) || HostedLinks.handoff(url)) return false;
@@ -76,7 +84,7 @@ public final class HostedActivity extends Activity {
         }
     }
 
-    private void button(LinearLayout row, String label, Runnable action) {
+    private Button button(LinearLayout row, String label, Runnable action) {
         Button b = new Button(this);
         b.setText(label);
         b.setTextSize(14);
@@ -85,6 +93,7 @@ public final class HostedActivity extends Activity {
         b.setPadding(0, 0, 0, 0);
         b.setOnClickListener(v -> action.run());
         row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        return b;
     }
 
     @Override @SuppressLint("SetJavaScriptEnabled")
@@ -101,6 +110,7 @@ public final class HostedActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         button(bar, "Back", this::back);
+        account = button(bar, "Sign in", this::account);
         button(bar, "Share", this::share);
         button(bar, "Browser", this::browser);
         button(bar, "Close", this::finish);
@@ -124,7 +134,7 @@ public final class HostedActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(false);
         settings.setDomStorageEnabled(true);
         settings.setJavaScriptEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1");
+        settings.setUserAgentString(settings.getUserAgentString() + " IDLaunchpadAndroid/1.0 IDMultiPick/1 IDGoogle/1");
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setWebViewClient(new LocalPages());
         web.setWebChromeClient(new Chrome());
@@ -133,7 +143,25 @@ public final class HostedActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
         }
+        signIn = new GoogleSignIn(this, () -> {
+            if (web != null) web.loadUrl(ACCOUNT + "&connected=1");
+        }, () -> {
+            if (web != null) web.loadUrl(ACCOUNT + "&pair=1");
+        });
         web.loadUrl(current);
+        if (state == null && ACCOUNT.equals(current) && getIntent().getBooleanExtra("google", false)) {
+            signIn.start();
+        }
+    }
+
+    private void account() {
+        if (web == null) return;
+        if (current.startsWith(Catalog.STORE)) web.loadUrl(ACCOUNT);
+        else open(this, ACCOUNT);
+    }
+
+    private void accountLabel() {
+        account.setText(GoogleSignIn.session().isEmpty() ? "Sign in" : "Account");
     }
 
     private void unavailable() {
@@ -159,10 +187,9 @@ public final class HostedActivity extends Activity {
 
     private void browser() {
         new AlertDialog.Builder(this).setTitle("Open in your browser")
-                .setMessage("Use your browser session for downloads and sign-in. Browser saves and cookies stay separate. "
-                        + "To sign in here, start from ID inside the app.")
+                .setMessage("Opening this page uses your separate browser account. To sign in to this app with Google or a device ID, choose App account.")
                 .setPositiveButton("Open page", (d, w) -> signed(this, current))
-                .setNeutralButton("Browser ID", (d, w) -> signed(this, Catalog.STORE + "?account=1"))
+                .setNeutralButton("App account", (d, w) -> account())
                 .setNegativeButton("Cancel", null).show();
     }
 
@@ -179,6 +206,10 @@ public final class HostedActivity extends Activity {
             String url = request.getUrl().toString();
             boolean tap = request.isForMainFrame() && request.hasGesture() && !request.isRedirect()
                     && "GET".equals(request.getMethod());
+            if ((Catalog.STORE + "?native-google=1").equals(url)) {
+                if (HostedLinks.google(view.getUrl(), url, tap)) signIn.start();
+                return true;
+            }
             if (HostedLinks.handoff(url)) {
                 if (tap) signed(HostedActivity.this, url);
                 return true;
@@ -200,6 +231,10 @@ public final class HostedActivity extends Activity {
                     ? HostedLinks.page(url) : HostedLinks.resource(url))) return null;
             return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            if (web == view) accountLabel();
         }
 
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
@@ -319,7 +354,10 @@ public final class HostedActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (web != null) web.onResume();
+        if (web != null) {
+            web.onResume();
+            accountLabel();
+        }
     }
 
     private void destroyView() {
@@ -331,6 +369,7 @@ public final class HostedActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (signIn != null) signIn.close();
         destroyView();
         super.onDestroy();
     }

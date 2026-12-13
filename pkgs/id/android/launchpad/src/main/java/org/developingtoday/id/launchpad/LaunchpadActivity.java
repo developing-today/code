@@ -52,7 +52,7 @@ public final class LaunchpadActivity extends Activity {
     private String filter = "All", status = "Loading…", pending;
     private EditText query;
     private TextView summary, message;
-    private Button refresh;
+    private Button refresh, account, google;
     private ListView results;
     private Dialog dialog;
     private Catalog.Target selected;
@@ -77,9 +77,13 @@ public final class LaunchpadActivity extends Activity {
         title.setCompoundDrawables(mark, null, null, null);
         title.setCompoundDrawablePadding(dp(8));
         bar.addView(title, flex());
-        bar.addView(button("ID", () -> hosted(Catalog.STORE + "?account=1"), true));
-        bar.getChildAt(1).setContentDescription("Sign in or manage linked IDs");
+        account = button("Sign in", () -> hosted(Catalog.STORE + "?account=1"), true);
+        bar.addView(account);
         root.addView(bar);
+        google = button("Sign in with Google", () -> HostedActivity.google(this), false);
+        google.setTextColor(0xff1f1f1f);
+        google.setBackground(card(0xffffffff));
+        root.addView(google, margin(8));
 
         query = new EditText(this);
         query.setSingleLine(true);
@@ -276,6 +280,19 @@ public final class LaunchpadActivity extends Activity {
         out.putString("filter", filter);
         out.putString("query", query.getText().toString());
         out.putInt("position", results.getFirstVisiblePosition());
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // The cookie is just a UI hint. The Worker decides which account is active.
+        boolean signedIn = false;
+        try {
+            signedIn = !GoogleSignIn.session().isEmpty();
+        } catch (RuntimeException missingWebView) {
+            // HostedActivity provides a recovery path on devices without WebView.
+        }
+        account.setText(signedIn ? "Account" : "Sign in");
+        google.setVisibility(signedIn ? View.GONE : View.VISIBLE);
     }
 
     @Override protected void onDestroy() {
