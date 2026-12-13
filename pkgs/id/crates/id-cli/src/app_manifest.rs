@@ -794,6 +794,19 @@ pub struct AppDiscovery {
     pub errors: Vec<String>,
 }
 
+/// Changes in accepted manifest metadata across one explicit reload.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppCatalogDelta {
+    /// Newly discovered app IDs, sorted.
+    pub added: Vec<String>,
+    /// Previously accepted app IDs no longer discovered, sorted.
+    pub removed: Vec<String>,
+    /// Existing IDs with changed accepted manifests or paths, sorted.
+    pub changed: Vec<String>,
+    /// Whether the catalog's discovery errors changed.
+    pub errors_changed: bool,
+}
+
 /// An in-memory app catalog that can refresh discovery without rebuilding
 /// the host process. Each reload replaces the full snapshot, including
 /// per-app errors, with the result of scanning the catalog's root again.
@@ -821,6 +834,37 @@ impl AppCatalog {
     pub fn reload(&mut self) -> &AppDiscovery {
         self.discovery = discover_apps(&self.root);
         &self.discovery
+    }
+
+    /// Refresh discovery and return a stable difference from the prior snapshot.
+    /// This compares accepted manifests and paths; it does not hash program
+    /// bytes, watch the filesystem, or update a running service's routes.
+    pub fn reload_with_delta(&mut self) -> AppCatalogDelta {
+        fn by_id(discovery: &AppDiscovery) -> std::collections::BTreeMap<&str, &DiscoveredApp> {
+            discovery.apps.iter().map(|app| (app.manifest.app.id.as_str(), app)).collect()
+        }
+
+        let refreshed = discover_apps(&self.root);
+        let previous = by_id(&self.discovery);
+        let next = by_id(&refreshed);
+        let mut delta = AppCatalogDelta {
+            errors_changed: self.discovery.errors != refreshed.errors,
+            ..AppCatalogDelta::default()
+        };
+        for (&id, app) in &next {
+            match previous.get(id) {
+                None => delta.added.push(id.to_owned()),
+                Some(old) if old != app => delta.changed.push(id.to_owned()),
+                Some(_) => {}
+            }
+        }
+        for &id in previous.keys() {
+            if !next.contains_key(id) {
+                delta.removed.push(id.to_owned());
+            }
+        }
+        self.discovery = refreshed;
+        delta
     }
 }
 
@@ -1482,6 +1526,35 @@ route = "/tic-tac-toe"
         let app = root.join(folder);
         fs::create_dir_all(app.join("program")).unwrap();
         fs::write(app.join("app.toml"), manifest).unwrap();
+    }
+
+    #[test]
+    fn app_catalog_reload_delta_separates_additions_removals_and_manifest_edits() {
+        let root = tempfile::tempdir().unwrap();
+        let removed = CLI_MANIFEST.replace("tic-tac-toe", "retire");
+        let changed = CLI_MANIFEST.replace("tic-tac-toe", "edit");
+        write_discoverable_app(root.path(), "retire", &removed);
+        write_discoverable_app(root.path(), "edit", &changed);
+        let mut catalog = AppCatalog::load(root.path());
+
+        fs::remove_file(root.path().join("retire/app.toml")).unwrap();
+        fs::write(root.path().join("edit/app.toml"), changed.replace("Tic Tac Toe", "New title")).unwrap();
+        for id in ["z-added", "a-added"] {
+            write_discoverable_app(root.path(), id, &CLI_MANIFEST.replace("tic-tac-toe", id));
+        }
+        write_discoverable_app(root.path(), "invalid", &CLI_MANIFEST);
+        assert_eq!(
+            catalog.reload_with_delta(),
+            AppCatalogDelta {
+                added: vec!["a-added".to_owned(), "z-added".to_owned()],
+                removed: vec!["retire".to_owned()],
+                changed: vec!["edit".to_owned()],
+                errors_changed: true,
+            }
+        );
+        assert_eq!(catalog.snapshot().apps.len(), 3);
+        assert_eq!(catalog.snapshot().errors.len(), 1);
+        assert_eq!(catalog.reload_with_delta(), AppCatalogDelta::default());
     }
 
     #[test]
