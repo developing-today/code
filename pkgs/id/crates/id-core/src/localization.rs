@@ -643,10 +643,11 @@ long-label = عنوان عربي طويل { $value }
             Cow::Owned(_)
         ));
         let args = MessageArguments::from([("count".to_owned(), MessageArgument::Number(2))]);
-        assert_eq!(
-            original.resolve("ar", Some(&selected), "checklist-item-count", &args),
-            independent.resolve("ar", Some(&selected), "checklist-item-count", &args),
-        );
+        let reused = original.resolve("ar", Some(&selected), "item-count", &args).unwrap();
+        let revalidated = independent.resolve("ar", Some(&selected), "item-count", &args).unwrap();
+        assert_eq!(reused.status, ResolutionStatus::CommunityOverlay);
+        assert_eq!(reused.text, "عنصران");
+        assert_eq!(reused, revalidated);
     }
 
     #[test]
