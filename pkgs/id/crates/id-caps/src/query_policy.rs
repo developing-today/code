@@ -37,7 +37,8 @@ pub enum QueryOrigin {
 }
 
 /// Server-resolved classification inputs reused by classified query-serving
-/// entry points.
+/// entry points. The catalogue maps each graph to its maximum effective
+/// sensitivity; a missing entry defaults to S2.
 ///
 /// Construct this only from trusted server state. Query inputs must never
 /// choose the classification catalogue, clearance, or execution origin.
