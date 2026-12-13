@@ -264,3 +264,32 @@ expect {
 }
 
 expect Grid.cardinal_distance({ columns: 1, rows: 6 }, { x: 0, y: 0 }, { x: 0, y: 3 }, Grid.Edges.Wrap) == Ok(3)
+
+expect {
+    initial = StepClock.start_at(500)
+    match StepClock.observe(10, 3, initial, 517) {
+        Err(_) => Bool.False
+        Ok(first) => match StepClock.observe(10, 3, first.cursor, 523) {
+            Err(_) => Bool.False
+            Ok(second) =>
+                first.batch.steps == 1 and first.cursor.carry == 7 and
+                second.batch.steps == 1 and second.batch.dropped == 0 and
+                second.cursor.sampled_at == 523 and second.cursor.carry == 3
+        }
+    }
+}
+
+expect match StepClock.observe(10, 2, { sampled_at: 500, carry: 7 }, 499) {
+    Err(TimeWentBackwards) => Bool.True
+    _ => Bool.False
+}
+
+expect match StepClock.observe(10, 2, { sampled_at: 500, carry: 7 }, 500) {
+    Ok(result) => result.batch.steps == 0 and result.batch.dropped == 0 and result.cursor.carry == 7
+    Err(_) => Bool.False
+}
+
+expect match StepClock.observe(1, 2, StepClock.start_at(0), 18446744073709551615) {
+    Ok(result) => result.batch.steps == 2 and result.batch.dropped == 18446744073709551613 and result.cursor.carry == 0
+    Err(_) => Bool.False
+}
