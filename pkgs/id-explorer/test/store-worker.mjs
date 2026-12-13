@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
+if (process.argv.length!==2 && !(process.argv.length===3 && process.argv[2]==="--load"))
+  throw new Error("Usage: node test/store-worker.mjs [--load]");
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 
@@ -89,4 +91,8 @@ try {
   const updated = (await (await call()).json()).listings.find(item=>item.id === result.id);
   assert.deepEqual([updated.sha256,updated.size,updated.version,updated.downloads],[sha256,bytes.length,"2",2]);
   console.log("Verified catalog, ordered leases, inline attachments and R2 uploads in workerd");
+  if (process.argv[2]==="--load") {
+    const {exercisePopulation}=await import("./store-population.mjs");
+    await exercisePopulation(mf);
+  }
 } finally { await mf.dispose(); }

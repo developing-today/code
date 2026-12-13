@@ -1,3 +1,5 @@
+import { presenceClient } from "../community/presence.mjs";
+import { retryAfter, watchReads } from "../community/refresh.mjs";
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { midway } from "../player/midway.mjs";
 import { portable } from "../player/saves.mjs";
@@ -39,14 +41,18 @@ function report(error) {
 }
 const community = new URL(location.href).searchParams.get("community") === "1";
 let accounts = false, hasCommunity = false;
-async function api(command) {
+async function api(command, signal) {
   const res = await fetch(community ? "./api?community=1" : "./api", command ? {
     method:"POST", referrerPolicy:"same-origin", headers:{"content-type":"application/json"}, body:JSON.stringify(command),
     keepalive:command.op === "leave",
-  } : {cache:"no-store"});
-  if (!command) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
-  if (!command) accounts = res.headers.get("X-Launchpad-Accounts") === "passkeys";
-  if (!res.ok) throw new Error((await res.json()).error || "Store unavailable");
+  } : {cache:"no-store",signal});
+  signal?.throwIfAborted();
+  if (!command && !signal) hasCommunity = res.headers.get("X-Launchpad-Curation") === "enabled";
+  if (!command && !signal) accounts = res.headers.get("X-Launchpad-Accounts") === "passkeys";
+  if (!res.ok) {
+    const detail = await res.json().catch(()=>null);
+    throw Object.assign(new Error(detail?.error || "Store unavailable"),{retryAfterMs:retryAfter(res)});
+  }
   return command?.op === "download" ? res.blob() : res.json();
 }
 let app, data, visible, tab = "all", session;
@@ -1032,9 +1038,14 @@ function show() {
   }
 }
 
+let updates, refreshing = 0;
 async function refresh(id = app.snapshot()) {
+  updates?.defer();
   const request = ++generation;
-  const latest = await api();
+  refreshing++;
+  let latest;
+  try { latest = await api(); }
+  finally { refreshing--; }
   if (generation !== request) return;
   if (latest.actor.id !== data.actor.id || latest.actor.admin !== data.actor.admin) {
     location.reload();
@@ -1117,6 +1128,8 @@ async function download(x) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   await refresh();
 }
+const beginVisit = presenceClient(api);
+let playerActive = false;
 async function launch(x,shard) {
   if (!Number.isSafeInteger(shard) || shard < 1 || shard > x.shards) throw new Error("Choose a valid shard.");
   send("launch");
@@ -1136,11 +1149,14 @@ async function launch(x,shard) {
       external.append(el("br"),destination);
     }
   }
-  session = data.actor.guest ? null : {id:x.id,shard,owner:data.actor.id};
+  session = data.actor.guest ? null : beginVisit({id:x.id,shard,owner:data.actor.id});
+  playerActive = true;
   $("#player").showModal();
-  if (session) await api({op:"ping",...session});
+  if (session) await ping(session);
 }
-function leave() {
+function leave(hidden = false) {
+  if (!playerActive) return;
+  playerActive = false;
   $("#session").removeAttribute("src");
   $("#session").hidden = true;
   const previous = directoryState;
@@ -1155,10 +1171,12 @@ function leave() {
   }
   const s = session;
   session = null;
-  const done = s ? api({op:"leave",...s}) : Promise.resolve();
-  done.catch(report).then(()=>refresh()).catch(report);
+  const done = s?.leave() ?? Promise.resolve();
+  done.then(()=>{
+    if (!hidden && !document.hidden && !playerActive) return refresh();
+  }).catch(error=>{ if (!hidden && !playerActive) report(error); });
 }
-$("#player").onclose = leave;
+$("#player").onclose = ()=>{ if (!$("#player").open) leave(); };
 function canEndSession() {
   return !$("#session").contentDocument?.querySelector("#surface[data-unsaved]") ||
     confirm("End this session and discard unsaved edits?");
@@ -1166,10 +1184,17 @@ function canEndSession() {
 $("#player").oncancel = event=>{ if (!canEndSession()) event.preventDefault(); };
 $("#stop").onclick = ()=>{ if (canEndSession()) $("#player").close(); };
 $("#close").onclick = ()=>$("#modal").close();
-window.addEventListener("pagehide",()=>{ if (session) { $("#player").close(); leave(); } });
-setInterval(()=>{
-  if (session) api({op:"ping",...session}).catch(e=>{ session = null; report(e); });
-},30000);
+window.addEventListener("pagehide",()=>{
+  if (session) { $("#player").close(); leave(true); }
+});
+// Lease renewals are explicit commands, independent of read scheduling.
+async function ping(target) {
+  try { await target.ping(); }
+  catch (error) {
+    if (target === session) report(error);
+  }
+}
+setInterval(()=>{ if (session) ping(session); },30000);
 
 async function start() {
   const params = new URLSearchParams(location.search);
@@ -1283,24 +1308,30 @@ async function start() {
   } else if (params.get("apps")==="1" || params.has("category") || params.has("q")) {
     openDirectory(params.get("category") || "",params.get("q") || "",undefined,"@"+(params.get("mode") || ""));
   }
-  // Refresh the counters in place, preserving the current form or selection.
-  setInterval(async ()=>{
-    if (document.hidden || $("dialog[open]")) return;
-    const x = selected();
-    try {
-      const request = generation;
-      const snapshot = await api();
-      if (request !== generation || $("dialog[open]")) return;
+  // Refresh counters in place. Discard reads overtaken by a user action.
+  let resume = false, readError;
+  document.addEventListener("visibilitychange",()=>{ if (document.hidden) resume = true; });
+  updates = watchReads({
+    interval:60000,
+    enabled:()=>!refreshing && !$("dialog[open]"),
+    read:async signal=>({generation,x:selected(),snapshot:await api(undefined,signal)}),
+    apply({generation:request,x,snapshot}) {
+      if (request !== generation) return;
+      if (readError && $("#notice").textContent === readError) $("#notice").textContent = "";
+      readError = undefined;
       if (snapshot.actor.id !== data.actor.id || snapshot.actor.admin !== data.actor.admin) return location.reload();
       const revisions = catalog => catalog.listings
         .filter(item=>pins.has(item.id) || data.following.includes(item.namespace))
         .map(item=>[item.id,item.version,item.sha256,item.hidden]);
-      if (JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
+      if (resume || JSON.stringify(snapshot.following) !== JSON.stringify(data.following) ||
           JSON.stringify(snapshot.library) !== JSON.stringify(data.library) ||
           JSON.stringify(revisions(snapshot)) !== JSON.stringify(revisions(data))) {
+        const id = app.snapshot();
         data = snapshot;
         libraryState();
-        browse();
+        if (resume) platformOptions();
+        resume = false;
+        browse(id);
         return;
       }
       if (!x) return;
@@ -1309,10 +1340,10 @@ async function start() {
         for (const k of ["active","users","peak","shardPeak","downloads","activeByShard"]) x[k] = latest[k];
         $("#detail .stats")?.replaceWith(facts(statRows(x),"stats"));
       }
-    } catch(e) { report(e); }
-  },60000);
-  document.addEventListener("visibilitychange",()=>{
-    if (document.visibilityState === "visible" && !$("dialog[open]")) refresh().catch(report);
+    },
+    onError(error) {
+      if (!$("dialog[open]")) { readError = error.message; report(error); }
+    },
   });
 }
 start().catch(e=>report(new Error("Could not load Launchpad. Reload after signing in. "+e.message)));

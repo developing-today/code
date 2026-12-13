@@ -74,6 +74,7 @@ async function exercise(browser, width) {
 
   // Wait for the actual command to commit. Automatic presence refreshes
   // and background catalog reads cannot satisfy a different action.
+  let lastVisit;
   async function command(op, selector) {
     const [res] = await Promise.all([
       page.waitForResponse(r => r.url().startsWith(api) && r.request().method() === "POST" &&
@@ -82,6 +83,16 @@ async function exercise(browser, width) {
     ]);
     assert.ok(res.ok(), op + " returned " + res.status());
     await res.finished();
+    const {lease}=res.request().postDataJSON();
+    if (op==="ping") {
+      assert.equal(lease.revision,1);
+      assert.notEqual(lease.session,lastVisit?.session);
+      lastVisit=lease;
+    } else if (op==="leave") {
+      assert.equal(lease.session,lastVisit.session);
+      assert.equal(lease.started,lastVisit.started);
+      assert.ok(lease.revision>lastVisit.revision);
+    }
   }
 
   async function checkView(label) {
