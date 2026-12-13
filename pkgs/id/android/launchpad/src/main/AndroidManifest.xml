@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <application
-        android:label="ID Launchpad"
+        android:label="${launchpadTitle}"
         android:icon="@drawable/launchpad"
         android:theme="@style/Launchpad"
         android:allowBackup="false"
