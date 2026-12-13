@@ -23,6 +23,10 @@ fn scan(limit: usize) -> Value {
         "where":[{"var":"n","key":"nodeNamespace","value":"events"}]})
 }
 
+fn constrain(req: &mut Value, key: &str, value: Value) {
+    req["where"] = json!([req["where"][0], {"var":"n","key":key,"value":value}]);
+}
+
 fn compare(flags: &[u8], limit: usize) -> Result<()> {
     let mut a = memory_store()?;
     let mut b = memory_store()?;
@@ -52,7 +56,7 @@ fn compare(flags: &[u8], limit: usize) -> Result<()> {
     let mut req = scan(limit);
     for key in [None, Some("event-0"), Some("event-3")] {
         if let Some(name) = key {
-            req["where"][1] = json!({"var":"n","key":"nodeName","value":name});
+            constrain(&mut req, "nodeName", json!(name));
         }
         let expected = super::super::query::query(&model, &req)?;
         ensure!(GraphStore::query_union(&stores, &req)? == expected);
@@ -106,7 +110,7 @@ fn test_page_verifies_before_counting_and_preserves_complete_views() -> Result<(
     b.insert(nodes[1].1.clone())?;
     b.insert(property(last, "score", json!(42))?)?;
     let mut req = scan(1);
-    req["where"][1] = json!({"var":"n","key":"score","value":42});
+    constrain(&mut req, "score", json!(42));
     assert_eq!(
         GraphStore::query_union(&[&a, &b], &req)?,
         json!([{"n":last}])
@@ -119,7 +123,7 @@ fn test_page_verifies_before_counting_and_preserves_complete_views() -> Result<(
         GraphStore::query_union(&[&a, &b], &req)?,
         super::super::query::query(&model, &req)?
     );
-    req["where"][1] = json!({"var":"n","key":"id","value":last});
+    constrain(&mut req, "id", json!(last));
     req["bind"] = json!({"n":first});
     assert_eq!(GraphStore::query_union(&[&a, &b], &req)?, json!([]));
     Ok(())
@@ -163,7 +167,7 @@ fn test_namespace_page_above_snapshot_limit() -> Result<()> {
     assert_eq!(page, Value::Array(expected));
     assert_eq!(GraphStore::candidates(&[&store], &req, true)?.len(), 32);
     assert!(store.query_scope(&req).is_err());
-    req["where"][1] = json!({"var":"n","key":"nodeName","value":"75000"});
+    constrain(&mut req, "nodeName", json!("75000"));
     let start = Instant::now();
     assert_eq!(store.query(&req)?, json!([{"n":exact}]));
     let point_time = start.elapsed();
