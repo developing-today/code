@@ -4,6 +4,7 @@
  */
 
 import "@starfederation/datastar";
+import { bindFileBatch } from "./file-batch";
 import { bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
 import "./world";
@@ -32,7 +33,6 @@ import {
   isNewFileResponse,
   isRenameFileResponse,
   isSaveFileResponse,
-  isSendFileResponse,
 } from "./file-op-responses";
 import { isSaveShortcut } from "./save-shortcut";
 import { registerShellServiceWorker } from "./sw-policy";
@@ -321,6 +321,7 @@ let scrollCleanup: (() => void) | null = null;
 // Track peers auto-refresh interval
 let peersRefreshInterval: ReturnType<typeof setInterval> | null = null;
 
+let fileBatch: ReturnType<typeof bindFileBatch>;
 let clearFileSearch: (() => void) | undefined;
 
 // Navigation + partial swaps live in navigation.ts, with supersession
@@ -374,6 +375,7 @@ function onMainSwapped(): void {
   const docId = editorContainer?.dataset.docId;
 
   // Dispose work even when navigating directly to the editor.
+  fileBatch = undefined;
   clearFileSearch?.();
   initPeersAutoRefresh();
 
@@ -411,8 +413,9 @@ function onMainSwapped(): void {
 function onPartialSwapped(targetSelector: string): void {
   if (targetSelector !== "#file-list-content") return;
   hydratePager();
-  // Re-apply show-auto filter after file-list-content swaps
+  // Re-apply show-auto before reconciling visible selections.
   initFileFilter();
+  fileBatch?.refresh();
 }
 
 /**
@@ -788,140 +791,20 @@ async function init(): Promise<void> {
       }
     },
 
-    /**
-     * Bulk add a tag to all selected files on the home page.
-     */
     async bulkAddTag(): Promise<void> {
-      const keyInput = document.getElementById("bulk-tag-key") as HTMLInputElement | null;
-      const valueInput = document.getElementById("bulk-tag-value") as HTMLInputElement | null;
-      if (!keyInput) return;
-
-      const key = keyInput.value.trim();
-      if (!key) return;
-      const value = valueInput?.value.trim() || null;
-
-      const checkboxes = document.querySelectorAll(".file-select:checked") as NodeListOf<HTMLInputElement>;
-      const subjects: string[] = [];
-      checkboxes.forEach((cb) => {
-        const name = cb.dataset.name;
-        if (name) subjects.push(name);
-      });
-
-      if (subjects.length === 0) return;
-
-      let successCount = 0;
-      for (const subject of subjects) {
-        try {
-          const body: Record<string, string> = { subject, key };
-          if (value) body.value = value;
-
-          const response = await fetch("/api/tags", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          });
-          if (response.ok) successCount++;
-        } catch {
-          // continue with others
-        }
-      }
-
-      console.log(`[id] Bulk tag: added "${key}" to ${successCount}/${subjects.length} files`);
-      keyInput.value = "";
-      if (valueInput) valueInput.value = "";
-      // Tags WS will refresh the file list
+      await fileBatch?.run("tag");
     },
 
-    /**
-     * Send each selected file to another server (#5346).
-     *
-     * One POST /api/files/send per selected file: the browser carries
-     * only the file name and the destination node ID — this server
-     * performs each transfer itself, server-to-server. A file counts
-     * as sent only when the response is OK *and* carries a well-shaped
-     * receipt (the server answers 200 only after the destination
-     * confirmed the send); every other outcome is reported as failed
-     * for that file, never as success.
-     */
     async bulkSendToServer(): Promise<void> {
-      const destInput = document.getElementById("bulk-send-dest") as HTMLInputElement | null;
-      if (!destInput) return;
-
-      const dest = destInput.value.trim();
-      if (!dest) return;
-
-      const checkboxes = document.querySelectorAll(".file-select:checked") as NodeListOf<HTMLInputElement>;
-      const subjects: string[] = [];
-      checkboxes.forEach((cb) => {
-        const name = cb.dataset.name;
-        if (name) subjects.push(name);
-      });
-
-      if (subjects.length === 0) return;
-
-      let successCount = 0;
-      const failures: string[] = [];
-      for (const name of subjects) {
-        try {
-          const response = await fetch("/api/files/send", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, dest }),
-          });
-          const result: unknown = await response.json().catch(() => null);
-          if (response.ok && isSendFileResponse(result)) {
-            successCount++;
-          } else {
-            failures.push(name);
-            console.error("[id] Send failed for", name, result);
-          }
-        } catch (err) {
-          failures.push(name);
-          console.error("[id] Send error for", name, err);
-        }
-      }
-
-      console.log(
-        `[id] Bulk send: sent ${successCount}/${subjects.length} files to ${dest}` +
-          (failures.length > 0 ? `; failed: ${failures.join(", ")}` : ""),
-      );
+      await fileBatch?.run("send");
     },
 
-    /**
-     * Clear all file selection checkboxes on the home page.
-     */
     bulkClearSelection(): void {
-      const checkboxes = document.querySelectorAll(".file-select:checked") as NodeListOf<HTMLInputElement>;
-      checkboxes.forEach((cb) => {
-        cb.checked = false;
-      });
-      const bar = document.getElementById("bulk-action-bar");
-      if (bar) bar.style.display = "none";
+      fileBatch?.clear();
     },
 
-    /**
-     * Initialize bulk select checkbox listeners on file list items.
-     */
     initBulkSelect(): void {
-      // Use event delegation on the file list content
-      const container = document.getElementById("file-list-content");
-      if (!container) return;
-
-      container.addEventListener("change", (event: Event) => {
-        const target = event.target as HTMLInputElement;
-        if (!target.classList.contains("file-select")) return;
-
-        const checked = document.querySelectorAll(".file-select:checked");
-        const bar = document.getElementById("bulk-action-bar");
-        const countEl = document.getElementById("bulk-count");
-
-        if (checked.length > 0) {
-          if (bar) bar.style.display = "flex";
-          if (countEl) countEl.textContent = `${checked.length} selected`;
-        } else {
-          if (bar) bar.style.display = "none";
-        }
-      });
+      fileBatch = bindFileBatch(() => void fetchPartial(fileListUrl(), "#file-list-content"));
     },
 
     async openEditor(docId: string): Promise<void> {
@@ -1638,6 +1521,9 @@ async function init(): Promise<void> {
       } else if (target.id === "bulk-tag-key" || target.id === "bulk-tag-value") {
         event.preventDefault();
         app.bulkAddTag();
+      } else if (target.id === "bulk-send-dest") {
+        event.preventDefault();
+        app.bulkSendToServer();
       }
     }
   });
