@@ -603,6 +603,16 @@ dialog::backdrop {
   min-height: 44px;
   min-width: 44px;
 }
+#step-listing:not([hidden]) {
+  display: flex;
+  gap: 4px;
+}
+#prev::before { content: "↑"; }
+#next::before { content: "↓"; }
+@media (max-width: 740px) {
+  #prev::before { content: "←"; }
+  #next::before { content: "→"; }
+}
 #all-apps {
   background: #173431;
   color: var(--accent);
