@@ -2635,6 +2635,19 @@ mod chat_tests {
         ChatAnchor::bind(ObjectRef::new(object, author), AnchorRelation::About, None).unwrap()
     }
 
+    impl LocalEvents {
+        /// Two members with independent stores and the same signed group.
+        pub(crate) fn discussion_pair(a: &Path, b: &Path) -> (Self, Self, Hash) {
+            let (alice, bob) = (key(71), key(72));
+            let (create, body) = create_event(&alice, &bob);
+            (
+                node(a, alice, &create, &body),
+                node(b, bob, &create, &body),
+                create.id,
+            )
+        }
+    }
+
     // Oracle: two replicas of the signed log produce the same graph. Unknown,
     // wrong-target and cross-group references never become local posts.
     #[test]
