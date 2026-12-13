@@ -15,6 +15,17 @@ describe("epic intake conformance", () => {
     expect(epicConformanceFindings(templated, { projectId: "PVT_project_4" })).toEqual([]);
   });
 
+  test("reports a blank Owner field followed by a heading as missing a named owner", () => {
+    const blankOwner: EpicIssue = {
+      ...templated,
+      number: 2,
+      body: `## Owner\n\nOwner:\n\n## Definition of done\n\nAll outcomes have verifiable acceptance.`,
+    };
+    expect(epicConformanceFindings(blankOwner, { projectId: "PVT_project_4" })).toEqual([
+      "missing named Owner: line",
+    ]);
+  });
+
   test("reports current gaps on #1047 even after its epic label was repaired", () => {
     const repairedLabelButIncomplete: EpicIssue = {
       number: 1047,
