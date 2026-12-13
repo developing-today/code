@@ -179,6 +179,35 @@ function hurt(m, events, side) {
   events.push({type:"hit", x:p.x, y:p.y - 0.5});
 }
 
+// Recover the same small coin value as overflow. A return to the
+// village market still pays more for copper, glowcaps and crystals.
+export function pressOre(m, key) {
+  if (m.ended || !cargo.includes(key) || !m.bag[key]) return false;
+  const value = key === "crystal" ? 3 : 1;
+  if (m.bag.coins + value > 100000) return false;
+  m.bag[key]--;
+  m.bag.coins += value;
+  return true;
+}
+
+// Nearest requested resource, measured from the miner, including veins
+// under rock. Use the vector as a hint, never as an automatic route.
+export function locateOre(m, key) {
+  if (!cargo.includes(key)) return null;
+  const id = STONE + cargo.indexOf(key);
+  let nearest = null, distance = Infinity;
+  for (let i=0; i<m.tiles.length; i++) {
+    if (m.tiles[i] !== id) continue;
+    const dx = i%m.w + .5 - m.p.x;
+    const dy = Math.floor(i/m.w) + 1 - m.p.y;
+    if (dx*dx + dy*dy < distance) {
+      distance = dx*dx + dy*dy;
+      nearest = {dx,dy};
+    }
+  }
+  return nearest;
+}
+
 function breakTile(m, x, y, town, events, pulse) {
   const id = tile(m, x, y);
   if (!id || id === ROCK) return;

@@ -62,6 +62,13 @@ main { margin-top:clamp(12px,4vh,48px) }
 #people button.ready span::after { content:" !"; color:#a8ffbe }
 #village button:hover span,#village button:focus-visible span { background:#204850; border-color:var(--mint) }
 .stock { justify-content:space-evenly; gap:6px; margin:12px 0; font-variant-numeric:tabular-nums }
+#stash { flex-wrap:wrap }
+#pack { min-height:34px; padding:4px 10px }
+#tracker { width:100%; text-align:left; color:var(--mint); font-size:.88rem; margin-bottom:6px }
+#track { width:100%; margin:8px 0; color:var(--mint) }
+.bh-move { margin:10px 0 }
+.bh-move button { width:100%; margin-top:5px }
+.bh-move summary { color:var(--mint); cursor:pointer; min-height:40px; padding:8px 0 }
 .stock span { display:inline-flex; align-items:center; justify-content:center; gap:6px; font-size:.97rem; font-weight:700 }
 #tools button,.drive button,.belt button,#modes button { flex:1; padding-inline:3px; font-size:.92rem }
 #tools button,#modes button,.belt button { display:flex; align-items:center; justify-content:center; gap:6px }

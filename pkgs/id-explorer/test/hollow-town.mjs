@@ -26,6 +26,20 @@ assert.deepEqual(first.quests.map(q => q.ready),[true,true,false]);
 assert.equal(first.prices.store.ready,true);
 assert.deepEqual(first.sell,rates);
 const save = opening.snapshot();
+// Oracle: swapping the same lots twice is identity, including stock,
+// residents and equipment. Occupied destinations never lose a building.
+const builder = await fresh();
+act(builder, "haul 0 8 4 1 2 0 0 5");
+act(builder, "build 1 store");
+act(builder, "build 4 garden");
+const block = builder.snapshot();
+for (let dest=0; dest<6; dest++) {
+  const after = act(builder,"move 1 "+dest);
+  assert.equal(after.lots[dest],"store");
+  if (dest===4) assert.equal(after.lots[1],"garden");
+  act(builder,"move "+dest+" 1");
+  assert.equal(builder.snapshot(),block);
+}
 const placed = act(opening, "build 2 store");
 assert.deepEqual([placed.store,placed.lots[2],placed.copper,placed.stone],[1,"store",0,0]);
 assert.deepEqual(act(opening, "quest 1"), placed);

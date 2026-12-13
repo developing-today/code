@@ -1,6 +1,6 @@
 // Usage: node test/hollow-mine.mjs (no arguments).
 import assert from "node:assert/strict";
-import { createMine, step, validMine } from "../realms/mine-engine.mjs";
+import { createMine, step, validMine, pressOre, locateOre } from "../realms/mine-engine.mjs";
 
 if (process.argv.length !== 2) throw new Error("Usage: node test/hollow-mine.mjs");
 
@@ -79,6 +79,21 @@ for (let seed = 0; seed < 18; seed++) {
 
 // Oracle: a short tap selects exactly one reachable tile. Equipment
 // reduces effort, and upgraded capacity is applied to a fresh descent.
+// Oracle: only real, carried items can be exchanged. The beacon
+// follows the next seam after the nearest block is removed.
+const pack = createMine(4);
+assert.deepEqual(locateOre(pack,"stone"),{dx:0,dy:1});
+assert.equal(locateOre(pack,"heart"),null);
+assert.equal(pressOre(pack,"stone"),false);
+frames(pack,8,{down:true});
+assert.notDeepEqual(locateOre(pack,"stone"),{dx:0,dy:1});
+assert.equal(pressOre(pack,"coins"),false);
+assert.equal(pressOre(pack,"stone"),true);
+assert.equal(pressOre(pack,"stone"),false);
+assert.equal(pack.bag.coins,2);
+assert.equal(pack.bag.stone,0);
+assert.ok(validMine(pack,town));
+
 const tapped = createMine(4);
 step(tapped,{aim:{x:21,y:5}},town);
 frames(tapped,65,{});

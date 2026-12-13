@@ -291,7 +291,7 @@ export function showPanel(root,t,tab,index,send,close) {
     const group = occupied ? el("div","bh-list") : grid();
     panel.append(wallet(),info(occupied
       ? "Upgrades replace the current bonus. A qualifying haul brings back at least three materials or a heart."
-      : "Choose a permanent home for one building. Haul bonuses apply when you bring back three materials or a heart."));
+      : "Pick a building. You can move it later. Haul bonuses apply when you bring back three materials or a heart."));
     for (const key of keys) {
       const [label,effect] = buildings[key];
       const price = t.prices[key], rank = t[key], next = rank+1;
@@ -307,6 +307,19 @@ export function showPanel(root,t,tab,index,send,close) {
       group.append(box);
     }
     panel.append(group);
+    if (occupied) {
+      const move = el("details","bh-move");
+      move.append(el("summary",null,"Move this building"));
+      move.append(info("Move for free. Occupied lots swap places. All upgrades stay intact."));
+      for (const [i,key] of t.lots.entries()) {
+        if (i === index) continue;
+        const label = "Lot " + (i+1) + " · " + (key ? "Swap with "+buildings[key][0] : "Empty");
+        const link = button(label,()=>send("move "+index+" "+i,"build",i,"Moved to lot "+(i+1)+"."));
+        link.dataset.move = i;
+        move.append(link);
+      }
+      panel.append(move);
+    }
     foot(trade(),requests());
   } else if (tab === "workshop") {
     const tools = grid(), kit = grid();

@@ -1,4 +1,4 @@
-import { createMine, step } from "./mine-engine.mjs";
+import { createMine, step, pressOre, locateOre } from "./mine-engine.mjs";
 import { drawMine, targetAt, oreIcon } from "./mine-art.mjs";
 import { drawTown, lots, people, portrait } from "./town-art.mjs";
 import { showPanel } from "./town-panel.mjs";
@@ -27,6 +27,7 @@ const descriptions = [
 const activeKey = "id.loomdeep.hollow.selected";
 let store, module, saves, slot, app, t, mine = null, mode = 0;
 let fx = [], audio, sound = false, paused = false, last = 0, remainder = 0, painted = -1;
+let pinned = -1;
 let dirty = false, unsaved = false, preview = false, toastUntil = 0;
 const dialog = $("modal");
 const el = (tag, text) => {
@@ -128,6 +129,11 @@ function switchView() {
 }
 function adopt(state) {
   ({app,mine,mode} = state);
+  pinned = -1;
+  try {
+    const saved = store?.getItem(activeKey+".pin."+slot);
+    if (["0","1","2"].includes(saved)) pinned = Number(saved);
+  } catch { /* preferences are optional */ }
   t = app.records();
   dirty = unsaved = false;
   message("warning","");
@@ -179,12 +185,12 @@ function town() {
     b.setAttribute("aria-pressed",String(Number(b.dataset.mode)===mode));
   $("description").textContent = descriptions[mode];
   const ready = t.quests.findIndex(q=>q.ready);
-  const npc = ready < 0 ? t.questCount%3 : ready;
+  const npc = pinned>=0 ? pinned : ready < 0 ? t.questCount%3 : ready;
   const q = t.quests[npc];
   portrait($("face").getContext("2d"),npc,0,quiet.matches);
-  $("speaker").textContent = names[npc] + (q.ready?" · Reward ready":" · Town request");
+  $("speaker").textContent = names[npc] + (q.ready?" · Reward ready":pinned>=0?" · Tracking":" · Town request");
   const wanted = materials.filter(k=>q.cost[k]).map(k=>q.cost[k]+" "+specs[k][1].toLowerCase());
-  $("ask").textContent = !t.trips ? "Hold ↓ in the mine for stone and copper. Bring them home to build your first storehouse."
+  $("ask").textContent = !t.trips && pinned<0 ? "Hold ↓ in the mine for stone and copper. Bring them home to build your first storehouse."
     : q.ready ? "You have the supplies I need. Come talk to me!"
     : q.need && !t[q.need] ? "Can you help me build the " + titles[q.need].toLowerCase() + "?"
     : "I could use " + (wanted.join(" and ") || "a hand") + ". Can you help?";
@@ -234,6 +240,16 @@ function panel(tab, index=-1) {
     return t;
   }
   showPanel(root,t,tab,index,send,close);
+  if (tab==="resident") {
+    const trackButton = button(pinned===index ? "Stop tracking" : "Track this request in the mine",()=>{
+      choosePin(pinned===index ? -1 : index);
+      town();
+      panel(tab,index);
+      message("feedback",pinned<0?"Tracking off.":"Your compass will help you find the materials.");
+    });
+    trackButton.id="track";
+    root.querySelector(".bh-questions").after(trackButton);
+  }
 }
 for (const b of all("button[data-tab]")) b.onclick = ()=>panel(b.dataset.tab);
 for (const b of all("button[data-mode]")) b.onclick = ()=>{
@@ -280,6 +296,8 @@ function guide() {
     root.append(row);
   }
   root.append(
+    el("h3","Track requests and manage your pack"),
+    el("p","Choose a resident’s request in town or tap the tracker in the mine. The compass points toward the nearest missing material. Tap Pack to turn a spare into coins when you need another slot."),
     el("h3","Use your belt"),
     el("p","1 Pulse clears nearby rock. 2 Flare protects you and lights the way for eight seconds. 3 Tonic restores health and energy. Craft more at the workshop."),
     el("h3","Come home"),
@@ -393,8 +411,10 @@ function returnHome(reason) {
   summary.append(brought);
   if (t.pulses>previous.pulses) summary.append(el("p","Your smith made "+(t.pulses-previous.pulses)+" extra pulses."));
   const lot = t.lots.indexOf("");
-  if (!t.store && lot>=0 && t.prices.store.ready)
+  if (!t.store && lot>=0 && t.prices.store.ready) {
+    summary.append(el("p","Build now or help your neighbors first. Both use supplies from your town stores."));
     summary.append(primary("Build a storehouse · +6 pack space",()=>panel("build",lot),"firstBuild"));
+  }
   t.quests.forEach((q,i)=>{
     if (q.ready) summary.append(button("Talk to "+names[i]+" · Request ready",()=>panel("resident",i)));
   });
@@ -480,6 +500,57 @@ function resize() {
   drawMine(shaft,mine,t,fx,mine.elapsed/60,quiet.matches);
 }
 new ResizeObserver(resize).observe($("viewport"));
+function choosePin(i) {
+  pinned=i;
+  try { store?.setItem(activeKey+".pin."+slot,String(i)); } catch { /* session only */ }
+}
+function questHint(i) {
+  if (i<0) return "Track a request →";
+  const q=t.quests[i];
+  const key=materials.find(k=>q.cost[k]>t[k]+mine.bag[k]);
+  if (!key) return names[i]+(q.need && !t[q.need] ? " · Build a "+titles[q.need] : " · Return to deliver");
+  const vector = locateOre(mine,key);
+  let direction = "Next trip";
+  if (vector) {
+    const {dx,dy}=vector;
+    const along = n=>Math.abs(Math.round(n));
+    direction = [(along(dx)?(dx<0?"←":"→")+along(dx):""),
+      (along(dy)?(dy<0?"↑":"↓")+along(dy):"")].filter(Boolean).join(" ") || "Here";
+  }
+  return names[i]+" · "+specs[key][1]+" "+(t[key]+mine.bag[key])+"/"+q.cost[key]+" · "+direction;
+}
+$("tracker").onclick=()=>{
+  if (!mine) return;
+  const root=sheet("Track a request","track");
+  root.append(el("p","Pick a neighbor. Your compass points toward the nearest missing material, even through rock."));
+  names.forEach((name,i)=>{
+    const b=button(questHint(i),()=>{ choosePin(i); updateHud(); close(); });
+    b.dataset.pin=i;
+    root.append(b);
+  });
+  root.append(button("Stop tracking",()=>{ choosePin(-1); updateHud(); close(); }));
+};
+function managePack() {
+  if (!mine) return;
+  const root=sheet("Your pack","pack");
+  root.append(el("p","Press spare materials into coins to free space. The town market pays more for rarities. Coins don’t take up a slot."));
+  for (const key of materials.slice(0,4)) {
+    const b=button(specs[key][1]+" × "+mine.bag[key]+" · Press one for "+(key==="crystal"?"3 coins":"1 coin"),()=>{
+      if (pressOre(mine,key)) {
+        persist();
+        updateHud(true);
+        tone(530);
+        managePack();
+        message("feedback","One slot freed · "+mine.bag.coins+" coins in pack");
+      }
+    });
+    b.dataset.press=key;
+    b.disabled=!mine.bag[key];
+    root.append(b);
+  }
+  root.append(primary("Resume",close));
+}
+$("pack").onclick=managePack;
 function updateHud(cargo=false) {
   const {p,bag,depth,w,h,tiles,elapsed} = mine;
   const size = bag.stone+bag.copper+bag.crystal+bag.cap;
@@ -491,7 +562,8 @@ function updateHud(cargo=false) {
   $("energy").value = mode===1 ? $("energy").max : p.energy;
   $("energy").title = mode===1?"Unlimited light":Math.ceil(p.energy)+" energy";
   message("compass",mine.light>0?"Flare "+Math.ceil(mine.light/60)+"s":"Heart · "+Math.max(0,mine.heart.y-Math.floor(p.y))+" m below");
-  message("pack",size+" / "+max);
+  message("pack","Pack "+size+" / "+max);
+  message("tracker",questHint(pinned));
   if (cargo) stock($("haul"),bag);
   for (const [key,field] of Object.entries(powers)) {
     const b = document.querySelector('button[data-key="'+key+'"]');
@@ -503,9 +575,9 @@ function updateHud(cargo=false) {
     mode===2 && limit<=15 ? "Return now to bank your full haul before the clock runs out." :
     mode!==1 && (p.energy<22 || p.hp<=2) ? "Low supplies. Use a tonic or return now to keep your haul." :
     blocked ? "Hard rock. Look left or right for a gap in the dark shelf." :
-    size===max ? "Pack full. Excess ore sells for coins. Keep exploring or return to build." :
+    size===max ? "Pack full. Tap Pack to free space. Extra ore sells for coins." :
     depth<3 ? "Hold ↓ to dig. Walk into walls or tap a nearby block to mine it." :
-    !t.trips && size>=3 ? "Your first haul is ready. Return ↑ to build a storehouse or press on." :
+    !t.trips && bag.stone>=2 && bag.copper>=1 ? "Your first haul is ready. Return ↑ to build a storehouse or press on." :
     "Hold ↑ to hover. Land on creatures or light a flare to pass safely.");
 }
 function tick() {
@@ -527,8 +599,9 @@ function tick() {
       say(type==="pulse"?"Rock pulse":type==="flare"?"Flare · Protected":"Tonic · Restored");
     } else if (type==="jump") tone(375,.08);
     else if (type==="dig") { tone(123,.09,0,"triangle"); cargo=true; }
+    else if (type==="stomp") { cargo=true; say("Creature cleared · +"+event.amount+" coins"); tone(480,.18); }
     else if (type==="hit") { say("Ouch! Jump on creatures or light a flare."); tone(75,.3,0,"triangle"); }
-    else if (type==="full") { say("Pack full · Extra ore sold"); cargo=true; }
+    else if (type==="full") { say("Extra ore sold · Tap Pack for space"); cargo=true; }
     else if (type==="loot") {
       cargo=true;
       tone(610,.13);

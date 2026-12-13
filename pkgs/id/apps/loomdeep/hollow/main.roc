@@ -228,6 +228,24 @@ haul = |m, order, p| {
 wares : List(Str)
 wares = ["stone", "copper", "cap", "crystal"]
 
+# Relocating an occupied building swaps the two lots without buying
+# anything twice or removing an upgrade that another system relies on.
+move_lot : Model, U64, U64 -> Model
+move_lot = |m, src, dest| {
+    at = Game.rules.at
+    building = at(m.lots, src)
+    if building == "" or src == dest { m }
+    else {
+        match List.set(m.lots, src, at(m.lots, dest)) {
+            Ok(first) => match List.set(first, dest, building) {
+                Ok(lots) => { ..m, lots: lots }
+                Err(_) => m
+            }
+            Err(_) => m
+        }
+    }
+}
+
 update : Model, U64, Str -> Model
 update = |m, pid, order|
     if pid != 1 or List.len(Str.to_utf8(order)) > 96 { m }
@@ -240,7 +258,9 @@ update = |m, pid, order|
         key = at(parts, 1)
         item = at(parts, 2)
         idx = (Game.rules.num)(parts, 1)
+        dest = (Game.rules.num)(parts, 2)
         if at(parts, 0) == "haul" { haul(m, order, parts) }
+        else if idx < 6 and dest < 6 and order == "move ${idx.to_str()} ${dest.to_str()}" { move_lot(m, idx, dest) }
         else if idx < 6 and order == "build ${idx.to_str()} ${item}" { build(m, idx, item) }
         else if order == "buy ${key}" and contains(goods, key) { purchase(m, key, m.lots) }
         else if order == "sell ${key}" and contains(wares, key) { sell(m, key) }
@@ -338,6 +358,13 @@ wants = |_m| "{}"
 # Oracles: first seam, independent purchases, passive output and the
 # conservation of hearts across a bell upgrade. No empty trip can pay.
 opening = update(init(0), 1, "haul 0 3 2 1 0 0 0 0")
+expect {
+    homestead = update(opening, 1, "build 2 store")
+    moved = update(homestead, 1, "move 2 5")
+    (Game.rules.at)(moved.lots, 5) == "store" and (Game.rules.at)(moved.lots, 2) == ""
+    and restore(snapshot(moved)) == moved and update(moved, 1, "move 5 2") == homestead
+    and update(moved, 1, "move 5 6") == moved and update(moved, 1, "move 1 5") == moved
+}
 expect opening.trips == 1 and opening.best == 3 and opening.stock.stone == 2
 expect {
     store = update(opening, 1, "build 4 store")

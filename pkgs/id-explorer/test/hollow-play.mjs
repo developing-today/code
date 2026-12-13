@@ -36,12 +36,14 @@ export async function playHollow(browser, context, origin) {
     await page.click("[data-npc='0']");
     await page.click(".bh-questions summary");
     assert.ok(await page.isDisabled('[data-order="quest 0"]'));
+    await page.click("#track");
     await close();
     // The first seam always pays exactly enough for a storehouse.
     await page.click("#depart");
     await page.locator("#shaft").waitFor();
     await fit();
     await art("#shaft");
+    assert.match(await page.textContent("#tracker"),/Nella/);
     await down();
     await page.click("#pause");
     await page.locator("#resume").waitFor();
@@ -52,6 +54,10 @@ export async function playHollow(browser, context, origin) {
     await page.click("#home");
     await page.click("#firstBuild");
     await page.click('[data-order="build 0 store"]');
+    await page.click(".bh-move summary");
+    await page.click('[data-move="5"]');
+    await page.click(".bh-move summary");
+    await page.click('[data-move="0"]');
     await close();
     assert.match(await page.textContent("[data-lot='0']"),/Storehouse/);
     await page.click("[data-mode='2']");
@@ -102,6 +108,11 @@ export async function playHollow(browser, context, origin) {
     await fit();
     await page.click("[data-mode='1']");
     await page.click("#depart");
+    await down();
+    await page.click("#pack");
+    await page.click("[data-press=stone]");
+    await page.locator("#feedback:not([hidden])").waitFor();
+    await close();
     await page.keyboard.down("ArrowDown");
     await page.locator("#visitTown").waitFor({timeout:65000});
     await page.keyboard.up("ArrowDown");
