@@ -239,7 +239,7 @@ const keywords = new Map([
   ["savings-goal","budget money expenses savings planner"],
   ["peers","compare merge backups differences p2panda willow signed transfer"],
   ["irc","irc chat relay messaging messages channels rooms instant messenger"],
-  ["obsidian","obsidian vault zk notes markdown backlinks linked notebook"],
+  ["obsidian","obsidian vault zk notes markdown backlinks linked notes"],
   ["phpbb","phpbb bb forum forums discussions bulletin board threads topics"],
   ["graph","connections graph sharing public collections"],
   ["sheets","spreadsheet formulas"], ["jira","tasks issues kanban"],
