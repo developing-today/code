@@ -69,6 +69,7 @@ pub mod account;
 pub mod audit;
 pub mod conditional;
 pub mod doors;
+pub mod endpoint_routing;
 pub mod factors;
 pub mod flow;
 pub mod identities;
