@@ -34,3 +34,12 @@ export async function pilotPatch(candidate) {
 export async function sharedPilot(id){
   return pilotPatch(await loadSprite(id));
 }
+
+// Read the private shelf only in response to the player's explicit choice.
+// Keep user-assigned names and artwork out of URLs and public requests.
+export async function savedPilots(){
+  const {readShelf}=await import('../../id/apps/sprite-studio/studio/shelf.mjs');
+  const base=art.find(sprite=>sprite.name==='hero/pilot');
+  return (await readShelf()).flatMap(({artwork})=>
+    compatible(base,artwork)?[{name:artwork.name,patch:()=>pilotPatch(artwork)}]:[]);
+}

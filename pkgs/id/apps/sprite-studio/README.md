@@ -84,7 +84,7 @@ Open **Sprite Studio** in Launchpad or visit `/try/sprites/`. The public gallery
 
 **Share** previews the actual pixels. Apply any preview effects that should become part of the artwork first. Choose **Publish to public gallery** to put up to 1 MiB of canonical frames on the public ID graph. If prompted, sign in with a Launchpad ID and confirm publication. Send the returned URL to anyone. Opening a link, importing a file and playing a game are read-only actions. No account is needed to download, draw, export, or keep a device copy. A remix keeps its public parent even after saving and reopening the device copy.
 
-Choose **Play in Pacifism** for an eight-frame 24 × 24 hero. Pacifism maps custom colors to Grove and imports the smallest compatible skin patch. Very dense edits may exceed its 24 KiB checkpoint budget. The original public image remains unchanged and the game keeps its existing pilot if loading fails.
+Choose **Play in Pacifism** for an eight-frame 24 × 24 hero. To keep a hero private, use **Save** in the editor, then choose **My pilots** in Pacifism on this browser. Pacifism maps custom colors to Grove and imports the smallest compatible skin patch. Very dense edits may exceed its 24 KiB checkpoint budget. The original public image remains unchanged and the game keeps its existing pilot if loading fails.
 
 ### Reuse from a Launchpad host
 

@@ -209,7 +209,40 @@ function controls(kind) {
       const studio=document.createElement("a");
       studio.href="/try/sprites/";
       studio.textContent="Draw a pilot";
-      $("keys").append(studio);
+      const mine=document.createElement("button");
+      mine.textContent="My pilots";
+      const choices=document.createElement("select");
+      choices.setAttribute("aria-label","Saved pilots on this device");
+      choices.hidden=true;
+      mine.onclick=async()=>{
+        mine.disabled=true;
+        try {
+          const url=new URL("/try/sprites/pilot.mjs",location.href);
+          const {savedPilots}=await import(url.href);
+          const pilots=await savedPilots();
+          choices.replaceChildren(new Option("Choose a saved hero",""));
+          pilots.forEach(({name},i)=>choices.add(new Option(name,String(i))));
+          choices.hidden=!pilots.length;
+          if (!pilots.length) $("hint").textContent="Save an eight-frame 24 × 24 hero in Sprite Studio on this device first.";
+          else choices.focus();
+          choices.onchange=async()=>{
+            if (choices.value==="") return;
+            const generation=++pilotChoice;
+            try {
+              const raw=await pilots[Number(choices.value)].patch();
+              if (generation!==pilotChoice || !choices.isConnected) return;
+              update(()=>app.update(player,raw));
+              if (JSON.parse(app.snapshot()).skin_patch!==raw) throw Error();
+              $("hint").textContent="Playing with your saved pilot. No artwork was published.";
+            } catch {
+              $("hint").textContent="Choose a hero with a compatible patch up to 24 KiB.";
+            }
+          };
+        } catch {
+          $("hint").textContent="Unable to read this device’s drawings. You can also load a pilot diff.";
+        } finally { mine.disabled=false; }
+      };
+      $("keys").append(mine,choices,studio);
       const revision=new URL(location.href).searchParams.get("sprite");
       if (revision && !pilotChoice) {
         const generation=++pilotChoice;

@@ -1,8 +1,8 @@
 # Current packaged app roster
 
-Manifest input revision (SHA-256): `ad373906d1475dbc283ee8180b798b2a4ef621fbde333c64ac7e51192343a31b` (sorted paths and manifest contents).
+Manifest input revision (SHA-256): `ec877bc6211ba4c0c80bff081217c8498921c413441ef3b26665567cb6da667b` (sorted paths and manifest contents).
 
-Tracked app manifests: **151**.
+Tracked app manifests: **152**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -137,6 +137,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `sky-courier` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `space-invaders` | `program/` | roc-world, roc-web-wasm, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `spades` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `sprite-studio` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `ssh-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `sticky-didit` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `study` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

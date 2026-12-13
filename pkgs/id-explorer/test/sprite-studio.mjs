@@ -291,6 +291,14 @@ async function checkDeviceSave(page, patch) {
   await saved.tap();
   assert.deepEqual(await pixel(page), gold);
 
+  const local=await page.evaluate(async()=>{
+    const { savedPilots }=await import("./pilot.mjs");
+    const [pilot]=await savedPilots();
+    return { name:pilot.name,patch:JSON.parse(await pilot.patch()) };
+  });
+  assert.deepEqual(local,{name:"user/firefly",patch});
+  assert.equal(published.length,0);
+
   await page.selectOption("#group", "hero");
   await page.locator('button[title="hero/scout"]').tap();
   await page.tap("#import");

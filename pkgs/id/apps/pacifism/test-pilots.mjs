@@ -2,10 +2,12 @@
 // Oracles: narrow arena equality, palette and pose changes in actual styled
 // cells, and gameplay parity between a dressed web pilot and a stock world.
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
 if (process.argv.length !== 2) throw new Error("Usage: node test-pilots.mjs");
+globalThis.crypto ??= webcrypto;
 const bytes = name => readFile(new URL(name, import.meta.url));
 const web = await WebWasmApp.instantiate(await bytes("web/pacifism-web.wasm"), 888n);
 const { instance } = await WebAssembly.instantiate(await bytes("program/pacifism.wasm"), {});
@@ -82,3 +84,20 @@ assert.deepEqual(draw(web, 40, 22), arena);
 const wrong = library.get("creature/frog");
 web.update(1, JSON.stringify(await diff(wrong,wrong)));
 assert.equal(web.snapshot(),styled);
+
+// The Wasm decoder must preserve even a long UTF-8 input after consuming
+// its source. Compare the entire checkpoint byte-for-byte across hosts.
+const dense = structuredClone(source);
+for (const frame of dense.frames.slice(0, 3)) frame.pixels.fill("#ffc94c");
+const longPatch = JSON.stringify(await diff(source, dense));
+assert.ok(longPatch.length > 10000 && longPatch.length <= 24576);
+web.update(1, longPatch);
+assert.equal(JSON.parse(web.snapshot()).skin_patch, longPatch);
+world.restore(web.snapshot());
+assert.equal(world.snapshot(), web.snapshot());
+assert.deepEqual(draw(web, 40, 22), arena);
+
+for (const input of [longPatch.slice(0,-2), '  {"v":"IDSP2","base":"hero/scout"}', '{"cap":"time.tick"}']) {
+  web.update(1,input);
+  assert.equal(web.snapshot(),world.snapshot(),"unrecognized data must not move, reset or tick the game");
+}

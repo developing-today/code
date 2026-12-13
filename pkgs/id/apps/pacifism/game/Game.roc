@@ -144,31 +144,38 @@ install_skin : Model, Str -> Model
 install_skin = |model, raw|
     if raw == "" or Str.count_utf8_bytes(raw) > 24576 { model }
     else {
+        # The pinned Wasm backend consumes the input's UTF-8 storage in the
+        # JSON decoder. Retain the bytes for an independent checkpoint string.
+        bytes = Str.to_utf8(raw)
         match model.pilot {
             Err(_) => model
-            Ok(stock) => match App.import_asset(raw) {
+            Ok(stock) => match App.import_asset(Str.from_utf8_lossy(bytes)) {
                 Err(_) => model
                 Ok(art) => if Sprites.compatible(stock, art) {
-                    { ..model, skin_patch: raw, pilot: Ok(art) }
+                    { ..model, skin_patch: Str.from_utf8_lossy(bytes), pilot: Ok(art) }
                 } else { model }
             }
         }
     }
 
 update : Model, U64, Str -> Model
-update = |model, _pid, ev|
-    match RocJson.decode(ev) {
-        Ok(event) =>
-            if string_field(event, "v") == "IDSP1" {
-                install_skin(model, ev)
-            } else if string_field(event, "cap") == "time.tick" {
-                tick(model)
-            } else {
-                handle_input(model, ev)
-            }
-
-        Err(_) => handle_input(model, ev)
-    }
+update = |model, pid, ev| {
+    # A declined or truncated skin is data. Never replay its letters as keys.
+    if Str.starts_with(Str.trim(ev), "{") {
+        bytes = Str.to_utf8(ev)
+        match RocJson.decode(Str.from_utf8_lossy(bytes)) {
+            Ok(event) =>
+                if string_field(event, "v") == "IDSP1" {
+                    install_skin(model, Str.from_utf8_lossy(bytes))
+                } else if pid == 0 and string_field(event, "cap") == "time.tick" {
+                    tick(model)
+                } else {
+                    model
+                }
+            Err(_) => model
+        }
+    } else { handle_input(model, ev) }
+}
 
 handle_input : Model, Str -> Model
 handle_input = |model, ev| {
