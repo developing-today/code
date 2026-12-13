@@ -86,7 +86,16 @@ export function setupParty({world, show, lock, notify, presence}) {
       host = hostWorld(game, (snapshot, seq, seat, action) => {
         persist(snapshot);
         paint(1, seq, seat, action);
-      }, presence);
+      }, online => {
+        for (const [id, peer] of links) {
+          if (!online.includes(id) || peer.connected) continue;
+          clearTimeout(peer.deadline);
+          peer.connected = true;
+          status("Hall #" + id + " connected via " + (peer.channel === "iroh" ? "Iroh." : "a local tab."));
+        }
+        peers();
+        presence(online);
+      });
       paint(1, 0);
       presence([1]);
       if (!resume) persist(game.snapshot());
@@ -112,7 +121,7 @@ export function setupParty({world, show, lock, notify, presence}) {
     $("#partyPeers").textContent = joined + "/3 connected";
     for (const opt of $("#guestSeat").options) {
       const peer = links.get(Number(opt.value));
-      opt.textContent = "Hall #" + opt.value + (peer ? peer.connected ? " · Playing" : " · Waiting" : " · Free");
+      opt.textContent = "Hall #" + opt.value + (peer ? peer.connected ? " · Playing" : peer.session ? " · Syncing" : " · Waiting" : " · Free");
     }
     $("#inviteFriend").disabled = !!selected;
     $("#disconnectSeat").disabled = !selected;
@@ -126,6 +135,7 @@ export function setupParty({world, show, lock, notify, presence}) {
     const peer = links.get(seat);
     if (!peer) return;
     links.delete(seat);
+    clearTimeout(peer.deadline);
     peer.session?.detach();
     peer.link.close();
     peers();
@@ -137,6 +147,7 @@ export function setupParty({world, show, lock, notify, presence}) {
     const peer = {};
     links.set(seat, peer);
     const channel = $("#channel").value;
+    peer.channel = channel;
     peers();
     status(channel === "iroh" ? "Connecting to Iroh…" : "Preparing a local invitation…");
     peer.link = peerLink({
@@ -150,9 +161,9 @@ export function setupParty({world, show, lock, notify, presence}) {
       onOpen() {
         if (links.get(seat) !== peer) return;
         peer.url = "";
-        peer.connected = true;
+        peer.deadline = setTimeout(() => peer.link.close("Map transfer timed out."), 20000);
         peer.session = host.attach(seat, peer.link);
-        status("Hall #" + seat + " connected via " + (channel === "iroh" ? "Iroh." : "a local tab."));
+        status("Sending the map to hall #" + seat + "…");
         peers();
       },
       onMessage(msg) { peer.session?.receive(msg); },

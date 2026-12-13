@@ -600,7 +600,7 @@ function coach() {
     : mine.hp <= 8 ? "Weak walls. Try Keep for repairs. A refuge restores 1 health at season’s end."
     : mine.link && distance(mine, hall(mine.link)) > 128 ? "Your linked hall is out of range. Move closer to reconnect."
     : next && mine.depth >= next ? "Your hall is deep enough for an upgrade. Choose Works and save 10 food and 10 ore."
-    : next ? `Next upgrade at depth ${next}. Your crew keeps working while you’re away.`
+    : next ? `Next upgrade at depth ${next}. ` + (privateMode ? "Your crew works each day the host advances." : "Your crew keeps working while you’re away.")
     : "All upgrades built. Keep digging or deliver supplies to advance your realm’s era.";
   for (const button of $("#styles").children)
     button.setAttribute("aria-pressed", String(button.dataset.style === name));
@@ -884,6 +884,12 @@ document.addEventListener("visibilitychange", () => {
 if (privateMode) {
   for (const id of ["world","privateWorld","share","refresh","copyHall"]) $("#" + id).hidden = true;
   $("#publicRealm").hidden = false;
+  // Keep the host and its live connections open during a side trip.
+  for (const link of document.querySelectorAll("a[href]")) {
+    if (link.id === "publicRealm") continue;
+    link.target = "_blank";
+    link.rel = "noopener";
+  }
   try {
     const {setupParty} = await import("./party.mjs");
     party = setupParty({world:realm, notify, presence:partyRoster, show(next, command) {

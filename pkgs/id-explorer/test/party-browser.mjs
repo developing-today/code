@@ -168,6 +168,7 @@ try {
   await host.selectOption("#partySize", "512");
   await host.click("#startParty");
   await ready(host,1);
+  assert.equal(await host.getAttribute('a[href="./expedition.html"]', "target"), "_blank");
   await day(host,0);
   const back = new URL(await host.getAttribute("#publicRealm","href"),host.url());
   assert.ok(back.origin === origin && back.pathname === "/try/realms/" &&
@@ -256,7 +257,20 @@ try {
 } catch (error) {
   // Playwright diagnostics can include invite URLs. Do not publish invite codes.
   const clean = String(error.message).replace(/(?:i1|l1)\.[a-z0-9-]+\.[a-z0-9.]+/gi, "<invite>");
-  throw new Error("Party " + channel + ", " + phase + ". " + clean + " " + JSON.stringify(problems));
+  const tabs = [];
+  for (const ctx of browser?.contexts() || []) {
+    for (const page of ctx.pages()) {
+      try {
+        tabs.push(await page.evaluate(() => [
+          document.body.dataset.state, document.body.dataset.seat, document.body.dataset.event,
+          document.querySelector("#clock")?.textContent,
+          document.querySelector("#partyStatus")?.textContent,
+        ]));
+      } catch { /* Page closed during a disconnect. */ }
+    }
+  }
+  throw new Error("Party " + (process.env.PARTY_BROWSER || "chromium") + " " + channel + ", " +
+    phase + ". " + clean + " " + JSON.stringify({problems,tabs}));
 } finally {
   await browser?.close();
   server.close();

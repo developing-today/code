@@ -69,7 +69,7 @@ function apply(game, seat, action) {
 
 export function hostWorld(game, changed, presence = () => {}) {
   let seq = 0;
-  const links = new Map();
+  const links = new Map(), synced = new Set();
   let snapshot = game.snapshot();
   const send = (link, data) => {
     if (!link.send(data)) link.close();
@@ -77,8 +77,8 @@ export function hostWorld(game, changed, presence = () => {}) {
   // Presence is ephemeral. It must never advance the simulation, invalidate
   // an order or change a saved checkpoint.
   function roster() {
-    const online = [1, ...links.keys()].sort();
-    for (const link of links.values()) send(link, {kind:"roster", online});
+    const online = [1, ...synced].sort();
+    for (const id of synced) send(links.get(id), {kind:"roster", online});
     presence(online);
   }
   function publish(seat, action) {
@@ -97,14 +97,23 @@ export function hostWorld(game, changed, presence = () => {}) {
     attach(seat, link) {
       if (!validSeat(seat) || links.has(seat)) throw new Error("Choose an empty seat.");
       links.set(seat, link);
-      send(link, {kind:"begin", seat, seq, length:snapshot.length, check:check(snapshot)});
+      const header = {kind:"begin", seat, seq, length:snapshot.length, check:check(snapshot)};
+      send(link, header);
       for (let start = 0; start < snapshot.length; start += slice)
         send(link, {kind:"part", start, text:snapshot.slice(start,start+slice)});
-      roster();
       let last = 0, windowStart = performance.now(), count = 0;
       return {
         receive(msg) {
           if (links.get(seat) !== link) return;
+          // A connected socket alone does not mean the friend can play.
+          // Compare to the original transfer even if the host advanced.
+          if (!synced.has(seat)) {
+            if (msg?.kind !== "ready" || msg.seq !== header.seq || msg.check !== header.check)
+              return link.close();
+            synced.add(seat);
+            roster();
+            return;
+          }
           if (msg?.kind !== "order" || !order(msg.action) || msg.number !== last + 1 ||
               !validSeq(msg.seq) || Object.keys(msg).length !== 4) return link.close();
           last++;
@@ -120,7 +129,7 @@ export function hostWorld(game, changed, presence = () => {}) {
         detach() {
           if (links.get(seat) !== link) return;
           links.delete(seat);
-          roster();
+          if (synced.delete(seat)) roster();
         },
       };
     },
@@ -146,6 +155,7 @@ export function joinWorld(game, world, link, changed, refused, presence = () => 
       text = "";
       seat = header.seat;
       seq = header.seq;
+      if (!link.send({kind:"ready", seq, check:header.check})) return false;
       changed(seat, seq);
       return true;
     }
