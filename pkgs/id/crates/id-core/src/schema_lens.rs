@@ -389,6 +389,88 @@ fn apply_plan<'a>(
     Ok(Value::Object(fields))
 }
 
+const PLAN_WIRE_FORMAT: &str = "id.schema-lens.plan.v1";
+const MAX_PLAN_WIRE_BYTES: usize = 32 * 1024;
+
+/// Why a portable schema plan could not be read or written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlanWireError {
+    /// The declaration is larger than the format's byte budget.
+    TooLarge,
+    /// The declaration is not strict version-one JSON.
+    InvalidJson,
+    /// The declaration names an unsupported format.
+    UnsupportedFormat,
+    /// The declared number of operations is not between one and 32.
+    InvalidLength,
+    /// A named operation could not be constructed.
+    InvalidStep { index: usize, reason: SchemaStepError },
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PlanWire {
+    format: String,
+    steps: Vec<WireStep>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum WireStep {
+    Rename { from: String, to: String },
+    Wrap { field: String, wrapper: String },
+}
+
+impl SchemaPlan {
+    /// Decode a bounded declarative plan. The caller still selects and
+    /// authenticates any applicable plan; successful parsing grants nothing.
+    ///
+    /// # Errors
+    /// Refuses oversized, malformed, unsupported or invalid declarations.
+    pub fn from_json(bytes: &[u8]) -> Result<Self, PlanWireError> {
+        if bytes.len() > MAX_PLAN_WIRE_BYTES {
+            return Err(PlanWireError::TooLarge);
+        }
+        let wire: PlanWire = serde_json::from_slice(bytes).map_err(|_| PlanWireError::InvalidJson)?;
+        if wire.format != PLAN_WIRE_FORMAT {
+            return Err(PlanWireError::UnsupportedFormat);
+        }
+        if wire.steps.is_empty() || wire.steps.len() > MAX_RENAME_STEPS {
+            return Err(PlanWireError::InvalidLength);
+        }
+        let steps = wire.steps.into_iter().enumerate().map(|(index, step)| {
+            let result = match step {
+                WireStep::Rename { from, to } => RenameLens::new(&from, &to)
+                    .map(SchemaStep::Rename)
+                    .map_err(SchemaStepError::Rename),
+                WireStep::Wrap { field, wrapper } => WrapLens::new(&field, &wrapper)
+                    .map(SchemaStep::Wrap)
+                    .map_err(SchemaStepError::Wrap),
+            };
+            result.map_err(|reason| PlanWireError::InvalidStep { index, reason })
+        }).collect::<Result<Vec<_>, _>>()?;
+        Ok(Self { steps })
+    }
+
+    /// Encode an ordered plan. Its `plan_hash` is the semantic identity,
+    /// independent of optional whitespace in an input JSON declaration.
+    ///
+    /// # Errors
+    /// Refuses serialization failure or bytes beyond the format's budget.
+    pub fn to_json(&self) -> Result<Vec<u8>, PlanWireError> {
+        let steps = self.steps.iter().map(|step| match step {
+            SchemaStep::Rename(lens) => WireStep::Rename { from: lens.old.clone(), to: lens.new.clone() },
+            SchemaStep::Wrap(lens) => WireStep::Wrap { field: lens.field.clone(), wrapper: lens.wrapper.clone() },
+        }).collect();
+        let bytes = serde_json::to_vec(&PlanWire { format: PLAN_WIRE_FORMAT.to_owned(), steps })
+            .map_err(|_| PlanWireError::InvalidJson)?;
+        if bytes.len() > MAX_PLAN_WIRE_BYTES {
+            return Err(PlanWireError::TooLarge);
+        }
+        Ok(bytes)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -574,5 +656,45 @@ mod tests {
         assert_ne!(ordered.plan_hash(), SchemaPlan::new(vec![rename.clone(), rename.clone()]).unwrap().plan_hash());
         assert_eq!(SchemaPlan::new(vec![]), Err(SchemaPlanError::InvalidLength));
         assert_eq!(SchemaPlan::new(vec![wrap; 33]), Err(SchemaPlanError::InvalidLength));
+    }
+
+    #[test]
+    fn portable_plan_round_trip_keeps_ordered_identity_and_projection() {
+        let plan = mixed_plan();
+        let bytes = plan.to_json().unwrap();
+        let read = SchemaPlan::from_json(&bytes).unwrap();
+        assert_eq!(read, plan);
+        assert_eq!(read.plan_hash(), plan.plan_hash());
+        assert_eq!(read.to_json(), Ok(bytes));
+        assert_eq!(read.project(&json!({"message":1})), Ok(json!({"card":{"body":1}})));
+    }
+
+    #[test]
+    fn portable_plan_refuses_unsupported_formats_and_unknown_fields() {
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v2","steps":[]}"#),
+            Err(PlanWireError::UnsupportedFormat)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"rename","from":"a","to":"b","extra":false}]}"#),
+            Err(PlanWireError::InvalidJson)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"rename","from":"a","from":"x","to":"b"}]}"#),
+            Err(PlanWireError::InvalidJson)
+        );
+    }
+
+    #[test]
+    fn portable_plan_limits_bytes_and_reports_invalid_step_index() {
+        assert_eq!(SchemaPlan::from_json(&vec![b' '; MAX_PLAN_WIRE_BYTES + 1]), Err(PlanWireError::TooLarge));
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[]}"#),
+            Err(PlanWireError::InvalidLength)
+        );
+        assert_eq!(
+            SchemaPlan::from_json(br#"{"format":"id.schema-lens.plan.v1","steps":[{"op":"wrap","field":"a","wrapper":"box"},{"op":"rename","from":"x","to":"x"}]}"#),
+            Err(PlanWireError::InvalidStep { index: 1, reason: SchemaStepError::Rename(RenameError::IdenticalFields) })
+        );
     }
 }
