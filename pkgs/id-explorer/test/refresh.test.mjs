@@ -221,3 +221,17 @@ test("event bursts request one follow-up and never bypass backoff or disposal",a
   burst();
   assert.equal(c.size(),0);
 });
+
+test("chat notifications are coalesced independently of the idle polling period",async()=>{
+  const c=clock(),pool=createReadPool({...c,random:()=>0});
+  const starts=[];
+  const chat=pool.watch({interval:24000,minSpacing:180,immediate:true,read(){starts.push(c.now());}});
+  await c.advance(5);
+  for(let i=0;i<500;i++) chat.invalidate();
+  await c.advance(174);
+  assert.deepEqual(starts,[0]);
+  await c.advance(1);
+  assert.deepEqual(starts,[0,180]);
+  chat.stop();
+  assert.equal(c.size(),0);
+});
