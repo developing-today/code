@@ -8,7 +8,8 @@ import { mkdir, readFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 
-if (process.argv.length !== 2) throw new Error("Usage: node test/reach-browser.mjs");
+const relay=process.argv.length===3 && process.argv[2]==="--relay";
+if (!relay && process.argv.length!==2) throw new Error("Usage: node test/reach-browser.mjs [--relay]");
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
 const { outputFiles } = await build({
@@ -56,6 +57,7 @@ async function sailor(name,width,height) {
   });
   page.on("websocket", ws=>{
     const u = new URL(ws.url());
+    if (relay && u.protocol==="wss:" && u.pathname==="/relay") return;
     if (u.origin !== "wss://id.test" || u.pathname !== "/try/reach/ws") {
       errors.push("Unexpected WebSocket "+u.origin+u.pathname);
     }
@@ -105,7 +107,10 @@ async function travel(page,x,y) {
   await crew(page,true);
   await page.fill("#x",String(x));
   await page.fill("#y",String(y));
+  assert.equal(await page.inputValue("#x"),String(x));
+  assert.equal(await page.inputValue("#y"),String(y));
   await page.tap("#travel [type=submit]");
+  assert.equal(await page.locator("#position").innerText(),x+", "+y);
   await at(page,x,y);
   await crew(page,false);
 }
@@ -182,6 +187,28 @@ async function exercise() {
   await read(desktop,"nearby",0);
   assert.deepEqual(errors,[]);
   console.log("Aurora Reach HTTPS workerd + Chromium OK: solo save, two isolated players, shared lights, world wrap, chart navigation, departure");
+  if (relay) {
+    // These are the same two pages after leaving the shared ocean. The
+    // invite stays in memory and must never appear in a log or screenshot.
+    await crew(desktop,true);
+    await desktop.tap("#offline");
+    await phone.tap("#host");
+    await phone.waitForFunction(()=>!document.querySelector("#copy").disabled,null,{timeout:50000});
+    const url=await phone.inputValue("#link");
+    assert.ok(url.startsWith("https://id.test/try/reach/#meet="));
+    await desktop.fill("#invite",url);
+    await desktop.tap("#join");
+    await at(desktop,8,72);
+    await crew(phone,false);
+    await crew(desktop,false);
+    await read(desktop,"nearby",1);
+    await read(phone,"nearby",1);
+    await travel(desktop,24,72);
+    await read(phone,"lit",2);
+    await read(desktop,"lit",2);
+    assert.deepEqual(errors,[]);
+    console.log("Aurora Reach Iroh UI passed: host, join at coordinates, peers visible and beacon shared");
+  }
 }
 
 if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
@@ -191,11 +218,12 @@ try {
   await mkdir(output,{recursive:true});
   browser=await chromium.launch({
     executablePath:process.env.CHROME_BIN,
-    args:["--no-proxy-server","--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"],
+    args:["--no-proxy-server","--host-resolver-rules=MAP id.test 127.0.0.1:"+port+(relay ? "" : ", MAP * ~NOTFOUND")],
   });
   await exercise();
 } catch (err) {
   for (const [name,page] of pages) {
+    await page.evaluate(()=>{ document.querySelector("#crew").open=false; }).catch(()=>{});
     console.error(name,errors,await page.locator("body").innerText().catch(()=>"Unavailable"));
     await page.screenshot({path:output+"/reach-"+name+"-failure.png",fullPage:true}).catch(()=>{});
   }

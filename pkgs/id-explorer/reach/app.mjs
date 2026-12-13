@@ -45,6 +45,11 @@ function read() {
   text("target",pos({x:r.tx,y:r.ty}));
   text("distance",r.distance);
   text("position",pos(r));
+  // Keep the form ready before the user opens it. A delayed details
+  // toggle event must never overwrite edits to the coordinate fields.
+  $("x").value=r.x;
+  $("y").value=r.y;
+  text("visitsLabel",r.visits===1?"visit":"visits");
   tell(r.message);
   if(!camera || Math.abs(delta(r.x,camera.x))+Math.abs(delta(r.y,camera.y))>2) camera={x:r.x,y:r.y};
   water?.move({x:r.x,y:r.y,h:r.h,c:color});
@@ -238,10 +243,10 @@ function controls() {
     if(!cell(x) || !cell(y)) return;
     halt();order(travel({x,y}));$("crew").open=false;
   };
-  $("crew").ontoggle=()=>{
-    if($("crew").open) {
+  $("crew").querySelector("summary").onclick=()=>{
+    if(!$("crew").open) {
       halt();
-      $("x").value=r.x;$("y").value=r.y;
+
       if(ticket) $("link").value=link(ticket);
     }
   };
