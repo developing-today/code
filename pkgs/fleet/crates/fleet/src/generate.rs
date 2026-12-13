@@ -1043,9 +1043,11 @@ pub fn generate(
 
     let len = match request.algorithm {
         Algorithm::RandomBytes { len } => len,
-        // check() refuses password policies, Uuid4 and TokenUrlsafe before this point.
+        // check() refuses password policies, passphrases, Uuid4 and
+        // TokenUrlsafe before this point.
         Algorithm::AsciiPassword { .. }
         | Algorithm::GraphemePassword { .. }
+        | Algorithm::Passphrase { .. }
         | Algorithm::Uuid4
         | Algorithm::TokenUrlsafe => {
             unreachable!("checked above")
