@@ -1043,9 +1043,11 @@ pub fn generate(
 
     let len = match request.algorithm {
         Algorithm::RandomBytes { len } => len,
-        // check() refuses password policies, Uuid4 and TokenUrlsafe before this point.
+        // Passphrase length is words, not bytes; check() refuses passphrases
+        // and password policies before this generic byte-generation path.
         Algorithm::AsciiPassword { .. }
         | Algorithm::GraphemePassword { .. }
+        | Algorithm::Passphrase { .. }
         | Algorithm::Uuid4
         | Algorithm::TokenUrlsafe => {
             unreachable!("checked above")
@@ -4618,6 +4620,28 @@ mod tests {
         let req = GenerateRequest {
             version: CONTRACT_VERSION,
             algorithm: Algorithm::GraphemePassword { len: 8 },
+            format: Format::Raw,
+            classification: Classification::Secret,
+            locator: None,
+            entropy_floor_bits: DEFAULT_ENTROPY_FLOOR_BITS,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0);
+    }
+
+    #[test]
+    fn generate_refuses_passphrase_algorithm_before_entropy() {
+        // A passphrase policy does not travel in a GenerateRequest; words
+        // are not byte length, so the generic entry point refuses it first.
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::Passphrase {
+                words: DEFAULT_PASSPHRASE_WORDS,
+            },
             format: Format::Raw,
             classification: Classification::Secret,
             locator: None,
