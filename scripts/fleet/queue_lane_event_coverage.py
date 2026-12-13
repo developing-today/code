@@ -60,7 +60,12 @@ def _event_refs(rows: list[dict[str, object]]) -> set[tuple[str, str]]:
     for row in rows:
         lane_id = row.get("lane_id")
         kind = row.get("kind")
-        if not isinstance(lane_id, str) or not lane_id or not isinstance(kind, str) or not kind:
+        if (
+            not isinstance(lane_id, str)
+            or not lane_id
+            or not isinstance(kind, str)
+            or not kind
+        ):
             raise LaneEventCoverageError("D1 event query returned malformed fields")
         refs.add((lane_id, kind))
     return refs
@@ -80,7 +85,8 @@ def build_report(
     turso_ids = parity._turso_ids(read_turso(parity.LANE_QUERY, turso_token, post))
     event_refs = _event_refs(read_d1(EVENT_LANE_QUERY, d1_token, post))
     return {
-        "checked_at": checked_at or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "checked_at": checked_at
+        or datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "read_only": True,
         "d1_database_id": parity.base.D1_DATABASE_ID,
         "turso_database": parity.base.TURSO_DATABASE,
@@ -116,7 +122,11 @@ def main(
             read_turso=read_turso,
             post=post,
         )
-    except (LaneEventCoverageError, parity.LaneParityError, parity.base.ParityError) as exc:
+    except (
+        LaneEventCoverageError,
+        parity.LaneParityError,
+        parity.base.ParityError,
+    ) as exc:
         stderr.write(f"queue_lane_event_coverage: {exc}\n")
         return 1
     stdout.write(json.dumps(report, indent=2, sort_keys=True) + "\n")

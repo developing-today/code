@@ -88,7 +88,9 @@ class LaneEventCoverageTests(unittest.TestCase):
         self.assertNotIn("private-", rendered)
         self.assertNotIn("secret-", rendered)
         self.assertEqual(len(calls), 3)
-        self.assertTrue(all(sql.lstrip().upper().startswith("SELECT ") for sql, _ in calls))
+        self.assertTrue(
+            all(sql.lstrip().upper().startswith("SELECT ") for sql, _ in calls)
+        )
         self.assertTrue(report["read_only"])
 
     def test_unexpected_arguments_are_rejected_before_io(self):
@@ -99,7 +101,13 @@ class LaneEventCoverageTests(unittest.TestCase):
             raise AssertionError("must not perform I/O")
 
         err = io.StringIO()
-        code = coverage.main(["--copy"], secret_get=forbidden, read_d1=forbidden, read_turso=forbidden, stderr=err)
+        code = coverage.main(
+            ["--copy"],
+            secret_get=forbidden,
+            read_d1=forbidden,
+            read_turso=forbidden,
+            stderr=err,
+        )
         self.assertEqual(code, 2)
         self.assertIn("usage:", err.getvalue())
         self.assertEqual(calls, [])
