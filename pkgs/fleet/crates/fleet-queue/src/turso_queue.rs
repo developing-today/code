@@ -142,7 +142,7 @@ mod tests {
         let decision = include_str!("../../../book/operations/native-queue-client-path.md");
         let hrana_source = include_str!("turso_queue/core.rs");
         assert!(decision.contains("fleet CLI/broker → D1 HTTP query API"));
-        assert!(decision.contains("do not call the hosted queue door"));
+        assert!(decision.contains("Native clients do not call the hosted queue door"));
         assert_eq!(
             DEFAULT_TURSO_URL,
             "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
