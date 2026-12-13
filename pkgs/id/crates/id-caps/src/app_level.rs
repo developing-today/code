@@ -399,7 +399,7 @@ mod tests {
     };
 
     fn used(names: &[&str], certified: bool) -> UsedCaps {
-        UsedCaps::new(
+        UsedCaps::new_analyzer(
             names.iter().map(|name| (*name).to_owned()).collect(),
             certified,
             BTreeSet::from(["main.program".to_owned()]),
