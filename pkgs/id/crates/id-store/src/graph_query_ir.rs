@@ -639,15 +639,17 @@ mod tests {
         let mut b = row(2, 1);
         b.subject = b"b".to_vec();
         b.predicate = b"p".to_vec();
-        b.object = b"x".to_vec();
+        b.object = b"y".to_vec();
         let mut x = row(3, 1);
         x.subject = b"x".to_vec();
         x.predicate = b"q".to_vec();
         x.object = b"one".to_vec();
         let mut y = row(4, 1);
-        y.subject = b"x".to_vec();
+        y.subject = b"y".to_vec();
         y.predicate = b"q".to_vec();
         y.object = b"two".to_vec();
+        let expected_first = vec![a.key, x.key];
+        let expected_second = vec![b.key, y.key];
         index.rebuild([a, b, x, y]).unwrap();
         let query = GraphJoinIR::new(vec![
             JoinPattern {
@@ -676,7 +678,8 @@ mod tests {
         assert_eq!(first.rows.len(), 1);
         assert_eq!(second.rows.len(), 1);
         assert!(second.next_cursor.is_none());
-        assert_ne!(first.rows[0], second.rows[0]);
+        assert_eq!(first.rows[0].assertions, expected_first);
+        assert_eq!(second.rows[0].assertions, expected_second);
         let changed_authority = Policy {
             generation: 5,
             ..policy
