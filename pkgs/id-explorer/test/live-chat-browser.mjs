@@ -1,0 +1,195 @@
+// Usage: node test/live-chat-browser.mjs after staging the browser apps.
+// Exercise the real player, CSP, WebSockets, session cookies, D1 and R2 on
+// an isolated HTTPS origin. Only the local test host resolves in Chromium.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+import { origin, signIn } from "./launchpad-fixture.mjs";
+
+if (process.argv.length !== 2) throw Error("usage: node test/live-chat-browser.mjs");
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { outputFiles } = await build({
+  entryPoints:["src/public.ts"], format:"esm", bundle:true,
+  write:false, external:["cloudflare:*","node:*"],
+});
+const mime = {html:"text/html",js:"text/javascript",mjs:"text/javascript",css:"text/css",
+  wasm:"application/wasm",json:"application/json"};
+async function assets(req) {
+  const path = new URL(req.url).pathname;
+  if (!path.startsWith("/try/")) return new Response(null,{status:404});
+  const file = "built" + path + (path.endsWith("/") ? "index.html" : "");
+  try {
+    return new Response(await readFile(file),{
+      headers:{"content-type":mime[file.split(".").pop()] || "application/octet-stream"},
+    });
+  } catch (error) {
+    if (error.code === "ENOENT") return new Response(null,{status:404});
+    throw error;
+  }
+}
+const options = {
+  host:"127.0.0.1", port:0, https:true, cf:{},
+  workers:[{
+    name:"launchpad", modules:[{type:"ESModule",path:"public.mjs",contents:outputFiles[0].text}],
+    compatibilityDate:"2026-10-01", compatibilityFlags:["nodejs_compat"],
+    durableObjects:{STORE:{className:"PublicLaunchpad",useSQLite:true}},
+    serviceBindings:{STARTER:assets}, d1Databases:{GRAPH:"chat-test"},
+    r2Buckets:["GRAPH_BLOBS","PACKAGES"],
+  }],
+};
+const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+const player = origin + "/try/player/?app=";
+const errors = [];
+let browser;
+async function client(app, {fallback=false}={}) {
+  const context = await browser.newContext({
+    ignoreHTTPSErrors:true, serviceWorkers:"block", isMobile:true, hasTouch:true,
+    viewport:{width:360,height:800},
+  });
+  const {cookie,actor} = await signIn(mf);
+  const i = cookie.indexOf("=");
+  await context.addCookies([{name:cookie.slice(0,i),value:cookie.slice(i+1),
+    url:origin+"/",secure:true,httpOnly:true,sameSite:"Strict"}]);
+  const page = await context.newPage();
+  page.setDefaultTimeout(12000);
+  const frames = [], writes = [];
+  page.on("pageerror",e=>errors.push(e.message));
+  page.on("console",msg=>{ if (msg.type()==="error") console.warn(msg.text().slice(0,180)); });
+  page.on("websocket",socket=>{
+    const url = new URL(socket.url());
+    if (url.pathname !== "/try/graph/live") return;
+    const room = url.searchParams.get("room");
+    socket.on("framereceived",({payload})=>frames.push({room,data:String(payload)}));
+  });
+  page.on("request",req=>{
+    if (req.url()===origin+"/try/graph/api" && req.method()==="POST") writes.push(req.postDataJSON());
+  });
+  if (fallback) await page.addInitScript(()=>Object.defineProperty(window,"WebSocket",{value:undefined}));
+  await page.goto(player+app);
+  const panel = page.locator("[data-public-room][data-primary]");
+  const form = panel.locator(".public-composer");
+  const input = form.locator("textarea:enabled");
+  const rows = panel.locator("li[data-seq]");
+  const ready = async()=>{
+    await input.waitFor();
+    if (!fallback && app.startsWith("chat"))
+      await panel.locator(".chat-connection[data-state=live]").waitFor();
+  };
+  await ready();
+  return {page,panel,form,input,rows,frames,writes,actor,ready};
+}
+
+async function photo(client) {
+  const img = client.rows.locator("img");
+  await img.waitFor();
+  await img.scrollIntoViewIfNeeded();
+  const result = await img.evaluate(async image=>{
+    await image.decode();
+    return [image.naturalWidth,image.naturalHeight,image.currentSrc];
+  });
+  assert.deepEqual(result.slice(0,2),[1,1]);
+  assert.ok(await client.page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1));
+  return result[2];
+}
+
+async function exercise() {
+  const sender = await client("chat");
+  const reader = await client("chat");
+  const other = await client("chat&room=elsewhere");
+  assert.notEqual(reader.actor,sender.actor);
+  // Oracle: the second browser can keep composing while a real message
+  // arrives via a room-scoped hint, without a click or a full reload.
+  await reader.input.fill("A draft in progress");
+  await reader.input.evaluate(el=>el.setSelectionRange(2,7));
+  await sender.input.fill("Hello");
+  await sender.input.press("Shift+Enter");
+  await sender.input.pressSequentially("there");
+  assert.equal(await sender.input.inputValue(),"Hello\nthere");
+  assert.equal(sender.writes.length,0);
+  await sender.input.press("Enter");
+  await reader.rows.filter({hasText:"Hello there"}).waitFor({timeout:5500});
+  assert.equal(await reader.input.inputValue(),"A draft in progress");
+  assert.deepEqual(await reader.input.evaluate(el=>[el.selectionStart,el.selectionEnd]),[2,7]);
+  assert.equal(sender.writes.length,1);
+  assert.equal(sender.writes[0].text,"Hello\nthere");
+  assert.equal(reader.writes.length,0);
+  assert.ok(reader.frames.some(f=>f.room==="chat" && JSON.parse(f.data).type==="changed"));
+  await reader.input.fill("Welcome");
+  await reader.input.press("Enter");
+  await sender.rows.filter({hasText:"Welcome"}).waitFor({timeout:5500});
+  for (const client of [sender,reader]) {
+    await client.rows.nth(1).waitFor();
+    const ids = await client.rows.evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.seq)));
+    assert.ok(ids.length===2 && ids[0]<ids[1],JSON.stringify(ids));
+  }
+  assert.equal(await other.rows.count(),0);
+  for (const {room,data} of other.frames) {
+    assert.equal(room,"elsewhere");
+    assert.deepEqual(JSON.parse(data),{type:"ready"});
+  }
+  for (const {data} of reader.frames) {
+    const notice = JSON.parse(data);
+    assert.ok(["ready","changed"].includes(notice.type));
+    assert.deepEqual(Object.keys(notice),["type"]);
+  }
+  console.log("Verified live bidirectional chat while typing, chronological messages and isolated notifications");
+
+  // Oracle: a captionless upload decodes into real pixels in another
+  // account. The image still loads in both Chat and Forums after reload.
+  const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=","base64");
+  await sender.input.waitFor();
+  assert.equal(await sender.input.inputValue(),"");
+  await sender.form.locator("input[type=file]").setInputFiles({
+    name:"private-name.png",mimeType:"image/png",buffer:pixel,
+  });
+  await sender.form.locator("button[type=submit]").tap();
+  const src = await photo(reader);
+  assert.equal(await photo(sender),src);
+  assert.equal(sender.writes.length,2);
+  assert.ok(!JSON.stringify(sender.writes).includes("private-name.png"));
+  for (const client of [sender,reader]) {
+    await client.page.reload();
+    await client.ready();
+    assert.equal(await photo(client),src);
+  }
+  await other.page.goto(player+"forums&room=chat");
+  await other.panel.getByRole("button",{name:"All posts",exact:true}).tap();
+  assert.equal(await photo(other),src);
+  await other.page.reload();
+  await other.panel.getByRole("button",{name:"All posts",exact:true}).tap();
+  assert.equal(await photo(other),src);
+  console.log("Verified captionless picture upload, decoding and persistence in Chat and Forums");
+
+  // Oracle: a client without WebSocket support catches up via graph
+  // reads and does not resend or discard its unfinished reply.
+  const fallback = await client("chat",{fallback:true});
+  await fallback.input.fill("Keep me");
+  await sender.input.fill("Fallback message");
+  await sender.input.press("Enter");
+  await fallback.rows.filter({hasText:"Fallback message"}).waitFor({timeout:12000});
+  assert.equal(await fallback.input.inputValue(),"Keep me");
+  assert.deepEqual(fallback.frames,[]);
+  assert.deepEqual(fallback.writes,[]);
+  assert.deepEqual(errors,[]);
+  console.log("Verified HTTP fallback while composing");
+}
+
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+try {
+  const {port} = await mf.ready;
+  browser = await chromium.launch({
+    executablePath:process.env.CHROME_BIN,
+    args:["--no-proxy-server","--ignore-certificate-errors",
+      "--host-resolver-rules=MAP id.test 127.0.0.1:"+port+", MAP * ~NOTFOUND"],
+  });
+  await exercise();
+} catch (error) {
+  console.error("Chat browser errors",errors);
+  throw error;
+} finally {
+  await browser?.close();
+  await mf.dispose();
+}
