@@ -35,6 +35,9 @@ jq -e '
 grep -Fq '`pm-stack-follow-main.timer`' "$repo_root/doc/fleet-schedule-registry.md"
 grep -Fq '04:00–06:00 America/Chicago' "$repo_root/doc/fleet-schedule-registry.md"
 grep -Fq 'active interactive session' "$repo_root/doc/fleet-schedule-registry.md"
-grep -Fq 'active on amd; 2026-12-03 firing deferred for an active interactive session' "$repo_root/doc/fleet-schedule-registry.md"
+# The registry records the latest live firing date, which changes over time.
+# Assert the durable state instead of pinning the incident date from one run.
+grep -Fq 'active on amd;' "$repo_root/doc/fleet-schedule-registry.md"
+grep -Fq 'firing deferred for an active interactive session; generation unchanged' "$repo_root/doc/fleet-schedule-registry.md"
 
 echo "PM follow-main timer NixOS evaluation passed."
