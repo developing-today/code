@@ -116,6 +116,23 @@ test("linked IDs require both proofs, maintain direct edges and revoke switched 
   assert.ok((await actor(phone)).guest);
   assert.equal((await actor(ac)).id,a.owner);
 
+  // Switching from an existing login requires the opening session and
+  // active ID throughout. Rejected attempts cannot consume its approval.
+  assert.equal((await post({op:"android-start"},bc)).status,409);
+  assert.equal((await post({op:"android-start",owner:a.owner},bc)).status,409);
+  const switching=await post({op:"android-start",owner:b.owner},bc);
+  const complete=cookie=>post({op:"android-finish",response:{verifier:switching.verifier}},cookie);
+  assert.equal((await complete(bc)).pending,true);
+  assert.equal((await allow(switching)).approved,true);
+  assert.equal((await complete("")).status,401);
+  assert.equal((await complete((await prove(b)).cookie)).status,401);
+  assert.equal((await actor(bc)).id,b.owner);
+  const changed=await complete(bc);
+  assert.equal((await actor(changed.cookie)).id,a.owner);
+  assert.equal((await complete(bc)).status,401);
+  assert.equal((await actor(bc)).id,b.owner);
+  assert.equal((await actor(ac)).id,a.owner);
+
   // Oracle: an Android link grants no access until the browser proves
   // its own ID again and the original device signs the link challenge.
   // Neither proof can also create a new authenticated session.

@@ -27,6 +27,7 @@ interface Env {
   STARTER: Fetcher;
   VERSION?: string;
   GOOGLE_CLIENT_ID?: string;
+  GOOGLE_ANDROID_CLIENT_ID?: string;
 }
 
 export class PublicLaunchpad {
@@ -38,7 +39,7 @@ export class PublicLaunchpad {
     private state: DurableObjectState,
     private env: Env,
   ) {
-    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID);
+    this.accounts = new PublisherAccounts(state.storage, env.GOOGLE_CLIENT_ID, env.GOOGLE_ANDROID_CLIENT_ID);
   }
   // Bound write attempts before hashing, storage or remote I/O. An expired
   // window is reusable even after hibernation. Quotas remain provisional.
