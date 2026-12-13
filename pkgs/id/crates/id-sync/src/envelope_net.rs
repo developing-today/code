@@ -21,6 +21,7 @@ use id_core::Refusal;
 use id_core::boundary_surfaces::FrameworkOutcome;
 use id_core::connectivity::connect;
 
+use crate::canonical_envelope::{IngressConsumer, TransportIngress};
 use crate::envelope::Envelope;
 use crate::envelope_outbox::Outcome;
 use crate::host::{Availability, EnvelopeReceived, SessionHost};
@@ -50,6 +51,19 @@ pub enum Reply {
         /// Why it could not be applied now.
         message: String,
     },
+}
+
+/// Converts one ID-ENV carrier unit into the response used by a live transport.
+pub fn reply_for_id_env_ingress<C: IngressConsumer>(
+    ingress: &mut TransportIngress<C>,
+    unit: &[u8],
+    now_ms: u64,
+    revoked: impl Fn(&[u8; 32]) -> bool,
+) -> Reply {
+    let _ = ingress.receive_callback(unit, now_ms, revoked);
+    Reply::Refused {
+        message: "ID-ENV ingress is not yet connected to a transport reply".to_owned(),
+    }
 }
 
 /// The server's shared boundary evaluator for direct envelope ingress and
