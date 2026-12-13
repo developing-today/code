@@ -89,6 +89,17 @@ import { forecastSummaryHtml, timelineTable, epicRollupHtml } from "./render-boa
 import { renderSectionPrompt } from "./prompt-widget.ts";
 import { coverageSectionHtml, statusTaxonomyHtml } from "./render-views.ts";
 
+function noEpicBucketHtml(pool: readonly ProjectPoolItem[]): string {
+  const items = uniqueProjectItemsByRef(pool).filter((item) => item.kind !== "Epic" && !isValidRef(item.epicRef));
+  const rows = items
+    .map(
+      (item) =>
+        `<li><a href="${esc(item.issueUrl)}">${esc(item.repo)}#${item.number} — ${esc(item.title)}</a> <span class="muted">${esc(item.status?.trim() || "no status")} · issue ${esc(item.state)}</span></li>`,
+    )
+    .join("");
+  return `<section class="no-epic-bucket"><h2>No epic (${items.length})</h2>${items.length ? `<ul>${rows}</ul>` : '<p class="muted">No unassigned pool items.</p>'}</section>`;
+}
+
 export function projectsBodyHtml(
   pool: ProjectPoolItem[],
   opts: {
@@ -286,6 +297,7 @@ export function projectsBodyHtml(
         ]
       : []),
   ].join("")}</div>
+${noEpicBucketHtml(pool)}
 ${opts.audit && (opts.audit.poolTotalItems ?? opts.audit.totalItems) > pool.length ? `<div class="banner">Board total ${opts.audit.poolTotalItems ?? opts.audit.totalItems} items; this pool renders ${pool.length} linked issue/PR items. ${(opts.audit.poolTotalItems ?? opts.audit.totalItems) - pool.length} board item${(opts.audit.poolTotalItems ?? opts.audit.totalItems) - pool.length === 1 ? " is" : "s are"} draft or unlinked (no issue/PR to link to) and not rendered as cards \u2014 counted in the audit in <a href="/api/projects.json">/api/projects.json</a>, never silently dropped.</div>` : ""}
 ${shown.length !== pool.length ? `<p class="muted">Filters show ${shown.length} of ${pool.length} pool items.</p>` : ""}
 ${unsetCount > 0 ? `<div class="banner">${unsetCount} pool item${unsetCount === 1 ? "" : "s"} carry no Area — they belong to no project page until Area is set on the Project. Setting Area is the orchestrator's reconciliation job; this count keeps the gap visible. <a href="${base}?area=${encodeURIComponent(UNSET_AREA)}">View the (unset) bucket →</a></div>` : ""}
